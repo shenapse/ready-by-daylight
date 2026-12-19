@@ -21,7 +21,6 @@ import {
   Shield,
   Skull,
   Sparkles,
-  Swords,
   Upload,
   User,
   Users,
@@ -49,6 +48,7 @@ import {
   localizeViolation,
   normalizeBuild,
   normalizeRoster,
+  openBuild,
   saveDraftToStorage,
   switchBuildMode,
   updateRoster,
@@ -81,7 +81,6 @@ const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
   { mode: 'solo_killer', icon: Skull },
   { mode: 'solo_survivor', icon: User },
   { mode: 'survivor_squad', icon: Users },
-  { mode: 'full_squad', icon: Swords },
 ];
 
 const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
@@ -112,8 +111,8 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
 
-  // Phones show one player of a team at a time ('killer' | 0 | 1 | 2 | 3)
-  const [mobileSquadTab, setMobileSquadTab] = useState<'killer' | number>('killer');
+  // Phones show one player of a team at a time (0 to 3)
+  const [mobileSquadTab, setMobileSquadTab] = useState(0);
 
   const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
 
@@ -370,9 +369,10 @@ export function BuildCrafterPage(): React.JSX.Element {
           setImportBanner({ tone: 'error', text: t('crafter.import.noMetadata') });
           return;
         }
-        setBuild(normalizeBuild(metadata.build));
         // Don't mix the previous team into the imported one.
-        setRoster(normalizeRoster(null));
+        const opened = openBuild(normalizeBuild(metadata.build), normalizeRoster(null));
+        setBuild(opened.build);
+        setRoster(opened.roster);
         setActiveSlot(null);
         setIsExportOpen(false);
         setTitle(metadata.title ?? '');
@@ -490,9 +490,6 @@ export function BuildCrafterPage(): React.JSX.Element {
         role: 'killer',
       }
     : null;
-  const isTeam = build.mode === 'survivor_squad' || build.mode === 'full_squad';
-  const shownTab =
-    build.mode === 'survivor_squad' && mobileSquadTab === 'killer' ? 0 : mobileSquadTab;
 
   return (
     <div className="space-y-5">
@@ -511,7 +508,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           {/* Build Mode Segmented Control */}
-          <div className="grid grid-cols-2 rounded-xl border border-slate-800 bg-[#090d16] p-1 sm:inline-flex sm:self-start">
+          <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-[#090d16] p-1 sm:inline-flex sm:self-start">
             {MODE_TABS.map(({ mode, icon: Icon }) => {
               const active = build.mode === mode;
               return (
@@ -790,7 +787,7 @@ export function BuildCrafterPage(): React.JSX.Element {
           <div className="loadout-solo">{renderCard({ role: 'survivor', survivorIndex: 0 })}</div>
         )}
 
-        {isTeam && (
+        {build.mode === 'survivor_squad' && (
           <>
             {/* Phones show one player at a time */}
             <div
@@ -798,29 +795,15 @@ export function BuildCrafterPage(): React.JSX.Element {
               aria-label={t('crafter.survivor.tabs')}
               className="flex gap-1.5 md:hidden"
             >
-              {build.mode === 'full_squad' && (
-                <button
-                  type="button"
-                  aria-pressed={shownTab === 'killer'}
-                  onClick={() => setMobileSquadTab('killer')}
-                  className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold ${
-                    shownTab === 'killer'
-                      ? 'border-rose-500 bg-rose-600 text-white'
-                      : 'border-slate-800 bg-[#111623] text-slate-300'
-                  }`}
-                >
-                  {t('crafter.killer.heading')}
-                </button>
-              )}
               {build.survivors.map((_, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  aria-pressed={shownTab === idx}
+                  aria-pressed={mobileSquadTab === idx}
                   aria-label={t('crafter.survivor.heading', { index: idx + 1 })}
                   onClick={() => setMobileSquadTab(idx)}
                   className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold ${
-                    shownTab === idx
+                    mobileSquadTab === idx
                       ? 'border-sky-500 bg-sky-600 text-white'
                       : 'border-slate-800 bg-[#111623] text-slate-300'
                   }`}
@@ -830,22 +813,15 @@ export function BuildCrafterPage(): React.JSX.Element {
               ))}
             </div>
 
-            <div className={build.mode === 'full_squad' ? 'loadout-match' : undefined}>
-              {build.mode === 'full_squad' && (
-                <div className={shownTab === 'killer' ? undefined : 'max-md:hidden'}>
-                  {renderCard({ role: 'killer' })}
+            <div className="loadout-squad">
+              {build.survivors.map((_, survivorIndex) => (
+                <div
+                  key={survivorIndex}
+                  className={mobileSquadTab === survivorIndex ? undefined : 'max-md:hidden'}
+                >
+                  {renderCard({ role: 'survivor', survivorIndex })}
                 </div>
-              )}
-              <div className={`loadout-squad ${shownTab === 'killer' ? 'max-md:hidden' : ''}`}>
-                {build.survivors.map((_, survivorIndex) => (
-                  <div
-                    key={survivorIndex}
-                    className={shownTab === survivorIndex ? undefined : 'max-md:hidden'}
-                  >
-                    {renderCard({ role: 'survivor', survivorIndex })}
-                  </div>
-                ))}
-              </div>
+              ))}
             </div>
           </>
         )}

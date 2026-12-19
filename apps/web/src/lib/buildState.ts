@@ -202,6 +202,21 @@ export function switchBuildMode(
   }
 }
 
+/**
+ * Prepares a saved build for the crafter, which has no full match mode: full matches open as
+ * their Survivor team against that killer, and the roster keeps the Killer's loadout.
+ */
+export function openBuild(
+  build: BuildLoadout,
+  roster: Roster,
+): { build: BuildLoadout; roster: Roster } {
+  if (build.mode !== 'full_squad') return { build, roster };
+  return {
+    build: switchBuildMode(build, 'survivor_squad', roster),
+    roster: updateRoster(roster, build),
+  };
+}
+
 export function loadDraftFromStorage(): StoredDraft {
   const fallback: StoredDraft = {
     title: '',
@@ -222,8 +237,7 @@ export function loadDraftFromStorage(): StoredDraft {
     ) {
       return {
         title: typeof parsed.title === 'string' ? parsed.title : '',
-        build: normalizeBuild(parsed.build),
-        roster: normalizeRoster(parsed.roster),
+        ...openBuild(normalizeBuild(parsed.build), normalizeRoster(parsed.roster)),
       };
     }
   } catch {

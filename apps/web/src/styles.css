@@ -78,27 +78,6 @@
     max-width: calc(42rem * max(1, var(--loadout-scale, 1)));
   }
 
-  /* The Killer next to the Survivors, or above them when both don't fit. */
-  .loadout-match {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 1rem;
-
-    > * {
-      min-width: 0;
-      max-width: 100%;
-    }
-
-    > :first-child {
-      flex: 5 1 calc(22rem * var(--loadout-scale, 1));
-    }
-
-    > :last-child {
-      flex: 7 1 calc(36rem * var(--loadout-scale, 1));
-    }
-  }
-
   /* At most two Survivors per row. */
   .loadout-squad {
     display: grid;

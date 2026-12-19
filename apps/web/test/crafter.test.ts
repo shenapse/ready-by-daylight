@@ -8,6 +8,7 @@ import {
   loadDraftFromStorage,
   normalizeRoster,
   normalizeBuild,
+  openBuild,
   saveDraftToStorage,
   switchBuildMode,
   updateRoster,
@@ -96,6 +97,24 @@ describe('build modes', () => {
 
     const killer = switchBuildMode(match, 'solo_killer', roster);
     expect(switchBuildMode(killer, 'full_squad', roster)).toEqual(match);
+  });
+
+  it('opens a full match as its Survivor team and keeps the Killer loadout', () => {
+    const match = switchBuildMode(squad(['dead_hard'], ['lithe']), 'full_squad');
+    if (match.mode !== 'full_squad') throw new Error('expected full_squad');
+    match.killer.killerSlug = 'the_nurse';
+    match.killer.perks[0] = 'hex_ruin';
+
+    const { build, roster } = openBuild(match, normalizeRoster(null));
+    expect(build).toEqual({
+      mode: 'survivor_squad',
+      againstKillerSlug: 'the_nurse',
+      survivors: match.survivors,
+    });
+    expect(switchBuildMode(build, 'solo_killer', roster)).toEqual({
+      mode: 'solo_killer',
+      killer: match.killer,
+    });
   });
 
   it('fills a squad up to four Survivors', () => {

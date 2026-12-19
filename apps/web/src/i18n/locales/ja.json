@@ -41,7 +41,6 @@
   "crafter.mode.solo_killer": "ソロ・キラー",
   "crafter.mode.solo_survivor": "ソロ・サバイバー",
   "crafter.mode.survivor_squad": "サバイバー4人",
-  "crafter.mode.full_squad": "フルマッチ (4v1)",
   "crafter.balancing.label": "適用バランスルール",
   "crafter.balancing.unrestricted": "制限なし（フリービルド）",
   "crafter.balancing.sandbox": "ローカルサンドボックス作業データ",
