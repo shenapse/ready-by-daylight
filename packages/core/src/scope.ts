@@ -112,7 +112,7 @@ export function sharedScope(
   source: SourceDoc<GeneralDoc | TierDoc>,
 ): AuthoredScope {
   const { data } = source;
-  const killer = data.killer ?? {};
+  const killer: KillerRulesDoc = data.killer ?? {};
   return buildScope(layer, source, data, data.survivor ?? {}, {
     perks: { doc: killer.perks, path: ['killer', 'perks'] },
     powerAddons: { doc: killer.power_addons, path: ['killer', 'power_addons'] },

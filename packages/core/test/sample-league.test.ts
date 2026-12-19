@@ -38,6 +38,7 @@ describe('examples/sample-league', () => {
     expect(killers.the_blight!.teamConstraints.itemTypeCaps.flashlight).toBe(2);
     expect(killers.the_trapper!.killerCombos).toEqual([]);
     expect(killers.the_trapper!.rules.killer_power_addons.banned).toEqual(['iridescent_stone']);
+    expect(killers.the_blight!.rules.killer_power_addons.allowed).toEqual(['foxglove']);
     expect(killers.the_skull_merchant!.status).toBe('out_of_pool');
   });
 

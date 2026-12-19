@@ -63,8 +63,7 @@ killer:
   perks:
     mode: delta
     ban: []
-  power_addons:
-    ban_rarities: [ultra_rare]
+  # Power add-on rules are not allowed here: put them in tiers/<tier>.yaml or killers/<killer>.yaml
 `,
     [ASSIGNMENT_PATH]: `tiers:
   - slug: s-tier
@@ -87,7 +86,7 @@ assignments:
 notes: "Stricter add-on rules for the strongest killers."
 
 killer:
-  power_addons:
+  power_addons:                  # Only tier and killer files can restrict power add-ons
     ban_rarities: [very_rare, ultra_rare]
 `,
     'changelog/v0.1.0.md': `---

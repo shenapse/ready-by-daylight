@@ -22,3 +22,5 @@ killer:
     allow:
       - corrupt_intervention
       - deadlock
+  power_addons:
+    ban_rarities: [ultra_rare]

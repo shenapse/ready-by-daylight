@@ -104,11 +104,10 @@ survivor:
   offerings: { ban: [vigo_s_shroud] }
 killer:
   perks: { ban: [deadlock] }
-  power_addons: { ban_rarities: [ultra_rare] }
   offerings: { ban: [cut_coin] }
 `,
       'tiers/assignment.yaml': TIERS,
-      'tiers/s-tier.yaml': 'survivor:\n  perks: { allow: [adrenaline], ban: [bond] }\n',
+      'tiers/s-tier.yaml': 'survivor:\n  perks: { allow: [adrenaline], ban: [bond] }\nkiller:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
       'killers/the_blight.yaml': 'disabled: true # Broken\n',
       'changelog/v2.md': 'x',
     }),

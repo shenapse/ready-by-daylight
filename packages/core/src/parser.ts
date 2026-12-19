@@ -288,6 +288,17 @@ class WorkspaceParser {
     if (issue.code === 'unrecognized_keys') {
       const known = knownKeys(schema, path);
       for (const key of issue.keys) {
+        const inKillerRules = path.length === 0 || (path.length === 1 && path[0] === 'killer');
+        if (source.file === GENERAL_PATH && key === 'power_addons' && inKillerRules) {
+          this.#report(
+            'error',
+            'misplaced_key',
+            source,
+            source.locateKey(path, key),
+            `Power add-on rules cannot be set in ${GENERAL_PATH}; move "${key}" to tiers/<tier>.yaml or killers/<killer>.yaml.`,
+          );
+          continue;
+        }
         const where = path.length > 0 ? ` in ${formatPath(path)}` : '';
         this.#report(
           'error',

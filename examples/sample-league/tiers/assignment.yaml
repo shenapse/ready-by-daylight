@@ -14,7 +14,8 @@ tiers:
     name: { en: "C Tier", ja: "Cティア" }
     color: "#22c55e"
 
-# A killer can be in at most one tier. Killers not listed here use only general.yaml.
+# A killer can be in at most one tier. Killers not listed here use general.yaml and
+# their own killer file, if they have one.
 assignments:
   s-tier:
     - the_nurse

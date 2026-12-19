@@ -1,4 +1,5 @@
 # Base rules for every match. Tier files adjust these, and killer files have the final say.
+# Power add-ons are the exception: only tier and killer files can restrict them.
 
 notes:
   en: "Both teams submit builds 10 minutes before the match. Perks may not repeat within the Survivor team unless an exception is listed."
@@ -69,8 +70,6 @@ killer:
   combo_perks_ban:
     - [scourge_hook_pain_resonance, grim_embrace]
     - [pop_goes_the_weasel, eruption]
-  power_addons:
-    ban_rarities: [ultra_rare]
   offerings:
     mode: whitelist
     allow:

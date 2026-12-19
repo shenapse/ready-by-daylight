@@ -19,6 +19,7 @@ export type DiagnosticCode =
   | 'yaml_syntax_error'
   | 'schema_violation'
   | 'unknown_key'
+  | 'misplaced_key'
   | 'duplicate_definition'
   | 'file_name_mismatch'
   | 'unknown_slug'

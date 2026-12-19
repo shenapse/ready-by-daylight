@@ -78,12 +78,22 @@ describe('diagnostics', () => {
 
   it('suggests corrections for unknown keys and enum values', () => {
     const diagnostics = check({
-      'general.yaml': 'survivr: {}\nkiller:\n  power_addons:\n    ban_rarities: [ultra_rar]\n',
+      'general.yaml': 'survivr: {}\nsurvivor:\n  item_addons:\n    ban_rarities: [ultra_rar]\n',
     });
     expect(diagnostics).toMatchObject([
       { code: 'unknown_key', line: 1, column: 1, suggestions: ['survivor'] },
       { code: 'schema_violation', line: 4, column: 20, suggestions: ['ultra_rare'] },
     ]);
+  });
+
+  it.each([
+    ['killer:\n  perks: {}\n  power_addons:\n    ban_rarities: [ultra_rare]\n', 3, 3],
+    ['power_addons: { ban: [matchbox] }\n', 1, 1],
+  ])('sends power add-on rules in general.yaml to tier and killer files', (yaml, line, column) => {
+    const [diagnostic, ...others] = check({ 'general.yaml': yaml });
+    expect(others).toEqual([]);
+    expect(diagnostic).toMatchObject({ severity: 'error', code: 'misplaced_key', file: 'general.yaml', line, column });
+    expect(diagnostic!.message).toMatch(/tiers\/<tier>\.yaml or killers\/<killer>\.yaml/);
   });
 
   it('finds unknown keys inside the killer block', () => {

@@ -30,8 +30,8 @@ survivor:
     - [lithe,   balanced_landing]   # Double exhaustion
 
 killer:
-    power_addons:
-        ban_rarities: [ultra_rare]   # Four-space indent
+    perks:
+        ban: [eruption]   # Four-space indent
 
 # Trailing comment
 `;
@@ -190,7 +190,8 @@ describe('mutateEntityRule', () => {
     }[category];
     const start = workspace({ 'tiers/assignment.yaml': TIERS });
     for (const [scope, layer] of [
-      [general, 'general'],
+      // Power add-ons cannot be restricted in general.yaml.
+      ...(category === 'killer_power_addons' ? [] : ([[general, 'general']] as const)),
       [{ kind: 'tier', tierSlug: 's-tier' }, 'tier'],
       [{ kind: 'killer', killerSlug: 'the_nurse' }, 'killer'],
     ] as const) {
@@ -199,6 +200,14 @@ describe('mutateEntityRule', () => {
       expect(provenance![slug]).toMatchObject({ status: 'banned', layer });
       const lifted = mutateEntityRule(banned, { scope, category, action: 'unban', slugs: [slug] }, catalog);
       expect(compile(lifted).killers.the_nurse!.rules[category].allowed).toContain(slug);
+    }
+  });
+
+  it('refuses power add-on rules in the general scope', () => {
+    for (const action of ['ban', 'allow', 'unban', 'unallow'] as const) {
+      expect(() => editGeneral({ category: 'killer_power_addons', action, slugs: ['matchbox'] })).toThrow(
+        /general\.yaml; use a tier or killer scope/,
+      );
     }
   });
 

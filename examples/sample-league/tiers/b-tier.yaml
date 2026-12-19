@@ -1,10 +1,12 @@
 tier: b-tier
 notes:
-  en: "Plays by the general rules, with Deadlock available to the Killer."
-  ja: "共通ルールに準じますが、キラーは「デッドロック」を使用できます。"
+  en: "Plays by the general rules, with Deadlock available to the Killer. Ultra Rare add-ons are banned."
+  ja: "共通ルールに準じますが、キラーは「デッドロック」を使用できます。ウルトラレアのアドオンは禁止です。"
 
 killer:
   perks:
     mode: delta
     allow:
       - deadlock
+  power_addons:
+    ban_rarities: [ultra_rare]

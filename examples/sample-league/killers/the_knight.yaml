@@ -1,0 +1,4 @@
+killer: the_knight
+
+power_addons:                    # Not in a tier, so the limit is set here
+  ban_rarities: [ultra_rare]

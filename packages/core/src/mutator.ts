@@ -160,12 +160,19 @@ export interface EntityRuleMutation {
 /**
  * Edits one rule block so that the action takes effect in that layer: banning also removes a
  * conflicting `allow` entry and vice versa. In whitelist mode, dropping out of `allow` is the ban.
+ * Power add-on rules need a tier or killer scope.
  */
 export function mutateEntityRule(
   files: BalancingFileMap,
   { scope, category, action, slugs, mode }: EntityRuleMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
+  if (scope.kind === 'general' && category === 'killer_power_addons') {
+    throw new MutationError(
+      'invalid_argument',
+      `Power add-on rules cannot be set in ${GENERAL_PATH}; use a tier or killer scope instead.`,
+    );
+  }
   if (action === 'ban' || action === 'allow') {
     requireEntities(catalog, category, slugs, scope.kind === 'killer' ? scope.killerSlug : undefined);
   }

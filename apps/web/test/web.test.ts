@@ -119,20 +119,27 @@ describe('@rbd/web build state helpers', () => {
     expect(s1Violations.length).toBeGreaterThan(0);
   });
 
-  it('resolves entity rule status against demo ruleset', () => {
+  it('resolves entity rule status from the selected killer, not the baseline', () => {
     const demo = getDemoRuleset();
-    const catalog = getCatalog();
-    const ultraRarePowerAddon = Object.values(catalog.powerAddons).find(
-      (a) => a.rarity === 'ultra_rare',
-    );
-    expect(ultraRarePowerAddon).toBeDefined();
-    const rule = getEntityRuleStatus(
-      demo,
-      'killer_power_addons',
-      ultraRarePowerAddon!.slug,
-      ultraRarePowerAddon!.killerSlug,
-    );
-    expect(rule.status).toBe('banned');
+    const addon = Object.values(getCatalog().powerAddons)[0]!;
+    const killer = demo.killers[addon.killerSlug]!;
+    const ruleset = {
+      ...demo,
+      killers: {
+        ...demo.killers,
+        [addon.killerSlug]: {
+          ...killer,
+          rules: {
+            ...killer.rules,
+            killer_power_addons: { allowed: [], banned: [addon.slug], outOfPool: [] },
+          },
+        },
+      },
+    };
+    const status = (killerSlug: string | null) =>
+      getEntityRuleStatus(ruleset, 'killer_power_addons', addon.slug, killerSlug).status;
+    expect(status(addon.killerSlug)).toBe('banned');
+    expect(status(null)).toBe('allowed');
   });
 
   it('builds balancing context metadata for Build Sheet PNG export', () => {

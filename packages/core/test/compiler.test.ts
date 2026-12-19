@@ -138,9 +138,10 @@ killer_perks:
 
 describe('add-on rarities', () => {
   const files = workspace({
-    'general.yaml': 'killer:\n  power_addons: { ban_rarities: [ultra_rare] }\nsurvivor:\n  item_addons: { ban_rarities: [ultra_rare], allow: [gel_dressings] }\n',
+    'general.yaml': 'survivor:\n  item_addons: { ban_rarities: [ultra_rare], allow: [gel_dressings] }\n',
     'tiers/assignment.yaml': TIERS,
-    'tiers/a-tier.yaml': 'killer:\n  power_addons: { ban_rarities: [very_rare] }\n',
+    'tiers/a-tier.yaml': 'killer:\n  power_addons: { ban_rarities: [very_rare, ultra_rare] }\n',
+    'tiers/s-tier.yaml': 'killer:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
     'killers/the_trapper.yaml': 'power_addons: { allow: [bloody_coil] }\n',
     'killers/the_nurse.yaml': 'power_addons: { mode: whitelist, allow: [matchbox] }\n',
   });

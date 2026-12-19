@@ -24,7 +24,7 @@ export const MCP_SERVER_INFO = { name: 'rbd-sandbox', title: 'Ready by Daylight 
 
 const INSTRUCTIONS = `Tools for editing a Dead by Daylight competitive ruleset stored as YAML files.
 Entities are identified by slugs such as "dead_hard" or "the_nurse": look them up with catalog_search (any language) instead of guessing.
-Rules are layered: pool.yaml, then general.yaml, then the killer's tier, then the killer's own file. Use explain_killer_rules to see which file decides something before changing it.
+Rules are layered: pool.yaml, then general.yaml, then the killer's tier, then the killer's own file. Power add-on rules belong in tier or killer files; general.yaml rejects them. Use explain_killer_rules to see which file decides something before changing it.
 The mutate_* tools save to disk at once, keep YAML comments, and return the resulting diagnostics. Finish with diff_workspace to review the overall effect.`;
 
 // ---------------------------------------------------------------------------

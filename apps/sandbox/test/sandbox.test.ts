@@ -382,6 +382,10 @@ describe('MCP', () => {
     });
     expect(typo.isError).toBe(true);
     expect(JSON.parse(typo.content[0].text)).toMatchObject({ error: 'unknown_slug', suggestions: expect.arrayContaining(['kindred']) });
+    const general = { scope: { kind: 'general' }, category: 'killer_power_addons', action: 'ban', slugs: ['matchbox'] };
+    const misplaced = await callRaw('mutate_entity_rule', general);
+    expect(misplaced.isError).toBe(true);
+    expect(misplaced.content[0].text).toMatch(/use a tier or killer scope/);
     const invalid = await callRaw('mutate_team_constraints', { scope: { kind: 'general' }, itemTypeCaps: { medkit: 1 } });
     expect(invalid.isError).toBe(true);
     expect(await readWorkspaceFromDisk(dir)).toEqual(before);

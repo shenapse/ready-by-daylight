@@ -60,7 +60,7 @@ export const MUTATIONS = {
   }),
   entity_rule: define({
     description:
-      'Ban or allow perks, items, add-ons or offerings in one scope. "ban" and "allow" also remove a conflicting entry from the opposite list. "unban" and "unallow" only remove an entry, so that the inherited rule applies again. YAML comments are kept.',
+      'Ban or allow perks, items, add-ons or offerings in one scope. "ban" and "allow" also remove a conflicting entry from the opposite list. "unban" and "unallow" only remove an entry, so that the inherited rule applies again. Power add-ons (killer_power_addons) can only be restricted in a tier or killer scope, never in general. YAML comments are kept.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
@@ -128,7 +128,11 @@ export const MUTATIONS = {
         .optional()
         .describe('Text, or a map per language such as {"en": "...", "ja": "..."}.'),
       antiFacecampPermitted: z.boolean().nullable().optional(),
-      powerAddonBanRarities: z.array(z.enum(RARITIES)).nullable().optional(),
+      powerAddonBanRarities: z
+        .array(z.enum(RARITIES))
+        .nullable()
+        .optional()
+        .describe("Rarities of this killer's power add-ons to ban, on top of what the tier bans."),
     }),
     apply: (files, { killerSlug, ...patch }) => mutateKillerSettings(files, killerSlug, patch),
   }),
