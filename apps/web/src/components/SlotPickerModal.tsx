@@ -10,6 +10,7 @@ import type { AnyRuleset, RuleCategory } from '@rbd/core';
 import { Search, X, Ban, EyeOff, Trash2, Check } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getEntityRuleStatus, rarityBadgeClass, rarityBorderClass } from '../lib/buildState';
+import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { EntityIcon } from './EntityIcon';
 
 export interface SlotPickerConfig {
@@ -22,6 +23,12 @@ export interface SlotPickerConfig {
   ruleKillerSlug?: string | null;
   selectedSlug: string | null;
   allowClear?: boolean;
+  /** Replaces the default "unequip" wording of the clear button. */
+  clearLabel?: string;
+  /** Offers only these entities instead of the whole catalog category. */
+  allowedSlugs?: ReadonlySet<string>;
+  /** Extra badge shown on an option, such as a killer's tier. */
+  getBadge?: (slug: string) => ColorBadgeProps | undefined;
   onSelect: (slug: string | null) => void;
 }
 
@@ -47,13 +54,29 @@ export function SlotPickerModal({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const catalog = getCatalog();
 
+  const isOpen = config !== null;
+
+  // Give focus back to the button that opened the picker.
   useEffect(() => {
-    if (!config) return;
+    if (!isOpen) return;
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, [isOpen]);
+
+  // Depends on `isOpen` rather than `config`, so that a live ruleset update keeps the query.
+  useEffect(() => {
+    if (!isOpen) return;
     setQuery('');
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
     }, 30);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -61,11 +84,8 @@ export function SlotPickerModal({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [config, onClose]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   const items = useMemo(() => {
     if (!config) return [];
@@ -78,7 +98,10 @@ export function SlotPickerModal({
       limit: 400,
     });
 
-    const enriched = results.map((item) => {
+    const { allowedSlugs } = config;
+    const offered = allowedSlugs ? results.filter((item) => allowedSlugs.has(item.slug)) : results;
+
+    const enriched = offered.map((item) => {
       const ruleInfo = config.ruleCategory
         ? getEntityRuleStatus(ruleset, config.ruleCategory, item.slug, config.ruleKillerSlug)
         : { status: 'allowed' as const };
@@ -146,7 +169,7 @@ export function SlotPickerModal({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:text-rose-200"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                {t('crafter.picker.clearSlot')}
+                {config.clearLabel ?? t('crafter.picker.clearSlot')}
               </button>
             )}
             <button
@@ -208,6 +231,7 @@ export function SlotPickerModal({
               {items.map((item) => {
                 const isSelected = item.slug === config.selectedSlug;
                 const isRestricted = item.status !== 'allowed';
+                const badge = config.getBadge?.(item.slug);
                 return (
                   <button
                     key={item.slug}
@@ -259,6 +283,7 @@ export function SlotPickerModal({
                             {t('crafter.picker.badgeOutOfPool')}
                           </span>
                         )}
+                        {badge && <ColorBadge {...badge} />}
                         {item.rarity && (
                           <span
                             className={`rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize ${rarityBadgeClass(

@@ -29,7 +29,7 @@ import {
   Users,
 } from 'lucide-react';
 import { HumanGate } from '../components/HumanGate';
-import { KillerLoadoutCard, SurvivorLoadoutCard } from '../components/LoadoutCard';
+import { KillerLoadoutCard, SlotButton, SurvivorLoadoutCard } from '../components/LoadoutCard';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicRuleset } from '../lib/api';
@@ -38,6 +38,7 @@ import {
   createInitialBuild,
   downloadBlob,
   getDemoRuleset,
+  getSlotViolations,
   loadDraftFromStorage,
   normalizeBuild,
   saveDraftToStorage,
@@ -270,7 +271,21 @@ export function BuildCrafterPage(): React.JSX.Element {
         : build.againstKillerSlug ?? null;
 
     if (activeSlot.role === 'killer') {
-      if (build.mode === 'solo_survivor') return null;
+      if (build.mode === 'solo_survivor') {
+        // Not a loadout slot: the killer only decides which rules apply to the Survivor.
+        return {
+          title: t('crafter.survivor.againstKiller'),
+          category: 'killer',
+          role: 'killer',
+          ruleCategory: 'killers',
+          selectedSlug: build.againstKillerSlug ?? null,
+          clearLabel: t('crafter.survivor.anyKiller'),
+          onSelect: (slug) =>
+            setBuild((prev) =>
+              prev.mode === 'solo_survivor' ? { ...prev, againstKillerSlug: slug } : prev,
+            ),
+        };
+      }
       if (activeSlot.slotType === 'character') {
         return {
           title: t('crafter.killer.selectKiller'),
@@ -500,13 +515,11 @@ export function BuildCrafterPage(): React.JSX.Element {
     };
   }, [handleImportPngFile]);
 
-  const sortedKillers = useMemo(
-    () =>
-      Object.values(catalog.killers).sort((a, b) =>
-        resolveEntityName(a, gameLocale).localeCompare(resolveEntityName(b, gameLocale)),
-      ),
-    [catalog.killers, gameLocale],
-  );
+  const againstKiller =
+    build.mode === 'solo_survivor' && build.againstKillerSlug
+      ? catalog.killers[build.againstKillerSlug]
+      : undefined;
+  const againstKillerName = againstKiller ? resolveEntityName(againstKiller, gameLocale) : undefined;
 
   const complianceBadge = useMemo(() => {
     if (validation.violations.length > 0) {
@@ -816,28 +829,20 @@ export function BuildCrafterPage(): React.JSX.Element {
       {build.mode === 'solo_survivor' && (
         <div className="mx-auto max-w-2xl space-y-4">
           {/* Optional Facing Killer Context Selector */}
-          <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              {t('crafter.survivor.againstKiller')}
-            </label>
-            <select
-              value={build.againstKillerSlug ?? ''}
-              onChange={(e) =>
-                setBuild((prev) =>
-                  prev.mode === 'solo_survivor'
-                    ? { ...prev, againstKillerSlug: e.target.value || null }
-                    : prev,
-                )
-              }
-              className="w-full rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500/70 focus:outline-none"
-            >
-              <option value="">{t('crafter.survivor.anyKiller')}</option>
-              {sortedKillers.map((k) => (
-                <option key={k.slug} value={k.slug}>
-                  {resolveEntityName(k, gameLocale)}
-                </option>
-              ))}
-            </select>
+          <div className="grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
+            <SlotButton
+              label={t('crafter.survivor.againstKiller')}
+              emptyLabel={t('crafter.survivor.anyKiller')}
+              category="killer"
+              slug={build.againstKillerSlug}
+              displayName={againstKillerName}
+              role="killer"
+              violations={getSlotViolations(validation.violations, {
+                role: 'killer',
+                slotType: 'character',
+              })}
+              onClick={() => setActiveSlot({ role: 'killer', slotType: 'character' })}
+            />
           </div>
 
           <SurvivorLoadoutCard

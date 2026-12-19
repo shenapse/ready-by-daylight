@@ -20,7 +20,7 @@ interface SlotButtonProps {
   onClick: () => void;
 }
 
-function SlotButton({
+export function SlotButton({
   label,
   emptyLabel,
   category,
@@ -39,6 +39,7 @@ function SlotButton({
   return (
     <button
       type="button"
+      aria-haspopup="dialog"
       disabled={disabled}
       onClick={onClick}
       title={
