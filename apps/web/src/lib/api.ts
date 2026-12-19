@@ -241,7 +241,7 @@ export interface BundleUploadPayload {
   files?: BalancingFileMap;
   zipBase64?: string;
   versionTag?: string;
-  changelogMd?: string;
+  changelogMd?: LocalizedText;
 }
 
 export function previewBundle(
@@ -275,7 +275,7 @@ export function publishBundle(
 export function applyHotfix(
   orgSlug: string,
   rulesetSlug: string,
-  payload: { versionTag?: string; hotfix: HotfixOverlay; changelogMd?: string },
+  payload: { versionTag?: string; hotfix: HotfixOverlay; changelogMd?: LocalizedText },
 ): Promise<PublishBundleResponse> {
   return requestJson(
     `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/hotfix`,

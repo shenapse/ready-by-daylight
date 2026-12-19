@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText, type EntityCategory } from '@rbd/catalog';
+import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import {
   type AnyRuleset,
   type CompiledKiller,
@@ -15,6 +15,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   FileText,
   History,
@@ -22,13 +23,21 @@ import {
   Loader2,
   Lock,
   MapPin,
-  Search,
   Shield,
   Skull,
   Wrench,
 } from 'lucide-react';
+import { ChangelogCard } from '../components/ChangelogCard';
+import { CollapsibleNotes } from '../components/CollapsibleNotes';
+import { ColorBadge } from '../components/ColorBadge';
 import { EntityIcon } from '../components/EntityIcon';
 import { HumanGate } from '../components/HumanGate';
+import {
+  RuleCategoryPanel,
+  type RuleCategoryPanelProps,
+  type RuleListMode,
+} from '../components/RuleCategoryPanel';
+import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import {
   ApiClientError,
@@ -37,41 +46,13 @@ import {
   sandboxExportZipUrl,
 } from '../lib/api';
 import { downloadText, getDemoRuleset } from '../lib/buildState';
+import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
+import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
 import type { PublicRulesetDetailResponse } from '../lib/types';
 
 type ExplorerTab = 'killers' | 'general' | 'tiers' | 'changelog';
-
-const CATEGORY_INFO: Record<
-  RuleCategory,
-  { label: string; entityCategory: EntityCategory; role?: 'killer' | 'survivor' }
-> = {
-  survivor_perks: { label: 'Survivor Perks', entityCategory: 'perk', role: 'survivor' },
-  killer_perks: { label: 'Killer Perks', entityCategory: 'perk', role: 'killer' },
-  survivor_items: { label: 'Survivor Items', entityCategory: 'item', role: 'survivor' },
-  survivor_item_addons: { label: 'Item Add-ons', entityCategory: 'item_addon', role: 'survivor' },
-  killer_power_addons: { label: 'Power Add-ons', entityCategory: 'power_addon', role: 'killer' },
-  survivor_offerings: { label: 'Survivor Offerings', entityCategory: 'offering', role: 'survivor' },
-  killer_offerings: { label: 'Killer Offerings', entityCategory: 'offering', role: 'killer' },
-};
-
-function resolveCatalogEntity(category: RuleCategory, slug: string) {
-  const catalog = getCatalog();
-  switch (category) {
-    case 'survivor_perks':
-    case 'killer_perks':
-      return catalog.perks[slug];
-    case 'survivor_items':
-      return catalog.items[slug];
-    case 'survivor_item_addons':
-      return catalog.itemAddons[slug];
-    case 'killer_power_addons':
-      return catalog.powerAddons[slug];
-    case 'survivor_offerings':
-    case 'killer_offerings':
-      return catalog.offerings[slug];
-  }
-}
 
 export function BalancingExplorerPage(): React.JSX.Element {
   const { t } = useI18n();
@@ -94,10 +75,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<ExplorerTab>('killers');
-  const [killerFilter, setKillerFilter] = useState('');
   const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
   const [selectedCategory, setSelectedCategory] = useState<RuleCategory>('survivor_perks');
-  const [showListMode, setShowListMode] = useState<'banned' | 'allowed'>('banned');
+  const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
+  const [displayScale, setDisplayScale] = useState(loadDisplayScale);
+  const [killerPickerOpen, setKillerPickerOpen] = useState(false);
+  const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
 
   const loadPublic = useCallback(
@@ -151,26 +134,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     if (activeTab === 'general' && !showGeneral) setActiveTab('killers');
     if (activeTab === 'tiers' && !showTiers) setActiveTab('killers');
   }, [activeTab, showGeneral, showTiers]);
-
-  const killerEntries = useMemo(() => {
-    if (!activeRuleset) return [];
-    const q = killerFilter.trim().toLowerCase();
-    return Object.values(activeRuleset.killers)
-      .map((k) => {
-        const entity = catalog.killers[k.killerSlug];
-        const name = entity ? resolveEntityName(entity, gameLocale) : k.killerSlug;
-        const enName = entity?.names.en ?? k.killerSlug;
-        return { compiled: k, name, enName };
-      })
-      .filter(
-        (entry) =>
-          !q ||
-          entry.name.toLowerCase().includes(q) ||
-          entry.enName.toLowerCase().includes(q) ||
-          entry.compiled.killerSlug.includes(q),
-      )
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [activeRuleset, killerFilter, catalog.killers, gameLocale]);
 
   const selectedKiller: CompiledKiller | null = useMemo(() => {
     if (!activeRuleset) return null;
@@ -263,6 +226,64 @@ export function BalancingExplorerPage(): React.JSX.Element {
     }
     return map;
   }, [activeRuleset, gameLocale]);
+
+  const shownKillerSlug = selectedKiller?.killerSlug ?? null;
+  const killerEntity = shownKillerSlug ? catalog.killers[shownKillerSlug] : undefined;
+  const killerName = killerEntity
+    ? resolveEntityName(killerEntity, gameLocale)
+    : (shownKillerSlug ?? '');
+
+  const getTierBadge = useCallback(
+    (killerSlug: string) => {
+      const tierSlug = activeRuleset?.killers[killerSlug]?.tierSlug;
+      const tier = showTiers && tierSlug ? tierNameBySlug.get(tierSlug) : undefined;
+      return tier && { label: tier.name, color: tier.color };
+    },
+    [activeRuleset, showTiers, tierNameBySlug],
+  );
+  const selectedTierBadge = shownKillerSlug ? getTierBadge(shownKillerSlug) : undefined;
+
+  const killerPickerConfig: SlotPickerConfig | null = useMemo(() => {
+    if (!killerPickerOpen || !activeRuleset) return null;
+    return {
+      title: t('crafter.killer.selectKiller'),
+      category: 'killer',
+      role: 'killer',
+      ruleCategory: 'killers',
+      selectedSlug: shownKillerSlug,
+      allowClear: false,
+      allowedSlugs: new Set(Object.keys(activeRuleset.killers)),
+      getBadge: getTierBadge,
+      onSelect: (slug) => {
+        if (slug) setSelectedKillerSlug(slug);
+      },
+    };
+  }, [killerPickerOpen, activeRuleset, shownKillerSlug, getTierBadge, t]);
+  const closeKillerPicker = useCallback(() => setKillerPickerOpen(false), []);
+
+  const changelog = useMemo(
+    () =>
+      mergeChangelog(
+        activeRuleset?.changelog ?? [],
+        publicDetail?.versionTag,
+        publicDetail?.changelogMd,
+      ),
+    [activeRuleset, publicDetail],
+  );
+
+  // Shared by the Per-Killer and General tabs, so that switching tabs keeps the view.
+  const rulePanelProps: Omit<RuleCategoryPanelProps, 'scope' | 'categories'> = {
+    category: selectedCategory,
+    onCategoryChange: setSelectedCategory,
+    mode: showListMode,
+    onModeChange: setShowListMode,
+    scale: displayScale,
+    onScaleChange: (next) => {
+      setDisplayScale(next);
+      saveDisplayScale(next);
+    },
+    gameLocale,
+  };
 
   return (
     <div className="space-y-5">
@@ -484,408 +505,171 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
           {/* PER-KILLER RULES TAB */}
           {activeTab === 'killers' && selectedKiller && (
-            <div className="grid gap-4 lg:grid-cols-12">
-              {/* Killer Search Sidebar / Mobile Horizontal Strip */}
-              <div className="rounded-2xl border border-slate-800 bg-[#111623] p-3 lg:col-span-4 xl:col-span-3">
-                <div className="relative mb-2.5">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                  <input
-                    type="text"
-                    value={killerFilter}
-                    onChange={(e) => setKillerFilter(e.target.value)}
-                    placeholder={t('explorer.killer.searchPlaceholder')}
-                    className="w-full rounded-xl border border-slate-700/80 bg-[#0b0f19] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex gap-1.5 overflow-x-auto pb-1 lg:max-h-[65vh] lg:flex-col lg:overflow-y-auto">
-                  {killerEntries.map(({ compiled, name }) => {
-                    const active = compiled.killerSlug === selectedKiller.killerSlug;
-                    const tierInfo =
-                      showTiers && compiled.tierSlug
-                        ? tierNameBySlug.get(compiled.tierSlug)
-                        : undefined;
-                    return (
-                      <button
-                        key={compiled.killerSlug}
-                        type="button"
-                        onClick={() => setSelectedKillerSlug(compiled.killerSlug)}
-                        className={`flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition lg:w-full ${
-                          active
-                            ? 'border-rose-500/80 bg-rose-950/35 text-white'
-                            : 'border-slate-800/80 bg-[#0c101a] text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        <EntityIcon
-                          category="killer"
-                          slug={compiled.killerSlug}
-                          label={name}
-                          className="h-8 w-8 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-semibold">{name}</div>
-                          <div className="flex items-center gap-1.5 text-[10px]">
-                            {compiled.status !== 'allowed' && (
-                              <span className="font-bold uppercase text-rose-400">
-                                {t('explorer.killer.disabled')}
-                              </span>
-                            )}
-                            {tierInfo && (
-                              <span
-                                className="rounded px-1.5 py-0.2 font-semibold text-slate-100"
-                                style={{
-                                  backgroundColor: tierInfo.color
-                                    ? `${tierInfo.color}33`
-                                    : '#1e293b',
-                                }}
-                              >
-                                {tierInfo.name}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Selected Killer Rule Details */}
-              <div className="space-y-4 lg:col-span-8 xl:col-span-9">
-                <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="flex items-center gap-3">
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <h2 className="min-w-0">
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      title={t('explorer.killer.change')}
+                      onClick={() => setKillerPickerOpen(true)}
+                      className="group flex max-w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0b0f19] p-2 pr-3 text-left transition hover:border-rose-500/70 hover:bg-[#161d2e]"
+                    >
                       <EntityIcon
                         category="killer"
                         slug={selectedKiller.killerSlug}
-                        label={
-                          catalog.killers[selectedKiller.killerSlug]
-                            ? resolveEntityName(
-                                catalog.killers[selectedKiller.killerSlug]!,
-                                gameLocale,
-                              )
-                            : selectedKiller.killerSlug
-                        }
-                        className="h-14 w-14"
+                        label={killerName}
+                        alt=""
+                        className="h-14 w-14 shrink-0"
                       />
-                      <div>
-                        <h2 className="text-lg font-bold text-white">
-                          {catalog.killers[selectedKiller.killerSlug]
-                            ? resolveEntityName(
-                                catalog.killers[selectedKiller.killerSlug]!,
-                                gameLocale,
-                              )
-                            : selectedKiller.killerSlug}
-                        </h2>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
-                              selectedKiller.status === 'allowed'
-                                ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
-                                : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
-                            }`}
-                          >
-                            {selectedKiller.status === 'allowed' ? (
-                              <>
-                                <CheckCircle2 className="h-3 w-3" />
-                                {t('explorer.killer.permitted')}
-                              </>
-                            ) : (
-                              <>
-                                <Ban className="h-3 w-3" />
-                                {t('explorer.killer.disabled')}
-                              </>
-                            )}
-                          </span>
-
-                          <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
-                            {t('explorer.killer.antiFacecamp')}:{' '}
-                            <strong
-                              className={
-                                selectedKiller.antiFacecampPermitted
-                                  ? 'text-emerald-300'
-                                  : 'text-slate-400'
-                              }
-                            >
-                              {selectedKiller.antiFacecampPermitted
-                                ? t('explorer.killer.permitted')
-                                : t('explorer.killer.disabled')}
-                            </strong>
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Notes */}
-                  {selectedKiller.notes && (
-                    <div className="mt-4 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-sm text-slate-200">
-                      <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        {t('explorer.killer.notes')}
-                      </div>
-                      <p className="whitespace-pre-wrap">
-                        {resolveLocalizedText(selectedKiller.notes, gameLocale)}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Maps + Team Constraints */}
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
-                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        <MapPin className="h-3.5 w-3.5 text-sky-400" />
-                        {t('explorer.killer.maps')}
-                      </div>
-                      {!selectedKiller.mapsRestricted ? (
-                        <p className="text-xs text-slate-300">{t('explorer.killer.allMaps')}</p>
+                      <span className="min-w-0">
+                        <span className="block break-words text-lg font-bold text-white">
+                          {killerName}
+                        </span>
+                        <span className="block text-xs font-normal text-slate-400 group-hover:text-rose-300">
+                          {t('explorer.killer.change')}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-rose-300"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {selectedTierBadge && <ColorBadge {...selectedTierBadge} />}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
+                        selectedKiller.status === 'allowed'
+                          ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+                          : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
+                      }`}
+                    >
+                      {selectedKiller.status === 'allowed' ? (
+                        <>
+                          <CheckCircle2 className="h-3 w-3" />
+                          {t('explorer.killer.permitted')}
+                        </>
                       ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {selectedKiller.maps.allowed.map((mapSlug) => (
-                            <span
-                              key={mapSlug}
-                              className="rounded-md border border-sky-500/30 bg-sky-950/40 px-2 py-0.5 text-xs text-sky-200"
-                            >
-                              {catalog.maps[mapSlug]
-                                ? resolveEntityName(catalog.maps[mapSlug]!, gameLocale)
-                                : mapSlug}
-                            </span>
-                          ))}
-                        </div>
+                        <>
+                          <Ban className="h-3 w-3" />
+                          {t('explorer.killer.disabled')}
+                        </>
                       )}
-                    </div>
+                    </span>
 
-                    <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
-                      <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        {t('explorer.constraints.maxRepetition')}
-                      </div>
-                      <div className="font-mono text-sm font-bold text-slate-100">
-                        {selectedKiller.teamConstraints.maxPerkRepetition} / 4
-                      </div>
-                      {Object.keys(selectedKiller.teamConstraints.itemTypeCaps).length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {Object.entries(selectedKiller.teamConstraints.itemTypeCaps).map(
-                            ([itemType, cap]) => (
-                              <span
-                                key={itemType}
-                                className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300"
-                              >
-                                {itemType}: max {cap}
-                              </span>
-                            ),
-                          )}
-                        </div>
-                      )}
-                    </div>
+                    <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+                      {t('explorer.killer.antiFacecamp')}:{' '}
+                      <strong
+                        className={
+                          selectedKiller.antiFacecampPermitted
+                            ? 'text-emerald-300'
+                            : 'text-slate-400'
+                        }
+                      >
+                        {selectedKiller.antiFacecampPermitted
+                          ? t('explorer.killer.permitted')
+                          : t('explorer.killer.disabled')}
+                      </strong>
+                    </span>
                   </div>
-
-                  {/* Combos */}
-                  {(selectedKiller.survivorCombos.length > 0 ||
-                    selectedKiller.survivorTeamCombos.length > 0 ||
-                    selectedKiller.killerCombos.length > 0) && (
-                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                      {selectedKiller.survivorCombos.length > 0 && (
-                        <div className="rounded-xl border border-rose-900/40 bg-rose-950/15 p-3 text-xs">
-                          <div className="mb-1.5 font-bold uppercase tracking-wider text-rose-300">
-                            {t('explorer.constraints.comboBans')} (Survivor)
-                          </div>
-                          <ul className="space-y-1 text-rose-100">
-                            {selectedKiller.survivorCombos.map((c, idx) => (
-                              <li key={idx}>
-                                {c.perks
-                                  .map((p) =>
-                                    catalog.perks[p]
-                                      ? resolveEntityName(catalog.perks[p]!, gameLocale)
-                                      : p,
-                                  )
-                                  .join(' + ')}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {selectedKiller.survivorTeamCombos.length > 0 && (
-                        <div className="rounded-xl border border-amber-900/40 bg-amber-950/15 p-3 text-xs">
-                          <div className="mb-1.5 font-bold uppercase tracking-wider text-amber-300">
-                            {t('explorer.constraints.teamComboBans')}
-                          </div>
-                          <ul className="space-y-1 text-amber-100">
-                            {selectedKiller.survivorTeamCombos.map((c, idx) => (
-                              <li key={idx}>
-                                {c.perks
-                                  .map((p) =>
-                                    catalog.perks[p]
-                                      ? resolveEntityName(catalog.perks[p]!, gameLocale)
-                                      : p,
-                                  )
-                                  .join(' + ')}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {selectedKiller.killerCombos.length > 0 && (
-                        <div className="rounded-xl border border-rose-900/40 bg-rose-950/15 p-3 text-xs">
-                          <div className="mb-1.5 font-bold uppercase tracking-wider text-rose-300">
-                            {t('explorer.constraints.comboBans')} (Killer)
-                          </div>
-                          <ul className="space-y-1 text-rose-100">
-                            {selectedKiller.killerCombos.map((c, idx) => (
-                              <li key={idx}>
-                                {c.perks
-                                  .map((p) =>
-                                    catalog.perks[p]
-                                      ? resolveEntityName(catalog.perks[p]!, gameLocale)
-                                      : p,
-                                  )
-                                  .join(' + ')}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
 
-                {/* Category Rule Matrix */}
-                <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      {RULE_CATEGORIES.map((cat) => {
-                        const eff = selectedKiller.rules[cat];
-                        const active = selectedCategory === cat;
-                        return (
-                          <button
-                            key={cat}
-                            type="button"
-                            onClick={() => setSelectedCategory(cat)}
-                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                              active
-                                ? 'border-rose-500/80 bg-rose-600 text-white'
-                                : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            {CATEGORY_INFO[cat].label}{' '}
-                            <span className="opacity-75">({eff.banned.length})</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                {/* Notes */}
+                {selectedKiller.notes && (
+                  <div className="mt-4">
+                    <CollapsibleNotes
+                      key={selectedKiller.killerSlug}
+                      text={resolveLocalizedText(selectedKiller.notes, gameLocale)}
+                    />
+                  </div>
+                )}
 
-                    <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setShowListMode('banned')}
-                        className={`rounded-md px-2.5 py-1 font-semibold ${
-                          showListMode === 'banned'
-                            ? 'bg-rose-600 text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {t('explorer.killer.bannedCount', {
-                          count: selectedKiller.rules[selectedCategory].banned.length,
-                        })}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowListMode('allowed')}
-                        className={`rounded-md px-2.5 py-1 font-semibold ${
-                          showListMode === 'allowed'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {t('explorer.killer.allowedCount', {
-                          count: selectedKiller.rules[selectedCategory].allowed.length,
-                        })}
-                      </button>
+                {/* Maps + Team Constraints */}
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      <MapPin className="h-3.5 w-3.5 text-sky-400" />
+                      {t('explorer.killer.maps')}
                     </div>
+                    {!selectedKiller.mapsRestricted ? (
+                      <p className="text-xs text-slate-300">{t('explorer.killer.allMaps')}</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedKiller.maps.allowed.map((mapSlug) => (
+                          <span
+                            key={mapSlug}
+                            className="rounded-md border border-sky-500/30 bg-sky-950/40 px-2 py-0.5 text-xs text-sky-200"
+                          >
+                            {catalog.maps[mapSlug]
+                              ? resolveEntityName(catalog.maps[mapSlug]!, gameLocale)
+                              : mapSlug}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {(() => {
-                    const slugs =
-                      showListMode === 'banned'
-                        ? selectedKiller.rules[selectedCategory].banned
-                        : selectedKiller.rules[selectedCategory].allowed;
-                    const info = CATEGORY_INFO[selectedCategory];
-                    if (slugs.length === 0) {
-                      return (
-                        <p className="py-6 text-center text-sm text-slate-500">
-                          {t('common.none')}
-                        </p>
-                      );
-                    }
-                    return (
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                        {slugs.map((slug) => {
-                          const entity = resolveCatalogEntity(selectedCategory, slug);
-                          const displayName = entity
-                            ? resolveEntityName(entity, gameLocale)
-                            : slug;
-                          const rarity =
-                            entity && 'rarity' in entity ? entity.rarity : undefined;
-                          const itemType =
-                            entity && 'itemType' in entity ? entity.itemType : undefined;
-                          return (
-                            <div
-                              key={slug}
-                              className={`flex items-center gap-2.5 rounded-xl border p-2 ${
-                                showListMode === 'banned'
-                                  ? 'border-rose-900/50 bg-rose-950/15'
-                                  : 'border-slate-800/90 bg-[#0d1220]'
-                              }`}
+                  <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      {t('explorer.constraints.maxRepetition')}
+                    </div>
+                    <div className="font-mono text-sm font-bold text-slate-100">
+                      {selectedKiller.teamConstraints.maxPerkRepetition} / 4
+                    </div>
+                    {Object.keys(selectedKiller.teamConstraints.itemTypeCaps).length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {Object.entries(selectedKiller.teamConstraints.itemTypeCaps).map(
+                          ([itemType, cap]) => (
+                            <span
+                              key={itemType}
+                              className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300"
                             >
-                              <EntityIcon
-                                category={info.entityCategory}
-                                slug={slug}
-                                rarity={rarity}
-                                role={info.role}
-                                itemType={itemType}
-                                label={displayName}
-                                className="h-9 w-9 shrink-0"
-                              />
-                              <div className="min-w-0">
-                                <div className="truncate text-xs font-semibold text-slate-100">
-                                  {displayName}
-                                </div>
-                                <div className="truncate font-mono text-[10px] text-slate-500">
-                                  {slug}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
+                              {itemType}: max {cap}
+                            </span>
+                          ),
+                        )}
                       </div>
-                    );
-                  })()}
+                    )}
+                  </div>
                 </div>
               </div>
+
+              <RuleCategoryPanel
+                {...rulePanelProps}
+                scope={selectedKiller}
+                categories={RULE_CATEGORIES}
+              />
             </div>
           )}
 
           {/* GENERAL RULES TAB */}
           {activeTab === 'general' && showGeneral && activeRuleset.general && (
-            <div className="rounded-2xl border border-slate-800 bg-[#111623] p-5 space-y-4">
+            <div className="space-y-4">
               {activeRuleset.general.notes && (
-                <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-4 text-sm text-slate-200">
-                  {resolveLocalizedText(activeRuleset.general.notes, gameLocale)}
-                </div>
+                <CollapsibleNotes
+                  key={sourceKey}
+                  text={resolveLocalizedText(activeRuleset.general.notes, gameLocale)}
+                />
               )}
 
-              {activeRuleset.baseline && (
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
-                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-400">
-                      {t('explorer.constraints.maxRepetition')}
-                    </h3>
-                    <p className="font-mono text-lg font-bold text-slate-100">
-                      {activeRuleset.baseline.teamConstraints.maxPerkRepetition} / 4
-                    </p>
+              {activeRuleset.baseline ? (
+                <>
+                  <div className="flex flex-wrap gap-x-10 gap-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+                    <div>
+                      <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-400">
+                        {t('explorer.constraints.maxRepetition')}
+                      </h3>
+                      <p className="font-mono text-lg font-bold text-slate-100">
+                        {activeRuleset.baseline.teamConstraints.maxPerkRepetition} / 4
+                      </p>
+                    </div>
                     {Object.keys(activeRuleset.baseline.teamConstraints.itemTypeCaps).length > 0 && (
-                      <div className="mt-3">
-                        <div className="mb-1 text-xs font-semibold text-slate-400">
+                      <div>
+                        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-400">
                           {t('explorer.constraints.itemCaps')}
-                        </div>
+                        </h3>
                         <div className="flex flex-wrap gap-1.5">
                           {Object.entries(activeRuleset.baseline.teamConstraints.itemTypeCaps).map(
                             ([k, v]) => (
@@ -902,22 +686,16 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     )}
                   </div>
 
-                  <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
-                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-400">
-                      Baseline Bans Summary
-                    </h3>
-                    <div className="space-y-1.5 text-xs text-slate-300">
-                      {RULE_CATEGORIES.map((cat) => (
-                        <div key={cat} className="flex justify-between">
-                          <span>{CATEGORY_INFO[cat].label}</span>
-                          <span className="font-mono text-rose-300">
-                            {activeRuleset.baseline!.rules[cat].banned.length} banned
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                  <RuleCategoryPanel
+                    {...rulePanelProps}
+                    scope={activeRuleset.baseline}
+                    categories={GENERAL_RULE_CATEGORIES}
+                  />
+                </>
+              ) : (
+                <p className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
+                  {t('explorer.general.noBaseline')}
+                </p>
               )}
             </div>
           )}
@@ -978,52 +756,31 @@ export function BalancingExplorerPage(): React.JSX.Element {
           {/* CHANGELOG TAB */}
           {activeTab === 'changelog' && (
             <div className="space-y-3">
-              {publicDetail?.changelogMd && (
-                <div className="rounded-2xl border border-rose-500/30 bg-[#111623] p-5">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="font-mono text-sm font-bold text-rose-300">
-                      {publicDetail.versionTag}
-                    </span>
-                    <span className="text-xs text-slate-400">Release Notes</span>
-                  </div>
-                  <pre className="whitespace-pre-wrap font-sans text-sm text-slate-200">
-                    {publicDetail.changelogMd}
-                  </pre>
-                </div>
-              )}
-              {activeRuleset.changelog.length === 0 && !publicDetail?.changelogMd ? (
+              {changelog.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
                   {t('common.none')}
                 </div>
               ) : (
-                activeRuleset.changelog.map((entry, idx) => (
-                  <div
-                    key={`${entry.version}-${idx}`}
-                    className="rounded-2xl border border-slate-800 bg-[#111623] p-5"
-                  >
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold text-slate-100">
-                          {entry.version}
-                        </span>
-                        {entry.title && (
-                          <span className="text-sm font-semibold text-slate-200">
-                            {resolveLocalizedText(entry.title, gameLocale)}
-                          </span>
-                        )}
-                      </div>
-                      {entry.date && (
-                        <span className="font-mono text-xs text-slate-500">{entry.date}</span>
-                      )}
-                    </div>
-                    <pre className="whitespace-pre-wrap font-sans text-sm text-slate-300">
-                      {entry.body}
-                    </pre>
-                  </div>
+                changelog.map((entry, idx) => (
+                  <ChangelogCard
+                    key={`${sourceKey}-${entry.version}-${idx}`}
+                    entry={entry}
+                    gameLocale={gameLocale}
+                    isCurrent={entry.version === publicDetail?.versionTag}
+                  />
                 ))
               )}
             </div>
           )}
+
+          <SlotPickerModal
+            config={killerPickerConfig}
+            ruleset={activeRuleset}
+            gameLocale={gameLocale}
+            hideBanned={hideBannedKillers}
+            onToggleHideBanned={setHideBannedKillers}
+            onClose={closeKillerPicker}
+          />
         </>
       )}
     </div>
