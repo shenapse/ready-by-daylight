@@ -1,6 +1,10 @@
 import type { GameCatalog } from '@rbd/catalog';
 import type { BuildLoadout, BuildValidationResult } from '@rbd/core';
-import { DEFAULT_PIXEL_RATIO, computeBuildSheetLayout } from './layout.js';
+import {
+  type BuildSheetDisplayOptions,
+  DEFAULT_PIXEL_RATIO,
+  computeBuildSheetLayout,
+} from './layout.js';
 import {
   type BuildSheetBalancingContext,
   type BuildSheetComplianceSummary,
@@ -32,6 +36,8 @@ export interface RenderBuildSheetOptions {
   compliance?: BuildSheetComplianceSummary;
   catalog?: GameCatalog;
   pixelRatio?: number;
+  /** Omitted settings use `DEFAULT_SHEET_DISPLAY`. */
+  display?: Partial<BuildSheetDisplayOptions>;
   icons?: Record<string, CanvasImageSourceLike>;
   /** Optional canvas factory for custom environments (`OffscreenCanvas`, tests, etc.). */
   createCanvas?: (width: number, height: number) => CanvasLike;
@@ -178,32 +184,25 @@ export async function renderBuildSheetPng(
 ): Promise<RenderBuildSheetResult> {
   const metadata = createBuildSheetMetadataPayload(options);
   const pixelRatio = options.pixelRatio ?? DEFAULT_PIXEL_RATIO;
-  const layout = computeBuildSheetLayout(metadata, {
+  const layoutOptions = {
     catalog: options.catalog,
     locale: metadata.locale,
     pixelRatio,
     validation: options.validation,
-  });
+    display: options.display,
+  };
 
-  const canvas = options.createCanvas
-    ? options.createCanvas(layout.physicalWidth, layout.physicalHeight)
-    : createDefaultCanvas(layout.physicalWidth, layout.physicalHeight);
-
-  canvas.width = layout.physicalWidth;
-  canvas.height = layout.physicalHeight;
-
+  // The sheet's height depends on how its text wraps, so the canvas gets its size after measuring.
+  const canvas = (options.createCanvas ?? createDefaultCanvas)(1, 1);
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Failed to acquire 2D rendering context from canvas.');
   }
+  const layout = computeBuildSheetLayout(metadata, { ...layoutOptions, measurer: ctx });
+  canvas.width = layout.physicalWidth;
+  canvas.height = layout.physicalHeight;
 
-  renderBuildSheetToContext(ctx, metadata, {
-    catalog: options.catalog,
-    locale: metadata.locale,
-    pixelRatio,
-    validation: options.validation,
-    icons: options.icons,
-  });
+  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons: options.icons });
 
   const rawPngBytes = await canvasToPngBytes(canvas);
   const bytes = embedBuildMetadataInPng(rawPngBytes, metadata);

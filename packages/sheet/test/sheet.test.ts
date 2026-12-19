@@ -6,18 +6,17 @@ import {
   type Canvas2DContextLike,
   type CanvasImageSourceLike,
   type CanvasLike,
-  FULL_SQUAD_SHEET_HEIGHT,
-  FULL_SQUAD_SHEET_WIDTH,
   PngCodecError,
   SHEET_METADATA_KEYWORD,
-  SOLO_SHEET_HEIGHT,
-  SOLO_SHEET_WIDTH,
-  SURVIVOR_SQUAD_SHEET_HEIGHT,
+  SHEET_DISPLAY_RANGES,
+  SHEET_WIDTH,
+  type SlotVisualLayout,
   computeBuildSheetLayout,
   crc32,
   createPngChunk,
   embedBuildMetadataInPng,
   extractBuildMetadataFromPng,
+  normalizeSheetDisplay,
   parsePngChunks,
   readBuildSheetFromBlob,
   renderBuildSheetPng,
@@ -479,162 +478,172 @@ describe('PNG iTXt metadata codec', () => {
 // ---------------------------------------------------------------------------
 
 describe('Build sheet layout and Canvas 2D renderer', () => {
-  it('computes expected dimensions and renders solo_killer compliant build (en)', () => {
-    const layout = computeBuildSheetLayout(SOLO_KILLER_PAYLOAD);
-    expect(layout.width).toBe(SOLO_SHEET_WIDTH);
-    expect(layout.height).toBe(SOLO_SHEET_HEIGHT);
-    expect(layout.physicalWidth).toBe(SOLO_SHEET_WIDTH * 2);
-    expect(layout.physicalHeight).toBe(SOLO_SHEET_HEIGHT * 2);
-    expect(layout.rows).toHaveLength(1);
-    expect(layout.rows[0]?.perkSlots).toHaveLength(4);
-    expect(layout.rows[0]?.addonSlots).toHaveLength(2);
-
+  const drawnTexts = (
+    payload: BuildSheetMetadataPayload,
+    options?: Parameters<typeof renderBuildSheetToContext>[2],
+  ): string[] => {
     const ctx = new MockCanvas2DContext();
-    renderBuildSheetToContext(ctx, SOLO_KILLER_PAYLOAD);
+    renderBuildSheetToContext(ctx, payload, options);
+    return ctx.texts.map(({ text }) => text);
+  };
 
+  it('draws only the title, balancing, nickname, monograms and footer by default', () => {
+    const ctx = new MockCanvas2DContext();
+    const layout = renderBuildSheetToContext(ctx, SOLO_KILLER_PAYLOAD);
+    expect([layout.physicalWidth, layout.physicalHeight]).toEqual([layout.width * 2, layout.height * 2]);
     expect(ctx.scales).toContainEqual([2, 2]);
     // Rotated 45° diamond perks drawn
     expect(ctx.rotations.some((r) => Math.abs(r - Math.PI / 4) < 1e-6)).toBe(true);
 
-    const drawn = ctx.allTextJoined();
-    expect(drawn).toContain('Trapper Finals Set 1');
-    expect(drawn).toContain('SOLO KILLER');
-    expect(drawn).toContain('DbD Competitive League / Season 12 Main @ v1.4.2');
-    expect(drawn).toContain('COMPLIANT');
-    expect(drawn).toContain('The Trapper');
-    expect(drawn).toContain('Hex: Ruin');
-    expect(drawn).toContain('Barbecue & Chilli');
-    expect(drawn).toContain('Iridescent Stone');
-    expect(drawn).toContain('Ebony Memento Mori');
-    expect(drawn).toContain('Drop this PNG onto Ready by Daylight to import & edit');
+    const row = layout.rows[0]!;
+    const slots = [row.characterSlot, ...row.perkSlots, ...row.addonSlots, row.offeringSlot];
+    expect(ctx.texts.map(({ text }) => text).sort()).toEqual(
+      [
+        'Trapper Finals Set 1',
+        'DbD Competitive League / Season 12 Main @ v1.4.2',
+        'Kuro',
+        ...slots.map((slot) => slot.monogram),
+        '2026-12-19 14:30 UTC',
+        'Drop this PNG onto Ready by Daylight to import & edit',
+      ].sort(),
+    );
   });
 
-  it('renders solo_survivor unrestricted build with VS killer badge and item/addon slots (en)', () => {
-    const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD);
-
-    expect(layout.width).toBe(SOLO_SHEET_WIDTH);
-    expect(layout.height).toBe(SOLO_SHEET_HEIGHT);
-    expect(layout.rows[0]?.itemSlot?.slug).toBe('ranger_med_kit');
-    expect(layout.header.againstKillerChip?.label).toBe('VS The Wraith');
-
-    const drawn = ctx.allTextJoined();
-    expect(drawn).toContain('Survivor Build Sheet');
-    expect(drawn).toContain('SOLO SURVIVOR');
-    expect(drawn).toContain('UNRESTRICTED');
-    expect(drawn).toContain('VS The Wraith');
-    expect(drawn).toContain('Dwight Fairfield');
-    expect(drawn).toContain('Dead Hard');
-    expect(drawn).toContain('Unbreakable');
-    expect(drawn).toContain('Ranger Med-Kit');
-    expect(drawn).toContain('Styptic Agent');
-    expect(drawn).toContain('Sacrificial Ward');
+  it.each([
+    ['en', 'Build sheet'],
+    ['ja', 'ビルドシート'],
+  ])('draws no placeholder texts for empty slots or a missing balancing (%s)', (locale, title) => {
+    const texts = drawnTexts({
+      ...SURVIVOR_SQUAD_PAYLOAD,
+      locale,
+      build: { mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors: [] },
+    }, { display: { showPerkNames: true, showEquipmentNames: true } });
+    // The last two are the footer.
+    expect(texts.slice(0, -2)).toEqual([title]);
   });
 
-  it('renders full_squad build in Japanese (ja) with violation highlights and localized labels', () => {
-    if (FULL_SQUAD_JA_PAYLOAD.build.mode !== 'full_squad') {
-      throw new Error('Expected full_squad fixture');
-    }
-    // Run real @rbd/core validateBuild on a build with duplicate perk & wrong-killer add-on
-    const buildWithBaseViolations = {
-      ...FULL_SQUAD_JA_PAYLOAD.build,
-      killer: {
-        ...FULL_SQUAD_JA_PAYLOAD.build.killer,
-        perks: ['hex_ruin', 'hex_ruin', 'agitation', 'sloppy_butcher'],
-        addons: ['bone_clapper', 'honing_stone'], // bone_clapper belongs to The Wraith!
-      },
-    };
-    const validation = validateBuild(buildWithBaseViolations, null, undefined, { locale: 'ja' });
-    expect(validation.isValid).toBe(false);
-    expect(validation.violations.length).toBeGreaterThanOrEqual(2);
-
-    const payload: BuildSheetMetadataPayload = {
-      ...FULL_SQUAD_JA_PAYLOAD,
-      build: buildWithBaseViolations,
-      compliance: {
-        status: 'violations',
-        violationCount: validation.violations.length,
-        summaryMessages: validation.violations.map((v) => v.message),
-      },
-    };
-
-    const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, payload, { validation });
-
-    expect(layout.width).toBe(FULL_SQUAD_SHEET_WIDTH);
-    expect(layout.height).toBe(FULL_SQUAD_SHEET_HEIGHT);
-    expect(layout.rows).toHaveLength(5); // 1 Killer + 4 Survivors
-    expect(layout.rows[0]?.perkSlots[0]?.hasViolation).toBe(true);
-    expect(layout.rows[0]?.perkSlots[1]?.hasViolation).toBe(true);
-    expect(layout.rows[0]?.addonSlots[0]?.hasViolation).toBe(true);
-
-    const drawn = ctx.allTextJoined();
-    expect(drawn).toContain('決勝戦マッチA — トラッパー編成');
-    expect(drawn).toContain('フルマッチ');
-    expect(drawn).toContain(`${validation.violations.length}件の違反`);
-    expect(drawn).toContain('日本大会リーグ / ウィンターカップ @ v2.0.0');
-    expect(drawn).toContain('トラッパー');
-    expect(drawn).toContain('呪術：破滅');
-    expect(drawn).toContain('デッド・ハード');
-    expect(drawn).toContain('全力疾走');
-    expect(drawn).toContain('しなやか');
-    expect(drawn).toContain('スマートな着地');
-    expect(drawn).toContain('このPNGをReady by Daylightにドロップして編集');
-    // Violation exclamation badges rendered
-    expect(ctx.texts.some((t) => t.text === '!')).toBe(true);
-  });
-
-  it('renders survivor_squad as four Survivor cards without a Killer card', () => {
+  it('keeps the balancing name at the top right when there are violations', () => {
     const validation = validateBuild({
       mode: 'survivor_squad',
       survivors: [...SQUAD_SURVIVORS.slice(0, 3), { perks: ['hope', 'hope'], addons: [] }],
     });
+    const payload: BuildSheetMetadataPayload = {
+      ...SURVIVOR_SQUAD_PAYLOAD,
+      balancing: SOLO_KILLER_PAYLOAD.balancing,
+      compliance: { status: 'violations', violationCount: 1, summaryMessages: ['Hope is equipped twice.'] },
+    };
     const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, SURVIVOR_SQUAD_PAYLOAD, { validation });
+    const layout = renderBuildSheetToContext(ctx, payload, { validation });
 
-    expect([layout.width, layout.height]).toEqual([FULL_SQUAD_SHEET_WIDTH, SURVIVOR_SQUAD_SHEET_HEIGHT]);
-    expect(layout.rows.map(({ role, survivorIndex }) => [role, survivorIndex])).toEqual([
-      ['survivor', 0],
-      ['survivor', 1],
-      ['survivor', 2],
-      ['survivor', 3],
-    ]);
-    // Cards start right below the header and end above the footer, which stays on the sheet.
-    const { header, footer, rows } = layout;
-    expect(rows[0]!.bounds.y - (header.bounds.y + header.bounds.height)).toBeLessThan(20);
-    expect(rows[3]!.bounds.y + rows[3]!.bounds.height).toBeLessThan(footer.bounds.y);
-    expect(footer.bounds.y + footer.bounds.height).toBeLessThan(layout.height);
-    expect(rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
-
-    const drawn = ctx.allTextJoined();
-    for (const text of ['Survivor Squad Build Sheet', 'SURVIVOR SQUAD', 'VS The Wraith', 'Yui Kimura']) {
-      expect(drawn).toContain(text);
-    }
-    expect(drawn).not.toContain('KILLER');
+    const { bounds } = layout.header;
+    const balancing = ctx.texts.find(({ x }) => x === bounds.x + bounds.width)!;
+    expect(balancing.text).toBe('DbD Competitive League / Season 12 Main @ v1.4.2');
+    expect(layout.rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
+    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(2);
+    expect(ctx.allTextJoined()).toContain('Hope is equipped twice.');
+    expect(layout.footer.violationsBox).toBeDefined();
+    expect(computeBuildSheetLayout(SURVIVOR_SQUAD_PAYLOAD).footer.violationsBox).toBeUndefined();
   });
 
-  it('renders an empty survivor_squad in Japanese without an opponent badge', () => {
+  it('shortens a long title and ruleset name so that they do not overlap', () => {
     const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, {
-      ...SURVIVOR_SQUAD_PAYLOAD,
-      locale: 'ja',
-      build: { mode: 'survivor_squad', survivors: [] },
-    });
-    expect(layout.rows).toHaveLength(4);
-    expect(layout.rows.every((row) => row.characterSlot.isEmpty)).toBe(true);
-    expect(layout.header.againstKillerChip).toBeUndefined();
-    expect(ctx.allTextJoined()).toContain('サバイバーチーム ビルドシート');
-  });
-
-  it('keeps the opponent badge when the ruleset name is too long to fit', () => {
-    const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, {
-      ...SURVIVOR_SQUAD_PAYLOAD,
+    renderBuildSheetToContext(ctx, {
+      ...SOLO_KILLER_PAYLOAD,
+      title: 'Long title '.repeat(20),
       balancing: { rulesetSlug: 'long', rulesetName: 'Very Long Ruleset Name '.repeat(20) },
     });
-    const badge = ctx.texts.find(({ text }) => text === 'VS The Wraith')!;
-    ctx.font = badge.font;
-    expect(badge.x + ctx.measureText(badge.text).width).toBeLessThan(layout.header.compliancePill.bounds.x);
+    const widthOf = (entry: (typeof ctx.texts)[number]) => {
+      ctx.font = entry.font;
+      return ctx.measureText(entry.text).width;
+    };
+    const title = ctx.texts.find(({ text }) => text.startsWith('Long title'))!;
+    const balancing = ctx.texts.find(({ text }) => text.startsWith('Very Long'))!;
+    expect(title.x + widthOf(title)).toBeLessThan(balancing.x - widthOf(balancing));
+  });
+
+  it('shows perk names and equipment names independently', () => {
+    const perkOnly = drawnTexts(SOLO_SURVIVOR_PAYLOAD, { display: { showPerkNames: true } }).join(' ');
+    expect(perkOnly).toContain('Dead Hard');
+    expect(perkOnly).not.toContain('Med-Kit');
+    const equipmentOnly = drawnTexts(SOLO_SURVIVOR_PAYLOAD, { display: { showEquipmentNames: true } }).join(' ');
+    expect(equipmentOnly).toContain('Styptic');
+    expect(equipmentOnly).not.toContain('Dead Hard');
+    expect(`${perkOnly} ${equipmentOnly}`).not.toMatch(/Dwight|Wraith/);
+
+    const japanese = drawnTexts(FULL_SQUAD_JA_PAYLOAD, { display: { showPerkNames: true } });
+    expect(japanese).toContain('呪術：破滅');
+  });
+
+  it('applies the font size to the names', () => {
+    const ctx = new MockCanvas2DContext();
+    renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD, {
+      display: { showPerkNames: true, nameFontSize: 20 },
+    });
+    expect(ctx.texts.find(({ text }) => text === 'Dead Hard')?.font).toContain(' 20px ');
+  });
+
+  // Every setting at its extremes, in every build mode
+  const { nameFontSize, perkIconScale } = SHEET_DISPLAY_RANGES;
+  const displays = [false, true].flatMap((names) =>
+    [nameFontSize.min, nameFontSize.max].flatMap((fontSize) =>
+      [perkIconScale.min, 100, perkIconScale.max].map((iconScale) => ({
+        showPerkNames: names,
+        showEquipmentNames: names,
+        nameFontSize: fontSize,
+        perkIconScale: iconScale,
+      })),
+    ),
+  );
+  it.each([SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD])(
+    'keeps everything inside its card without overlaps ($build.mode)',
+    (payload) => {
+      for (const display of displays) {
+        const ctx = new MockCanvas2DContext();
+        const layout = renderBuildSheetToContext(ctx, payload, { display });
+        expect(layout.width).toBe(SHEET_WIDTH);
+
+        let previousEnd = layout.header.bounds.y + layout.header.bounds.height;
+        for (const { bounds, ...row } of layout.rows) {
+          expect(bounds.y).toBeGreaterThan(previousEnd);
+          previousEnd = bounds.y + bounds.height;
+
+          const slots = [row.characterSlot, ...row.perkSlots, row.itemSlot, ...row.addonSlots, row.offeringSlot]
+            .filter((slot): slot is SlotVisualLayout => slot !== undefined);
+          let previousRight = bounds.x;
+          for (const slot of slots) {
+            const halfHeight = (slot.shape === 'diamond' ? slot.size * Math.SQRT2 : slot.size) / 2;
+            const { label } = slot;
+            let halfWidth = halfHeight;
+            if (label) {
+              ctx.font = `600 ${label.fontSize}px sans-serif`;
+              halfWidth = Math.max(halfWidth, ...label.lines.map((line) => ctx.measureText(line).width / 2));
+              expect(label.y).toBeGreaterThanOrEqual(slot.centerY + halfHeight);
+              expect(label.y + label.lines.length * label.lineHeight).toBeLessThanOrEqual(previousEnd);
+            }
+            expect(slot.centerX - halfWidth).toBeGreaterThan(previousRight);
+            previousRight = slot.centerX + halfWidth;
+            expect(slot.centerY - halfHeight).toBeGreaterThan(bounds.y);
+            expect(slot.centerY + halfHeight).toBeLessThan(previousEnd);
+          }
+          expect(previousRight).toBeLessThan(bounds.x + bounds.width);
+        }
+        expect(layout.footer.bounds.y).toBeGreaterThan(previousEnd);
+        expect(layout.footer.bounds.y + layout.footer.bounds.height).toBeLessThan(layout.height);
+      }
+    },
+  );
+
+  it('normalizes display settings from untrusted sources', () => {
+    const defaults = { showPerkNames: false, showEquipmentNames: false, nameFontSize: 16, perkIconScale: 100 };
+    for (const value of [null, 'x', [], { showPerkNames: 'yes', nameFontSize: '20', perkIconScale: NaN }]) {
+      expect(normalizeSheetDisplay(value)).toEqual(defaults);
+    }
+    expect(normalizeSheetDisplay({ showPerkNames: true, nameFontSize: 999, perkIconScale: 1 })).toEqual({
+      ...defaults,
+      showPerkNames: true,
+      nameFontSize: nameFontSize.max,
+      perkIconScale: perkIconScale.min,
+    });
   });
 
   it('draws preloaded icons when supplied via options.icons', () => {
@@ -648,50 +657,6 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       },
     });
     expect(ctx.drawnImages.length).toBe(3);
-  });
-
-  it('handles empty slots and renders compliance colors for compliant, violations, and unrestricted', () => {
-    const compliantLayout = computeBuildSheetLayout(SOLO_KILLER_PAYLOAD);
-    expect(compliantLayout.header.compliancePill.borderColor).toBe('#10b981');
-
-    const unrestrictedLayout = computeBuildSheetLayout(SOLO_SURVIVOR_PAYLOAD);
-    expect(unrestrictedLayout.header.compliancePill.borderColor).toBe('#64748b');
-
-    const sparseWithViolation: BuildSheetMetadataPayload = {
-      schemaVersion: 1,
-      createdAt: '2026-12-19T18:00:00.000Z',
-      locale: 'en',
-      build: {
-        mode: 'solo_survivor',
-        survivor: {
-          survivorSlug: null,
-          perks: ['dead_hard', null, null, null],
-          item: null,
-          addons: [null, null],
-          offering: null,
-        },
-      },
-      balancing: {
-        rulesetSlug: 'strict-rules',
-        rulesetName: 'Strict Rules',
-      },
-      compliance: {
-        status: 'violations',
-        violationCount: 1,
-        summaryMessages: ['Dead Hard is banned in this ruleset.'],
-      },
-    };
-
-    const ctx = new MockCanvas2DContext();
-    const violationLayout = renderBuildSheetToContext(ctx, sparseWithViolation);
-    expect(violationLayout.header.compliancePill.borderColor).toBe('#ef4444');
-    expect(violationLayout.header.compliancePill.label).toBe('1 VIOLATION');
-    expect(violationLayout.rows[0]?.perkSlots[1]?.isEmpty).toBe(true);
-
-    const drawn = ctx.allTextJoined();
-    expect(drawn).toContain('1 VIOLATION');
-    expect(drawn).toContain('Dead Hard is banned in this ruleset.');
-    expect(drawn).toContain('Any Survivor');
   });
 });
 

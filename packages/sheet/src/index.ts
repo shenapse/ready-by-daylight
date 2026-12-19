@@ -21,11 +21,10 @@ export {
 } from './png-codec.js';
 
 export {
-  SOLO_SHEET_WIDTH,
-  SOLO_SHEET_HEIGHT,
-  FULL_SQUAD_SHEET_WIDTH,
-  FULL_SQUAD_SHEET_HEIGHT,
-  SURVIVOR_SQUAD_SHEET_HEIGHT,
+  SHEET_WIDTH,
+  SHEET_DISPLAY_RANGES,
+  DEFAULT_SHEET_DISPLAY,
+  normalizeSheetDisplay,
   DEFAULT_PIXEL_RATIO,
   getSheetStrings,
   buildSlotMonogram,
@@ -33,8 +32,10 @@ export {
   type Rect,
   type SlotShape,
   type SlotKind,
+  type SlotLabelLayout,
   type SlotVisualLayout,
   type LoadoutRowLayout,
+  type BuildSheetDisplayOptions,
   type BuildSheetHeaderLayout,
   type BuildSheetFooterLayout,
   type BuildSheetLayout,
