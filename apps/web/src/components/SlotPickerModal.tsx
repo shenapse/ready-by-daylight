@@ -7,20 +7,32 @@ import {
   type Role,
 } from '@rbd/catalog';
 import type { AnyRuleset, RuleCategory } from '@rbd/core';
-import { Search, X, Ban, EyeOff, Trash2, Check } from 'lucide-react';
+import { Ban, Check, EyeOff, Search, Trash2, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getEntityRuleStatus, rarityBadgeClass, rarityBorderClass } from '../lib/buildState';
+import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
+import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
+
+/** Teammates who have an entity. */
+export interface TeammateSelection {
+  /** Such as "S2, S4". */
+  badge: string;
+  /** The same in full, such as "Equipped by Survivor 2 (Meg), Survivor 4". */
+  label: string;
+}
 
 export interface SlotPickerConfig {
   title: string;
+  subtitle?: string;
   category: EntityCategory;
   role?: Role;
   killerSlug?: string | null;
   itemType?: ItemType;
   ruleCategory?: RuleCategory | 'killers';
   ruleKillerSlug?: string | null;
+  /** The active slot's entity. */
   selectedSlug: string | null;
   allowClear?: boolean;
   /** Replaces the default "unequip" wording of the clear button. */
@@ -29,7 +41,17 @@ export interface SlotPickerConfig {
   allowedSlugs?: ReadonlySet<string>;
   /** Extra badge shown on an option, such as a killer's tier. */
   getBadge?: (slug: string) => ColorBadgeProps | undefined;
+  /** Single choice: the picked entity or null when cleared. With a tray: the clicked entity. */
   onSelect: (slug: string | null) => void;
+
+  /** The player's slots. The picker then stays open after a choice until the user is done. */
+  tray?: React.ReactNode;
+  /** Every entity of this category that the player has. Defaults to `selectedSlug`. */
+  equippedSlugs?: ReadonlySet<string>;
+  /** Set for team builds only. */
+  getTeammates?: (slug: string) => TeammateSelection | undefined;
+  /** Shown instead of the list when nothing can be chosen yet. */
+  blocked?: { message: string; actionLabel: string; onAction: () => void };
 }
 
 export interface SlotPickerModalProps {
@@ -43,36 +65,27 @@ export interface SlotPickerModalProps {
 
 export function SlotPickerModal({
   config,
-  ruleset,
-  gameLocale,
-  hideBanned,
-  onToggleHideBanned,
   onClose,
+  ...listProps
 }: SlotPickerModalProps): React.JSX.Element | null {
   const { t } = useI18n();
-  const [query, setQuery] = useState('');
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const catalog = getCatalog();
+  const [scale, setScale] = useState(() => loadDisplayScale('picker'));
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const isOpen = config !== null;
 
-  // Give focus back to the button that opened the picker.
   useEffect(() => {
     if (!isOpen) return;
     const opener = document.activeElement;
+    const panel = panelRef.current;
+    // On touch devices, focusing the search field would open the keyboard over the list.
+    const search = window.matchMedia('(pointer: coarse)').matches
+      ? null
+      : panel?.querySelector<HTMLElement>('input[type="search"]');
+    (search ?? panel)?.focus();
     return () => {
       if (opener instanceof HTMLElement) opener.focus();
     };
-  }, [isOpen]);
-
-  // Depends on `isOpen` rather than `config`, so that a live ruleset update keeps the query.
-  useEffect(() => {
-    if (!isOpen) return;
-    setQuery('');
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 30);
-    return () => window.clearTimeout(timer);
   }, [isOpen]);
 
   useEffect(() => {
@@ -81,235 +94,393 @@ export function SlotPickerModal({
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+      } else if (e.key === 'Tab' && panelRef.current) {
+        keepFocusInside(e, panelRef.current);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  const items = useMemo(() => {
-    if (!config) return [];
-    const results = searchCatalog(query, {
-      category: config.category,
-      role: config.role,
-      killerSlug: config.category === 'power_addon' ? (config.killerSlug ?? undefined) : undefined,
-      itemType: config.category === 'item_addon' ? config.itemType : undefined,
-      locale: gameLocale,
-      limit: 400,
-    });
-
-    const { allowedSlugs } = config;
-    const offered = allowedSlugs ? results.filter((item) => allowedSlugs.has(item.slug)) : results;
-
-    const enriched = offered.map((item) => {
-      const ruleInfo = config.ruleCategory
-        ? getEntityRuleStatus(ruleset, config.ruleCategory, item.slug, config.ruleKillerSlug)
-        : { status: 'allowed' as const };
-      const perk = item.category === 'perk' ? catalog.perks[item.slug] : undefined;
-      return {
-        ...item,
-        status: ruleInfo.status,
-        provenance: ruleInfo.provenance,
-        tags: perk?.tags ?? [],
-      };
-    });
-
-    if (hideBanned) {
-      return enriched.filter((e) => e.status === 'allowed' || e.slug === config.selectedSlug);
-    }
-
-    // Keep allowed items slightly prioritized when query is empty
-    if (!query.trim()) {
-      return [...enriched].sort((a, b) => {
-        const rank = (s: string) => (s === 'allowed' ? 0 : s === 'banned' ? 1 : 2);
-        const diff = rank(a.status) - rank(b.status);
-        if (diff !== 0) return diff;
-        return a.displayName.localeCompare(b.displayName);
-      });
-    }
-
-    return enriched;
-  }, [config, query, gameLocale, ruleset, hideBanned, catalog.perks]);
-
   if (!config) return null;
+
+  const staysOpen = config.tray !== undefined;
+  const choose = (slug: string | null) => {
+    config.onSelect(slug);
+    if (!staysOpen) onClose();
+  };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs md:items-center md:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label={config.title}
       onClick={onClose}
     >
       <div
-        className="fixed inset-x-0 bottom-0 flex max-h-[85dvh] flex-col rounded-t-2xl border border-slate-700/80 bg-[#0f1420] shadow-2xl shadow-black/80 md:static md:max-h-[82vh] md:w-full md:max-w-3xl md:rounded-2xl"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={config.title}
+        tabIndex={-1}
+        style={{ '--picker-scale': scale / 100 } as React.CSSProperties}
+        // A fixed height, so that searching and resizing the options don't move the window.
+        className={`picker-panel flex w-full flex-col overflow-hidden rounded-t-2xl border border-slate-700/80 bg-[#0f1420] shadow-2xl shadow-black/80 outline-none md:rounded-2xl ${
+          staysOpen ? 'h-[94dvh] md:h-[88dvh]' : 'h-[85dvh]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mobile grab handle */}
-        <div className="flex justify-center pt-2.5 md:hidden">
-          <div className="h-1 w-12 rounded-full bg-slate-700" />
-        </div>
-
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3.5 sm:px-5">
-          <div>
-            <h2 className="text-base font-bold tracking-tight text-slate-100">{config.title}</h2>
-            <p className="text-xs text-slate-400">
-              {items.length} options{ruleset ? ` • ${ruleset.slug}` : ''}
-            </p>
+        <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-2 sm:px-5 sm:py-3">
+          <div className="min-w-0">
+            <h2 className="wrap-anywhere text-sm font-bold tracking-tight text-slate-100 sm:text-base">
+              {config.title}
+            </h2>
+            {config.subtitle && (
+              <p aria-live="polite" className="text-xs text-slate-300">
+                {config.subtitle}
+              </p>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            {config.allowClear !== false && config.selectedSlug && (
+          <div className="flex shrink-0 items-center gap-2">
+            {!staysOpen && config.allowClear !== false && config.selectedSlug && (
               <button
                 type="button"
-                onClick={() => {
-                  config.onSelect(null);
-                  onClose();
-                }}
+                onClick={() => choose(null)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:text-rose-200"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {config.clearLabel ?? t('crafter.picker.clearSlot')}
               </button>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t('common.close')}
-              className="rounded-lg border border-slate-800 bg-slate-900/80 p-1.5 text-slate-400 transition hover:border-slate-700 hover:text-slate-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Search & Filter bar */}
-        <div className="flex flex-col gap-2.5 border-b border-slate-800/80 bg-[#0b0f19] px-4 py-3 sm:flex-row sm:items-center sm:px-5">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              ref={inputRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('crafter.picker.searchPlaceholder')}
-              className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-2 pl-9 pr-8 text-sm text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none focus:ring-2 focus:ring-rose-500/20"
-            />
-            {query && (
+            {staysOpen ? (
               <button
                 type="button"
-                onClick={() => setQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-rose-500"
               >
-                <X className="h-3.5 w-3.5" />
+                <Check className="h-4 w-4" />
+                {t('crafter.picker.done')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t('common.close')}
+                className="rounded-lg border border-slate-800 bg-slate-900/80 p-1.5 text-slate-400 transition hover:border-slate-700 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
-
-          {ruleset && (
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-[#111623] px-3 py-2 text-xs font-medium text-slate-300 select-none hover:border-slate-700">
-              <input
-                type="checkbox"
-                checked={hideBanned}
-                onChange={(e) => onToggleHideBanned(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-rose-500"
-              />
-              <EyeOff className="h-3.5 w-3.5 text-slate-400" />
-              <span>{t('crafter.actions.hideBanned')}</span>
-            </label>
-          )}
         </div>
 
-        {/* Scrollable grid */}
-        <div className="flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-5">
-          {items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center text-sm text-slate-400">
-              <p>{t('crafter.picker.noResults')}</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((item) => {
-                const isSelected = item.slug === config.selectedSlug;
-                const isRestricted = item.status !== 'allowed';
-                const badge = config.getBadge?.(item.slug);
-                return (
-                  <button
-                    key={item.slug}
-                    type="button"
-                    onClick={() => {
-                      config.onSelect(item.slug);
-                      onClose();
-                    }}
-                    className={`group flex items-start gap-3 rounded-xl border p-2.5 text-left transition ${
-                      isSelected
-                        ? 'border-sky-400/80 bg-sky-950/35 ring-1 ring-sky-400/40'
-                        : isRestricted
-                          ? 'border-rose-900/60 bg-rose-950/15 opacity-75 hover:opacity-100 hover:border-rose-500/60'
-                          : `${rarityBorderClass(item.rarity)} bg-[#111623] hover:border-slate-500 hover:bg-[#161d2e]`
-                    }`}
-                  >
-                    <EntityIcon
-                      category={item.category}
-                      slug={item.slug}
-                      rarity={item.rarity}
-                      role={item.role}
-                      itemType={item.itemType}
-                      label={item.displayName}
-                      className="h-11 w-11 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-1">
-                        <span className="truncate text-sm font-semibold text-slate-100 group-hover:text-white">
-                          {item.displayName}
-                        </span>
-                        {isSelected && <Check className="h-4 w-4 shrink-0 text-sky-400" />}
-                      </div>
+        {config.tray && <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.tray}</div>}
 
-                      {gameLocale !== 'en' && item.englishName !== item.displayName && (
-                        <div className="truncate text-[11px] text-slate-400">
-                          {item.englishName}
-                        </div>
-                      )}
-
-                      <div className="mt-1 flex flex-wrap items-center gap-1">
-                        {item.status === 'banned' && (
-                          <span className="inline-flex items-center gap-0.5 rounded border border-rose-500/40 bg-rose-950/70 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-300">
-                            <Ban className="h-2.5 w-2.5" />
-                            {t('crafter.picker.badgeBanned')}
-                          </span>
-                        )}
-                        {item.status === 'out_of_pool' && (
-                          <span className="inline-flex items-center gap-0.5 rounded border border-slate-600/60 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                            {t('crafter.picker.badgeOutOfPool')}
-                          </span>
-                        )}
-                        {badge && <ColorBadge {...badge} />}
-                        {item.rarity && (
-                          <span
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize ${rarityBadgeClass(
-                              item.rarity,
-                            )}`}
-                          >
-                            {item.rarity.replace('_', ' ')}
-                          </span>
-                        )}
-                        {item.tags.slice(0, 2).map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300"
-                          >
-                            {tag.replace('_', ' ')}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        {/* The key starts another category with an empty search, scrolled to the top. */}
+        <PickerList
+          key={config.category}
+          {...listProps}
+          config={config}
+          onChoose={choose}
+          scale={scale}
+          onChangeScale={(next) => {
+            setScale(next);
+            saveDisplayScale('picker', next);
+          }}
+        />
       </div>
     </div>
+  );
+}
+
+function keepFocusInside(e: KeyboardEvent, panel: HTMLElement): void {
+  const focusable = [
+    ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'),
+  ];
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const current = document.activeElement;
+  const outside = !panel.contains(current);
+  if (e.shiftKey && (outside || current === first || current === panel)) {
+    e.preventDefault();
+    last?.focus();
+  } else if (!e.shiftKey && (outside || current === last)) {
+    e.preventDefault();
+    first?.focus();
+  }
+}
+
+interface PickerListProps extends Omit<SlotPickerModalProps, 'config' | 'onClose'> {
+  config: SlotPickerConfig;
+  onChoose: (slug: string) => void;
+  scale: number;
+  onChangeScale: (scale: number) => void;
+}
+
+function PickerList({
+  config,
+  ruleset,
+  gameLocale,
+  hideBanned,
+  onToggleHideBanned,
+  onChoose,
+  scale,
+  onChangeScale,
+}: PickerListProps): React.JSX.Element {
+  const { t } = useI18n();
+  const catalog = getCatalog();
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  const { selectedSlug, equippedSlugs } = config;
+  const ownSlugs = useMemo(
+    () => equippedSlugs ?? new Set(selectedSlug ? [selectedSlug] : []),
+    [equippedSlugs, selectedSlug],
+  );
+
+  // Entities that "hide banned" keeps: those equipped now or earlier while this list was open.
+  // Unequipping one must not make it vanish from under the cursor.
+  const [keptSlugs, setKeptSlugs] = useState(ownSlugs);
+  if ([...ownSlugs].some((slug) => !keptSlugs.has(slug))) {
+    setKeptSlugs(new Set([...keptSlugs, ...ownSlugs]));
+  }
+
+  const {
+    category,
+    role,
+    killerSlug,
+    itemType,
+    ruleCategory,
+    ruleKillerSlug,
+    allowedSlugs,
+    blocked,
+    getTeammates,
+  } = config;
+
+  // The order must not depend on what is selected, so that picking never moves the list.
+  const items = useMemo(() => {
+    const results = searchCatalog(query, {
+      category,
+      role,
+      killerSlug: category === 'power_addon' ? (killerSlug ?? undefined) : undefined,
+      itemType: category === 'item_addon' ? itemType : undefined,
+      locale: gameLocale,
+      limit: 400,
+    });
+    const enriched = results
+      .filter((item) => !allowedSlugs || allowedSlugs.has(item.slug))
+      .map((item) => ({
+        ...item,
+        status: ruleCategory
+          ? getEntityRuleStatus(ruleset, ruleCategory, item.slug, ruleKillerSlug).status
+          : ('allowed' as const),
+        tags: (item.category === 'perk' && catalog.perks[item.slug]?.tags) || [],
+      }));
+
+    // Without a search, allowed entities come first.
+    if (!query.trim()) {
+      const rank = { allowed: 0, banned: 1, out_of_pool: 2 };
+      enriched.sort(
+        (a, b) =>
+          rank[a.status] - rank[b.status] || a.displayName.localeCompare(b.displayName),
+      );
+    }
+    return enriched;
+  }, [
+    query,
+    category,
+    role,
+    killerSlug,
+    itemType,
+    ruleCategory,
+    ruleKillerSlug,
+    allowedSlugs,
+    gameLocale,
+    ruleset,
+    catalog.perks,
+  ]);
+
+  const shownItems = hideBanned
+    ? items.filter((item) => item.status === 'allowed' || keptSlugs.has(item.slug))
+    : items;
+
+  return (
+    <>
+      {/* Search, filter and size */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-y border-slate-800/80 bg-[#0b0f19] px-3 py-2 sm:px-5 sm:py-2.5">
+        <div className="relative min-w-full flex-1 sm:min-w-48">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label={t('crafter.picker.searchPlaceholder')}
+            placeholder={t('crafter.picker.searchPlaceholder')}
+            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none focus:ring-2 focus:ring-rose-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                searchRef.current?.focus();
+              }}
+              aria-label={t('crafter.picker.clearSearch')}
+              className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-slate-400 hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {ruleset && ruleCategory && (
+          <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-xs font-medium text-slate-300">
+            <input
+              type="checkbox"
+              checked={hideBanned}
+              onChange={(e) => onToggleHideBanned(e.target.checked)}
+              className="h-3.5 w-3.5 accent-rose-500"
+            />
+            <EyeOff className="h-3.5 w-3.5 text-slate-400 max-sm:hidden" />
+            <span>{t('crafter.actions.hideBanned')}</span>
+          </label>
+        )}
+        <div className="min-w-0 flex-1 sm:max-w-60">
+          <DisplaySizeSlider scale={scale} onChange={onChangeScale} />
+        </div>
+      </div>
+
+      {/* Scrollable grid */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2.5 sm:px-5">
+        {blocked ? (
+          <div className="flex flex-col items-center gap-4 py-12 text-center text-sm text-slate-300">
+            <p className="max-w-md">{blocked.message}</p>
+            <button
+              type="button"
+              onClick={blocked.onAction}
+              className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 font-semibold text-slate-100 transition hover:border-slate-400"
+            >
+              {blocked.actionLabel}
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+              <span aria-live="polite">
+                {t('crafter.picker.optionCount', { count: shownItems.length })}
+              </span>
+              {config.tray && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3.5 w-3.5 rounded border-[3px] border-sky-400" />
+                  {t('crafter.picker.legendEquipped')}
+                </span>
+              )}
+              {getTeammates && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3.5 w-3.5 rounded border-2 border-dashed border-fuchsia-400" />
+                  {t('crafter.picker.legendTeammate')}
+                </span>
+              )}
+            </div>
+            {shownItems.length === 0 ? (
+              <p className="py-12 text-center text-sm text-slate-400">
+                {t('crafter.picker.noResults')}
+              </p>
+            ) : (
+              <div className="picker-grid">
+                {shownItems.map((item) => {
+                  const isOwn = ownSlugs.has(item.slug);
+                  const isRestricted = item.status !== 'allowed';
+                  const teammates = getTeammates?.(item.slug);
+                  const badge = config.getBadge?.(item.slug);
+                  return (
+                    <button
+                      key={item.slug}
+                      type="button"
+                      aria-pressed={isOwn}
+                      onClick={() => onChoose(item.slug)}
+                      className={`picker-option group flex min-w-0 items-start rounded-xl border text-left outline-offset-4 transition-colors ${
+                        isRestricted
+                          ? 'border-rose-900/70 bg-rose-950/25 hover:border-rose-500/60'
+                          : `${rarityBorderClass(item.rarity)} ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
+                      } ${isRestricted && !isOwn && !teammates ? 'opacity-75 hover:opacity-100' : ''} ${
+                        isOwn ? 'picker-equipped' : ''
+                      } ${teammates ? 'picker-teammate' : ''}`}
+                    >
+                      <EntityIcon
+                        category={item.category}
+                        slug={item.slug}
+                        rarity={item.rarity}
+                        role={item.role}
+                        itemType={item.itemType}
+                        label={item.displayName}
+                        alt=""
+                        className="picker-icon"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="picker-name font-semibold text-slate-100 group-hover:text-white">
+                          {item.displayName}
+                        </div>
+                        {gameLocale !== 'en' && item.englishName !== item.displayName && (
+                          <div className="picker-name-en text-slate-400">{item.englishName}</div>
+                        )}
+
+                        <div className="picker-badge mt-1 flex flex-wrap items-center gap-1">
+                          {isOwn && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-400 px-1.5 font-bold text-slate-950">
+                              <Check className="h-[1em] w-[1em]" strokeWidth={3} />
+                              {config.tray
+                                ? t('crafter.picker.badgeEquipped')
+                                : t('crafter.picker.badgeSelected')}
+                            </span>
+                          )}
+                          {teammates && (
+                            <span
+                              title={teammates.label}
+                              className="inline-flex items-center gap-0.5 rounded bg-fuchsia-400 px-1.5 font-bold text-slate-950"
+                            >
+                              <Users className="h-[1em] w-[1em]" strokeWidth={3} />
+                              <span aria-hidden="true">{teammates.badge}</span>
+                              <span className="sr-only">{teammates.label}</span>
+                            </span>
+                          )}
+                          {item.status === 'banned' && (
+                            <span className="inline-flex items-center gap-0.5 rounded border border-rose-500/40 bg-rose-950/70 px-1.5 font-bold uppercase tracking-wider text-rose-300">
+                              <Ban className="h-[1em] w-[1em]" />
+                              {t('crafter.picker.badgeBanned')}
+                            </span>
+                          )}
+                          {item.status === 'out_of_pool' && (
+                            <span className="rounded border border-slate-600/60 bg-slate-800/80 px-1.5 font-bold uppercase tracking-wider text-slate-300">
+                              {t('crafter.picker.badgeOutOfPool')}
+                            </span>
+                          )}
+                          {badge && <ColorBadge {...badge} />}
+                          {item.rarity && (
+                            <span
+                              className={`rounded border px-1.5 font-medium ${rarityBadgeClass(item.rarity)}`}
+                            >
+                              {t(`crafter.rarity.${item.rarity}`)}
+                            </span>
+                          )}
+                          {item.tags.slice(0, 2).map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded bg-slate-800/90 px-1.5 text-slate-300"
+                            >
+                              {t(`crafter.tag.${tag}`)}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </>
   );
 }

@@ -25,6 +25,7 @@ export const DEFAULT_KILLER_SLUG = 'the_trapper';
 export interface StoredDraft {
   title: string;
   build: BuildLoadout;
+  roster: Roster;
 }
 
 export function createEmptySurvivorSlot(label = ''): SurvivorBuildSlot {
@@ -51,30 +52,30 @@ export function createDefaultKillerSlot(killerSlug = DEFAULT_KILLER_SLUG): Kille
   };
 }
 
+const BUILD_MODES: readonly BuildMode[] = [
+  'solo_killer',
+  'solo_survivor',
+  'survivor_squad',
+  'full_squad',
+];
+
+/** Always returns four Survivors. */
+function createSquad(
+  survivors: readonly (Partial<SurvivorBuildSlot> | undefined)[] = [],
+): SurvivorBuildSlot[] {
+  return [0, 1, 2, 3].map((i) => normalizeSurvivorSlot(survivors[i]));
+}
+
 export function createInitialBuild(mode: BuildMode = 'solo_killer'): BuildLoadout {
   switch (mode) {
     case 'solo_killer':
-      return {
-        mode: 'solo_killer',
-        killer: createDefaultKillerSlot(),
-      };
+      return { mode, killer: createDefaultKillerSlot() };
     case 'solo_survivor':
-      return {
-        mode: 'solo_survivor',
-        againstKillerSlug: null,
-        survivor: createEmptySurvivorSlot(),
-      };
+      return { mode, againstKillerSlug: null, survivor: createEmptySurvivorSlot() };
+    case 'survivor_squad':
+      return { mode, againstKillerSlug: null, survivors: createSquad() };
     case 'full_squad':
-      return {
-        mode: 'full_squad',
-        killer: createDefaultKillerSlot(),
-        survivors: [
-          createEmptySurvivorSlot(),
-          createEmptySurvivorSlot(),
-          createEmptySurvivorSlot(),
-          createEmptySurvivorSlot(),
-        ],
-      };
+      return { mode, killer: createDefaultKillerSlot(), survivors: createSquad() };
   }
 }
 
@@ -111,79 +112,101 @@ export function normalizeKillerSlot(slot: Partial<KillerBuildSlot> | undefined):
 export function normalizeBuild(build: BuildLoadout): BuildLoadout {
   switch (build.mode) {
     case 'solo_killer':
-      return {
-        mode: 'solo_killer',
-        killer: normalizeKillerSlot(build.killer),
-      };
+      return { mode: build.mode, killer: normalizeKillerSlot(build.killer) };
     case 'solo_survivor':
       return {
-        mode: 'solo_survivor',
+        mode: build.mode,
         againstKillerSlug: build.againstKillerSlug ?? null,
         survivor: normalizeSurvivorSlot(build.survivor),
       };
-    case 'full_squad': {
-      const survivors: SurvivorBuildSlot[] = [];
-      for (let i = 0; i < 4; i += 1) {
-        survivors.push(normalizeSurvivorSlot(build.survivors[i]));
-      }
+    case 'survivor_squad':
       return {
-        mode: 'full_squad',
-        killer: normalizeKillerSlot(build.killer),
-        survivors,
+        mode: build.mode,
+        againstKillerSlug: build.againstKillerSlug ?? null,
+        survivors: createSquad(build.survivors),
       };
-    }
+    case 'full_squad':
+      return {
+        mode: build.mode,
+        killer: normalizeKillerSlot(build.killer),
+        survivors: createSquad(build.survivors),
+      };
   }
 }
 
-export function switchBuildMode(current: BuildLoadout, nextMode: BuildMode): BuildLoadout {
+/** Every player's latest loadout, including those that the current mode doesn't show. */
+export interface Roster {
+  killer: KillerBuildSlot | null;
+  /** Always four. */
+  survivors: SurvivorBuildSlot[];
+}
+
+export function normalizeRoster(roster: Partial<Roster> | null | undefined): Roster {
+  return {
+    killer: roster?.killer ? normalizeKillerSlot(roster.killer) : null,
+    survivors: createSquad(Array.isArray(roster?.survivors) ? roster.survivors : []),
+  };
+}
+
+/** The remembered players, updated with everyone who is in the build. */
+export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
+  const shown =
+    build.mode === 'solo_killer'
+      ? []
+      : build.mode === 'solo_survivor'
+        ? [build.survivor]
+        : build.survivors;
+  const survivors = createSquad(roster.survivors.map((slot, i) => shown[i] ?? slot));
+  if (build.mode === 'solo_killer' || build.mode === 'full_squad') {
+    return { killer: normalizeKillerSlot(build.killer), survivors };
+  }
+
+  // The opponent and the Killer are the same choice, and add-ons only fit their own killer.
+  const opponent = build.againstKillerSlug;
+  const { killer } = roster;
+  if (!opponent || killer?.killerSlug === opponent) return { killer, survivors };
+  const { powerAddons } = getCatalog();
+  return {
+    killer: normalizeKillerSlot({
+      ...killer,
+      killerSlug: opponent,
+      addons: killer?.addons.map((a) => (a && powerAddons[a]?.killerSlug === opponent ? a : null)),
+    }),
+    survivors,
+  };
+}
+
+/** Changes the mode. `roster` brings back the players that the current mode doesn't show. */
+export function switchBuildMode(
+  current: BuildLoadout,
+  nextMode: BuildMode,
+  roster: Roster = normalizeRoster(null),
+): BuildLoadout {
   if (current.mode === nextMode) return current;
 
-  const existingKiller =
-    current.mode === 'solo_killer'
-      ? current.killer
-      : current.mode === 'full_squad'
-        ? current.killer
-        : createDefaultKillerSlot(current.againstKillerSlug ?? DEFAULT_KILLER_SLUG);
+  const { killer, survivors } = updateRoster(roster, current);
+  const againstKillerSlug =
+    current.mode === 'solo_survivor' || current.mode === 'survivor_squad'
+      ? (current.againstKillerSlug ?? null)
+      : current.killer.killerSlug;
 
-  const existingFirstSurvivor =
-    current.mode === 'solo_survivor'
-      ? current.survivor
-      : current.mode === 'full_squad'
-        ? (current.survivors[0] ?? createEmptySurvivorSlot())
-        : createEmptySurvivorSlot();
-
-  if (nextMode === 'solo_killer') {
-    return {
-      mode: 'solo_killer',
-      killer: normalizeKillerSlot(existingKiller),
-    };
+  switch (nextMode) {
+    case 'solo_killer':
+      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot() };
+    case 'solo_survivor':
+      return { mode: nextMode, againstKillerSlug, survivor: survivors[0]! };
+    case 'survivor_squad':
+      return { mode: nextMode, againstKillerSlug, survivors };
+    case 'full_squad':
+      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(), survivors };
   }
-  if (nextMode === 'solo_survivor') {
-    return {
-      mode: 'solo_survivor',
-      againstKillerSlug:
-        current.mode === 'solo_killer' || current.mode === 'full_squad'
-          ? current.killer.killerSlug
-          : null,
-      survivor: normalizeSurvivorSlot(existingFirstSurvivor),
-    };
-  }
-  return {
-    mode: 'full_squad',
-    killer: normalizeKillerSlot(existingKiller),
-    survivors: [
-      normalizeSurvivorSlot(existingFirstSurvivor),
-      createEmptySurvivorSlot(),
-      createEmptySurvivorSlot(),
-      createEmptySurvivorSlot(),
-    ],
-  };
 }
 
 export function loadDraftFromStorage(): StoredDraft {
   const fallback: StoredDraft = {
     title: '',
     build: createInitialBuild('solo_killer'),
+    roster: normalizeRoster(null),
   };
   if (typeof window === 'undefined') return fallback;
   try {
@@ -195,13 +218,12 @@ export function loadDraftFromStorage(): StoredDraft {
       parsed.build &&
       typeof parsed.build === 'object' &&
       'mode' in parsed.build &&
-      (parsed.build.mode === 'solo_killer' ||
-        parsed.build.mode === 'solo_survivor' ||
-        parsed.build.mode === 'full_squad')
+      BUILD_MODES.includes(parsed.build.mode)
     ) {
       return {
         title: typeof parsed.title === 'string' ? parsed.title : '',
         build: normalizeBuild(parsed.build),
+        roster: normalizeRoster(parsed.roster),
       };
     }
   } catch {
@@ -254,6 +276,14 @@ export function getSlotViolations(
       matchesSlotRef(v.slotRef, target) ||
       Boolean(v.relatedSlotRefs?.some((ref) => matchesSlotRef(ref, target))),
   );
+}
+
+export function localizeViolation(
+  t: (key: string, params?: Record<string, string | number>) => string,
+  violation: BuildViolation,
+): string {
+  const translated = t(violation.i18nKey, violation.i18nParams);
+  return translated === violation.i18nKey ? violation.message : translated;
 }
 
 export function resolveEffectiveScope(

@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Landscape phones. */
+@custom-variant short (@media (max-height: 30rem));
+
 @layer base {
   :root {
     color-scheme: dark;
@@ -67,6 +70,150 @@
     overflow-wrap: anywhere;
     font-size: calc(0.625rem * var(--rule-scale, 1));
     line-height: 1.35;
+  }
+
+  /* Build Crafter cards. --loadout-scale (1 = 100%) is set by the slot size slider. */
+  .loadout-solo {
+    margin-inline: auto;
+    max-width: calc(42rem * max(1, var(--loadout-scale, 1)));
+  }
+
+  /* The Killer next to the Survivors, or above them when both don't fit. */
+  .loadout-match {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1rem;
+
+    > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    > :first-child {
+      flex: 5 1 calc(22rem * var(--loadout-scale, 1));
+    }
+
+    > :last-child {
+      flex: 7 1 calc(36rem * var(--loadout-scale, 1));
+    }
+  }
+
+  /* At most two Survivors per row. */
+  .loadout-squad {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, max(calc(50% - 0.5rem), calc(17rem * var(--loadout-scale, 1)))), 1fr)
+    );
+  }
+
+  /* At most --slot-columns boxes per row. */
+  .loadout-slots {
+    --slot-gap: 0.5rem;
+    --slot-share: calc(
+      (100% - (var(--slot-columns, 2) - 1) * var(--slot-gap)) / var(--slot-columns, 2)
+    );
+    display: grid;
+    gap: var(--slot-gap);
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, max(var(--slot-share), calc(var(--slot-min, 9.5rem) * var(--loadout-scale, 1)))), 1fr)
+    );
+  }
+
+  .loadout-slot {
+    gap: calc(0.625rem * var(--loadout-scale, 1));
+    padding: calc(0.5rem * var(--loadout-scale, 1));
+  }
+
+  .loadout-slot-icon {
+    flex-shrink: 0;
+    width: calc(2.5rem * var(--loadout-scale, 1));
+    height: calc(2.5rem * var(--loadout-scale, 1));
+  }
+
+  .loadout-slot-label {
+    font-size: calc(0.625rem * var(--loadout-scale, 1));
+    line-height: 1.4;
+  }
+
+  .loadout-slot-name {
+    overflow-wrap: anywhere;
+    font-size: calc(0.75rem * var(--loadout-scale, 1));
+    line-height: 1.35;
+  }
+
+  /* Entity picker. --picker-scale (1 = 100%) sizes the listed options, never the window. */
+  .picker-panel {
+    max-width: min(100%, 54rem);
+  }
+
+  .picker-grid {
+    display: grid;
+    gap: 0.625rem;
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, calc(14.5rem * var(--picker-scale, 1))), 1fr)
+    );
+  }
+
+  .picker-option {
+    gap: calc(0.625rem * var(--picker-scale, 1));
+    padding: calc(0.625rem * var(--picker-scale, 1));
+  }
+
+  .picker-icon {
+    flex-shrink: 0;
+    width: calc(2.75rem * var(--picker-scale, 1));
+    height: calc(2.75rem * var(--picker-scale, 1));
+  }
+
+  .picker-name {
+    overflow-wrap: anywhere;
+    font-size: calc(0.875rem * var(--picker-scale, 1));
+    line-height: 1.35;
+  }
+
+  .picker-name-en {
+    overflow-wrap: anywhere;
+    font-size: calc(0.6875rem * var(--picker-scale, 1));
+    line-height: 1.35;
+  }
+
+  .picker-badge {
+    font-size: calc(0.625rem * max(1, 0.5 + 0.5 * var(--picker-scale, 1)));
+    line-height: 1.5;
+  }
+
+  /* Solid outside for this player and dashed inside for teammates, so both can show at once. */
+  .picker-equipped {
+    box-shadow: 0 0 0 3px var(--color-sky-400);
+  }
+
+  .picker-teammate {
+    position: relative;
+
+    &::after {
+      position: absolute;
+      inset: 1px;
+      border: 2px dashed var(--color-fuchsia-400);
+      border-radius: 0.6rem;
+      pointer-events: none;
+      content: '';
+    }
+  }
+
+  .picker-tray {
+    display: grid;
+    gap: 0.375rem;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+
+    /* One row, to leave room for the list. */
+    @variant short {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
   }
 
   /* Organizer-written Markdown: restores the block styles that Tailwind's preflight removes. */
