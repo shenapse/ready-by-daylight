@@ -42,6 +42,7 @@ import { ApiClientError, getPublicRuleset } from '../lib/api';
 import {
   buildBalancingContext,
   createInitialBuild,
+  describeViolationSource,
   downloadBlob,
   getDemoRuleset,
   getSlotViolations,
@@ -745,20 +746,28 @@ export function BuildCrafterPage(): React.JSX.Element {
             {t('crafter.violations.heading')} ({validation.violations.length})
           </h3>
           <ul className="space-y-1.5">
-            {validation.violations.map((v, idx) => (
-              <li
-                key={`${v.code}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
-              >
-                <span>{localizeViolation(t, v)}</span>
-                {v.provenance && (
-                  <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                    {v.provenance.layer} • {v.provenance.file}
-                    {v.provenance.reason ? ` — ${v.provenance.reason}` : ''}
-                  </span>
-                )}
-              </li>
-            ))}
+            {validation.violations.map((v, idx) => {
+              const source = describeViolationSource(
+                t,
+                v,
+                activeRuleset,
+                getRuleKillerSlug(build),
+                gameLocale,
+              );
+              return (
+                <li
+                  key={`${v.code}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
+                >
+                  <span>{localizeViolation(t, v)}</span>
+                  {source && (
+                    <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300">
+                      {t('crafter.violationSource.label', { source })}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

@@ -1,4 +1,4 @@
-import { getCatalog, resolveLocalizedText, type Rarity } from '@rbd/catalog';
+import { getCatalog, resolveEntityName, resolveLocalizedText, type Rarity } from '@rbd/catalog';
 import {
   type AnyRuleset,
   type BuildLoadout,
@@ -278,12 +278,58 @@ export function getSlotViolations(
   );
 }
 
+/** Violation parameters that hold internal identifiers, and where their player-facing names live. */
+const VIOLATION_PARAM_LABELS = {
+  role: 'crafter.role',
+  itemType: 'explorer.itemType',
+  tag: 'explorer.perkTag',
+};
+
 export function localizeViolation(
   t: (key: string, params?: Record<string, string | number>) => string,
   violation: BuildViolation,
 ): string {
-  const translated = t(violation.i18nKey, violation.i18nParams);
+  const params = { ...violation.i18nParams };
+  for (const [param, labels] of Object.entries(VIOLATION_PARAM_LABELS)) {
+    if (param in params) params[param] = t(`${labels}.${params[param]}`);
+  }
+  const translated = t(violation.i18nKey, params);
   return translated === violation.i18nKey ? violation.message : translated;
+}
+
+/**
+ * Names the set of rules behind a violation, such as "General Rules".
+ * Null for base game limits and when the organizer keeps the rule structure private.
+ */
+export function describeViolationSource(
+  t: (key: string, params?: Record<string, string | number>) => string,
+  violation: BuildViolation,
+  ruleset: AnyRuleset | null,
+  killerSlug: string | null,
+  gameLocale: string,
+): string | null {
+  const layer = violation.provenance?.layer;
+  switch (layer) {
+    case 'pool':
+    case 'general':
+    case 'hotfix':
+      return t(`crafter.violationSource.${layer}`);
+    case 'tier': {
+      const tierSlug = killerSlug && ruleset?.killers[killerSlug]?.tierSlug;
+      const tier = ruleset?.tiers?.find(({ slug }) => slug === tierSlug);
+      if (!tier) return null;
+      return t('crafter.violationSource.tier', {
+        tier: resolveLocalizedText(tier.name, gameLocale) || tier.slug,
+      });
+    }
+    case 'killer': {
+      const killer = killerSlug ? getCatalog().killers[killerSlug] : undefined;
+      if (!killer) return null;
+      return t('crafter.violationSource.killer', { killer: resolveEntityName(killer, gameLocale) });
+    }
+    default:
+      return null;
+  }
 }
 
 export function resolveEffectiveScope(
