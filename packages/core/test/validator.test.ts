@@ -27,6 +27,12 @@ const squad = (survivors: Partial<SurvivorBuildSlot>[], slot: Partial<KillerBuil
   survivors: survivors.map(survivor),
 });
 
+const survivorSquad = (survivors: Partial<SurvivorBuildSlot>[], against?: string | null): BuildLoadout => ({
+  mode: 'survivor_squad',
+  againstKillerSlug: against,
+  survivors: survivors.map(survivor),
+});
+
 const violations = (build: BuildLoadout, ruleset?: CompiledRuleset | null) =>
   validateBuild(build, ruleset, catalog).violations;
 const codes = (build: BuildLoadout, ruleset?: CompiledRuleset | null) => violations(build, ruleset).map((v) => v.code);
@@ -44,6 +50,11 @@ describe('without a ruleset', () => {
     expect(validateBuild(soloKiller(legalKiller), null, catalog)).toEqual({ isValid: true, mode: 'solo_killer', violations: [] });
     expect(codes(soloSurvivor(legalSurvivor))).toEqual([]);
     expect(codes(squad([legalSurvivor, legalSurvivor, legalSurvivor, legalSurvivor], legalKiller))).toEqual([]);
+    expect(validateBuild(survivorSquad([legalSurvivor, legalSurvivor, {}, {}]), null, catalog)).toEqual({
+      isValid: true,
+      mode: 'survivor_squad',
+      violations: [],
+    });
   });
 
   it('finds duplicates on the same player and marks both slots', () => {
@@ -76,6 +87,8 @@ describe('without a ruleset', () => {
     expect(codes(soloKiller({ perks: ['hex_ruin', 'hex_undying', 'eruption', 'deadlock', 'enduring'] }))).toEqual(['too_many_perks']);
     expect(codes(soloSurvivor({ item: 'camping_aid_kit', addons: ['bandages', 'gauze_roll', 'styptic_agent'] }))).toEqual(['too_many_addons']);
     expect(codes(squad([{}, {}, {}, {}, {}]))).toEqual(['too_many_survivors']);
+    expect(codes(survivorSquad([{}, {}, {}, {}, {}]))).toEqual(['too_many_survivors']);
+    expect(codes(survivorSquad([{}], 'the_toString'))).toEqual(['unknown_entity']);
     expect(codes(soloKiller({ killerSlug: 'the_toString', perks: ['constructor'] }))).toEqual(['unknown_entity', 'unknown_entity']);
   });
 
@@ -112,6 +125,21 @@ killer:
       'changelog/v2.md': 'x',
     }),
   );
+
+  it('checks a survivor squad against its opponent, or the general rules without one', () => {
+    const team = [{}, { perks: ['adrenaline'] }, {}, { perks: ['bond'] }];
+    const atSurvivor = (survivorIndex: number) => ({ slotRef: { role: 'survivor', survivorIndex } });
+    for (const against of [undefined, null]) {
+      expect(violations(survivorSquad(team, against), ruleset)).toMatchObject([{ code: 'perk_banned', ...atSurvivor(1) }]);
+    }
+    // S tier allows Adrenaline and bans Bond.
+    expect(violations(survivorSquad(team, 'the_nurse'), ruleset)).toMatchObject([
+      { code: 'perk_banned', ...atSurvivor(3), provenance: { file: 'tiers/s-tier.yaml' } },
+    ]);
+    expect(violations(survivorSquad([{}], 'the_blight'), ruleset)).toMatchObject([
+      { code: 'killer_disabled', slotRef: { role: 'killer', slotType: 'character' } },
+    ]);
+  });
 
   it('explains bans with slot, names and provenance', () => {
     const result = validateBuild(soloSurvivor({ perks: [null, 'adrenaline'] }, 'the_trapper'), ruleset, catalog);
@@ -229,6 +257,21 @@ killer:
     expect(codes(team('borrowed_time', 2), ruleset)).toEqual([]);
     expect(codes(team('borrowed_time', 3), ruleset)).toEqual(['perk_repetition_exceeded']);
     expect(codes(soloSurvivor({ perks: ['alert'] }), ruleset)).toEqual(['perk_repetition_exceeded']);
+  });
+
+  it('applies every team rule to a survivor squad without an opponent', () => {
+    const team = survivorSquad([
+      { perks: ['bond', 'boon_circle_of_healing', 'streetwise'], item: 'camping_aid_kit' },
+      {},
+      { perks: ['prove_thyself', 'boon_shadow_step'] },
+      { perks: ['bond'], item: 'first_aid_kit' },
+    ]);
+    expect(violations(team, ruleset)).toMatchObject([
+      { code: 'team_combo_banned', relatedSlotRefs: [{ survivorIndex: 2 }, { survivorIndex: 0 }] },
+      { code: 'perk_repetition_exceeded', slotRef: { survivorIndex: 3 }, entitySlugs: ['bond'] },
+      { code: 'item_type_cap_exceeded', slotRef: { survivorIndex: 3 } },
+      { code: 'team_perk_tag_cap_exceeded', slotRef: { survivorIndex: 2 } },
+    ]);
   });
 
   it('reports a perk doubled by one player only as a duplicate', () => {

@@ -47,6 +47,10 @@ export function validateBuild(
       if (build.againstKillerSlug) check.opponent(build.againstKillerSlug);
       check.survivors([build.survivor], build.againstKillerSlug);
       break;
+    case 'survivor_squad':
+      if (build.againstKillerSlug) check.opponent(build.againstKillerSlug);
+      check.survivors(build.survivors, build.againstKillerSlug);
+      break;
     case 'full_squad':
       check.killer(build.killer);
       check.survivors(build.survivors, build.killer.killerSlug);

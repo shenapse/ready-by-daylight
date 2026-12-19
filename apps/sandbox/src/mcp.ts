@@ -101,7 +101,7 @@ const TOOLS: Record<string, Tool> = {
     (input, snapshot) => explainKiller(snapshot, input),
   ),
   check_build: query(
-    'Check a killer build, a survivor build, or a full match against the ruleset.',
+    'Check a killer build, a survivor build, a survivor team, or a full match against the ruleset.',
     checkBuildSchema,
     (input, snapshot) => checkBuild(snapshot, input),
   ),

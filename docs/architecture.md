@@ -23,7 +23,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - Cloudflare Turnstile verification mints a short-lived signed `HttpOnly` human-session cookie required by `/api/public/*` data routes, paired with edge sliding-window rate limiting.
    - Server-side **Visibility Projection**: If an organization hides internal tier structure (exposing only per-killer effective rules) and disables raw downloads, hidden tier metadata is stripped server-side at publish/projection time and never sent over the wire.
 6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
-   - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Full Match / Squad** (1 Killer + 4 Survivors), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
+   - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor), **Survivor Squad** (up to 4 Survivors, optionally against a Killer) and **Full Match / Squad** (1 Killer + 4 Survivors), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
    - Build Sheet PNGs are rendered client-side via HTML5 Canvas 2D and embed compressed build + version metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)**, allowing drag-and-drop re-import directly from the image file.
 
 ---
@@ -120,7 +120,7 @@ docker compose up
    - `catalog_search`: Fuzzy search killers, perks, items, addons, offerings, maps, and chapters across any supported language.
    - `workspace_validate`: Validate `/workspace` and return structured errors/warnings.
    - `explain_killer_rules`: Return effective rules and file-level provenance for a specific killer.
-   - `check_build`: Validate a solo or 4-survivor + killer match loadout against `/workspace`.
+   - `check_build`: Validate a solo, survivor squad or 4-survivor + killer match loadout against `/workspace`.
    - `mutate_rule`: Comment-preserving YAML CST mutations (e.g., move killer tier, ban/allow perk in general/tier/killer scope, update chapter cutoff, set team item caps).
    - `diff_workspace` & `export_rulebook`: Generate human-readable diffs and Discord Markdown dumps.
 4. **CLI (`rbd`):**

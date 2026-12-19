@@ -463,18 +463,20 @@ function drawHeader(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
         bgColor: 'rgba(99, 102, 241, 0.16)',
         borderColor: 'rgba(129, 140, 248, 0.45)',
       };
+  ctx.font = makeFont(700, 12);
+  // Keep room for the opponent, which a long ruleset name would otherwise push out.
+  const againstKillerWidth = header.againstKillerChip
+    ? ctx.measureText(header.againstKillerChip.label).width + 34
+    : 0;
   const balMaxLabel = truncateText(
-    (() => {
-      ctx.font = makeFont(700, 12);
-      return ctx;
-    })(),
+    ctx,
     header.balancingChip.label,
-    Math.max(160, leftMaxWidth - (chipX - bounds.x) - 36),
+    Math.max(160, leftMaxWidth - (chipX - bounds.x) - 36 - againstKillerWidth),
   );
   const balW = drawChip(ctx, chipX, chipY, balMaxLabel, balancingColors);
   chipX += balW + 10;
 
-  if (header.againstKillerChip && chipX < header.compliancePill.bounds.x - 90) {
+  if (header.againstKillerChip) {
     drawChip(ctx, chipX, chipY, header.againstKillerChip.label, {
       color: '#fecaca',
       bgColor: 'rgba(239, 68, 68, 0.12)',

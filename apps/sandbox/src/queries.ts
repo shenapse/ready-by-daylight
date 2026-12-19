@@ -65,21 +65,31 @@ const survivorSlot = z.strictObject({
   ...loadout,
 });
 
+const againstKillerSlug = slot
+  .optional()
+  .describe('The opposing killer. Without it only the general rules apply.');
+const survivorSlots = z.array(survivorSlot).describe('Up to 4 survivors.');
+
 export const checkBuildSchema = z.strictObject({
   build: z.discriminatedUnion('mode', [
     z.strictObject({ mode: z.literal('solo_killer'), killer: killerSlot }),
     z.strictObject({
       mode: z.literal('solo_survivor'),
-      againstKillerSlug: slot
-        .optional()
-        .describe('The opposing killer. Without it only the general rules apply.'),
+      againstKillerSlug,
       survivor: survivorSlot,
     }),
     z.strictObject({
       mode: z.literal('full_squad'),
       killer: killerSlot,
-      survivors: z.array(survivorSlot).describe('Up to 4 survivors.'),
+      survivors: survivorSlots,
     }),
+    z
+      .strictObject({
+        mode: z.literal('survivor_squad'),
+        againstKillerSlug,
+        survivors: survivorSlots,
+      })
+      .describe('A team of survivors without a killer loadout.'),
   ]) satisfies z.ZodType<BuildLoadout>,
   locale: localeSchema,
 });

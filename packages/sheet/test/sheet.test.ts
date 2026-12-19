@@ -12,6 +12,7 @@ import {
   SHEET_METADATA_KEYWORD,
   SOLO_SHEET_HEIGHT,
   SOLO_SHEET_WIDTH,
+  SURVIVOR_SQUAD_SHEET_HEIGHT,
   computeBuildSheetLayout,
   crc32,
   createPngChunk,
@@ -22,6 +23,7 @@ import {
   renderBuildSheetPng,
   renderBuildSheetToContext,
   serializePngChunks,
+  suggestBuildSheetFilename,
 } from '../src/index.js';
 
 // ---------------------------------------------------------------------------
@@ -293,6 +295,14 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
   },
 };
 
+if (FULL_SQUAD_JA_PAYLOAD.build.mode !== 'full_squad') throw new Error('Expected full_squad fixture');
+const SQUAD_SURVIVORS = FULL_SQUAD_JA_PAYLOAD.build.survivors;
+
+const SURVIVOR_SQUAD_PAYLOAD: BuildSheetMetadataPayload = {
+  ...SOLO_SURVIVOR_PAYLOAD,
+  build: { mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors: SQUAD_SURVIVORS },
+};
+
 // ---------------------------------------------------------------------------
 // 1. PNG iTXt Metadata Chunk Codec Tests
 // ---------------------------------------------------------------------------
@@ -328,6 +338,29 @@ describe('PNG iTXt metadata codec', () => {
       // Extract & deep-compare
       const extracted = extractBuildMetadataFromPng(embedded);
       expect(extracted).toEqual(payload);
+    }
+  });
+
+  it('round-trips survivor_squad payloads and rejects malformed ones', () => {
+    const embed = (build: unknown) =>
+      embedBuildMetadataInPng(createMinimalValidPng(), {
+        ...SURVIVOR_SQUAD_PAYLOAD,
+        build,
+      } as BuildSheetMetadataPayload);
+    const survivors = SQUAD_SURVIVORS;
+    for (const build of [
+      SURVIVOR_SQUAD_PAYLOAD.build,
+      { mode: 'survivor_squad', againstKillerSlug: null, survivors },
+      { mode: 'survivor_squad', survivors: [] },
+    ]) {
+      expect(extractBuildMetadataFromPng(embed(build))?.build).toEqual(build);
+    }
+    for (const build of [
+      { mode: 'survivor_squad' },
+      { mode: 'survivor_squad', againstKillerSlug: 1, survivors },
+      { mode: 'survivor_squad', survivors: [{ perks: 'dead_hard', addons: [] }] },
+    ]) {
+      expect(() => extractBuildMetadataFromPng(embed(build))).toThrow(PngCodecError);
     }
   });
 
@@ -551,6 +584,59 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(ctx.texts.some((t) => t.text === '!')).toBe(true);
   });
 
+  it('renders survivor_squad as four Survivor cards without a Killer card', () => {
+    const validation = validateBuild({
+      mode: 'survivor_squad',
+      survivors: [...SQUAD_SURVIVORS.slice(0, 3), { perks: ['hope', 'hope'], addons: [] }],
+    });
+    const ctx = new MockCanvas2DContext();
+    const layout = renderBuildSheetToContext(ctx, SURVIVOR_SQUAD_PAYLOAD, { validation });
+
+    expect([layout.width, layout.height]).toEqual([FULL_SQUAD_SHEET_WIDTH, SURVIVOR_SQUAD_SHEET_HEIGHT]);
+    expect(layout.rows.map(({ role, survivorIndex }) => [role, survivorIndex])).toEqual([
+      ['survivor', 0],
+      ['survivor', 1],
+      ['survivor', 2],
+      ['survivor', 3],
+    ]);
+    // Cards start right below the header and end above the footer, which stays on the sheet.
+    const { header, footer, rows } = layout;
+    expect(rows[0]!.bounds.y - (header.bounds.y + header.bounds.height)).toBeLessThan(20);
+    expect(rows[3]!.bounds.y + rows[3]!.bounds.height).toBeLessThan(footer.bounds.y);
+    expect(footer.bounds.y + footer.bounds.height).toBeLessThan(layout.height);
+    expect(rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
+
+    const drawn = ctx.allTextJoined();
+    for (const text of ['Survivor Squad Build Sheet', 'SURVIVOR SQUAD', 'VS The Wraith', 'Yui Kimura']) {
+      expect(drawn).toContain(text);
+    }
+    expect(drawn).not.toContain('KILLER');
+  });
+
+  it('renders an empty survivor_squad in Japanese without an opponent badge', () => {
+    const ctx = new MockCanvas2DContext();
+    const layout = renderBuildSheetToContext(ctx, {
+      ...SURVIVOR_SQUAD_PAYLOAD,
+      locale: 'ja',
+      build: { mode: 'survivor_squad', survivors: [] },
+    });
+    expect(layout.rows).toHaveLength(4);
+    expect(layout.rows.every((row) => row.characterSlot.isEmpty)).toBe(true);
+    expect(layout.header.againstKillerChip).toBeUndefined();
+    expect(ctx.allTextJoined()).toContain('サバイバーチーム ビルドシート');
+  });
+
+  it('keeps the opponent badge when the ruleset name is too long to fit', () => {
+    const ctx = new MockCanvas2DContext();
+    const layout = renderBuildSheetToContext(ctx, {
+      ...SURVIVOR_SQUAD_PAYLOAD,
+      balancing: { rulesetSlug: 'long', rulesetName: 'Very Long Ruleset Name '.repeat(20) },
+    });
+    const badge = ctx.texts.find(({ text }) => text === 'VS The Wraith')!;
+    ctx.font = badge.font;
+    expect(badge.x + ctx.measureText(badge.text).width).toBeLessThan(layout.header.compliancePill.bounds.x);
+  });
+
   it('draws preloaded icons when supplied via options.icons', () => {
     const ctx = new MockCanvas2DContext();
     const fakeIcon = { width: 64, height: 64 } as unknown as CanvasImageSourceLike;
@@ -614,6 +700,13 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
 // ---------------------------------------------------------------------------
 
 describe('Browser PNG export and import helpers', () => {
+  it('names survivor_squad files after the opponent', () => {
+    expect(suggestBuildSheetFilename(SURVIVOR_SQUAD_PAYLOAD)).toBe('rbd-survivor-squad-vs-the-wraith-20261219.png');
+    expect(
+      suggestBuildSheetFilename({ ...SURVIVOR_SQUAD_PAYLOAD, build: { mode: 'survivor_squad', survivors: [] } }),
+    ).toBe('rbd-survivor-squad-20261219.png');
+  });
+
   it('renders via canvas factory, embeds metadata, and re-imports from Blob/ArrayBuffer/Uint8Array', async () => {
     const mockCtx = new MockCanvas2DContext();
     const fakePng = createMinimalValidPng();

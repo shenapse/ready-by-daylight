@@ -24,6 +24,8 @@ export const SOLO_SHEET_WIDTH = 1200;
 export const SOLO_SHEET_HEIGHT = 660;
 export const FULL_SQUAD_SHEET_WIDTH = 1440;
 export const FULL_SQUAD_SHEET_HEIGHT = 1120;
+/** As wide as a full squad sheet, minus the Killer card and the section header below it. */
+export const SURVIVOR_SQUAD_SHEET_HEIGHT = 914;
 export const DEFAULT_PIXEL_RATIO = 2;
 
 export interface Rect {
@@ -177,11 +179,13 @@ const EN_STRINGS: SheetStrings = {
     solo_killer: 'Killer Build Sheet',
     solo_survivor: 'Survivor Build Sheet',
     full_squad: 'Full Squad Build Sheet',
+    survivor_squad: 'Survivor Squad Build Sheet',
   },
   modeChip: {
     solo_killer: 'SOLO KILLER',
     solo_survivor: 'SOLO SURVIVOR',
     full_squad: 'FULL SQUAD',
+    survivor_squad: 'SURVIVOR SQUAD',
   },
   unrestricted: 'UNRESTRICTED',
   compliant: 'COMPLIANT',
@@ -210,11 +214,13 @@ const JA_STRINGS: SheetStrings = {
     solo_killer: 'キラービルドシート',
     solo_survivor: 'サバイバービルドシート',
     full_squad: 'フルスクワッド ビルドシート',
+    survivor_squad: 'サバイバーチーム ビルドシート',
   },
   modeChip: {
     solo_killer: 'ソロキラー',
     solo_survivor: 'ソロサバイバー',
     full_squad: 'フルマッチ',
+    survivor_squad: 'サバイバーチーム',
   },
   unrestricted: '制限なし',
   compliant: 'ルール適合',
@@ -381,6 +387,12 @@ function getModeChipColors(mode: BuildMode): {
         color: '#fcd34d',
         bgColor: 'rgba(245, 158, 11, 0.14)',
         borderColor: 'rgba(245, 158, 11, 0.45)',
+      };
+    case 'survivor_squad':
+      return {
+        color: '#5eead4',
+        bgColor: 'rgba(45, 212, 191, 0.14)',
+        borderColor: 'rgba(45, 212, 191, 0.45)',
       };
   }
 }
@@ -908,15 +920,15 @@ function buildFullSquadKillerRow(
   };
 }
 
-function buildFullSquadSurvivorRow(
+function buildSquadSurvivorRow(
   slot: SurvivorBuildSlot,
   survivorIndex: number,
+  rowY: number,
   catalog: GameCatalog,
   locale: string,
   strings: SheetStrings,
   violationMap: Map<string, string[]>,
 ): LoadoutRowLayout {
-  const rowY = 348 + survivorIndex * 160;
   const bounds: Rect = { x: 36, y: rowY, width: 1368, height: 150 };
   const survivorEntity = slot.survivorSlug ? catalog.survivors[slot.survivorSlug] : undefined;
   const survivorName = slot.survivorSlug
@@ -1026,9 +1038,30 @@ function buildFullSquadSurvivorRow(
   };
 }
 
+/** Always four rows; seats missing from the build are drawn empty. */
+function buildSquadSurvivorRows(
+  survivors: readonly SurvivorBuildSlot[],
+  firstRowY: number,
+  catalog: GameCatalog,
+  locale: string,
+  strings: SheetStrings,
+  violationMap: Map<string, string[]>,
+): LoadoutRowLayout[] {
+  return Array.from({ length: 4 }, (_, i) => {
+    const slot: SurvivorBuildSlot = survivors[i] ?? {
+      survivorSlug: null,
+      perks: [null, null, null, null],
+      item: null,
+      addons: [null, null],
+      offering: null,
+    };
+    return buildSquadSurvivorRow(slot, i, firstRowY + i * 160, catalog, locale, strings, violationMap);
+  });
+}
+
 /**
  * Computes deterministic logical and physical layout geometry for a Dead by Daylight
- * tactical build sheet across `solo_killer`, `solo_survivor`, and `full_squad` modes.
+ * tactical build sheet for every build mode.
  */
 export function computeBuildSheetLayout(
   payload: BuildSheetMetadataPayload,
@@ -1040,16 +1073,21 @@ export function computeBuildSheetLayout(
   const strings = getSheetStrings(locale);
   const mode = payload.build.mode;
 
-  const isFullSquad = mode === 'full_squad';
-  const width = isFullSquad ? FULL_SQUAD_SHEET_WIDTH : SOLO_SHEET_WIDTH;
-  const height = isFullSquad ? FULL_SQUAD_SHEET_HEIGHT : SOLO_SHEET_HEIGHT;
+  const isSquad = mode === 'full_squad' || mode === 'survivor_squad';
+  const width = isSquad ? FULL_SQUAD_SHEET_WIDTH : SOLO_SHEET_WIDTH;
+  const height =
+    mode === 'full_squad'
+      ? FULL_SQUAD_SHEET_HEIGHT
+      : mode === 'survivor_squad'
+        ? SURVIVOR_SQUAD_SHEET_HEIGHT
+        : SOLO_SHEET_HEIGHT;
   const physicalWidth = Math.round(width * pixelRatio);
   const physicalHeight = Math.round(height * pixelRatio);
 
   const violationMap = indexViolationsBySlot(options.validation?.violations);
 
   // Header
-  const headerBounds: Rect = isFullSquad
+  const headerBounds: Rect = isSquad
     ? { x: 36, y: 24, width: 1368, height: 104 }
     : { x: 36, y: 28, width: 1128, height: 118 };
 
@@ -1061,7 +1099,7 @@ export function computeBuildSheetLayout(
   const balancingChip = formatBalancingLabel(payload.balancing, strings);
 
   let againstKillerChip: { label: string } | undefined;
-  if (payload.build.mode === 'solo_survivor' && payload.build.againstKillerSlug) {
+  if ('againstKillerSlug' in payload.build && payload.build.againstKillerSlug) {
     const opp = catalog.killers[payload.build.againstKillerSlug];
     const oppName = opp
       ? resolveEntityName(opp, locale)
@@ -1116,6 +1154,10 @@ export function computeBuildSheetLayout(
     rows.push(buildSoloKillerRow(payload.build.killer, catalog, locale, strings, violationMap));
   } else if (payload.build.mode === 'solo_survivor') {
     rows.push(buildSoloSurvivorRow(payload.build.survivor, catalog, locale, strings, violationMap));
+  } else if (payload.build.mode === 'survivor_squad') {
+    rows.push(
+      ...buildSquadSurvivorRows(payload.build.survivors, 142, catalog, locale, strings, violationMap),
+    );
   } else {
     rows.push(
       buildFullSquadKillerRow(payload.build.killer, catalog, locale, strings, violationMap),
@@ -1126,23 +1168,14 @@ export function computeBuildSheetLayout(
       width: 1368,
       label: strings.survivorsSection,
     };
-    for (let i = 0; i < 4; i += 1) {
-      const survivorSlot: SurvivorBuildSlot = payload.build.survivors[i] ?? {
-        survivorSlug: null,
-        perks: [null, null, null, null],
-        item: null,
-        addons: [null, null],
-        offering: null,
-      };
-      rows.push(
-        buildFullSquadSurvivorRow(survivorSlot, i, catalog, locale, strings, violationMap),
-      );
-    }
+    rows.push(
+      ...buildSquadSurvivorRows(payload.build.survivors, 348, catalog, locale, strings, violationMap),
+    );
   }
 
   // Footer
-  const footerBounds: Rect = isFullSquad
-    ? { x: 36, y: 994, width: 1368, height: 102 }
+  const footerBounds: Rect = isSquad
+    ? { x: 36, y: height - 126, width: 1368, height: 102 }
     : { x: 36, y: 530, width: 1128, height: 102 };
 
   const rawSummary =
