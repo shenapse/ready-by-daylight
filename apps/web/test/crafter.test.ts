@@ -117,6 +117,15 @@ describe('build modes', () => {
     });
   });
 
+  it('drops the Survivor character that older drafts and Build Sheets contain', () => {
+    const survivor = { ...createEmptySurvivorSlot('Dee'), survivorSlug: 'meg_thomas' };
+    expect(normalizeBuild({ mode: 'solo_survivor', survivor })).toEqual({
+      mode: 'solo_survivor',
+      againstKillerSlug: null,
+      survivor: createEmptySurvivorSlot('Dee'),
+    });
+  });
+
   it('fills a squad up to four Survivors', () => {
     expect(squad(['dead_hard']).survivors).toHaveLength(4);
   });
@@ -251,7 +260,6 @@ describe('clearing a player', () => {
   it('empties one Survivor but keeps the name and the teammates', () => {
     const player = { role: 'survivor', survivorIndex: 1 } as const;
     let build: BuildLoadout = squad(['lithe'], ['dead_hard']);
-    build = setSlot(build, survivorSlot(1, 'character'), 'meg_thomas');
     build = setSlot(build, survivorSlot(1, 'item'), 'toolbox');
     build = setPlayerLabel(build, player, 'Meg main');
     expect(isPlayerEmpty(build, player)).toBe(false);
@@ -269,10 +277,5 @@ describe('clearing a player', () => {
     const build = setSlot(empty, { ...player, slotType: 'perk', slotIndex: 2 }, 'corrupt_intervention');
     expect(isPlayerEmpty(build, player)).toBe(false);
     expect(clearPlayer(build, player)).toEqual(empty);
-  });
-
-  it('counts a chosen Survivor character as something to clear', () => {
-    const build = setSlot(squad(), survivorSlot(2, 'character'), 'meg_thomas');
-    expect(isPlayerEmpty(build, { role: 'survivor', survivorIndex: 2 })).toBe(false);
   });
 });

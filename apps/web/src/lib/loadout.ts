@@ -88,7 +88,7 @@ export function setPlayerLabel(
 
 // --- Slots -----------------------------------------------------------------
 
-/** A player's loadout slots in display order. The character is not part of the loadout. */
+/** A player's loadout slots in display order. The Killer choice is not part of the loadout. */
 export function listLoadoutSlots(player: PlayerRef): BuildSlotRef[] {
   const indexed = (slotType: SlotType, count: number): BuildSlotRef[] =>
     Array.from({ length: count }, (_, slotIndex) => ({ ...player, slotType, slotIndex }));
@@ -105,7 +105,7 @@ export function getSlotSlug(build: BuildLoadout, slotRef: BuildSlotRef): string 
   if (!player) return null;
   switch (slotRef.slotType) {
     case 'character':
-      return ('killerSlug' in player ? player.killerSlug : player.survivorSlug) ?? null;
+      return 'killerSlug' in player ? player.killerSlug : null;
     case 'perk':
       return player.perks[slotRef.slotIndex ?? 0] ?? null;
     case 'addon':
@@ -153,7 +153,6 @@ export function setSlot(
       };
     },
     survivor: (slot) => {
-      if (slotRef.slotType === 'character') return { ...slot, survivorSlug: slug };
       if (slotRef.slotType !== 'item') return setShared(slot);
       const itemType = slug ? catalog.items[slug]?.itemType : undefined;
       return {
@@ -174,8 +173,7 @@ function listSiblingSlots(slotRef: BuildSlotRef): BuildSlotRef[] {
 
 /** What the player has equipped in slots of this kind. */
 export function getEquippedSlugs(build: BuildLoadout, slotRef: BuildSlotRef): Set<string> {
-  const slots = slotRef.slotType === 'character' ? [slotRef] : listSiblingSlots(slotRef);
-  return new Set(slots.flatMap((slot) => getSlotSlug(build, slot) ?? []));
+  return new Set(listSiblingSlots(slotRef).flatMap((slot) => getSlotSlug(build, slot) ?? []));
 }
 
 export interface PickResult {
@@ -243,17 +241,15 @@ export function getTeammateSelections(
 
 /** The Killer choice doesn't count, because clearing keeps it. */
 export function isPlayerEmpty(build: BuildLoadout, player: PlayerRef): boolean {
-  const slots = listLoadoutSlots(player);
-  if (player.role === 'survivor') slots.push({ ...player, slotType: 'character' });
-  return slots.every((slot) => !getSlotSlug(build, slot));
+  return listLoadoutSlots(player).every((slot) => !getSlotSlug(build, slot));
 }
 
-/** Empties a player's loadout and Survivor character, but keeps the name and the Killer choice. */
+/** Empties a player's loadout, but keeps the name and the Killer choice. */
 export function clearPlayer(build: BuildLoadout, player: PlayerRef): BuildLoadout {
   const empty = { perks: [null, null, null, null], addons: [null, null], offering: null };
   return updatePlayer(build, player, {
     killer: (slot) => ({ ...slot, ...empty }),
-    survivor: (slot) => ({ ...slot, ...empty, survivorSlug: null, item: null }),
+    survivor: (slot) => ({ ...slot, ...empty, item: null }),
   });
 }
 
@@ -261,7 +257,6 @@ export function clearPlayer(build: BuildLoadout, player: PlayerRef): BuildLoadou
 
 export interface SlotKind {
   category: EntityCategory;
-  /** Survivor characters have no rules. */
   ruleCategory?: RuleCategory | 'killers';
 }
 
@@ -274,6 +269,7 @@ const SLOT_KINDS: Record<BuildSlotRef['role'], Record<SlotType, SlotKind>> = {
     offering: { category: 'offering', ruleCategory: 'killer_offerings' },
   },
   survivor: {
+    // Survivor builds don't include a character.
     character: { category: 'survivor' },
     perk: { category: 'perk', ruleCategory: 'survivor_perks' },
     item: { category: 'item', ruleCategory: 'survivor_items' },
@@ -311,8 +307,6 @@ export function getSlotContent(
   switch (category) {
     case 'killer':
       return { ...base, name: named(catalog.killers[slug]) };
-    case 'survivor':
-      return { ...base, name: named(catalog.survivors[slug]) };
     case 'perk':
       return { ...base, name: named(catalog.perks[slug]) };
     case 'item': {

@@ -273,8 +273,8 @@ export interface KillerBuildSlot {
   playerLabel?: string;
 }
 
+/** Which Survivor character is played doesn't matter, so builds don't include it. */
 export interface SurvivorBuildSlot {
-  survivorSlug?: string | null;
   /** Up to 4. */
   perks: (string | null)[];
   item?: string | null;

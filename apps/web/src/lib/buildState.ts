@@ -30,7 +30,6 @@ export interface StoredDraft {
 
 export function createEmptySurvivorSlot(label = ''): SurvivorBuildSlot {
   return {
-    survivorSlug: null,
     perks: [null, null, null, null],
     item: null,
     addons: [null, null],
@@ -89,7 +88,6 @@ function padSlots(values: (string | null)[] | undefined, length: number): (strin
 
 export function normalizeSurvivorSlot(slot: Partial<SurvivorBuildSlot> | undefined): SurvivorBuildSlot {
   return {
-    survivorSlug: slot?.survivorSlug ?? null,
     perks: padSlots(slot?.perks, 4),
     item: slot?.item ?? null,
     addons: padSlots(slot?.addons, 2),

@@ -213,7 +213,6 @@ const SOLO_SURVIVOR_PAYLOAD: BuildSheetMetadataPayload = {
     mode: 'solo_survivor',
     againstKillerSlug: 'the_wraith',
     survivor: {
-      survivorSlug: 'dwight_fairfield',
       perks: ['dead_hard', 'unbreakable', 'decisive_strike', 'prove_thyself'],
       item: 'ranger_med_kit',
       addons: ['styptic_agent', 'gauze_roll'],
@@ -244,7 +243,6 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
     },
     survivors: [
       {
-        survivorSlug: 'dwight_fairfield',
         perks: ['dead_hard', 'unbreakable', 'deliverance', 'resilience'],
         item: 'ranger_med_kit',
         addons: ['gauze_roll', 'bandages'],
@@ -252,7 +250,6 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
         playerLabel: '選手A',
       },
       {
-        survivorSlug: 'meg_thomas',
         perks: ['sprint_burst', 'adrenaline', 'off_the_record', 'bond'],
         item: 'commodious_toolbox',
         addons: ['wire_spool', 'socket_swivels'],
@@ -260,7 +257,6 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
         playerLabel: '選手B',
       },
       {
-        survivorSlug: 'feng_min',
         perks: ['lithe', 'windows_of_opportunity', 'botany_knowledge', 'kindred'],
         item: 'sport_flashlight',
         addons: ['battery', 'tir_optic'],
@@ -268,7 +264,6 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
         playerLabel: '選手C',
       },
       {
-        survivorSlug: 'yui_kimura',
         perks: ['balanced_landing', 'decisive_strike', 'iron_will', 'hope'],
         item: 'emergency_med_kit',
         addons: ['surgical_suture', 'self_adherent_wrap'],
@@ -509,16 +504,12 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     );
   });
 
-  it('shows the nickname of Survivors, but not their character', () => {
+  it('shows a portrait for the Killer only, and the nickname of every player', () => {
     const ctx = new MockCanvas2DContext();
-    const icon = { width: 64, height: 64 } as unknown as CanvasImageSourceLike;
-    const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, {
-      icons: { the_trapper: icon, dwight_fairfield: icon, meg_thomas: icon },
-    });
+    const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD);
     expect(layout.rows.map((row) => row.characterSlot?.slug)).toEqual([
       'the_trapper', undefined, undefined, undefined, undefined,
     ]);
-    expect(ctx.drawnImages).toHaveLength(1);
     const texts = ctx.texts.map(({ text }) => text);
     expect(texts).toEqual(expect.arrayContaining(['鬼プレイヤー', '選手A', '選手B', '選手C', '選手D']));
   });

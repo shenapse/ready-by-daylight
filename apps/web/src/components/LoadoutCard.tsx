@@ -104,7 +104,7 @@ export interface LoadoutCardProps {
   onPickSlot: (slotRef: BuildSlotRef) => void;
 }
 
-/** One player's character and loadout. Renders nothing when the build has no such player. */
+/** One player's loadout, and the Killer choice. Renders nothing when the build has no such player. */
 export function LoadoutCard({
   build,
   player,
@@ -195,12 +195,9 @@ export function LoadoutCard({
       </div>
 
       <div className="space-y-3">
-        <div className="grid">
-          {renderSlot(
-            'character',
-            isKiller ? t('crafter.killer.selectKiller') : t('crafter.slot.character'),
-          )}
-        </div>
+        {isKiller && (
+          <div className="grid">{renderSlot('character', t('crafter.killer.selectKiller'))}</div>
+        )}
         <div className="loadout-slots">
           {[0, 1, 2, 3].map((i) => renderSlot('perk', t('crafter.slot.perk', { index: i + 1 }), i))}
         </div>

@@ -119,10 +119,6 @@ export function suggestBuildSheetFilename(metadata: BuildSheetMetadataPayload): 
       if (killer) parts.push(killer);
       parts.push('killer');
     } else if (metadata.build.mode === 'solo_survivor') {
-      const survivor = metadata.build.survivor.survivorSlug
-        ? sanitizeFilenameSegment(metadata.build.survivor.survivorSlug)
-        : '';
-      if (survivor) parts.push(survivor);
       parts.push('survivor');
     } else if (metadata.build.mode === 'survivor_squad') {
       const opponent = sanitizeFilenameSegment(metadata.build.againstKillerSlug ?? '');

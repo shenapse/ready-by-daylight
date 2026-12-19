@@ -93,7 +93,6 @@
   "crafter.picker.badgeEquipped": "Equipped",
   "crafter.picker.badgeSelected": "Selected",
   "crafter.picker.teammates": "Equipped by {{players}}",
-  "crafter.picker.teammatesSelected": "Selected by {{players}}",
   "crafter.picker.legendEquipped": "This player",
   "crafter.picker.legendTeammate": "Another Survivor (S1–S4)",
   "crafter.picker.badgeBanned": "Banned",

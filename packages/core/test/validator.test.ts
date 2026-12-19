@@ -40,7 +40,6 @@ const codes = (build: BuildLoadout, ruleset?: CompiledRuleset | null) => violati
 describe('without a ruleset', () => {
   it('accepts legal builds in every mode', () => {
     const legalSurvivor = {
-      survivorSlug: 'meg_thomas',
       perks: ['dead_hard', null, 'bond', 'adrenaline'],
       item: 'camping_aid_kit',
       addons: ['bandages', 'gauze_roll'],

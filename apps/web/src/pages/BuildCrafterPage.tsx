@@ -257,7 +257,6 @@ export function BuildCrafterPage(): React.JSX.Element {
     const player = getPlayer(build, activeSlot);
     if (!player) return null;
 
-    const isCharacter = activeSlot.slotType === 'character';
     const heading = playerHeading(activeSlot);
     const name = player.playerLabel?.trim();
     const selectedSlug = getSlotSlug(build, activeSlot);
@@ -276,9 +275,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         .join(', ');
       return {
         badge: indices.map((i) => t('crafter.survivor.short', { index: i + 1 })).join(', '),
-        label: t(isCharacter ? 'crafter.picker.teammatesSelected' : 'crafter.picker.teammates', {
-          players,
-        }),
+        label: t('crafter.picker.teammates', { players }),
       };
     };
 
@@ -289,12 +286,12 @@ export function BuildCrafterPage(): React.JSX.Element {
       role: activeSlot.role,
       ruleKillerSlug: getRuleKillerSlug(build),
       selectedSlug,
-      allowClear: activeSlot.role === 'survivor',
+      allowClear: false,
       ...(activeSlot.role === 'survivor' &&
         survivors.length > 1 && { getTeammates: describeTeammates }),
       onSelect: (slug) => setBuild(setSlot(build, activeSlot, slug)),
     };
-    if (isCharacter) return base;
+    if (activeSlot.slotType === 'character') return base;
 
     const apply = (result: PickResult) => {
       setBuild(result.build);

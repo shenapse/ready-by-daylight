@@ -60,7 +60,6 @@ const loadout = {
 };
 const killerSlot = z.strictObject({ killerSlug: z.string(), ...loadout });
 const survivorSlot = z.strictObject({
-  survivorSlug: slot.optional(),
   item: slot.optional(),
   ...loadout,
 });

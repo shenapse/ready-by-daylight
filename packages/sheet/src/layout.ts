@@ -37,7 +37,7 @@ const PORTRAIT_CENTER_X = 114;
 const PORTRAIT_SIZE = 100;
 const PLAYER_LABEL_FONT_SIZE = 14;
 const PLAYER_LABEL_MAX_WIDTH = 136;
-/** Survivors have no portrait, so their nickname gets its own line above the icons. */
+/** Builds have no Survivor character to show, so their nickname gets its own line above the icons. */
 const NICKNAME_INSET_X = 20;
 const NICKNAME_LINE_HEIGHT = 18;
 const NICKNAME_GAP = 4;
@@ -152,7 +152,7 @@ export interface LoadoutRowLayout {
   role: 'killer' | 'survivor';
   survivorIndex?: number;
   bounds: Rect;
-  /** The Killer, labeled with the player's nickname, if any. Survivors are not shown. */
+  /** The Killer, labeled with the player's nickname, if any. */
   characterSlot?: SlotVisualLayout;
   /** The Survivor player's nickname, if any, at the top left of the row. */
   nickname?: SlotLabelLayout;
@@ -342,7 +342,7 @@ function findSlotEntity(
   | undefined {
   switch (slotType) {
     case 'character':
-      return role === 'killer' ? catalog.killers[slug] : catalog.survivors[slug];
+      return catalog.killers[slug];
     case 'perk':
       return catalog.perks[slug];
     case 'item':
@@ -547,7 +547,6 @@ function placeRows(rows: readonly LoadoutRowLayout[]): number {
 }
 
 const EMPTY_SURVIVOR: SurvivorBuildSlot = {
-  survivorSlug: null,
   perks: [null, null, null, null],
   item: null,
   addons: [null, null],

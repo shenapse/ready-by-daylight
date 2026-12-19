@@ -387,7 +387,6 @@ function isValidKillerSlot(value: unknown): value is KillerBuildSlot {
 function isValidSurvivorSlot(value: unknown): value is SurvivorBuildSlot {
   if (!isRecord(value)) return false;
   return (
-    isOptionalNullableString(value.survivorSlug) &&
     isNullableStringArray(value.perks) &&
     isOptionalNullableString(value.item) &&
     isNullableStringArray(value.addons) &&

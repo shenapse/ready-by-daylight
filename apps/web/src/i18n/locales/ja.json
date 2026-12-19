@@ -93,7 +93,6 @@
   "crafter.picker.badgeEquipped": "装備中",
   "crafter.picker.badgeSelected": "選択中",
   "crafter.picker.teammates": "{{players}}が装備中",
-  "crafter.picker.teammatesSelected": "{{players}}が選択中",
   "crafter.picker.legendEquipped": "このプレイヤー",
   "crafter.picker.legendTeammate": "他のサバイバー（S1～S4）",
   "crafter.picker.badgeBanned": "禁止",
