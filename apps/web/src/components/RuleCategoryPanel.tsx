@@ -3,6 +3,7 @@ import { resolveEntityName } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
 import { Link2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import type { EntityView } from '../lib/entityView';
 import {
   comboGroups,
   RULE_CATEGORY_INFO,
@@ -13,6 +14,8 @@ import {
 import { CategoryConstraints } from './CategoryConstraints';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
+import { EntityViewSwitch } from './EntityViewSwitch';
+import { IconButton } from './IconButton';
 import { SearchInput } from './SearchInput';
 
 export type RuleListMode = 'banned' | 'allowed';
@@ -30,6 +33,8 @@ export interface RuleCategoryPanelProps {
   /** Percentage, see DISPLAY_SCALE. */
   scale: number;
   onScaleChange: (scale: number) => void;
+  view: EntityView;
+  onViewChange: (view: EntityView) => void;
   gameLocale: string;
 }
 
@@ -53,6 +58,8 @@ export function RuleCategoryPanel({
   onQueryChange,
   scale,
   onScaleChange,
+  view: entityView,
+  onViewChange,
   gameLocale,
 }: RuleCategoryPanelProps): React.JSX.Element {
   const { t } = useI18n();
@@ -63,6 +70,7 @@ export function RuleCategoryPanel({
     () => searchRules(scope, current, query, gameLocale),
     [scope, current, query, gameLocale],
   );
+  const iconsOnly = entityView === 'icons';
   const searching = query.trim() !== '';
   const otherMode: RuleListMode = mode === 'banned' ? 'allowed' : 'banned';
   const view = results[mode];
@@ -151,6 +159,7 @@ export function RuleCategoryPanel({
           onChange={onQueryChange}
           className="grow basis-60 sm:max-w-sm"
         />
+        <EntityViewSwitch view={entityView} onChange={onViewChange} />
         <DisplaySizeSlider scale={scale} onChange={onScaleChange} />
       </div>
 
@@ -193,30 +202,41 @@ export function RuleCategoryPanel({
             {t(`explorer.rules.${kind}`)} ({combos.length})
           </h3>
           <p className="mb-2 mt-0.5 text-xs text-slate-400">{t(`explorer.rules.${kind}Hint`)}</p>
-          <ul className="rule-grid rule-grid-combos">
+          <ul className={iconsOnly ? 'icon-row' : 'rule-grid rule-grid-combos'}>
             {combos.map(({ perks }) => (
               <li
                 key={perks.join('+')}
-                className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border p-2 ${COMBO_STYLES[kind].box}`}
+                className={`flex flex-wrap items-center rounded-xl border ${
+                  iconsOnly ? 'gap-1 p-1' : 'gap-x-2 gap-y-1.5 p-2'
+                } ${COMBO_STYLES[kind].box}`}
               >
                 {perks.map((slug, idx) => {
                   const name = entityName(slug);
+                  const icon = (
+                    <EntityIcon
+                      category="perk"
+                      slug={slug}
+                      role={RULE_CATEGORY_INFO[current].role}
+                      label={name}
+                      alt=""
+                      className="rule-icon"
+                    />
+                  );
                   return (
                     <React.Fragment key={`${slug}-${idx}`}>
                       {idx > 0 && (
                         <span className="rule-name font-bold text-slate-400">+</span>
                       )}
-                      <span className="flex min-w-0 items-center gap-2">
-                        <EntityIcon
-                          category="perk"
-                          slug={slug}
-                          role={RULE_CATEGORY_INFO[current].role}
-                          label={name}
-                          alt=""
-                          className="rule-icon"
-                        />
-                        <span className="rule-name font-semibold text-slate-100">{name}</span>
-                      </span>
+                      {iconsOnly ? (
+                        <IconButton tooltip={name} className="rounded-lg">
+                          {icon}
+                        </IconButton>
+                      ) : (
+                        <span className="flex min-w-0 items-center gap-2">
+                          {icon}
+                          <span className="rule-name font-semibold text-slate-100">{name}</span>
+                        </span>
+                      )}
                     </React.Fragment>
                   );
                 })}
@@ -239,30 +259,42 @@ export function RuleCategoryPanel({
           <p className="py-6 text-center text-sm text-slate-500">{t('common.none')}</p>
         )
       ) : (
-        <ul className="rule-grid">
+        <ul className={iconsOnly ? 'icon-row' : 'rule-grid'}>
           {slugs.map((slug) => {
             const { entityCategory, role } = RULE_CATEGORY_INFO[current];
             const entity = resolveRuleEntity(current, slug);
             const name = entityName(slug);
+            const box =
+              mode === 'banned'
+                ? 'border-rose-900/50 bg-rose-950/15'
+                : 'border-slate-800/90 bg-[#0d1220]';
+            const icon = (
+              <EntityIcon
+                category={entityCategory}
+                slug={slug}
+                rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
+                role={role}
+                itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
+                label={name}
+                alt=""
+                className="rule-icon"
+              />
+            );
+            if (iconsOnly) {
+              return (
+                <li key={slug} className="flex">
+                  <IconButton
+                    tooltip={name}
+                    className={`rounded-lg border p-1 hover:border-slate-400 ${box}`}
+                  >
+                    {icon}
+                  </IconButton>
+                </li>
+              );
+            }
             return (
-              <li
-                key={slug}
-                className={`flex items-center gap-2.5 rounded-xl border p-2 ${
-                  mode === 'banned'
-                    ? 'border-rose-900/50 bg-rose-950/15'
-                    : 'border-slate-800/90 bg-[#0d1220]'
-                }`}
-              >
-                <EntityIcon
-                  category={entityCategory}
-                  slug={slug}
-                  rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
-                  role={role}
-                  itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
-                  label={name}
-                  alt=""
-                  className="rule-icon"
-                />
+              <li key={slug} className={`flex items-center gap-2.5 rounded-xl border p-2 ${box}`}>
+                {icon}
                 <div className="min-w-0">
                   <div className="rule-name font-semibold text-slate-100">{name}</div>
                   <div className="rule-slug font-mono text-slate-500">{slug}</div>

@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
 import type { EffectiveScope, RulesetDiff } from '@rbd/core';
 import { Markdown } from '../src/components/Markdown.js';
@@ -283,5 +283,38 @@ describe('Markdown', () => {
     expect(html).not.toContain('example.com');
     expect(html).toContain('logo');
     expect(html).not.toContain('javascript:');
+  });
+});
+
+describe('entity view', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('remembers one view per area', async () => {
+    const store = new Map([['rbd:explorer:entityView', 'tampered']]);
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => store.set(key, value),
+      },
+    });
+    const load = () => import('../src/lib/entityView.js');
+    let views = await load();
+    expect(views.getEntityView('explorer')).toBe('detailed');
+    views.setEntityView('crafter', 'icons');
+
+    vi.resetModules();
+    views = await load();
+    expect(views.getEntityView('crafter')).toBe('icons');
+    expect(views.getEntityView('explorer')).toBe('detailed');
+  });
+
+  it('keeps the view for the visit when storage is unavailable', async () => {
+    const views = await import('../src/lib/entityView.js');
+    expect(views.getEntityView('explorer')).toBe('detailed');
+    views.setEntityView('explorer', 'icons');
+    expect(views.getEntityView('explorer')).toBe('icons');
   });
 });

@@ -51,6 +51,7 @@ import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { createSlugFilter } from '../lib/entitySearch';
+import { useEntityView } from '../lib/entityView';
 import { GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
 import type { PublicRulesetDetailResponse } from '../lib/types';
 
@@ -83,6 +84,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [ruleQuery, setRuleQuery] = useState('');
   const [tierQuery, setTierQuery] = useState('');
   const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
+  const [entityView, setEntityView] = useEntityView('explorer');
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
@@ -306,6 +308,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
       setDisplayScale(next);
       saveDisplayScale('explorer', next);
     },
+    view: entityView,
+    onViewChange: setEntityView,
     gameLocale,
   };
 
