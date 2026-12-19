@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import type { DatabaseSync as DatabaseSyncType, SQLInputValue } from 'node:sqlite';
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 
 // Vite does not recognize `node:sqlite` as a built-in, so a normal import would fail under Vitest.
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
-const MIGRATION = new URL('../migrations/0001_initial.sql', import.meta.url);
+const MIGRATIONS = new URL('../migrations/', import.meta.url);
 
 class Statement {
   constructor(
@@ -42,10 +42,12 @@ class Statement {
   }
 }
 
-/** A D1 stand-in that runs the real migration and real SQL on in-memory SQLite. */
+/** A D1 stand-in that runs the real migrations and real SQL on in-memory SQLite. */
 export function createD1() {
   const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(readFileSync(MIGRATION, 'utf8'));
+  for (const name of readdirSync(MIGRATIONS).sort()) {
+    sqlite.exec(readFileSync(new URL(name, MIGRATIONS), 'utf8'));
+  }
   const d1 = {
     prepare: (sql: string) => new Statement(sqlite, sql),
     async batch(statements: Statement[]) {

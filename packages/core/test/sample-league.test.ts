@@ -25,6 +25,13 @@ describe('examples/sample-league', () => {
     expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.1.0' });
   });
 
+  it('has its changelog in two languages', () => {
+    for (const { title, body } of compile(files).changelog) {
+      expect(Object.keys(title!)).toEqual(['en', 'ja']);
+      expect(Object.keys(body)).toEqual(['en', 'ja']);
+    }
+  });
+
   it('resolves every layer as its comments describe', () => {
     const { killers } = compile(files);
     const nurse = killers.the_nurse!;

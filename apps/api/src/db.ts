@@ -172,11 +172,16 @@ export const versionSummaryJson = (version: VersionRow) => ({
   createdAt: version.created_at,
 });
 
+export const versionChangelog = (version: VersionRow): LocalizedText =>
+  version.changelog_json === null
+    ? version.changelog_md
+    : (JSON.parse(version.changelog_json) as Record<string, string>);
+
 /** For organization members only. */
 export const versionJson = (version: VersionRow) => ({
   id: version.id,
   ...versionSummaryJson(version),
   contentHash: version.content_hash,
-  changelogMd: version.changelog_md,
+  changelogMd: versionChangelog(version),
   hotfix: version.hotfix_json === null ? null : (JSON.parse(version.hotfix_json) as unknown),
 });

@@ -89,6 +89,7 @@ killer:
   power_addons:                  # Only tier and killer files can restrict power add-ons
     ban_rarities: [very_rare, ultra_rare]
 `,
+    // Other languages go next to it, e.g. changelog/v0.1.0.ja.md
     'changelog/v0.1.0.md': `---
 version: "v0.1.0"
 title: "First draft"

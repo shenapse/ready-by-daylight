@@ -25,6 +25,7 @@ Ready by Daylight separates localization into three clean, contributor-friendly 
        en: "Only brown add-ons permitted."
        ja: "コモン（茶）アドオンのみ使用可能。"
      ```
+   - Changelogs can also be split into one Markdown file per language, such as `changelog/v1.0.0.en.md` and `changelog/v1.0.0.ja.md` (see [`balancing-schema.md`](balancing-schema.md), section 3.7). The publish API takes the same map as `changelogMd`.
    - `resolveLocalizedText(value, activeLocale, fallbackLocale = 'en')` automatically picks the best match.
 
 ---

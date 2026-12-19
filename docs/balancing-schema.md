@@ -36,7 +36,8 @@ my-balancing/
 │   └── ...
 └── changelog/
     ├── v1.0.0.md                # Optional: Markdown update history entries (sorted by frontmatter/version)
-    └── v1.1.0.md
+    ├── v1.1.0.en.md            # ...or one file per language
+    └── v1.1.0.ja.md
 ```
 
 Only `manifest.yaml` and `general.yaml` are strictly required; every other file is optional so a small tournament can start with 2 files while a major league can split every tier and killer cleanly.
@@ -319,27 +320,31 @@ survivor:
 
 ---
 
-### 3.7 `changelog/<version>.md` (Update History)
+### 3.7 `changelog/<version>[.<locale>].md` (Update History)
 
-Markdown files with YAML frontmatter so organizers maintain clean, Git-versioned patch notes.
+Markdown files with YAML frontmatter so organizers maintain clean, Git-versioned patch notes. A single `changelog/<version>.md` is enough for a one-language changelog. To publish several languages, write one file per language:
+
+```text
+changelog/
+├── v1.2.0.en.md
+└── v1.2.0.ja.md
+```
 
 ```markdown
 ---
 version: "v1.2.0"
 date: "2026-12-19"
-title:
-  en: "Mid-Season Nurse & S-Tier Adjustment"
-  ja: "ミッドシーズン：ナースおよびSティア調整"
+title: "ミッドシーズン：ナースおよびSティア調整"
 ---
 
-### English
-- Moved **The Hillbilly** to A-Tier.
-- Re-enabled **Unbreakable** for Survivors facing S-Tier killers.
-
-### 日本語
 - **ヒルビリー**をAティアへ移動。
 - Sティアキラー対面時、サバイバーの**不滅**を解禁。
 ```
+
+- `<locale>` is one of the catalog locales: `en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`. Anything else after a dot is part of the version.
+- Every frontmatter key is optional. `version` defaults to the file name without the locale.
+- Files with the same version become one entry whose body is a locale map. A file without a suffix then counts as `en`, the fallback language. Two files for the same version and language (such as `v1.2.0.md` and `v1.2.0.en.md`) are a `duplicate_definition` error.
+- `date` is needed in only one of the files. A plain `title` applies to its file's language; a `title` map may cover several. Languages with an empty body are left out.
 
 ---
 

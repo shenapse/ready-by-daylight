@@ -204,6 +204,56 @@ describe('changelog', () => {
     ]);
   });
 
+  const entries = (files: Record<string, string>) => {
+    const { workspace: parsed, diagnostics } = parseWorkspace(workspace(files), catalog);
+    expect(diagnostics).toEqual([]);
+    return parsed.changelog;
+  };
+
+  it('merges the language files of a version', () => {
+    expect(
+      entries({
+        'changelog/v1.0.0.md': '---\ntitle: Launch\n---\nHello',
+        'changelog/v1.0.0.ja.md': '---\ndate: "2026-01-01"\ntitle: 開幕\n---\nこんにちは',
+        'changelog/v1.0.0.pt-BR.md': 'Olá',
+        'changelog/v1.0.0.zh-Hans.md': '---\ntitle: { en: Ignored, ko: 출시 }\n---\n\n',
+        'changelog/v1.1.0.md': 'Plain',
+        'changelog/v1.1.0.xx.md': 'Not a locale',
+      }),
+    ).toEqual([
+      { version: 'v1.1.0.xx', body: 'Not a locale', file: 'changelog/v1.1.0.xx.md' },
+      { version: 'v1.1.0', body: 'Plain', file: 'changelog/v1.1.0.md' },
+      {
+        version: 'v1.0.0',
+        date: '2026-01-01',
+        title: { en: 'Launch', ko: '출시', ja: '開幕' },
+        body: { en: 'Hello', ja: 'こんにちは', 'pt-BR': 'Olá' },
+        file: 'changelog/v1.0.0.md',
+      },
+    ]);
+  });
+
+  it('matches language files by frontmatter version and keeps a single plain title', () => {
+    expect(
+      entries({
+        'changelog/launch.md': '---\nversion: v1\ntitle: Launch\n---\n',
+        'changelog/v1.ja.md': 'こんにちは',
+      }),
+    ).toEqual([{ version: 'v1', title: 'Launch', body: { ja: 'こんにちは' }, file: 'changelog/launch.md' }]);
+    expect(entries({ 'changelog/v1.ja.md': '---\ntitle: 開幕\n---\n' })).toMatchObject([
+      { title: { ja: '開幕' }, body: '' },
+    ]);
+  });
+
+  it('rejects two files for the same version and language', () => {
+    expect(check({ 'changelog/v1.md': 'a', 'changelog/v1.en.md': 'b', 'changelog/v1.ja.md': 'c' })).toMatchObject([
+      { severity: 'error', code: 'duplicate_definition', file: 'changelog/v1.en.md', message: expect.stringContaining('changelog/v1.md') },
+    ]);
+    expect(
+      check({ 'changelog/v1.ja.md': 'a', 'changelog/other.ja.md': '---\nversion: v1\n---\nb' }),
+    ).toMatchObject([{ code: 'duplicate_definition', file: 'changelog/v1.ja.md' }]);
+  });
+
   it('reports frontmatter problems at their line in the Markdown file', () => {
     const [diagnostic] = check({ 'changelog/v1.md': '---\nversion: "v1"\ndate: soon\n---\n' });
     expect(diagnostic).toMatchObject({ code: 'schema_violation', file: 'changelog/v1.md', line: 3, column: 7 });

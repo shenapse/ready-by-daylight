@@ -662,6 +662,68 @@ describe('publishing', () => {
   });
 });
 
+describe('localized changelogs', () => {
+  const body = { en: 'Titan Bracket changes', ja: 'Titan Bracketの変更' };
+  const redacted = { en: '[hidden] changes', ja: '[hidden]の変更' };
+
+  it('stores a map per version and redacts every language for the public', async () => {
+    const owner = await createPublishedRuleset();
+    const changelogMd = { ...body, ko: ' \n' };
+    const files = bundle();
+    await owner.post(`${MAIN}/preview`, { files, versionTag: 'v2', changelogMd });
+    const { version } = await owner.post(`${MAIN}/publish`, { files, versionTag: 'v2', changelogMd });
+    expect(version.changelogMd).toEqual(body);
+    expect((await owner.get(`${MAIN}/versions`)).versions.map((v: Json) => v.changelogMd)).toEqual([
+      body,
+      '- The Nurse joins the Titan Bracket.',
+    ]);
+    const row = sqlite.prepare("SELECT * FROM ruleset_versions WHERE version_tag = 'v2'").get();
+    expect(row).toMatchObject({ changelog_md: body.en, changelog_json: JSON.stringify(body) });
+
+    const live = await (await visitor()).get(PUBLIC_MAIN);
+    expect(live.changelogMd).toEqual(redacted);
+    expect(JSON.stringify(live)).not.toMatch(TIER_LEAK);
+  });
+
+  it('falls back to the language files of the workspace', async () => {
+    const owner = await createOrg();
+    const { 'changelog/v1.0.0.md': _, ...files } = bundle();
+    const { version } = await owner.post(`${MAIN}/publish`, {
+      files: { ...files, 'changelog/v1.0.0.en.md': body.en, 'changelog/v1.0.0.ja.md': body.ja },
+    });
+    expect(version).toMatchObject({ versionTag: 'v1.0.0', changelogMd: body });
+    const live = await (await visitor()).get(PUBLIC_MAIN);
+    expect(live.changelogMd).toEqual(redacted);
+    expect(live.projection.changelog).toMatchObject([{ version: 'v1.0.0', body: redacted }]);
+
+    const hotfix = { bannedSurvivorPerks: ['dead_hard'] };
+    const patched = await owner.post(`${MAIN}/hotfix`, { hotfix, changelogMd: { ja: '緊急' } });
+    expect(patched.version.changelogMd).toEqual({ ja: '緊急' });
+  });
+
+  it('keeps text that looks like JSON as text, and validates maps', async () => {
+    const owner = await createOrg();
+    const publish = (versionTag: string, changelogMd: unknown, status = 200) =>
+      owner.post(`${MAIN}/publish`, { files: bundle(), versionTag, changelogMd }, status);
+    expect((await publish('v1', '{"en":"x"}')).version.changelogMd).toBe('{"en":"x"}');
+    expect((await publish('v2', { en: '', ja: ' ' })).version.changelogMd).toBe('');
+
+    const text = 'x'.repeat(50_000);
+    const locales = ['en', 'ja', 'ko', 'fr', 'de', 'es', 'ru'];
+    const texts = (value: string, codes = locales) => Object.fromEntries(codes.map((code) => [code, value]));
+    for (const invalid of [
+      { en: `${text}x` },
+      { 'not a locale': 'x' },
+      { en: 1 },
+      ['x'],
+      texts('x', [...'abcdefghijklmnopqrstu'].map((letter) => `a${letter}`)),
+      texts(text),
+    ]) {
+      expect((await publish('v3', invalid, 400)).error).toBe('invalid_request');
+    }
+  });
+});
+
 describe('hotfixes', () => {
   it('bans a bugged perk immediately and keeps earlier hotfixes', async () => {
     const owner = await createPublishedRuleset();

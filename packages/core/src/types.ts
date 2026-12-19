@@ -193,7 +193,9 @@ export interface ChangelogEntry {
   version: string;
   date?: string;
   title?: LocalizedText;
-  body: string;
+  /** Markdown; a map when the workspace has `changelog/<version>.<locale>.md` files. */
+  body: LocalizedText;
+  /** With several language files, the one without a locale suffix if there is one. */
   file: string;
 }
 
