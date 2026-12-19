@@ -12,7 +12,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - Player & Organizer UI ships English (`en`) and Japanese (`ja`) out of the box with flat, validated JSON locale files so community contributors can add a language in a single PR.
    - Organizer-authored notes and changelogs accept either a plain string or a localized map (`{ en: "...", ja: "..." }`) with deterministic fallback.
 3. **Human-Readable, Git-Native Multi-File YAML Balancing:**
-   - One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/<version>.md`).
+   - One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/<version>[.<locale>].md`).
    - Canonical human-readable slugs (`dead_hard`, `the_nurse`, `med_kit`) instead of opaque integer IDs.
    - Comment-preserving YAML CST mutations (`yaml` package) so LLM/MCP tools never strip human rationale comments.
 4. **Sandbox-First Authoring, Deliberate Production Publishing:**
@@ -23,7 +23,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - Cloudflare Turnstile verification mints a short-lived signed `HttpOnly` human-session cookie required by `/api/public/*` data routes, paired with edge sliding-window rate limiting.
    - Server-side **Visibility Projection**: If an organization hides internal tier structure (exposing only per-killer effective rules) and disables raw downloads, hidden tier metadata is stripped server-side at publish/projection time and never sent over the wire.
 6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
-   - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Full Match / Squad** (1 Killer + 4 Survivors), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
+   - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Survivor Squad** (up to 4 Survivors, optionally against a Killer), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
    - Build Sheet PNGs are rendered client-side via HTML5 Canvas 2D and embed compressed build + version metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)**, allowing drag-and-drop re-import directly from the image file.
 
 ---
@@ -66,7 +66,7 @@ ready-by-daylight/
 
 ## 4. Database Schema (Cloudflare D1)
 
-Core relational tables in `apps/api/migrations/0001_initial.sql`:
+Core relational tables in `apps/api/migrations/`:
 
 - **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `created_at`, `updated_at`.
 - **`org_registration_requests`**: `id`, `applicant_user_id`, `proposed_slug`, `proposed_name`, `description`, `contact_url`, `applicant_notes`, `status` (`'pending' | 'approved' | 'rejected'`), `reviewer_user_id`, `review_feedback`, `created_at`, `reviewed_at`.
@@ -74,7 +74,7 @@ Core relational tables in `apps/api/migrations/0001_initial.sql`:
 - **`org_members`**: `(org_id, user_id)` PK, `role` (`'owner' | 'admin' | 'editor'`), `joined_at`.
 - **`org_invites`**: `id`, `org_id`, `token_hash` (unique), `role` (`'admin' | 'editor'`), `created_by_user_id`, `expires_at`, `max_uses`, `use_count`, `revoked_at`, `created_at`.
 - **`rulesets`**: `id`, `org_id`, `slug` (unique per org), `name`, `description`, `latest_version_id`, `is_listed` (boolean), `visibility_config_json`, `allow_data_download` (boolean), `created_at`, `updated_at`.
-- **`ruleset_versions`**: `id`, `ruleset_id`, `version_tag` (unique per ruleset, e.g. `v1.2.0`), `version_number` (monotonic integer), `content_hash`, `changelog_md` (JSON or string supporting multi-lang), `source_bundle_r2_key`, `compiled_ir_r2_key`, `hotfix_json` (nullable metadata if created via emergency hotfix), `published_by_user_id`, `published_via` (`'web_upload' | 'hotfix' | 'api_key'`), `created_at`.
+- **`ruleset_versions`**: `id`, `ruleset_id`, `version_tag` (unique per ruleset, e.g. `v1.2.0`), `version_number` (monotonic integer), `content_hash`, `changelog_md` (Markdown; the default language when there are several), `changelog_json` (nullable `{ locale: Markdown }` map, set only for multi-language changelogs), `source_bundle_r2_key`, `compiled_ir_r2_key`, `hotfix_json` (nullable metadata if created via emergency hotfix), `published_by_user_id`, `published_via` (`'web_upload' | 'hotfix' | 'api_key'`), `created_at`.
 - **`org_api_keys`**: `id`, `org_id`, `ruleset_id` (optional scope), `name`, `key_prefix`, `key_hash` (SHA-256), `created_by_user_id`, `expires_at` (<= 24h from creation), `min_interval_seconds` (default `300`), `last_used_at`, `revoked_at`, `created_at`.
 - **`audit_logs`**: `id`, `actor_user_id`, `action`, `target_type`, `target_id`, `metadata_json`, `created_at`.
 
@@ -120,7 +120,7 @@ docker compose up
    - `catalog_search`: Fuzzy search killers, perks, items, addons, offerings, maps, and chapters across any supported language.
    - `workspace_validate`: Validate `/workspace` and return structured errors/warnings.
    - `explain_killer_rules`: Return effective rules and file-level provenance for a specific killer.
-   - `check_build`: Validate a solo or 4-survivor + killer match loadout against `/workspace`.
+   - `check_build`: Validate a solo, survivor squad or 4-survivor + killer match loadout against `/workspace`.
    - `mutate_rule`: Comment-preserving YAML CST mutations (e.g., move killer tier, ban/allow perk in general/tier/killer scope, update chapter cutoff, set team item caps).
    - `diff_workspace` & `export_rulebook`: Generate human-readable diffs and Discord Markdown dumps.
 4. **CLI (`rbd`):**

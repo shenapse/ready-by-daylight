@@ -25,6 +25,13 @@ describe('examples/sample-league', () => {
     expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.1.0' });
   });
 
+  it('has its changelog in two languages', () => {
+    for (const { title, body } of compile(files).changelog) {
+      expect(Object.keys(title!)).toEqual(['en', 'ja']);
+      expect(Object.keys(body)).toEqual(['en', 'ja']);
+    }
+  });
+
   it('resolves every layer as its comments describe', () => {
     const { killers } = compile(files);
     const nurse = killers.the_nurse!;
@@ -38,6 +45,7 @@ describe('examples/sample-league', () => {
     expect(killers.the_blight!.teamConstraints.itemTypeCaps.flashlight).toBe(2);
     expect(killers.the_trapper!.killerCombos).toEqual([]);
     expect(killers.the_trapper!.rules.killer_power_addons.banned).toEqual(['iridescent_stone']);
+    expect(killers.the_blight!.rules.killer_power_addons.allowed).toEqual(['foxglove']);
     expect(killers.the_skull_merchant!.status).toBe('out_of_pool');
   });
 

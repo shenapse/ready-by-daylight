@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getCatalog } from '@rbd/catalog';
-import { validateBuild } from '@rbd/core';
+import { type BuildViolation, type RuleLayer, validateBuild } from '@rbd/core';
 import { formatMessage, UI_LOCALES } from '../src/i18n/index.js';
 import {
   ApiClientError,
@@ -14,11 +14,14 @@ import {
   createInitialBuild,
   getDemoRuleset,
   getEntityRuleStatus,
+  describeViolationSource,
   getSlotViolations,
+  localizeViolation,
   normalizeBuild,
   switchBuildMode,
   uint8ArrayToBase64,
 } from '../src/lib/buildState.js';
+import { getRuleKillerSlug } from '../src/lib/loadout.js';
 
 describe('@rbd/web i18n helpers', () => {
   it('formats localized messages with placeholders in English and Japanese', () => {
@@ -119,20 +122,83 @@ describe('@rbd/web build state helpers', () => {
     expect(s1Violations.length).toBeGreaterThan(0);
   });
 
-  it('resolves entity rule status against demo ruleset', () => {
+  it('names item types, perk types and roles in player language', () => {
+    const text = (locale: string, code: 'item_type_cap_exceeded' | 'team_perk_tag_cap_exceeded' | 'wrong_role', i18nParams: Record<string, string | number>) =>
+      localizeViolation((key, params) => formatMessage(locale, key, params), {
+        code,
+        slotRef: { role: 'survivor', survivorIndex: 0, slotType: 'item' },
+        entitySlugs: [],
+        i18nKey: `violation.${code}`,
+        i18nParams,
+        message: '',
+      });
+    expect(text('en', 'item_type_cap_exceeded', { itemType: 'med_kit', count: 3, limit: 2 })).toBe(
+      'Too many items of this type on the team (Med-Kit): 3 equipped, 2 allowed.',
+    );
+    expect(text('en', 'wrong_role', { entity: 'Enduring', role: 'survivor' })).toBe(
+      "Enduring can't be used by a Survivor.",
+    );
+    expect(text('ja', 'team_perk_tag_cap_exceeded', { tag: 'exhaustion', count: 2, limit: 1 })).toContain('疲労');
+  });
+
+  it('names the rules behind a violation without exposing files or comments', () => {
+    const build = createInitialBuild('full_squad');
+    if (build.mode !== 'full_squad') throw new Error('expected full_squad');
+    build.killer.killerSlug = 'the_nurse';
     const demo = getDemoRuleset();
-    const catalog = getCatalog();
-    const ultraRarePowerAddon = Object.values(catalog.powerAddons).find(
-      (a) => a.rarity === 'ultra_rare',
-    );
-    expect(ultraRarePowerAddon).toBeDefined();
-    const rule = getEntityRuleStatus(
-      demo,
-      'killer_power_addons',
-      ultraRarePowerAddon!.slug,
-      ultraRarePowerAddon!.killerSlug,
-    );
-    expect(rule.status).toBe('banned');
+    const ruleset = {
+      ...demo,
+      tiers: [{ ...demo.tiers[0]!, slug: 's', name: { en: 'S Tier', ja: 'Sティア' } }],
+      killers: { ...demo.killers, the_nurse: { ...demo.killers.the_nurse!, tierSlug: 's' } },
+    };
+    const source = (layer?: RuleLayer, locale = 'en') => {
+      const violation: BuildViolation = {
+        code: 'perk_banned',
+        slotRef: { role: 'survivor', survivorIndex: 0, slotType: 'perk', slotIndex: 0 },
+        entitySlugs: [],
+        i18nKey: 'violation.perk_banned',
+        i18nParams: {},
+        message: '',
+        ...(layer && {
+          provenance: { status: 'banned' as const, layer, file: 'general.yaml', reason: 'Private' },
+        }),
+      };
+      return describeViolationSource(
+        (key, params) => formatMessage(locale, key, params),
+        violation,
+        ruleset,
+        getRuleKillerSlug(build),
+        locale,
+      );
+    };
+    expect(source('general')).toBe('General Rules');
+    expect(source('tier')).toBe('Tier Rules (S Tier)');
+    expect(source('tier', 'ja')).toBe('ティア別ルール（Sティア）');
+    expect(source('killer')).toBe('Per-Killer Rules (The Nurse)');
+    expect(source()).toBeNull();
+  });
+
+  it('resolves entity rule status from the selected killer, not the baseline', () => {
+    const demo = getDemoRuleset();
+    const addon = Object.values(getCatalog().powerAddons)[0]!;
+    const killer = demo.killers[addon.killerSlug]!;
+    const ruleset = {
+      ...demo,
+      killers: {
+        ...demo.killers,
+        [addon.killerSlug]: {
+          ...killer,
+          rules: {
+            ...killer.rules,
+            killer_power_addons: { allowed: [], banned: [addon.slug], outOfPool: [] },
+          },
+        },
+      },
+    };
+    const status = (killerSlug: string | null) =>
+      getEntityRuleStatus(ruleset, 'killer_power_addons', addon.slug, killerSlug).status;
+    expect(status(addon.killerSlug)).toBe('banned');
+    expect(status(null)).toBe('allowed');
   });
 
   it('builds balancing context metadata for Build Sheet PNG export', () => {

@@ -342,6 +342,18 @@ describe('MCP', () => {
     expect(diff.summary.match(/Survivor perks now banned: Kindred/g)).toHaveLength(1);
   });
 
+  it('checks a survivor squad with and without an opponent', async () => {
+    const survivors = [{ perks: ['kindred'] }, {}, {}, { perks: ['not_a_perk'] }];
+    for (const opponent of [{}, { againstKillerSlug: null }, { againstKillerSlug: 'the_wraith' }]) {
+      expect(await call('check_build', { build: { mode: 'survivor_squad', ...opponent, survivors } })).toMatchObject({
+        mode: 'survivor_squad',
+        violations: [{ code: 'unknown_entity', slotRef: { role: 'survivor', survivorIndex: 3, slotType: 'perk' } }],
+      });
+    }
+    const withKiller = { mode: 'survivor_squad', killer: { killerSlug: 'the_wraith' }, survivors };
+    expect((await callRaw('check_build', { build: withKiller })).isError).toBe(true);
+  });
+
   it('runs the other mutations', async () => {
     const edits: [string, object, string, RegExp][] = [
       ['mutate_pool', { untilChapter: null, untilDate: '2025-01-01' }, 'pool.yaml', /until_date: "?2025-01-01/],
@@ -382,6 +394,10 @@ describe('MCP', () => {
     });
     expect(typo.isError).toBe(true);
     expect(JSON.parse(typo.content[0].text)).toMatchObject({ error: 'unknown_slug', suggestions: expect.arrayContaining(['kindred']) });
+    const general = { scope: { kind: 'general' }, category: 'killer_power_addons', action: 'ban', slugs: ['matchbox'] };
+    const misplaced = await callRaw('mutate_entity_rule', general);
+    expect(misplaced.isError).toBe(true);
+    expect(misplaced.content[0].text).toMatch(/use a tier or killer scope/);
     const invalid = await callRaw('mutate_team_constraints', { scope: { kind: 'general' }, itemTypeCaps: { medkit: 1 } });
     expect(invalid.isError).toBe(true);
     expect(await readWorkspaceFromDisk(dir)).toEqual(before);

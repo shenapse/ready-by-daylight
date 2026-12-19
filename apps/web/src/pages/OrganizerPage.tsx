@@ -34,7 +34,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ChangelogEditor } from '../components/ChangelogEditor';
 import { RulesetDiffView } from '../components/RulesetDiffView';
+import { SearchInput } from '../components/SearchInput';
 import { useI18n } from '../i18n';
 import {
   acceptInvite,
@@ -57,6 +59,7 @@ import {
   updateRulesetSettings,
 } from '../lib/api';
 import { downloadBlob } from '../lib/buildState';
+import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import type {
   OrgDetailsResponse,
@@ -124,7 +127,7 @@ export function OrganizerPage(): React.JSX.Element {
   // Publish state
   const [pubRulesetSlug, setPubRulesetSlug] = useState('season-1');
   const [pubVersionTag, setPubVersionTag] = useState('');
-  const [pubChangelog, setPubChangelog] = useState('');
+  const [pubChangelog, setPubChangelog] = useState<Record<string, string>>({});
   const [stagedFiles, setStagedFiles] = useState<BalancingFileMap | null>(null);
   const [stagedFileName, setStagedFileName] = useState('');
   const [localUnpackError, setLocalUnpackError] = useState<string | null>(null);
@@ -355,11 +358,12 @@ export function OrganizerPage(): React.JSX.Element {
   const handlePreviewBundle = async () => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
     setPreviewing(true);
+    const changelogMd = buildChangelogPayload(pubChangelog);
     try {
       const res = await previewBundle(orgDetails.org.slug, pubRulesetSlug.trim(), {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
-        ...(pubChangelog.trim() ? { changelogMd: pubChangelog.trim() } : {}),
+        ...(changelogMd ? { changelogMd } : {}),
       });
       setPreviewResult(res);
       if (res.summary?.versionTag && !pubVersionTag.trim()) {
@@ -384,18 +388,19 @@ export function OrganizerPage(): React.JSX.Element {
   const handlePublishBundle = async () => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
     setPublishing(true);
+    const changelogMd = buildChangelogPayload(pubChangelog);
     try {
       const res = await publishBundle(orgDetails.org.slug, pubRulesetSlug.trim(), {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
-        ...(pubChangelog.trim() ? { changelogMd: pubChangelog.trim() } : {}),
+        ...(changelogMd ? { changelogMd } : {}),
       });
       showToast(`Published ${pubRulesetSlug}@${res.version.versionTag}!`, 'success');
       setPreviewResult(null);
       setStagedFiles(null);
       setStagedFileName('');
       setPubVersionTag('');
-      setPubChangelog('');
+      setPubChangelog({});
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
@@ -445,7 +450,7 @@ export function OrganizerPage(): React.JSX.Element {
       category: meta.category,
       role: meta.role,
       locale: gameLocale,
-      limit: 30,
+      limit: Infinity,
     });
   }, [hotfixField, hotfixSearch, gameLocale]);
 
@@ -1004,18 +1009,7 @@ export function OrganizerPage(): React.JSX.Element {
                       )}
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-400">
-                        {t('organizer.publish.changelog')}
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={pubChangelog}
-                        onChange={(e) => setPubChangelog(e.target.value)}
-                        placeholder="- Nerfed top-tier add-ons..."
-                        className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100"
-                      />
-                    </div>
+                    <ChangelogEditor value={pubChangelog} onChange={setPubChangelog} />
 
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -1182,7 +1176,10 @@ export function OrganizerPage(): React.JSX.Element {
                   <div className="grid gap-3 md:grid-cols-3">
                     <select
                       value={hotfixField}
-                      onChange={(e) => setHotfixField(e.target.value as HotfixField)}
+                      onChange={(e) => {
+                        setHotfixField(e.target.value as HotfixField);
+                        setHotfixSearch('');
+                      }}
                       className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
                     >
                       {(Object.keys(HOTFIX_FIELD_META) as HotfixField[]).map((f) => (
@@ -1191,23 +1188,28 @@ export function OrganizerPage(): React.JSX.Element {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="text"
+                    <SearchInput
                       value={hotfixSearch}
-                      onChange={(e) => setHotfixSearch(e.target.value)}
-                      placeholder={t('crafter.picker.searchPlaceholder')}
-                      className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 md:col-span-2"
+                      onChange={setHotfixSearch}
+                      className="md:col-span-2"
                     />
                   </div>
 
                   {/* Quick-select grid */}
                   <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-[#0b0f19] p-3 sm:grid-cols-3 lg:grid-cols-4">
+                    {hotfixCandidates.length === 0 && (
+                      <p role="status" className="col-span-full py-4 text-center text-xs text-slate-400">
+                        {t('common.noMatches', { query: hotfixSearch.trim() })}
+                      </p>
+                    )}
                     {hotfixCandidates.map((item) => {
                       const picked = hotfixSelections[hotfixField].includes(item.slug);
                       return (
                         <button
                           key={item.slug}
                           type="button"
+                          aria-pressed={picked}
+                          title={item.displayName}
                           onClick={() => toggleHotfixSlug(hotfixField, item.slug)}
                           className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
                             picked

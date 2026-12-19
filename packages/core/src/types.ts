@@ -19,6 +19,7 @@ export type DiagnosticCode =
   | 'yaml_syntax_error'
   | 'schema_violation'
   | 'unknown_key'
+  | 'misplaced_key'
   | 'duplicate_definition'
   | 'file_name_mismatch'
   | 'unknown_slug'
@@ -192,7 +193,9 @@ export interface ChangelogEntry {
   version: string;
   date?: string;
   title?: LocalizedText;
-  body: string;
+  /** Markdown; a map when the workspace has `changelog/<version>.<locale>.md` files. */
+  body: LocalizedText;
+  /** With several language files, the one without a locale suffix if there is one. */
   file: string;
 }
 
@@ -270,8 +273,8 @@ export interface KillerBuildSlot {
   playerLabel?: string;
 }
 
+/** Which Survivor character is played doesn't matter, so builds don't include it. */
 export interface SurvivorBuildSlot {
-  survivorSlug?: string | null;
   /** Up to 4. */
   perks: (string | null)[];
   item?: string | null;
@@ -299,12 +302,21 @@ export interface FullSquadBuild {
   survivors: SurvivorBuildSlot[];
 }
 
-export type BuildLoadout = SoloKillerBuild | SoloSurvivorBuild | FullSquadBuild;
+/** A team of Survivors without a Killer loadout. */
+export interface SurvivorSquadBuild {
+  mode: 'survivor_squad';
+  /** Decides which rules apply, as in SoloSurvivorBuild. */
+  againstKillerSlug?: string | null;
+  /** Up to 4. */
+  survivors: SurvivorBuildSlot[];
+}
+
+export type BuildLoadout = SoloKillerBuild | SoloSurvivorBuild | FullSquadBuild | SurvivorSquadBuild;
 export type BuildMode = BuildLoadout['mode'];
 
 export interface BuildSlotRef {
   role: 'killer' | 'survivor';
-  /** Set when `role` is `survivor` (always 0 for solo survivor builds). */
+  /** Set when `role` is `survivor` (0-3 for squads, always 0 for solo survivor builds). */
   survivorIndex?: number;
   slotType: 'character' | 'perk' | 'item' | 'addon' | 'offering';
   /** Set for perk and add-on slots. */

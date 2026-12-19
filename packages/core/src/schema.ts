@@ -116,7 +116,8 @@ export const generalSchema = z
     notes: localizedTextSchema.optional(),
     team_constraints: teamConstraints.optional(),
     survivor: survivorRules.optional(),
-    killer: killerRules.optional(),
+    /** Power add-ons differ per killer, so only tier and killer files may restrict them. */
+    killer: killerRules.omit({ power_addons: true }).strict().optional(),
   })
   .strict();
 

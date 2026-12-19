@@ -1,0 +1,130 @@
+import type { EntityCategory } from '@rbd/catalog';
+import type {
+  ComboChange,
+  KillerDiff,
+  ListChange,
+  RuleCategory,
+  RulesetDiff,
+  ScopeDiff,
+  StatusChange,
+} from '@rbd/core';
+import { createSlugFilter, type SlugFilter } from './entitySearch';
+
+const DIFF_ENTITY_CATEGORIES: EntityCategory[] = [
+  'chapter',
+  'killer',
+  'perk',
+  'item',
+  'item_addon',
+  'power_addon',
+  'offering',
+  'map',
+];
+
+function filterList(change: ListChange, matches: SlugFilter): ListChange | undefined {
+  const added = change.added.filter(matches);
+  const removed = change.removed.filter(matches);
+  return added.length + removed.length > 0 ? { added, removed } : undefined;
+}
+
+function filterStatus(change: StatusChange, matches: SlugFilter): StatusChange | undefined {
+  const next: StatusChange = {
+    nowAllowed: change.nowAllowed.filter(matches),
+    nowBanned: change.nowBanned.filter(matches),
+    nowOutOfPool: change.nowOutOfPool.filter(matches),
+  };
+  return Object.values(next).some((slugs) => slugs.length > 0) ? next : undefined;
+}
+
+function filterCombos(
+  change: ComboChange | undefined,
+  matches: SlugFilter,
+): ComboChange | undefined {
+  if (!change) return undefined;
+  const added = change.added.filter((perks) => perks.some(matches));
+  const removed = change.removed.filter((perks) => perks.some(matches));
+  return added.length + removed.length > 0 ? { added, removed } : undefined;
+}
+
+function filterEntries<K extends string, V>(
+  record: Partial<Record<K, V>>,
+  filter: (value: V) => V | undefined,
+): Partial<Record<K, V>> {
+  const entries = (Object.entries(record) as [K, V][]).flatMap(([key, value]) => {
+    const next = filter(value);
+    return next === undefined ? [] : [[key, next] as const];
+  });
+  return Object.fromEntries(entries) as Partial<Record<K, V>>;
+}
+
+function filterScope(scope: ScopeDiff, matches: SlugFilter): ScopeDiff {
+  return {
+    rules: filterEntries<RuleCategory, StatusChange>(scope.rules, (c) => filterStatus(c, matches)),
+    survivorCombos: filterCombos(scope.survivorCombos, matches),
+    survivorTeamCombos: filterCombos(scope.survivorTeamCombos, matches),
+    killerCombos: filterCombos(scope.killerCombos, matches),
+    // Only `perk_repetition_overrides.<perk>` ends in an entity.
+    constraints: scope.constraints.filter(
+      ({ key }) =>
+        key.startsWith('perk_repetition_overrides.') && matches(key.slice(key.indexOf('.') + 1)),
+    ),
+  };
+}
+
+function scopeHasChanges(scope: ScopeDiff): boolean {
+  return (
+    Object.keys(scope.rules).length > 0 ||
+    scope.constraints.length > 0 ||
+    Boolean(scope.survivorCombos ?? scope.survivorTeamCombos ?? scope.killerCombos)
+  );
+}
+
+function diffSlugs(diff: RulesetDiff): Set<string> {
+  const slugs = new Set<string>();
+  // Runs the filter with a predicate that only records what it is asked about.
+  applyFilter(diff, (slug) => {
+    slugs.add(slug);
+    return false;
+  });
+  return slugs;
+}
+
+function applyFilter(diff: RulesetDiff, matches: SlugFilter): RulesetDiff {
+  const { excludeChapters, outOfPool } = diff.pool;
+  const pool: RulesetDiff['pool'] = {
+    excludeChapters: excludeChapters && filterList(excludeChapters, matches),
+    outOfPool: filterEntries(outOfPool, (change: ListChange) => filterList(change, matches)),
+  };
+  const general = filterScope(diff.general, matches);
+  const tierChanges = diff.tierChanges.filter((change) => matches(change.killerSlug));
+  const availabilityChanges = diff.availabilityChanges.filter((c) => matches(c.killerSlug));
+  const killers = diff.killers.flatMap((killer): KillerDiff[] => {
+    // Someone looking up a killer wants everything that changed for that killer.
+    if (matches(killer.killerSlug)) return [killer];
+    const scope = filterScope(killer, matches);
+    const maps = killer.maps && filterStatus(killer.maps, matches);
+    if (!maps && !scopeHasChanges(scope)) return [];
+    const { killerSlug, killerName } = killer;
+    return [{ killerSlug, killerName, ...scope, maps }];
+  });
+  return {
+    ...diff,
+    hasChanges:
+      Boolean(pool.excludeChapters) ||
+      Object.keys(pool.outOfPool).length > 0 ||
+      scopeHasChanges(general) ||
+      tierChanges.length + availabilityChanges.length + killers.length > 0,
+    pool,
+    general,
+    tierChanges,
+    availabilityChanges,
+    killers,
+  };
+}
+
+/** Keeps the changes that mention a matching entity. A blank query returns the diff unchanged. */
+export function searchDiff(diff: RulesetDiff, query: string, locale: string): RulesetDiff {
+  if (!query.trim()) return diff;
+  const matches = createSlugFilter(query, DIFF_ENTITY_CATEGORIES, diffSlugs(diff), locale);
+  return matches ? applyFilter(diff, matches) : diff;
+}

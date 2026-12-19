@@ -78,12 +78,22 @@ describe('diagnostics', () => {
 
   it('suggests corrections for unknown keys and enum values', () => {
     const diagnostics = check({
-      'general.yaml': 'survivr: {}\nkiller:\n  power_addons:\n    ban_rarities: [ultra_rar]\n',
+      'general.yaml': 'survivr: {}\nsurvivor:\n  item_addons:\n    ban_rarities: [ultra_rar]\n',
     });
     expect(diagnostics).toMatchObject([
       { code: 'unknown_key', line: 1, column: 1, suggestions: ['survivor'] },
       { code: 'schema_violation', line: 4, column: 20, suggestions: ['ultra_rare'] },
     ]);
+  });
+
+  it.each([
+    ['killer:\n  perks: {}\n  power_addons:\n    ban_rarities: [ultra_rare]\n', 3, 3],
+    ['power_addons: { ban: [matchbox] }\n', 1, 1],
+  ])('sends power add-on rules in general.yaml to tier and killer files', (yaml, line, column) => {
+    const [diagnostic, ...others] = check({ 'general.yaml': yaml });
+    expect(others).toEqual([]);
+    expect(diagnostic).toMatchObject({ severity: 'error', code: 'misplaced_key', file: 'general.yaml', line, column });
+    expect(diagnostic!.message).toMatch(/tiers\/<tier>\.yaml or killers\/<killer>\.yaml/);
   });
 
   it('finds unknown keys inside the killer block', () => {
@@ -192,6 +202,56 @@ describe('changelog', () => {
       { version: 'v1.10.0-rc1', body: '- No frontmatter' },
       { version: 'v1.9.0', date: '2026-01-01', body: '- Old' },
     ]);
+  });
+
+  const entries = (files: Record<string, string>) => {
+    const { workspace: parsed, diagnostics } = parseWorkspace(workspace(files), catalog);
+    expect(diagnostics).toEqual([]);
+    return parsed.changelog;
+  };
+
+  it('merges the language files of a version', () => {
+    expect(
+      entries({
+        'changelog/v1.0.0.md': '---\ntitle: Launch\n---\nHello',
+        'changelog/v1.0.0.ja.md': '---\ndate: "2026-01-01"\ntitle: 開幕\n---\nこんにちは',
+        'changelog/v1.0.0.pt-BR.md': 'Olá',
+        'changelog/v1.0.0.zh-Hans.md': '---\ntitle: { en: Ignored, ko: 출시 }\n---\n\n',
+        'changelog/v1.1.0.md': 'Plain',
+        'changelog/v1.1.0.xx.md': 'Not a locale',
+      }),
+    ).toEqual([
+      { version: 'v1.1.0.xx', body: 'Not a locale', file: 'changelog/v1.1.0.xx.md' },
+      { version: 'v1.1.0', body: 'Plain', file: 'changelog/v1.1.0.md' },
+      {
+        version: 'v1.0.0',
+        date: '2026-01-01',
+        title: { en: 'Launch', ko: '출시', ja: '開幕' },
+        body: { en: 'Hello', ja: 'こんにちは', 'pt-BR': 'Olá' },
+        file: 'changelog/v1.0.0.md',
+      },
+    ]);
+  });
+
+  it('matches language files by frontmatter version and keeps a single plain title', () => {
+    expect(
+      entries({
+        'changelog/launch.md': '---\nversion: v1\ntitle: Launch\n---\n',
+        'changelog/v1.ja.md': 'こんにちは',
+      }),
+    ).toEqual([{ version: 'v1', title: 'Launch', body: { ja: 'こんにちは' }, file: 'changelog/launch.md' }]);
+    expect(entries({ 'changelog/v1.ja.md': '---\ntitle: 開幕\n---\n' })).toMatchObject([
+      { title: { ja: '開幕' }, body: '' },
+    ]);
+  });
+
+  it('rejects two files for the same version and language', () => {
+    expect(check({ 'changelog/v1.md': 'a', 'changelog/v1.en.md': 'b', 'changelog/v1.ja.md': 'c' })).toMatchObject([
+      { severity: 'error', code: 'duplicate_definition', file: 'changelog/v1.en.md', message: expect.stringContaining('changelog/v1.md') },
+    ]);
+    expect(
+      check({ 'changelog/v1.ja.md': 'a', 'changelog/other.ja.md': '---\nversion: v1\n---\nb' }),
+    ).toMatchObject([{ code: 'duplicate_definition', file: 'changelog/v1.ja.md' }]);
   });
 
   it('reports frontmatter problems at their line in the Markdown file', () => {

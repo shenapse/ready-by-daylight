@@ -105,7 +105,7 @@ export interface PublicVersionSummary {
 export interface OrgVersionItem extends PublicVersionSummary {
   id: string;
   contentHash: string;
-  changelogMd: string;
+  changelogMd: LocalizedText;
   hotfix: HotfixOverlay | null;
 }
 
@@ -117,7 +117,7 @@ export interface PublicRulesetDetailResponse {
   isOutdated: boolean;
   versions: PublicVersionSummary[];
   projection: PublicRulesetProjection;
-  changelogMd: string;
+  changelogMd: LocalizedText;
 }
 
 export interface OrgMemberItem {

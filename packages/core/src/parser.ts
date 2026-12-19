@@ -1,4 +1,4 @@
-import { type GameCatalog, getCatalog, ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText, PERK_TAGS } from '@rbd/catalog';
 import { z } from 'zod';
 import { checkEntity, type EntityKind, type EntityScope, entityLabel, entityPool } from './entities.js';
 import {
@@ -8,6 +8,7 @@ import {
   HOTFIX_FILE,
   MANIFEST_PATH,
   normalizeWorkspacePath,
+  parseChangelogPath,
   POOL_PATH,
 } from './paths.js';
 import { type ResolvedPool, resolvePool } from './pool.js';
@@ -56,6 +57,13 @@ export interface ParsedWorkspace {
   /** Newest first. */
   changelog: ChangelogEntry[];
   resolvedPool: ResolvedPool;
+}
+
+/** One changelog file, before the languages of a version are merged. */
+interface ChangelogFile extends ChangelogEntry {
+  body: string;
+  /** From the file name. */
+  locale?: string;
 }
 
 export interface ParseResult {
@@ -169,7 +177,7 @@ class WorkspaceParser {
 
     const tiers: ParsedWorkspace['tiers'] = new Map();
     const killers: ParsedWorkspace['killers'] = new Map();
-    const changelog: ChangelogEntry[] = [];
+    const changelogFiles: ChangelogFile[] = [];
 
     for (const [path, text] of files) {
       const type = classifyPath(path);
@@ -183,13 +191,13 @@ class WorkspaceParser {
         if (killer) killers.set(type.slug, killer);
       } else if (type.kind === 'changelog') {
         const entry = this.#readChangelog(path, text);
-        if (entry) changelog.push(entry);
+        if (entry) changelogFiles.push(entry);
       } else if (type.kind === 'other') {
         this.#checkUnknownFile(path);
       }
     }
 
-    changelog.sort(compareChangelog);
+    const changelog = this.#mergeChangelog(changelogFiles).sort(compareChangelog);
     this.#diagnostics.sort(
       (a, b) =>
         Number(b.severity === 'error') - Number(a.severity === 'error') ||
@@ -288,6 +296,17 @@ class WorkspaceParser {
     if (issue.code === 'unrecognized_keys') {
       const known = knownKeys(schema, path);
       for (const key of issue.keys) {
+        const inKillerRules = path.length === 0 || (path.length === 1 && path[0] === 'killer');
+        if (source.file === GENERAL_PATH && key === 'power_addons' && inKillerRules) {
+          this.#report(
+            'error',
+            'misplaced_key',
+            source,
+            source.locateKey(path, key),
+            `Power add-on rules cannot be set in ${GENERAL_PATH}; move "${key}" to tiers/<tier>.yaml or killers/<killer>.yaml.`,
+          );
+          continue;
+        }
         const where = path.length > 0 ? ` in ${formatPath(path)}` : '';
         this.#report(
           'error',
@@ -367,10 +386,10 @@ class WorkspaceParser {
     return { doc, scope };
   }
 
-  #readChangelog(path: string, text: string): ChangelogEntry | undefined {
-    const fallbackVersion = path.replace(/^changelog\//, '').replace(/\.md$/, '');
+  #readChangelog(path: string, text: string): ChangelogFile | undefined {
+    const { version: fallbackVersion, locale } = parseChangelogPath(path);
     const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?<=\n)---[ \t]*(?:\r?\n|$)/.exec(text);
-    if (!match) return { version: fallbackVersion, body: text.trim(), file: path };
+    if (!match) return { version: fallbackVersion, body: text.trim(), file: path, locale };
     const doc = this.#readYaml(path, match[1]!, changelogFrontmatterSchema, 1);
     if (!doc) return undefined;
     const { version, date, title } = doc.data as z.output<typeof changelogFrontmatterSchema>;
@@ -380,7 +399,47 @@ class WorkspaceParser {
       title,
       body: text.slice(match[0].length).trim(),
       file: path,
+      locale,
     };
+  }
+
+  /** Turns the language files of each version into one entry. The file without a suffix is `en`. */
+  #mergeChangelog(files: ChangelogFile[]): ChangelogEntry[] {
+    const versions = new Map<string, ChangelogFile[]>();
+    for (const file of files) versions.set(file.version, [...(versions.get(file.version) ?? []), file]);
+
+    return [...versions].flatMap(([version, group]): ChangelogEntry[] => {
+      if (group.every((file) => file.locale === undefined)) {
+        return group.map(({ locale: _, ...entry }) => entry);
+      }
+      // Unsuffixed first, so that the result does not depend on how the names happen to sort.
+      group.sort((a, b) => Number(a.locale !== undefined) - Number(b.locale !== undefined));
+      const byLocale = new Map<string, ChangelogFile>();
+      for (const file of group) {
+        const locale = file.locale ?? 'en';
+        const other = byLocale.get(locale);
+        if (!other) {
+          byLocale.set(locale, file);
+          continue;
+        }
+        this.#diagnostics.push({
+          severity: 'error',
+          code: 'duplicate_definition',
+          file: file.file,
+          message: `${other.file} already contains the "${locale}" text of ${version}; keep only one.`,
+        });
+      }
+      const written = [...byLocale].filter(([, { body }]) => body !== '');
+      return [
+        {
+          version,
+          date: group.find(({ date }) => date !== undefined)?.date,
+          title: mergeTitles(byLocale),
+          body: written.length > 0 ? Object.fromEntries(written.map(([locale, { body }]) => [locale, body])) : '',
+          file: group[0]!.file,
+        },
+      ];
+    });
   }
 
   #checkUnknownFile(path: string): void {
@@ -570,6 +629,23 @@ function knownKeys(schema: z.ZodTypeAny, path: YamlPath): string[] {
   return options
     .flatMap(unwrap)
     .flatMap((type) => (type instanceof z.ZodObject ? Object.keys(type.shape) : []));
+}
+
+/** A plain title belongs to its file's language, where it wins over maps written in other files. */
+function mergeTitles(files: Map<string, ChangelogFile>): LocalizedText | undefined {
+  const titles = [...files].flatMap(([locale, { title }]) => (title ? [{ locale, title }] : []));
+  const [only, ...others] = titles;
+  if (!only) return undefined;
+  if (others.length === 0 && (typeof only.title !== 'string' || !files.get(only.locale)!.locale)) {
+    return only.title;
+  }
+  const merged = new Map<string, string>();
+  for (const { title } of titles) {
+    if (typeof title === 'string') continue;
+    for (const [locale, text] of Object.entries(title)) if (!merged.has(locale)) merged.set(locale, text);
+  }
+  for (const { locale, title } of titles) if (typeof title === 'string') merged.set(locale, title);
+  return Object.fromEntries(merged);
 }
 
 /** Newest first: by version number (releases before their pre-releases), then date, then file name. */

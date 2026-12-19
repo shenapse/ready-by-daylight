@@ -4,7 +4,6 @@ import {
   type Rarity,
   getCatalog,
   resolveEntityName,
-  resolveLocalizedText,
 } from '@rbd/catalog';
 import type {
   BuildMode,
@@ -19,12 +18,110 @@ import type {
   BuildSheetComplianceStatus,
   BuildSheetMetadataPayload,
 } from './png-codec.js';
+import { type TextMeasurer, createTextEstimator, makeFont, wrapText } from './text.js';
 
-export const SOLO_SHEET_WIDTH = 1200;
-export const SOLO_SHEET_HEIGHT = 660;
-export const FULL_SQUAD_SHEET_WIDTH = 1440;
-export const FULL_SQUAD_SHEET_HEIGHT = 1120;
+export const SHEET_WIDTH = 1440;
 export const DEFAULT_PIXEL_RATIO = 2;
+/** Shown on every sheet, in every language. */
+export const SERVICE_NAME = 'Ready by Daylight';
+
+const MARGIN_X = 36;
+const ROW_WIDTH = SHEET_WIDTH - MARGIN_X * 2;
+const HEADER_Y = 28;
+const HEADER_HEIGHT = 44;
+const FIRST_ROW_Y = 88;
+const ROW_PADDING = 14;
+const ROW_GAP = 10;
+/** Between the Killer and the Survivors. */
+const TEAM_GAP = 22;
+
+const PORTRAIT_CENTER_X = 114;
+const PORTRAIT_SIZE = 100;
+/** Nicknames get their own line above the icons, where even long and large ones fit. */
+const NICKNAME_INSET_X = 20;
+const NICKNAME_GAP = 4;
+
+const KILLER_PERK_CENTERS_X = [274, 442, 610, 778];
+const SURVIVOR_PERK_CENTERS_X = [152, 338, 524, 710];
+const PERK_COLUMN_WIDTH = 168;
+/** Tip to tip, at 100 %. The largest allowed scale still fits the column. */
+const PERK_DIAGONAL = 144;
+const KILLER_DIVIDER_X = 876;
+const SURVIVOR_DIVIDER_X = 827;
+
+const ITEM_CENTER_X = 920;
+const SURVIVOR_ADDON_CENTERS_X = [1057, 1194];
+const SURVIVOR_OFFERING_CENTER_X = 1331;
+const KILLER_ADDON_CENTERS_X = [1000, 1150];
+const KILLER_OFFERING_CENTER_X = 1300;
+const EQUIPMENT_COLUMN_WIDTH = 126;
+const ITEM_SIZE = 92;
+const ADDON_SIZE = 84;
+const OFFERING_SIZE = 104;
+
+const LABEL_GAP = 6;
+const LABEL_MAX_LINES = 3;
+
+export interface BuildSheetDisplayOptions {
+  showPerkNames: boolean;
+  /** Names of items, add-ons and offerings. */
+  showEquipmentNames: boolean;
+  /** The players' nicknames. */
+  showNicknames: boolean;
+  /** How to import the sheet. */
+  showImportHint: boolean;
+  /** Of perk and equipment names, in logical pixels of the 1440 px wide sheet. */
+  nameFontSize: number;
+  /** In logical pixels, like `nameFontSize`. */
+  nicknameFontSize: number;
+  /** Percentage. */
+  perkIconScale: number;
+}
+
+export const SHEET_DISPLAY_RANGES = {
+  nameFontSize: { min: 12, max: 22, step: 1 },
+  nicknameFontSize: { min: 12, max: 32, step: 1 },
+  perkIconScale: { min: 60, max: 115, step: 5 },
+} as const;
+
+/** The display settings that are either on or off. */
+export type SheetDisplayToggle = {
+  [K in keyof BuildSheetDisplayOptions]: BuildSheetDisplayOptions[K] extends boolean ? K : never;
+}[keyof BuildSheetDisplayOptions];
+
+export const DEFAULT_SHEET_DISPLAY: Readonly<BuildSheetDisplayOptions> = {
+  showPerkNames: false,
+  showEquipmentNames: false,
+  showNicknames: true,
+  showImportHint: true,
+  nameFontSize: 16,
+  nicknameFontSize: 14,
+  perkIconScale: 100,
+};
+
+/** Accepts anything, such as stored settings, and returns settings that the layout supports. */
+export function normalizeSheetDisplay(value: unknown): BuildSheetDisplayOptions {
+  const input = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const flag = (key: SheetDisplayToggle): boolean => {
+    const raw = input[key];
+    return typeof raw === 'boolean' ? raw : DEFAULT_SHEET_DISPLAY[key];
+  };
+  const size = (key: keyof typeof SHEET_DISPLAY_RANGES): number => {
+    const raw = input[key];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_SHEET_DISPLAY[key];
+    const { min, max } = SHEET_DISPLAY_RANGES[key];
+    return Math.min(max, Math.max(min, raw));
+  };
+  return {
+    showPerkNames: flag('showPerkNames'),
+    showEquipmentNames: flag('showEquipmentNames'),
+    showNicknames: flag('showNicknames'),
+    showImportHint: flag('showImportHint'),
+    nameFontSize: size('nameFontSize'),
+    nicknameFontSize: size('nicknameFontSize'),
+    perkIconScale: size('perkIconScale'),
+  };
+}
 
 export interface Rect {
   x: number;
@@ -36,12 +133,22 @@ export interface Rect {
 export type SlotShape = 'diamond' | 'bevel_square' | 'hexagon' | 'shield';
 export type SlotKind = 'character' | 'perk' | 'item' | 'addon' | 'offering';
 
+/** Centered below its slot, except for the left-aligned nicknames. */
+export interface SlotLabelLayout {
+  lines: string[];
+  x: number;
+  y: number;
+  fontSize: number;
+  lineHeight: number;
+}
+
 export interface SlotVisualLayout {
   slotRef: BuildSlotRef;
   kind: SlotKind;
   shape: SlotShape;
   role: 'killer' | 'survivor';
   slug: string | null;
+  /** Empty for an empty slot. */
   displayName: string;
   monogram: string;
   rarity?: Rarity;
@@ -52,11 +159,9 @@ export interface SlotVisualLayout {
   violationMessages: string[];
   centerX: number;
   centerY: number;
+  /** Side length of a diamond, otherwise the height. */
   size: number;
-  labelX: number;
-  labelY: number;
-  labelMaxWidth: number;
-  labelAlign: 'center' | 'left';
+  label?: SlotLabelLayout;
 }
 
 export interface LoadoutRowLayout {
@@ -64,20 +169,11 @@ export interface LoadoutRowLayout {
   role: 'killer' | 'survivor';
   survivorIndex?: number;
   bounds: Rect;
-  sectionLabel: string;
-  characterTitle: string;
-  characterSubtitle?: string;
-  characterSlot: SlotVisualLayout;
-  characterTextBounds: {
-    x: number;
-    y: number;
-    maxWidth: number;
-    align: 'center' | 'left';
-  };
-  perksHeaderPos: { x: number; y: number; label: string };
+  characterSlot?: SlotVisualLayout;
+  /** The player's nickname, if any, at the top left of the row. */
+  nickname?: SlotLabelLayout;
   perkSlots: SlotVisualLayout[];
   dividerX: number;
-  equipmentHeaders: Array<{ x: number; y: number; label: string }>;
   itemSlot?: SlotVisualLayout;
   addonSlots: SlotVisualLayout[];
   offeringSlot: SlotVisualLayout;
@@ -85,37 +181,21 @@ export interface LoadoutRowLayout {
 
 export interface BuildSheetHeaderLayout {
   bounds: Rect;
-  eyebrow: string;
+  serviceName: string;
+  /** The build's title. Empty if it has none. */
   title: string;
-  modeChip: {
-    label: string;
-    color: string;
-    bgColor: string;
-    borderColor: string;
-  };
-  balancingChip: {
-    label: string;
-    isUnrestricted: boolean;
-  };
-  againstKillerChip?: {
-    label: string;
-  };
-  compliancePill: {
-    status: BuildSheetComplianceStatus;
-    label: string;
-    color: string;
-    bgColor: string;
-    borderColor: string;
-    bounds: Rect;
-  };
-  metaRight: string;
+  /** Empty without a balancing. */
+  balancingLabel: string;
 }
 
 export interface BuildSheetFooterLayout {
   bounds: Rect;
+  /** Only present when there are violation messages. */
+  violationsBox?: Rect;
   violationsTitle: string;
   violationMessages: string[];
   timestampText: string;
+  /** Empty if hidden. */
   importHint: string;
 }
 
@@ -129,12 +209,6 @@ export interface BuildSheetLayout {
   physicalHeight: number;
   accentColor: string;
   header: BuildSheetHeaderLayout;
-  survivorsSectionHeader?: {
-    x: number;
-    y: number;
-    width: number;
-    label: string;
-  };
   rows: LoadoutRowLayout[];
   footer: BuildSheetFooterLayout;
 }
@@ -144,97 +218,25 @@ export interface BuildSheetLayoutOptions {
   locale?: string;
   pixelRatio?: number;
   validation?: BuildValidationResult | null;
+  /** Omitted settings use `DEFAULT_SHEET_DISPLAY`. */
+  display?: Partial<BuildSheetDisplayOptions>;
+  /** Wraps names by their real width. Text widths are estimated without it. */
+  measurer?: TextMeasurer;
 }
 
 interface SheetStrings {
-  eyebrow: string;
-  defaultTitle: Record<BuildMode, string>;
-  modeChip: Record<BuildMode, string>;
-  unrestricted: string;
-  compliant: string;
-  violationsLabel: (count: number) => string;
-  killerLoadout: string;
-  survivorLoadout: string;
-  killerBadge: string;
-  survivorSlotLabel: (num: number) => string;
-  survivorsSection: string;
-  anySurvivor: string;
-  unknownEntity: string;
-  perks: string;
-  powerAddons: string;
-  item: string;
-  addons: string;
-  offering: string;
-  vsPrefix: string;
-  emptySlot: string;
   violationsTitle: string;
   importHint: string;
 }
 
 const EN_STRINGS: SheetStrings = {
-  eyebrow: 'READY BY DAYLIGHT  //  TACTICAL BUILD SHEET',
-  defaultTitle: {
-    solo_killer: 'Killer Build Sheet',
-    solo_survivor: 'Survivor Build Sheet',
-    full_squad: 'Full Squad Build Sheet',
-  },
-  modeChip: {
-    solo_killer: 'SOLO KILLER',
-    solo_survivor: 'SOLO SURVIVOR',
-    full_squad: 'FULL SQUAD',
-  },
-  unrestricted: 'UNRESTRICTED',
-  compliant: 'COMPLIANT',
-  violationsLabel: (count) => (count === 1 ? '1 VIOLATION' : `${count} VIOLATIONS`),
-  killerLoadout: 'KILLER LOADOUT',
-  survivorLoadout: 'SURVIVOR LOADOUT',
-  killerBadge: 'KILLER',
-  survivorSlotLabel: (num) => `SURVIVOR ${num}`,
-  survivorsSection: 'SURVIVOR SQUAD (4)',
-  anySurvivor: 'Any Survivor',
-  unknownEntity: 'Unknown',
-  perks: 'PERKS',
-  powerAddons: 'POWER ADD-ONS',
-  item: 'ITEM',
-  addons: 'ADD-ONS',
-  offering: 'OFFERING',
-  vsPrefix: 'VS',
-  emptySlot: 'Empty',
   violationsTitle: 'RULE VIOLATIONS',
-  importHint: 'Drop this PNG onto Ready by Daylight to import & edit',
+  importHint: 'Drop this PNG onto the site to import & edit',
 };
 
 const JA_STRINGS: SheetStrings = {
-  eyebrow: 'READY BY DAYLIGHT  //  ビルドシート',
-  defaultTitle: {
-    solo_killer: 'キラービルドシート',
-    solo_survivor: 'サバイバービルドシート',
-    full_squad: 'フルスクワッド ビルドシート',
-  },
-  modeChip: {
-    solo_killer: 'ソロキラー',
-    solo_survivor: 'ソロサバイバー',
-    full_squad: 'フルマッチ',
-  },
-  unrestricted: '制限なし',
-  compliant: 'ルール適合',
-  violationsLabel: (count) => `${count}件の違反`,
-  killerLoadout: 'キラーロードアウト',
-  survivorLoadout: 'サバイバーロードアウト',
-  killerBadge: 'キラー',
-  survivorSlotLabel: (num) => `サバイバー ${num}`,
-  survivorsSection: 'サバイバーチーム (4)',
-  anySurvivor: 'サバイバー指定なし',
-  unknownEntity: '不明',
-  perks: 'パーク',
-  powerAddons: 'パワーアドオン',
-  item: 'アイテム',
-  addons: 'アドオン',
-  offering: 'オファリング',
-  vsPrefix: '対',
-  emptySlot: '空き',
   violationsTitle: 'ルール違反',
-  importHint: 'このPNGをReady by Daylightにドロップして編集',
+  importHint: 'このPNGをサイトにドロップして編集',
 };
 
 export function getSheetStrings(locale: string): SheetStrings {
@@ -305,16 +307,13 @@ function indexViolationsBySlot(
 
 function formatBalancingLabel(
   balancing: BuildSheetBalancingContext | null | undefined,
-  strings: SheetStrings,
-): { label: string; isUnrestricted: boolean } {
-  if (!balancing) {
-    return { label: strings.unrestricted, isUnrestricted: true };
-  }
+): string {
+  if (!balancing) return '';
   const org = balancing.orgName || balancing.orgSlug;
   const ruleset = balancing.rulesetName || balancing.rulesetSlug;
   const base = org ? `${org} / ${ruleset}` : ruleset;
   const version = balancing.versionTag ? ` @ ${balancing.versionTag}` : '';
-  return { label: `${base}${version}`, isUnrestricted: false };
+  return `${base}${version}`;
 }
 
 function formatTimestamp(iso: string): string {
@@ -330,820 +329,286 @@ function formatTimestamp(iso: string): string {
   return `${yyyy}-${mm}-${dd} ${hh}:${mi} UTC`;
 }
 
-function getComplianceColors(status: BuildSheetComplianceStatus): {
-  color: string;
-  bgColor: string;
-  borderColor: string;
-} {
+function getAccentColor(status: BuildSheetComplianceStatus): string {
   switch (status) {
     case 'compliant':
-      return {
-        color: '#10b981',
-        bgColor: 'rgba(16, 185, 129, 0.16)',
-        borderColor: '#10b981',
-      };
+      return '#10b981';
     case 'violations':
-      return {
-        color: '#ef4444',
-        bgColor: 'rgba(239, 68, 68, 0.18)',
-        borderColor: '#ef4444',
-      };
+      return '#ef4444';
     case 'unrestricted':
     default:
-      return {
-        color: '#94a3b8',
-        bgColor: 'rgba(100, 116, 139, 0.18)',
-        borderColor: '#64748b',
-      };
+      return '#94a3b8';
   }
 }
 
-function getModeChipColors(mode: BuildMode): {
-  color: string;
-  bgColor: string;
-  borderColor: string;
-} {
-  switch (mode) {
+const SLOT_SHAPES: Record<SlotKind, SlotShape> = {
+  character: 'shield',
+  perk: 'diamond',
+  item: 'bevel_square',
+  addon: 'bevel_square',
+  offering: 'hexagon',
+};
+
+function findSlotEntity(
+  catalog: GameCatalog,
+  { role, slotType }: BuildSlotRef,
+  slug: string,
+):
+  | { slug: string; names: Record<string, string>; iconKey?: string; rarity?: Rarity; itemType?: ItemType }
+  | undefined {
+  switch (slotType) {
+    case 'character':
+      return catalog.killers[slug];
+    case 'perk':
+      return catalog.perks[slug];
+    case 'item':
+      return catalog.items[slug];
+    case 'addon':
+      return role === 'killer' ? catalog.powerAddons[slug] : catalog.itemAddons[slug];
+    case 'offering':
+      return catalog.offerings[slug];
+  }
+}
+
+function getLineHeight(fontSize: number): number {
+  return Math.round(fontSize * 1.25);
+}
+
+interface RowContext {
+  catalog: GameCatalog;
+  locale: string;
+  violationMap: Map<string, string[]>;
+  display: BuildSheetDisplayOptions;
+  measurer: TextMeasurer;
+}
+
+/** The slots of a row, whose vertical positions are still relative to the center of the icons. */
+function buildRow(
+  slot: KillerBuildSlot | SurvivorBuildSlot,
+  player: { role: 'killer' | 'survivor'; survivorIndex?: number },
+  { catalog, locale, violationMap, display, measurer }: RowContext,
+): LoadoutRowLayout {
+  const isKiller = 'killerSlug' in slot;
+
+  const resolveSlot = (
+    kind: SlotKind,
+    slug: string | null | undefined,
+    centerX: number,
+    size: number,
+    slotIndex?: number,
+  ): SlotVisualLayout => {
+    const slotRef: BuildSlotRef = {
+      ...player,
+      slotType: kind,
+      ...(slotIndex !== undefined && { slotIndex }),
+    };
+    const entity = slug ? findSlotEntity(catalog, slotRef, slug) : undefined;
+    const displayName = slug ? (entity ? resolveEntityName(entity, locale) : slug) : '';
+    const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
+    return {
+      slotRef,
+      kind,
+      shape: SLOT_SHAPES[kind],
+      role: player.role,
+      slug: slug || null,
+      displayName,
+      monogram: slug ? buildSlotMonogram(slug, displayName) : '',
+      rarity: entity?.rarity,
+      itemType: entity?.itemType,
+      iconKey: entity?.iconKey,
+      isEmpty: !slug,
+      hasViolation: violationMessages.length > 0,
+      violationMessages,
+      centerX,
+      centerY: 0,
+      size,
+    };
+  };
+
+  const perkDiagonal = (PERK_DIAGONAL * display.perkIconScale) / 100;
+  const characterSlot = isKiller
+    ? resolveSlot('character', slot.killerSlug, PORTRAIT_CENTER_X, PORTRAIT_SIZE)
+    : undefined;
+  const perkSlots = (isKiller ? KILLER_PERK_CENTERS_X : SURVIVOR_PERK_CENTERS_X).map((x, i) =>
+    resolveSlot('perk', slot.perks[i], x, perkDiagonal / Math.SQRT2, i),
+  );
+  const itemSlot = isKiller ? undefined : resolveSlot('item', slot.item, ITEM_CENTER_X, ITEM_SIZE);
+  const addonSlots = (isKiller ? KILLER_ADDON_CENTERS_X : SURVIVOR_ADDON_CENTERS_X).map((x, i) =>
+    resolveSlot('addon', slot.addons[i], x, ADDON_SIZE, i),
+  );
+  const offeringSlot = resolveSlot(
+    'offering',
+    slot.offering,
+    isKiller ? KILLER_OFFERING_CENTER_X : SURVIVOR_OFFERING_CENTER_X,
+    OFFERING_SIZE,
+  );
+
+  const addLabel = (
+    target: SlotVisualLayout,
+    text: string,
+    options: { top: number; fontSize: number; maxWidth: number; maxLines: number },
+  ) => {
+    measurer.font = makeFont(600, options.fontSize);
+    const lines = wrapText(measurer, text, options.maxWidth, options.maxLines);
+    if (lines.length === 0) return;
+    target.label = {
+      lines,
+      x: target.centerX,
+      y: options.top,
+      fontSize: options.fontSize,
+      lineHeight: getLineHeight(options.fontSize),
+    };
+  };
+
+  const equipmentSlots = [...(itemSlot ? [itemSlot] : []), ...addonSlots, offeringSlot];
+  const named = [
+    ...(display.showPerkNames ? perkSlots : []),
+    ...(display.showEquipmentNames ? equipmentSlots : []),
+  ];
+  for (const target of named) {
+    addLabel(target, target.displayName, {
+      // Names line up, whatever the size of the icons above them.
+      top: Math.max(perkDiagonal, OFFERING_SIZE) / 2 + LABEL_GAP,
+      fontSize: display.nameFontSize,
+      maxWidth: (target.kind === 'perk' ? PERK_COLUMN_WIDTH : EQUIPMENT_COLUMN_WIDTH) - 8,
+      maxLines: LABEL_MAX_LINES,
+    });
+  }
+  const playerLabel = display.showNicknames ? (slot.playerLabel?.trim() ?? '') : '';
+  let nickname: SlotLabelLayout | undefined;
+  if (playerLabel) {
+    measurer.font = makeFont(600, display.nicknameFontSize);
+    nickname = {
+      lines: wrapText(measurer, playerLabel, ROW_WIDTH - NICKNAME_INSET_X * 2, 1),
+      x: MARGIN_X + NICKNAME_INSET_X,
+      y: 0,
+      fontSize: display.nicknameFontSize,
+      lineHeight: getLineHeight(display.nicknameFontSize),
+    };
+  }
+
+  return {
+    id: isKiller ? 'killer' : `survivor-${player.survivorIndex}`,
+    ...player,
+    bounds: { x: MARGIN_X, y: 0, width: ROW_WIDTH, height: 0 },
+    characterSlot,
+    nickname,
+    perkSlots,
+    dividerX: isKiller ? KILLER_DIVIDER_X : SURVIVOR_DIVIDER_X,
+    itemSlot,
+    addonSlots,
+    offeringSlot,
+  };
+}
+
+function getEquipmentSlots(row: LoadoutRowLayout): SlotVisualLayout[] {
+  return [...(row.itemSlot ? [row.itemSlot] : []), ...row.addonSlots, row.offeringSlot];
+}
+
+/** Distance from the icon centers to the top and bottom of everything in these slots. */
+function measureSlots(slots: readonly SlotVisualLayout[]): { above: number; below: number } {
+  let above = 0;
+  let below = 0;
+  for (const { shape, size, label } of slots) {
+    const half = (shape === 'diamond' ? size * Math.SQRT2 : size) / 2;
+    above = Math.max(above, half);
+    below = Math.max(below, half, label ? label.y + label.lines.length * label.lineHeight : 0);
+  }
+  return { above, below };
+}
+
+function moveSlots(slots: readonly SlotVisualLayout[], centerY: number): void {
+  for (const slot of slots) {
+    slot.centerY += centerY;
+    if (slot.label) slot.label.y += centerY;
+  }
+}
+
+/** Stacks the rows at one common height and returns where the last one ends. */
+function placeRows(
+  rows: readonly LoadoutRowLayout[],
+  { showPerkNames, showEquipmentNames }: BuildSheetDisplayOptions,
+): number {
+  const getPortraitSlots = (row: LoadoutRowLayout) => (row.characterSlot ? [row.characterSlot] : []);
+  const getPerkSlots = (row: LoadoutRowLayout) => row.perkSlots;
+  // Each group is centered on its own, so that icons without names are in the middle of the row.
+  // Perks and equipment line up with each other unless only one of them has names.
+  const groups = (
+    showPerkNames === showEquipmentNames
+      ? [getPortraitSlots, (row: LoadoutRowLayout) => [...row.perkSlots, ...getEquipmentSlots(row)]]
+      : [getPortraitSlots, getPerkSlots, getEquipmentSlots]
+  ).map((getSlots) => ({ getSlots, ...measureSlots(rows.flatMap(getSlots)) }));
+  // Reserved in every row, so that the icons of a group sit at the same height within their rows.
+  const nicknameSpace = Math.max(
+    0,
+    ...rows.map(({ nickname }) => (nickname ? nickname.lineHeight + NICKNAME_GAP : 0)),
+  );
+  const iconsHeight = Math.max(...groups.map(({ above, below }) => above + below));
+  const height = Math.ceil(nicknameSpace + iconsHeight + ROW_PADDING * 2);
+
+  let y = FIRST_ROW_Y;
+  rows.forEach((row, i) => {
+    if (i > 0) y += rows[i - 1]!.role === row.role ? ROW_GAP : TEAM_GAP;
+    row.bounds.y = y;
+    row.bounds.height = height;
+    for (const { getSlots, above, below } of groups) {
+      const top = y + nicknameSpace + (height - nicknameSpace - above - below) / 2;
+      moveSlots(getSlots(row), top + above);
+    }
+    if (row.nickname) row.nickname.y = y + ROW_PADDING;
+    y += height;
+  });
+  return y;
+}
+
+const EMPTY_SURVIVOR: SurvivorBuildSlot = {
+  perks: [null, null, null, null],
+  item: null,
+  addons: [null, null],
+  offering: null,
+};
+
+function buildRows(build: BuildSheetMetadataPayload['build'], context: RowContext): LoadoutRowLayout[] {
+  const killerRow = (slot: KillerBuildSlot) => buildRow(slot, { role: 'killer' }, context);
+  const survivorRow = (slot: SurvivorBuildSlot, survivorIndex: number) =>
+    buildRow(slot, { role: 'survivor', survivorIndex }, context);
+  // Always four rows; seats missing from the build are drawn empty.
+  const squadRows = (survivors: readonly SurvivorBuildSlot[]) =>
+    Array.from({ length: 4 }, (_, i) => survivorRow(survivors[i] ?? EMPTY_SURVIVOR, i));
+
+  switch (build.mode) {
     case 'solo_killer':
-      return {
-        color: '#fca5a5',
-        bgColor: 'rgba(239, 68, 68, 0.14)',
-        borderColor: 'rgba(239, 68, 68, 0.45)',
-      };
+      return [killerRow(build.killer)];
     case 'solo_survivor':
-      return {
-        color: '#7dd3fc',
-        bgColor: 'rgba(56, 189, 248, 0.14)',
-        borderColor: 'rgba(56, 189, 248, 0.45)',
-      };
+      return [survivorRow(build.survivor, 0)];
+    case 'survivor_squad':
+      return squadRows(build.survivors);
     case 'full_squad':
-      return {
-        color: '#fcd34d',
-        bgColor: 'rgba(245, 158, 11, 0.14)',
-        borderColor: 'rgba(245, 158, 11, 0.45)',
-      };
+      return [killerRow(build.killer), ...squadRows(build.survivors)];
   }
-}
-
-function resolvePerkSlot(
-  slug: string | null | undefined,
-  slotRef: BuildSlotRef,
-  role: 'killer' | 'survivor',
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-  geom: { centerX: number; centerY: number; size: number; labelY: number; labelMaxWidth: number },
-): SlotVisualLayout {
-  const cleanSlug = slug ?? null;
-  const entity = cleanSlug ? catalog.perks[cleanSlug] : undefined;
-  const displayName = cleanSlug
-    ? entity
-      ? resolveEntityName(entity, locale)
-      : cleanSlug
-    : strings.emptySlot;
-  const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
-
-  return {
-    slotRef,
-    kind: 'perk',
-    shape: 'diamond',
-    role,
-    slug: cleanSlug,
-    displayName,
-    monogram: cleanSlug ? buildSlotMonogram(cleanSlug, displayName) : '',
-    iconKey: entity?.iconKey,
-    isEmpty: cleanSlug === null,
-    hasViolation: violationMessages.length > 0,
-    violationMessages,
-    centerX: geom.centerX,
-    centerY: geom.centerY,
-    size: geom.size,
-    labelX: geom.centerX,
-    labelY: geom.labelY,
-    labelMaxWidth: geom.labelMaxWidth,
-    labelAlign: 'center',
-  };
-}
-
-function resolvePowerAddonSlot(
-  slug: string | null | undefined,
-  slotRef: BuildSlotRef,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-  geom: { centerX: number; centerY: number; size: number; labelY: number; labelMaxWidth: number },
-): SlotVisualLayout {
-  const cleanSlug = slug ?? null;
-  const entity = cleanSlug ? catalog.powerAddons[cleanSlug] : undefined;
-  const displayName = cleanSlug
-    ? entity
-      ? resolveEntityName(entity, locale)
-      : cleanSlug
-    : strings.emptySlot;
-  const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
-
-  return {
-    slotRef,
-    kind: 'addon',
-    shape: 'bevel_square',
-    role: 'killer',
-    slug: cleanSlug,
-    displayName,
-    monogram: cleanSlug ? buildSlotMonogram(cleanSlug, displayName) : '',
-    rarity: entity?.rarity,
-    iconKey: entity?.iconKey,
-    isEmpty: cleanSlug === null,
-    hasViolation: violationMessages.length > 0,
-    violationMessages,
-    centerX: geom.centerX,
-    centerY: geom.centerY,
-    size: geom.size,
-    labelX: geom.centerX,
-    labelY: geom.labelY,
-    labelMaxWidth: geom.labelMaxWidth,
-    labelAlign: 'center',
-  };
-}
-
-function resolveItemSlot(
-  slug: string | null | undefined,
-  slotRef: BuildSlotRef,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-  geom: { centerX: number; centerY: number; size: number; labelY: number; labelMaxWidth: number },
-): SlotVisualLayout {
-  const cleanSlug = slug ?? null;
-  const entity = cleanSlug ? catalog.items[cleanSlug] : undefined;
-  const displayName = cleanSlug
-    ? entity
-      ? resolveEntityName(entity, locale)
-      : cleanSlug
-    : strings.emptySlot;
-  const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
-
-  return {
-    slotRef,
-    kind: 'item',
-    shape: 'bevel_square',
-    role: 'survivor',
-    slug: cleanSlug,
-    displayName,
-    monogram: cleanSlug ? buildSlotMonogram(cleanSlug, displayName) : '',
-    rarity: entity?.rarity,
-    itemType: entity?.itemType,
-    iconKey: entity?.iconKey,
-    isEmpty: cleanSlug === null,
-    hasViolation: violationMessages.length > 0,
-    violationMessages,
-    centerX: geom.centerX,
-    centerY: geom.centerY,
-    size: geom.size,
-    labelX: geom.centerX,
-    labelY: geom.labelY,
-    labelMaxWidth: geom.labelMaxWidth,
-    labelAlign: 'center',
-  };
-}
-
-function resolveItemAddonSlot(
-  slug: string | null | undefined,
-  slotRef: BuildSlotRef,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-  geom: { centerX: number; centerY: number; size: number; labelY: number; labelMaxWidth: number },
-): SlotVisualLayout {
-  const cleanSlug = slug ?? null;
-  const entity = cleanSlug ? catalog.itemAddons[cleanSlug] : undefined;
-  const displayName = cleanSlug
-    ? entity
-      ? resolveEntityName(entity, locale)
-      : cleanSlug
-    : strings.emptySlot;
-  const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
-
-  return {
-    slotRef,
-    kind: 'addon',
-    shape: 'bevel_square',
-    role: 'survivor',
-    slug: cleanSlug,
-    displayName,
-    monogram: cleanSlug ? buildSlotMonogram(cleanSlug, displayName) : '',
-    rarity: entity?.rarity,
-    itemType: entity?.itemType,
-    iconKey: entity?.iconKey,
-    isEmpty: cleanSlug === null,
-    hasViolation: violationMessages.length > 0,
-    violationMessages,
-    centerX: geom.centerX,
-    centerY: geom.centerY,
-    size: geom.size,
-    labelX: geom.centerX,
-    labelY: geom.labelY,
-    labelMaxWidth: geom.labelMaxWidth,
-    labelAlign: 'center',
-  };
-}
-
-function resolveOfferingSlot(
-  slug: string | null | undefined,
-  slotRef: BuildSlotRef,
-  role: 'killer' | 'survivor',
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-  geom: { centerX: number; centerY: number; size: number; labelY: number; labelMaxWidth: number },
-): SlotVisualLayout {
-  const cleanSlug = slug ?? null;
-  const entity = cleanSlug ? catalog.offerings[cleanSlug] : undefined;
-  const displayName = cleanSlug
-    ? entity
-      ? resolveEntityName(entity, locale)
-      : cleanSlug
-    : strings.emptySlot;
-  const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
-
-  return {
-    slotRef,
-    kind: 'offering',
-    shape: 'hexagon',
-    role,
-    slug: cleanSlug,
-    displayName,
-    monogram: cleanSlug ? buildSlotMonogram(cleanSlug, displayName) : '',
-    rarity: entity?.rarity,
-    iconKey: entity?.iconKey,
-    isEmpty: cleanSlug === null,
-    hasViolation: violationMessages.length > 0,
-    violationMessages,
-    centerX: geom.centerX,
-    centerY: geom.centerY,
-    size: geom.size,
-    labelX: geom.centerX,
-    labelY: geom.labelY,
-    labelMaxWidth: geom.labelMaxWidth,
-    labelAlign: 'center',
-  };
-}
-
-function buildSoloKillerRow(
-  slot: KillerBuildSlot,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-): LoadoutRowLayout {
-  const bounds: Rect = { x: 36, y: 164, width: 1128, height: 348 };
-  const killerEntity = catalog.killers[slot.killerSlug];
-  const killerName = killerEntity
-    ? resolveEntityName(killerEntity, locale)
-    : slot.killerSlug || strings.unknownEntity;
-  const powerName = killerEntity
-    ? resolveLocalizedText(killerEntity.powerNames, locale, 'en')
-    : undefined;
-  const charRef: BuildSlotRef = { role: 'killer', slotType: 'character' };
-  const charViolations = violationMap.get(slotRefKey(charRef)) ?? [];
-
-  const characterSlot: SlotVisualLayout = {
-    slotRef: charRef,
-    kind: 'character',
-    shape: 'shield',
-    role: 'killer',
-    slug: slot.killerSlug || null,
-    displayName: killerName,
-    monogram: buildSlotMonogram(slot.killerSlug, killerName),
-    iconKey: killerEntity?.iconKey,
-    isEmpty: !slot.killerSlug,
-    hasViolation: charViolations.length > 0,
-    violationMessages: charViolations,
-    centerX: 128,
-    centerY: 294,
-    size: 108,
-    labelX: 128,
-    labelY: 368,
-    labelMaxWidth: 170,
-    labelAlign: 'center',
-  };
-
-  const perkCentersX = [302, 428, 554, 680];
-  const perkSlots = perkCentersX.map((centerX, index) =>
-    resolvePerkSlot(
-      slot.perks[index],
-      { role: 'killer', slotType: 'perk', slotIndex: index },
-      'killer',
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY: 302, size: 62, labelY: 366, labelMaxWidth: 116 },
-    ),
-  );
-
-  const addonCentersX = [842, 954];
-  const addonSlots = addonCentersX.map((centerX, index) =>
-    resolvePowerAddonSlot(
-      slot.addons[index],
-      { role: 'killer', slotType: 'addon', slotIndex: index },
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY: 302, size: 68, labelY: 366, labelMaxWidth: 104 },
-    ),
-  );
-
-  const offeringSlot = resolveOfferingSlot(
-    slot.offering,
-    { role: 'killer', slotType: 'offering' },
-    'killer',
-    catalog,
-    locale,
-    strings,
-    violationMap,
-    { centerX: 1084, centerY: 302, size: 72, labelY: 366, labelMaxWidth: 112 },
-  );
-
-  return {
-    id: 'killer',
-    role: 'killer',
-    bounds,
-    sectionLabel: slot.playerLabel
-      ? `${strings.killerLoadout}  ·  ${slot.playerLabel}`
-      : strings.killerLoadout,
-    characterTitle: killerName,
-    characterSubtitle: powerName,
-    characterSlot,
-    characterTextBounds: { x: 128, y: 368, maxWidth: 172, align: 'center' },
-    perksHeaderPos: { x: 256, y: 224, label: strings.perks },
-    perkSlots,
-    dividerX: 758,
-    equipmentHeaders: [
-      { x: 796, y: 224, label: strings.powerAddons },
-      { x: 1040, y: 224, label: strings.offering },
-    ],
-    addonSlots,
-    offeringSlot,
-  };
-}
-
-function buildSoloSurvivorRow(
-  slot: SurvivorBuildSlot,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-): LoadoutRowLayout {
-  const bounds: Rect = { x: 36, y: 164, width: 1128, height: 348 };
-  const survivorEntity = slot.survivorSlug ? catalog.survivors[slot.survivorSlug] : undefined;
-  const survivorName = slot.survivorSlug
-    ? survivorEntity
-      ? resolveEntityName(survivorEntity, locale)
-      : slot.survivorSlug
-    : strings.anySurvivor;
-  const charRef: BuildSlotRef = { role: 'survivor', survivorIndex: 0, slotType: 'character' };
-  const charViolations = violationMap.get(slotRefKey(charRef)) ?? [];
-
-  const characterSlot: SlotVisualLayout = {
-    slotRef: charRef,
-    kind: 'character',
-    shape: 'shield',
-    role: 'survivor',
-    slug: slot.survivorSlug ?? null,
-    displayName: survivorName,
-    monogram: buildSlotMonogram(slot.survivorSlug ?? 'survivor', survivorName),
-    iconKey: survivorEntity?.iconKey,
-    isEmpty: !slot.survivorSlug,
-    hasViolation: charViolations.length > 0,
-    violationMessages: charViolations,
-    centerX: 128,
-    centerY: 294,
-    size: 108,
-    labelX: 128,
-    labelY: 368,
-    labelMaxWidth: 170,
-    labelAlign: 'center',
-  };
-
-  const perkCentersX = [292, 412, 532, 652];
-  const perkSlots = perkCentersX.map((centerX, index) =>
-    resolvePerkSlot(
-      slot.perks[index],
-      { role: 'survivor', survivorIndex: 0, slotType: 'perk', slotIndex: index },
-      'survivor',
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY: 302, size: 60, labelY: 366, labelMaxWidth: 112 },
-    ),
-  );
-
-  const itemSlot = resolveItemSlot(
-    slot.item,
-    { role: 'survivor', survivorIndex: 0, slotType: 'item' },
-    catalog,
-    locale,
-    strings,
-    violationMap,
-    { centerX: 808, centerY: 302, size: 64, labelY: 366, labelMaxWidth: 96 },
-  );
-
-  const addonCentersX = [904, 990];
-  const addonSlots = addonCentersX.map((centerX, index) =>
-    resolveItemAddonSlot(
-      slot.addons[index],
-      { role: 'survivor', survivorIndex: 0, slotType: 'addon', slotIndex: index },
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY: 302, size: 54, labelY: 366, labelMaxWidth: 82 },
-    ),
-  );
-
-  const offeringSlot = resolveOfferingSlot(
-    slot.offering,
-    { role: 'survivor', survivorIndex: 0, slotType: 'offering' },
-    'survivor',
-    catalog,
-    locale,
-    strings,
-    violationMap,
-    { centerX: 1094, centerY: 302, size: 66, labelY: 366, labelMaxWidth: 104 },
-  );
-
-  return {
-    id: 'survivor-0',
-    role: 'survivor',
-    survivorIndex: 0,
-    bounds,
-    sectionLabel: slot.playerLabel
-      ? `${strings.survivorLoadout}  ·  ${slot.playerLabel}`
-      : strings.survivorLoadout,
-    characterTitle: survivorName,
-    characterSubtitle: slot.playerLabel,
-    characterSlot,
-    characterTextBounds: { x: 128, y: 368, maxWidth: 172, align: 'center' },
-    perksHeaderPos: { x: 248, y: 224, label: strings.perks },
-    perkSlots,
-    dividerX: 734,
-    equipmentHeaders: [
-      { x: 774, y: 224, label: strings.item },
-      { x: 874, y: 224, label: strings.addons },
-      { x: 1054, y: 224, label: strings.offering },
-    ],
-    itemSlot,
-    addonSlots,
-    offeringSlot,
-  };
-}
-
-function buildFullSquadKillerRow(
-  slot: KillerBuildSlot,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-): LoadoutRowLayout {
-  const bounds: Rect = { x: 36, y: 142, width: 1368, height: 164 };
-  const killerEntity = catalog.killers[slot.killerSlug];
-  const killerName = killerEntity
-    ? resolveEntityName(killerEntity, locale)
-    : slot.killerSlug || strings.unknownEntity;
-  const powerName = killerEntity
-    ? resolveLocalizedText(killerEntity.powerNames, locale, 'en')
-    : undefined;
-  const charRef: BuildSlotRef = { role: 'killer', slotType: 'character' };
-  const charViolations = violationMap.get(slotRefKey(charRef)) ?? [];
-
-  const centerY = bounds.y + 72;
-  const labelY = bounds.y + 122;
-
-  const characterSlot: SlotVisualLayout = {
-    slotRef: charRef,
-    kind: 'character',
-    shape: 'shield',
-    role: 'killer',
-    slug: slot.killerSlug || null,
-    displayName: killerName,
-    monogram: buildSlotMonogram(slot.killerSlug, killerName),
-    iconKey: killerEntity?.iconKey,
-    isEmpty: !slot.killerSlug,
-    hasViolation: charViolations.length > 0,
-    violationMessages: charViolations,
-    centerX: 98,
-    centerY: bounds.y + 84,
-    size: 72,
-    labelX: 150,
-    labelY: bounds.y + 78,
-    labelMaxWidth: 162,
-    labelAlign: 'left',
-  };
-
-  const perkCentersX = [398, 532, 666, 800];
-  const perkSlots = perkCentersX.map((centerX, index) =>
-    resolvePerkSlot(
-      slot.perks[index],
-      { role: 'killer', slotType: 'perk', slotIndex: index },
-      'killer',
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY, size: 48, labelY, labelMaxWidth: 124 },
-    ),
-  );
-
-  const addonCentersX = [988, 1126];
-  const addonSlots = addonCentersX.map((centerX, index) =>
-    resolvePowerAddonSlot(
-      slot.addons[index],
-      { role: 'killer', slotType: 'addon', slotIndex: index },
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY, size: 54, labelY, labelMaxWidth: 124 },
-    ),
-  );
-
-  const offeringSlot = resolveOfferingSlot(
-    slot.offering,
-    { role: 'killer', slotType: 'offering' },
-    'killer',
-    catalog,
-    locale,
-    strings,
-    violationMap,
-    { centerX: 1296, centerY, size: 58, labelY, labelMaxWidth: 132 },
-  );
-
-  return {
-    id: 'killer',
-    role: 'killer',
-    bounds,
-    sectionLabel: slot.playerLabel
-      ? `${strings.killerBadge}  ·  ${slot.playerLabel}`
-      : strings.killerBadge,
-    characterTitle: killerName,
-    characterSubtitle: powerName,
-    characterSlot,
-    characterTextBounds: { x: 150, y: bounds.y + 78, maxWidth: 164, align: 'left' },
-    perksHeaderPos: { x: 356, y: bounds.y + 22, label: strings.perks },
-    perkSlots,
-    dividerX: 886,
-    equipmentHeaders: [
-      { x: 942, y: bounds.y + 22, label: strings.powerAddons },
-      { x: 1256, y: bounds.y + 22, label: strings.offering },
-    ],
-    addonSlots,
-    offeringSlot,
-  };
-}
-
-function buildFullSquadSurvivorRow(
-  slot: SurvivorBuildSlot,
-  survivorIndex: number,
-  catalog: GameCatalog,
-  locale: string,
-  strings: SheetStrings,
-  violationMap: Map<string, string[]>,
-): LoadoutRowLayout {
-  const rowY = 348 + survivorIndex * 160;
-  const bounds: Rect = { x: 36, y: rowY, width: 1368, height: 150 };
-  const survivorEntity = slot.survivorSlug ? catalog.survivors[slot.survivorSlug] : undefined;
-  const survivorName = slot.survivorSlug
-    ? survivorEntity
-      ? resolveEntityName(survivorEntity, locale)
-      : slot.survivorSlug
-    : strings.anySurvivor;
-  const defaultLabel = strings.survivorSlotLabel(survivorIndex + 1);
-  const displayPlayerLabel = slot.playerLabel?.trim() || defaultLabel;
-
-  const charRef: BuildSlotRef = { role: 'survivor', survivorIndex, slotType: 'character' };
-  const charViolations = violationMap.get(slotRefKey(charRef)) ?? [];
-
-  const centerY = rowY + 62;
-  const labelY = rowY + 110;
-
-  const characterSlot: SlotVisualLayout = {
-    slotRef: charRef,
-    kind: 'character',
-    shape: 'shield',
-    role: 'survivor',
-    slug: slot.survivorSlug ?? null,
-    displayName: survivorName,
-    monogram: buildSlotMonogram(slot.survivorSlug ?? `S${survivorIndex + 1}`, survivorName),
-    iconKey: survivorEntity?.iconKey,
-    isEmpty: !slot.survivorSlug,
-    hasViolation: charViolations.length > 0,
-    violationMessages: charViolations,
-    centerX: 94,
-    centerY: rowY + 76,
-    size: 62,
-    labelX: 142,
-    labelY: rowY + 70,
-    labelMaxWidth: 168,
-    labelAlign: 'left',
-  };
-
-  const perkCentersX = [398, 532, 666, 800];
-  const perkSlots = perkCentersX.map((centerX, index) =>
-    resolvePerkSlot(
-      slot.perks[index],
-      { role: 'survivor', survivorIndex, slotType: 'perk', slotIndex: index },
-      'survivor',
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY, size: 46, labelY, labelMaxWidth: 124 },
-    ),
-  );
-
-  const itemSlot = resolveItemSlot(
-    slot.item,
-    { role: 'survivor', survivorIndex, slotType: 'item' },
-    catalog,
-    locale,
-    strings,
-    violationMap,
-    { centerX: 958, centerY, size: 52, labelY, labelMaxWidth: 102 },
-  );
-
-  const addonCentersX = [1068, 1172];
-  const addonSlots = addonCentersX.map((centerX, index) =>
-    resolveItemAddonSlot(
-      slot.addons[index],
-      { role: 'survivor', survivorIndex, slotType: 'addon', slotIndex: index },
-      catalog,
-      locale,
-      strings,
-      violationMap,
-      { centerX, centerY, size: 46, labelY, labelMaxWidth: 96 },
-    ),
-  );
-
-  const offeringSlot = resolveOfferingSlot(
-    slot.offering,
-    { role: 'survivor', survivorIndex, slotType: 'offering' },
-    'survivor',
-    catalog,
-    locale,
-    strings,
-    violationMap,
-    { centerX: 1304, centerY, size: 54, labelY, labelMaxWidth: 128 },
-  );
-
-  return {
-    id: `survivor-${survivorIndex}`,
-    role: 'survivor',
-    survivorIndex,
-    bounds,
-    sectionLabel: displayPlayerLabel,
-    characterTitle: survivorName,
-    characterSubtitle: slot.playerLabel ? defaultLabel : undefined,
-    characterSlot,
-    characterTextBounds: { x: 142, y: rowY + 70, maxWidth: 168, align: 'left' },
-    perksHeaderPos: { x: 356, y: rowY + 18, label: strings.perks },
-    perkSlots,
-    dividerX: 886,
-    equipmentHeaders: [
-      { x: 924, y: rowY + 18, label: strings.item },
-      { x: 1036, y: rowY + 18, label: strings.addons },
-      { x: 1264, y: rowY + 18, label: strings.offering },
-    ],
-    itemSlot,
-    addonSlots,
-    offeringSlot,
-  };
 }
 
 /**
  * Computes deterministic logical and physical layout geometry for a Dead by Daylight
- * tactical build sheet across `solo_killer`, `solo_survivor`, and `full_squad` modes.
+ * build sheet for every build mode. The height follows from the rows and their content.
  */
 export function computeBuildSheetLayout(
   payload: BuildSheetMetadataPayload,
   options: BuildSheetLayoutOptions = {},
 ): BuildSheetLayout {
-  const catalog = options.catalog ?? getCatalog();
   const locale = options.locale ?? payload.locale ?? 'en';
   const pixelRatio = options.pixelRatio ?? DEFAULT_PIXEL_RATIO;
   const strings = getSheetStrings(locale);
-  const mode = payload.build.mode;
+  const display = normalizeSheetDisplay(options.display);
 
-  const isFullSquad = mode === 'full_squad';
-  const width = isFullSquad ? FULL_SQUAD_SHEET_WIDTH : SOLO_SHEET_WIDTH;
-  const height = isFullSquad ? FULL_SQUAD_SHEET_HEIGHT : SOLO_SHEET_HEIGHT;
-  const physicalWidth = Math.round(width * pixelRatio);
-  const physicalHeight = Math.round(height * pixelRatio);
-
-  const violationMap = indexViolationsBySlot(options.validation?.violations);
-
-  // Header
-  const headerBounds: Rect = isFullSquad
-    ? { x: 36, y: 24, width: 1368, height: 104 }
-    : { x: 36, y: 28, width: 1128, height: 118 };
-
-  const title = payload.title?.trim() || strings.defaultTitle[mode];
-  const modeChip = {
-    label: strings.modeChip[mode],
-    ...getModeChipColors(mode),
-  };
-  const balancingChip = formatBalancingLabel(payload.balancing, strings);
-
-  let againstKillerChip: { label: string } | undefined;
-  if (payload.build.mode === 'solo_survivor' && payload.build.againstKillerSlug) {
-    const opp = catalog.killers[payload.build.againstKillerSlug];
-    const oppName = opp
-      ? resolveEntityName(opp, locale)
-      : payload.build.againstKillerSlug;
-    againstKillerChip = { label: `${strings.vsPrefix} ${oppName}` };
-  }
-
-  const complianceStatus = payload.compliance.status;
-  const complianceColors = getComplianceColors(complianceStatus);
-  const complianceLabel =
-    complianceStatus === 'compliant'
-      ? strings.compliant
-      : complianceStatus === 'violations'
-        ? strings.violationsLabel(payload.compliance.violationCount)
-        : strings.unrestricted;
-
-  const pillWidth = 248;
-  const pillHeight = 44;
-  const compliancePill = {
-    status: complianceStatus,
-    label: complianceLabel,
-    ...complianceColors,
-    bounds: {
-      x: headerBounds.x + headerBounds.width - pillWidth,
-      y: headerBounds.y + 18,
-      width: pillWidth,
-      height: pillHeight,
-    },
-  };
-
-  const hashSuffix = payload.balancing?.contentHash
-    ? `  ·  #${payload.balancing.contentHash.slice(0, 8)}`
-    : '';
-  const metaRight = `${locale.toUpperCase()}${hashSuffix}`;
-
-  const header: BuildSheetHeaderLayout = {
-    bounds: headerBounds,
-    eyebrow: strings.eyebrow,
-    title,
-    modeChip,
-    balancingChip,
-    againstKillerChip,
-    compliancePill,
-    metaRight,
-  };
-
-  // Rows
-  const rows: LoadoutRowLayout[] = [];
-  let survivorsSectionHeader: BuildSheetLayout['survivorsSectionHeader'];
-
-  if (payload.build.mode === 'solo_killer') {
-    rows.push(buildSoloKillerRow(payload.build.killer, catalog, locale, strings, violationMap));
-  } else if (payload.build.mode === 'solo_survivor') {
-    rows.push(buildSoloSurvivorRow(payload.build.survivor, catalog, locale, strings, violationMap));
-  } else {
-    rows.push(
-      buildFullSquadKillerRow(payload.build.killer, catalog, locale, strings, violationMap),
-    );
-    survivorsSectionHeader = {
-      x: 36,
-      y: 320,
-      width: 1368,
-      label: strings.survivorsSection,
-    };
-    for (let i = 0; i < 4; i += 1) {
-      const survivorSlot: SurvivorBuildSlot = payload.build.survivors[i] ?? {
-        survivorSlug: null,
-        perks: [null, null, null, null],
-        item: null,
-        addons: [null, null],
-        offering: null,
-      };
-      rows.push(
-        buildFullSquadSurvivorRow(survivorSlot, i, catalog, locale, strings, violationMap),
-      );
-    }
-  }
-
-  // Footer
-  const footerBounds: Rect = isFullSquad
-    ? { x: 36, y: 994, width: 1368, height: 102 }
-    : { x: 36, y: 530, width: 1128, height: 102 };
+  const rows = buildRows(payload.build, {
+    catalog: options.catalog ?? getCatalog(),
+    locale,
+    violationMap: indexViolationsBySlot(options.validation?.violations),
+    display,
+    measurer: options.measurer ?? createTextEstimator(),
+  });
+  const rowsEnd = placeRows(rows, display);
 
   const rawSummary =
     payload.compliance.summaryMessages && payload.compliance.summaryMessages.length > 0
@@ -1151,27 +616,50 @@ export function computeBuildSheetLayout(
       : (options.validation?.violations.map((v) => v.message) ?? []);
   const violationMessages =
     payload.compliance.violationCount > 0 ? rawSummary.slice(0, 4) : [];
-
-  const footer: BuildSheetFooterLayout = {
-    bounds: footerBounds,
-    violationsTitle: strings.violationsTitle,
-    violationMessages,
-    timestampText: formatTimestamp(payload.createdAt),
-    importHint: strings.importHint,
+  const footerY = rowsEnd + 14;
+  const violationsBox: Rect | undefined =
+    violationMessages.length > 0
+      ? {
+          x: MARGIN_X,
+          y: footerY,
+          width: ROW_WIDTH,
+          // Two messages per line
+          height: 32 + Math.ceil(violationMessages.length / 2) * 18,
+        }
+      : undefined;
+  const footerBounds: Rect = {
+    x: MARGIN_X,
+    y: footerY,
+    width: ROW_WIDTH,
+    height: (violationsBox ? violationsBox.height + 12 : 0) + 16,
   };
 
+  const width = SHEET_WIDTH;
+  const height = footerBounds.y + footerBounds.height + 24;
+
   return {
-    mode,
+    mode: payload.build.mode,
     locale,
     width,
     height,
     pixelRatio,
-    physicalWidth,
-    physicalHeight,
-    accentColor: complianceColors.color,
-    header,
-    survivorsSectionHeader,
+    physicalWidth: Math.round(width * pixelRatio),
+    physicalHeight: Math.round(height * pixelRatio),
+    accentColor: getAccentColor(payload.compliance.status),
+    header: {
+      bounds: { x: MARGIN_X, y: HEADER_Y, width: ROW_WIDTH, height: HEADER_HEIGHT },
+      serviceName: SERVICE_NAME,
+      title: payload.title?.trim() ?? '',
+      balancingLabel: formatBalancingLabel(payload.balancing),
+    },
     rows,
-    footer,
+    footer: {
+      bounds: footerBounds,
+      violationsBox,
+      violationsTitle: strings.violationsTitle,
+      violationMessages,
+      timestampText: formatTimestamp(payload.createdAt),
+      importHint: display.showImportHint ? strings.importHint : '',
+    },
   };
 }

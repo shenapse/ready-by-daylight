@@ -1,4 +1,5 @@
 import type { D1Database, R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
+import { type LocalizedText, resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type CompiledRuleset,
@@ -19,7 +20,7 @@ import {
 } from '@rbd/core';
 import { z } from 'zod';
 import { decodeBase64, sha256Hex } from './crypto.js';
-import { auditStatement, isUniqueViolation, versionJson } from './db.js';
+import { auditStatement, isUniqueViolation, versionChangelog, versionJson } from './db.js';
 import { ApiError, notFound, parseWith, readJson } from './http.js';
 import type { AppContext, OrgRow, PublishedVia, RulesetRow, VersionRow } from './types.js';
 
@@ -34,26 +35,58 @@ export const versionTagSchema = z
     /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/,
     'Use up to 64 letters, digits, ".", "_", "+" or "-", such as "v1.2.0"',
   );
-export const changelogSchema = z.string().max(50_000);
+const localeSchema = z
+  .string()
+  .max(35)
+  .regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, 'Expected a locale such as "en" or "pt-BR"');
 
+const changelogTextSchema = z.string().max(50_000);
+const MAX_CHANGELOG_LOCALES = 20;
+/** Keeps the row, which repeats the default language, below D1's 2 MB limit at 3 bytes a character. */
+const MAX_CHANGELOG_JSON_LENGTH = 300_000;
+
+/** Markdown, or Markdown per locale. Blank languages are dropped. */
+export const changelogSchema = z
+  .union([
+    changelogTextSchema,
+    z
+      .record(localeSchema, changelogTextSchema)
+      .refine((texts) => Object.keys(texts).length <= MAX_CHANGELOG_LOCALES, {
+        message: `Use at most ${MAX_CHANGELOG_LOCALES} languages`,
+      }),
+  ])
+  .transform((changelog): LocalizedText => {
+    if (typeof changelog === 'string') return changelog;
+    const written = Object.entries(changelog).filter(([, text]) => text.trim() !== '');
+    return written.length > 0 ? Object.fromEntries(written) : '';
+  });
+
+/** Form fields and query parameters can only carry a single text. */
 const uploadMetaSchema = z.object({
   versionTag: versionTagSchema.optional(),
-  changelogMd: changelogSchema.optional(),
+  changelogMd: changelogTextSchema.optional(),
 });
 
 const uploadJsonSchema = uploadMetaSchema
-  .extend({ files: z.record(z.string()).optional(), zipBase64: z.string().optional() })
+  .extend({
+    changelogMd: changelogSchema.optional(),
+    files: z.record(z.string()).optional(),
+    zipBase64: z.string().optional(),
+  })
   .refine(({ files, zipBase64 }) => (files === undefined) !== (zipBase64 === undefined), {
     message: 'Provide either "files" or "zipBase64"',
   });
 
-export interface BundleUpload extends z.infer<typeof uploadMetaSchema> {
+export interface BundleUpload {
   files: BalancingFileMap;
+  versionTag?: string;
+  changelogMd?: LocalizedText;
 }
 
 /**
  * Reads a bundle in any of the supported forms:
- * - JSON `{ files, versionTag?, changelogMd? }` or `{ zipBase64, versionTag?, changelogMd? }`
+ * - JSON `{ files, versionTag?, changelogMd? }` or `{ zipBase64, versionTag?, changelogMd? }`, where
+ *   `changelogMd` may be a map of locale to Markdown
  * - `multipart/form-data` with a `file` field holding the zip, plus the same optional fields
  * - a raw zip body, with `versionTag` and `changelogMd` as query parameters
  */
@@ -225,6 +258,10 @@ export async function publishVersion(
   parseWith(z.object({ versionTag: versionTagSchema }), { versionTag });
   const changelogMd =
     request.changelogMd ?? (newestEntry?.version === versionTag ? newestEntry.body : '');
+  const changelogJson = typeof changelogMd === 'string' ? null : JSON.stringify(changelogMd);
+  if (changelogJson && changelogJson.length > MAX_CHANGELOG_JSON_LENGTH) {
+    throw new ApiError(400, 'invalid_request', 'changelogMd: The languages are too long in total');
+  }
 
   const existing = await findRuleset(db, org.id, rulesetSlug);
   const versionExists = new ApiError(409, 'version_exists', `${versionTag} is already published`);
@@ -294,11 +331,11 @@ export async function publishVersion(
       db
         .prepare(
           `INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
-             changelog_md, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
+             changelog_md, changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
              published_by_user_id, published_via, created_at)
            VALUES (?1, ?2, ?3,
              (SELECT COALESCE(MAX(version_number), 0) + 1 FROM ruleset_versions WHERE ruleset_id = ?2),
-             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
            RETURNING *`,
         )
         .bind(
@@ -306,7 +343,8 @@ export async function publishVersion(
           rulesetId,
           versionTag,
           hotfixJson ? await sha256Hex(`${sourceHash}:${hotfixJson}`) : sourceHash,
-          changelogMd,
+          resolveLocalizedText(changelogMd),
+          changelogJson,
           sourceKey,
           compiledKey,
           hotfixJson,
@@ -374,8 +412,8 @@ export function projectVersion(
   compiled: CompiledRuleset,
   version: VersionRow,
   visibility: VisibilityPolicy,
-): { projection: PublicRulesetProjection; changelogMd: string } {
-  const entry = { version: version.version_tag, body: version.changelog_md, file: '' };
+): { projection: PublicRulesetProjection; changelogMd: LocalizedText } {
+  const entry = { version: version.version_tag, body: versionChangelog(version), file: '' };
   const { changelog, ...projection } = projectPublicRuleset(
     { ...compiled, changelog: [entry, ...compiled.changelog] },
     visibility,
@@ -386,10 +424,7 @@ export function projectVersion(
 
 const exportQuerySchema = z.object({
   format: z.enum(['markdown', 'text', 'json', 'zip']).default('markdown'),
-  locale: z
-    .string()
-    .regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, 'Expected a locale such as "en" or "pt-BR"')
-    .default('en'),
+  locale: localeSchema.default('en'),
 });
 
 export const readExportQuery = (c: AppContext): z.infer<typeof exportQuerySchema> =>

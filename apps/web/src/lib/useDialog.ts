@@ -1,0 +1,59 @@
+import { useEffect, type RefObject } from 'react';
+
+/**
+ * Keyboard behavior of a modal dialog: Escape closes it, Tab stays inside, and the focus returns
+ * to where it was once it closes.
+ */
+export function useDialog(
+  panelRef: RefObject<HTMLElement | null>,
+  isOpen: boolean,
+  onClose: () => void,
+  /** Selects what to focus first instead of the dialog itself. */
+  initialFocus?: string,
+): void {
+  useEffect(() => {
+    if (!isOpen) return;
+    const opener = document.activeElement;
+    const panel = panelRef.current;
+    // On touch devices, focusing a field would open the keyboard over the dialog.
+    const field =
+      initialFocus && !window.matchMedia('(pointer: coarse)').matches
+        ? panel?.querySelector<HTMLElement>(initialFocus)
+        : null;
+    (field ?? panel)?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, [panelRef, isOpen, initialFocus]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'Tab' && panelRef.current) {
+        keepFocusInside(e, panelRef.current);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panelRef, isOpen, onClose]);
+}
+
+function keepFocusInside(e: KeyboardEvent, panel: HTMLElement): void {
+  const focusable = [
+    ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'),
+  ];
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const current = document.activeElement;
+  const outside = !panel.contains(current);
+  if (e.shiftKey && (outside || current === first || current === panel)) {
+    e.preventDefault();
+    last?.focus();
+  } else if (!e.shiftKey && (outside || current === last)) {
+    e.preventDefault();
+    first?.focus();
+  }
+}

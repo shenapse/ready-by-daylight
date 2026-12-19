@@ -36,7 +36,8 @@ my-balancing/
 │   └── ...
 └── changelog/
     ├── v1.0.0.md                # Optional: Markdown update history entries (sorted by frontmatter/version)
-    └── v1.1.0.md
+    ├── v1.1.0.en.md            # ...or one file per language
+    └── v1.1.0.ja.md
 ```
 
 Only `manifest.yaml` and `general.yaml` are strictly required; every other file is optional so a small tournament can start with 2 files while a major league can split every tier and killer cleanly.
@@ -169,13 +170,13 @@ killer:
   combo_perks_ban:
     - [scourge_hook_pain_resonance, grim_embrace]
     - [pop_goes_the_weasel, eruption]
-  power_addons:
-    ban_rarities: [ultra_rare]
   offerings:
     mode: whitelist
     allow:
       - sacrificial_ward
 ```
+
+`killer.power_addons` is not allowed here. Power add-ons belong to individual killers, so only tier files (§3.5) and killer files (§3.6) can restrict them; in `general.yaml` the key is a `misplaced_key` error. Killers without a tier need the rule in their own file.
 
 ---
 
@@ -196,7 +197,8 @@ tiers:
     name: { en: "C Tier", ja: "Cティア" }
     color: "#22c55e"
 
-# Every killer can be assigned to at most one tier. Unassigned killers inherit only `general.yaml`.
+# Every killer can be assigned to at most one tier. Unassigned killers inherit only `general.yaml`,
+# so restrict their power add-ons in `killers/<killer>.yaml`.
 assignments:
   s-tier:
     - the_nurse
@@ -245,7 +247,7 @@ killer:
       - scourge_hook_pain_resonance
       - grim_embrace
       - pop_goes_the_weasel
-  power_addons:
+  power_addons:                  # 'ban', 'allow', 'mode' and 'ban_rarities', for every killer in the tier
     ban_rarities: [very_rare, ultra_rare]
 ```
 
@@ -318,27 +320,31 @@ survivor:
 
 ---
 
-### 3.7 `changelog/<version>.md` (Update History)
+### 3.7 `changelog/<version>[.<locale>].md` (Update History)
 
-Markdown files with YAML frontmatter so organizers maintain clean, Git-versioned patch notes.
+Markdown files with YAML frontmatter so organizers maintain clean, Git-versioned patch notes. A single `changelog/<version>.md` is enough for a one-language changelog. To publish several languages, write one file per language:
+
+```text
+changelog/
+├── v1.2.0.en.md
+└── v1.2.0.ja.md
+```
 
 ```markdown
 ---
 version: "v1.2.0"
 date: "2026-12-19"
-title:
-  en: "Mid-Season Nurse & S-Tier Adjustment"
-  ja: "ミッドシーズン：ナースおよびSティア調整"
+title: "ミッドシーズン：ナースおよびSティア調整"
 ---
 
-### English
-- Moved **The Hillbilly** to A-Tier.
-- Re-enabled **Unbreakable** for Survivors facing S-Tier killers.
-
-### 日本語
 - **ヒルビリー**をAティアへ移動。
 - Sティアキラー対面時、サバイバーの**不滅**を解禁。
 ```
+
+- `<locale>` is one of the catalog locales: `en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`. Anything else after a dot is part of the version.
+- Every frontmatter key is optional. `version` defaults to the file name without the locale.
+- Files with the same version become one entry whose body is a locale map. A file without a suffix then counts as `en`, the fallback language. Two files for the same version and language (such as `v1.2.0.md` and `v1.2.0.en.md`) are a `duplicate_definition` error.
+- `date` is needed in only one of the files. A plain `title` applies to its file's language; a `title` map may cover several. Languages with an empty body are left out.
 
 ---
 
@@ -352,13 +358,15 @@ For every Killer $K$ (with assigned tier $T$, if any):
 2. **Base Set (`general.yaml`):**
    - If `mode: delta` (default): allowed set starts as all `inPoolEntities` of that category, minus `ban` (and minus `ban_rarities` for add-ons), union `allow`.
    - If `mode: whitelist`: allowed set is `allow ∩ inPoolEntities` (minus `ban_rarities` / `ban`).
+   - Power add-ons have no rules at this layer: every in-pool power add-on starts out allowed.
 3. **Tier Layer (`tiers/<T>.yaml`, if killer $K$ is assigned to tier $T$):**
    - If `mode: delta`: `allowed = (allowed \ tier.ban) ∪ (tier.allow ∩ inPoolEntities)`.
+   - This is the first layer that can restrict power add-ons (`killer.power_addons`).
    - If `mode: whitelist`: `allowed = tier.allow ∩ inPoolEntities` (replaces inherited set completely).
    - Combo bans accumulate (`general.combo ∪ tier.combo`), unless `replace_combo_bans: true` is set.
    - `team_constraints` fields shallow-merge per key (`max_perk_repetition`, `perk_repetition_overrides`, `item_type_caps`, `*_perk_tag_caps`).
 4. **Killer Layer (`killers/<K>.yaml`):**
    - Same `delta` vs `whitelist` resolution on top of the Tier Layer.
-   - Killer `power_addons` filters `K`'s own add-ons from `@rbd/catalog` using inherited `ban_rarities` unless `power_addons.mode: whitelist` explicitly whitelists specific add-on slugs.
+   - Killer `power_addons` filters `K`'s own add-ons from `@rbd/catalog` using the tier's `ban_rarities` unless `power_addons.mode: whitelist` explicitly whitelists specific add-on slugs.
 5. **Provenance Tracking:**
    - Every effective decision (`ALLOWED`, `BANNED`, `OUT_OF_POOL`) records its provenance (`{ layer: 'pool' | 'general' | 'tier' | 'killer' | 'hotfix', file: string, reason?: string }`) so the Local Docker Sandbox Inspector can explain *why* any entity is allowed or banned.

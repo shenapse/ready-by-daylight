@@ -5,13 +5,10 @@ import {
   type BuildLoadout,
   type BuildMode,
   type BuildSlotRef,
-  type BuildViolation,
-  type SurvivorBuildSlot,
   validateBuild,
 } from '@rbd/core';
 import {
   readBuildSheetFromBlob,
-  renderBuildSheetPng,
   type BuildSheetComplianceSummary,
 } from '@rbd/sheet';
 import {
@@ -27,24 +24,68 @@ import {
   Upload,
   User,
   Users,
+  type LucideIcon,
 } from 'lucide-react';
+import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
+import { EntityViewSwitch } from '../components/EntityViewSwitch';
+import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
-import { KillerLoadoutCard, SurvivorLoadoutCard } from '../components/LoadoutCard';
-import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
+import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
+import { getSlotLabel, LoadoutTray } from '../components/LoadoutTray';
+import {
+  SlotPickerModal,
+  type SlotPickerConfig,
+  type TeammateSelection,
+} from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicRuleset } from '../lib/api';
 import {
   buildBalancingContext,
   createInitialBuild,
-  downloadBlob,
+  describeViolationSource,
   getDemoRuleset,
+  getSlotViolations,
   loadDraftFromStorage,
+  localizeViolation,
   normalizeBuild,
+  normalizeRoster,
+  openBuild,
   saveDraftToStorage,
   switchBuildMode,
+  updateRoster,
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
+import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { useEntityView } from '../lib/entityView';
+import {
+  clearPlayer,
+  getAddonAvailability,
+  getEquippedSlugs,
+  getPlayer,
+  getPlayerRef,
+  getRuleKillerSlug,
+  getSlotContent,
+  getSlotKind,
+  getSlotSlug,
+  getSurvivors,
+  getTeammateSelections,
+  pickEntity,
+  setPlayerLabel,
+  setSlot,
+  unequipSlot,
+  type PickResult,
+  type PlayerRef,
+  type SlotContent,
+} from '../lib/loadout';
 import type { BalancingSelection, PublicRulesetDetailResponse } from '../lib/types';
+
+const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
+  { mode: 'solo_killer', icon: Skull },
+  { mode: 'solo_survivor', icon: User },
+  { mode: 'survivor_squad', icon: Users },
+];
+
+const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
 
 export function BuildCrafterPage(): React.JSX.Element {
   const { t } = useI18n();
@@ -64,21 +105,26 @@ export function BuildCrafterPage(): React.JSX.Element {
   const initialDraft = useMemo(() => loadDraftFromStorage(), []);
   const [build, setBuild] = useState<BuildLoadout>(initialDraft.build);
   const [title, setTitle] = useState<string>(initialDraft.title);
+  // Players hidden by the current mode, so that switching back restores them.
+  const [roster, setRoster] = useState(initialDraft.roster);
 
   // Balancing selection
   const [selection, setSelection] = useState<BalancingSelection>({ kind: 'unrestricted' });
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
 
-  // Mobile full-squad tab ('killer' | 0 | 1 | 2 | 3)
-  const [mobileSquadTab, setMobileSquadTab] = useState<'killer' | number>('killer');
+  // Phones show one player of a team at a time (0 to 3)
+  const [mobileSquadTab, setMobileSquadTab] = useState(0);
+
+  const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
+  const [entityView, setEntityView] = useEntityView('crafter');
 
   // Picker modal state
   const [activeSlot, setActiveSlot] = useState<BuildSlotRef | null>(null);
   const [hideBanned, setHideBanned] = useState(false);
 
   // PNG export / drag-drop import state
-  const [exportingPng, setExportingPng] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [importBanner, setImportBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null,
@@ -87,8 +133,8 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   // Persist draft in localStorage
   useEffect(() => {
-    saveDraftToStorage({ title, build });
-  }, [title, build]);
+    saveDraftToStorage({ title, build, roster });
+  }, [title, build, roster]);
 
   // Helper to load a published org ruleset + optional pinned version
   const loadPublicRuleset = useCallback(
@@ -112,14 +158,14 @@ export function BuildCrafterPage(): React.JSX.Element {
           markHumanRequired();
         }
         showToast(
-          err instanceof Error ? err.message : 'Failed to load balancing ruleset.',
+          err instanceof Error ? err.message : t('crafter.balancing.loadFailed'),
           'error',
         );
       } finally {
         setLoadingRuleset(false);
       }
     },
-    [markHumanRequired, showToast],
+    [markHumanRequired, showToast, t],
   );
 
   // Consume craftTarget from Explorer / Sandbox navigation
@@ -156,14 +202,6 @@ export function BuildCrafterPage(): React.JSX.Element {
     [build, activeRuleset, catalog, gameLocale],
   );
 
-  const localizeViolation = useCallback(
-    (v: BuildViolation): string => {
-      const translated = t(v.i18nKey, v.i18nParams);
-      return translated === v.i18nKey ? v.message : translated;
-    },
-    [t],
-  );
-
   // Select value string for the ruleset dropdown
   const selectValue = useMemo(() => {
     if (selection.kind === 'unrestricted') return 'unrestricted';
@@ -190,235 +228,137 @@ export function BuildCrafterPage(): React.JSX.Element {
     }
   };
 
-  // Mutate a slot in the current build
-  const updateSlot = useCallback(
-    (slotRef: BuildSlotRef, slug: string | null) => {
-      setBuild((prev) => {
-        if (slotRef.role === 'killer') {
-          if (prev.mode === 'solo_survivor') return prev;
-          const killer = { ...prev.killer };
-          if (slotRef.slotType === 'character' && slug) {
-            killer.killerSlug = slug;
-            // Clear power add-ons belonging to another killer
-            killer.addons = killer.addons.map((a) => {
-              if (!a) return null;
-              const pa = catalog.powerAddons[a];
-              return pa && pa.killerSlug === slug ? a : null;
-            });
-          } else if (slotRef.slotType === 'perk' && slotRef.slotIndex !== undefined) {
-            const perks = [...killer.perks];
-            perks[slotRef.slotIndex] = slug;
-            killer.perks = perks;
-          } else if (slotRef.slotType === 'addon' && slotRef.slotIndex !== undefined) {
-            const addons = [...killer.addons];
-            addons[slotRef.slotIndex] = slug;
-            killer.addons = addons;
-          } else if (slotRef.slotType === 'offering') {
-            killer.offering = slug;
-          }
-          return { ...prev, killer };
-        }
-
-        // Survivor slot
-        const applySurvivor = (slot: SurvivorBuildSlot): SurvivorBuildSlot => {
-          const next: SurvivorBuildSlot = { ...slot };
-          if (slotRef.slotType === 'character') {
-            next.survivorSlug = slug;
-          } else if (slotRef.slotType === 'perk' && slotRef.slotIndex !== undefined) {
-            const perks = [...next.perks];
-            perks[slotRef.slotIndex] = slug;
-            next.perks = perks;
-          } else if (slotRef.slotType === 'item') {
-            next.item = slug;
-            const nextItemType = slug ? catalog.items[slug]?.itemType : undefined;
-            next.addons = next.addons.map((a) => {
-              if (!a || !nextItemType) return null;
-              const ia = catalog.itemAddons[a];
-              return ia && ia.itemType === nextItemType ? a : null;
-            });
-          } else if (slotRef.slotType === 'addon' && slotRef.slotIndex !== undefined) {
-            const addons = [...next.addons];
-            addons[slotRef.slotIndex] = slug;
-            next.addons = addons;
-          } else if (slotRef.slotType === 'offering') {
-            next.offering = slug;
-          }
-          return next;
-        };
-
-        if (prev.mode === 'solo_survivor') {
-          return { ...prev, survivor: applySurvivor(prev.survivor) };
-        }
-        if (prev.mode === 'full_squad') {
-          const idx = slotRef.survivorIndex ?? 0;
-          const survivors = prev.survivors.map((s, i) => (i === idx ? applySurvivor(s) : s));
-          return { ...prev, survivors };
-        }
-        return prev;
-      });
-    },
-    [catalog.items, catalog.itemAddons, catalog.powerAddons],
+  const playerHeading = useCallback(
+    (player: PlayerRef): string =>
+      player.role === 'killer'
+        ? t('crafter.killer.heading')
+        : t('crafter.survivor.heading', { index: (player.survivorIndex ?? 0) + 1 }),
+    [t],
   );
 
-  // Build SlotPickerConfig from activeSlot
+  const closePicker = useCallback(() => setActiveSlot(null), []);
+
+  // What the picker offers for the active slot
   const pickerConfig: SlotPickerConfig | null = useMemo(() => {
     if (!activeSlot) return null;
 
-    const currentKillerSlug =
-      build.mode === 'solo_killer' || build.mode === 'full_squad'
-        ? build.killer.killerSlug
-        : build.againstKillerSlug ?? null;
-
-    if (activeSlot.role === 'killer') {
-      if (build.mode === 'solo_survivor') return null;
-      if (activeSlot.slotType === 'character') {
-        return {
-          title: t('crafter.killer.selectKiller'),
-          category: 'killer',
-          role: 'killer',
-          ruleCategory: 'killers',
-          selectedSlug: build.killer.killerSlug,
-          allowClear: false,
-          onSelect: (slug) => {
-            if (slug) updateSlot(activeSlot, slug);
-          },
-        };
-      }
-      if (activeSlot.slotType === 'perk') {
-        const idx = activeSlot.slotIndex ?? 0;
-        return {
-          title: t('crafter.slot.perk', { index: idx + 1 }),
-          category: 'perk',
-          role: 'killer',
-          ruleCategory: 'killer_perks',
-          ruleKillerSlug: currentKillerSlug,
-          selectedSlug: build.killer.perks[idx] ?? null,
-          onSelect: (slug) => updateSlot(activeSlot, slug),
-        };
-      }
-      if (activeSlot.slotType === 'addon') {
-        const idx = activeSlot.slotIndex ?? 0;
-        return {
-          title: t('crafter.slot.addon', { index: idx + 1 }),
-          category: 'power_addon',
-          role: 'killer',
-          killerSlug: build.killer.killerSlug,
-          ruleCategory: 'killer_power_addons',
-          ruleKillerSlug: currentKillerSlug,
-          selectedSlug: build.killer.addons[idx] ?? null,
-          onSelect: (slug) => updateSlot(activeSlot, slug),
-        };
-      }
+    if (
+      activeSlot.role === 'killer' &&
+      (build.mode === 'solo_survivor' || build.mode === 'survivor_squad')
+    ) {
+      // Not a loadout slot: the killer only decides which rules apply to the Survivors.
       return {
-        title: t('crafter.slot.offering'),
-        category: 'offering',
+        ...getSlotKind(KILLER_CHARACTER_SLOT),
+        title: t('crafter.survivor.againstKiller'),
         role: 'killer',
-        ruleCategory: 'killer_offerings',
-        ruleKillerSlug: currentKillerSlug,
-        selectedSlug: build.killer.offering ?? null,
-        onSelect: (slug) => updateSlot(activeSlot, slug),
+        selectedSlug: build.againstKillerSlug ?? null,
+        clearLabel: t('crafter.survivor.anyKiller'),
+        onSelect: (slug) => setBuild({ ...build, againstKillerSlug: slug }),
       };
     }
 
-    // Survivor slot
-    const survSlot =
-      build.mode === 'solo_survivor'
-        ? build.survivor
-        : build.mode === 'full_squad'
-          ? build.survivors[activeSlot.survivorIndex ?? 0]
-          : null;
-    if (!survSlot) return null;
+    const player = getPlayer(build, activeSlot);
+    if (!player) return null;
 
-    if (activeSlot.slotType === 'character') {
+    const heading = playerHeading(activeSlot);
+    const name = player.playerLabel?.trim();
+    const selectedSlug = getSlotSlug(build, activeSlot);
+
+    const teammates = getTeammateSelections(build, activeSlot);
+    const survivors = getSurvivors(build);
+    const describeTeammates = (slug: string): TeammateSelection | undefined => {
+      const indices = teammates.get(slug);
+      if (!indices) return undefined;
+      const players = indices
+        .map((index) => {
+          const teammateName = survivors[index]?.playerLabel?.trim();
+          const teammate = t('crafter.survivor.heading', { index: index + 1 });
+          return teammateName ? `${teammate} (${teammateName})` : teammate;
+        })
+        .join(', ');
       return {
-        title: t('crafter.slot.character'),
-        category: 'survivor',
-        role: 'survivor',
-        selectedSlug: survSlot.survivorSlug ?? null,
-        onSelect: (slug) => updateSlot(activeSlot, slug),
+        badge: indices.map((i) => t('crafter.survivor.short', { index: i + 1 })).join(', '),
+        label: t('crafter.picker.teammates', { players }),
       };
-    }
-    if (activeSlot.slotType === 'perk') {
-      const idx = activeSlot.slotIndex ?? 0;
-      return {
-        title: t('crafter.slot.perk', { index: idx + 1 }),
-        category: 'perk',
-        role: 'survivor',
-        ruleCategory: 'survivor_perks',
-        ruleKillerSlug: currentKillerSlug,
-        selectedSlug: survSlot.perks[idx] ?? null,
-        onSelect: (slug) => updateSlot(activeSlot, slug),
-      };
-    }
-    if (activeSlot.slotType === 'item') {
-      return {
-        title: t('crafter.slot.item'),
-        category: 'item',
-        role: 'survivor',
-        ruleCategory: 'survivor_items',
-        ruleKillerSlug: currentKillerSlug,
-        selectedSlug: survSlot.item ?? null,
-        onSelect: (slug) => updateSlot(activeSlot, slug),
-      };
-    }
-    if (activeSlot.slotType === 'addon') {
-      const idx = activeSlot.slotIndex ?? 0;
-      const itemType = survSlot.item ? catalog.items[survSlot.item]?.itemType : undefined;
-      return {
-        title: t('crafter.slot.addon', { index: idx + 1 }),
-        category: 'item_addon',
-        role: 'survivor',
-        itemType,
-        ruleCategory: 'survivor_item_addons',
-        ruleKillerSlug: currentKillerSlug,
-        selectedSlug: survSlot.addons[idx] ?? null,
-        onSelect: (slug) => updateSlot(activeSlot, slug),
-      };
-    }
-    return {
-      title: t('crafter.slot.offering'),
-      category: 'offering',
-      role: 'survivor',
-      ruleCategory: 'survivor_offerings',
-      ruleKillerSlug: currentKillerSlug,
-      selectedSlug: survSlot.offering ?? null,
-      onSelect: (slug) => updateSlot(activeSlot, slug),
     };
-  }, [activeSlot, build, catalog.items, t, updateSlot]);
 
-  // PNG Export
-  const handleExportPng = async () => {
-    setExportingPng(true);
-    try {
-      const balancing = buildBalancingContext(selection, activeRuleset, gameLocale);
-      const compliance: BuildSheetComplianceSummary =
-        validation.violations.length > 0
-          ? {
-              status: 'violations',
-              violationCount: validation.violations.length,
-              summaryMessages: validation.violations.slice(0, 4).map(localizeViolation),
-            }
-          : activeRuleset
-            ? { status: 'compliant', violationCount: 0 }
-            : { status: 'unrestricted', violationCount: 0 };
+    const base: SlotPickerConfig = {
+      ...getSlotKind(activeSlot),
+      title: name ? t('crafter.survivor.named', { player: heading, name }) : heading,
+      subtitle: getSlotLabel(t, activeSlot),
+      role: activeSlot.role,
+      ruleKillerSlug: getRuleKillerSlug(build),
+      selectedSlug,
+      allowClear: false,
+      ...(activeSlot.role === 'survivor' &&
+        survivors.length > 1 && { getTeammates: describeTeammates }),
+      onSelect: (slug) => setBuild(setSlot(build, activeSlot, slug)),
+    };
+    if (activeSlot.slotType === 'character') return base;
 
-      const result = await renderBuildSheetPng({
-        build,
-        title: title.trim() || undefined,
-        locale: gameLocale,
-        balancing,
-        validation,
-        compliance,
-        catalog,
-      });
-      downloadBlob(result.blob, result.filename);
-      showToast(`Exported ${result.filename}`, 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to generate PNG sheet.', 'error');
-    } finally {
-      setExportingPng(false);
-    }
-  };
+    const apply = (result: PickResult) => {
+      setBuild(result.build);
+      setActiveSlot(result.activeSlot);
+    };
+    const content = getSlotContent(build, activeSlot, gameLocale);
+    const itemSlot: BuildSlotRef = { ...getPlayerRef(activeSlot), slotType: 'item' };
+    const itemSlug = getSlotSlug(build, itemSlot);
+    const addons = getAddonAvailability(build, activeSlot);
+    return {
+      ...base,
+      subtitle: content ? `${base.subtitle}: ${content.name}` : base.subtitle,
+      killerSlug: getRuleKillerSlug(build),
+      itemType: itemSlug ? catalog.items[itemSlug]?.itemType : undefined,
+      equippedSlugs: getEquippedSlugs(build, activeSlot),
+      tray: (
+        <LoadoutTray
+          build={build}
+          activeSlot={activeSlot}
+          violations={validation.violations}
+          gameLocale={gameLocale}
+          onActivate={setActiveSlot}
+          onUnequip={(slot) => apply(unequipSlot(build, activeSlot, slot))}
+        />
+      ),
+      ...(activeSlot.slotType === 'addon' &&
+        addons !== 'available' && {
+          blocked: {
+            message: t(
+              addons === 'no_item' ? 'crafter.picker.itemFirst' : 'crafter.picker.itemWithoutAddons',
+            ),
+            actionLabel: t('crafter.picker.chooseItem'),
+            onAction: () => setActiveSlot(itemSlot),
+          },
+        }),
+      onSelect: (slug) => {
+        if (slug) apply(pickEntity(build, activeSlot, slug));
+      },
+    };
+  }, [activeSlot, build, catalog.items, gameLocale, playerHeading, t, validation.violations]);
+
+  const closeExport = useCallback(() => setIsExportOpen(false), []);
+
+  // What the export dialog draws, while it is open
+  const exportSheet: ExportSheetDialogProps['sheet'] | null = useMemo(() => {
+    if (!isExportOpen) return null;
+    const compliance: BuildSheetComplianceSummary =
+      validation.violations.length > 0
+        ? {
+            status: 'violations',
+            violationCount: validation.violations.length,
+            summaryMessages: validation.violations.slice(0, 4).map((v) => localizeViolation(t, v)),
+          }
+        : { status: activeRuleset ? 'compliant' : 'unrestricted', violationCount: 0 };
+    return {
+      build,
+      title: title.trim() || undefined,
+      locale: gameLocale,
+      balancing: buildBalancingContext(selection, activeRuleset, gameLocale),
+      validation,
+      compliance,
+      catalog,
+    };
+  }, [isExportOpen, build, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
 
   // PNG Import
   const handleImportPngFile = useCallback(
@@ -429,7 +369,12 @@ export function BuildCrafterPage(): React.JSX.Element {
           setImportBanner({ tone: 'error', text: t('crafter.import.noMetadata') });
           return;
         }
-        setBuild(normalizeBuild(metadata.build));
+        // Don't mix the previous team into the imported one.
+        const opened = openBuild(normalizeBuild(metadata.build), normalizeRoster(null));
+        setBuild(opened.build);
+        setRoster(opened.roster);
+        setActiveSlot(null);
+        setIsExportOpen(false);
         setTitle(metadata.title ?? '');
         setImportBanner({ tone: 'success', text: t('crafter.import.success') });
 
@@ -500,14 +445,6 @@ export function BuildCrafterPage(): React.JSX.Element {
     };
   }, [handleImportPngFile]);
 
-  const sortedKillers = useMemo(
-    () =>
-      Object.values(catalog.killers).sort((a, b) =>
-        resolveEntityName(a, gameLocale).localeCompare(resolveEntityName(b, gameLocale)),
-      ),
-    [catalog.killers, gameLocale],
-  );
-
   const complianceBadge = useMemo(() => {
     if (validation.violations.length > 0) {
       return {
@@ -530,6 +467,31 @@ export function BuildCrafterPage(): React.JSX.Element {
     };
   }, [validation.violations.length, activeRuleset, t]);
 
+  const renderCard = (player: PlayerRef): React.JSX.Element => (
+    <LoadoutCard
+      build={build}
+      player={player}
+      violations={validation.violations}
+      gameLocale={gameLocale}
+      view={entityView}
+      onChangePlayerLabel={(label) => setBuild((prev) => setPlayerLabel(prev, player, label))}
+      onClear={() => setBuild((prev) => clearPlayer(prev, player))}
+      onPickSlot={setActiveSlot}
+    />
+  );
+
+  const opponentSlug = getRuleKillerSlug(build);
+  const opponent: SlotContent | null = opponentSlug
+    ? {
+        category: 'killer',
+        slug: opponentSlug,
+        name: catalog.killers[opponentSlug]
+          ? resolveEntityName(catalog.killers[opponentSlug], gameLocale)
+          : opponentSlug,
+        role: 'killer',
+      }
+    : null;
+
   return (
     <div className="space-y-5">
       {/* Drag-and-drop full-screen overlay */}
@@ -547,29 +509,26 @@ export function BuildCrafterPage(): React.JSX.Element {
       <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           {/* Build Mode Segmented Control */}
-          <div className="inline-flex rounded-xl border border-slate-800 bg-[#090d16] p-1">
-            {(
-              [
-                { id: 'solo_killer', icon: Skull, label: t('crafter.mode.solo_killer') },
-                { id: 'solo_survivor', icon: User, label: t('crafter.mode.solo_survivor') },
-                { id: 'full_squad', icon: Users, label: t('crafter.mode.full_squad') },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              const active = build.mode === item.id;
+          <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-[#090d16] p-1 sm:inline-flex sm:self-start">
+            {MODE_TABS.map(({ mode, icon: Icon }) => {
+              const active = build.mode === mode;
               return (
                 <button
-                  key={item.id}
+                  key={mode}
                   type="button"
-                  onClick={() => setBuild((prev) => switchBuildMode(prev, item.id as BuildMode))}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-none sm:text-sm ${
+                  aria-pressed={active}
+                  onClick={() => {
+                    setBuild(switchBuildMode(build, mode, roster));
+                    setRoster(updateRoster(roster, build));
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm ${
                     active
                       ? 'bg-rose-600 text-white shadow-sm shadow-rose-950/70'
                       : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{t(`crafter.mode.${mode}`)}</span>
                 </button>
               );
             })}
@@ -579,18 +538,11 @@ export function BuildCrafterPage(): React.JSX.Element {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={exportingPng}
-              onClick={() => void handleExportPng()}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60 sm:text-sm"
+              onClick={() => setIsExportOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 sm:text-sm"
             >
-              {exportingPng ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              <span>
-                {exportingPng ? t('crafter.actions.exportingPng') : t('crafter.actions.exportPng')}
-              </span>
+              <Download className="h-4 w-4" />
+              <span>{t('crafter.actions.exportPng')}</span>
             </button>
 
             <input
@@ -647,7 +599,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                 )}
                 <option value="demo">✨ {t('crafter.balancing.demo')}</option>
                 {publicRulesets.length > 0 && (
-                  <optgroup label="Published Organizations">
+                  <optgroup label={t('crafter.balancing.published')}>
                     {publicRulesets.map((rs) => (
                       <option key={rs.id} value={`public:${rs.org.slug}/${rs.slug}`}>
                         {rs.org.name} — {resolveLocalizedText(rs.name, gameLocale) || rs.slug} (
@@ -683,7 +635,7 @@ export function BuildCrafterPage(): React.JSX.Element {
 
           <div className="md:col-span-4">
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Title
+              {t('crafter.buildTitle')}
             </label>
             <input
               type="text"
@@ -775,207 +727,107 @@ export function BuildCrafterPage(): React.JSX.Element {
             {t('crafter.violations.heading')} ({validation.violations.length})
           </h3>
           <ul className="space-y-1.5">
-            {validation.violations.map((v, idx) => (
-              <li
-                key={`${v.code}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
-              >
-                <span>{localizeViolation(v)}</span>
-                {v.provenance && (
-                  <span className="rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                    {v.provenance.layer} • {v.provenance.file}
-                    {v.provenance.reason ? ` — ${v.provenance.reason}` : ''}
-                  </span>
-                )}
-              </li>
-            ))}
+            {validation.violations.map((v, idx) => {
+              const source = describeViolationSource(
+                t,
+                v,
+                activeRuleset,
+                getRuleKillerSlug(build),
+                gameLocale,
+              );
+              return (
+                <li
+                  key={`${v.code}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
+                >
+                  <span>{localizeViolation(t, v)}</span>
+                  {source && (
+                    <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300">
+                      {t('crafter.violationSource.label', { source })}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
 
       {/* Main Loadout Area */}
-      {build.mode === 'solo_killer' && (
-        <div className="mx-auto max-w-2xl">
-          <KillerLoadoutCard
-            killer={build.killer}
-            violations={validation.violations}
-            gameLocale={gameLocale}
-            showPlayerLabel
-            onChangePlayerLabel={(playerLabel) =>
-              setBuild((prev) =>
-                prev.mode === 'solo_killer'
-                  ? { ...prev, killer: { ...prev.killer, playerLabel } }
-                  : prev,
-              )
-            }
-            onPickSlot={setActiveSlot}
+      <div
+        className="space-y-4"
+        style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+          <EntityViewSwitch view={entityView} onChange={setEntityView} />
+          <DisplaySizeSlider
+            label={t('crafter.slot.displaySize')}
+            scale={loadoutScale}
+            onChange={(next) => {
+              setLoadoutScale(next);
+              saveDisplayScale('loadout', next);
+            }}
           />
         </div>
-      )}
 
-      {build.mode === 'solo_survivor' && (
-        <div className="mx-auto max-w-2xl space-y-4">
-          {/* Optional Facing Killer Context Selector */}
-          <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              {t('crafter.survivor.againstKiller')}
-            </label>
-            <select
-              value={build.againstKillerSlug ?? ''}
-              onChange={(e) =>
-                setBuild((prev) =>
-                  prev.mode === 'solo_survivor'
-                    ? { ...prev, againstKillerSlug: e.target.value || null }
-                    : prev,
-                )
-              }
-              className="w-full rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500/70 focus:outline-none"
+        {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
+          <div className="loadout-solo grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
+            <SlotButton
+              label={t('crafter.survivor.againstKiller')}
+              emptyLabel={t('crafter.survivor.anyKiller')}
+              content={opponent}
+              violations={getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT)}
+              onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+            />
+          </div>
+        )}
+
+        {build.mode === 'solo_killer' && (
+          <div className="loadout-solo">{renderCard({ role: 'killer' })}</div>
+        )}
+        {build.mode === 'solo_survivor' && (
+          <div className="loadout-solo">{renderCard({ role: 'survivor', survivorIndex: 0 })}</div>
+        )}
+
+        {build.mode === 'survivor_squad' && (
+          <>
+            {/* Phones show one player at a time */}
+            <div
+              role="group"
+              aria-label={t('crafter.survivor.tabs')}
+              className="flex gap-1.5 md:hidden"
             >
-              <option value="">{t('crafter.survivor.anyKiller')}</option>
-              {sortedKillers.map((k) => (
-                <option key={k.slug} value={k.slug}>
-                  {resolveEntityName(k, gameLocale)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <SurvivorLoadoutCard
-            survivor={build.survivor}
-            survivorIndex={0}
-            violations={validation.violations}
-            gameLocale={gameLocale}
-            showPlayerLabel
-            onChangePlayerLabel={(playerLabel) =>
-              setBuild((prev) =>
-                prev.mode === 'solo_survivor'
-                  ? { ...prev, survivor: { ...prev.survivor, playerLabel } }
-                  : prev,
-              )
-            }
-            onPickSlot={setActiveSlot}
-          />
-        </div>
-      )}
-
-      {build.mode === 'full_squad' && (
-        <div className="space-y-4">
-          {/* Mobile Squad Selector Tabs (<768px) */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1 md:hidden">
-            <button
-              type="button"
-              onClick={() => setMobileSquadTab('killer')}
-              className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-bold ${
-                mobileSquadTab === 'killer'
-                  ? 'border-rose-500 bg-rose-600 text-white'
-                  : 'border-slate-800 bg-[#111623] text-slate-300'
-              }`}
-            >
-              {t('crafter.killer.heading')}
-            </button>
-            {[0, 1, 2, 3].map((idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setMobileSquadTab(idx)}
-                className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-bold ${
-                  mobileSquadTab === idx
-                    ? 'border-sky-500 bg-sky-600 text-white'
-                    : 'border-slate-800 bg-[#111623] text-slate-300'
-                }`}
-              >
-                S{idx + 1}
-              </button>
-            ))}
-          </div>
-
-          {/* Mobile Single Active Card */}
-          <div className="md:hidden">
-            {mobileSquadTab === 'killer' ? (
-              <KillerLoadoutCard
-                killer={build.killer}
-                violations={validation.violations}
-                gameLocale={gameLocale}
-                showPlayerLabel
-                onChangePlayerLabel={(playerLabel) =>
-                  setBuild((prev) =>
-                    prev.mode === 'full_squad'
-                      ? { ...prev, killer: { ...prev.killer, playerLabel } }
-                      : prev,
-                  )
-                }
-                onPickSlot={setActiveSlot}
-              />
-            ) : (
-              <SurvivorLoadoutCard
-                survivor={build.survivors[mobileSquadTab]!}
-                survivorIndex={mobileSquadTab}
-                violations={validation.violations}
-                gameLocale={gameLocale}
-                showPlayerLabel
-                onChangePlayerLabel={(playerLabel) =>
-                  setBuild((prev) =>
-                    prev.mode === 'full_squad'
-                      ? {
-                          ...prev,
-                          survivors: prev.survivors.map((s, i) =>
-                            i === mobileSquadTab ? { ...s, playerLabel } : s,
-                          ),
-                        }
-                      : prev,
-                  )
-                }
-                onPickSlot={setActiveSlot}
-              />
-            )}
-          </div>
-
-          {/* Desktop Full 4v1 Tactical Grid */}
-          <div className="hidden gap-4 md:grid lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <KillerLoadoutCard
-                killer={build.killer}
-                violations={validation.violations}
-                gameLocale={gameLocale}
-                showPlayerLabel
-                onChangePlayerLabel={(playerLabel) =>
-                  setBuild((prev) =>
-                    prev.mode === 'full_squad'
-                      ? { ...prev, killer: { ...prev.killer, playerLabel } }
-                      : prev,
-                  )
-                }
-                onPickSlot={setActiveSlot}
-              />
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
-              {build.survivors.map((surv, idx) => (
-                <SurvivorLoadoutCard
+              {build.survivors.map((_, idx) => (
+                <button
                   key={idx}
-                  survivor={surv}
-                  survivorIndex={idx}
-                  violations={validation.violations}
-                  gameLocale={gameLocale}
-                  showPlayerLabel
-                  onChangePlayerLabel={(playerLabel) =>
-                    setBuild((prev) =>
-                      prev.mode === 'full_squad'
-                        ? {
-                            ...prev,
-                            survivors: prev.survivors.map((s, i) =>
-                              i === idx ? { ...s, playerLabel } : s,
-                            ),
-                          }
-                        : prev,
-                    )
-                  }
-                  onPickSlot={setActiveSlot}
-                />
+                  type="button"
+                  aria-pressed={mobileSquadTab === idx}
+                  aria-label={t('crafter.survivor.heading', { index: idx + 1 })}
+                  onClick={() => setMobileSquadTab(idx)}
+                  className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold ${
+                    mobileSquadTab === idx
+                      ? 'border-sky-500 bg-sky-600 text-white'
+                      : 'border-slate-800 bg-[#111623] text-slate-300'
+                  }`}
+                >
+                  {t('crafter.survivor.short', { index: idx + 1 })}
+                </button>
               ))}
             </div>
-          </div>
-        </div>
-      )}
+
+            <div className="loadout-squad">
+              {build.survivors.map((_, survivorIndex) => (
+                <div
+                  key={survivorIndex}
+                  className={mobileSquadTab === survivorIndex ? undefined : 'max-md:hidden'}
+                >
+                  {renderCard({ role: 'survivor', survivorIndex })}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Responsive Slot Picker Modal / Mobile Bottom Sheet */}
       <SlotPickerModal
@@ -984,8 +836,10 @@ export function BuildCrafterPage(): React.JSX.Element {
         gameLocale={gameLocale}
         hideBanned={hideBanned}
         onToggleHideBanned={setHideBanned}
-        onClose={() => setActiveSlot(null)}
+        onClose={closePicker}
       />
+
+      {exportSheet && <ExportSheetDialog sheet={exportSheet} onClose={closeExport} />}
     </div>
   );
 }

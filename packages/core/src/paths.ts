@@ -1,3 +1,4 @@
+import { SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
 import type { BalancingFileMap } from './types.js';
 
 export const MANIFEST_PATH = 'manifest.yaml';
@@ -40,6 +41,17 @@ export function classifyPath(path: string): WorkspaceFileKind {
   if (match) return { kind: match[1] === 'tiers' ? 'tier' : 'killer', slug: match[2]! };
   if (/^changelog\/[^/]+\.md$/.test(path)) return { kind: 'changelog' };
   return { kind: 'other' };
+}
+
+/**
+ * Splits `changelog/v1.0.0.ja.md` into its version and locale. Versions contain dots themselves, so
+ * only a supported locale counts as a suffix.
+ */
+export function parseChangelogPath(path: string): { version: string; locale?: string } {
+  const name = path.replace(/^changelog\//, '').replace(/\.md$/, '');
+  const locale = SUPPORTED_GAME_LOCALES.find((code) => name.endsWith(`.${code}`));
+  const version = locale && name.slice(0, -locale.length - 1);
+  return version ? { version, locale } : { version: name };
 }
 
 /** Returns a copy of `files` keyed by normalized paths. Throws on unsafe paths. */

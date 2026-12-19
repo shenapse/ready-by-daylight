@@ -47,6 +47,10 @@ export function validateBuild(
       if (build.againstKillerSlug) check.opponent(build.againstKillerSlug);
       check.survivors([build.survivor], build.againstKillerSlug);
       break;
+    case 'survivor_squad':
+      if (build.againstKillerSlug) check.opponent(build.againstKillerSlug);
+      check.survivors(build.survivors, build.againstKillerSlug);
+      break;
     case 'full_squad':
       check.killer(build.killer);
       check.survivors(build.survivors, build.killer.killerSlug);
@@ -155,9 +159,6 @@ class BuildCheck {
     scope: EffectiveScope | undefined,
   ): PlacedEntity[] {
     const owner = { role: 'survivor', survivorIndex } as const;
-    if (slot.survivorSlug && !lookup(this.catalog.survivors, slot.survivorSlug)) {
-      this.#unknown('Survivor', slot.survivorSlug, { ...owner, slotType: 'character' });
-    }
     const perks = this.#perks(slot.perks, owner, 'survivor_perks', scope);
     if (scope) {
       this.#combos(scope.survivorCombos, perks, 'combo_banned', `Survivor ${survivorIndex + 1}`);

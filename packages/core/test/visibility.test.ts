@@ -25,6 +25,8 @@ survivor:
   'tiers/s-tier.yaml': 'notes: secret tier note\nsurvivor:\n  perks: { ban: [bond] }\n  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1 } }\n',
   'killers/the_nurse.yaml': 'notes: { en: "Our only s tier killer", ja: "Sティアのキラー" }\nkiller_perks: { ban: [eruption] }\n',
   'changelog/v1.md': '---\nversion: v1\ntitle: "S Tier update"\n---\nMoved Nurse to **S-Tier**, not frostiers.\n',
+  'changelog/v2.en.md': 'S Tier is stricter',
+  'changelog/v2.ja.md': 'Sティアを厳格化 (S-Tier)',
 });
 const compiled = compile(files, { hotfix: { bannedItems: ['flashlight'], reason: 'S Tier exploit' } });
 
@@ -47,6 +49,15 @@ describe('projectPublicRuleset', () => {
     expect(json).not.toMatch(/tierSlug|tiers\/|"tier"|"killer"\s*,"file"|secret tier note|overrides/);
     expect(projection.tiers).toBeUndefined();
     expect(json).toContain('not frostiers');
+  });
+
+  it('redacts every language of a changelog', () => {
+    const { changelog } = projectPublicRuleset(compiled, { showTiers: false });
+    expect(changelog.map((entry) => entry.body)).toEqual([
+      { en: '[hidden] is stricter', ja: '[hidden]を厳格化 ([hidden])' },
+      'Moved Nurse to **[hidden]**, not frostiers.',
+    ]);
+    expect(projectPublicRuleset(compiled, ALL).changelog).toEqual(compiled.changelog);
   });
 
   it('keeps the effective rules players need', () => {

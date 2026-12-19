@@ -125,7 +125,10 @@ export interface VersionRow {
   version_tag: string;
   version_number: number;
   content_hash: string;
+  /** Plain Markdown: the whole changelog, or its default language when `changelog_json` is set. */
   changelog_md: string;
+  /** Markdown per locale, or `null` when the changelog has only one text. */
+  changelog_json: string | null;
   source_bundle_r2_key: string;
   compiled_ir_r2_key: string;
   hotfix_json: string | null;

@@ -387,7 +387,6 @@ function isValidKillerSlot(value: unknown): value is KillerBuildSlot {
 function isValidSurvivorSlot(value: unknown): value is SurvivorBuildSlot {
   if (!isRecord(value)) return false;
   return (
-    isOptionalNullableString(value.survivorSlug) &&
     isNullableStringArray(value.perks) &&
     isOptionalNullableString(value.item) &&
     isNullableStringArray(value.addons) &&
@@ -406,6 +405,12 @@ function isValidBuildLoadout(value: unknown): value is BuildLoadout {
     case 'full_squad':
       return (
         isValidKillerSlot(value.killer) &&
+        Array.isArray(value.survivors) &&
+        value.survivors.every((s) => isValidSurvivorSlot(s))
+      );
+    case 'survivor_squad':
+      return (
+        isOptionalNullableString(value.againstKillerSlug) &&
         Array.isArray(value.survivors) &&
         value.survivors.every((s) => isValidSurvivorSlot(s))
       );
