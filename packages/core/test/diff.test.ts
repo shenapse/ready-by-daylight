@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { type BalancingFileMap, diffCompiledRulesets } from '../src/index.js';
+import { catalog, compile, TIERS, workspace } from './fixture.js';
+
+const diff = (before: BalancingFileMap, after: BalancingFileMap) =>
+  diffCompiledRulesets(compile(workspace(before)), compile(workspace(after)), catalog);
+
+describe('diffCompiledRulesets', () => {
+  it('reports no changes for equal rulesets, whatever the formatting', () => {
+    const result = diff(
+      { 'general.yaml': 'survivor: { perks: { ban: [bond, alert] } }' },
+      { 'general.yaml': '# Reordered\nsurvivor:\n  perks:\n    ban: [alert, bond]\n' },
+    );
+    expect(result).toMatchObject({ hasChanges: false, killers: [], general: { rules: {}, constraints: [] } });
+  });
+
+  it('reports pool changes', () => {
+    const { pool, availabilityChanges } = diff({}, { 'pool.yaml': 'until_chapter: chapter_34\nexclude_chapters: [chapter_10]\n' });
+    expect(pool).toMatchObject({
+      untilChapter: { before: undefined, after: 'chapter_34' },
+      excludeChapters: { added: ['chapter_10'], removed: [] },
+      outOfPool: { killers: { added: ['the_ghoul', 'the_spirit'], removed: [] }, perks: { added: ['wicked'] } },
+    });
+    expect(availabilityChanges).toEqual([
+      { killerSlug: 'the_ghoul', from: 'allowed', to: 'out_of_pool' },
+      { killerSlug: 'the_spirit', from: 'allowed', to: 'out_of_pool' },
+    ]);
+  });
+
+  it('reports general rule, combo, constraint and note changes', () => {
+    const { general } = diff(
+      { 'general.yaml': 'notes: Old\nteam_constraints: { max_perk_repetition: 1, item_type_caps: { key: 0 } }\nsurvivor:\n  perks: { ban: [bond] }\n  combo_perks_ban: [[lithe, alert]]\n' },
+      { 'general.yaml': 'notes: New\nteam_constraints: { max_perk_repetition: 2 }\nsurvivor:\n  perks: { ban: [alert] }\n  combo_perks_ban: [[alert, lithe], [bond, kindred]]\n' },
+    );
+    expect(general).toEqual({
+      notes: { before: 'Old', after: 'New' },
+      rules: { survivor_perks: { nowAllowed: ['bond'], nowBanned: ['alert'], nowOutOfPool: [] } },
+      survivorCombos: { added: [['bond', 'kindred']], removed: [] },
+      constraints: [
+        { key: 'item_type_caps.key', before: 0, after: undefined },
+        { key: 'max_perk_repetition', before: 1, after: 2 },
+      ],
+    });
+  });
+
+  it('reports tier moves with their effect on the killer', () => {
+    const tierRules = { 'tiers/s-tier.yaml': 'killer: { perks: { ban: [eruption] } }' };
+    const moved = TIERS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
+    const result = diff({ 'tiers/assignment.yaml': TIERS, ...tierRules }, { 'tiers/assignment.yaml': moved, ...tierRules });
+    expect(result.tierChanges).toEqual([{ killerSlug: 'the_nurse', fromTier: 's-tier', toTier: 'a-tier' }]);
+    expect(result.killers).toEqual([
+      {
+        killerSlug: 'the_nurse',
+        killerName: 'The Nurse',
+        tier: { fromTier: 's-tier', toTier: 'a-tier' },
+        rules: { killer_perks: { nowAllowed: ['eruption'], nowBanned: [], nowOutOfPool: [] } },
+        constraints: [],
+      },
+    ]);
+  });
+
+  it('reports killer settings and tier definition changes', () => {
+    const result = diff(
+      { 'tiers/assignment.yaml': TIERS },
+      {
+        'tiers/assignment.yaml': TIERS.replace('"S Tier"', '"Top Tier"'),
+        'killers/the_nurse.yaml': 'disabled: true\nmaps: [coal_tower]\nanti_facecamp_permitted: true\n',
+      },
+    );
+    expect(result.tiers).toMatchObject({ added: [], removed: [], changed: [{ slug: 's-tier', name: { after: { en: 'Top Tier' } } }] });
+    expect(result.killers).toMatchObject([
+      {
+        killerSlug: 'the_nurse',
+        availability: { from: 'allowed', to: 'banned' },
+        antiFacecampPermitted: { before: false, after: true },
+        maps: { nowAllowed: [], nowBanned: expect.arrayContaining(['blood_lodge']) },
+      },
+    ]);
+  });
+});

@@ -1,0 +1,582 @@
+import {
+  type EntityCategory,
+  type GameCatalog,
+  getCatalog,
+  type ItemType,
+  RARITIES,
+  resolveLegacyBbdSlug,
+} from '@rbd/catalog';
+import { Document, isSeq, visit } from 'yaml';
+import { z } from 'zod';
+import { DEFAULT_VISIBILITY } from './compiler.js';
+import { type EntityKind, entitiesOf, entityLabel } from './entities.js';
+import {
+  ASSIGNMENT_PATH,
+  GENERAL_PATH,
+  killerPath,
+  MANIFEST_PATH,
+  SAFE_SLUG,
+  tierPath,
+} from './paths.js';
+import type { BalancingFileMap } from './types.js';
+import { comboKey, compareStrings, slugify } from './util.js';
+
+const legacyId = z.union([z.string(), z.number()]);
+const ids = z.array(legacyId).default([]);
+const combos = z.array(z.array(legacyId)).default([]);
+
+const legacyPresetSchema = z.object({
+  Name: z.string().default(''),
+  MaxPerkRepetition: z.coerce.number().default(1),
+  GlobalNotes: z.string().default(''),
+  Tiers: z.array(
+    z.object({
+      Name: z.string().default(''),
+      SurvivorIndvPerkBans: ids,
+      KillerIndvPerkBans: ids,
+      SurvivorComboPerkBans: combos,
+      KillerComboPerkBans: combos,
+    }),
+  ),
+  KillerOverride: z.array(
+    z.object({
+      Name: z.string(),
+      KillerNotes: z.string().default(''),
+      IsDisabled: z.boolean().default(false),
+      Map: ids,
+      BalanceTiers: z.array(z.coerce.number()).default([]),
+      SurvivorBalanceTiers: z.array(z.coerce.number()).default([]),
+      AntiFacecampPermitted: z.boolean().default(false),
+      KillerIndvPerkBans: ids,
+      KillerComboPerkBans: combos,
+      SurvivorIndvPerkBans: ids,
+      SurvivorComboPerkBans: combos,
+      SurvivorWhitelistedPerks: ids,
+      SurvivorWhitelistedComboPerks: combos,
+      KillerWhitelistedPerks: ids,
+      KillerWhitelistedComboPerks: combos,
+      AddonTiersBanned: z.array(z.coerce.number()).default([]),
+      IndividualAddonBans: ids,
+      ItemWhitelist: z.array(legacyId).optional(),
+      AddonWhitelist: z.record(z.object({ Addons: ids })).optional(),
+      SurvivorOfferings: z.array(legacyId).optional(),
+      KillerOfferings: z.array(legacyId).optional(),
+    }),
+  ),
+});
+
+type LegacyPreset = z.infer<typeof legacyPresetSchema>;
+type LegacyKiller = LegacyPreset['KillerOverride'][number];
+type LegacyId = z.infer<typeof legacyId>;
+type Role = 'survivor' | 'killer';
+
+export interface BbdImportResult {
+  files: BalancingFileMap;
+  /** Everything that could not be carried over exactly. */
+  warnings: string[];
+}
+
+/**
+ * Converts a Balanced by Daylight preset (the `DEBUG.json` format) into a multi-file workspace.
+ *
+ * Legacy presets repeat item, add-on and offering whitelists for every killer and let a killer use
+ * any number of tiers. Here the most common whitelist moves to `general.yaml`, each killer gets one
+ * tier, and killer files record only what differs, so the effective rules stay the same.
+ *
+ * Throws if `rawBbdPreset` is not a preset at all. Unknown IDs are skipped with a warning.
+ */
+export function importLegacyBbdJson(
+  rawBbdPreset: unknown,
+  catalog: GameCatalog = getCatalog(),
+): BbdImportResult {
+  const parsed = legacyPresetSchema.safeParse(rawBbdPreset);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    throw new Error(
+      `Not a Balanced by Daylight preset: ${issue.path.join('.') || 'root'}: ${issue.message}`,
+    );
+  }
+  return new BbdImporter(parsed.data, catalog).run();
+}
+
+interface TierRules {
+  bans: Record<Role, Set<string>>;
+  combos: Record<Role, Combos>;
+}
+
+type Combos = Map<string, string[]>;
+
+interface ResolvedTier extends TierRules {
+  index: number;
+  slug: string;
+  name: string;
+}
+
+const WHITELISTS = [
+  ['survivor', 'items'],
+  ['survivor', 'item_addons'],
+  ['survivor', 'offerings'],
+  ['killer', 'offerings'],
+] as const;
+type WhitelistKey = `${(typeof WHITELISTS)[number][0]}.${(typeof WHITELISTS)[number][1]}`;
+
+interface ResolvedKiller extends TierRules {
+  slug: string;
+  legacy: LegacyKiller;
+  tier: ResolvedTier | undefined;
+  /** Sorted slugs; absent when the preset does not define the list. */
+  whitelists: Partial<Record<WhitelistKey, string[]>>;
+}
+
+class BbdImporter {
+  readonly #warnings = new Set<string>();
+  /** Unknown entity -> every place that referenced it, so each one is reported once. */
+  readonly #unknown = new Map<string, Set<string>>();
+
+  constructor(
+    private readonly preset: LegacyPreset,
+    private readonly catalog: GameCatalog,
+  ) {}
+
+  run(): BbdImportResult {
+    const { preset } = this;
+    const tiers = this.#tiers();
+    const generalIndex = this.#generalTierIndex();
+    const general = tiers.find((tier) => tier.index === generalIndex);
+    const ranked = tiers.filter((tier) => tier !== general);
+    const killers = this.#killers(tiers, general);
+    const shared = this.#sharedWhitelists(killers);
+
+    const name = preset.Name.trim() || 'Imported balancing';
+    const files: BalancingFileMap = {
+      [MANIFEST_PATH]: toYaml(
+        { schema_version: 1, slug: fileSlug(name) ?? 'imported-balancing', name },
+        {
+          visibility: {
+            show_general_rules: DEFAULT_VISIBILITY.showGeneralRules,
+            show_tiers: DEFAULT_VISIBILITY.showTiers,
+            show_tier_assignments: DEFAULT_VISIBILITY.showTierAssignments,
+            show_killer_overrides: DEFAULT_VISIBILITY.showKillerOverrides,
+            allow_data_download: DEFAULT_VISIBILITY.allowDataDownload,
+          },
+        },
+      ),
+      [GENERAL_PATH]: this.#generalYaml(general, shared),
+    };
+
+    if (ranked.length > 0) {
+      files[ASSIGNMENT_PATH] = toYaml(
+        { tiers: ranked.map(({ slug, name }) => ({ slug, name })) },
+        {
+          assignments: Object.fromEntries(
+            ranked.map((tier) => [
+              tier.slug,
+              killers.filter((killer) => killer.tier === tier).map((killer) => killer.slug),
+            ]),
+          ),
+        },
+      );
+    }
+    for (const tier of ranked) files[tierPath(tier.slug)] = tierYaml(tier, general);
+    for (const killer of killers) {
+      const yaml = this.#killerYaml(killer, general, shared);
+      if (yaml) files[killerPath(killer.slug)] = yaml;
+    }
+
+    const missing = Object.keys(this.catalog.killers).filter(
+      (slug) => !killers.some((killer) => killer.slug === slug),
+    );
+    if (missing.length > 0) {
+      this.#warnings.add(
+        `The preset has no rules for ${missing.sort(compareStrings).join(', ')}; they inherit the general rules. Set until_chapter in pool.yaml to exclude newer content.`,
+      );
+    }
+    const unknown = [...this.#unknown].map(([entity, places]) => {
+      const [first, ...others] = places;
+      const more = others.length > 0 ? ` and ${others.length} more` : '';
+      return `Skipped unknown ${entity}, used in ${first}${more}.`;
+    });
+    return { files, warnings: [...this.#warnings, ...unknown] };
+  }
+
+  // --- Resolving legacy data -----------------------------------------------
+
+  #tiers(): ResolvedTier[] {
+    const used = new Set<string>();
+    return this.preset.Tiers.map((tier, index) => {
+      const name = tier.Name.trim() || `Tier ${index}`;
+      const base = fileSlug(name) ?? `tier-${index}`;
+      const slug = used.has(base) || base === 'assignment' ? `${base}-${index}` : base;
+      used.add(slug);
+      const where = `tier "${name}"`;
+      return {
+        index,
+        name,
+        slug,
+        bans: {
+          survivor: new Set(this.#resolveAll('survivor_perks', tier.SurvivorIndvPerkBans, where)),
+          killer: new Set(this.#resolveAll('killer_perks', tier.KillerIndvPerkBans, where)),
+        },
+        combos: {
+          survivor: this.#combos('survivor_perks', tier.SurvivorComboPerkBans, where),
+          killer: this.#combos('killer_perks', tier.KillerComboPerkBans, where),
+        },
+      };
+    });
+  }
+
+  /** The tier that plays the role of `general.yaml`: named "General", or applied to every killer. */
+  #generalTierIndex(): number {
+    const { Tiers, KillerOverride } = this.preset;
+    const named = Tiers.findIndex((tier) => tier.Name.trim().toLowerCase() === 'general');
+    if (named >= 0) return named;
+    return Tiers.findIndex(
+      (_, index) =>
+        KillerOverride.length > 0 &&
+        KillerOverride.every(
+          (killer) =>
+            killer.BalanceTiers.includes(index) && killer.SurvivorBalanceTiers.includes(index),
+        ),
+    );
+  }
+
+  #killers(tiers: ResolvedTier[], general: ResolvedTier | undefined): ResolvedKiller[] {
+    const resolved = new Map<string, ResolvedKiller>();
+    for (const legacy of this.preset.KillerOverride) {
+      const name = legacy.Name.trim();
+      const slug = this.#resolve('killer', name);
+      if (!slug) {
+        this.#warnings.add(`Skipped killer "${name}": not found in the catalog.`);
+        continue;
+      }
+      if (resolved.has(slug)) {
+        this.#warnings.add(`Skipped a second entry for killer "${name}".`);
+        continue;
+      }
+      const pick = (indexes: number[]) => tiers.filter((tier) => indexes.includes(tier.index));
+      const applied = { survivor: pick(legacy.SurvivorBalanceTiers), killer: pick(legacy.BalanceTiers) };
+      const tier = [...applied.killer, ...applied.survivor].find((entry) => entry !== general);
+      const expected = tiers.filter((entry) => entry === general || entry === tier);
+      if (![applied.survivor, applied.killer].every((list) => sameMembers(list, expected))) {
+        this.#warnings.add(
+          `${name} uses a tier combination that has no direct equivalent; it was placed in ${tier ? `"${tier.name}"` : 'no tier'} and the differences were written to ${killerPath(slug)}.`,
+        );
+      }
+
+      const where = `killer "${name}"`;
+      const effective = (role: Role, own: LegacyId[], allow: LegacyId[], ownCombos: LegacyId[][], allowCombos: LegacyId[][]) => {
+        const kind = `${role}_perks` as const;
+        const allowed = new Set(this.#resolveAll(kind, allow, where));
+        const bans = new Set(
+          applied[role].flatMap((entry) => [...entry.bans[role]]).filter((perk) => !allowed.has(perk)),
+        );
+        for (const perk of this.#resolveAll(kind, own, where)) bans.add(perk);
+        const combos: Combos = new Map(applied[role].flatMap((entry) => [...entry.combos[role]]));
+        for (const key of this.#combos(kind, allowCombos, where).keys()) combos.delete(key);
+        for (const [key, perks] of this.#combos(kind, ownCombos, where)) combos.set(key, perks);
+        return { bans, combos };
+      };
+      const survivor = effective('survivor', legacy.SurvivorIndvPerkBans, legacy.SurvivorWhitelistedPerks, legacy.SurvivorComboPerkBans, legacy.SurvivorWhitelistedComboPerks);
+      const killer = effective('killer', legacy.KillerIndvPerkBans, legacy.KillerWhitelistedPerks, legacy.KillerComboPerkBans, legacy.KillerWhitelistedComboPerks);
+
+      resolved.set(slug, {
+        slug,
+        legacy,
+        tier,
+        bans: { survivor: survivor.bans, killer: killer.bans },
+        combos: { survivor: survivor.combos, killer: killer.combos },
+        whitelists: {
+          'survivor.items': this.#whitelist('survivor_items', legacy.ItemWhitelist, where),
+          'survivor.item_addons': this.#itemAddonWhitelist(legacy, where),
+          'survivor.offerings': this.#whitelist('survivor_offerings', legacy.SurvivorOfferings, where),
+          'killer.offerings': this.#whitelist('killer_offerings', legacy.KillerOfferings, where),
+        },
+      });
+    }
+    return [...resolved.values()];
+  }
+
+  #whitelist(kind: EntityKind, values: LegacyId[] | undefined, where: string): string[] | undefined {
+    return values && [...new Set(this.#resolveAll(kind, values, where))].sort(compareStrings);
+  }
+
+  #itemAddonWhitelist({ AddonWhitelist }: LegacyKiller, where: string): string[] | undefined {
+    if (!AddonWhitelist) return undefined;
+    const slugs = Object.entries(AddonWhitelist).flatMap(([typeName, { Addons }]) =>
+      this.#resolveAll('survivor_item_addons', Addons, `${where}, ${typeName} add-ons`, {
+        itemType: slugify(typeName) as ItemType,
+      }),
+    );
+    return [...new Set(slugs)].sort(compareStrings);
+  }
+
+  #combos(kind: EntityKind, lists: LegacyId[][], where: string): Combos {
+    const result: Combos = new Map();
+    for (const list of lists) {
+      const perks = [...new Set(this.#resolveAll(kind, list, where))];
+      // Dropping an unknown perk from a combo would ban a smaller, unintended combination.
+      if (perks.length < 2 || perks.length < new Set(list.map(String)).size) {
+        this.#warnings.add(`Skipped combo ban [${list.join(', ')}] in ${where}: not all perks are known.`);
+        continue;
+      }
+      result.set(comboKey(perks), perks);
+    }
+    return result;
+  }
+
+  #resolveAll(
+    kind: EntityKind,
+    values: LegacyId[],
+    where: string,
+    context: { killerSlug?: string; itemType?: ItemType } = {},
+  ): string[] {
+    return values.flatMap((value) => {
+      const slug = this.#resolve(kind, value, context);
+      if (slug) return [slug];
+      const entity = `${entityLabel(kind)} ${JSON.stringify(String(value))}`;
+      this.#unknown.set(entity, (this.#unknown.get(entity) ?? new Set()).add(where));
+      return [];
+    });
+  }
+
+  #resolve(
+    kind: EntityKind,
+    value: LegacyId,
+    context: { killerSlug?: string; itemType?: ItemType } = {},
+  ): string | undefined {
+    const role = kind.startsWith('survivor') ? 'survivor' : kind.startsWith('killer_') ? 'killer' : undefined;
+    const candidates = entitiesOf(this.catalog, kind, context).filter(
+      (entity) =>
+        !context.itemType || (entity as { itemType?: string }).itemType === context.itemType,
+    ) as LegacyEntity[];
+
+    // The bundled resolver knows extra aliases, but its IDs are only valid for the bundled catalog.
+    if (this.catalog === getCatalog()) {
+      const known = resolveLegacyBbdSlug(CATALOG_CATEGORY[kind]!, value, { ...context, role });
+      if (known && candidates.some((entity) => entity.slug === known)) return known;
+    }
+
+    const id = String(value);
+    const byId = candidates.filter(
+      (entity) => String(entity.legacyBbdId ?? entity.legacyBbdGlobalId ?? '') === id,
+    );
+    // Legacy offering IDs are numbered separately per role, so a shared entity may collide.
+    const match = byId.find((entity) => entity.role === role) ?? byId[0];
+    if (match) return match.slug;
+    if (/^\d*$/.test(id)) return undefined;
+    const name = slugify(id);
+    return candidates.find((entity) =>
+      [entity.slug, entity.legacyBbdName, entity.names.en].some((label) => label && slugify(label) === name),
+    )?.slug;
+  }
+
+  // --- Writing files ---------------------------------------------------------
+
+  /** For each list, the whitelist used by most playable killers. */
+  #sharedWhitelists(killers: ResolvedKiller[]): Partial<Record<WhitelistKey, string[]>> {
+    const playable = killers.filter((killer) => !killer.legacy.IsDisabled);
+    return Object.fromEntries(
+      WHITELISTS.flatMap(([role, key]) => {
+        const path: WhitelistKey = `${role}.${key}` as WhitelistKey;
+        const votes = new Map<string, { list: string[]; count: number }>();
+        for (const { whitelists } of playable.length > 0 ? playable : killers) {
+          const list = whitelists[path];
+          if (!list) continue;
+          const vote = votes.get(list.join()) ?? { list, count: 0 };
+          vote.count++;
+          votes.set(list.join(), vote);
+        }
+        const winner = [...votes.values()].reduce<{ list: string[]; count: number } | undefined>(
+          (best, vote) => (best && best.count >= vote.count ? best : vote),
+          undefined,
+        );
+        return winner ? [[path, winner.list]] : [];
+      }),
+    );
+  }
+
+  #generalYaml(
+    general: ResolvedTier | undefined,
+    shared: Partial<Record<WhitelistKey, string[]>>,
+  ): string {
+    const { GlobalNotes, MaxPerkRepetition } = this.preset;
+    const limit = Math.min(Math.max(Math.trunc(MaxPerkRepetition) || 1, 1), 4);
+    if (limit !== MaxPerkRepetition) {
+      this.#warnings.add(`MaxPerkRepetition ${MaxPerkRepetition} was changed to ${limit}.`);
+    }
+    const whitelist = (key: WhitelistKey) =>
+      shared[key] && { mode: 'whitelist', allow: shared[key] };
+    return toYaml(
+      { notes: GlobalNotes.trim() || undefined },
+      { team_constraints: { max_perk_repetition: limit } },
+      {
+        survivor: {
+          perks: banBlock(general?.bans.survivor),
+          combo_perks_ban: comboList(general?.combos.survivor),
+          items: whitelist('survivor.items'),
+          item_addons: whitelist('survivor.item_addons'),
+          offerings: whitelist('survivor.offerings'),
+        },
+      },
+      {
+        killer: {
+          perks: banBlock(general?.bans.killer),
+          combo_perks_ban: comboList(general?.combos.killer),
+          offerings: whitelist('killer.offerings'),
+        },
+      },
+    );
+  }
+
+  #killerYaml(
+    killer: ResolvedKiller,
+    general: ResolvedTier | undefined,
+    shared: Partial<Record<WhitelistKey, string[]>>,
+  ): string | undefined {
+    const { legacy, slug, tier } = killer;
+    const where = `killer "${legacy.Name.trim()}"`;
+    const inherited = [general, tier].filter((entry) => entry !== undefined);
+
+    const perks = (role: Role) => {
+      const base = new Set(inherited.flatMap((entry) => [...entry.bans[role]]));
+      return banBlock(
+        [...killer.bans[role]].filter((perk) => !base.has(perk)),
+        [...base].filter((perk) => !killer.bans[role].has(perk)),
+      );
+    };
+    const inheritedCombos = (role: Role): Combos =>
+      new Map(inherited.flatMap((entry) => [...entry.combos[role]]));
+    // Inherited combos cannot be lifted one by one, so restate the full list when any is dropped.
+    const replace = (['survivor', 'killer'] as const).some((role) =>
+      [...inheritedCombos(role).keys()].some((key) => !killer.combos[role].has(key)),
+    );
+    const combos = (role: Role) => {
+      const base = inheritedCombos(role);
+      return comboList(
+        new Map([...killer.combos[role]].filter(([key]) => replace || !base.has(key))),
+      );
+    };
+    const whitelist = (key: WhitelistKey) => {
+      const own = killer.whitelists[key];
+      if (!own || own.join() === shared[key]?.join()) return undefined;
+      return { mode: 'whitelist', allow: own };
+    };
+
+    const rarities = legacy.AddonTiersBanned.flatMap((index) => {
+      const rarity = RARITIES[index];
+      if (!rarity) this.#warnings.add(`Skipped unknown add-on rarity ${index} in ${where}.`);
+      return rarity ?? [];
+    });
+    const addons = this.#resolveAll('killer_power_addons', legacy.IndividualAddonBans, where, {
+      killerSlug: slug,
+    });
+    const maps = [...new Set(this.#resolveAll('map', legacy.Map, where))];
+
+    const sections = [
+      {
+        disabled: legacy.IsDisabled || undefined,
+        anti_facecamp_permitted: legacy.AntiFacecampPermitted || undefined,
+      },
+      { notes: legacy.KillerNotes.trim() || undefined },
+      { maps: maps.length > 0 ? maps : undefined },
+      {
+        power_addons: {
+          ban_rarities: rarities.length > 0 ? rarities : undefined,
+          ban: addons.length > 0 ? addons : undefined,
+        },
+      },
+      { replace_combo_bans: replace || undefined },
+      { killer_perks: perks('killer') },
+      { killer_combo_perks_ban: combos('killer') },
+      { killer_offerings: whitelist('killer.offerings') },
+      {
+        survivor: {
+          perks: perks('survivor'),
+          combo_perks_ban: combos('survivor'),
+          items: whitelist('survivor.items'),
+          item_addons: whitelist('survivor.item_addons'),
+          offerings: whitelist('survivor.offerings'),
+        },
+      },
+    ];
+    return toYaml(...sections) ? toYaml({ killer: slug }, ...sections) : undefined;
+  }
+}
+
+interface LegacyEntity {
+  slug: string;
+  names: Record<string, string>;
+  role?: string;
+  legacyBbdId?: string | number;
+  legacyBbdGlobalId?: number;
+  legacyBbdName?: string;
+}
+
+const CATALOG_CATEGORY: Partial<Record<EntityKind, EntityCategory>> = {
+  killer: 'killer',
+  map: 'map',
+  survivor_perks: 'perk',
+  killer_perks: 'perk',
+  survivor_items: 'item',
+  survivor_item_addons: 'item_addon',
+  killer_power_addons: 'power_addon',
+  survivor_offerings: 'offering',
+  killer_offerings: 'offering',
+};
+
+function tierYaml(tier: ResolvedTier, general: ResolvedTier | undefined): string {
+  const rules = (role: Role) => ({
+    perks: banBlock([...tier.bans[role]].filter((perk) => !general?.bans[role].has(perk))),
+    combo_perks_ban: comboList(
+      new Map([...tier.combos[role]].filter(([key]) => !general?.combos[role].has(key))),
+    ),
+  });
+  return toYaml({ tier: tier.slug }, { survivor: rules('survivor') }, { killer: rules('killer') });
+}
+
+function banBlock(ban: Iterable<string> = [], allow: Iterable<string> = []) {
+  const [banned, allowed] = [[...ban].sort(compareStrings), [...allow].sort(compareStrings)];
+  if (banned.length === 0 && allowed.length === 0) return undefined;
+  return {
+    mode: 'delta',
+    ban: banned.length > 0 ? banned : undefined,
+    allow: allowed.length > 0 ? allowed : undefined,
+  };
+}
+
+const comboList = (combos: Combos | undefined): string[][] | undefined =>
+  combos && combos.size > 0 ? [...combos.values()] : undefined;
+
+const sameMembers = <T>(a: T[], b: T[]): boolean =>
+  a.length === b.length && a.every((value) => b.includes(value));
+
+function fileSlug(name: string): string | undefined {
+  const slug = slugify(name).replaceAll('_', '-');
+  return SAFE_SLUG.test(slug) ? slug : undefined;
+}
+
+/** Writes sections separated by blank lines, leaving out undefined values and empty sections. */
+function toYaml(...sections: Record<string, unknown>[]): string {
+  return sections
+    .map(prune)
+    .filter((section) => section !== undefined)
+    .map((section) => {
+      const doc = new Document(section);
+      visit(doc, {
+        // Nested lists are perk combinations: `- [lithe, balanced_landing]`
+        Seq: (_, node, ancestors) => {
+          if (isSeq(ancestors.at(-1))) node.flow = true;
+        },
+      });
+      return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+    })
+    .join('\n');
+}
+
+function prune(value: unknown): unknown {
+  if (Array.isArray(value) || typeof value !== 'object' || value === null) return value;
+  const entries = Object.entries(value)
+    .map(([key, child]) => [key, prune(child)] as const)
+    .filter(([, child]) => child !== undefined);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}

@@ -1,0 +1,10 @@
+tier: b-tier
+notes:
+  en: "Plays by the general rules, with Deadlock available to the Killer."
+  ja: "共通ルールに準じますが、キラーは「デッドロック」を使用できます。"
+
+killer:
+  perks:
+    mode: delta
+    allow:
+      - deadlock

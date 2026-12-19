@@ -1,0 +1,17 @@
+killer: the_spirit
+notes:
+  en: "Iron Will and Off the Record are the intended counters, so neither is restricted here."
+  ja: "対抗策として「鋼の意思」と「オフレコ」の使用を認めます。"
+
+maps:
+  - family_residence
+  - sanctum_of_wrath
+
+survivor:
+  perks:
+    mode: delta
+    allow:
+      - off_the_record           # Banned by general.yaml, but a fair answer to phasing
+
+killer_combo_perks_ban:
+  - [hex_ruin, hex_undying]

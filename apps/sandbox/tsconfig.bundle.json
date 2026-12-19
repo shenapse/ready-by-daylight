@@ -1,0 +1,13 @@
+{
+  // For esbuild only: pass `--tsconfig=tsconfig.bundle.json` to compile the workspace packages into
+  // dist/cli.mjs. They ship as TypeScript source, so Node cannot import them at run time.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@rbd/catalog": ["../../packages/catalog/src/index.ts"],
+      "@rbd/core": ["../../packages/core/src/index.ts"],
+      // Only @rbd/core depends on `yaml`, so it cannot be resolved from here either.
+      "yaml": ["../../packages/core/node_modules/yaml/browser/index.js"]
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "chapters": {
+    "base_game": "Jeu de base",
+    "chapter_1": "The Last Breath"
+  },
+  "killers": {
+    "the_trapper": "Le Piégeur",
+    "the_wraith": "Le Spectre",
+    "the_hillbilly": "Le Montagnard",
+    "the_nurse": "L'Infirmière",
+    "the_shape": "La Silhouette",
+    "the_hag": "La Harpie",
+    "the_doctor": "Le Docteur",
+    "the_huntress": "La Chasseuse",
+    "the_spirit": "L'Esprit",
+    "the_blight": "Le Fléau",
+    "the_artist": "L'Artiste",
+    "the_mastermind": "Le Mastermind"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Dur à cuire",
+    "sprint_burst": "Course effrénée",
+    "lithe": "Souple",
+    "adrenaline": "Adrénaline",
+    "unbreakable": "Indéfectible",
+    "decisive_strike": "Coup décisif",
+    "borrowed_time": "Temps emprunté",
+    "scourge_hook_pain_resonance": "Crochet flagellateur : Écho de douleur",
+    "pop_goes_the_weasel": "Le Tour est joué",
+    "corrupt_intervention": "Intervention impie",
+    "hex_ruin": "Sort : Ruine",
+    "hex_no_one_escapes_death": "Sort : Personne n'échappe à la mort"
+  },
+  "items": {
+    "camping_aid_kit": "Trousse de secours de camping",
+    "worn_out_tools": "Outils usés",
+    "flashlight": "Lampe de poche"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Protection sacrificielle"
+  },
+  "maps": {
+    "coal_tower": "Tour de charbon",
+    "wreckers_yard": "Casse"
+  }
+}

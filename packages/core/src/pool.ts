@@ -1,0 +1,94 @@
+import type { GameCatalog } from '@rbd/catalog';
+import { POOL_PATH } from './paths.js';
+import type { PoolDoc } from './schema.js';
+import type { YamlSource } from './source.js';
+import {
+  type CompiledPool,
+  POOL_CATEGORIES,
+  type PoolCategory,
+  type RuleProvenance,
+} from './types.js';
+import { compareStrings, lookup } from './util.js';
+
+export interface ResolvedPool {
+  compiled: CompiledPool;
+  /** Why each removed entity is out of the pool, keyed by slug. */
+  removed: Record<PoolCategory, Map<string, RuleProvenance>>;
+}
+
+interface PooledEntity {
+  slug: string;
+  chapterSlug: string;
+  releaseDate: string;
+}
+
+const pooledEntities = (catalog: GameCatalog): Record<PoolCategory, PooledEntity[]> => ({
+  killers: Object.values(catalog.killers),
+  perks: Object.values(catalog.perks),
+  items: Object.values(catalog.items),
+  addons: [...Object.values(catalog.itemAddons), ...Object.values(catalog.powerAddons)],
+  offerings: Object.values(catalog.offerings),
+  maps: Object.values(catalog.maps),
+});
+
+const byCategory = <T>(make: (category: PoolCategory) => T): Record<PoolCategory, T> =>
+  Object.fromEntries(POOL_CATEGORIES.map((c) => [c, make(c)])) as Record<PoolCategory, T>;
+
+export function resolvePool(
+  catalog: GameCatalog,
+  pool: PoolDoc = {},
+  source?: YamlSource,
+): ResolvedPool {
+  const untilChapter = pool.until_chapter ? lookup(catalog.chapters, pool.until_chapter) : undefined;
+  const excluded = pool.exclude_chapters ?? [];
+  const disabled = byCategory((category) => pool[`disabled_${category}`] ?? []);
+  const removed = byCategory(() => new Map<string, RuleProvenance>());
+  const entities = pooledEntities(catalog);
+
+  const cutoffReason = (entity: PooledEntity): string | undefined => {
+    const chapter = lookup(catalog.chapters, entity.chapterSlug);
+    if (untilChapter) {
+      const tooNew = chapter
+        ? chapter.order > untilChapter.order
+        : entity.releaseDate > untilChapter.releaseDate;
+      if (tooNew) return `Released in ${entity.chapterSlug}, after until_chapter ${untilChapter.slug}`;
+    }
+    if (pool.until_date && entity.releaseDate > pool.until_date) {
+      return `Released on ${entity.releaseDate}, after until_date ${pool.until_date}`;
+    }
+    const excludedIndex = excluded.indexOf(entity.chapterSlug);
+    if (excludedIndex >= 0) {
+      const comment = source?.commentAt(['exclude_chapters', excludedIndex]);
+      return comment ?? `Chapter ${entity.chapterSlug} is listed in exclude_chapters`;
+    }
+    return undefined;
+  };
+
+  for (const category of POOL_CATEGORIES) {
+    const key = `disabled_${category}`;
+    for (const entity of entities[category]) {
+      const index = disabled[category].indexOf(entity.slug);
+      const reason =
+        index >= 0 ? (source?.commentAt([key, index]) ?? `Listed in ${key}`) : cutoffReason(entity);
+      if (reason) {
+        removed[category].set(entity.slug, {
+          status: 'out_of_pool',
+          layer: 'pool',
+          file: POOL_PATH,
+          reason,
+        });
+      }
+    }
+  }
+
+  return {
+    removed,
+    compiled: {
+      untilChapter: pool.until_chapter,
+      untilDate: pool.until_date,
+      excludeChapters: excluded,
+      disabled,
+      outOfPool: byCategory((category) => [...removed[category].keys()].sort(compareStrings)),
+    },
+  };
+}

@@ -1,0 +1,24 @@
+tier: c-tier
+notes:
+  en: "Killers get their slowdown back, and Survivors bring fewer healing items."
+  ja: "キラーは遅延パークを使用でき、サバイバーの回復アイテムは減少します。"
+
+team_constraints:
+  item_type_caps:
+    med_kit: 1
+
+survivor:
+  perks:
+    mode: delta
+    ban:
+      - dead_hard
+      - decisive_strike
+
+killer:
+  # Lifts the inherited combo bans; weaker killers may pair their regression perks.
+  replace_combo_bans: true
+  perks:
+    mode: delta
+    allow:
+      - corrupt_intervention
+      - deadlock

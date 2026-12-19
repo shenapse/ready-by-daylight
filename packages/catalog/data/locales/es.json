@@ -1,0 +1,48 @@
+{
+  "chapters": {
+    "base_game": "Juego base"
+  },
+  "killers": {
+    "the_trapper": "El Trampero",
+    "the_wraith": "El Espectro",
+    "the_hillbilly": "El Pueblerino",
+    "the_nurse": "La Enfermera",
+    "the_shape": "La Forma",
+    "the_hag": "La Bruja",
+    "the_doctor": "El Doctor",
+    "the_huntress": "La Cazadora",
+    "the_spirit": "El Espíritu",
+    "the_blight": "El Deterioro",
+    "the_artist": "La Artista",
+    "the_mastermind": "El Cerebro"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Fajador",
+    "sprint_burst": "Esprint",
+    "lithe": "Agilidad",
+    "adrenaline": "Adrenalina",
+    "unbreakable": "Inquebrantable",
+    "decisive_strike": "Golpe decisivo",
+    "borrowed_time": "Tiempo prestado",
+    "scourge_hook_pain_resonance": "Gancho flagelador: Resonancia del dolor",
+    "pop_goes_the_weasel": "Pim, pam, pum",
+    "corrupt_intervention": "Intervención corrupta",
+    "hex_ruin": "Maleficio: Ruina",
+    "hex_no_one_escapes_death": "Maleficio: Nadie escapa de la muerte"
+  },
+  "items": {
+    "camping_aid_kit": "Botiquín de acampada",
+    "worn_out_tools": "Herramientas desgastadas",
+    "flashlight": "Linterna"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Guardia sacrificial"
+  },
+  "maps": {
+    "coal_tower": "Torre de carbón",
+    "wreckers_yard": "Desguace"
+  }
+}

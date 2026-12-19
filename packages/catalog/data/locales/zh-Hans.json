@@ -1,0 +1,48 @@
+{
+  "chapters": {
+    "base_game": "基础游戏"
+  },
+  "killers": {
+    "the_trapper": "设陷者",
+    "the_wraith": "幽灵",
+    "the_hillbilly": "农场主",
+    "the_nurse": "护士",
+    "the_shape": "迈克尔·迈尔斯",
+    "the_hag": "妖巫",
+    "the_doctor": "医生",
+    "the_huntress": "女猎手",
+    "the_spirit": "怨灵",
+    "the_blight": "枯萎者",
+    "the_artist": "艺术家",
+    "the_mastermind": "操纵者"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "钢筋铁骨",
+    "sprint_burst": "冲刺爆发",
+    "lithe": "翻窗加速",
+    "adrenaline": "肾上腺素",
+    "unbreakable": "坚不可摧",
+    "decisive_strike": "毁灭打击",
+    "borrowed_time": "时日无多",
+    "scourge_hook_pain_resonance": "天灾钩子：痛苦共鸣",
+    "pop_goes_the_weasel": "心惊肉跳",
+    "corrupt_intervention": "腐烂干预",
+    "hex_ruin": "厄咒：毁灭",
+    "hex_no_one_escapes_death": "厄咒：无人逃脱死亡"
+  },
+  "items": {
+    "camping_aid_kit": "露营急救箱",
+    "worn_out_tools": "破旧工具",
+    "flashlight": "手电筒"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "献祭护符"
+  },
+  "maps": {
+    "coal_tower": "煤塔",
+    "wreckers_yard": "废车场"
+  }
+}

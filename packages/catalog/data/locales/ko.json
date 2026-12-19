@@ -1,0 +1,57 @@
+{
+  "chapters": {
+    "base_game": "기본 게임",
+    "chapter_1": "마지막 숨결",
+    "chapter_17": "어둠 너머로",
+    "chapter_22": "살인마의 초상"
+  },
+  "killers": {
+    "the_trapper": "트래퍼",
+    "the_wraith": "레이스",
+    "the_hillbilly": "힐빌리",
+    "the_nurse": "너스",
+    "the_shape": "식구",
+    "the_hag": "해그",
+    "the_doctor": "닥터",
+    "the_huntress": "헌트리스",
+    "the_spirit": "스피릿",
+    "the_blight": "블라이트",
+    "the_artist": "아티스트",
+    "the_mastermind": "마스터마인드"
+  },
+  "survivors": {
+    "dwight_fairfield": "드와이트 페어필드",
+    "meg_thomas": "메그 토마스",
+    "claudette_morel": "클로뎃 모렐",
+    "jake_park": "제이크 박",
+    "feng_min": "펭 민"
+  },
+  "perks": {
+    "dead_hard": "죽기살기",
+    "sprint_burst": "전력 질주",
+    "lithe": "유연함",
+    "adrenaline": "아드레날린",
+    "unbreakable": "불멸",
+    "decisive_strike": "결정적인 일격",
+    "borrowed_time": "빌려온 시간",
+    "scourge_hook_pain_resonance": "재앙의 갈고리: 고통의 공명",
+    "pop_goes_the_weasel": "깜짝 상자",
+    "corrupt_intervention": "부패한 개입",
+    "hex_ruin": "주술: 파멸",
+    "hex_no_one_escapes_death": "주술: 누구도 죽음에서 벗어날 수 없다"
+  },
+  "items": {
+    "camping_aid_kit": "캠핑용 구급상자",
+    "worn_out_tools": "낡은 공구",
+    "flashlight": "손전등"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "희생의 부적"
+  },
+  "maps": {
+    "coal_tower": "석탄 탑",
+    "wreckers_yard": "폐차장"
+  }
+}

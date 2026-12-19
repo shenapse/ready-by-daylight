@@ -1,0 +1,48 @@
+{
+  "chapters": {
+    "base_game": "Basisspiel"
+  },
+  "killers": {
+    "the_trapper": "Der Fallensteller",
+    "the_wraith": "Der Geist",
+    "the_hillbilly": "Der Hinterwäldler",
+    "the_nurse": "Die Krankenschwester",
+    "the_shape": "Der Wandler",
+    "the_hag": "Die Hexe",
+    "the_doctor": "Der Doktor",
+    "the_huntress": "Die Jägerin",
+    "the_spirit": "Das Gespenst",
+    "the_blight": "Die Fäule",
+    "the_artist": "Die Künstlerin",
+    "the_mastermind": "Das Mastermind"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Hart im Nehmen",
+    "sprint_burst": "Sprintturbo",
+    "lithe": "Flink",
+    "adrenaline": "Adrenalin",
+    "unbreakable": "Unbeugsam",
+    "decisive_strike": "Entscheidungsschlag",
+    "borrowed_time": "Geliehene Zeit",
+    "scourge_hook_pain_resonance": "Geißelhaken: Schmerzensresonanz",
+    "pop_goes_the_weasel": "Der Springteufel",
+    "corrupt_intervention": "Verdorbene Intervention",
+    "hex_ruin": "Fluch: Ruin",
+    "hex_no_one_escapes_death": "Fluch: Niemand entrinnt dem Tod"
+  },
+  "items": {
+    "camping_aid_kit": "Camping-Sanikasten",
+    "worn_out_tools": "Abgenutzte Werkzeuge",
+    "flashlight": "Taschenlampe"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Opferschutz"
+  },
+  "maps": {
+    "coal_tower": "Kohlenturm",
+    "wreckers_yard": "Schrottplatz"
+  }
+}

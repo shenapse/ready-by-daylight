@@ -1,0 +1,463 @@
+import type { LocalizedText } from '@rbd/catalog';
+import type { BalancingFileMap, HotfixOverlay, ValidationDiagnostic, VisibilityPolicy } from '@rbd/core';
+import type {
+  AdminAuditLogItem,
+  AdminOrgRequestItem,
+  AuthMeResponse,
+  AuthUser,
+  HumanStatusResponse,
+  OrgApiKeyItem,
+  OrgDetailsResponse,
+  OrgInviteItem,
+  OrgRequestItem,
+  OrgRequestStatus,
+  OrgVersionItem,
+  PlatformRole,
+  PreviewBundleResponse,
+  PublicOrgSummary,
+  PublicRulesetDetailResponse,
+  PublicRulesetListItem,
+  PublishBundleResponse,
+  RulesetSummaryItem,
+  SandboxFileResponse,
+  SandboxStateResponse,
+} from './types';
+
+export const CLOUDFLARE_TEST_SITE_KEY = '1x00000000000000000000AA';
+export const CLOUDFLARE_DUMMY_TOKEN = 'XXXX.DUMMY.TOKEN.XXXX';
+
+export class ApiClientError extends Error {
+  override readonly name = 'ApiClientError';
+
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: {
+      diagnostics?: ValidationDiagnostic[];
+      retryAfter?: number;
+      reason?: string;
+      path?: string;
+    },
+  ) {
+    super(message);
+  }
+}
+
+async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(input, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+    },
+  });
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const body = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+    const code = typeof body.error === 'string' ? body.error : `http_${response.status}`;
+    const message =
+      typeof body.message === 'string'
+        ? body.message
+        : text.trim() || `Request failed with status ${response.status}`;
+    const retryAfterHeader = response.headers.get('Retry-After');
+    const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : undefined;
+
+    throw new ApiClientError(response.status, code, message, {
+      diagnostics: Array.isArray(body.diagnostics)
+        ? (body.diagnostics as ValidationDiagnostic[])
+        : undefined,
+      retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined,
+      reason: typeof body.reason === 'string' ? body.reason : undefined,
+      path: typeof body.path === 'string' ? body.path : undefined,
+    });
+  }
+
+  return parsed as T;
+}
+
+// ---------------------------------------------------------------------------
+// Public & Human Session
+// ---------------------------------------------------------------------------
+
+export function getHumanStatus(): Promise<HumanStatusResponse> {
+  return requestJson<HumanStatusResponse>('/api/public/human-status');
+}
+
+export function verifyHuman(token: string): Promise<{ verified: true; expiresAt: number }> {
+  return requestJson('/api/public/human-verify', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function listPublicRulesets(): Promise<PublicRulesetListItem[]> {
+  const data = await requestJson<{ rulesets: PublicRulesetListItem[] }>('/api/public/rulesets');
+  return data.rulesets;
+}
+
+export function getPublicRuleset(
+  orgSlug: string,
+  rulesetSlug: string,
+  versionTag?: string,
+): Promise<PublicRulesetDetailResponse> {
+  const base = `/api/public/rulesets/${encodeURIComponent(orgSlug)}/${encodeURIComponent(rulesetSlug)}`;
+  const url = versionTag ? `${base}/versions/${encodeURIComponent(versionTag)}` : base;
+  return requestJson<PublicRulesetDetailResponse>(url);
+}
+
+export function publicExportUrl(
+  orgSlug: string,
+  rulesetSlug: string,
+  versionTag: string,
+  format: 'markdown' | 'text' | 'json' | 'zip',
+  locale = 'en',
+): string {
+  const params = new URLSearchParams({ format, locale });
+  return `/api/public/rulesets/${encodeURIComponent(orgSlug)}/${encodeURIComponent(rulesetSlug)}/versions/${encodeURIComponent(versionTag)}/export?${params.toString()}`;
+}
+
+// ---------------------------------------------------------------------------
+// Auth & Dev
+// ---------------------------------------------------------------------------
+
+export function getAuthMe(): Promise<AuthMeResponse> {
+  return requestJson<AuthMeResponse>('/api/auth/me');
+}
+
+export function devLogin(
+  persona: 'admin' | 'reviewer' | 'organizer' | 'collaborator' | 'applicant',
+  username?: string,
+): Promise<{ user: AuthUser }> {
+  return requestJson('/api/auth/dev-login', {
+    method: 'POST',
+    body: JSON.stringify({ persona, ...(username ? { username } : {}) }),
+  });
+}
+
+export function logout(): Promise<{ ok: true }> {
+  return requestJson('/api/auth/logout', { method: 'POST' });
+}
+
+export function seedDevSample(): Promise<{
+  seeded: boolean;
+  orgSlug: string;
+  rulesetSlug: string;
+  versionTag: string;
+}> {
+  return requestJson('/api/dev/seed', { method: 'POST' });
+}
+
+// ---------------------------------------------------------------------------
+// Organizer Portal
+// ---------------------------------------------------------------------------
+
+export function submitOrgRequest(payload: {
+  proposedSlug: string;
+  proposedName: string;
+  description: string;
+  contactUrl: string;
+  applicantNotes: string;
+}): Promise<{ request: OrgRequestItem }> {
+  return requestJson('/api/org-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getMyOrgRequests(): Promise<OrgRequestItem[]> {
+  const data = await requestJson<{ requests: OrgRequestItem[] }>('/api/org-requests/mine');
+  return data.requests;
+}
+
+export function acceptInvite(token: string): Promise<{ org: PublicOrgSummary; role: 'admin' | 'editor' }> {
+  return requestJson(`/api/invites/${encodeURIComponent(token.trim())}/accept`, {
+    method: 'POST',
+  });
+}
+
+export function getOrgDetails(orgSlug: string): Promise<OrgDetailsResponse> {
+  return requestJson<OrgDetailsResponse>(`/api/orgs/${encodeURIComponent(orgSlug)}`);
+}
+
+export function createInvite(
+  orgSlug: string,
+  payload: { role: 'admin' | 'editor'; expiresInHours: number; maxUses: number },
+): Promise<{ inviteToken: string; invite: OrgInviteItem }> {
+  return requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/invites`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeInvite(orgSlug: string, inviteId: string): Promise<{ ok: true }> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/invites/${encodeURIComponent(inviteId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function removeOrgMember(orgSlug: string, userId: string): Promise<{ ok: true }> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/members/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function createApiKey(
+  orgSlug: string,
+  payload: {
+    name: string;
+    rulesetSlug?: string;
+    ttlHours: number;
+    minIntervalSeconds: number;
+  },
+): Promise<{ apiKey: string; key: OrgApiKeyItem }> {
+  return requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/api-keys`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeApiKey(orgSlug: string, keyId: string): Promise<{ ok: true }> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/api-keys/${encodeURIComponent(keyId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export interface BundleUploadPayload {
+  files?: BalancingFileMap;
+  zipBase64?: string;
+  versionTag?: string;
+  changelogMd?: string;
+}
+
+export function previewBundle(
+  orgSlug: string,
+  rulesetSlug: string,
+  payload: BundleUploadPayload,
+): Promise<PreviewBundleResponse> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function publishBundle(
+  orgSlug: string,
+  rulesetSlug: string,
+  payload: BundleUploadPayload,
+): Promise<PublishBundleResponse> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/publish`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function applyHotfix(
+  orgSlug: string,
+  rulesetSlug: string,
+  payload: { versionTag?: string; hotfix: HotfixOverlay; changelogMd?: string },
+): Promise<PublishBundleResponse> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/hotfix`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function updateRulesetSettings(
+  orgSlug: string,
+  rulesetSlug: string,
+  payload: {
+    visibility?: Partial<VisibilityPolicy>;
+    allowDataDownload?: boolean;
+    isListed?: boolean;
+    name?: LocalizedText;
+    description?: LocalizedText;
+  },
+): Promise<{ ruleset: RulesetSummaryItem }> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/settings`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function listRulesetVersions(
+  orgSlug: string,
+  rulesetSlug: string,
+): Promise<OrgVersionItem[]> {
+  const data = await requestJson<{ versions: OrgVersionItem[] }>(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/versions`,
+  );
+  return data.versions;
+}
+
+export function orgDumpUrl(
+  orgSlug: string,
+  rulesetSlug: string,
+  format: 'markdown' | 'text' | 'json' | 'zip',
+  locale = 'en',
+  version?: string,
+): string {
+  const params = new URLSearchParams({ format, locale });
+  if (version) params.set('version', version);
+  return `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/dump?${params.toString()}`;
+}
+
+// ---------------------------------------------------------------------------
+// Admin Console
+// ---------------------------------------------------------------------------
+
+export async function getAdminOrgRequests(
+  status?: OrgRequestStatus,
+): Promise<AdminOrgRequestItem[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const data = await requestJson<{ requests: AdminOrgRequestItem[] }>(
+    `/api/admin/org-requests${query}`,
+  );
+  return data.requests;
+}
+
+export function reviewAdminOrgRequest(
+  requestId: string,
+  decision: 'approve' | 'reject',
+  feedback: string,
+): Promise<{ request: OrgRequestItem; org: PublicOrgSummary | null }> {
+  return requestJson(`/api/admin/org-requests/${encodeURIComponent(requestId)}/review`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, feedback }),
+  });
+}
+
+export async function getAdminUsers(): Promise<AuthUser[]> {
+  const data = await requestJson<{ users: AuthUser[] }>('/api/admin/users');
+  return data.users;
+}
+
+export function updateAdminUserRole(
+  userId: string,
+  platformRole: PlatformRole,
+): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(userId)}/role`, {
+    method: 'PATCH',
+    body: JSON.stringify({ platformRole }),
+  });
+}
+
+export async function getAdminAuditLogs(limit = 100): Promise<AdminAuditLogItem[]> {
+  const data = await requestJson<{ auditLogs: AdminAuditLogItem[] }>(
+    `/api/admin/audit-logs?limit=${encodeURIComponent(String(limit))}`,
+  );
+  return data.auditLogs;
+}
+
+// ---------------------------------------------------------------------------
+// Local Sandbox
+// ---------------------------------------------------------------------------
+
+export function normalizeSandboxState(raw: unknown): SandboxStateResponse {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawFiles = Array.isArray(obj.files)
+    ? obj.files.filter((x): x is string => typeof x === 'string')
+    : obj.files && typeof obj.files === 'object'
+      ? Object.keys(obj.files as Record<string, unknown>)
+      : Array.isArray(obj.filePaths)
+        ? obj.filePaths.filter((x): x is string => typeof x === 'string')
+        : [];
+  return {
+    ok: Boolean(obj.ok),
+    workspaceDir:
+      typeof obj.workspaceDir === 'string'
+        ? obj.workspaceDir
+        : typeof obj.dirPath === 'string'
+          ? obj.dirPath
+          : undefined,
+    files: rawFiles.sort(),
+    ruleset: (obj.ruleset as SandboxStateResponse['ruleset']) ?? null,
+    diagnostics: Array.isArray(obj.diagnostics)
+      ? (obj.diagnostics as ValidationDiagnostic[])
+      : [],
+    diff: (obj.diff as SandboxStateResponse['diff']) ?? null,
+    updatedAt:
+      typeof obj.updatedAt === 'number' || typeof obj.updatedAt === 'string'
+        ? obj.updatedAt
+        : undefined,
+    snapshotAt:
+      typeof obj.snapshotAt === 'number' || typeof obj.snapshotAt === 'string'
+        ? obj.snapshotAt
+        : null,
+  };
+}
+
+export async function getSandboxState(): Promise<SandboxStateResponse> {
+  const raw = await requestJson<unknown>('/api/sandbox/state');
+  return normalizeSandboxState(raw);
+}
+
+export async function getSandboxFile(path: string): Promise<SandboxFileResponse> {
+  const response = await fetch(`/api/sandbox/file?path=${encodeURIComponent(path)}`, {
+    credentials: 'same-origin',
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new ApiClientError(response.status, `http_${response.status}`, text || 'Failed to read file');
+  }
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (typeof parsed.content === 'string') {
+      return {
+        path: typeof parsed.path === 'string' ? parsed.path : path,
+        content: parsed.content,
+      };
+    }
+  } catch {
+    // plain YAML/Markdown text response
+  }
+  return { path, content: text };
+}
+
+export async function resetSandboxSnapshot(): Promise<SandboxStateResponse | { ok: true }> {
+  const raw = await requestJson<unknown>('/api/sandbox/snapshot', { method: 'POST' });
+  if (raw && typeof raw === 'object' && 'diagnostics' in raw) {
+    return normalizeSandboxState(raw);
+  }
+  return { ok: true };
+}
+
+export function sandboxExportZipUrl(): string {
+  return '/api/sandbox/export/zip';
+}
+
+export function sandboxExportMarkdownUrl(locale = 'en'): string {
+  return `/api/sandbox/export/markdown?locale=${encodeURIComponent(locale)}`;
+}
+
+export function getSandboxWsUrl(): string {
+  if (typeof window === 'undefined') return 'ws://localhost:4321/ws';
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}

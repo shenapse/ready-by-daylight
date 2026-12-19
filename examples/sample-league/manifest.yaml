@@ -1,0 +1,18 @@
+# Identity and public presentation of this ruleset.
+schema_version: 1
+slug: sample-league
+name:
+  en: "Sample League Season 2"
+  ja: "サンプルリーグ シーズン2"
+description:
+  en: "Reference competitive ruleset: 4v1, best of two killers, one perk copy per Survivor team."
+  ja: "競技用リファレンスルールセット。4対1、サバイバーチーム内の同一パークは1つまで。"
+
+# What visitors can see. Tier details are public only when BOTH tier flags are true; otherwise
+# players just see the flattened rules for each killer.
+visibility:
+  show_general_rules: true
+  show_tiers: true
+  show_tier_assignments: true
+  show_killer_overrides: true
+  allow_data_download: true      # This is a public example, so anyone may copy it

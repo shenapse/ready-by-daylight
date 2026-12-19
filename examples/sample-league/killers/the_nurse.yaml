@@ -1,0 +1,43 @@
+killer: the_nurse
+anti_facecamp_permitted: false
+
+notes:
+  en: "Common add-ons only. Perks are limited to the list below."
+  ja: "コモンのアドオンのみ使用可能。パークは以下のリストに限定されます。"
+
+maps:
+  - coal_tower                   # Compact, with enough line-of-sight blockers
+  - wreckers_yard
+
+power_addons:
+  mode: whitelist
+  allow:
+    - plaid_flannel
+    - wooden_horse
+    - white_nit_comb
+    - metal_spoon
+
+# No slowdown at all: blinking through walls is pressure enough.
+killer_perks:
+  mode: whitelist
+  allow:
+    - agitation
+    - barbecue_and_chili
+    - brutal_strength
+    - enduring
+    - infectious_fright
+    - lethal_pursuer
+    - nowhere_to_hide
+    - shadowborn
+    - sloppy_butcher
+    - spies_from_the_shadows
+
+team_constraints:
+  item_type_caps:
+    flashlight: 1                # Back to the general limit; blinds are easy after a fatigue
+
+survivor:
+  perks:
+    mode: delta
+    allow:
+      - deliverance              # Compensates for early double downs

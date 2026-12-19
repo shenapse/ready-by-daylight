@@ -1,0 +1,33 @@
+tier: s-tier
+notes:
+  en: "Killers lose their strongest slowdown perks, and Survivors get two extra safety nets."
+  ja: "キラーは強力な遅延パークを使用できません。サバイバーには追加の保険が認められます。"
+
+team_constraints:
+  item_type_caps:
+    flashlight: 2                # One more than usual
+
+survivor:
+  perks:
+    mode: delta
+    allow:
+      - unbreakable              # Counterplay to slugging by highly mobile killers
+      - off_the_record
+  items:
+    mode: whitelist              # Replaces the general item list
+    allow:
+      - camping_aid_kit
+      - first_aid_kit
+      - emergency_med_kit
+      - worn_out_tools
+      - flashlight
+
+killer:
+  perks:
+    mode: delta
+    ban:
+      - scourge_hook_pain_resonance
+      - grim_embrace
+      - pop_goes_the_weasel
+  power_addons:
+    ban_rarities: [very_rare, ultra_rare]

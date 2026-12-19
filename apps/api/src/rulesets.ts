@@ -1,0 +1,439 @@
+import type { D1Database, R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
+import {
+  type BalancingFileMap,
+  type CompiledRuleset,
+  type CompileResult,
+  compileRuleset,
+  diffCompiledRulesets,
+  exportRulesetText,
+  type HotfixOverlay,
+  normalizeFileMap,
+  packBundleZip,
+  projectPublicRuleset,
+  type PublicRulesetProjection,
+  type RulesetDiff,
+  SAFE_SLUG,
+  unpackBundleZip,
+  type ValidationDiagnostic,
+  type VisibilityPolicy,
+} from '@rbd/core';
+import { z } from 'zod';
+import { decodeBase64, sha256Hex } from './crypto.js';
+import { auditStatement, isUniqueViolation, versionJson } from './db.js';
+import { ApiError, notFound, parseWith, readJson } from './http.js';
+import type { AppContext, OrgRow, PublishedVia, RulesetRow, VersionRow } from './types.js';
+
+// ---------------------------------------------------------------------------
+// Uploads
+// ---------------------------------------------------------------------------
+
+/** Part of URLs and R2 keys, so no slashes or other special characters. */
+export const versionTagSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/,
+    'Use up to 64 letters, digits, ".", "_", "+" or "-", such as "v1.2.0"',
+  );
+export const changelogSchema = z.string().max(50_000);
+
+const uploadMetaSchema = z.object({
+  versionTag: versionTagSchema.optional(),
+  changelogMd: changelogSchema.optional(),
+});
+
+const uploadJsonSchema = uploadMetaSchema
+  .extend({ files: z.record(z.string()).optional(), zipBase64: z.string().optional() })
+  .refine(({ files, zipBase64 }) => (files === undefined) !== (zipBase64 === undefined), {
+    message: 'Provide either "files" or "zipBase64"',
+  });
+
+export interface BundleUpload extends z.infer<typeof uploadMetaSchema> {
+  files: BalancingFileMap;
+}
+
+/**
+ * Reads a bundle in any of the supported forms:
+ * - JSON `{ files, versionTag?, changelogMd? }` or `{ zipBase64, versionTag?, changelogMd? }`
+ * - `multipart/form-data` with a `file` field holding the zip, plus the same optional fields
+ * - a raw zip body, with `versionTag` and `changelogMd` as query parameters
+ */
+export async function readBundleUpload(c: AppContext): Promise<BundleUpload> {
+  const contentType = c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase();
+
+  if (contentType === 'application/zip' || contentType === 'application/octet-stream') {
+    const files = unpackBundleZip(new Uint8Array(await c.req.arrayBuffer()));
+    return { files, ...parseWith(uploadMetaSchema, c.req.query()) };
+  }
+  if (contentType === 'multipart/form-data') {
+    const { file, ...fields } = await c.req.parseBody();
+    if (!(file instanceof File)) {
+      throw new ApiError(400, 'invalid_request', 'Form field "file" must contain the zip');
+    }
+    const files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
+    return { files, ...parseWith(uploadMetaSchema, fields) };
+  }
+
+  const { files, zipBase64, ...meta } = await readJson(c, uploadJsonSchema);
+  if (zipBase64 !== undefined) {
+    const bytes = decodeBase64(zipBase64);
+    if (!bytes) throw new ApiError(400, 'invalid_request', 'zipBase64 is not valid base64');
+    return { files: unpackBundleZip(bytes), ...meta };
+  }
+  try {
+    return { files: normalizeFileMap(files!), ...meta };
+  } catch (error) {
+    throw new ApiError(400, 'invalid_bundle', (error as Error).message, { reason: 'unsafe_path' });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lookup and storage
+// ---------------------------------------------------------------------------
+
+export const findRuleset = (
+  db: D1Database,
+  orgId: string,
+  slug: string,
+): Promise<RulesetRow | null> =>
+  db
+    .prepare('SELECT * FROM rulesets WHERE org_id = ? AND slug = ?')
+    .bind(orgId, slug)
+    .first<RulesetRow>();
+
+export async function listVersions(db: D1Database, rulesetId: string): Promise<VersionRow[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM ruleset_versions WHERE ruleset_id = ? ORDER BY version_number DESC')
+    .bind(rulesetId)
+    .all<VersionRow>();
+  return results;
+}
+
+export const latestVersion = async (
+  db: D1Database,
+  ruleset: RulesetRow,
+): Promise<VersionRow | null> =>
+  db
+    .prepare('SELECT * FROM ruleset_versions WHERE id = ?')
+    .bind(ruleset.latest_version_id)
+    .first<VersionRow>();
+
+/** The version with the given tag, or the latest one. */
+export async function getVersion(
+  db: D1Database,
+  ruleset: RulesetRow,
+  versionTag?: string,
+): Promise<VersionRow> {
+  const version =
+    versionTag === undefined
+      ? await latestVersion(db, ruleset)
+      : await db
+          .prepare('SELECT * FROM ruleset_versions WHERE ruleset_id = ? AND version_tag = ?')
+          .bind(ruleset.id, versionTag)
+          .first<VersionRow>();
+  if (!version) throw notFound('Version');
+  return version;
+}
+
+async function readObject(storage: R2Bucket, key: string): Promise<R2ObjectBody> {
+  const object = await storage.get(key);
+  if (!object) throw new ApiError(500, 'storage_error', 'The stored version data is missing');
+  return object;
+}
+
+export const loadCompiled = async (
+  storage: R2Bucket,
+  version: VersionRow,
+): Promise<CompiledRuleset> =>
+  (await readObject(storage, version.compiled_ir_r2_key)).json<CompiledRuleset>();
+
+export const loadSourceZip = async (
+  storage: R2Bucket,
+  version: VersionRow,
+): Promise<Uint8Array<ArrayBuffer>> =>
+  new Uint8Array(await (await readObject(storage, version.source_bundle_r2_key)).arrayBuffer());
+
+// ---------------------------------------------------------------------------
+// Compile and publish
+// ---------------------------------------------------------------------------
+
+/**
+ * Compiles for a specific ruleset. The result carries that ruleset's slug rather than the manifest's,
+ * because builds refer to rulesets by it.
+ */
+export function compileFor(
+  rulesetSlug: string,
+  files: BalancingFileMap,
+  hotfix?: HotfixOverlay,
+): CompileResult {
+  const result = compileRuleset(files, { hotfix });
+  if (!result.ruleset || result.ruleset.slug === rulesetSlug) return result;
+  const mismatch: ValidationDiagnostic = {
+    severity: 'warning',
+    code: 'file_name_mismatch',
+    file: 'manifest.yaml',
+    message: `The manifest slug is "${result.ruleset.slug}", but this upload targets "${rulesetSlug}"`,
+    suggestions: [rulesetSlug],
+  };
+  return {
+    ...result,
+    ruleset: { ...result.ruleset, slug: rulesetSlug },
+    diagnostics: [...result.diagnostics, mismatch],
+  };
+}
+
+export interface PublishRequest extends BundleUpload {
+  org: OrgRow;
+  rulesetSlug: string;
+  actorUserId: string;
+  via: PublishedVia;
+  hotfix?: HotfixOverlay;
+}
+
+export interface PublishResult {
+  ok: true;
+  version: ReturnType<typeof versionJson>;
+  diagnostics: ValidationDiagnostic[];
+  /** `null` for the first version of a ruleset. */
+  diff: RulesetDiff | null;
+}
+
+/** Compiles a bundle, stores it, and makes it the ruleset's live version. */
+export async function publishVersion(
+  c: AppContext,
+  request: PublishRequest,
+): Promise<PublishResult> {
+  const { org, rulesetSlug, actorUserId, via, files, hotfix } = request;
+  const { DB: db, STORAGE: storage } = c.env;
+  const now = c.var.deps.now();
+
+  if (rulesetSlug.length > 64 || !SAFE_SLUG.test(rulesetSlug)) {
+    throw new ApiError(400, 'invalid_slug', 'Use lowercase words joined by "-" as the ruleset slug');
+  }
+  const { ruleset: compiled, diagnostics } = compileFor(rulesetSlug, files, hotfix);
+  if (!compiled) {
+    throw new ApiError(400, 'invalid_ruleset', 'The ruleset has errors', {
+      ok: false,
+      diagnostics,
+    });
+  }
+
+  const newestEntry = compiled.changelog[0];
+  const versionTag = request.versionTag ?? compiled.version;
+  if (versionTag === undefined) {
+    throw new ApiError(400, 'version_tag_required', 'Provide versionTag or add a changelog file');
+  }
+  parseWith(z.object({ versionTag: versionTagSchema }), { versionTag });
+  const changelogMd =
+    request.changelogMd ?? (newestEntry?.version === versionTag ? newestEntry.body : '');
+
+  const existing = await findRuleset(db, org.id, rulesetSlug);
+  const versionExists = new ApiError(409, 'version_exists', `${versionTag} is already published`);
+  if (existing && (await listVersions(db, existing.id)).some((v) => v.version_tag === versionTag)) {
+    throw versionExists;
+  }
+  const liveRow = existing && (await latestVersion(db, existing));
+  const live = liveRow && (await loadCompiled(storage, liveRow));
+
+  const next: CompiledRuleset = { ...compiled, version: versionTag };
+  const source = packBundleZip(files) as Uint8Array<ArrayBuffer>;
+  const sourceHash = await sha256Hex(source);
+  const hotfixJson = hotfix ? JSON.stringify(hotfix) : null;
+
+  const rulesetId = existing?.id ?? crypto.randomUUID();
+  const versionId = crypto.randomUUID();
+  // The version ID keeps two simultaneous uploads of one tag from overwriting each other's files.
+  const prefix = `orgs/${org.id}/rulesets/${rulesetId}/versions/${versionTag}/${versionId}`;
+  const sourceKey = `${prefix}/source.zip`;
+  const compiledKey = `${prefix}/compiled.json`;
+
+  // Once a ruleset exists, its D1 settings decide what is public: re-uploading an old manifest must
+  // not reveal tiers again. The name and description follow the manifest when it changes them.
+  const nameChanged = !live || !sameJson(live.name, next.name);
+  const descriptionChanged = !live || !sameJson(live.description, next.description);
+  const rulesetStatement = existing
+    ? db
+        .prepare(
+          `UPDATE rulesets SET name_json = COALESCE(?, name_json),
+             description_json = COALESCE(?, description_json), updated_at = ? WHERE id = ?`,
+        )
+        .bind(
+          nameChanged ? JSON.stringify(next.name) : null,
+          descriptionChanged ? JSON.stringify(next.description ?? '') : null,
+          now,
+          rulesetId,
+        )
+    : db
+        .prepare(
+          `INSERT INTO rulesets (id, org_id, slug, name_json, description_json, is_listed,
+             visibility_config_json, allow_data_download, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+        )
+        .bind(
+          rulesetId,
+          org.id,
+          rulesetSlug,
+          JSON.stringify(next.name),
+          JSON.stringify(next.description ?? ''),
+          JSON.stringify(next.visibility),
+          Number(next.visibility.allowDataDownload),
+          now,
+          now,
+        );
+
+  await Promise.all([
+    storage.put(sourceKey, source, { httpMetadata: { contentType: 'application/zip' } }),
+    storage.put(compiledKey, JSON.stringify(next), {
+      httpMetadata: { contentType: 'application/json' },
+    }),
+  ]);
+
+  let version: VersionRow;
+  try {
+    const [, inserted] = await db.batch<VersionRow>([
+      rulesetStatement,
+      db
+        .prepare(
+          `INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
+             changelog_md, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
+             published_by_user_id, published_via, created_at)
+           VALUES (?1, ?2, ?3,
+             (SELECT COALESCE(MAX(version_number), 0) + 1 FROM ruleset_versions WHERE ruleset_id = ?2),
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           RETURNING *`,
+        )
+        .bind(
+          versionId,
+          rulesetId,
+          versionTag,
+          hotfixJson ? await sha256Hex(`${sourceHash}:${hotfixJson}`) : sourceHash,
+          changelogMd,
+          sourceKey,
+          compiledKey,
+          hotfixJson,
+          actorUserId,
+          via,
+          now,
+        ),
+      db
+        .prepare('UPDATE rulesets SET latest_version_id = ? WHERE id = ?')
+        .bind(versionId, rulesetId),
+      auditStatement(db, {
+        actorUserId,
+        action: hotfix ? 'ruleset.hotfix' : 'ruleset.publish',
+        targetType: 'ruleset',
+        targetId: rulesetId,
+        metadata: { orgSlug: org.slug, rulesetSlug, versionTag, via },
+        now,
+      }),
+    ]);
+    version = inserted!.results[0]!;
+  } catch (error) {
+    await storage.delete([sourceKey, compiledKey]);
+    throw isUniqueViolation(error) ? versionExists : error;
+  }
+
+  return {
+    ok: true,
+    version: versionJson(version),
+    diagnostics,
+    diff: live && diffCompiledRulesets(live, next),
+  };
+}
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Adds an overlay to the one already live, so that a second hotfix does not undo the first. */
+export function mergeHotfixes(live: HotfixOverlay, next: HotfixOverlay): HotfixOverlay {
+  const merged: Record<string, unknown> = { ...live };
+  for (const [key, value] of Object.entries(next)) {
+    const previous = merged[key];
+    merged[key] =
+      Array.isArray(previous) && Array.isArray(value)
+        ? [...new Set([...previous, ...value])]
+        : value;
+  }
+  return merged as HotfixOverlay;
+}
+
+/** `v1.0.0` becomes `v1.0.0-hotfix.1`, then `v1.0.0-hotfix.2`, and so on. */
+export function nextHotfixTag(latestTag: string, existingTags: readonly string[]): string {
+  const base = latestTag.replace(/-hotfix\.\d+$/, '');
+  const numbers = existingTags
+    .filter((tag) => tag.startsWith(`${base}-hotfix.`))
+    .map((tag) => Number(tag.slice(`${base}-hotfix.`.length)))
+    .filter(Number.isInteger);
+  return `${base}-hotfix.${Math.max(0, ...numbers) + 1}`;
+}
+
+// ---------------------------------------------------------------------------
+// Public projection and exports
+// ---------------------------------------------------------------------------
+
+/** Projects a version for the public, redacting its changelog the same way as the ruleset's. */
+export function projectVersion(
+  compiled: CompiledRuleset,
+  version: VersionRow,
+  visibility: VisibilityPolicy,
+): { projection: PublicRulesetProjection; changelogMd: string } {
+  const entry = { version: version.version_tag, body: version.changelog_md, file: '' };
+  const { changelog, ...projection } = projectPublicRuleset(
+    { ...compiled, changelog: [entry, ...compiled.changelog] },
+    visibility,
+  );
+  const [redacted, ...rest] = changelog;
+  return { projection: { ...projection, changelog: rest }, changelogMd: redacted!.body };
+}
+
+const exportQuerySchema = z.object({
+  format: z.enum(['markdown', 'text', 'json', 'zip']).default('markdown'),
+  locale: z
+    .string()
+    .regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, 'Expected a locale such as "en" or "pt-BR"')
+    .default('en'),
+});
+
+export const readExportQuery = (c: AppContext): z.infer<typeof exportQuerySchema> =>
+  parseWith(exportQuerySchema, c.req.query());
+
+export async function exportResponse(
+  c: AppContext,
+  {
+    format,
+    locale,
+    version,
+    filename,
+    visibility,
+  }: z.infer<typeof exportQuerySchema> & {
+    version: VersionRow;
+    /** Without extension. */
+    filename: string;
+    /** When set, text formats contain only what this policy makes public. */
+    visibility?: VisibilityPolicy;
+  },
+): Promise<Response> {
+  const send = (body: string | Uint8Array<ArrayBuffer>, type: string, extension: string) =>
+    c.body(body, 200, {
+      'Content-Type': type,
+      'Content-Disposition': `attachment; filename="${filename}.${extension}"`,
+    });
+
+  if (format === 'zip') {
+    return send(await loadSourceZip(c.env.STORAGE, version), 'application/zip', 'zip');
+  }
+  const compiled = await loadCompiled(c.env.STORAGE, version);
+  if (format === 'json') {
+    return send(JSON.stringify(compiled), 'application/json; charset=utf-8', 'json');
+  }
+  const ruleset = visibility ? projectVersion(compiled, version, visibility).projection : compiled;
+  return format === 'markdown'
+    ? send(
+        exportRulesetText(ruleset, { format: 'discord_markdown', locale }),
+        'text/markdown; charset=utf-8',
+        'md',
+      )
+    : send(
+        exportRulesetText(ruleset, { format: 'plain_text', locale }),
+        'text/plain; charset=utf-8',
+        'txt',
+      );
+}

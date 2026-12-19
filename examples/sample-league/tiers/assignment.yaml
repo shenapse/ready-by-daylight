@@ -1,0 +1,32 @@
+# Tier order (strongest first) and which killers belong to each tier.
+
+tiers:
+  - slug: s-tier
+    name: { en: "S Tier", ja: "Sティア" }
+    color: "#ef4444"
+  - slug: a-tier
+    name: { en: "A Tier", ja: "Aティア" }
+    color: "#f97316"
+  - slug: b-tier
+    name: { en: "B Tier", ja: "Bティア" }
+    color: "#eab308"
+  - slug: c-tier
+    name: { en: "C Tier", ja: "Cティア" }
+    color: "#22c55e"
+
+# A killer can be in at most one tier. Killers not listed here use only general.yaml.
+assignments:
+  s-tier:
+    - the_nurse
+    - the_blight
+  a-tier:
+    - the_spirit
+    - the_hillbilly              # Moved up from B Tier in v1.1.0
+    - the_artist
+  b-tier:
+    - the_huntress
+    - the_mastermind
+    - the_oni
+  c-tier:
+    - the_trapper
+    - the_wraith

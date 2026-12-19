@@ -1,0 +1,13 @@
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${RBD_PORT:-4321}:4321"
+    volumes:
+      - "${RBD_WORKSPACE_PATH:-./examples/sample-league}:/workspace"
+    environment:
+      - PORT=4321
+      - CHOKIDAR_USEPOLLING=${CHOKIDAR_USEPOLLING:-false}
+    restart: unless-stopped

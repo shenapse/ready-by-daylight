@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Cloudflare / Wrangler
+.wrangler/
+.dev.vars
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Synced DbD binary icon assets (kept out of MIT git repository)
+.cache/
+assets-cache/
+apps/web/public/game-icons/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+coverage/

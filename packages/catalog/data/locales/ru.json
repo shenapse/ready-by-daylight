@@ -1,0 +1,48 @@
+{
+  "chapters": {
+    "base_game": "Базовая игра"
+  },
+  "killers": {
+    "the_trapper": "Охотник",
+    "the_wraith": "Призрак",
+    "the_hillbilly": "Деревенщина",
+    "the_nurse": "Медсестра",
+    "the_shape": "Тень",
+    "the_hag": "Ведьма",
+    "the_doctor": "Доктор",
+    "the_huntress": "Охотница",
+    "the_spirit": "Дух",
+    "the_blight": "Мор",
+    "the_artist": "Художница",
+    "the_mastermind": "Кукловод"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Крепкий орешек",
+    "sprint_burst": "Спринтер",
+    "lithe": "Гибкость",
+    "adrenaline": "Адреналин",
+    "unbreakable": "Несокрушимый",
+    "decisive_strike": "Решающий удар",
+    "borrowed_time": "Одолженное время",
+    "scourge_hook_pain_resonance": "Секущий крюк: Резонанс боли",
+    "pop_goes_the_weasel": "Чертик из табакерки",
+    "corrupt_intervention": "Вмешательство скверны",
+    "hex_ruin": "Порча: Погибель",
+    "hex_no_one_escapes_death": "Порча: Никому не скрыться от смерти"
+  },
+  "items": {
+    "camping_aid_kit": "Походная аптечка",
+    "worn_out_tools": "Изношенные инструменты",
+    "flashlight": "Фонарик"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Жертвенный оберег"
+  },
+  "maps": {
+    "coal_tower": "Угольная башня",
+    "wreckers_yard": "Свалка"
+  }
+}

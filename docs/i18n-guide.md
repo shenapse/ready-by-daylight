@@ -1,0 +1,41 @@
+# Ready by Daylight — Translator & Internationalization (`i18n`) Guide
+
+Ready by Daylight separates localization into three clean, contributor-friendly layers so adding a new language requires **zero application logic edits**.
+
+---
+
+## 1. Three Localization Layers
+
+1. **Application UI Strings (`apps/web/src/i18n/locales/<locale>.json`):**
+   - Plain, flat-namespaced JSON files containing UI labels, button text, accessibility hints, and rule-violation message templates (`{{perk}}`, `{{limit}}`, `{{killer}}`).
+   - Built-in locales:
+     - `en` (English — source of truth)
+     - `ja` (日本語 — Japanese)
+2. **DbD Master Game Catalog (`packages/catalog/data/locales/<locale>.json`):**
+   - Official *Dead by Daylight* names for Killers, Survivors, Perks, Items, Item Add-ons, Power Add-ons, Offerings, Maps, and Chapters, keyed by canonical entity slug (`dead_hard`, `the_nurse`, etc.).
+   - Pre-populated across official DbD languages (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`), with automatic fallback to `en` if a newly released chapter lacks a translation.
+3. **Organizer-Authored Content (`LocalizedText` in YAML & Changelogs):**
+   - Organizers can write notes, ruleset names, tier titles, and changelogs as either a single string:
+     ```yaml
+     notes: "Only brown add-ons permitted."
+     ```
+     or a locale map:
+     ```yaml
+     notes:
+       en: "Only brown add-ons permitted."
+       ja: "コモン（茶）アドオンのみ使用可能。"
+     ```
+   - `resolveLocalizedText(value, activeLocale, fallbackLocale = 'en')` automatically picks the best match.
+
+---
+
+## 2. How to Add a New UI Language
+
+1. Copy [`apps/web/src/i18n/locales/en.json`](../apps/web/src/i18n/locales/en.json) to `apps/web/src/i18n/locales/<bcp47-code>.json` (for example `ko.json` or `fr.json`).
+2. Translate the values while keeping `{{placeholder}}` tokens intact.
+3. Register the locale metadata (`code`, `nativeName`, `direction`) in `apps/web/src/i18n/index.ts`.
+4. Run validation from the repository root:
+   ```bash
+   pnpm i18n:check
+   ```
+   This script verifies key parity, ensures no `{{placeholder}}` tokens were dropped or mistyped, and checks catalog locale integrity.

@@ -1,0 +1,27 @@
+{
+  "name": "@rbd/sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "rbd": "./dist/cli.mjs"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.ts serve ../../examples/sample-league --port 4321",
+    "build": "tsc -p tsconfig.json --noEmit && esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --tsconfig=tsconfig.bundle.json --banner:js=\"#!/usr/bin/env node\" --outfile=dist/cli.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.8",
+    "@hono/node-ws": "^1.1.2",
+    "@rbd/catalog": "workspace:*",
+    "@rbd/core": "workspace:*",
+    "chokidar": "^4.0.3",
+    "fflate": "^0.8.2",
+    "hono": "^4.7.2",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4"
+  }
+}

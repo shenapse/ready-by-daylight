@@ -1,0 +1,732 @@
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer, request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { unpackBundleZip } from '@rbd/core';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { runCli } from '../src/cli.js';
+import {
+  createSandboxApp,
+  handleMcpJsonRpc,
+  type JsonRpcResponse,
+  readWorkspaceFromDisk,
+  runMcpStdioServer,
+  SandboxWorkspaceManager,
+  startSandboxServer,
+  writeWorkspaceToDisk,
+} from '../src/index.js';
+
+const SAMPLE = fileURLToPath(new URL('../../../examples/sample-league', import.meta.url));
+
+let temp: string;
+let dir: string;
+
+beforeEach(async () => {
+  temp = await mkdtemp(join(tmpdir(), 'rbd-sandbox-'));
+  dir = join(temp, 'workspace');
+  await cp(SAMPLE, dir, { recursive: true });
+});
+afterEach(() => rm(temp, { recursive: true, force: true }));
+
+const onDisk = (path: string): Promise<string> => readFile(join(dir, path), 'utf8');
+
+async function openManager(path = dir): Promise<SandboxWorkspaceManager> {
+  const manager = await SandboxWorkspaceManager.open(path);
+  onTestFinished(() => manager.close());
+  return manager;
+}
+
+async function breakGeneral(): Promise<string> {
+  const original = await onDisk('general.yaml');
+  await writeFile(join(dir, 'general.yaml'), original.replace('- adrenaline ', '- adrenalin '));
+  return original;
+}
+
+describe('workspace files', () => {
+  it('reads YAML and Markdown only, without following links out of the workspace', async () => {
+    const expected = await readWorkspaceFromDisk(dir);
+    expect(Object.keys(expected)).toContain('tiers/s-tier.yaml');
+
+    await writeFile(join(temp, 'secret.yaml'), 'secret: true');
+    await mkdir(join(dir, '.git'));
+    await mkdir(join(dir, 'node_modules'));
+    await writeFile(join(dir, '.git/config.yaml'), 'x');
+    await writeFile(join(dir, 'node_modules/a.yaml'), 'x');
+    await writeFile(join(dir, '.hidden.yaml'), 'x');
+    await writeFile(join(dir, 'notes.txt'), 'x');
+    await symlink(join(temp, 'secret.yaml'), join(dir, 'secret.yaml'));
+    await symlink(temp, join(dir, 'outside'));
+    await symlink(dir, join(dir, 'loop'));
+    await symlink(join(dir, '.git'), join(dir, 'git'));
+    await symlink(join(dir, 'missing.yaml'), join(dir, 'dangling.yaml'));
+    expect(await readWorkspaceFromDisk(dir)).toEqual(expected);
+
+    await symlink(join(dir, 'pool.yaml'), join(dir, 'linked.yaml'));
+    expect((await readWorkspaceFromDisk(dir))['linked.yaml']).toBe(expected['pool.yaml']);
+  });
+
+  it('writes changes, creates folders and deletes removed files', async () => {
+    const files = await readWorkspaceFromDisk(dir);
+    const next: Record<string, string> = { ...files, 'new/deep/a.md': 'hello' };
+    delete next['pool.yaml'];
+    await writeWorkspaceToDisk(dir, next, files);
+    expect(await readWorkspaceFromDisk(dir)).toEqual(next);
+  });
+
+  it('never writes outside the workspace', async () => {
+    await symlink(temp, join(dir, 'outside'));
+    for (const path of ['../evil.yaml', '/evil.yaml', '.git/evil.yaml', 'evil.sh', 'outside/evil.yaml']) {
+      await expect(writeWorkspaceToDisk(dir, { 'ok.yaml': 'ok', [path]: 'x' })).rejects.toThrow();
+    }
+    expect(Object.keys(await readWorkspaceFromDisk(temp))).not.toContain('evil.yaml');
+    // Nothing is written unless every path is acceptable.
+    expect(await readWorkspaceFromDisk(dir)).not.toHaveProperty('ok.yaml');
+  });
+});
+
+describe('SandboxWorkspaceManager', () => {
+  it('loads the sample league without problems', async () => {
+    const { snapshot } = await openManager(SAMPLE);
+    expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [] });
+    expect(snapshot.lastGoodRuleset?.slug).toBe('sample-league');
+    expect(snapshot.baselineRuleset).toBe(snapshot.lastGoodRuleset);
+  });
+
+  it('keeps the last good ruleset while the files have errors', async () => {
+    const manager = await openManager();
+    const good = manager.snapshot.lastGoodRuleset;
+    const original = await breakGeneral();
+    const broken = await manager.refresh();
+    expect(broken.compileResult).toMatchObject({ ok: false, ruleset: null });
+    expect(broken.compileResult.diagnostics[0]).toMatchObject({
+      file: 'general.yaml',
+      suggestions: expect.arrayContaining(['adrenaline']),
+    });
+    expect(broken.lastGoodRuleset).toBe(good);
+    expect(broken.revision).toBe(2);
+    await expect(manager.snapshotBaseline()).rejects.toThrow(/errors/);
+
+    await writeFile(join(dir, 'general.yaml'), original);
+    expect((await manager.refresh()).compileResult.ok).toBe(true);
+  });
+
+  it('notifies once per mutation, not again when the watcher sees the write', async () => {
+    const manager = await openManager();
+    await manager.startWatching();
+    const listener = vi.fn();
+    manager.onUpdate(listener);
+    await manager.applyMutation((files) => ({ ...files, 'killers/the_oni.yaml': 'killer: the_oni\n' }));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(manager.snapshot.revision).toBe(2);
+  });
+
+  it('builds mutations on edits it has not seen yet', async () => {
+    const manager = await openManager();
+    const edited = '# edited by hand\nuntil_chapter: chapter_34\n';
+    await writeFile(join(dir, 'pool.yaml'), edited);
+    const { changedFiles } = await manager.applyMutation((files) => ({
+      ...files,
+      'killers/the_oni.yaml': 'killer: the_oni\n',
+    }));
+    expect(changedFiles).toEqual(['killers/the_oni.yaml']);
+    expect(await onDisk('pool.yaml')).toBe(edited);
+    expect(manager.snapshot.files['pool.yaml']).toBe(edited);
+  });
+
+  it('leaves the files alone when a mutation fails', async () => {
+    const manager = await openManager();
+    const before = await readWorkspaceFromDisk(dir);
+    await expect(
+      manager.applyMutation(() => {
+        throw new Error('nope');
+      }),
+    ).rejects.toThrow('nope');
+    expect(await readWorkspaceFromDisk(dir)).toEqual(before);
+    expect((await manager.refresh()).revision).toBe(1);
+  });
+
+  it('picks up edits, new files and deletions while watching', async () => {
+    const manager = await openManager();
+    await manager.startWatching();
+    await writeFile(join(dir, 'changelog/v1.2.0.md'), '---\nversion: "v1.2.0"\n---\nNew');
+    await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.2.0'), 3000);
+    await rm(join(dir, 'changelog/v1.2.0.md'));
+    await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.1.0'), 3000);
+  });
+});
+
+describe('MCP', () => {
+  let manager: SandboxWorkspaceManager;
+  beforeEach(async () => {
+    manager = await SandboxWorkspaceManager.open(dir);
+  });
+
+  const rpc = async (method: string, params?: unknown): Promise<any> => {
+    const response = (await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method, params }, manager)) as any;
+    return response.result ?? response.error;
+  };
+  const callRaw = (name: string, args?: object) => rpc('tools/call', { name, arguments: args });
+  const call = async (name: string, args?: object): Promise<any> => {
+    const { content, isError } = await callRaw(name, args);
+    expect(isError, content[0].text).toBeUndefined();
+    return JSON.parse(content[0].text);
+  };
+
+  it('negotiates the protocol version', async () => {
+    for (const [requested, agreed] of [
+      ['2024-11-05', '2024-11-05'],
+      ['2025-03-26', '2025-03-26'],
+      ['2099-01-01', '2025-03-26'],
+    ]) {
+      expect(await rpc('initialize', { protocolVersion: requested })).toMatchObject({
+        protocolVersion: agreed,
+        capabilities: { tools: {}, resources: {} },
+        serverInfo: { name: 'rbd-sandbox' },
+      });
+    }
+    expect(await rpc('ping')).toEqual({});
+  });
+
+  it('follows JSON-RPC for notifications, batches and malformed requests', async () => {
+    const send = (message: unknown) => handleMcpJsonRpc(message, manager);
+    expect(await send({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeNull();
+    expect(await send([{ jsonrpc: '2.0', method: 'notifications/initialized' }])).toBeNull();
+    expect(await send({ jsonrpc: '2.0', id: 1, result: {} })).toBeNull();
+    expect(
+      await send([
+        { jsonrpc: '2.0', id: 'a', method: 'ping' },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 0, method: 'nope' },
+      ]),
+    ).toMatchObject([{ id: 'a', result: {} }, { id: 0, error: { code: -32601 } }]);
+    for (const bad of [[], null, 'x', {}, { jsonrpc: '1.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: null, method: 'ping' }]) {
+      expect(await send(bad)).toMatchObject({ error: { code: -32600 } });
+    }
+    expect(await rpc('tools/call', { name: 'nope' })).toMatchObject({ code: -32602 });
+    expect(await rpc('toString')).toMatchObject({ code: -32601 });
+  });
+
+  it('lists every tool with an object schema', async () => {
+    const { tools } = await rpc('tools/list');
+    expect(tools.map((tool: any) => tool.name)).toEqual([
+      'catalog_search',
+      'workspace_status',
+      'workspace_validate',
+      'read_workspace_file',
+      'explain_killer_rules',
+      'check_build',
+      'mutate_pool',
+      'mutate_killer_tier',
+      'mutate_entity_rule',
+      'mutate_combo_rule',
+      'mutate_team_constraints',
+      'mutate_killer_settings',
+      'diff_workspace',
+      'export_rulebook',
+    ]);
+    for (const { description, inputSchema } of tools) {
+      expect(description).toBeTruthy();
+      expect(inputSchema.type).toBe('object');
+    }
+    const schemaOf = (name: string) => tools.find((tool: any) => tool.name === name).inputSchema;
+    expect(schemaOf('catalog_search').required).toEqual(['query']);
+    expect(schemaOf('mutate_entity_rule').required).toEqual(['scope', 'category', 'action', 'slugs']);
+  });
+
+  it('serves resources', async () => {
+    const { resources } = await rpc('resources/list');
+    expect(resources.map((resource: any) => resource.uri)).toEqual([
+      'rbd://workspace/manifest',
+      'rbd://workspace/diagnostics',
+      'rbd://workspace/files',
+    ]);
+    const read = async (uri: string) => (await rpc('resources/read', { uri })).contents[0].text;
+    expect(await read('rbd://workspace/manifest')).toBe(await onDisk('manifest.yaml'));
+    expect(JSON.parse(await read('rbd://workspace/diagnostics'))).toMatchObject({ ok: true, errorCount: 0 });
+    expect(JSON.parse(await read('rbd://workspace/files'))).toEqual(await readWorkspaceFromDisk(dir));
+    expect(await rpc('resources/read', { uri: 'rbd://nope' })).toMatchObject({ code: -32002 });
+  });
+
+  it('searches the catalog in Japanese', async () => {
+    const { results } = await call('catalog_search', { query: 'アドレナリン', locale: 'ja', category: 'perk' });
+    expect(results[0]).toMatchObject({ slug: 'adrenaline', displayName: 'アドレナリン' });
+  });
+
+  it('reports status, diagnostics and file contents', async () => {
+    expect(await call('workspace_status')).toMatchObject({
+      ok: true,
+      errorCount: 0,
+      ruleset: {
+        slug: 'sample-league',
+        pool: { untilChapter: 'chapter_34', disabled: { killers: ['the_skull_merchant'] } },
+        tiers: [{ slug: 's-tier', killers: ['the_nurse', 'the_blight'] }, {}, {}, {}],
+      },
+    });
+    expect((await callRaw('read_workspace_file', { path: 'tiers/s-tier.yaml' })).content[0].text).toBe(
+      await onDisk('tiers/s-tier.yaml'),
+    );
+    expect(await callRaw('read_workspace_file', { path: '../secret.yaml' })).toMatchObject({ isError: true });
+
+    expect(await call('workspace_validate')).toMatchObject({ ok: true, diagnostics: [] });
+    await breakGeneral();
+    const { ok, diagnostics } = await call('workspace_validate');
+    expect(ok).toBe(false);
+    expect(diagnostics[0]).toMatchObject({
+      file: 'general.yaml',
+      line: expect.any(Number),
+      column: expect.any(Number),
+      suggestions: expect.arrayContaining(['adrenaline']),
+    });
+    expect((await call('workspace_status')).usingLastGood).toBe(true);
+  });
+
+  it('explains which file decided each rule for the Nurse', async () => {
+    const nurse = await call('explain_killer_rules', {
+      killerSlug: 'the_nurse',
+      entitySlugs: ['unbreakable', 'deliverance', 'adrenaline', 'deadlock', 'coal_tower', 'dead_hrd'],
+    });
+    expect(nurse).toMatchObject({ status: 'allowed', tier: { slug: 's-tier', name: 'S Tier' } });
+    const perks = Object.fromEntries(nurse.rules.survivor_perks.entities.map((e: any) => [e.slug, e]));
+    expect(perks.unbreakable).toMatchObject({ status: 'allowed', provenance: { file: 'tiers/s-tier.yaml' } });
+    expect(perks.deliverance).toMatchObject({ status: 'allowed', provenance: { file: 'killers/the_nurse.yaml' } });
+    expect(perks.adrenaline).toMatchObject({
+      status: 'banned',
+      provenance: { file: 'general.yaml', reason: 'Decides endgames on its own' },
+    });
+    expect(nurse.rules.killer_perks.entities[0]).toMatchObject({ slug: 'deadlock', status: 'banned' });
+    expect(nurse.rules.maps.entities[0]).toMatchObject({ slug: 'coal_tower', status: 'allowed' });
+    expect(nurse.unmatchedEntities).toMatchObject([
+      { slug: 'dead_hrd', suggestions: expect.arrayContaining(['dead_hard']) },
+    ]);
+    expect(nurse.teamConstraints.provenance['item_type_caps.flashlight'].file).toBe('killers/the_nurse.yaml');
+
+    // The compact form still accounts for every entity.
+    const { rules } = await call('explain_killer_rules', { killerSlug: 'the_nurse', locale: 'ja' });
+    const { counts, groups } = rules.killer_perks;
+    expect(groups.flatMap((group: any) => group.slugs)).toHaveLength(counts.allowed + counts.banned + counts.outOfPool);
+
+    const unknown = await callRaw('explain_killer_rules', { killerSlug: 'nurse' });
+    expect(unknown.isError).toBe(true);
+    expect(JSON.parse(unknown.content[0].text).suggestions).toContain('the_nurse');
+  });
+
+  it('bans a perk on disk, keeps every comment, and shows it in the diff and build check', async () => {
+    const build = { mode: 'solo_survivor', againstKillerSlug: 'the_wraith', survivor: { perks: ['kindred'] } };
+    expect(await call('check_build', { build })).toMatchObject({ isValid: true, violations: [] });
+    expect(await call('diff_workspace')).toMatchObject({ hasChanges: false });
+
+    const before = await onDisk('general.yaml');
+    const result = await call('mutate_entity_rule', {
+      scope: { kind: 'general' },
+      category: 'survivor_perks',
+      action: 'ban',
+      slugs: ['kindred'],
+    });
+    expect(result).toMatchObject({ changedFiles: ['general.yaml'], ok: true, diagnostics: [], revision: 2 });
+    const after = await onDisk('general.yaml');
+    expect(after.split('\n').filter((line) => !before.split('\n').includes(line))).toEqual(['      - kindred']);
+    expect(after.match(/#.*/g)).toEqual(before.match(/#.*/g));
+
+    expect(await call('check_build', { build, locale: 'ja' })).toMatchObject({
+      isValid: false,
+      violations: [{ code: 'perk_banned', entitySlugs: ['kindred'], provenance: { file: 'general.yaml' } }],
+    });
+    const diff = await call('diff_workspace');
+    expect(diff.hasChanges).toBe(true);
+    expect(diff.diff.general.rules.survivor_perks.nowBanned).toEqual(['kindred']);
+    // Inherited by almost every killer, but listed once.
+    expect(diff.summary.match(/Survivor perks now banned: Kindred/g)).toHaveLength(1);
+  });
+
+  it('runs the other mutations', async () => {
+    const edits: [string, object, string, RegExp][] = [
+      ['mutate_pool', { untilChapter: null, untilDate: '2025-01-01' }, 'pool.yaml', /until_date: "?2025-01-01/],
+      ['mutate_killer_tier', { killerSlug: 'the_oni', tierSlug: 'a-tier' }, 'tiers/assignment.yaml', /the_oni/],
+      [
+        'mutate_combo_rule',
+        { scope: { kind: 'tier', tierSlug: 'a-tier' }, role: 'survivor', teamWide: true, action: 'add', combo: ['kindred', 'bond'] },
+        'tiers/a-tier.yaml',
+        /\[ ?kindred, bond ?\]/,
+      ],
+      [
+        'mutate_team_constraints',
+        { scope: { kind: 'killer', killerSlug: 'the_trapper' }, maxPerkRepetition: 2, itemTypeCaps: { med_kit: 1 } },
+        'killers/the_trapper.yaml',
+        /max_perk_repetition: 2/,
+      ],
+      [
+        'mutate_killer_settings',
+        { killerSlug: 'the_wraith', notes: { en: 'Hi' }, powerAddonBanRarities: ['rare'] },
+        'killers/the_wraith.yaml',
+        /ban_rarities: \[ ?rare ?\]/,
+      ],
+    ];
+    for (const [tool, args, file, text] of edits) {
+      expect(await call(tool, args), tool).toMatchObject({ ok: true, changedFiles: [file] });
+      expect(await onDisk(file)).toMatch(text);
+    }
+    expect(manager.snapshot.compileResult.ruleset?.killers.the_oni?.tierSlug).toBe('a-tier');
+  });
+
+  it('returns tool errors the model can act on', async () => {
+    const before = await readWorkspaceFromDisk(dir);
+    const typo = await callRaw('mutate_entity_rule', {
+      scope: { kind: 'general' },
+      category: 'survivor_perks',
+      action: 'ban',
+      slugs: ['kindrd'],
+    });
+    expect(typo.isError).toBe(true);
+    expect(JSON.parse(typo.content[0].text)).toMatchObject({ error: 'unknown_slug', suggestions: expect.arrayContaining(['kindred']) });
+    const invalid = await callRaw('mutate_team_constraints', { scope: { kind: 'general' }, itemTypeCaps: { medkit: 1 } });
+    expect(invalid.isError).toBe(true);
+    expect(await readWorkspaceFromDisk(dir)).toEqual(before);
+  });
+
+  it('exports the rulebook, but not while there are errors', async () => {
+    const { content } = await callRaw('export_rulebook', { locale: 'ja' });
+    expect(content[0].text).toContain('サンプルリーグ シーズン2');
+    await breakGeneral();
+    expect(await callRaw('export_rulebook')).toMatchObject({ isError: true });
+    expect(await callRaw('explain_killer_rules', { killerSlug: 'the_nurse' })).not.toHaveProperty('isError');
+  });
+
+  it('speaks newline-delimited JSON over stdio', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const done = runMcpStdioServer(manager, { input, output });
+    const search = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'catalog_search', arguments: { query: 'アドレナリン\u2028' } },
+    });
+    const bytes = Buffer.from(
+      `{"jsonrpc":"2.0","id":1,"method":"ping"}\r\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n\nnot json\n${search}`,
+    );
+    // One byte at a time, splitting every multi-byte character.
+    for (const byte of bytes) input.write(Buffer.from([byte]));
+    input.end();
+    await done;
+    const lines = (output.read() as Buffer).toString('utf8').trimEnd().split('\n');
+    const responses = lines.map((line) => JSON.parse(line) as JsonRpcResponse);
+    expect(responses).toMatchObject([
+      { id: 1, result: {} },
+      { id: null, error: { code: -32700 } },
+      { id: 2, result: { content: [{ text: expect.stringContaining('"adrenaline"') }] } },
+    ]);
+  });
+});
+
+describe('HTTP server', () => {
+  async function openApp(options = {}) {
+    const manager = await openManager();
+    return { manager, ...createSandboxApp(manager, { webDistDir: join(temp, 'no-dist'), ...options }) };
+  }
+  const post = (body: unknown, headers: Record<string, string> = {}) => ({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+
+  it('reports health and state', async () => {
+    const { app } = await openApp();
+    expect(await (await app.request('/api/health')).json()).toEqual({ ok: true, mode: 'sandbox' });
+    const state = async () => (await (await app.request('/api/sandbox/state')).json()) as any;
+    expect(await state()).toMatchObject({
+      mode: 'sandbox',
+      revision: 1,
+      dirPath: dir,
+      files: expect.arrayContaining(['manifest.yaml']),
+      rawFiles: { 'manifest.yaml': await onDisk('manifest.yaml') },
+      ok: true,
+      diagnostics: [],
+      ruleset: { slug: 'sample-league' },
+      usingLastGood: false,
+      diff: { hasChanges: false },
+    });
+    await breakGeneral();
+    expect(await state()).toMatchObject({ ok: false, usingLastGood: true, revision: 2, ruleset: { slug: 'sample-league' } });
+  });
+
+  it('serves files, explanations and build checks', async () => {
+    const { app } = await openApp();
+    expect(await (await app.request('/api/sandbox/file?path=killers/the_nurse.yaml')).json()).toEqual({
+      path: 'killers/the_nurse.yaml',
+      content: await onDisk('killers/the_nurse.yaml'),
+    });
+    expect((await app.request('/api/sandbox/file?path=../../etc/passwd')).status).toBe(404);
+    expect((await app.request('/api/sandbox/file')).status).toBe(400);
+
+    const explained = (await (await app.request('/api/sandbox/explain/the_nurse?locale=ja')).json()) as any;
+    expect(explained.rules.survivor_perks.entities.length).toBeGreaterThan(50);
+    expect(explained.maps.allowed).toHaveLength(2);
+    expect((await app.request('/api/sandbox/explain/nobody')).status).toBe(404);
+
+    const build = { mode: 'solo_killer', killer: { killerSlug: 'the_nurse', perks: ['deadlock'], addons: [] } };
+    expect(await (await app.request('/api/sandbox/check-build', post({ build }))).json()).toMatchObject({
+      isValid: false,
+      violations: [{ code: 'perk_banned' }],
+    });
+    expect((await app.request('/api/sandbox/check-build', post({ build: {} }))).status).toBe(400);
+  });
+
+  it('mutates, diffs against the baseline or an upload, and moves the baseline', async () => {
+    const { app } = await openApp();
+    const original = await readWorkspaceFromDisk(dir);
+    const zip = Buffer.from(await (await app.request('/api/sandbox/export/zip')).arrayBuffer());
+    const diff = async (init: RequestInit) => (await (await app.request('/api/sandbox/diff', init)).json()) as any;
+
+    const mutation = { type: 'killer_tier', killerSlug: 'the_oni', tierSlug: 's-tier' };
+    expect(await (await app.request('/api/sandbox/mutate', post(mutation))).json()).toMatchObject({
+      ok: true,
+      changedFiles: ['tiers/assignment.yaml'],
+    });
+    const tierChanges = [{ killerSlug: 'the_oni', fromTier: 'b-tier', toTier: 's-tier' }];
+    expect(await diff({ method: 'POST' })).toMatchObject({ against: 'baseline', diff: { tierChanges } });
+    expect(await diff(post({ files: original }))).toMatchObject({ against: 'upload', diff: { tierChanges } });
+    expect(await diff(post({ zipBase64: zip.toString('base64') }))).toMatchObject({ against: 'upload', diff: { tierChanges } });
+
+    expect((await app.request('/api/sandbox/snapshot', { method: 'POST' })).status).toBe(200);
+    expect(await diff({ method: 'POST' })).toMatchObject({ hasChanges: false });
+
+    expect((await app.request('/api/sandbox/diff', post({ files: {} }))).status).toBe(422);
+    expect((await app.request('/api/sandbox/diff', post({ zipBase64: 'AAAA' }))).status).toBe(422);
+    expect((await app.request('/api/sandbox/mutate', post({ type: 'nope' }))).status).toBe(400);
+    expect((await app.request('/api/sandbox/mutate', { method: 'POST', body: '{' })).status).toBe(400);
+  });
+
+  it('exports zip, JSON and Markdown', async () => {
+    const { app } = await openApp();
+    const zip = await app.request('/api/sandbox/export/zip');
+    expect(zip.headers.get('Content-Type')).toBe('application/zip');
+    expect(zip.headers.get('Content-Disposition')).toBe('attachment; filename="sample-league.zip"');
+    expect(unpackBundleZip(new Uint8Array(await zip.arrayBuffer()))).toEqual(await readWorkspaceFromDisk(dir));
+
+    const json = await app.request('/api/sandbox/export/json');
+    expect(json.headers.get('Content-Disposition')).toContain('sample-league.json');
+    expect(await json.json()).toMatchObject({ kind: 'compiled', slug: 'sample-league' });
+
+    const markdown = await app.request('/api/sandbox/export/markdown?locale=ja');
+    expect(markdown.headers.get('Content-Type')).toBe('text/markdown; charset=utf-8');
+    expect(await markdown.text()).toContain('サンプルリーグ シーズン2');
+
+    await breakGeneral();
+    expect((await app.request('/api/sandbox/export/markdown')).status).toBe(409);
+    expect((await app.request('/api/sandbox/export/json')).status).toBe(409);
+  });
+
+  it('serves MCP over HTTP', async () => {
+    const { app } = await openApp();
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    expect(await (await app.request('/mcp', post(ping))).json()).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
+    expect(await (await app.request('/mcp', post([ping, { ...ping, id: 2 }]))).json()).toHaveLength(2);
+
+    const notified = await app.request('/mcp', post({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    expect(notified.status).toBe(202);
+    expect(await notified.text()).toBe('');
+
+    const malformed = await app.request('/mcp', { method: 'POST', body: '{' });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({ id: null, error: { code: -32700 } });
+
+    expect(await (await app.request('/mcp')).json()).toMatchObject({ name: 'rbd-sandbox', endpoint: '/mcp' });
+    expect((await app.request('/mcp', { headers: { Accept: 'text/event-stream' } })).status).toBe(405);
+  });
+
+  it('rejects other web sites and rebound host names', async () => {
+    const { app } = await openApp({ allowedHosts: ['sandbox.example.com'] });
+    const status = async (headers: Record<string, string>) => (await app.request('/api/sandbox/state', { headers })).status;
+    expect(await status({ Origin: 'https://evil.example' })).toBe(403);
+    expect(await status({ Origin: 'null' })).toBe(403);
+    expect(await status({ Host: 'evil.example:4321', Origin: 'http://evil.example:4321' })).toBe(403);
+    expect(await status({ Host: 'evil.example:4321' })).toBe(403);
+    expect(await status({ Host: 'localhost:4321', Origin: 'http://localhost:5173' })).toBe(200);
+    expect(await status({ Host: '192.168.1.5:4321', Origin: 'http://192.168.1.5:4321' })).toBe(200);
+    expect(await status({ Host: '[::1]:4321' })).toBe(200);
+    expect(await status({ Host: 'sandbox.example.com', Origin: 'https://sandbox.example.com' })).toBe(200);
+  });
+
+  it('shows a status page, with file content escaped, until the web app is built', async () => {
+    await writeFile(join(dir, '<img src=x>.yaml'), 'x: 1');
+    const { app } = await openApp();
+    const page = await (await app.request('/')).text();
+    expect(page).toContain('Sample League Season 2');
+    expect(page).toContain('/mcp');
+    expect(page).toContain('/api/sandbox/export/zip');
+    expect(page).toContain('&lt;img src=x&gt;.yaml');
+    expect(page).not.toContain('<img');
+    expect((await app.request('/missing')).status).toBe(404);
+  });
+
+  it('serves the built web app with an SPA fallback', async () => {
+    const webDistDir = join(temp, 'dist');
+    await mkdir(join(webDistDir, 'assets'), { recursive: true });
+    await writeFile(join(webDistDir, 'index.html'), '<title>Studio</title>');
+    await writeFile(join(webDistDir, 'assets/app.js'), 'run()');
+    await writeFile(join(temp, 'secret.txt'), 'secret');
+    const { app } = await openApp({ webDistDir });
+    for (const path of ['/', '/killers/the_nurse']) {
+      expect(await (await app.request(path)).text()).toBe('<title>Studio</title>');
+    }
+    const script = await app.request('/assets/app.js');
+    expect(script.headers.get('Content-Type')).toContain('javascript');
+    expect(await script.text()).toBe('run()');
+    expect((await app.request('/assets/missing.js')).status).toBe(404);
+    expect((await app.request('/api/missing')).headers.get('Content-Type')).toContain('json');
+    const escaped = await app.request('/%2e%2e%2fsecret.txt');
+    expect(escaped.status).toBe(404);
+  });
+
+  it('pushes updates over a real WebSocket', async () => {
+    const manager = await SandboxWorkspaceManager.open(dir);
+    const server = await startSandboxServer(manager, { port: 0, webDistDir: join(temp, 'no-dist') });
+    onTestFinished(() => server.close());
+    const messages: any[] = [];
+    const socket = new WebSocket(`${server.url.replace('http', 'ws')}/ws`);
+    socket.onmessage = ({ data }) => void messages.push(JSON.parse(String(data)));
+    await vi.waitFor(() => expect(messages).toMatchObject([{ type: 'sandbox:update', revision: 1, ok: true }]), 3000);
+    await breakGeneral();
+    await vi.waitFor(() => expect(messages.at(-1)).toMatchObject({ type: 'sandbox:update', ok: false }), 3000);
+
+    const upgradeStatus = await new Promise<number | undefined>((done) => {
+      const request = httpRequest(`${server.url}/ws`, {
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Version': '13',
+          'Sec-WebSocket-Key': 'AAAAAAAAAAAAAAAAAAAAAA==',
+          Origin: 'https://evil.example',
+        },
+      });
+      request.on('response', (response) => done(response.statusCode));
+      request.on('upgrade', (response) => done(response.statusCode));
+      request.end();
+    });
+    expect(upgradeStatus).toBe(403);
+  });
+});
+
+describe('rbd CLI', () => {
+  async function rbd(...argv: string[]) {
+    let stdout = '';
+    let stderr = '';
+    const code = await runCli(argv, {
+      stdout: (text) => void (stdout += text),
+      stderr: (text) => void (stderr += text),
+    });
+    return { code, stdout, stderr };
+  }
+
+  it('explains itself and rejects bad usage', async () => {
+    expect(await rbd('--help')).toMatchObject({ code: 0, stdout: expect.stringContaining('rbd publish') });
+    expect(await rbd('validate', '--help')).toMatchObject({ code: 0 });
+    expect(await rbd()).toMatchObject({ code: 2 });
+    expect(await rbd('nope')).toMatchObject({ code: 2, stderr: expect.stringContaining('nope') });
+    expect(await rbd('explain', dir)).toMatchObject({ code: 2, stderr: expect.stringContaining('--killer') });
+    expect(await rbd('validate', dir, '--nope')).toMatchObject({ code: 2 });
+    expect(await rbd('validate', join(temp, 'missing'))).toMatchObject({ code: 1 });
+  });
+
+  it('init creates a valid ruleset and never overwrites one', async () => {
+    const target = join(temp, 'my-cup');
+    expect((await rbd('init', target, '--name', 'My Cup')).code).toBe(0);
+    expect(await readFile(join(target, 'manifest.yaml'), 'utf8')).toMatch(/slug: "my-cup"\nname: "My Cup"/);
+    expect(await rbd('validate', target)).toMatchObject({ code: 0, stdout: '0 errors, 0 warnings\n' });
+    expect(await rbd('init', target)).toMatchObject({ code: 1, stderr: expect.stringContaining('already contains') });
+  });
+
+  it('validate exits with 1 on errors', async () => {
+    expect((await rbd('validate', dir)).code).toBe(0);
+    await breakGeneral();
+    const text = await rbd('validate', dir);
+    expect(text.code).toBe(1);
+    expect(text.stdout).toMatch(/^general\.yaml:\d+:\d+: error: .*adrenaline/);
+    const json = await rbd('validate', dir, '--json');
+    expect(json.code).toBe(1);
+    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, errorCount: 1 });
+  });
+
+  it('explain shows the deciding file', async () => {
+    const { code, stdout } = await rbd('explain', dir, '--killer', 'the_nurse', '--entity', 'unbreakable');
+    expect(code).toBe(0);
+    expect(stdout).toContain('Tier: S Tier [s-tier]');
+    expect(stdout).toContain('allowed - Unbreakable [unbreakable] - tiers/s-tier.yaml (Counterplay to slugging');
+    expect(await rbd('explain', dir, '--killer', 'nurse')).toMatchObject({ code: 1, stderr: expect.stringContaining('the_nurse') });
+  });
+
+  it('diff compares two folders', async () => {
+    expect(await rbd('diff', SAMPLE, dir)).toMatchObject({ code: 0, stdout: 'No changes.\n' });
+    const manager = await openManager();
+    await handleMcpJsonRpc(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mutate_killer_tier', arguments: { killerSlug: 'the_oni', tierSlug: 'c-tier' } } },
+      manager,
+    );
+    expect((await rbd('diff', SAMPLE, dir)).stdout).toContain('Tier: b-tier -> c-tier');
+    expect(JSON.parse((await rbd('diff', SAMPLE, dir, '--json')).stdout).tierChanges).toHaveLength(1);
+  });
+
+  it('export writes every format', async () => {
+    const out = join(temp, 'out.zip');
+    expect((await rbd('export', dir, '--out', out)).code).toBe(0);
+    expect(unpackBundleZip(new Uint8Array(await readFile(out)))).toEqual(await readWorkspaceFromDisk(dir));
+    expect(JSON.parse((await rbd('export', dir, '--format', 'json')).stdout).slug).toBe('sample-league');
+    expect((await rbd('export', dir, '--format', 'markdown')).stdout).toContain('# Sample League Season 2');
+    expect((await rbd('export', dir, '--format', 'text', '--locale', 'ja')).stdout).toContain('サンプルリーグ');
+    expect((await rbd('export', dir, '--format', 'pdf')).code).toBe(2);
+    await breakGeneral();
+    expect(await rbd('export', dir, '--out', out)).toMatchObject({ code: 1, stderr: expect.stringContaining('general.yaml:') });
+  });
+
+  it('import-bbd converts a legacy preset', async () => {
+    const source = join(temp, 'bbd.json');
+    const target = join(temp, 'imported');
+    await writeFile(
+      source,
+      JSON.stringify({
+        Name: 'Old League',
+        MaxPerkRepetition: 1,
+        Tiers: [{ Name: 'General' }],
+        KillerOverride: [{ Name: 'The Nurse', BalanceTiers: [0], SurvivorBalanceTiers: [0], KillerNotes: 'Careful' }],
+      }),
+    );
+    expect((await rbd('import-bbd', source, '--out', target)).code).toBe(0);
+    expect((await rbd('validate', target)).code).toBe(0);
+    expect(await readFile(join(target, 'killers/the_nurse.yaml'), 'utf8')).toContain('Careful');
+    expect((await rbd('import-bbd', source, '--out', target)).code).toBe(1);
+    expect((await rbd('import-bbd', source)).code).toBe(2);
+  });
+
+  it('publish sends the bundle and reports rejections', async () => {
+    const requests: { url?: string; authorization?: string; body: any }[] = [];
+    const api = createServer(async (request, response) => {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      requests.push({ url: request.url, authorization: request.headers.authorization, body: JSON.parse(body) });
+      response.statusCode = requests.length === 1 ? 200 : 429;
+      response.end(JSON.stringify(requests.length === 1 ? { ok: true } : { error: 'rate_limited', message: 'Retry in 300 seconds' }));
+    });
+    await new Promise<void>((ready) => api.listen(0, '127.0.0.1', ready));
+    onTestFinished(() => void api.close());
+    const url = `http://127.0.0.1:${(api.address() as AddressInfo).port}/`;
+    const args = ['publish', dir, '--url', url, '--org', 'my-org', '--ruleset', 'cup', '--version', 'v2.0.0', '--api-key', 'rbd_live_x'];
+
+    expect(await rbd(...args, '--changelog', 'Notes')).toMatchObject({ code: 0, stdout: 'Published my-org/cup@v2.0.0\n' });
+    const [sent] = requests;
+    expect(sent).toMatchObject({
+      url: '/api/v1/orgs/my-org/rulesets/cup/publish',
+      authorization: 'Bearer rbd_live_x',
+      body: { versionTag: 'v2.0.0', changelogMd: 'Notes' },
+    });
+    expect(unpackBundleZip(new Uint8Array(Buffer.from(sent!.body.zipBase64, 'base64')))).toEqual(await readWorkspaceFromDisk(dir));
+    expect(await rbd(...args)).toMatchObject({ code: 1, stderr: expect.stringContaining('Retry in 300 seconds') });
+
+    await breakGeneral();
+    expect((await rbd(...args)).code).toBe(1);
+    expect(requests).toHaveLength(2);
+  });
+});

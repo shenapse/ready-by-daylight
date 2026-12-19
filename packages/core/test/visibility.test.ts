@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { exportRulesetText, projectPublicRuleset, validateBuild } from '../src/index.js';
+import { catalog, compile, TIERS, workspace } from './fixture.js';
+
+const ALL = {
+  showGeneralRules: true,
+  showTiers: true,
+  showTierAssignments: true,
+  showKillerOverrides: true,
+  allowDataDownload: true,
+};
+
+const files = workspace({
+  'pool.yaml': 'disabled_perks: [wicked]\n',
+  'general.yaml': `
+notes: "Check the S-Tier page."
+team_constraints: { max_perk_repetition: 1 }
+survivor:
+  perks:
+    ban:
+      - adrenaline # Private rationale
+  combo_perks_ban: [[lithe, balanced_landing]]
+`,
+  'tiers/assignment.yaml': TIERS,
+  'tiers/s-tier.yaml': 'notes: secret tier note\nsurvivor:\n  perks: { ban: [bond] }\n  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1 } }\n',
+  'killers/the_nurse.yaml': 'notes: { en: "Our only s tier killer", ja: "Sティアのキラー" }\nkiller_perks: { ban: [eruption] }\n',
+  'changelog/v1.md': '---\nversion: v1\ntitle: "S Tier update"\n---\nMoved Nurse to **S-Tier**, not frostiers.\n',
+});
+const compiled = compile(files, { hotfix: { bannedItems: ['flashlight'], reason: 'S Tier exploit' } });
+
+describe('projectPublicRuleset', () => {
+  it('uses safe defaults: tiers hidden, no downloads', () => {
+    expect(projectPublicRuleset(compiled).visibility).toEqual({
+      ...ALL,
+      showTiers: false,
+      showTierAssignments: false,
+      allowDataDownload: false,
+    });
+  });
+
+  it.each([{ showTiers: false }, { showTierAssignments: false }])('removes every trace of tiers with %o', (flag) => {
+    const projection = projectPublicRuleset(compiled, { ...ALL, ...flag });
+    const { visibility: _, ...payload } = projection;
+    const json = JSON.stringify(payload);
+    expect(json).not.toMatch(/s[\s_-]?tier\b/i);
+    expect(json).not.toMatch(/ティア/);
+    expect(json).not.toMatch(/tierSlug|tiers\/|"tier"|"killer"\s*,"file"|secret tier note|overrides/);
+    expect(projection.tiers).toBeUndefined();
+    expect(json).toContain('not frostiers');
+  });
+
+  it('keeps the effective rules players need', () => {
+    const { killers } = projectPublicRuleset(compiled, { showTiers: false });
+    const { the_nurse: source } = compiled.killers;
+    expect(killers.the_nurse!.rules.survivor_perks.banned).toEqual(source!.rules.survivor_perks.banned);
+    expect(killers.the_nurse!.teamConstraints).toMatchObject({ maxPerkRepetition: 1, itemTypeCaps: { med_kit: 1 } });
+  });
+
+  it('only names pool and hotfix layers while any layer is hidden', () => {
+    for (const hidden of ['showTiers', 'showGeneralRules', 'showKillerOverrides'] as const) {
+      const { killers } = projectPublicRuleset(compiled, { ...ALL, [hidden]: false });
+      const entries = Object.values(killers).flatMap((killer) =>
+        Object.values(killer.rules).flatMap((rules) => Object.values(rules.provenance!)),
+      );
+      expect(new Set(entries.map((entry) => entry.layer))).toEqual(new Set(['pool', 'hotfix']));
+      expect(killers.the_nurse!.teamConstraints.provenance).toBeUndefined();
+    }
+  });
+
+  it('does not reveal layers through combo order', () => {
+    const { killers } = projectPublicRuleset(compiled, { showTiers: false });
+    expect(killers.the_nurse!.survivorCombos).toEqual([
+      { perks: ['alert', 'kindred'] },
+      { perks: ['balanced_landing', 'lithe'] },
+    ]);
+  });
+
+  it('drops general rules when they are hidden', () => {
+    const projection = projectPublicRuleset(compiled, { showGeneralRules: false });
+    expect(projection.general).toBeUndefined();
+    expect(projection.baseline).toBeUndefined();
+  });
+
+  it('shows everything when fully public', () => {
+    const projection = projectPublicRuleset(compiled, ALL);
+    expect(projection.tiers!.map((tier) => tier.slug)).toEqual(['s-tier', 'a-tier']);
+    expect(projection.killers.the_nurse).toMatchObject({
+      tierSlug: 's-tier',
+      overrides: { rules: { killer_perks: { ban: ['eruption'] } } },
+    });
+    expect(projection.killers.the_nurse!.rules.survivor_perks.provenance!.adrenaline!.reason).toBe('Private rationale');
+  });
+
+  it('withholds YAML comments unless downloads are allowed', () => {
+    const projection = projectPublicRuleset(compiled, { ...ALL, allowDataDownload: false });
+    expect(JSON.stringify(projection)).not.toContain('Private rationale');
+    expect(projection.killers.the_nurse!.rules.survivor_perks.provenance!.adrenaline).toEqual({
+      status: 'banned',
+      layer: 'general',
+      file: 'general.yaml',
+    });
+  });
+
+  it('never copies the internal hotfix lists', () => {
+    expect(projectPublicRuleset(compiled).hotfix).toEqual({ reason: '[hidden] exploit', notes: undefined });
+  });
+
+  it('works with the validator and exporter', () => {
+    const projection = JSON.parse(JSON.stringify(projectPublicRuleset(compiled, { showGeneralRules: false })));
+    const build = {
+      mode: 'solo_survivor',
+      againstKillerSlug: 'the_nurse',
+      survivor: { perks: ['bond', 'wicked'], addons: [], item: 'flashlight' },
+    } as const;
+    const against = (slug: string | null) =>
+      validateBuild({ ...build, survivor: { ...build.survivor, perks: [...build.survivor.perks], addons: [] }, againstKillerSlug: slug }, projection, catalog).violations;
+    expect(against('the_nurse').map((v) => [v.code, v.provenance?.layer])).toEqual([
+      ['perk_banned', undefined],
+      ['perk_out_of_pool', 'pool'],
+      ['item_banned', 'hotfix'],
+    ]);
+    expect(against(null).map((v) => v.code)).toEqual(['perk_out_of_pool']);
+    expect(exportRulesetText(projection, { catalog })).not.toMatch(/tier/i);
+  });
+});

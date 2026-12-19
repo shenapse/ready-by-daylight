@@ -1,0 +1,127 @@
+# Ready by Daylight — System Architecture
+
+Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balancing and build-verification platform for *Dead by Daylight* (DbD), designed as a clean-sheet overhaul of *Balanced by Daylight*.
+
+---
+
+## 1. Architectural Pillars
+
+1. **Responsive Desktop & Mobile UX:** Touch-friendly bottom-sheet pickers on mobile (`<768px`) and high-density keyboard-driven command grids on desktop (`>=768px`), with `<1ms` client-side build validation.
+2. **Translator-Friendly Multi-Language Design:**
+   - Game entity catalog (`@rbd/catalog`) ships localized names across official DbD locales (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, etc.).
+   - Player & Organizer UI ships English (`en`) and Japanese (`ja`) out of the box with flat, validated JSON locale files so community contributors can add a language in a single PR.
+   - Organizer-authored notes and changelogs accept either a plain string or a localized map (`{ en: "...", ja: "..." }`) with deterministic fallback.
+3. **Human-Readable, Git-Native Multi-File YAML Balancing:**
+   - One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/<version>.md`).
+   - Canonical human-readable slugs (`dead_hard`, `the_nurse`, `med_kit`) instead of opaque integer IDs.
+   - Comment-preserving YAML CST mutations (`yaml` package) so LLM/MCP tools never strip human rationale comments.
+4. **Sandbox-First Authoring, Deliberate Production Publishing:**
+   - **Local Docker Sandbox (`@rbd/sandbox`):** Organizers iterate locally against Git-managed YAML files with live file watching, rule-provenance inspection, visual diffs, build testing, CLI (`rbd`), and an MCP server (`stdio` + HTTP `/mcp`) for natural-language editing via Claude Code, Cursor, Codex, or other LLM agents.
+   - **Production Platform (`@rbd/api` + `@rbd/web`):** Organizers authenticate via Discord OAuth2, register organizations (subject to Admin/Reviewer approval), invite collaborators, upload tested balancing bundles (or push via short-lived low-frequency API keys), preview structural diffs, manage update history, control public visibility projections, and apply emergency quick hotfixes.
+5. **Human-Only Public Surface & Server-Enforced Visibility:**
+   - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`).
+   - Cloudflare Turnstile verification mints a short-lived signed `HttpOnly` human-session cookie required by `/api/public/*` data routes, paired with edge sliding-window rate limiting.
+   - Server-side **Visibility Projection**: If an organization hides internal tier structure (exposing only per-killer effective rules) and disables raw downloads, hidden tier metadata is stripped server-side at publish/projection time and never sent over the wire.
+6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
+   - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Full Match / Squad** (1 Killer + 4 Survivors), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
+   - Build Sheet PNGs are rendered client-side via HTML5 Canvas 2D and embed compressed build + version metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)**, allowing drag-and-drop re-import directly from the image file.
+
+---
+
+## 2. Monorepo Structure (`pnpm` Workspaces)
+
+```text
+ready-by-daylight/
+├── docs/
+│   ├── architecture.md          # System architecture & deployment specification
+│   ├── balancing-schema.md      # Multi-file YAML balancing format & resolution semantics
+│   └── i18n-guide.md            # Guide for translators adding or updating UI/catalog locales
+├── packages/
+│   ├── catalog/                 # @rbd/catalog — DbD game entities, chapters, multi-lang names, SVG icons, sync script
+│   ├── core/                    # @rbd/core — YAML CST parser, Zod validation, compiler, provenance, validator, diff, BBD importer, exporters
+│   └── sheet/                   # @rbd/sheet — PNG iTXt metadata codec + Canvas 2D Build Sheet infographic renderer
+├── apps/
+│   ├── api/                     # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Rate Limit)
+│   ├── web/                     # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
+│   └── sandbox/                 # @rbd/sandbox — Local Docker server, chokidar watcher, WebSocket preview, CLI (`rbd`), MCP server
+├── examples/
+│   └── sample-league/           # Reference multi-file YAML balancing ruleset
+├── Dockerfile                   # Multi-stage Local Sandbox container image
+└── docker-compose.yml           # Local organizer sandbox launcher mounting ./examples/sample-league:/workspace
+```
+
+---
+
+## 3. Cloudflare Production Infrastructure
+
+| Concern | Cloudflare Primitive | Details |
+| :--- | :--- | :--- |
+| **Compute & Static Hosting** | **Cloudflare Workers (Static Assets)** | Single Worker deployment serving Vite SPA assets and `/api/*` Hono routes. |
+| **Relational Metadata** | **Cloudflare D1 (SQLite)** | Users, platform roles (`user`, `reviewer`, `admin`), org registration requests & review feedback, organizations, memberships, invite links, rulesets, version records, hotfix overlays, audit logs, and hashed short-lived API keys. |
+| **Object & Asset Storage** | **Cloudflare R2** | Private YAML `.zip` source bundles, immutable pre-compiled JSON projections per version, and synced WebP game iconography (`icons/...`). |
+| **Human Gate** | **Cloudflare Turnstile** | `POST /api/public/human-verify` validates Turnstile token and issues a signed `HttpOnly` cookie (`rbd_human`, 4h TTL). Automatic Turnstile test keys in local dev. |
+| **Abuse & API Throttling** | **Workers Rate Limiting + D1 Timestamps** | Edge rate limits on public endpoints; strict D1 atomic cooldown (`>= 300s` between writes, max TTL `24h`) for short-lived LLM publish API keys. |
+
+---
+
+## 4. Database Schema (Cloudflare D1)
+
+Core relational tables in `apps/api/migrations/0001_initial.sql`:
+
+- **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `created_at`, `updated_at`.
+- **`org_registration_requests`**: `id`, `applicant_user_id`, `proposed_slug`, `proposed_name`, `description`, `contact_url`, `applicant_notes`, `status` (`'pending' | 'approved' | 'rejected'`), `reviewer_user_id`, `review_feedback`, `created_at`, `reviewed_at`.
+- **`organizations`**: `id`, `slug` (unique), `name`, `description`, `contact_url`, `avatar_url`, `owner_user_id`, `created_at`, `updated_at`.
+- **`org_members`**: `(org_id, user_id)` PK, `role` (`'owner' | 'admin' | 'editor'`), `joined_at`.
+- **`org_invites`**: `id`, `org_id`, `token_hash` (unique), `role` (`'admin' | 'editor'`), `created_by_user_id`, `expires_at`, `max_uses`, `use_count`, `revoked_at`, `created_at`.
+- **`rulesets`**: `id`, `org_id`, `slug` (unique per org), `name`, `description`, `latest_version_id`, `is_listed` (boolean), `visibility_config_json`, `allow_data_download` (boolean), `created_at`, `updated_at`.
+- **`ruleset_versions`**: `id`, `ruleset_id`, `version_tag` (unique per ruleset, e.g. `v1.2.0`), `version_number` (monotonic integer), `content_hash`, `changelog_md` (JSON or string supporting multi-lang), `source_bundle_r2_key`, `compiled_ir_r2_key`, `hotfix_json` (nullable metadata if created via emergency hotfix), `published_by_user_id`, `published_via` (`'web_upload' | 'hotfix' | 'api_key'`), `created_at`.
+- **`org_api_keys`**: `id`, `org_id`, `ruleset_id` (optional scope), `name`, `key_prefix`, `key_hash` (SHA-256), `created_by_user_id`, `expires_at` (<= 24h from creation), `min_interval_seconds` (default `300`), `last_used_at`, `revoked_at`, `created_at`.
+- **`audit_logs`**: `id`, `actor_user_id`, `action`, `target_type`, `target_id`, `metadata_json`, `created_at`.
+
+---
+
+## 5. Security & Visibility Enforcement
+
+### 5.1 Public Visibility Projection
+An organization controls `VisibilityPolicy` on each ruleset:
+- `showGeneralRules: boolean`
+- `showTiers: boolean` (tier definitions and per-tier rule deltas)
+- `showTierAssignments: boolean` (which tier each killer belongs to)
+- `showKillerOverrides: boolean` (whether to distinguish killer overrides from inherited tier rules)
+- `allowDataDownload: boolean` (whether end users / other orgs can download structured YAML `.zip` / full IR JSON)
+
+When `showTiers` or `showTierAssignments` is `false`, `@rbd/core`'s `projectPublicRuleset(compiled, visibility)` produces a **Pre-Resolved Public Projection** containing only each killer's flattened effective allow/ban rules (plus general team rules if `showGeneralRules` is `true`), stripping all tier names, tier lists, and rule provenance pointers before the response leaves the Worker.
+
+### 5.2 Short-Lived Low-Frequency LLM Publish API Keys
+- Minted by Organization `owner` or `admin` with mandatory expiration (`1h`, `6h`, or `24h` max).
+- Plaintext token (`rbd_live_<random>`) is displayed once; only its SHA-256 digest is stored in D1.
+- Enforces atomic D1 rate-check: if `now - last_used_at < min_interval_seconds` (default 5 minutes / 300s), returns `429 Too Many Requests` with `Retry-After`.
+
+---
+
+## 6. Local Docker Sandbox & MCP Surface (`@rbd/sandbox`)
+
+Organizers run the sandbox locally against any Git repository of balancing YAML files:
+
+```bash
+docker compose up
+# Mounts ./my-balancing -> /workspace and serves http://localhost:4321
+```
+
+### Capabilities:
+1. **Live Watcher & WebSocket Push:** Watches `/workspace/**/*.yaml` and `/workspace/**/*.md`, recompiles on every save in `<20ms`, and broadcasts diagnostics + compiled IR to connected browser tabs.
+2. **Sandbox Browser Studio (`http://localhost:4321`):**
+   - Live YAML validation diagnostics with file path, line/column, and fuzzy slug suggestions.
+   - **Rule Provenance Inspector:** Click any Killer and entity to trace exactly which YAML file (`pool.yaml`, `general.yaml`, `tiers/<tier>.yaml`, or `killers/<killer>.yaml`) banned or allowed it.
+   - **Visual Structural Diff:** Compare `/workspace` against a baseline snapshot or uploaded JSON/zip.
+   - **Embedded Build Crafter Preview:** Full player build crafter & PNG Build Sheet generator running live against `/workspace`.
+   - **1-Click Exports:** Download `.zip` source bundle (for Production upload), localized Discord Markdown rulebook, or compiled JSON.
+3. **MCP Server (`rbd mcp` on `stdio` & `POST /mcp` JSON-RPC):**
+   - `catalog_search`: Fuzzy search killers, perks, items, addons, offerings, maps, and chapters across any supported language.
+   - `workspace_validate`: Validate `/workspace` and return structured errors/warnings.
+   - `explain_killer_rules`: Return effective rules and file-level provenance for a specific killer.
+   - `check_build`: Validate a solo or 4-survivor + killer match loadout against `/workspace`.
+   - `mutate_rule`: Comment-preserving YAML CST mutations (e.g., move killer tier, ban/allow perk in general/tier/killer scope, update chapter cutoff, set team item caps).
+   - `diff_workspace` & `export_rulebook`: Generate human-readable diffs and Discord Markdown dumps.
+4. **CLI (`rbd`):**
+   - `rbd init <dir>` / `rbd validate <dir>` / `rbd explain <dir> --killer <slug>` / `rbd diff <aDir> <bDir>` / `rbd export <dir> --format zip|json|markdown` / `rbd import-bbd <bbd.json> --out <dir>` / `rbd publish <dir>`.

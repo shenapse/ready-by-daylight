@@ -1,0 +1,115 @@
+# Ready by Daylight (`rbd`)
+
+**Ready by Daylight** is a UX-first, strictly data-driven competitive balancing and build-verification platform for *Dead by Daylight* (DbD) — a clean-sheet overhaul of *Balanced by Daylight*.
+
+---
+
+## Highlights
+
+- **Desktop & Mobile Comfort:** Responsive high-density desktop grids paired with thumb-friendly mobile bottom-sheet slot pickers and `<1ms` live build validation.
+- **Multi-Language UI & Official DbD Locales:** Ships English (`en`) and Japanese (`ja`) UI out of the box with 14 official DbD game-entity locale overlays (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`) and a 1-file PR surface for new translations.
+- **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Solo Killer**, **Solo Survivor**, and **Full Match (4v1)** builds, embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
+- **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
+- **Sandbox-First Organizer Workflow + LLM / MCP Surface (`@rbd/sandbox`):** Local Docker Sandbox with `chokidar` live file watching, WebSocket reload, Rule Provenance Inspector, Visual Diff viewer, `rbd` CLI, and an **MCP Server (`stdio` & HTTP `/mcp`)** so organizers can edit balancing in natural language with Claude Code, Claude Desktop, Cursor, or Codex.
+- **Cloudflare-Native Production Platform (`@rbd/api` + `@rbd/web`):** Cloudflare Workers + Hono + D1 + R2 + Turnstile human-only public gating, Discord OAuth2, Admin/Reviewer org approval workflow, collaborator invite links, server-enforced public visibility projections, emergency hotfixes, and short-lived (`<=24h`), low-frequency (`>=5m`) LLM publish API keys.
+
+---
+
+## Documentation
+
+- [System Architecture](docs/architecture.md)
+- [Multi-File YAML Balancing Schema (`v1`)](docs/balancing-schema.md)
+- [Translator & Internationalization (`i18n`) Guide](docs/i18n-guide.md)
+
+---
+
+## Repository Layout
+
+```text
+ready-by-daylight/
+├── packages/
+│   ├── catalog/         # @rbd/catalog — 700+ DbD entities, 14 game locales, fuzzy search, SVG icons
+│   ├── core/            # @rbd/core — Multi-file YAML compiler, CST mutator, validator, diff, BBD importer
+│   └── sheet/           # @rbd/sheet — PNG iTXt metadata codec & Canvas 2D Build Sheet renderer
+├── apps/
+│   ├── api/             # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2)
+│   ├── web/             # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
+│   └── sandbox/         # @rbd/sandbox — Local Docker server, live watcher, `rbd` CLI, MCP server
+├── examples/
+│   └── sample-league/   # Reference multi-file YAML competitive balancing workspace
+├── Dockerfile           # Local Organizer Sandbox container image
+└── docker-compose.yml   # Local Sandbox launcher mounting ./examples/sample-league:/workspace
+```
+
+---
+
+## Quick Start
+
+### 1. Install & Verify
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm test
+pnpm i18n:check
+pnpm build
+```
+
+### 2. Run the Local Organizer Sandbox (Node or Docker)
+
+With Node:
+```bash
+pnpm dev:sandbox
+# Open http://localhost:4321
+```
+
+With Docker:
+```bash
+RBD_WORKSPACE_PATH=./examples/sample-league docker compose up --build
+# Open http://localhost:4321
+```
+
+Connect an LLM agent (such as Claude Code or Cursor) to edit balancing in natural language:
+```bash
+# HTTP MCP (when Docker or `rbd serve` is running on port 4321)
+claude mcp add --transport http rbd-sandbox http://localhost:4321/mcp
+
+# Or stdio MCP directly against any local balancing directory
+pnpm rbd mcp ./examples/sample-league
+```
+
+### 3. CLI (`rbd`) Commands
+
+```bash
+pnpm rbd init ./my-league --slug my-league --name "My DbD League"
+pnpm rbd validate ./examples/sample-league
+pnpm rbd explain ./examples/sample-league --killer the_nurse --locale en
+pnpm rbd diff ./examples/sample-league ./my-league
+pnpm rbd export ./examples/sample-league --format zip --out release.zip
+pnpm rbd export ./examples/sample-league --format markdown --locale ja --out rules-ja.md
+pnpm rbd import-bbd ./legacy-preset.json --out ./migrated-league
+```
+
+### 4. Run Cloudflare Production Stack Locally
+
+```bash
+cp .env.example apps/api/.dev.vars
+pnpm --filter @rbd/api exec wrangler d1 migrations apply ready-by-daylight-db --local
+pnpm dev:api
+# In a second terminal:
+pnpm dev:web
+```
+
+### 5. Optional: Sync External WebP Game Iconography
+
+To keep the repository MIT-clean, binary game icons are gitignored and procedural DbD SVG emblems are rendered automatically as fallbacks. To generate or sync a local/R2 icon cache:
+
+```bash
+pnpm assets:sync --dry-run
+```
+
+---
+
+## License
+
+[MIT](LICENSE)

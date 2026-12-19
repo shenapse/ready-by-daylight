@@ -1,0 +1,42 @@
+{
+  "chapters": {
+    "base_game": "基礎遊戲"
+  },
+  "killers": {
+    "the_trapper": "設陷者",
+    "the_wraith": "幽靈",
+    "the_hillbilly": "農場主",
+    "the_nurse": "護士",
+    "the_spirit": "怨靈",
+    "the_blight": "枯萎者",
+    "the_artist": "藝術家",
+    "the_mastermind": "操縱者"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "鋼筋鐵骨",
+    "sprint_burst": "衝刺爆發",
+    "lithe": "靈活",
+    "adrenaline": "腎上腺素",
+    "unbreakable": "堅不可摧",
+    "decisive_strike": "毀滅打擊",
+    "borrowed_time": "時日無多",
+    "scourge_hook_pain_resonance": "天災鉤子：痛苦共鳴",
+    "pop_goes_the_weasel": "心驚肉跳",
+    "hex_ruin": "厄咒：毀滅"
+  },
+  "items": {
+    "camping_aid_kit": "露營急救箱",
+    "worn_out_tools": "破舊工具",
+    "flashlight": "手電筒"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "獻祭護符"
+  },
+  "maps": {
+    "coal_tower": "煤塔",
+    "wreckers_yard": "廢車場"
+  }
+}

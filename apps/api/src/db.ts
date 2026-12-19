@@ -1,0 +1,182 @@
+import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
+import type { LocalizedText } from '@rbd/catalog';
+import type { VisibilityPolicy } from '@rbd/core';
+import type {
+  ApiKeyRow,
+  InviteRow,
+  OrgRequestRow,
+  OrgRow,
+  PlatformRole,
+  RulesetRow,
+  UserRow,
+  VersionRow,
+} from './types.js';
+
+export const isUniqueViolation = (error: unknown): boolean =>
+  error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+
+export interface AuditEntry {
+  actorUserId: string | null;
+  action: string;
+  targetType: string;
+  targetId: string;
+  metadata?: Record<string, unknown>;
+  now: number;
+}
+
+export const auditStatement = (db: D1Database, entry: AuditEntry): D1PreparedStatement =>
+  db
+    .prepare(
+      `INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      entry.actorUserId,
+      entry.action,
+      entry.targetType,
+      entry.targetId,
+      JSON.stringify(entry.metadata ?? {}),
+      entry.now,
+    );
+
+export interface DiscordProfile {
+  id: string;
+  discordId: string;
+  username: string;
+  displayName: string | null;
+  avatar: string | null;
+  /** Role to force. Without one, new users get `user` and existing users keep their role. */
+  platformRole?: PlatformRole;
+}
+
+/** Creates or refreshes the user with this Discord ID. `id` is used only when creating. */
+export async function upsertUser(
+  db: D1Database,
+  profile: DiscordProfile,
+  now: number,
+): Promise<UserRow> {
+  const role = profile.platformRole ?? null;
+  return (await db
+    .prepare(
+      `INSERT INTO users (id, discord_id, discord_username, discord_display_name, discord_avatar,
+                          platform_role, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, 'user'), ?7, ?7)
+       ON CONFLICT (discord_id) DO UPDATE SET
+         discord_username = excluded.discord_username,
+         discord_display_name = excluded.discord_display_name,
+         discord_avatar = excluded.discord_avatar,
+         platform_role = COALESCE(?6, platform_role),
+         updated_at = excluded.updated_at
+       RETURNING *`,
+    )
+    .bind(
+      profile.id,
+      profile.discordId,
+      profile.username,
+      profile.displayName,
+      profile.avatar,
+      role,
+      now,
+    )
+    .first<UserRow>())!;
+}
+
+// ---------------------------------------------------------------------------
+// Row to JSON
+// ---------------------------------------------------------------------------
+
+const avatarUrl = (user: Pick<UserRow, 'discord_id' | 'discord_avatar'>): string | null =>
+  user.discord_avatar &&
+  `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.discord_avatar}.png`;
+
+export const userJson = (user: UserRow) => ({
+  id: user.id,
+  discordId: user.discord_id,
+  username: user.discord_username,
+  displayName: user.discord_display_name,
+  avatarUrl: avatarUrl(user),
+  platformRole: user.platform_role,
+  createdAt: user.created_at,
+});
+
+export const orgJson = (org: OrgRow) => ({
+  id: org.id,
+  slug: org.slug,
+  name: org.name,
+  description: org.description,
+  contactUrl: org.contact_url,
+  avatarUrl: org.avatar_url,
+  createdAt: org.created_at,
+});
+
+export const orgRequestJson = (request: OrgRequestRow) => ({
+  id: request.id,
+  proposedSlug: request.proposed_slug,
+  proposedName: request.proposed_name,
+  description: request.description,
+  contactUrl: request.contact_url,
+  applicantNotes: request.applicant_notes,
+  status: request.status,
+  reviewFeedback: request.review_feedback,
+  createdAt: request.created_at,
+  reviewedAt: request.reviewed_at,
+});
+
+export const inviteJson = (invite: InviteRow) => ({
+  id: invite.id,
+  role: invite.role,
+  expiresAt: invite.expires_at,
+  maxUses: invite.max_uses,
+  useCount: invite.use_count,
+  createdAt: invite.created_at,
+});
+
+export const apiKeyJson = (key: ApiKeyRow, rulesetSlug: string | null) => ({
+  id: key.id,
+  name: key.name,
+  keyPrefix: key.key_prefix,
+  /** `null` when the key may publish to any ruleset of the organization. */
+  rulesetSlug,
+  expiresAt: key.expires_at,
+  minIntervalSeconds: key.min_interval_seconds,
+  lastUsedAt: key.last_used_at,
+  createdAt: key.created_at,
+});
+
+/** The stored policy. `allow_data_download` has its own column, which is authoritative. */
+export const effectiveVisibility = (
+  ruleset: Pick<RulesetRow, 'visibility_config_json' | 'allow_data_download'>,
+): VisibilityPolicy => ({
+  ...(JSON.parse(ruleset.visibility_config_json) as VisibilityPolicy),
+  allowDataDownload: ruleset.allow_data_download === 1,
+});
+
+export const rulesetJson = (ruleset: RulesetRow) => ({
+  id: ruleset.id,
+  slug: ruleset.slug,
+  name: JSON.parse(ruleset.name_json) as LocalizedText,
+  description: JSON.parse(ruleset.description_json) as LocalizedText,
+  isListed: ruleset.is_listed === 1,
+  allowDataDownload: ruleset.allow_data_download === 1,
+  visibility: effectiveVisibility(ruleset),
+  createdAt: ruleset.created_at,
+  updatedAt: ruleset.updated_at,
+});
+
+/** Safe for the public: changelogs are left out because they may mention hidden tiers. */
+export const versionSummaryJson = (version: VersionRow) => ({
+  versionTag: version.version_tag,
+  versionNumber: version.version_number,
+  publishedVia: version.published_via,
+  createdAt: version.created_at,
+});
+
+/** For organization members only. */
+export const versionJson = (version: VersionRow) => ({
+  id: version.id,
+  ...versionSummaryJson(version),
+  contentHash: version.content_hash,
+  changelogMd: version.changelog_md,
+  hotfix: version.hotfix_json === null ? null : (JSON.parse(version.hotfix_json) as unknown),
+});

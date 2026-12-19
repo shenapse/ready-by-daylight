@@ -1,0 +1,42 @@
+{
+  "chapters": {
+    "base_game": "Gra podstawowa"
+  },
+  "killers": {
+    "the_trapper": "Traper",
+    "the_wraith": "Widmo",
+    "the_hillbilly": "Wieśniak",
+    "the_nurse": "Pielęgniarka",
+    "the_spirit": "Zjawa",
+    "the_blight": "Plaga",
+    "the_artist": "Artystka",
+    "the_mastermind": "Geniusz zła"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Twarda sztuka",
+    "sprint_burst": "Zryw",
+    "lithe": "Zwinność",
+    "adrenaline": "Adrenalina",
+    "unbreakable": "Niezłomny",
+    "decisive_strike": "Decydujący cios",
+    "borrowed_time": "Pożyczony czas",
+    "scourge_hook_pain_resonance": "Hak Plagi: Rezonans Bólu",
+    "pop_goes_the_weasel": "Pstryk i po wszystkim",
+    "hex_ruin": "Klątwa: Ruina"
+  },
+  "items": {
+    "camping_aid_kit": "Apteczka kempingowa",
+    "worn_out_tools": "Zużyte narzędzia",
+    "flashlight": "Latarka"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Ofiarny talizman"
+  },
+  "maps": {
+    "coal_tower": "Wieża Węglowa",
+    "wreckers_yard": "Złomowisko"
+  }
+}

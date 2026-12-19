@@ -1,0 +1,356 @@
+import React from 'react';
+import { SUPPORTED_GAME_LOCALES, type GameLocaleCode } from '@rbd/catalog';
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  Outlet,
+  RouterProvider,
+  useRouterState,
+} from '@tanstack/react-router';
+import {
+  BookOpen,
+  Building2,
+  Globe,
+  Languages,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { HumanGate } from './components/HumanGate';
+import { I18nProvider, useI18n } from './i18n';
+import { AppProvider, useApp } from './lib/context';
+import { AdminPage } from './pages/AdminPage';
+import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
+import { BuildCrafterPage } from './pages/BuildCrafterPage';
+import { OrganizerPage } from './pages/OrganizerPage';
+import { SandboxStudioPage } from './pages/SandboxStudioPage';
+
+const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
+  en: 'English (EN)',
+  ja: '日本語 (JA)',
+  ko: '한국어 (KO)',
+  fr: 'Français (FR)',
+  de: 'Deutsch (DE)',
+  es: 'Español (ES)',
+  'pt-BR': 'Português (PT-BR)',
+  ru: 'Русский (RU)',
+  pl: 'Polski (PL)',
+  'zh-Hans': '简体中文 (ZH-HANS)',
+  'zh-Hant': '繁體中文 (ZH-HANT)',
+  it: 'Italiano (IT)',
+  tr: 'Türkçe (TR)',
+  th: 'ไทย (TH)',
+};
+
+function AppShell(): React.JSX.Element {
+  const { locale, setLocale, t } = useI18n();
+  const {
+    gameLocale,
+    setGameLocale,
+    human,
+    humanModalOpen,
+    setHumanModalOpen,
+    auth,
+    sandbox,
+    toast,
+  } = useApp();
+
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  const showSandboxNav = sandbox.active || pathname.startsWith('/sandbox');
+  const showAdminNav =
+    auth.user?.platformRole === 'admin' ||
+    auth.user?.platformRole === 'reviewer' ||
+    pathname.startsWith('/admin');
+
+  const navItems = [
+    { to: '/' as const, label: t('nav.crafter'), icon: Wrench },
+    { to: '/rules' as const, label: t('nav.explorer'), icon: BookOpen },
+    ...(showSandboxNav
+      ? [{ to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
+      : []),
+    { to: '/organizer' as const, label: t('nav.organizer'), icon: Building2 },
+    ...(showAdminNav
+      ? [{ to: '/admin' as const, label: t('nav.admin'), icon: ShieldCheck }]
+      : []),
+  ];
+
+  const isRouteActive = (to: string) =>
+    to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
+
+  return (
+    <div className="min-h-dvh bg-[#090b10] text-slate-100">
+      {/* Desktop & Mobile Top Header */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0b0e16]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-5">
+          {/* Brand */}
+          <Link to="/" className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-rose-500/40 bg-gradient-to-br from-rose-600/30 to-rose-950/80 text-rose-400 shadow-inner shadow-rose-500/20">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <div className="leading-tight">
+              <div className="text-sm font-black tracking-tight text-white">
+                {t('app.title')}
+              </div>
+              <div className="hidden text-[10px] font-medium text-slate-400 xl:block">
+                {t('app.subtitle')}
+              </div>
+            </div>
+          </Link>
+
+          {/* Desktop Navigation (>=768px) */}
+          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = isRouteActive(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-rose-600/20 text-rose-200 ring-1 ring-rose-500/40'
+                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Right Controls: UI Locale + Game Data Locale + Human Session Badge */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* UI Language Toggle (EN / 日本語) */}
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-[11px] font-bold"
+              role="group"
+              aria-label={t('nav.language')}
+            >
+              <button
+                type="button"
+                onClick={() => setLocale('en')}
+                className={`rounded-md px-2 py-1 transition ${
+                  locale === 'en' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocale('ja')}
+                className={`rounded-md px-2 py-1 transition ${
+                  locale === 'ja' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                日本語
+              </button>
+            </div>
+
+            {/* Game Entity Language Selector (14 official DbD locales) */}
+            <label className="hidden items-center gap-1 rounded-lg border border-slate-800 bg-[#111623] px-2 py-1 text-[11px] text-slate-300 sm:inline-flex">
+              <Globe className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                aria-label={t('nav.gameLanguage')}
+                value={gameLocale}
+                onChange={(e) => setGameLocale(e.target.value as GameLocaleCode)}
+                className="bg-transparent text-[11px] font-medium text-slate-200 focus:outline-none"
+              >
+                {SUPPORTED_GAME_LOCALES.map((code) => (
+                  <option key={code} value={code} className="bg-[#111623] text-slate-100">
+                    {GAME_LOCALE_LABELS[code]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Human Session Status Badge */}
+            {human.backendAvailable && !sandbox.active && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!human.verified) setHumanModalOpen(true);
+                }}
+                title={human.verified ? t('human.verifiedBadge') : t('human.unverifiedBadge')}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                  human.verified
+                    ? 'border-emerald-500/35 bg-emerald-950/40 text-emerald-300'
+                    : 'border-amber-500/45 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
+                }`}
+              >
+                {human.verified ? (
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                )}
+                <span className="hidden lg:inline">
+                  {human.verified ? t('human.verifiedBadge') : t('human.unverifiedBadge')}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile compact Game Language strip */}
+        <div className="flex items-center justify-between border-t border-slate-800/60 bg-[#0a0d14] px-3 py-1 text-[11px] text-slate-400 sm:hidden">
+          <span className="inline-flex items-center gap-1">
+            <Languages className="h-3 w-3" />
+            {t('nav.gameLanguage')}
+          </span>
+          <select
+            aria-label={t('nav.gameLanguage')}
+            value={gameLocale}
+            onChange={(e) => setGameLocale(e.target.value as GameLocaleCode)}
+            className="rounded border border-slate-800 bg-[#111623] px-1.5 py-0.5 text-[11px] text-slate-200"
+          >
+            {SUPPORTED_GAME_LOCALES.map((code) => (
+              <option key={code} value={code}>
+                {GAME_LOCALE_LABELS[code]}
+              </option>
+            ))}
+          </select>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-7xl px-3 py-5 pb-24 sm:px-5 md:pb-10">
+        <Outlet />
+      </main>
+
+      {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<768px) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+      >
+        <div
+          className="grid"
+          style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = isRouteActive(item.to);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-semibold transition ${
+                  active ? 'text-rose-400' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+                <span className="truncate px-1">{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Human Verification Modal (when opened from header badge) */}
+      {humanModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => setHumanModalOpen(false)}
+        >
+          <div className="relative w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setHumanModalOpen(false)}
+              aria-label={t('common.close')}
+              className="absolute right-3 top-3 rounded-lg p-1 text-slate-400 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <HumanGate onVerified={() => setHumanModalOpen(false)} />
+          </div>
+        </div>
+      )}
+
+      {/* Transient Toast */}
+      {toast && (
+        <div className="pointer-events-none fixed bottom-20 right-4 z-50 md:bottom-5">
+          <div
+            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl shadow-black/60 ${
+              toast.tone === 'success'
+                ? 'border-emerald-500/50 bg-emerald-950/95 text-emerald-100'
+                : toast.tone === 'error'
+                  ? 'border-rose-500/50 bg-rose-950/95 text-rose-100'
+                  : 'border-slate-700 bg-[#111623]/95 text-slate-100'
+            }`}
+          >
+            {toast.text}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Code-based @tanstack/react-router route tree
+const rootRoute = createRootRoute({
+  component: AppShell,
+});
+
+const crafterRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  component: BuildCrafterPage,
+});
+
+const explorerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/rules',
+  component: BalancingExplorerPage,
+});
+
+const sandboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/sandbox',
+  component: SandboxStudioPage,
+});
+
+const organizerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/organizer',
+  component: OrganizerPage,
+});
+
+const adminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin',
+  component: AdminPage,
+});
+
+const routeTree = rootRoute.addChildren([
+  crafterRoute,
+  explorerRoute,
+  sandboxRoute,
+  organizerRoute,
+  adminRoute,
+]);
+
+export const router = createRouter({
+  routeTree,
+  defaultNotFoundComponent: BuildCrafterPage,
+});
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+}
+
+export function App(): React.JSX.Element {
+  return (
+    <I18nProvider>
+      <AppProvider>
+        <RouterProvider router={router} />
+      </AppProvider>
+    </I18nProvider>
+  );
+}

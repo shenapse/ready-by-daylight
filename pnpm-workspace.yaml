@@ -1,0 +1,10 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+allowBuilds:
+  "@tanstack/react-router": false
+  esbuild: true
+  sharp: true
+  skills: false
+  workerd: true

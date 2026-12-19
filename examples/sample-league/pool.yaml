@@ -1,0 +1,22 @@
+# Content that exists in this league at all. Nothing listed or cut off here can be re-enabled by
+# general, tier or killer rules.
+
+until_chapter: chapter_34        # Newer chapters join the pool at the next season break
+
+exclude_chapters: []
+
+disabled_killers:
+  - the_skull_merchant           # Drone stacking leads to unwatchable matches
+
+disabled_perks: []
+
+disabled_items:
+  - rainbow_map                  # Event item; not everyone owns it
+  - winter_party_starter
+
+disabled_addons:
+  - refined_serum                # Event add-on
+  - broken_bulb
+
+disabled_offerings: []
+disabled_maps: []

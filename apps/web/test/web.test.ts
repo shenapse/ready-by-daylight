@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import { getCatalog } from '@rbd/catalog';
+import { validateBuild } from '@rbd/core';
+import { formatMessage, UI_LOCALES } from '../src/i18n/index.js';
+import {
+  ApiClientError,
+  normalizeSandboxState,
+  orgDumpUrl,
+  publicExportUrl,
+  sandboxExportMarkdownUrl,
+} from '../src/lib/api.js';
+import {
+  buildBalancingContext,
+  createInitialBuild,
+  getDemoRuleset,
+  getEntityRuleStatus,
+  getSlotViolations,
+  normalizeBuild,
+  switchBuildMode,
+  uint8ArrayToBase64,
+} from '../src/lib/buildState.js';
+
+describe('@rbd/web i18n helpers', () => {
+  it('formats localized messages with placeholders in English and Japanese', () => {
+    expect(
+      formatMessage('en', 'crafter.balancing.outdatedWarning', {
+        current: 'v1.0.0',
+        latest: 'v1.2.0',
+      }),
+    ).toBe('Pinned to v1.0.0 — newer version v1.2.0 is available.');
+
+    expect(
+      formatMessage('ja', 'crafter.balancing.outdatedWarning', {
+        current: 'v1.0.0',
+        latest: 'v1.2.0',
+      }),
+    ).toBe('v1.0.0 に固定中 — 最新バージョン v1.2.0 が公開されています。');
+  });
+
+  it('falls back gracefully for unknown locales or keys', () => {
+    expect(formatMessage('xx', 'nav.crafter')).toBe('Build Crafter');
+    expect(formatMessage('en', 'unknown.key.here')).toBe('unknown.key.here');
+  });
+
+  it('keeps identical key sets across all registered UI locales', () => {
+    const enKeys = Object.keys(UI_LOCALES[0]!.messages).sort();
+    for (const loc of UI_LOCALES) {
+      expect(Object.keys(loc.messages).sort()).toEqual(enKeys);
+    }
+  });
+});
+
+describe('@rbd/web build state helpers', () => {
+  it('switches build modes while preserving existing killer and survivor slots', () => {
+    const soloKiller = createInitialBuild('solo_killer');
+    if (soloKiller.mode !== 'solo_killer') throw new Error('expected solo_killer');
+    soloKiller.killer.killerSlug = 'the_nurse';
+    soloKiller.killer.perks[0] = 'corrupt_intervention';
+
+    const squad = switchBuildMode(soloKiller, 'full_squad');
+    expect(squad.mode).toBe('full_squad');
+    if (squad.mode !== 'full_squad') throw new Error('expected full_squad');
+    expect(squad.killer.killerSlug).toBe('the_nurse');
+    expect(squad.killer.perks[0]).toBe('corrupt_intervention');
+    expect(squad.survivors).toHaveLength(4);
+
+    squad.survivors[0]!.perks[0] = 'dead_hard';
+    const soloSurvivor = switchBuildMode(squad, 'solo_survivor');
+    expect(soloSurvivor.mode).toBe('solo_survivor');
+    if (soloSurvivor.mode !== 'solo_survivor') throw new Error('expected solo_survivor');
+    expect(soloSurvivor.againstKillerSlug).toBe('the_nurse');
+    expect(soloSurvivor.survivor.perks[0]).toBe('dead_hard');
+  });
+
+  it('normalizes sparse perk and addon arrays to fixed slot lengths', () => {
+    const normalized = normalizeBuild({
+      mode: 'solo_survivor',
+      survivor: {
+        perks: ['dead_hard'],
+        addons: [],
+      },
+    });
+    expect(normalized.mode).toBe('solo_survivor');
+    if (normalized.mode === 'solo_survivor') {
+      expect(normalized.survivor.perks).toEqual(['dead_hard', null, null, null]);
+      expect(normalized.survivor.addons).toEqual([null, null]);
+    }
+  });
+
+  it('compiles built-in demo ruleset and detects slot violations including related slots', () => {
+    const demo = getDemoRuleset();
+    expect(demo.kind).toBe('compiled');
+    expect(demo.slug).toBe('demo-league');
+
+    const catalog = getCatalog();
+    // Starter workspace bans ultra_rare power add-ons and caps perk repetition to 1
+    const squad = createInitialBuild('full_squad');
+    if (squad.mode !== 'full_squad') throw new Error('expected full_squad');
+    squad.survivors[0]!.perks[0] = 'dead_hard';
+    squad.survivors[1]!.perks[0] = 'dead_hard';
+
+    const result = validateBuild(squad, demo, catalog, { locale: 'en' });
+    expect(result.isValid).toBe(false);
+    expect(result.violations.some((v) => v.code === 'perk_repetition_exceeded')).toBe(true);
+
+    const s0Violations = getSlotViolations(result.violations, {
+      role: 'survivor',
+      survivorIndex: 0,
+      slotType: 'perk',
+      slotIndex: 0,
+    });
+    const s1Violations = getSlotViolations(result.violations, {
+      role: 'survivor',
+      survivorIndex: 1,
+      slotType: 'perk',
+      slotIndex: 0,
+    });
+    expect(s0Violations.length).toBeGreaterThan(0);
+    expect(s1Violations.length).toBeGreaterThan(0);
+  });
+
+  it('resolves entity rule status against demo ruleset', () => {
+    const demo = getDemoRuleset();
+    const catalog = getCatalog();
+    const ultraRarePowerAddon = Object.values(catalog.powerAddons).find(
+      (a) => a.rarity === 'ultra_rare',
+    );
+    expect(ultraRarePowerAddon).toBeDefined();
+    const rule = getEntityRuleStatus(
+      demo,
+      'killer_power_addons',
+      ultraRarePowerAddon!.slug,
+      ultraRarePowerAddon!.killerSlug,
+    );
+    expect(rule.status).toBe('banned');
+  });
+
+  it('builds balancing context metadata for Build Sheet PNG export', () => {
+    const demo = getDemoRuleset();
+    expect(buildBalancingContext({ kind: 'unrestricted' }, null, 'en')).toBeNull();
+    const ctx = buildBalancingContext(
+      {
+        kind: 'public',
+        orgSlug: 'dbd-league',
+        orgName: 'DBD League',
+        rulesetSlug: 'season-1',
+        rulesetName: { en: 'Season 1', ja: 'シーズン1' },
+        versionTag: 'v1.0.0',
+        latestVersionTag: 'v1.1.0',
+        isOutdated: true,
+      },
+      demo,
+      'ja',
+    );
+    expect(ctx).toEqual({
+      orgSlug: 'dbd-league',
+      orgName: 'DBD League',
+      rulesetSlug: 'season-1',
+      rulesetName: 'シーズン1',
+      versionTag: 'v1.0.0',
+    });
+  });
+
+  it('encodes Uint8Array to base64 accurately', () => {
+    const bytes = new TextEncoder().encode('rbd-test');
+    expect(uint8ArrayToBase64(bytes)).toBe('cmJkLXRlc3Q=');
+  });
+});
+
+describe('@rbd/web API adapters', () => {
+  it('normalizes sandbox state payloads with array or map file listings', () => {
+    const fromArray = normalizeSandboxState({
+      ok: true,
+      files: ['general.yaml', 'manifest.yaml'],
+      diagnostics: [],
+      ruleset: null,
+      diff: null,
+    });
+    expect(fromArray.ok).toBe(true);
+    expect(fromArray.files).toEqual(['general.yaml', 'manifest.yaml']);
+
+    const fromMap = normalizeSandboxState({
+      ok: false,
+      files: { 'manifest.yaml': 'schema_version: 1', 'pool.yaml': '' },
+      diagnostics: [{ severity: 'error', code: 'missing_file', file: 'general.yaml', message: 'missing' }],
+    });
+    expect(fromMap.ok).toBe(false);
+    expect(fromMap.files).toEqual(['manifest.yaml', 'pool.yaml']);
+    expect(fromMap.diagnostics).toHaveLength(1);
+  });
+
+  it('builds properly encoded export & dump URLs', () => {
+    expect(publicExportUrl('my-org', 'season-1', 'v1.0.0', 'zip', 'ja')).toBe(
+      '/api/public/rulesets/my-org/season-1/versions/v1.0.0/export?format=zip&locale=ja',
+    );
+    expect(orgDumpUrl('my-org', 'season-1', 'markdown', 'en', 'v1.0.0')).toBe(
+      '/api/orgs/my-org/rulesets/season-1/dump?format=markdown&locale=en&version=v1.0.0',
+    );
+    expect(sandboxExportMarkdownUrl('pt-BR')).toBe('/api/sandbox/export/markdown?locale=pt-BR');
+  });
+
+  it('preserves structured metadata on ApiClientError', () => {
+    const err = new ApiClientError(429, 'rate_limited', 'Slow down', { retryAfter: 300 });
+    expect(err.status).toBe(429);
+    expect(err.code).toBe('rate_limited');
+    expect(err.details?.retryAfter).toBe(300);
+  });
+});

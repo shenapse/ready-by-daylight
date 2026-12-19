@@ -1,0 +1,15 @@
+killer: the_trapper
+anti_facecamp_permitted: true
+notes:
+  en: "Every add-on except Iridescent Stone is available."
+  ja: "「玉虫色の石」以外のすべてのアドオンを使用できます。"
+
+maps:
+  - shelter_woods
+  - suffocation_pit
+  - rotten_fields
+
+power_addons:
+  mode: delta
+  allow:
+    - bloody_coil                # Ultra Rare, but acceptable on the weakest killer

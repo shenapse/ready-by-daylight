@@ -1,0 +1,41 @@
+{
+  "chapters": {
+    "base_game": "Gioco base"
+  },
+  "killers": {
+    "the_trapper": "Il Cacciatore",
+    "the_wraith": "Lo Spettro",
+    "the_hillbilly": "Il Mandriano",
+    "the_nurse": "L'Infermiera",
+    "the_spirit": "Lo Spirito",
+    "the_blight": "La Piaga",
+    "the_artist": "L'Artista",
+    "the_mastermind": "La Mente"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Morto Stecchito",
+    "sprint_burst": "Scatto Improvviso",
+    "lithe": "Agilità",
+    "adrenaline": "Adrenalina",
+    "unbreakable": "Volontà di Ferro",
+    "decisive_strike": "Colpo Decisivo",
+    "borrowed_time": "Tempo Prezioso",
+    "scourge_hook_pain_resonance": "Gancio Flagellatore: Risonanza del Dolore",
+    "hex_ruin": "Maledizione: Rovina"
+  },
+  "items": {
+    "camping_aid_kit": "Kit medico da campeggio",
+    "worn_out_tools": "Attrezzi usurati",
+    "flashlight": "Torcia"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Talismano sacrificale"
+  },
+  "maps": {
+    "coal_tower": "Torre di Carbone",
+    "wreckers_yard": "Sfasciacarrozze"
+  }
+}

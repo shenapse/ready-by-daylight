@@ -1,0 +1,41 @@
+{
+  "chapters": {
+    "base_game": "Temel Oyun"
+  },
+  "killers": {
+    "the_trapper": "Tuzakçı",
+    "the_wraith": "Hayalet",
+    "the_hillbilly": "Taşralı",
+    "the_nurse": "Hemşire",
+    "the_spirit": "Ruh",
+    "the_blight": "Maraz",
+    "the_artist": "Sanatçı",
+    "the_mastermind": "Üst Akıl"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Ölümüne Zorla",
+    "sprint_burst": "Ani Depar",
+    "lithe": "Çevik",
+    "adrenaline": "Adrenalin",
+    "unbreakable": "Kırılmaz",
+    "decisive_strike": "Kesin Darbe",
+    "borrowed_time": "Ödünç Zaman",
+    "scourge_hook_pain_resonance": "Bela Kancası: Acı Yankısı",
+    "hex_ruin": "Büyü: Harabe"
+  },
+  "items": {
+    "camping_aid_kit": "Kamp İlk Yardım Çantası",
+    "worn_out_tools": "Eskimiş Aletler",
+    "flashlight": "El Feneri"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Kurban Koruması"
+  },
+  "maps": {
+    "coal_tower": "Kömür Kulesi",
+    "wreckers_yard": "Hurdalık"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "chapters": {
+    "base_game": "Jogo Base"
+  },
+  "killers": {
+    "the_trapper": "O Caçador",
+    "the_wraith": "O Espectro",
+    "the_hillbilly": "O Caipira",
+    "the_nurse": "A Enfermeira",
+    "the_shape": "O Vulto",
+    "the_hag": "A Bruxa",
+    "the_doctor": "O Médico",
+    "the_huntress": "A Caçadora",
+    "the_spirit": "O Espírito",
+    "the_blight": "O Flagelo",
+    "the_artist": "A Artista",
+    "the_mastermind": "O Mentor"
+  },
+  "survivors": {},
+  "perks": {
+    "dead_hard": "Duro na Queda",
+    "sprint_burst": "Arrancada Explosiva",
+    "lithe": "Agilidade",
+    "adrenaline": "Adrenalina",
+    "unbreakable": "Inquebrável",
+    "decisive_strike": "Ataque Decisivo",
+    "borrowed_time": "Tempo Precioso",
+    "scourge_hook_pain_resonance": "Gancho do Açoite: Ressonância da Dor",
+    "pop_goes_the_weasel": "Chute na Caixa",
+    "corrupt_intervention": "Intervenção Corrompida",
+    "hex_ruin": "Feitiço: Ruína",
+    "hex_no_one_escapes_death": "Feitiço: Ninguém Escapa da Morte"
+  },
+  "items": {
+    "camping_aid_kit": "Kit Médico de Acampamento",
+    "worn_out_tools": "Ferramentas Gasta",
+    "flashlight": "Lanterna"
+  },
+  "itemAddons": {},
+  "powerAddons": {},
+  "offerings": {
+    "sacrificial_ward": "Proteção Sacrificial"
+  },
+  "maps": {
+    "coal_tower": "Torre de Carvão",
+    "wreckers_yard": "Ferro-Velho"
+  }
+}

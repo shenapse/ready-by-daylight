@@ -1,0 +1,66 @@
+import type { GameCatalog, LocalizedText } from './types.js';
+import { CATALOG, validateCatalogLocales } from './data/catalog.js';
+
+export * from './types.js';
+
+export {
+  CATALOG_SECTION_KEYS,
+  LOCALE_DICTIONARIES,
+  getLocaleDictionary,
+  type CatalogLocaleDictionary,
+  type CatalogLocaleValidationResult,
+  type CatalogSectionKey,
+  type LocaleCoverageReport,
+  type LocaleSectionCoverage,
+} from './locales/index.js';
+
+export {
+  searchCatalog,
+  findClosestEntitySlugs,
+  normalizeSearchText,
+  compactSearchText,
+  levenshteinDistance,
+} from './search.js';
+
+export {
+  resolveLegacyBbdSlug,
+  normalizeLookupKey,
+  compactLookupKey,
+  ENTITY_ALIASES,
+} from './legacy-bbd.js';
+
+export { renderEntityIconSvg, getEntitySvgDataUri } from './icons.js';
+
+export {
+  buildIconManifest,
+  type IconManifest,
+  type IconManifestEntry,
+} from './manifest.js';
+
+export { validateCatalogLocales };
+
+export function getCatalog(): GameCatalog {
+  return CATALOG;
+}
+
+export function resolveLocalizedText(
+  text: LocalizedText | undefined | null,
+  locale = 'en',
+  fallbackLocale = 'en',
+): string {
+  if (!text) return '';
+  if (typeof text === 'string') return text;
+  if (text[locale]) return text[locale];
+  const baseLang = locale.split('-')[0];
+  if (baseLang && text[baseLang]) return text[baseLang];
+  if (text[fallbackLocale]) return text[fallbackLocale];
+  const first = Object.values(text)[0];
+  return first ?? '';
+}
+
+export function resolveEntityName(
+  entity: { slug: string; names: Record<string, string> },
+  locale = 'en',
+): string {
+  return resolveLocalizedText(entity.names, locale, 'en') || entity.slug;
+}

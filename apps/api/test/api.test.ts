@@ -1,0 +1,835 @@
+import {
+  type BalancingFileMap,
+  type CompiledRuleset,
+  createStarterWorkspace,
+  packBundleZip,
+  type PublicRulesetProjection,
+  type RulesetDiff,
+  unpackBundleZip,
+} from '@rbd/core';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { signJwt, verifyJwt } from '../src/crypto.js';
+import { mergeHotfixes, nextHotfixTag } from '../src/rulesets.js';
+import type { AppDeps, Env } from '../src/types.js';
+import { createD1, createR2 } from './mocks.js';
+
+const SECRET = 'test-session-secret';
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+let clock: number;
+let app: ReturnType<typeof createApp>;
+let env: Env;
+let sqlite: ReturnType<typeof createD1>['sqlite'];
+let objects: ReturnType<typeof createR2>['objects'];
+
+const makeApp = (overrides: Partial<AppDeps> = {}) =>
+  createApp({
+    now: () => clock,
+    fetch: () => Promise.reject(new Error('Unexpected network access')),
+    ...overrides,
+  });
+
+beforeEach(() => {
+  clock = Date.UTC(2026, 0, 1);
+  const d1 = createD1();
+  const r2 = createR2();
+  sqlite = d1.sqlite;
+  objects = r2.objects;
+  env = {
+    DB: d1.DB,
+    STORAGE: r2.STORAGE,
+    APP_ENV: 'development',
+    DEV_AUTH_BYPASS: 'true',
+    SESSION_SECRET: SECRET,
+    TURNSTILE_SITE_KEY: 'site-key',
+  };
+  app = makeApp();
+});
+
+interface RequestOptions {
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+// Response shapes are asserted field by field, so the tests read JSON loosely.
+type Json = any;
+
+/** A browser: remembers cookies between requests. */
+class Client {
+  readonly cookies = new Map<string, string>();
+  userId = '';
+
+  async raw(method: string, path: string, { body, headers }: RequestOptions = {}) {
+    const isBinary = body instanceof Uint8Array || body instanceof FormData;
+    const response = await app.fetch(
+      new Request(`http://localhost${path}`, {
+        method,
+        headers: {
+          ...(body !== undefined && !isBinary && { 'Content-Type': 'application/json' }),
+          ...(this.cookies.size > 0 && {
+            Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+          }),
+          ...headers,
+        },
+        ...(body !== undefined && { body: isBinary ? (body as Uint8Array | FormData) : JSON.stringify(body) }),
+      }),
+      env,
+    );
+    for (const cookie of response.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie)!;
+      if (/max-age=0/i.test(cookie)) this.cookies.delete(name!);
+      else this.cookies.set(name!, value!);
+    }
+    return response;
+  }
+
+  async call(method: string, path: string, options: RequestOptions & { status?: number } = {}) {
+    const { status = 200, ...request } = options;
+    const response = await this.raw(method, path, request);
+    const text = await response.text();
+    expect(response.status, `${method} ${path}: ${text.slice(0, 500)}`).toBe(status);
+    return JSON.parse(text) as Json;
+  }
+
+  get = (path: string, status?: number) => this.call('GET', path, { status });
+  post = (path: string, body?: unknown, status?: number) =>
+    this.call('POST', path, { body, status });
+}
+
+async function login(persona: string, username?: string): Promise<Client> {
+  const client = new Client();
+  const { user } = await client.post('/api/auth/dev-login', { persona, username });
+  client.userId = user.id;
+  return client;
+}
+
+async function visitor(): Promise<Client> {
+  const client = new Client();
+  await client.post('/api/public/human-verify', { token: 'XXXX.DUMMY.TOKEN.XXXX' });
+  return client;
+}
+
+// The tier has a distinctive name, so a leak shows up in a plain text search of the response.
+const TIER_LEAK = /titan|s-tier/i;
+
+function bundle(overrides: BalancingFileMap = {}): BalancingFileMap {
+  const { 'changelog/v0.1.0.md': _draft, ...files } = createStarterWorkspace({
+    slug: 'main',
+    name: 'Main Rules',
+  });
+  return {
+    ...files,
+    'tiers/assignment.yaml': `tiers:
+  - slug: s-tier
+    name: Titan Bracket
+assignments:
+  s-tier: [the_nurse]
+`,
+    'changelog/v1.0.0.md': '---\nversion: "v1.0.0"\n---\n\n- The Nurse joins the Titan Bracket.\n',
+    ...overrides,
+  };
+}
+
+const MAIN = '/api/orgs/night-league/rulesets/main';
+const PUBLIC_MAIN = '/api/public/rulesets/night-league/main';
+const KEY_PUBLISH = '/api/v1/orgs/night-league/rulesets/main/publish';
+
+/** Runs the approval flow, so the returned owner has a real organization. */
+async function createOrg(): Promise<Client> {
+  const owner = await login('applicant');
+  const { request } = await owner.post(
+    '/api/org-requests',
+    { proposedSlug: 'night-league', proposedName: 'Night League' },
+    201,
+  );
+  const reviewer = await login('reviewer');
+  await reviewer.post(`/api/admin/org-requests/${request.id}/review`, { decision: 'approve' });
+  return owner;
+}
+
+async function createPublishedRuleset(): Promise<Client> {
+  const owner = await createOrg();
+  await owner.post(`${MAIN}/publish`, { files: bundle() });
+  return owner;
+}
+
+async function joinAs(owner: Client, role: 'admin' | 'editor', username: string) {
+  const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role }, 201);
+  const member = await login('collaborator', username);
+  await member.post(`/api/invites/${inviteToken}/accept`);
+  return member;
+}
+
+describe('crawler exclusion', () => {
+  it('serves robots.txt and marks every response', async () => {
+    const client = new Client();
+    const robots = await client.raw('GET', '/robots.txt');
+    expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n');
+
+    const header = 'noindex, nofollow, noai, noimageai';
+    expect(robots.headers.get('X-Robots-Tag')).toBe(header);
+    for (const [path, status] of [
+      ['/api/health', 200],
+      ['/api/public/rulesets', 403],
+      ['/api/nope', 404],
+      ['/page', 404],
+    ] as const) {
+      const response = await client.raw('GET', path);
+      expect(response.status).toBe(status);
+      expect(response.headers.get('X-Robots-Tag')).toBe(header);
+    }
+  });
+
+  it('hands other paths to the static assets', async () => {
+    env.ASSETS = { fetch: async () => new Response('<html>') };
+    const response = await new Client().raw('GET', '/some/page');
+    expect(await response.text()).toBe('<html>');
+    expect(response.headers.get('X-Robots-Tag')).toContain('noindex');
+  });
+});
+
+describe('human gate', () => {
+  it('blocks visitors until they pass Turnstile, for four hours', async () => {
+    const client = new Client();
+    expect(await client.get('/api/public/human-status')).toEqual({
+      verified: false,
+      siteKey: 'site-key',
+    });
+    for (const path of ['', '/a/b', '/a/b/versions/v1', '/a/b/versions/v1/export']) {
+      const { error } = await client.get(`/api/public/rulesets${path}`, 403);
+      expect(error).toBe('human_verification_required');
+    }
+
+    const verified = await client.raw('POST', '/api/public/human-verify', {
+      body: { token: 'ok' },
+    });
+    expect(verified.status).toBe(200);
+    const cookie = verified.headers.getSetCookie()[0]!;
+    expect(cookie).toMatch(/^rbd_human=/);
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/SameSite=Lax/);
+    expect(cookie).toMatch(/Max-Age=14400/);
+
+    expect(await client.get('/api/public/rulesets')).toEqual({ rulesets: [] });
+    expect(await client.get('/api/public/human-status')).toMatchObject({
+      verified: true,
+      expiresAt: clock + 4 * HOUR,
+    });
+    clock += 4 * HOUR;
+    await client.get('/api/public/rulesets', 403);
+  });
+
+  it('uses the injected verifier and rejects failed challenges', async () => {
+    app = makeApp({ turnstileVerifier: async (token) => token === 'good' });
+    const client = new Client();
+    await client.post('/api/public/human-verify', { token: 'bad' }, 403);
+    await client.post('/api/public/human-verify', { token: '' }, 400);
+    expect(client.cookies.size).toBe(0);
+    await client.post('/api/public/human-verify', { token: 'good' });
+  });
+
+  it('accepts the official test key offline, but fails closed without any key', async () => {
+    env.APP_ENV = 'production';
+    const client = new Client();
+    await client.post('/api/public/human-verify', { token: 'x' }, 500);
+    env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
+    await client.post('/api/public/human-verify', { token: 'x' });
+  });
+
+  it('lets logged-in users through without a challenge', async () => {
+    const user = await login('organizer');
+    user.cookies.delete('rbd_human');
+    await user.get('/api/public/rulesets');
+  });
+
+  it('never accepts a human token as a login, nor a forged or expired token', async () => {
+    const client = await visitor();
+    client.cookies.set('rbd_session', client.cookies.get('rbd_human')!);
+    expect((await client.get('/api/auth/me')).authenticated).toBe(false);
+
+    const claims = { typ: 'session', sub: 'u', iat: 0, exp: 100 } as const;
+    const token = await signJwt(claims, SECRET);
+    expect(await verifyJwt(token, SECRET, 'session', 99_000)).toEqual(claims);
+    expect(await verifyJwt(token, SECRET, 'session', 100_000)).toBeNull();
+    expect(await verifyJwt(token, SECRET, 'human', 0)).toBeNull();
+    expect(await verifyJwt(token, 'other', 'session', 0)).toBeNull();
+    expect(await verifyJwt('a.b.c', SECRET, 'session', 0)).toBeNull();
+    expect(await verifyJwt(`${token.slice(0, -4)}%%%%`, SECRET, 'session', 0)).toBeNull();
+  });
+
+  it('limits each IP address to 60 requests in any minute', async () => {
+    const client = await visitor();
+    const from = (ip: string) =>
+      client.raw('GET', '/api/public/rulesets', { headers: { 'CF-Connecting-IP': ip } });
+    clock += 30_000;
+    for (let i = 0; i < 60; i++) expect((await from('1.1.1.1')).status).toBe(200);
+    const limited = await from('1.1.1.1');
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get('Retry-After'))).toBe(30);
+    expect((await from('2.2.2.2')).status).toBe(200);
+
+    // Just after the window boundary the previous burst still counts.
+    clock += 31_000;
+    expect((await from('1.1.1.1')).status).toBe(429);
+    clock += 60_000;
+    expect((await from('1.1.1.1')).status).toBe(200);
+    const stored = sqlite.prepare('SELECT bucket_key FROM rate_limits').all();
+    expect(JSON.stringify(stored)).not.toContain('1.1.1.1');
+  });
+});
+
+describe('authentication', () => {
+  const discord = (user: object): AppDeps['fetch'] => async (url, init) => {
+    if (url.endsWith('/oauth2/token')) {
+      const body = init!.body as URLSearchParams;
+      expect(body.get('code')).toBe('the-code');
+      expect(body.get('redirect_uri')).toBe('http://localhost/api/auth/discord/callback');
+      return Response.json({ access_token: 'discord-token' });
+    }
+    expect(url).toBe('https://discord.com/api/users/@me');
+    expect(init!.headers).toEqual({ Authorization: 'Bearer discord-token' });
+    return Response.json(user);
+  };
+
+  it('logs in through Discord and promotes initial admins', async () => {
+    Object.assign(env, {
+      DISCORD_CLIENT_ID: 'id',
+      DISCORD_CLIENT_SECRET: 'secret',
+      INITIAL_ADMIN_DISCORD_IDS: '7, 42',
+    });
+    app = makeApp({
+      fetch: discord({ id: '42', username: 'boss', global_name: 'Boss', avatar: 'abc' }),
+    });
+    const client = new Client();
+    const start = await client.raw('GET', '/api/auth/discord');
+    expect(start.status).toBe(302);
+    const authorize = new URL(start.headers.get('Location')!);
+    expect(authorize.searchParams.get('scope')).toBe('identify');
+    const state = authorize.searchParams.get('state')!;
+
+    const attacker = new Client();
+    const callback = `/api/auth/discord/callback?code=the-code&state=${state}`;
+    await attacker.get(callback, 400);
+
+    const done = await client.raw('GET', callback);
+    expect(done.status).toBe(302);
+    expect(done.headers.get('Location')).toBe('/organizer');
+    expect(client.cookies.has('rbd_oauth_state')).toBe(false);
+    expect(await client.get('/api/auth/me')).toMatchObject({
+      authenticated: true,
+      user: {
+        discordId: '42',
+        username: 'boss',
+        displayName: 'Boss',
+        avatarUrl: 'https://cdn.discordapp.com/avatars/42/abc.png',
+        platformRole: 'admin',
+      },
+      memberships: [],
+      pendingRequests: [],
+    });
+
+    clock += 7 * 24 * HOUR;
+    expect((await client.get('/api/auth/me')).authenticated).toBe(false);
+  });
+
+  it('reports Discord failures without logging anyone in', async () => {
+    Object.assign(env, { DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'secret' });
+    app = makeApp({ fetch: async () => new Response('nope', { status: 401 }) });
+    const client = new Client();
+    await client.raw('GET', '/api/auth/discord');
+    const state = client.cookies.get('rbd_oauth_state');
+    await client.get(`/api/auth/discord/callback?code=x&state=${state}`, 502);
+    expect(client.cookies.has('rbd_session')).toBe(false);
+  });
+
+  it('offers dev login only when both switches are on', async () => {
+    const client = await login('admin');
+    expect([...client.cookies.keys()].sort()).toEqual(['rbd_human', 'rbd_session']);
+    expect(await client.get('/api/auth/me')).toMatchObject({
+      devAuthEnabled: true,
+      user: { platformRole: 'admin' },
+    });
+    expect((await login('admin')).userId).toBe(client.userId);
+
+    await client.post('/api/auth/logout');
+    expect((await client.get('/api/auth/me')).authenticated).toBe(false);
+
+    env.DEV_AUTH_BYPASS = 'false';
+    await client.post('/api/auth/dev-login', { persona: 'admin' }, 404);
+    Object.assign(env, { DEV_AUTH_BYPASS: 'true', APP_ENV: 'production' });
+    await client.post('/api/auth/dev-login', { persona: 'admin' }, 404);
+    await client.post('/api/dev/seed', undefined, 404);
+    expect((await client.get('/api/auth/me')).devAuthEnabled).toBe(false);
+  });
+});
+
+describe('organization registration', () => {
+  it('goes from rejection with feedback to approval', async () => {
+    const applicant = await login('applicant');
+    const admin = await login('admin');
+    const reviewer = await login('reviewer');
+    const draft = {
+      proposedSlug: 'night-league',
+      proposedName: 'Night League',
+      description: 'A league',
+      contactUrl: 'https://example.com',
+      applicantNotes: 'Please',
+    };
+    await new Client().post('/api/org-requests', draft, 401);
+    const bad = [{ proposedSlug: 'Bad_Slug' }, { proposedSlug: 'ab-' }, { contactUrl: 'javascript:1' }];
+    for (const change of bad) await applicant.post('/api/org-requests', { ...draft, ...change }, 400);
+
+    const { request } = await applicant.post('/api/org-requests', draft, 201);
+    expect(request.status).toBe('pending');
+    expect((await applicant.get('/api/auth/me')).pendingRequests).toHaveLength(1);
+    await (await login('organizer')).post('/api/org-requests', draft, 409);
+
+    await applicant.get('/api/admin/org-requests', 403);
+    const pending = await admin.get('/api/admin/org-requests?status=pending');
+    expect(pending.requests).toMatchObject([{ id: request.id, applicant: { username: 'applicant' } }]);
+
+    const review = `/api/admin/org-requests/${request.id}/review`;
+    await applicant.post(review, { decision: 'approve' }, 403);
+    await admin.post(review, { decision: 'reject', feedback: ' ' }, 400);
+    const feedback = 'Link your Discord server';
+    await admin.post(review, { decision: 'reject', feedback });
+    await admin.post(review, { decision: 'approve' }, 409);
+    expect((await applicant.get('/api/org-requests/mine')).requests).toMatchObject([
+      { status: 'rejected', reviewFeedback: feedback },
+    ]);
+    await applicant.get('/api/orgs/night-league', 404);
+
+    clock += 1000;
+    const revised = await applicant.post(
+      '/api/org-requests',
+      { ...draft, contactUrl: 'https://discord.gg/night' },
+      201,
+    );
+    const approved = await reviewer.post(`/api/admin/org-requests/${revised.request.id}/review`, {
+      decision: 'approve',
+      feedback: 'Welcome!',
+    });
+    expect(approved.org).toMatchObject({ slug: 'night-league', contactUrl: 'https://discord.gg/night' });
+    expect((await applicant.get('/api/org-requests/mine')).requests[0]).toMatchObject({
+      status: 'approved',
+      reviewFeedback: 'Welcome!',
+    });
+
+    const me = await applicant.get('/api/auth/me');
+    expect(me.memberships).toMatchObject([{ orgSlug: 'night-league', role: 'owner' }]);
+    expect(me.pendingRequests).toEqual([]);
+    const org = await applicant.get('/api/orgs/night-league');
+    expect(org.members).toMatchObject([{ userId: applicant.userId, role: 'owner' }]);
+    await (await login('organizer')).post('/api/org-requests', draft, 409);
+    await admin.post('/api/admin/org-requests/missing/review', { decision: 'approve' }, 404);
+  });
+});
+
+describe('collaborators', () => {
+  it('limits what each role can see and do', async () => {
+    const owner = await createOrg();
+    const editor = await joinAs(owner, 'editor', 'eddie');
+    const admin = await joinAs(owner, 'admin', 'ada');
+    await (await login('organizer')).get('/api/orgs/night-league', 403);
+
+    const seenByEditor = await editor.get('/api/orgs/night-league');
+    expect(seenByEditor.members).toHaveLength(3);
+    expect(seenByEditor).not.toHaveProperty('invites');
+    expect(seenByEditor).not.toHaveProperty('apiKeys');
+    await editor.post('/api/orgs/night-league/invites', { role: 'editor' }, 403);
+    await editor.post('/api/orgs/night-league/api-keys', { name: 'x' }, 403);
+    await editor.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`, { status: 403 });
+
+    const ownerPath = `/api/orgs/night-league/members/${owner.userId}`;
+    await admin.call('DELETE', ownerPath, { status: 403 });
+
+    // Removing a member also disables the credentials they created.
+    const { apiKey } = await admin.post('/api/orgs/night-league/api-keys', { name: 'x' }, 201);
+    const { inviteToken } = await admin.post('/api/orgs/night-league/invites', { role: 'admin' }, 201);
+    await owner.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`);
+    await owner.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`, { status: 404 });
+    await admin.get('/api/orgs/night-league', 403);
+    await admin.post(`/api/invites/${inviteToken}/accept`, undefined, 410);
+    await new Client().call('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files: bundle() },
+      status: 401,
+    });
+  });
+
+  it('enforces invite limits, expiry and revocation', async () => {
+    const owner = await createOrg();
+    const invites = '/api/orgs/night-league/invites';
+    await owner.post(invites, { role: 'owner' }, 400);
+    await owner.post(invites, { role: 'editor', expiresInHours: 169 }, 400);
+    await owner.post(invites, { role: 'editor', maxUses: 26 }, 400);
+
+    const once = await owner.post(invites, { role: 'editor' }, 201);
+    expect(once.invite).toMatchObject({ maxUses: 1, useCount: 0, expiresAt: clock + 72 * HOUR });
+    expect(sqlite.prepare('SELECT token_hash FROM org_invites').get()).not.toEqual({
+      token_hash: once.inviteToken,
+    });
+    const accept = `/api/invites/${once.inviteToken}/accept`;
+    await new Client().post(accept, undefined, 401);
+    await owner.post(accept, undefined, 409);
+    const first = await login('collaborator', 'first');
+    expect(await first.post(accept)).toMatchObject({ org: { slug: 'night-league' }, role: 'editor' });
+    const late = await login('collaborator', 'late');
+    await late.post(accept, undefined, 410);
+
+    const short = await owner.post(invites, { role: 'editor', expiresInHours: 1 }, 201);
+    const revoked = await owner.post(invites, { role: 'editor' }, 201);
+    expect((await owner.get('/api/orgs/night-league')).invites).toHaveLength(2);
+    await owner.call('DELETE', `${invites}/${revoked.invite.id}`);
+    await late.post(`/api/invites/${revoked.inviteToken}/accept`, undefined, 410);
+    clock += HOUR;
+    await late.post(`/api/invites/${short.inviteToken}/accept`, undefined, 410);
+    await late.post('/api/invites/unknown/accept', undefined, 404);
+    expect((await owner.get('/api/orgs/night-league')).invites).toEqual([]);
+  });
+});
+
+describe('publishing', () => {
+  it('previews, publishes and enforces visibility and download settings', async () => {
+    const owner = await createOrg();
+    const editor = await joinAs(owner, 'editor', 'eddie');
+    const player = await visitor();
+
+    const preview = await editor.post(`${MAIN}/preview`, { files: bundle() });
+    expect(preview).toMatchObject({
+      ok: true,
+      diff: null,
+      summary: { isNewRuleset: true, versionTag: 'v1.0.0', tiers: 1 },
+    });
+    await player.get(PUBLIC_MAIN, 404);
+
+    const published = await editor.post(`${MAIN}/publish`, { files: bundle() });
+    expect(published).toMatchObject({
+      ok: true,
+      diff: null,
+      version: { versionTag: 'v1.0.0', versionNumber: 1, publishedVia: 'web_upload' },
+    });
+    expect(objects.size).toBe(2);
+
+    const { rulesets } = await player.get('/api/public/rulesets');
+    expect(rulesets).toMatchObject([
+      {
+        slug: 'main',
+        name: 'Main Rules',
+        latestVersionTag: 'v1.0.0',
+        allowDataDownload: false,
+        visibility: { showTiers: false },
+        org: { slug: 'night-league', name: 'Night League' },
+      },
+    ]);
+
+    // Hidden tiers leave no trace in any public response.
+    const hidden = await (await player.raw('GET', PUBLIC_MAIN)).text();
+    expect(hidden).not.toMatch(TIER_LEAK);
+    const { projection, ...meta } = JSON.parse(hidden) as Json;
+    expect(meta).toMatchObject({ versionTag: 'v1.0.0', latestVersionTag: 'v1.0.0' });
+    expect(projection.kind).toBe('public');
+    expect(projection).not.toHaveProperty('tiers');
+    expect(projection.killers.the_nurse).not.toHaveProperty('tierSlug');
+    expect(projection.killers.the_nurse.rules.killer_power_addons.banned.length).toBeGreaterThan(
+      projection.killers.the_trapper.rules.killer_power_addons.banned.length,
+    );
+
+    const exportPath = `${PUBLIC_MAIN}/versions/v1.0.0/export`;
+    for (const format of ['markdown', 'text']) {
+      const response = await player.raw('GET', `${exportPath}?format=${format}&locale=ja`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toMatch(TIER_LEAK);
+    }
+    await player.get(`${exportPath}?format=zip`, 403);
+    await player.get(`${exportPath}?format=json`, 403);
+    await player.get(`${exportPath}?format=pdf`, 400);
+    await player.get(`${exportPath}?locale=constructor`, 400);
+    expect((await editor.raw('GET', `${exportPath}?format=zip`)).status).toBe(200);
+    expect((await (await login('organizer')).raw('GET', `${exportPath}?format=zip`)).status).toBe(403);
+
+    const settings = { body: { allowDataDownload: true } };
+    await player.call('PATCH', `${MAIN}/settings`, { ...settings, status: 401 });
+    const updated = await editor.call('PATCH', `${MAIN}/settings`, settings);
+    expect(updated.ruleset).toMatchObject({
+      allowDataDownload: true,
+      visibility: { allowDataDownload: true, showTiers: false },
+    });
+    const zip = await player.raw('GET', `${exportPath}?format=zip`);
+    expect(zip.status).toBe(200);
+    expect(zip.headers.get('Content-Type')).toBe('application/zip');
+    expect(unpackBundleZip(new Uint8Array(await zip.arrayBuffer()))).toEqual(bundle());
+    const json = (await player.get(`${exportPath}?format=json`)) as CompiledRuleset;
+    expect(json).toMatchObject({ kind: 'compiled', slug: 'main', version: 'v1.0.0' });
+
+    await editor.call('PATCH', `${MAIN}/settings`, {
+      body: { visibility: { showTiers: true, showTierAssignments: true }, isListed: false },
+    });
+    const shown = (await player.get(PUBLIC_MAIN)).projection as PublicRulesetProjection;
+    expect(shown.tiers).toMatchObject([{ slug: 's-tier', killerSlugs: ['the_nurse'] }]);
+    expect((await player.get('/api/public/rulesets')).rulesets).toEqual([]);
+    await editor.call('PATCH', `${MAIN}/settings`, { body: { typo: 1 }, status: 400 });
+  });
+
+  it('accepts raw, base64 and multipart zips', async () => {
+    const owner = await createOrg();
+    const zip = packBundleZip(bundle()) as Uint8Array<ArrayBuffer>;
+    const form = new FormData();
+    form.set('file', new File([zip], 'bundle.zip'));
+    form.set('versionTag', 'v3');
+    const uploads: [string, RequestOptions][] = [
+      ['?versionTag=v1', { body: zip, headers: { 'Content-Type': 'application/zip' } }],
+      ['', { body: { zipBase64: Buffer.from(zip).toString('base64'), versionTag: 'v2' } }],
+      ['', { body: form }],
+    ];
+    for (const [index, [query, options]] of uploads.entries()) {
+      const { version } = await owner.call('POST', `${MAIN}/publish${query}`, options);
+      expect(version).toMatchObject({ versionTag: `v${index + 1}`, versionNumber: index + 1 });
+    }
+
+    const bad = { body: new Uint8Array([1, 2]), headers: { 'Content-Type': 'application/zip' } };
+    const error = await owner.call('POST', `${MAIN}/publish`, { ...bad, status: 400 });
+    expect(error).toMatchObject({ error: 'invalid_bundle', reason: 'invalid_zip' });
+    await owner.post(`${MAIN}/preview`, { files: { '../x': '' } }, 400);
+    await owner.post(`${MAIN}/preview`, {}, 400);
+  });
+
+  it('rejects broken bundles and reused version tags without changing anything', async () => {
+    const owner = await createPublishedRuleset();
+    const broken = bundle({ 'general.yaml': 'survivor:\n  perks:\n    ban: [ded_hard]\n' });
+
+    const preview = await owner.post(`${MAIN}/preview`, { files: broken });
+    expect(preview).toMatchObject({ ok: false, diff: null, summary: null });
+    const rejected = await owner.post(`${MAIN}/publish`, { files: broken, versionTag: 'v2' }, 400);
+    expect(rejected.diagnostics).toMatchObject([{ severity: 'error', code: 'unknown_slug' }]);
+
+    await owner.post(`${MAIN}/publish`, { files: bundle() }, 409);
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: '../v2' }, 400);
+    expect(objects.size).toBe(2);
+    expect((await owner.get(`${MAIN}/versions`)).versions).toHaveLength(1);
+  });
+
+  it('cleans up storage when the database write fails', async () => {
+    const owner = await createPublishedRuleset();
+    sqlite.exec(`CREATE TRIGGER fail BEFORE INSERT ON ruleset_versions
+                 BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: simulated race'); END`);
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' }, 409);
+    expect(objects.size).toBe(2);
+    expect((await owner.get(`${MAIN}/dump?format=json`)).version).toBe('v1.0.0');
+  });
+
+  it('keeps visibility settings when a later manifest differs', async () => {
+    const owner = await createPublishedRuleset();
+    const manifest = bundle()['manifest.yaml']!
+      .replace('show_tiers: false', 'show_tiers: true')
+      .replace('show_tier_assignments: false', 'show_tier_assignments: true')
+      .replace('"Main Rules"', '"Renamed"');
+    await owner.post(`${MAIN}/publish`, {
+      files: bundle({ 'manifest.yaml': manifest }),
+      versionTag: 'v2',
+    });
+    const response = await (await visitor()).get(PUBLIC_MAIN);
+    expect(response.ruleset.name).toBe('Renamed');
+    expect(response.projection).not.toHaveProperty('tiers');
+  });
+
+  it('serves old versions and dumps everything to members', async () => {
+    const owner = await createPublishedRuleset();
+    const files = bundle({ 'general.yaml': 'survivor:\n  perks:\n    ban: [dead_hard]\n' });
+    const preview = await owner.post(`${MAIN}/preview`, { files, versionTag: 'v2' });
+    expect(preview.diff.general.rules.survivor_perks.nowBanned).toEqual(['dead_hard']);
+    const published = await owner.post(`${MAIN}/publish`, { files, versionTag: 'v2' });
+    expect(published.diff).toEqual(preview.diff);
+
+    const player = await visitor();
+    const old = await player.get(`${PUBLIC_MAIN}/versions/v1.0.0`);
+    expect(old).toMatchObject({ versionTag: 'v1.0.0', latestVersionTag: 'v2', isOutdated: true });
+    expect(old.changelogMd).toBe('- The Nurse joins the [hidden].');
+    expect(old.versions.map((v: Json) => v.versionTag)).toEqual(['v2', 'v1.0.0']);
+    expect(JSON.stringify(old)).not.toMatch(TIER_LEAK);
+    expect(old.projection.baseline.rules.survivor_perks.banned).toEqual([]);
+    expect((await player.get(`${PUBLIC_MAIN}/versions/v2`)).isOutdated).toBe(false);
+    await player.get(`${PUBLIC_MAIN}/versions/v9`, 404);
+
+    const dump = async (query: string) => (await owner.raw('GET', `${MAIN}/dump?${query}`)).text();
+    expect(await dump('format=markdown')).toMatch(/Titan Bracket/);
+    expect(await dump('format=text')).toMatch(/Dead Hard/);
+    expect(await dump('format=text&version=v1.0.0')).not.toMatch(/Dead Hard/);
+    expect((await owner.raw('GET', `${MAIN}/dump?format=zip`)).status).toBe(200);
+    await player.get(`${MAIN}/dump`, 401);
+  });
+});
+
+describe('hotfixes', () => {
+  it('bans a bugged perk immediately and keeps earlier hotfixes', async () => {
+    const owner = await createPublishedRuleset();
+    const player = await visitor();
+    const result = await owner.post(`${MAIN}/hotfix`, {
+      hotfix: { bannedSurvivorPerks: ['dead_hard'], reason: 'Infinite Endurance bug' },
+    });
+    expect(result.version).toMatchObject({
+      versionTag: 'v1.0.0-hotfix.1',
+      versionNumber: 2,
+      publishedVia: 'hotfix',
+      changelogMd: 'Infinite Endurance bug',
+    });
+    const diff = result.diff as RulesetDiff;
+    expect(diff.general.rules.survivor_perks?.nowBanned).toEqual(['dead_hard']);
+
+    const live = await player.get(PUBLIC_MAIN);
+    expect(live.versionTag).toBe('v1.0.0-hotfix.1');
+    expect(live.projection.version).toBe('v1.0.0-hotfix.1');
+    expect(live.projection.hotfix.reason).toBe('Infinite Endurance bug');
+    expect(live.projection.killers.the_nurse.rules.survivor_perks.banned).toContain('dead_hard');
+
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_trapper'] } });
+    const second = await player.get(PUBLIC_MAIN);
+    expect(second.versionTag).toBe('v1.0.0-hotfix.2');
+    expect(second.projection.killers.the_trapper.status).toBe('banned');
+    expect(second.projection.killers.the_nurse.rules.survivor_perks.banned).toContain('dead_hard');
+
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { reason: 'Nothing' } }, 400);
+    const typo = { hotfix: { bannedSurvivorPerks: ['ded_hard'] } };
+    expect((await owner.post(`${MAIN}/hotfix`, typo, 400)).diagnostics).toMatchObject([
+      { code: 'unknown_slug' },
+    ]);
+  });
+
+  it('names and merges hotfixes', () => {
+    expect(nextHotfixTag('v1', ['v1'])).toBe('v1-hotfix.1');
+    expect(nextHotfixTag('v1-hotfix.9', ['v1-hotfix.9', 'v1-hotfix.10', 'v2-hotfix.99'])).toBe(
+      'v1-hotfix.11',
+    );
+    expect(
+      mergeHotfixes(
+        { bannedItems: ['a', 'b'], reason: 'old' },
+        { bannedItems: ['b', 'c'], bannedMaps: ['m'] },
+      ),
+    ).toEqual({ bannedItems: ['a', 'b', 'c'], bannedMaps: ['m'], reason: 'old' });
+  });
+});
+
+describe('publish API keys', () => {
+  const keys = '/api/orgs/night-league/api-keys';
+  const publish = (apiKey: string, versionTag: string, path = KEY_PUBLISH, files = bundle()) =>
+    new Client().raw('POST', path, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files, versionTag, changelogMd: 'From the LLM' },
+    });
+
+  it('publishes once per cooldown until the key expires', async () => {
+    const owner = await createPublishedRuleset();
+    const name = 'Claude';
+    await owner.post(keys, { name, ttlHours: 25 }, 400);
+    await owner.post(keys, { name, ttlHours: 0.1 }, 400);
+    await owner.post(keys, { name, minIntervalSeconds: 299 }, 400);
+    const { apiKey, key } = await owner.post(keys, { name, ttlHours: 1 }, 201);
+    expect(apiKey).toMatch(/^rbd_live_/);
+    expect(key).toMatchObject({ expiresAt: clock + HOUR, minIntervalSeconds: 300 });
+    expect(JSON.stringify(sqlite.prepare('SELECT * FROM org_api_keys').all())).not.toContain(apiKey);
+    const listed = await owner.get('/api/orgs/night-league');
+    expect(listed.apiKeys).toEqual([key]);
+
+    const first = await publish(apiKey, 'v1.1.0');
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({
+      version: { versionTag: 'v1.1.0', publishedVia: 'api_key', changelogMd: 'From the LLM' },
+    });
+
+    clock += MINUTE;
+    const second = await publish(apiKey, 'v1.2.0');
+    expect(second.status).toBe(429);
+    expect(second.headers.get('Retry-After')).toBe('240');
+    expect(await second.json()).toMatchObject({ error: 'rate_limited', retryAfterSeconds: 240 });
+
+    clock += 4 * MINUTE;
+    expect((await publish(apiKey, 'v1.2.0')).status).toBe(200);
+    clock += HOUR;
+    expect((await publish(apiKey, 'v1.3.0')).status).toBe(401);
+  });
+
+  it('checks scope and revocation', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.post(keys, { name: 'x', rulesetSlug: 'missing' }, 404);
+    const { apiKey, key } = await owner.post(keys, { name: 'x', rulesetSlug: 'main' }, 201);
+    expect(key.rulesetSlug).toBe('main');
+    await owner.post('/api/dev/seed');
+
+    const other = '/api/v1/orgs/night-league/rulesets/other/publish';
+    expect((await publish(apiKey, 'v2', other)).status).toBe(403);
+    const foreign = '/api/v1/orgs/sample-league/rulesets/season-1/publish';
+    expect((await publish(apiKey, 'v2', foreign)).status).toBe(403);
+    expect((await publish('rbd_live_wrong', 'v2')).status).toBe(401);
+    await owner.post(KEY_PUBLISH, { files: bundle(), versionTag: 'v2' }, 401);
+
+    // None of the refused calls used up the key's slot.
+    expect((await publish(apiKey, 'v2')).status).toBe(200);
+    await owner.call('DELETE', `${keys}/${key.id}`);
+    await owner.call('DELETE', `${keys}/${key.id}`, { status: 404 });
+    clock += HOUR / 2;
+    expect((await publish(apiKey, 'v3')).status).toBe(401);
+  });
+});
+
+describe('administration', () => {
+  it('manages roles and shows the audit trail', async () => {
+    const admin = await login('admin');
+    const user = await login('applicant');
+    await user.get('/api/admin/audit-logs', 403);
+    await user.get('/api/admin/users', 403);
+
+    const { users } = await admin.get('/api/admin/users');
+    expect(users).toHaveLength(2);
+    const rolePath = (id: string) => `/api/admin/users/${id}/role`;
+    const grant = { body: { platformRole: 'reviewer' } };
+    await user.call('PATCH', rolePath(user.userId), { ...grant, status: 403 });
+    const { user: promoted } = await admin.call('PATCH', rolePath(user.userId), grant);
+    expect(promoted.platformRole).toBe('reviewer');
+
+    // The new role works with the existing session.
+    const { auditLogs } = await user.get('/api/admin/audit-logs');
+    expect(auditLogs).toMatchObject([
+      {
+        action: 'user.role',
+        actorUsername: 'admin',
+        targetId: user.userId,
+        metadata: { from: 'user', to: 'reviewer' },
+      },
+    ]);
+    await user.get('/api/admin/users', 403);
+
+    await admin.call('PATCH', rolePath(admin.userId), { ...grant, status: 409 });
+    await admin.call('PATCH', rolePath('missing'), { ...grant, status: 404 });
+    const second = await login('admin', 'second');
+    await second.call('PATCH', rolePath(admin.userId), grant);
+    await admin.get('/api/admin/users', 403);
+  });
+
+  it('records organizer actions', async () => {
+    const owner = await createPublishedRuleset();
+    await joinAs(owner, 'editor', 'eddie');
+    const { auditLogs } = await (await login('admin')).get('/api/admin/audit-logs');
+    expect(auditLogs.map((log: Json) => log.action)).toEqual([
+      'org.invite.accept',
+      'org.invite.create',
+      'ruleset.publish',
+      'org_request.approve',
+    ]);
+  });
+});
+
+describe('dev seed', () => {
+  it('creates the sample league once', async () => {
+    const client = await visitor();
+    expect((await client.post('/api/dev/seed')).seeded).toBe(true);
+    expect((await client.post('/api/dev/seed')).seeded).toBe(false);
+    const { rulesets } = await client.get('/api/public/rulesets');
+    expect(rulesets).toMatchObject([
+      { org: { slug: 'sample-league', name: 'DBD Competitive League' }, latestVersionTag: 'v1.0.0' },
+    ]);
+    const owner = await login('organizer');
+    expect((await owner.get('/api/orgs/sample-league')).role).toBe('owner');
+  });
+});

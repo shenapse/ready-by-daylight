@@ -1,0 +1,28 @@
+{
+  "name": "ready-by-daylight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "UX-first competitive Dead by Daylight balancing & build verification platform",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "i18n:check": "tsx scripts/check-i18n.ts",
+    "assets:sync": "tsx packages/catalog/src/scripts/sync-assets.ts",
+    "rbd": "tsx apps/sandbox/src/cli.ts",
+    "dev:web": "pnpm --filter @rbd/web dev",
+    "dev:api": "pnpm --filter @rbd/api dev",
+    "dev:sandbox": "pnpm --filter @rbd/sandbox dev"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.6"
+  }
+}

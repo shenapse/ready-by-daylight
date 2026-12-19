@@ -1,0 +1,333 @@
+import {
+  findClosestEntitySlugs,
+  getCatalog,
+  resolveLocalizedText,
+  SUPPORTED_GAME_LOCALES,
+} from '@rbd/catalog';
+import {
+  type BuildLoadout,
+  type BuildValidationResult,
+  type ComboRule,
+  type CompiledRuleset,
+  type CompileResult,
+  diffCompiledRulesets,
+  type EffectiveRules,
+  type ExportTextOptions,
+  exportRulesetText,
+  POOL_CATEGORIES,
+  RULE_CATEGORIES,
+  type RuleProvenance,
+  type RulesetDiff,
+  type RuleStatus,
+  validateBuild,
+  type ValidationDiagnostic,
+} from '@rbd/core';
+import { z } from 'zod/v4';
+import { CATEGORIES, formatRulesetDiff } from './diff-text.js';
+import { SandboxError } from './errors.js';
+import { entityName } from './names.js';
+import type { WorkspaceSnapshot } from './workspace.js';
+
+// ---------------------------------------------------------------------------
+// Input schemas shared by MCP and HTTP
+// ---------------------------------------------------------------------------
+
+export const localeSchema = z
+  .string()
+  .default('en')
+  .describe(`Language for names and notes: ${SUPPORTED_GAME_LOCALES.join(', ')}. Falls back to English.`);
+
+export const EXPLAIN_CATEGORIES = [...RULE_CATEGORIES, 'maps'] as const;
+type ExplainCategory = (typeof EXPLAIN_CATEGORIES)[number];
+
+export const explainSchema = z.strictObject({
+  killerSlug: z.string().describe('For example "the_nurse".'),
+  category: z.enum(EXPLAIN_CATEGORIES).optional().describe('Limits the answer to one kind of entity.'),
+  entitySlugs: z
+    .array(z.string())
+    .optional()
+    .describe('Limits the answer to these perks, items, add-ons, offerings or maps.'),
+  locale: localeSchema,
+});
+export type ExplainInput = z.output<typeof explainSchema>;
+
+const slot = z.string().nullable();
+const loadout = {
+  perks: z.array(slot).default([]).describe('Up to 4 perk slugs.'),
+  addons: z.array(slot).default([]).describe('Up to 2 add-on slugs.'),
+  offering: slot.optional(),
+  playerLabel: z.string().optional(),
+};
+const killerSlot = z.strictObject({ killerSlug: z.string(), ...loadout });
+const survivorSlot = z.strictObject({
+  survivorSlug: slot.optional(),
+  item: slot.optional(),
+  ...loadout,
+});
+
+export const checkBuildSchema = z.strictObject({
+  build: z.discriminatedUnion('mode', [
+    z.strictObject({ mode: z.literal('solo_killer'), killer: killerSlot }),
+    z.strictObject({
+      mode: z.literal('solo_survivor'),
+      againstKillerSlug: slot
+        .optional()
+        .describe('The opposing killer. Without it only the general rules apply.'),
+      survivor: survivorSlot,
+    }),
+    z.strictObject({
+      mode: z.literal('full_squad'),
+      killer: killerSlot,
+      survivors: z.array(survivorSlot).describe('Up to 4 survivors.'),
+    }),
+  ]) satisfies z.ZodType<BuildLoadout>,
+  locale: localeSchema,
+});
+
+// ---------------------------------------------------------------------------
+// Rulesets
+// ---------------------------------------------------------------------------
+
+/** The ruleset to inspect: the current one, or the last valid one while there are errors. */
+export function effectiveRuleset({ compileResult, lastGoodRuleset }: WorkspaceSnapshot): CompiledRuleset {
+  const ruleset = compileResult.ruleset ?? lastGoodRuleset;
+  if (ruleset) return ruleset;
+  throw new SandboxError(409, 'invalid_ruleset', 'The workspace has not compiled yet; fix its errors first', {
+    diagnostics: compileResult.diagnostics,
+  });
+}
+
+/** For output that leaves the sandbox, which must never be based on an outdated ruleset. */
+export function requireCompiled({ ruleset, diagnostics }: CompileResult): CompiledRuleset {
+  if (ruleset) return ruleset;
+  throw new SandboxError(409, 'invalid_ruleset', 'The workspace has errors', { diagnostics });
+}
+
+export const isUsingLastGood = ({ compileResult, lastGoodRuleset }: WorkspaceSnapshot): boolean =>
+  compileResult.ruleset === null && lastGoodRuleset !== null;
+
+export function diagnosticsSummary({ ok, diagnostics }: CompileResult): {
+  ok: boolean;
+  errorCount: number;
+  warningCount: number;
+  diagnostics: ValidationDiagnostic[];
+} {
+  const errorCount = diagnostics.filter(({ severity }) => severity === 'error').length;
+  return { ok, errorCount, warningCount: diagnostics.length - errorCount, diagnostics };
+}
+
+export const formatDiagnostic = ({ severity, file, line, column, message }: ValidationDiagnostic): string =>
+  `${[file, line, column].filter((part) => part !== undefined).join(':')}: ${severity}: ${message}`;
+
+export function workspaceStatus(snapshot: WorkspaceSnapshot) {
+  const { dirPath, files, revision, updatedAt, compileResult, lastGoodRuleset } = snapshot;
+  const { ok, errorCount, warningCount } = diagnosticsSummary(compileResult);
+  const ruleset = compileResult.ruleset ?? lastGoodRuleset;
+  const killers = Object.values(ruleset?.killers ?? {});
+  const withStatus = (status: RuleStatus): string[] =>
+    killers.filter((killer) => killer.status === status).map(({ killerSlug }) => killerSlug);
+  return {
+    dirPath,
+    revision,
+    updatedAt,
+    ok,
+    errorCount,
+    warningCount,
+    usingLastGood: isUsingLastGood(snapshot),
+    files: Object.keys(files),
+    ruleset: ruleset && {
+      slug: ruleset.slug,
+      name: ruleset.name,
+      version: ruleset.version,
+      pool: {
+        untilChapter: ruleset.pool.untilChapter,
+        untilDate: ruleset.pool.untilDate,
+        excludeChapters: ruleset.pool.excludeChapters,
+        disabled: ruleset.pool.disabled,
+        outOfPoolCounts: Object.fromEntries(
+          POOL_CATEGORIES.map((category) => [category, ruleset.pool.outOfPool[category].length]),
+        ),
+      },
+      tiers: ruleset.tiers.map(({ slug, name, killerSlugs }) => ({ slug, name, killers: killerSlugs })),
+      killers: {
+        total: killers.length,
+        playable: withStatus('allowed').length,
+        disabled: withStatus('banned'),
+        outOfPool: withStatus('out_of_pool'),
+        playableWithoutTier: killers
+          .filter(({ status, tierSlug }) => status === 'allowed' && !tierSlug)
+          .map(({ killerSlug }) => killerSlug),
+      },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Rule inspection
+// ---------------------------------------------------------------------------
+
+export interface ExplainedEntity {
+  slug: string;
+  name: string;
+  status: RuleStatus;
+  provenance?: RuleProvenance;
+}
+
+/** Entities that share a verdict for the same reason. */
+export interface ExplainedGroup extends RuleProvenance {
+  slugs: string[];
+}
+
+export interface ExplainedCategory {
+  counts: { allowed: number; banned: number; outOfPool: number };
+  entities?: ExplainedEntity[];
+  groups?: ExplainedGroup[];
+}
+
+export function requireKillerSlug(killerSlug: string): void {
+  if (Object.hasOwn(getCatalog().killers, killerSlug)) return;
+  const suggestions = findClosestEntitySlugs(killerSlug, 'killer', 3);
+  throw new SandboxError(
+    404,
+    'unknown_slug',
+    `"${killerSlug}" is not a known killer.${suggestions[0] ? ` Did you mean "${suggestions[0]}"?` : ''}`,
+    { suggestions },
+  );
+}
+
+/**
+ * Explains what applies to one killer and which file decided it. `layout: 'groups'` is complete but
+ * compact; `'entities'` lists every entity with its name. Asking for a category or specific entities
+ * always lists them one by one.
+ */
+export function explainKiller(
+  snapshot: WorkspaceSnapshot,
+  { killerSlug, category, entitySlugs, locale }: ExplainInput,
+  layout: 'groups' | 'entities' = 'groups',
+) {
+  const ruleset = effectiveRuleset(snapshot);
+  requireKillerSlug(killerSlug);
+  const killer = ruleset.killers[killerSlug]!;
+  const tier = ruleset.tiers.find(({ slug }) => slug === killer.tierSlug);
+  const wanted = entitySlugs?.length ? new Set(entitySlugs) : undefined;
+  const oneByOne = layout === 'entities' || category !== undefined || wanted !== undefined;
+  const text = (value: Parameters<typeof resolveLocalizedText>[0]) =>
+    resolveLocalizedText(value, locale) || undefined;
+
+  const matched = new Set<string>();
+  const rules: Partial<Record<ExplainCategory, ExplainedCategory>> = {};
+  for (const key of category ? [category] : EXPLAIN_CATEGORIES) {
+    const effective = key === 'maps' ? killer.maps : killer.rules[key];
+    const entities = listEntities(key, effective, locale).filter(({ slug }) => !wanted || wanted.has(slug));
+    if (wanted && entities.length === 0) continue;
+    for (const { slug } of entities) matched.add(slug);
+    rules[key] = {
+      counts: {
+        allowed: effective.allowed.length,
+        banned: effective.banned.length,
+        outOfPool: effective.outOfPool.length,
+      },
+      ...(oneByOne ? { entities } : { groups: groupByProvenance(entities) }),
+    };
+  }
+  const combos = (list: ComboRule[]) =>
+    list.map(({ perks, provenance }) => ({
+      perks,
+      names: perks.map((slug) => entityName(slug, locale, 'perks')),
+      provenance,
+    }));
+
+  return {
+    killerSlug,
+    name: entityName(killerSlug, locale, 'killers'),
+    usingLastGood: isUsingLastGood(snapshot),
+    status: killer.status,
+    provenance: killer.provenance,
+    tier: tier ? { slug: tier.slug, name: text(tier.name) } : null,
+    antiFacecampPermitted: killer.antiFacecampPermitted,
+    notes: { general: text(ruleset.general.notes), tier: text(tier?.notes), killer: text(killer.notes) },
+    maps: {
+      restricted: killer.mapsRestricted,
+      allowed: killer.maps.allowed.map((slug) => ({ slug, name: entityName(slug, locale, 'maps') })),
+    },
+    teamConstraints: killer.teamConstraints,
+    comboBans: {
+      survivor: combos(killer.survivorCombos),
+      survivorTeam: combos(killer.survivorTeamCombos),
+      killer: combos(killer.killerCombos),
+    },
+    rules,
+    unmatchedEntities: [...(wanted ?? [])]
+      .filter((slug) => !matched.has(slug))
+      .map((slug) => ({
+        slug,
+        message: 'Unknown, or not usable in matches with this killer and category',
+        suggestions: findClosestEntitySlugs(slug, undefined, 3).filter((other) => other !== slug),
+      })),
+  };
+}
+export type KillerExplanation = ReturnType<typeof explainKiller>;
+
+function listEntities(
+  category: ExplainCategory,
+  { allowed, banned, outOfPool, provenance }: EffectiveRules,
+  locale: string,
+): ExplainedEntity[] {
+  const { section } = CATEGORIES[category];
+  const list = (slugs: string[], status: RuleStatus): ExplainedEntity[] =>
+    slugs.map((slug) => ({
+      slug,
+      name: entityName(slug, locale, section),
+      status,
+      provenance: provenance?.[slug],
+    }));
+  return [...list(allowed, 'allowed'), ...list(banned, 'banned'), ...list(outOfPool, 'out_of_pool')];
+}
+
+function groupByProvenance(entities: ExplainedEntity[]): ExplainedGroup[] {
+  const groups = new Map<string, ExplainedGroup>();
+  for (const { slug, provenance } of entities) {
+    if (!provenance) continue;
+    const key = JSON.stringify(provenance);
+    const group = groups.get(key);
+    if (group) group.slugs.push(slug);
+    else groups.set(key, { ...provenance, slugs: [slug] });
+  }
+  return [...groups.values()];
+}
+
+// ---------------------------------------------------------------------------
+// Builds, diffs, exports
+// ---------------------------------------------------------------------------
+
+export function checkBuild(
+  snapshot: WorkspaceSnapshot,
+  { build, locale }: z.output<typeof checkBuildSchema>,
+): BuildValidationResult & { usingLastGood: boolean } {
+  return {
+    ...validateBuild(build, effectiveRuleset(snapshot), getCatalog(), { locale }),
+    usingLastGood: isUsingLastGood(snapshot),
+  };
+}
+
+/** `null` until the workspace has compiled at least once. */
+export function diffFromBaseline(snapshot: WorkspaceSnapshot): RulesetDiff | null {
+  const { baselineRuleset, compileResult, lastGoodRuleset } = snapshot;
+  const current = compileResult.ruleset ?? lastGoodRuleset;
+  return baselineRuleset && current ? diffCompiledRulesets(baselineRuleset, current) : null;
+}
+
+export function diffWorkspace(snapshot: WorkspaceSnapshot, locale: string, before?: CompiledRuleset) {
+  const current = effectiveRuleset(snapshot);
+  const diff = diffCompiledRulesets(before ?? snapshot.baselineRuleset ?? current, current);
+  return {
+    hasChanges: diff.hasChanges,
+    usingLastGood: isUsingLastGood(snapshot),
+    summary: formatRulesetDiff(diff, locale),
+    diff,
+  };
+}
+
+export const exportRulebook = (snapshot: WorkspaceSnapshot, options: ExportTextOptions): string =>
+  exportRulesetText(requireCompiled(snapshot.compileResult), options);
+
