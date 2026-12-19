@@ -313,7 +313,7 @@ function drawHeader(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
 }
 
 // ---------------------------------------------------------------------------
-// Slots (Diamond Perks, Bevelled Items/Add-ons, Hex Offerings, Portrait Shields)
+// Slots (Diamond Perks, Bevelled Items/Add-ons, Hex Offerings, Killer Portrait Shields)
 // ---------------------------------------------------------------------------
 
 function lookupSlotIcon(
@@ -778,7 +778,19 @@ function drawLoadoutRow(
   ctx.stroke();
   ctx.restore();
 
-  drawSlot(ctx, row.characterSlot, icons);
+  if (row.characterSlot) {
+    drawSlot(ctx, row.characterSlot, icons);
+  }
+  if (row.nickname) {
+    const { lines, x, y, fontSize } = row.nickname;
+    ctx.save();
+    ctx.font = makeFont(600, fontSize);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(lines[0]!, x, y);
+    ctx.restore();
+  }
 
   // 4 Perk Diamonds
   for (const perk of row.perkSlots) {

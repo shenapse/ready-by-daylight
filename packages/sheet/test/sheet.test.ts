@@ -496,7 +496,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(ctx.rotations.some((r) => Math.abs(r - Math.PI / 4) < 1e-6)).toBe(true);
 
     const row = layout.rows[0]!;
-    const slots = [row.characterSlot, ...row.perkSlots, ...row.addonSlots, row.offeringSlot];
+    const slots = [row.characterSlot!, ...row.perkSlots, ...row.addonSlots, row.offeringSlot];
     expect(ctx.texts.map(({ text }) => text).sort()).toEqual(
       [
         'Trapper Finals Set 1',
@@ -507,6 +507,20 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
         'Drop this PNG onto Ready by Daylight to import & edit',
       ].sort(),
     );
+  });
+
+  it('shows the nickname of Survivors, but not their character', () => {
+    const ctx = new MockCanvas2DContext();
+    const icon = { width: 64, height: 64 } as unknown as CanvasImageSourceLike;
+    const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, {
+      icons: { the_trapper: icon, dwight_fairfield: icon, meg_thomas: icon },
+    });
+    expect(layout.rows.map((row) => row.characterSlot?.slug)).toEqual([
+      'the_trapper', undefined, undefined, undefined, undefined,
+    ]);
+    expect(ctx.drawnImages).toHaveLength(1);
+    const texts = ctx.texts.map(({ text }) => text);
+    expect(texts).toEqual(expect.arrayContaining(['鬼プレイヤー', '選手A', '選手B', '選手C', '選手D']));
   });
 
   it.each([
@@ -622,7 +636,10 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
             }
             expect(slot.centerX - halfWidth).toBeGreaterThan(previousRight);
             previousRight = slot.centerX + halfWidth;
-            expect(slot.centerY - halfHeight).toBeGreaterThan(bounds.y);
+            const { nickname } = row;
+            expect(slot.centerY - halfHeight).toBeGreaterThan(
+              nickname ? nickname.y + nickname.lineHeight : bounds.y,
+            );
             expect(slot.centerY + halfHeight).toBeLessThan(previousEnd);
           }
           expect(previousRight).toBeLessThan(bounds.x + bounds.width);

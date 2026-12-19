@@ -37,15 +37,21 @@ const PORTRAIT_CENTER_X = 114;
 const PORTRAIT_SIZE = 100;
 const PLAYER_LABEL_FONT_SIZE = 14;
 const PLAYER_LABEL_MAX_WIDTH = 136;
+/** Survivors have no portrait, so their nickname gets its own line above the icons. */
+const NICKNAME_INSET_X = 20;
+const NICKNAME_LINE_HEIGHT = 18;
+const NICKNAME_GAP = 4;
 
-const PERK_CENTERS_X = [274, 442, 610, 778];
+const KILLER_PERK_CENTERS_X = [274, 442, 610, 778];
+const SURVIVOR_PERK_CENTERS_X = [152, 338, 524, 710];
 const PERK_COLUMN_WIDTH = 168;
 /** Tip to tip, at 100 %. The largest allowed scale still fits the column. */
 const PERK_DIAGONAL = 144;
-const DIVIDER_X = 876;
+const KILLER_DIVIDER_X = 876;
+const SURVIVOR_DIVIDER_X = 827;
 
-const ITEM_CENTER_X = 953;
-const SURVIVOR_ADDON_CENTERS_X = [1079, 1205];
+const ITEM_CENTER_X = 920;
+const SURVIVOR_ADDON_CENTERS_X = [1057, 1194];
 const SURVIVOR_OFFERING_CENTER_X = 1331;
 const KILLER_ADDON_CENTERS_X = [1000, 1150];
 const KILLER_OFFERING_CENTER_X = 1300;
@@ -110,7 +116,7 @@ export interface Rect {
 export type SlotShape = 'diamond' | 'bevel_square' | 'hexagon' | 'shield';
 export type SlotKind = 'character' | 'perk' | 'item' | 'addon' | 'offering';
 
-/** Centered below the slot. */
+/** Centered below its slot, except for the left-aligned nickname of a Survivor. */
 export interface SlotLabelLayout {
   lines: string[];
   x: number;
@@ -146,8 +152,10 @@ export interface LoadoutRowLayout {
   role: 'killer' | 'survivor';
   survivorIndex?: number;
   bounds: Rect;
-  /** Labeled with the player's nickname, if any. */
-  characterSlot: SlotVisualLayout;
+  /** The Killer, labeled with the player's nickname, if any. Survivors are not shown. */
+  characterSlot?: SlotVisualLayout;
+  /** The Survivor player's nickname, if any, at the top left of the row. */
+  nickname?: SlotLabelLayout;
   perkSlots: SlotVisualLayout[];
   dividerX: number;
   itemSlot?: SlotVisualLayout;
@@ -398,13 +406,10 @@ function buildRow(
   };
 
   const perkDiagonal = (PERK_DIAGONAL * display.perkIconScale) / 100;
-  const characterSlot = resolveSlot(
-    'character',
-    isKiller ? slot.killerSlug : slot.survivorSlug,
-    PORTRAIT_CENTER_X,
-    PORTRAIT_SIZE,
-  );
-  const perkSlots = PERK_CENTERS_X.map((x, i) =>
+  const characterSlot = isKiller
+    ? resolveSlot('character', slot.killerSlug, PORTRAIT_CENTER_X, PORTRAIT_SIZE)
+    : undefined;
+  const perkSlots = (isKiller ? KILLER_PERK_CENTERS_X : SURVIVOR_PERK_CENTERS_X).map((x, i) =>
     resolveSlot('perk', slot.perks[i], x, perkDiagonal / Math.SQRT2, i),
   );
   const itemSlot = isKiller ? undefined : resolveSlot('item', slot.item, ITEM_CENTER_X, ITEM_SIZE);
@@ -449,20 +454,34 @@ function buildRow(
       maxLines: LABEL_MAX_LINES,
     });
   }
-  addLabel(characterSlot, slot.playerLabel ?? '', {
-    top: PORTRAIT_SIZE / 2 + LABEL_GAP,
-    fontSize: PLAYER_LABEL_FONT_SIZE,
-    maxWidth: PLAYER_LABEL_MAX_WIDTH,
-    maxLines: 1,
-  });
+  const playerLabel = slot.playerLabel?.trim() ?? '';
+  let nickname: SlotLabelLayout | undefined;
+  if (characterSlot) {
+    addLabel(characterSlot, playerLabel, {
+      top: PORTRAIT_SIZE / 2 + LABEL_GAP,
+      fontSize: PLAYER_LABEL_FONT_SIZE,
+      maxWidth: PLAYER_LABEL_MAX_WIDTH,
+      maxLines: 1,
+    });
+  } else if (playerLabel) {
+    measurer.font = makeFont(600, PLAYER_LABEL_FONT_SIZE);
+    nickname = {
+      lines: wrapText(measurer, playerLabel, ROW_WIDTH - NICKNAME_INSET_X * 2, 1),
+      x: MARGIN_X + NICKNAME_INSET_X,
+      y: 0,
+      fontSize: PLAYER_LABEL_FONT_SIZE,
+      lineHeight: NICKNAME_LINE_HEIGHT,
+    };
+  }
 
   return {
     id: isKiller ? 'killer' : `survivor-${player.survivorIndex}`,
     ...player,
     bounds: { x: MARGIN_X, y: 0, width: ROW_WIDTH, height: 0 },
     characterSlot,
+    nickname,
     perkSlots,
-    dividerX: DIVIDER_X,
+    dividerX: isKiller ? KILLER_DIVIDER_X : SURVIVOR_DIVIDER_X,
     itemSlot,
     addonSlots,
     offeringSlot,
@@ -500,9 +519,11 @@ function moveSlots(slots: readonly SlotVisualLayout[], centerY: number): void {
 /** Stacks the rows at one common height and returns where the last one ends. */
 function placeRows(rows: readonly LoadoutRowLayout[]): number {
   const loadout = measureSlots(rows.flatMap(getLoadoutSlots));
-  const portrait = measureSlots(rows.map((row) => row.characterSlot));
+  const portrait = measureSlots(rows.flatMap((row) => row.characterSlot ?? []));
+  // Reserved in every Survivor row, so that the icons of a squad sit at the same height.
+  const nicknameSpace = rows.some((row) => row.nickname) ? NICKNAME_LINE_HEIGHT + NICKNAME_GAP : 0;
   const contentHeight = Math.max(
-    loadout.above + loadout.below,
+    loadout.above + loadout.below + nicknameSpace,
     portrait.above + portrait.below,
   );
   const height = Math.ceil(contentHeight + ROW_PADDING * 2);
@@ -512,10 +533,14 @@ function placeRows(rows: readonly LoadoutRowLayout[]): number {
     if (i > 0) y += rows[i - 1]!.role === row.role ? ROW_GAP : TEAM_GAP;
     row.bounds.y = y;
     row.bounds.height = height;
+    const top = row.role === 'survivor' ? nicknameSpace : 0;
     const center = ({ above, below }: { above: number; below: number }) =>
-      y + (height - above - below) / 2 + above;
+      y + top + (height - top - above - below) / 2 + above;
     moveSlots(getLoadoutSlots(row), center(loadout));
-    moveSlots([row.characterSlot], center(measureSlots([row.characterSlot])));
+    if (row.characterSlot) {
+      moveSlots([row.characterSlot], center(measureSlots([row.characterSlot])));
+    }
+    if (row.nickname) row.nickname.y = y + ROW_PADDING;
     y += height;
   });
   return y;
