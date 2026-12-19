@@ -3,6 +3,7 @@ import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
 import { AlertTriangle, Eraser, Plus, Skull, User } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getSlotViolations, localizeViolation, rarityBorderClass } from '../lib/buildState';
+import type { EntityView } from '../lib/entityView';
 import {
   getAddonAvailability,
   getPlayer,
@@ -12,6 +13,7 @@ import {
   type SlotContent,
 } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
+import { IconButton } from './IconButton';
 
 interface SlotButtonProps {
   label: string;
@@ -19,6 +21,8 @@ interface SlotButtonProps {
   content: SlotContent | null;
   violations: BuildViolation[];
   disabled?: boolean;
+  /** Defaults to "detailed". */
+  view?: EntityView;
   onClick: () => void;
 }
 
@@ -28,10 +32,71 @@ export function SlotButton({
   content,
   violations,
   disabled = false,
+  view = 'detailed',
   onClick,
 }: SlotButtonProps): React.JSX.Element {
   const { t } = useI18n();
   const hasViolation = violations.length > 0;
+
+  const violationText = violations.map((v) => localizeViolation(t, v)).join('\n');
+  const box = disabled
+    ? 'cursor-not-allowed border-slate-800/60 bg-[#0b0f18] opacity-50'
+    : hasViolation
+      ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50 hover:bg-rose-950/45'
+      : content
+        ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]`
+        : 'border-dashed border-slate-700/80 bg-[#0c101b] hover:border-slate-500 hover:bg-[#121828]';
+  const icon = content && (
+    <EntityIcon
+      category={content.category}
+      slug={content.slug}
+      rarity={content.rarity}
+      role={content.role}
+      itemType={content.itemType}
+      label={content.name}
+      alt=""
+      className="loadout-slot-icon"
+    />
+  );
+
+  if (view === 'icons') {
+    return (
+      <IconButton
+        aria-haspopup="dialog"
+        aria-disabled={disabled || undefined}
+        onClick={disabled ? undefined : onClick}
+        tooltip={
+          <>
+            <span className="block text-[11px] text-slate-400">{label}</span>
+            <span className="block">{content?.name ?? emptyLabel}</span>
+            {hasViolation && (
+              <span className="mt-1 block text-xs font-medium text-rose-300">{violationText}</span>
+            )}
+          </>
+        }
+        className={`loadout-slot-compact rounded-xl border transition ${box}`}
+      >
+        {icon ?? (
+          // Empty slots look alike, so they keep their label.
+          <span
+            aria-hidden="true"
+            className="loadout-slot-icon flex flex-col items-center justify-center text-slate-400"
+          >
+            <Plus className="h-2/5 w-2/5 shrink-0" />
+            <span className="loadout-slot-compact-label">{label}</span>
+          </span>
+        )}
+        {hasViolation && (
+          <span
+            aria-hidden="true"
+            className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white"
+          >
+            <AlertTriangle className="h-3 w-3" />
+          </span>
+        )}
+      </IconButton>
+    );
+  }
 
   return (
     <button
@@ -39,33 +104,10 @@ export function SlotButton({
       aria-haspopup="dialog"
       disabled={disabled}
       onClick={onClick}
-      title={
-        hasViolation
-          ? violations.map((v) => localizeViolation(t, v)).join('\n')
-          : (content?.name ?? emptyLabel)
-      }
-      className={`loadout-slot group relative flex min-w-0 items-center rounded-xl border text-left transition ${
-        disabled
-          ? 'cursor-not-allowed border-slate-800/60 bg-[#0b0f18] opacity-50'
-          : hasViolation
-            ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50 hover:bg-rose-950/45'
-            : content
-              ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]`
-              : 'border-dashed border-slate-700/80 bg-[#0c101b] hover:border-slate-500 hover:bg-[#121828]'
-      }`}
+      title={violationText || (content?.name ?? emptyLabel)}
+      className={`loadout-slot group relative flex min-w-0 items-center rounded-xl border text-left transition ${box}`}
     >
-      {content ? (
-        <EntityIcon
-          category={content.category}
-          slug={content.slug}
-          rarity={content.rarity}
-          role={content.role}
-          itemType={content.itemType}
-          label={content.name}
-          alt=""
-          className="loadout-slot-icon"
-        />
-      ) : (
+      {icon ?? (
         <div className="loadout-slot-icon flex items-center justify-center rounded-lg border border-slate-800 bg-[#090d16] text-slate-600 group-hover:text-slate-400">
           <Plus className="h-2/5 w-2/5" />
         </div>
@@ -99,6 +141,8 @@ export interface LoadoutCardProps {
   player: PlayerRef;
   violations: BuildViolation[];
   gameLocale: string;
+  /** The Killer always keeps the name. */
+  view: EntityView;
   onChangePlayerLabel: (label: string) => void;
   onClear: () => void;
   onPickSlot: (slotRef: BuildSlotRef) => void;
@@ -110,6 +154,7 @@ export function LoadoutCard({
   player,
   violations,
   gameLocale,
+  view,
   onChangePlayerLabel,
   onClear,
   onPickSlot,
@@ -144,6 +189,7 @@ export function LoadoutCard({
         content={content}
         violations={getSlotViolations(violations, slotRef)}
         disabled={needsItem && !content}
+        view={slotType === 'character' ? 'detailed' : view}
         onClick={() => onPickSlot(slotRef)}
       />
     );
@@ -152,6 +198,10 @@ export function LoadoutCard({
     renderSlot('addon', t('crafter.slot.addon', { index: i + 1 }), i),
   );
   const offeringSlot = renderSlot('offering', t('crafter.slot.offering'));
+  const perkSlots = [0, 1, 2, 3].map((i) =>
+    renderSlot('perk', t('crafter.slot.perk', { index: i + 1 }), i),
+  );
+  const itemSlot = !isKiller && renderSlot('item', t('crafter.slot.item'));
 
   return (
     <section
@@ -198,20 +248,31 @@ export function LoadoutCard({
         {isKiller && (
           <div className="grid">{renderSlot('character', t('crafter.killer.selectKiller'))}</div>
         )}
-        <div className="loadout-slots">
-          {[0, 1, 2, 3].map((i) => renderSlot('perk', t('crafter.slot.perk', { index: i + 1 }), i))}
-        </div>
-        {isKiller ? (
-          <div className="loadout-slots" style={{ '--slot-columns': 3, '--slot-min': '8.5rem' } as React.CSSProperties}>
-            {addonSlots}
-            {offeringSlot}
+        {view === 'icons' ? (
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            <div className="icon-row">{perkSlots}</div>
+            <div className="icon-row">
+              {itemSlot}
+              {addonSlots}
+              {offeringSlot}
+            </div>
           </div>
         ) : (
-          <div className="loadout-slots">
-            {renderSlot('item', t('crafter.slot.item'))}
-            {offeringSlot}
-            {addonSlots}
-          </div>
+          <>
+            <div className="loadout-slots">{perkSlots}</div>
+            {isKiller ? (
+              <div className="loadout-slots" style={{ '--slot-columns': 3, '--slot-min': '8.5rem' } as React.CSSProperties}>
+                {addonSlots}
+                {offeringSlot}
+              </div>
+            ) : (
+              <div className="loadout-slots">
+                {itemSlot}
+                {offeringSlot}
+                {addonSlots}
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>

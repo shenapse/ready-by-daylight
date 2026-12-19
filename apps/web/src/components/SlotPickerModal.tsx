@@ -11,10 +11,13 @@ import { Ban, Check, EyeOff, Search, Trash2, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getEntityRuleStatus, rarityBadgeClass, rarityBorderClass } from '../lib/buildState';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { useEntityView } from '../lib/entityView';
 import { useDialog } from '../lib/useDialog';
 import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
+import { EntityViewSwitch } from './EntityViewSwitch';
+import { IconButton } from './IconButton';
 
 /** Teammates who have an entity. */
 export interface TeammateSelection {
@@ -187,6 +190,7 @@ function PickerList({
   const { t } = useI18n();
   const catalog = getCatalog();
   const [query, setQuery] = useState('');
+  const [view, setView] = useEntityView('crafter');
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const { selectedSlug, equippedSlugs } = config;
@@ -213,6 +217,10 @@ function PickerList({
     blocked,
     getTeammates,
   } = config;
+
+  // Killers always keep their names.
+  const hasViews = category !== 'killer';
+  const iconsOnly = hasViews && view === 'icons';
 
   // The order must not depend on what is selected, so that picking never moves the list.
   const items = useMemo(() => {
@@ -303,6 +311,7 @@ function PickerList({
             <span>{t('crafter.actions.hideBanned')}</span>
           </label>
         )}
+        {hasViews && <EntityViewSwitch view={view} onChange={setView} />}
         <div className="min-w-0 flex-1 sm:max-w-60">
           <DisplaySizeSlider scale={scale} onChange={onChangeScale} />
         </div>
@@ -345,92 +354,122 @@ function PickerList({
                 {t('crafter.picker.noResults')}
               </p>
             ) : (
-              <div className="picker-grid">
+              <div className={iconsOnly ? 'icon-row gap-2.5' : 'picker-grid'}>
                 {shownItems.map((item) => {
                   const isOwn = ownSlugs.has(item.slug);
                   const isRestricted = item.status !== 'allowed';
                   const teammates = getTeammates?.(item.slug);
                   const badge = config.getBadge?.(item.slug);
+                  const box = `rounded-xl border outline-offset-4 transition-colors ${
+                    isRestricted
+                      ? 'border-rose-900/70 bg-rose-950/25 hover:border-rose-500/60'
+                      : `${rarityBorderClass(item.rarity)} ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
+                  } ${isRestricted && !isOwn && !teammates ? 'opacity-75 hover:opacity-100' : ''} ${
+                    isOwn ? 'picker-equipped' : ''
+                  } ${teammates ? 'picker-teammate' : ''}`;
+                  const icon = (
+                    <EntityIcon
+                      category={item.category}
+                      slug={item.slug}
+                      rarity={item.rarity}
+                      role={item.role}
+                      itemType={item.itemType}
+                      label={item.displayName}
+                      alt=""
+                      className="picker-icon"
+                    />
+                  );
+                  const details = (
+                    <>
+                      <div className="picker-name font-semibold text-slate-100 group-hover:text-white">
+                        {item.displayName}
+                      </div>
+                      {gameLocale !== 'en' && item.englishName !== item.displayName && (
+                        <div className="picker-name-en text-slate-400">{item.englishName}</div>
+                      )}
+
+                      <div className="picker-badge mt-1 flex flex-wrap items-center gap-1">
+                        {isOwn && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-sky-400 px-1.5 font-bold text-slate-950">
+                            <Check className="h-[1em] w-[1em]" strokeWidth={3} />
+                            {config.tray
+                              ? t('crafter.picker.badgeEquipped')
+                              : t('crafter.picker.badgeSelected')}
+                          </span>
+                        )}
+                        {teammates && (
+                          <span
+                            title={teammates.label}
+                            className="inline-flex items-center gap-0.5 rounded bg-fuchsia-400 px-1.5 font-bold text-slate-950"
+                          >
+                            <Users className="h-[1em] w-[1em]" strokeWidth={3} />
+                            <span aria-hidden="true">{teammates.badge}</span>
+                            <span className="sr-only">{teammates.label}</span>
+                          </span>
+                        )}
+                        {item.status === 'banned' && (
+                          <span className="inline-flex items-center gap-0.5 rounded border border-rose-500/40 bg-rose-950/70 px-1.5 font-bold uppercase tracking-wider text-rose-300">
+                            <Ban className="h-[1em] w-[1em]" />
+                            {t('crafter.picker.badgeBanned')}
+                          </span>
+                        )}
+                        {item.status === 'out_of_pool' && (
+                          <span className="rounded border border-slate-600/60 bg-slate-800/80 px-1.5 font-bold uppercase tracking-wider text-slate-300">
+                            {t('crafter.picker.badgeOutOfPool')}
+                          </span>
+                        )}
+                        {badge && <ColorBadge {...badge} />}
+                        {item.rarity && (
+                          <span
+                            className={`rounded border px-1.5 font-medium ${rarityBadgeClass(item.rarity)}`}
+                          >
+                            {t(`crafter.rarity.${item.rarity}`)}
+                          </span>
+                        )}
+                        {item.tags.slice(0, 2).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded bg-slate-800/90 px-1.5 text-slate-300"
+                          >
+                            {t(`crafter.tag.${tag}`)}
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  );
+                  if (iconsOnly) {
+                    return (
+                      <IconButton
+                        key={item.slug}
+                        aria-pressed={isOwn}
+                        onClick={() => onChoose(item.slug)}
+                        tooltip={details}
+                        className={`picker-option-compact ${box}`}
+                      >
+                        {icon}
+                        {isRestricted && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full text-white ${
+                              item.status === 'banned' ? 'bg-rose-600' : 'bg-slate-600'
+                            }`}
+                          >
+                            <Ban className="h-3 w-3" />
+                          </span>
+                        )}
+                      </IconButton>
+                    );
+                  }
                   return (
                     <button
                       key={item.slug}
                       type="button"
                       aria-pressed={isOwn}
                       onClick={() => onChoose(item.slug)}
-                      className={`picker-option group flex min-w-0 items-start rounded-xl border text-left outline-offset-4 transition-colors ${
-                        isRestricted
-                          ? 'border-rose-900/70 bg-rose-950/25 hover:border-rose-500/60'
-                          : `${rarityBorderClass(item.rarity)} ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
-                      } ${isRestricted && !isOwn && !teammates ? 'opacity-75 hover:opacity-100' : ''} ${
-                        isOwn ? 'picker-equipped' : ''
-                      } ${teammates ? 'picker-teammate' : ''}`}
+                      className={`picker-option group flex min-w-0 items-start text-left ${box}`}
                     >
-                      <EntityIcon
-                        category={item.category}
-                        slug={item.slug}
-                        rarity={item.rarity}
-                        role={item.role}
-                        itemType={item.itemType}
-                        label={item.displayName}
-                        alt=""
-                        className="picker-icon"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="picker-name font-semibold text-slate-100 group-hover:text-white">
-                          {item.displayName}
-                        </div>
-                        {gameLocale !== 'en' && item.englishName !== item.displayName && (
-                          <div className="picker-name-en text-slate-400">{item.englishName}</div>
-                        )}
-
-                        <div className="picker-badge mt-1 flex flex-wrap items-center gap-1">
-                          {isOwn && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-400 px-1.5 font-bold text-slate-950">
-                              <Check className="h-[1em] w-[1em]" strokeWidth={3} />
-                              {config.tray
-                                ? t('crafter.picker.badgeEquipped')
-                                : t('crafter.picker.badgeSelected')}
-                            </span>
-                          )}
-                          {teammates && (
-                            <span
-                              title={teammates.label}
-                              className="inline-flex items-center gap-0.5 rounded bg-fuchsia-400 px-1.5 font-bold text-slate-950"
-                            >
-                              <Users className="h-[1em] w-[1em]" strokeWidth={3} />
-                              <span aria-hidden="true">{teammates.badge}</span>
-                              <span className="sr-only">{teammates.label}</span>
-                            </span>
-                          )}
-                          {item.status === 'banned' && (
-                            <span className="inline-flex items-center gap-0.5 rounded border border-rose-500/40 bg-rose-950/70 px-1.5 font-bold uppercase tracking-wider text-rose-300">
-                              <Ban className="h-[1em] w-[1em]" />
-                              {t('crafter.picker.badgeBanned')}
-                            </span>
-                          )}
-                          {item.status === 'out_of_pool' && (
-                            <span className="rounded border border-slate-600/60 bg-slate-800/80 px-1.5 font-bold uppercase tracking-wider text-slate-300">
-                              {t('crafter.picker.badgeOutOfPool')}
-                            </span>
-                          )}
-                          {badge && <ColorBadge {...badge} />}
-                          {item.rarity && (
-                            <span
-                              className={`rounded border px-1.5 font-medium ${rarityBadgeClass(item.rarity)}`}
-                            >
-                              {t(`crafter.rarity.${item.rarity}`)}
-                            </span>
-                          )}
-                          {item.tags.slice(0, 2).map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded bg-slate-800/90 px-1.5 text-slate-300"
-                            >
-                              {t(`crafter.tag.${tag}`)}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
+                      {icon}
+                      <div className="min-w-0 flex-1">{details}</div>
                     </button>
                   );
                 })}

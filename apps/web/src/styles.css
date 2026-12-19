@@ -142,6 +142,18 @@
     padding: calc(0.5rem * var(--loadout-scale, 1));
   }
 
+  .loadout-slot-compact {
+    padding: calc(0.25rem * var(--loadout-scale, 1));
+  }
+
+  .loadout-slot-compact-label {
+    font-size: calc(0.5625rem * var(--loadout-scale, 1));
+    font-weight: 600;
+    line-height: 1.1;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
   .loadout-slot-icon {
     flex-shrink: 0;
     width: calc(2.5rem * var(--loadout-scale, 1));
@@ -176,6 +188,10 @@
   .picker-option {
     gap: calc(0.625rem * var(--picker-scale, 1));
     padding: calc(0.625rem * var(--picker-scale, 1));
+  }
+
+  .picker-option-compact {
+    padding: calc(0.25rem * var(--picker-scale, 1));
   }
 
   .picker-icon {

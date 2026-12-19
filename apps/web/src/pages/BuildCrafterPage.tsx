@@ -27,6 +27,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
+import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
@@ -55,6 +56,7 @@ import {
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { useEntityView } from '../lib/entityView';
 import {
   clearPlayer,
   getAddonAvailability,
@@ -115,6 +117,7 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [mobileSquadTab, setMobileSquadTab] = useState(0);
 
   const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
+  const [entityView, setEntityView] = useEntityView('crafter');
 
   // Picker modal state
   const [activeSlot, setActiveSlot] = useState<BuildSlotRef | null>(null);
@@ -470,6 +473,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       player={player}
       violations={validation.violations}
       gameLocale={gameLocale}
+      view={entityView}
       onChangePlayerLabel={(label) => setBuild((prev) => setPlayerLabel(prev, player, label))}
       onClear={() => setBuild((prev) => clearPlayer(prev, player))}
       onPickSlot={setActiveSlot}
@@ -754,7 +758,8 @@ export function BuildCrafterPage(): React.JSX.Element {
         className="space-y-4"
         style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
       >
-        <div className="flex sm:justify-end">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+          <EntityViewSwitch view={entityView} onChange={setEntityView} />
           <DisplaySizeSlider
             label={t('crafter.slot.displaySize')}
             scale={loadoutScale}
