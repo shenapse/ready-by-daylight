@@ -34,6 +34,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ChangelogEditor } from '../components/ChangelogEditor';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { useI18n } from '../i18n';
 import {
@@ -57,6 +58,7 @@ import {
   updateRulesetSettings,
 } from '../lib/api';
 import { downloadBlob } from '../lib/buildState';
+import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import type {
   OrgDetailsResponse,
@@ -124,7 +126,7 @@ export function OrganizerPage(): React.JSX.Element {
   // Publish state
   const [pubRulesetSlug, setPubRulesetSlug] = useState('season-1');
   const [pubVersionTag, setPubVersionTag] = useState('');
-  const [pubChangelog, setPubChangelog] = useState('');
+  const [pubChangelog, setPubChangelog] = useState<Record<string, string>>({});
   const [stagedFiles, setStagedFiles] = useState<BalancingFileMap | null>(null);
   const [stagedFileName, setStagedFileName] = useState('');
   const [localUnpackError, setLocalUnpackError] = useState<string | null>(null);
@@ -355,11 +357,12 @@ export function OrganizerPage(): React.JSX.Element {
   const handlePreviewBundle = async () => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
     setPreviewing(true);
+    const changelogMd = buildChangelogPayload(pubChangelog);
     try {
       const res = await previewBundle(orgDetails.org.slug, pubRulesetSlug.trim(), {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
-        ...(pubChangelog.trim() ? { changelogMd: pubChangelog.trim() } : {}),
+        ...(changelogMd ? { changelogMd } : {}),
       });
       setPreviewResult(res);
       if (res.summary?.versionTag && !pubVersionTag.trim()) {
@@ -384,18 +387,19 @@ export function OrganizerPage(): React.JSX.Element {
   const handlePublishBundle = async () => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
     setPublishing(true);
+    const changelogMd = buildChangelogPayload(pubChangelog);
     try {
       const res = await publishBundle(orgDetails.org.slug, pubRulesetSlug.trim(), {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
-        ...(pubChangelog.trim() ? { changelogMd: pubChangelog.trim() } : {}),
+        ...(changelogMd ? { changelogMd } : {}),
       });
       showToast(`Published ${pubRulesetSlug}@${res.version.versionTag}!`, 'success');
       setPreviewResult(null);
       setStagedFiles(null);
       setStagedFileName('');
       setPubVersionTag('');
-      setPubChangelog('');
+      setPubChangelog({});
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
@@ -1004,18 +1008,7 @@ export function OrganizerPage(): React.JSX.Element {
                       )}
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-400">
-                        {t('organizer.publish.changelog')}
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={pubChangelog}
-                        onChange={(e) => setPubChangelog(e.target.value)}
-                        placeholder="- Nerfed top-tier add-ons..."
-                        className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100"
-                      />
-                    </div>
+                    <ChangelogEditor value={pubChangelog} onChange={setPubChangelog} />
 
                     <div className="flex flex-wrap gap-2">
                       <button
