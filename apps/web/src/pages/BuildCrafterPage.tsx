@@ -9,7 +9,6 @@ import {
 } from '@rbd/core';
 import {
   readBuildSheetFromBlob,
-  renderBuildSheetPng,
   type BuildSheetComplianceSummary,
 } from '@rbd/sheet';
 import {
@@ -29,6 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
+import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
 import { getSlotLabel, LoadoutTray } from '../components/LoadoutTray';
@@ -43,7 +43,6 @@ import {
   buildBalancingContext,
   createInitialBuild,
   describeViolationSource,
-  downloadBlob,
   getDemoRuleset,
   getSlotViolations,
   loadDraftFromStorage,
@@ -123,7 +122,7 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [hideBanned, setHideBanned] = useState(false);
 
   // PNG export / drag-drop import state
-  const [exportingPng, setExportingPng] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [importBanner, setImportBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null,
@@ -338,39 +337,29 @@ export function BuildCrafterPage(): React.JSX.Element {
     };
   }, [activeSlot, build, catalog.items, gameLocale, playerHeading, t, validation.violations]);
 
-  // PNG Export
-  const handleExportPng = async () => {
-    setExportingPng(true);
-    try {
-      const balancing = buildBalancingContext(selection, activeRuleset, gameLocale);
-      const compliance: BuildSheetComplianceSummary =
-        validation.violations.length > 0
-          ? {
-              status: 'violations',
-              violationCount: validation.violations.length,
-              summaryMessages: validation.violations.slice(0, 4).map((v) => localizeViolation(t, v)),
-            }
-          : activeRuleset
-            ? { status: 'compliant', violationCount: 0 }
-            : { status: 'unrestricted', violationCount: 0 };
+  const closeExport = useCallback(() => setIsExportOpen(false), []);
 
-      const result = await renderBuildSheetPng({
-        build,
-        title: title.trim() || undefined,
-        locale: gameLocale,
-        balancing,
-        validation,
-        compliance,
-        catalog,
-      });
-      downloadBlob(result.blob, result.filename);
-      showToast(t('crafter.actions.exported', { file: result.filename }), 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : t('crafter.actions.exportFailed'), 'error');
-    } finally {
-      setExportingPng(false);
-    }
-  };
+  // What the export dialog draws, while it is open
+  const exportSheet: ExportSheetDialogProps['sheet'] | null = useMemo(() => {
+    if (!isExportOpen) return null;
+    const compliance: BuildSheetComplianceSummary =
+      validation.violations.length > 0
+        ? {
+            status: 'violations',
+            violationCount: validation.violations.length,
+            summaryMessages: validation.violations.slice(0, 4).map((v) => localizeViolation(t, v)),
+          }
+        : { status: activeRuleset ? 'compliant' : 'unrestricted', violationCount: 0 };
+    return {
+      build,
+      title: title.trim() || undefined,
+      locale: gameLocale,
+      balancing: buildBalancingContext(selection, activeRuleset, gameLocale),
+      validation,
+      compliance,
+      catalog,
+    };
+  }, [isExportOpen, build, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
 
   // PNG Import
   const handleImportPngFile = useCallback(
@@ -385,6 +374,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         // Don't mix the previous team into the imported one.
         setRoster(normalizeRoster(null));
         setActiveSlot(null);
+        setIsExportOpen(false);
         setTitle(metadata.title ?? '');
         setImportBanner({ tone: 'success', text: t('crafter.import.success') });
 
@@ -550,18 +540,11 @@ export function BuildCrafterPage(): React.JSX.Element {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={exportingPng}
-              onClick={() => void handleExportPng()}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60 sm:text-sm"
+              onClick={() => setIsExportOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 sm:text-sm"
             >
-              {exportingPng ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              <span>
-                {exportingPng ? t('crafter.actions.exportingPng') : t('crafter.actions.exportPng')}
-              </span>
+              <Download className="h-4 w-4" />
+              <span>{t('crafter.actions.exportPng')}</span>
             </button>
 
             <input
@@ -877,6 +860,8 @@ export function BuildCrafterPage(): React.JSX.Element {
         onToggleHideBanned={setHideBanned}
         onClose={closePicker}
       />
+
+      {exportSheet && <ExportSheetDialog sheet={exportSheet} onClose={closeExport} />}
     </div>
   );
 }
