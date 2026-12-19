@@ -5,6 +5,7 @@ import {
   SHEET_DISPLAY_RANGES,
   type BuildSheetDisplayOptions,
   type RenderBuildSheetOptions,
+  type SheetDisplayToggle,
 } from '@rbd/sheet';
 import { Download, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -82,8 +83,8 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
     onClose();
   };
 
-  const renderToggle = (key: 'showPerkNames' | 'showEquipmentNames', label: string) => (
-    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-200">
+  const renderToggle = (key: SheetDisplayToggle, label: string) => (
+    <label className="flex cursor-pointer sm:col-start-1 items-center gap-2.5 text-xs font-semibold text-slate-200">
       <input
         type="checkbox"
         checked={display[key]}
@@ -161,6 +162,17 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
                 onChange={(nameFontSize) => change({ nameFontSize })}
               />
             )}
+            {renderToggle('showNicknames', t('crafter.export.nicknames'))}
+            {display.showNicknames && (
+              <RangeSlider
+                label={t('crafter.export.nicknameFontSize')}
+                value={display.nicknameFontSize}
+                range={SHEET_DISPLAY_RANGES.nicknameFontSize}
+                unit="px"
+                onChange={(nicknameFontSize) => change({ nicknameFontSize })}
+              />
+            )}
+            {renderToggle('showImportHint', t('crafter.export.importHint'))}
           </div>
 
           <div className="flex shrink-0 gap-2">
