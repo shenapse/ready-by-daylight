@@ -1,17 +1,19 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { resolveEntityName } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
-import { Link2, Plus } from 'lucide-react';
+import { Link2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import {
   comboGroups,
   RULE_CATEGORY_INFO,
   resolveRuleEntity,
+  searchRules,
   type ComboGroup,
 } from '../lib/ruleCategories';
 import { CategoryConstraints } from './CategoryConstraints';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
+import { SearchInput } from './SearchInput';
 
 export type RuleListMode = 'banned' | 'allowed';
 
@@ -23,11 +25,16 @@ export interface RuleCategoryPanelProps {
   onCategoryChange: (category: RuleCategory) => void;
   mode: RuleListMode;
   onModeChange: (mode: RuleListMode) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
   /** Percentage, see DISPLAY_SCALE. */
   scale: number;
   onScaleChange: (scale: number) => void;
   gameLocale: string;
 }
+
+/** How many out-of-pool matches to name. */
+const OUT_OF_POOL_NAMES = 5;
 
 const COMBO_STYLES: Record<ComboGroup['kind'], { box: string; heading: string }> = {
   survivorCombos: { box: 'border-rose-900/50 bg-rose-950/15', heading: 'text-rose-300' },
@@ -42,6 +49,8 @@ export function RuleCategoryPanel({
   onCategoryChange,
   mode,
   onModeChange,
+  query,
+  onQueryChange,
   scale,
   onScaleChange,
   gameLocale,
@@ -50,48 +59,69 @@ export function RuleCategoryPanel({
 
   const current = categories.includes(category) ? category : (categories[0] ?? category);
   const rules = scope.rules[current];
-  const slugs = rules[mode];
-  const groups = mode === 'banned' ? comboGroups(scope, current) : [];
+  const results = useMemo(
+    () => searchRules(scope, current, query, gameLocale),
+    [scope, current, query, gameLocale],
+  );
+  const searching = query.trim() !== '';
+  const otherMode: RuleListMode = mode === 'banned' ? 'allowed' : 'banned';
+  const view = results[mode];
+  const other = results[otherMode];
+  const { slugs, combos: groups } = view;
+
+  const entityName = (slug: string) => {
+    const entity = resolveRuleEntity(current, slug);
+    return entity ? resolveEntityName(entity, gameLocale) : slug;
+  };
+  const outOfPoolNames =
+    results.outOfPool.slice(0, OUT_OF_POOL_NAMES).map(entityName).join(t('common.listSeparator')) +
+    (results.outOfPool.length > OUT_OF_POOL_NAMES ? '…' : '');
 
   return (
     <div
       className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5"
       style={{ '--rule-scale': scale / 100 } as React.CSSProperties}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5">
-          {categories.map((cat) => {
-            const comboCount = comboGroups(scope, cat).reduce(
-              (sum, group) => sum + group.combos.length,
-              0,
-            );
-            return (
-              <button
-                key={cat}
-                type="button"
-                aria-pressed={current === cat}
-                onClick={() => onCategoryChange(cat)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                  current === cat
-                    ? 'border-rose-500/80 bg-rose-600 text-white'
-                    : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:border-slate-600'
-                }`}
-              >
-                <span>
-                  {t(`explorer.category.${cat}`)}{' '}
-                  <span className="opacity-75">({scope.rules[cat].banned.length})</span>
+      <div className="mb-4 flex flex-wrap gap-1.5">
+        {categories.map((cat) => {
+          const comboCount = comboGroups(scope, cat).reduce(
+            (sum, group) => sum + group.combos.length,
+            0,
+          );
+          return (
+            <button
+              key={cat}
+              type="button"
+              aria-pressed={current === cat}
+              onClick={() => onCategoryChange(cat)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                current === cat
+                  ? 'border-rose-500/80 bg-rose-600 text-white'
+                  : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              <span>
+                {t(`explorer.category.${cat}`)}{' '}
+                <span className="opacity-75">({scope.rules[cat].banned.length})</span>
+              </span>
+              {comboCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-400/90 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                  <Link2 className="h-3 w-3" aria-hidden="true" />
+                  {t('explorer.rules.comboBadge', { count: comboCount })}
                 </span>
-                {comboCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-400/90 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
-                    <Link2 className="h-3 w-3" aria-hidden="true" />
-                    {t('explorer.rules.comboBadge', { count: comboCount })}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
+      <CategoryConstraints
+        constraints={scope.teamConstraints}
+        category={current}
+        gameLocale={gameLocale}
+      />
+
+      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
           <button
             type="button"
@@ -116,17 +146,43 @@ export function RuleCategoryPanel({
             {t('explorer.killer.allowedCount', { count: rules.allowed.length })}
           </button>
         </div>
-      </div>
-
-      <CategoryConstraints
-        constraints={scope.teamConstraints}
-        category={current}
-        gameLocale={gameLocale}
-      />
-
-      <div className="mb-4 flex">
+        <SearchInput
+          value={query}
+          onChange={onQueryChange}
+          className="grow basis-60 sm:max-w-sm"
+        />
         <DisplaySizeSlider scale={scale} onChange={onScaleChange} />
       </div>
+
+      {searching && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-300"
+        >
+          <p className="min-w-0 break-words">
+            {view.count > 0
+              ? t('explorer.search.matches', { count: view.count })
+              : other.count > 0
+                ? t(`explorer.search.${mode}NoMatch`, { query: query.trim() })
+                : results.outOfPool.length > 0
+                  ? t('explorer.search.outOfPool', { names: outOfPoolNames })
+                  : t('common.noMatches', { query: query.trim() })}
+          </p>
+          {other.count > 0 && (
+            <button
+              type="button"
+              onClick={() => onModeChange(otherMode)}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                otherMode === 'banned'
+                  ? 'border-rose-500/50 bg-rose-950/40 text-rose-200 hover:border-rose-400'
+                  : 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200 hover:border-emerald-400'
+              }`}
+            >
+              {t(`explorer.search.${otherMode}Show`, { count: other.count })}
+            </button>
+          )}
+        </div>
+      )}
 
       {groups.map(({ kind, combos }) => (
         <section key={kind} className="mb-5">
@@ -144,8 +200,7 @@ export function RuleCategoryPanel({
                 className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border p-2 ${COMBO_STYLES[kind].box}`}
               >
                 {perks.map((slug, idx) => {
-                  const entity = resolveRuleEntity(current, slug);
-                  const name = entity ? resolveEntityName(entity, gameLocale) : slug;
+                  const name = entityName(slug);
                   return (
                     <React.Fragment key={`${slug}-${idx}`}>
                       {idx > 0 && (
@@ -171,14 +226,14 @@ export function RuleCategoryPanel({
         </section>
       ))}
 
-      {groups.length > 0 && (
+      {groups.length > 0 && (slugs.length > 0 || !searching) && (
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-rose-300">
           {t('explorer.rules.individualBans')} ({slugs.length})
         </h3>
       )}
 
       {slugs.length === 0 ? (
-        groups.length > 0 ? (
+        searching ? null : groups.length > 0 ? (
           <p className="text-xs text-slate-400">{t('explorer.rules.noIndividualBans')}</p>
         ) : (
           <p className="py-6 text-center text-sm text-slate-500">{t('common.none')}</p>
@@ -188,7 +243,7 @@ export function RuleCategoryPanel({
           {slugs.map((slug) => {
             const { entityCategory, role } = RULE_CATEGORY_INFO[current];
             const entity = resolveRuleEntity(current, slug);
-            const name = entity ? resolveEntityName(entity, gameLocale) : slug;
+            const name = entityName(slug);
             return (
               <li
                 key={slug}

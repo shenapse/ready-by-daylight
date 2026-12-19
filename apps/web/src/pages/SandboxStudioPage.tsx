@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import { RULE_CATEGORIES, type RuleCategory, type RuleLayer, type RuleStatus } from '@rbd/core';
 import { useNavigate } from '@tanstack/react-router';
@@ -8,6 +8,7 @@ import {
   Archive,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   FileCode2,
   FileText,
@@ -16,11 +17,12 @@ import {
   Loader2,
   Radio,
   RefreshCw,
-  Search,
   Terminal,
   Wrench,
 } from 'lucide-react';
 import { RulesetDiffView } from '../components/RulesetDiffView';
+import { SearchInput } from '../components/SearchInput';
+import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import {
   getSandboxFile,
@@ -29,6 +31,7 @@ import {
   sandboxExportZipUrl,
 } from '../lib/api';
 import { useApp } from '../lib/context';
+import { createSlugFilter } from '../lib/entitySearch';
 
 type SandboxTab = 'diagnostics' | 'provenance' | 'diff' | 'mcp';
 type ProvenanceCategory = RuleCategory | 'maps';
@@ -103,6 +106,8 @@ export function SandboxStudioPage(): React.JSX.Element {
 
   const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
   const [selectedCategory, setSelectedCategory] = useState<ProvenanceCategory>('survivor_perks');
+  const [killerPickerOpen, setKillerPickerOpen] = useState(false);
+  const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [provQuery, setProvQuery] = useState('');
   const [provStatusFilter, setProvStatusFilter] = useState<'all' | RuleStatus>('all');
   const [resettingBaseline, setResettingBaseline] = useState(false);
@@ -146,19 +151,37 @@ export function SandboxStudioPage(): React.JSX.Element {
     };
   }, [sandbox.active, selectedFile, state?.updatedAt]);
 
-  const sortedKillers = useMemo(
+  const shownKiller = ruleset?.killers[selectedKillerSlug] ?? Object.values(ruleset?.killers ?? {})[0];
+  const shownKillerSlug = shownKiller?.killerSlug ?? selectedKillerSlug;
+  const killerEntity = catalog.killers[shownKillerSlug];
+  const selectedKillerName = killerEntity
+    ? resolveEntityName(killerEntity, gameLocale)
+    : shownKillerSlug;
+
+  const killerPickerConfig: SlotPickerConfig | null = useMemo(
     () =>
-      Object.values(catalog.killers).sort((a, b) =>
-        resolveEntityName(a, gameLocale).localeCompare(resolveEntityName(b, gameLocale)),
-      ),
-    [catalog.killers, gameLocale],
+      killerPickerOpen && ruleset
+        ? {
+            title: t('crafter.killer.selectKiller'),
+            category: 'killer',
+            role: 'killer',
+            ruleCategory: 'killers',
+            selectedSlug: shownKillerSlug,
+            allowClear: false,
+            allowedSlugs: new Set(Object.keys(ruleset.killers)),
+            onSelect: (slug) => {
+              if (slug) setSelectedKillerSlug(slug);
+            },
+          }
+        : null,
+    [killerPickerOpen, ruleset, shownKillerSlug, t],
   );
+  const closeKillerPicker = useCallback(() => setKillerPickerOpen(false), []);
 
   const provenanceRows = useMemo(() => {
-    if (!ruleset) return [];
-    const killer = ruleset.killers[selectedKillerSlug] ?? Object.values(ruleset.killers)[0];
-    if (!killer) return [];
-    const eff = selectedCategory === 'maps' ? killer.maps : killer.rules[selectedCategory];
+    if (!shownKiller) return [];
+    const eff =
+      selectedCategory === 'maps' ? shownKiller.maps : shownKiller.rules[selectedCategory];
     if (!eff) return [];
 
     const allSlugs: Array<{ slug: string; status: RuleStatus }> = [
@@ -168,6 +191,12 @@ export function SandboxStudioPage(): React.JSX.Element {
     ];
 
     const q = provQuery.trim().toLowerCase();
+    const matches = createSlugFilter(
+      provQuery,
+      ['perk', 'item', 'item_addon', 'power_addon', 'offering', 'map'],
+      allSlugs.map(({ slug }) => slug),
+      gameLocale,
+    );
     return allSlugs
       .map(({ slug, status }) => {
         const entity =
@@ -190,15 +219,14 @@ export function SandboxStudioPage(): React.JSX.Element {
       })
       .filter((row) => {
         if (provStatusFilter !== 'all' && row.status !== provStatusFilter) return false;
-        if (!q) return true;
+        if (!matches) return true;
         return (
-          row.name.toLowerCase().includes(q) ||
-          row.slug.toLowerCase().includes(q) ||
+          matches(row.slug) ||
           row.file.toLowerCase().includes(q) ||
           row.reason.toLowerCase().includes(q)
         );
       });
-  }, [ruleset, selectedKillerSlug, selectedCategory, provQuery, provStatusFilter, catalog, gameLocale]);
+  }, [shownKiller, selectedCategory, provQuery, provStatusFilter, catalog, gameLocale]);
 
   const handleResetBaseline = async () => {
     setResettingBaseline(true);
@@ -491,17 +519,16 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
       {activeTab === 'provenance' && (
         <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5 space-y-4">
           <div className="grid gap-3 md:grid-cols-4">
-            <select
-              value={selectedKillerSlug}
-              onChange={(e) => setSelectedKillerSlug(e.target.value)}
-              className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`${t('explorer.killer.change')}: ${selectedKillerName}`}
+              onClick={() => setKillerPickerOpen(true)}
+              className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-left text-xs text-slate-100 hover:border-rose-500/70"
             >
-              {sortedKillers.map((k) => (
-                <option key={k.slug} value={k.slug}>
-                  {resolveEntityName(k, gameLocale)}
-                </option>
-              ))}
-            </select>
+              <span className="truncate">{selectedKillerName}</span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
 
             <select
               value={selectedCategory}
@@ -526,16 +553,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
               <option value="allowed">Allowed</option>
             </select>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={provQuery}
-                onChange={(e) => setProvQuery(e.target.value)}
-                placeholder={t('common.search')}
-                className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] py-2 pl-8 pr-3 text-xs text-slate-100"
-              />
-            </div>
+            <SearchInput value={provQuery} onChange={setProvQuery} />
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-800">
@@ -550,7 +568,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {provenanceRows.slice(0, 150).map((row) => (
+                {provenanceRows.map((row) => (
                   <tr key={row.slug} className="hover:bg-slate-900/50">
                     <td className="px-3 py-2">
                       <div className="font-semibold text-slate-100">{row.name}</div>
@@ -583,6 +601,21 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
               </tbody>
             </table>
           </div>
+          {provenanceRows.length === 0 && (
+            <p role="status" className="py-4 text-center text-sm text-slate-400">
+              {provQuery.trim()
+                ? t('common.noMatches', { query: provQuery.trim() })
+                : t('common.none')}
+            </p>
+          )}
+          <SlotPickerModal
+            config={killerPickerConfig}
+            ruleset={ruleset}
+            gameLocale={gameLocale}
+            hideBanned={hideBannedKillers}
+            onToggleHideBanned={setHideBannedKillers}
+            onClose={closeKillerPicker}
+          />
         </div>
       )}
 

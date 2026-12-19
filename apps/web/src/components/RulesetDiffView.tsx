@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import type { RuleCategory, RulesetDiff, ScopeDiff, StatusChange } from '@rbd/core';
 import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
+import { useI18n } from '../i18n';
+import { searchDiff } from '../lib/diffSearch';
+import { SearchInput } from './SearchInput';
 
 export interface RulesetDiffViewProps {
   diff: RulesetDiff | null | undefined;
@@ -156,8 +159,18 @@ function ComboChangeBlock({
   );
 }
 
-export function RulesetDiffView({ diff, locale }: RulesetDiffViewProps): React.JSX.Element {
-  if (!diff || !diff.hasChanges) {
+export function RulesetDiffView({
+  diff: fullDiff,
+  locale,
+}: RulesetDiffViewProps): React.JSX.Element {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const diff = useMemo(
+    () => fullDiff && searchDiff(fullDiff, query, locale),
+    [fullDiff, query, locale],
+  );
+
+  if (!diff || !fullDiff?.hasChanges) {
     return (
       <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#111623] p-4 text-sm text-slate-400">
         <CheckCircle2 className="h-4 w-4 text-emerald-400" />
@@ -182,6 +195,18 @@ export function RulesetDiffView({ diff, locale }: RulesetDiffViewProps): React.J
 
   return (
     <div className="space-y-4">
+      <SearchInput
+        value={query}
+        onChange={setQuery}
+        placeholder={t('common.searchChanges')}
+        className="sm:max-w-sm"
+      />
+      {!diff.hasChanges && (
+        <p role="status" className="py-4 text-center text-sm text-slate-400">
+          {t('common.noMatches', { query: query.trim() })}
+        </p>
+      )}
+
       {/* Pool changes */}
       {hasPoolChanges && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">

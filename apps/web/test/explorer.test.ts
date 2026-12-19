@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
-import type { EffectiveScope } from '@rbd/core';
+import type { EffectiveScope, RulesetDiff } from '@rbd/core';
 import { Markdown } from '../src/components/Markdown.js';
 import { getDemoRuleset } from '../src/lib/buildState.js';
 import {
@@ -13,8 +13,10 @@ import {
   textLanguages,
 } from '../src/lib/changelog.js';
 import { loadDisplayScale, parseDisplayScale } from '../src/lib/displayScale.js';
+import { searchDiff } from '../src/lib/diffSearch.js';
+import { createSlugFilter } from '../src/lib/entitySearch.js';
 import { formatMessage, UI_LOCALES } from '../src/i18n/index.js';
-import { comboGroups, GENERAL_RULE_CATEGORIES } from '../src/lib/ruleCategories.js';
+import { comboGroups, GENERAL_RULE_CATEGORIES, searchRules } from '../src/lib/ruleCategories.js';
 
 describe('display scale', () => {
   it.each([
@@ -118,6 +120,137 @@ describe('rule categories', () => {
     expect(comboGroups(scope, 'survivor_perks').map((g) => g.kind)).toEqual(['survivorTeamCombos']);
     expect(comboGroups(scope, 'killer_perks').map((g) => g.kind)).toEqual(['killerCombos']);
     expect(comboGroups(scope, 'survivor_items')).toEqual([]);
+  });
+});
+
+describe('createSlugFilter', () => {
+  const perks = ['dead_hard', 'lithe', 'borrowed_time', 'deadlock', 'hex_ruin'];
+  const search = (query: string, locale = 'en') =>
+    perks.filter(createSlugFilter(query, 'perk', perks, locale) ?? (() => true));
+
+  it('does not filter on a blank query', () => {
+    expect(createSlugFilter('  ', 'perk', perks, 'en')).toBeNull();
+  });
+
+  it.each([
+    ['lithe', 'en', ['lithe']],
+    ['しなやか', 'ja', ['lithe']],
+    ['しなやか', 'en', ['lithe']],
+    ['Lithe', 'ja', ['lithe']],
+    ['borrowed_time', 'ja', ['borrowed_time']],
+    ['time borrowed', 'en', ['borrowed_time']],
+    ['ruin', 'en', ['hex_ruin']],
+    ['dead', 'en', ['dead_hard', 'deadlock']],
+    ['zzzzzz', 'en', []],
+  ])('finds %j with locale %s', (query, locale, expected) => {
+    expect(search(query, locale)).toEqual(expected);
+  });
+
+  it('guesses typos only when nothing matches properly', () => {
+    expect(search('borowed time')).toEqual(['borrowed_time']);
+    expect(search('deadlok')).toEqual(['deadlock']);
+    expect(search('deadlock')).toEqual(['deadlock']);
+  });
+});
+
+describe('searchRules', () => {
+  const base = getDemoRuleset().baseline;
+  const scope: EffectiveScope = {
+    ...base,
+    rules: {
+      ...base.rules,
+      survivor_perks: {
+        banned: ['adrenaline'],
+        allowed: ['dead_hard', 'lithe', 'borrowed_time'],
+        outOfPool: ['sprint_burst'],
+      },
+    },
+    survivorCombos: [{ perks: ['decisive_strike', 'dead_hard'] }],
+    survivorTeamCombos: [],
+  };
+  const search = (query: string) => searchRules(scope, 'survivor_perks', query, 'en');
+
+  it('returns everything for a blank query', () => {
+    expect(search('').banned.count).toBe(2);
+    expect(search('').allowed.count).toBe(3);
+  });
+
+  it('matches a combo by any of its perks and reports both lists', () => {
+    const result = search('dead hard');
+    expect(result.banned).toMatchObject({ slugs: [], count: 1 });
+    expect(result.banned.combos).toEqual([
+      { kind: 'survivorCombos', combos: scope.survivorCombos },
+    ]);
+    expect(result.allowed).toMatchObject({ slugs: ['dead_hard'], count: 1 });
+  });
+
+  it('separates out-of-pool entities from banned ones', () => {
+    expect(search('sprint burst')).toMatchObject({
+      banned: { count: 0 },
+      allowed: { count: 0 },
+      outOfPool: ['sprint_burst'],
+    });
+  });
+});
+
+describe('searchDiff', () => {
+  const empty = { rules: {}, constraints: [] };
+  const banned = (...slugs: string[]) => ({ nowAllowed: [], nowBanned: slugs, nowOutOfPool: [] });
+  const diff: RulesetDiff = {
+    hasChanges: true,
+    metadata: {},
+    pool: { outOfPool: {} },
+    general: {
+      rules: { survivor_perks: banned('lithe', 'adrenaline') },
+      constraints: [
+        { key: 'perk_repetition_overrides.lithe', before: 1, after: 2 },
+        { key: 'item_type_caps.key', before: 1, after: 0 },
+      ],
+    },
+    tiers: { added: [], removed: [], changed: [] },
+    tierChanges: [{ killerSlug: 'the_nurse', fromTier: 'a', toTier: 's' }],
+    availabilityChanges: [],
+    killers: [
+      {
+        ...empty,
+        killerSlug: 'the_nurse',
+        killerName: 'The Nurse',
+        rules: { survivor_perks: banned('adrenaline') },
+      },
+      {
+        ...empty,
+        killerSlug: 'the_trapper',
+        killerName: 'The Trapper',
+        killerCombos: { added: [['hex_ruin', 'deadlock']], removed: [] },
+      },
+    ],
+  };
+
+  it('returns the same diff for a blank query', () => {
+    expect(searchDiff(diff, ' ', 'en')).toBe(diff);
+  });
+
+  it('keeps everything about a matching killer', () => {
+    const result = searchDiff(diff, 'nurse', 'en');
+    expect(result.killers).toEqual([diff.killers[0]]);
+    expect(result.tierChanges).toHaveLength(1);
+    expect(result.general).toMatchObject(empty);
+  });
+
+  it('keeps only the changes that mention a matching entity', () => {
+    const result = searchDiff(diff, 'lithe', 'en');
+    expect(result.general.rules).toEqual({ survivor_perks: banned('lithe') });
+    expect(result.general.constraints.map((c) => c.key)).toEqual([
+      'perk_repetition_overrides.lithe',
+    ]);
+    expect(result.killers).toEqual([]);
+    expect(searchDiff(diff, 'ruin', 'en').killers.map((k) => k.killerSlug)).toEqual([
+      'the_trapper',
+    ]);
+  });
+
+  it('reports no changes when nothing matches', () => {
+    expect(searchDiff(diff, 'zzzzzz', 'en').hasChanges).toBe(false);
   });
 });
 

@@ -37,6 +37,7 @@ import {
   type RuleCategoryPanelProps,
   type RuleListMode,
 } from '../components/RuleCategoryPanel';
+import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import {
@@ -49,6 +50,7 @@ import { downloadText, getDemoRuleset } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { createSlugFilter } from '../lib/entitySearch';
 import { GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
 import type { PublicRulesetDetailResponse } from '../lib/types';
 
@@ -78,6 +80,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
   const [selectedCategory, setSelectedCategory] = useState<RuleCategory>('survivor_perks');
   const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
+  const [ruleQuery, setRuleQuery] = useState('');
+  const [tierQuery, setTierQuery] = useState('');
   const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
@@ -271,12 +275,32 @@ export function BalancingExplorerPage(): React.JSX.Element {
     [activeRuleset, publicDetail],
   );
 
+  /** Tiers with their matching killers. A search drops the tiers without any. */
+  const shownTiers = useMemo(() => {
+    const tiers = activeRuleset?.tiers ?? [];
+    const matches = createSlugFilter(
+      tierQuery,
+      'killer',
+      tiers.flatMap((tier) => tier.killerSlugs),
+      gameLocale,
+    );
+    if (!matches) return tiers;
+    return tiers
+      .map((tier) => ({ ...tier, killerSlugs: tier.killerSlugs.filter(matches) }))
+      .filter((tier) => tier.killerSlugs.length > 0);
+  }, [activeRuleset, tierQuery, gameLocale]);
+
   // Shared by the Per-Killer and General tabs, so that switching tabs keeps the view.
   const rulePanelProps: Omit<RuleCategoryPanelProps, 'scope' | 'categories'> = {
     category: selectedCategory,
-    onCategoryChange: setSelectedCategory,
+    onCategoryChange: (next) => {
+      setSelectedCategory(next);
+      setRuleQuery('');
+    },
     mode: showListMode,
     onModeChange: setShowListMode,
+    query: ruleQuery,
+    onQueryChange: setRuleQuery,
     scale: displayScale,
     onScaleChange: (next) => {
       setDisplayScale(next);
@@ -645,54 +669,69 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
           {/* TIERS TAB */}
           {activeTab === 'tiers' && showTiers && activeRuleset.tiers && (
-            <div className="grid gap-4 md:grid-cols-2">
-              {activeRuleset.tiers.map((tier) => (
-                <div
-                  key={tier.slug}
-                  className="rounded-2xl border border-slate-800 bg-[#111623] p-4"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-3 w-3 rounded-full"
-                        style={{ backgroundColor: tier.color ?? '#94a3b8' }}
-                      />
-                      <h3 className="text-base font-bold text-slate-100">
-                        {resolveLocalizedText(tier.name, gameLocale) || tier.slug}
-                      </h3>
+            <div className="space-y-4">
+              <SearchInput
+                value={tierQuery}
+                onChange={setTierQuery}
+                placeholder={t('explorer.tiers.search')}
+                className="sm:max-w-sm"
+              />
+              {shownTiers.length === 0 && (
+                <p role="status" className="py-6 text-center text-sm text-slate-400">
+                  {tierQuery.trim()
+                    ? t('explorer.tiers.noMatches', { query: tierQuery.trim() })
+                    : t('common.none')}
+                </p>
+              )}
+              <div className="grid gap-4 md:grid-cols-2">
+                {shownTiers.map((tier) => (
+                  <div
+                    key={tier.slug}
+                    className="rounded-2xl border border-slate-800 bg-[#111623] p-4"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-3 w-3 rounded-full"
+                          style={{ backgroundColor: tier.color ?? '#94a3b8' }}
+                        />
+                        <h3 className="text-base font-bold text-slate-100">
+                          {resolveLocalizedText(tier.name, gameLocale) || tier.slug}
+                        </h3>
+                      </div>
+                      <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
+                        {t('explorer.tiers.killerCount', { count: tier.killerSlugs.length })}
+                      </span>
                     </div>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
-                      {tier.killerSlugs.length} Killers
-                    </span>
-                  </div>
-                  {tier.notes && (
-                    <p className="mb-3 text-xs text-slate-400">
-                      {resolveLocalizedText(tier.notes, gameLocale)}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap gap-1.5">
-                    {tier.killerSlugs.length === 0 ? (
-                      <span className="text-xs text-slate-500">{t('common.none')}</span>
-                    ) : (
-                      tier.killerSlugs.map((slug) => (
-                        <button
-                          key={slug}
-                          type="button"
-                          onClick={() => {
-                            setSelectedKillerSlug(slug);
-                            setActiveTab('killers');
-                          }}
-                          className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-rose-500/60"
-                        >
-                          {catalog.killers[slug]
-                            ? resolveEntityName(catalog.killers[slug]!, gameLocale)
-                            : slug}
-                        </button>
-                      ))
+                    {tier.notes && (
+                      <p className="mb-3 text-xs text-slate-400">
+                        {resolveLocalizedText(tier.notes, gameLocale)}
+                      </p>
                     )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {tier.killerSlugs.length === 0 ? (
+                        <span className="text-xs text-slate-500">{t('common.none')}</span>
+                      ) : (
+                        tier.killerSlugs.map((slug) => (
+                          <button
+                            key={slug}
+                            type="button"
+                            onClick={() => {
+                              setSelectedKillerSlug(slug);
+                              setActiveTab('killers');
+                            }}
+                            className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-rose-500/60"
+                          >
+                            {catalog.killers[slug]
+                              ? resolveEntityName(catalog.killers[slug]!, gameLocale)
+                              : slug}
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
 

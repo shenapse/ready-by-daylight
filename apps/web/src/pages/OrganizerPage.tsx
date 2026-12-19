@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { ChangelogEditor } from '../components/ChangelogEditor';
 import { RulesetDiffView } from '../components/RulesetDiffView';
+import { SearchInput } from '../components/SearchInput';
 import { useI18n } from '../i18n';
 import {
   acceptInvite,
@@ -449,7 +450,7 @@ export function OrganizerPage(): React.JSX.Element {
       category: meta.category,
       role: meta.role,
       locale: gameLocale,
-      limit: 30,
+      limit: Infinity,
     });
   }, [hotfixField, hotfixSearch, gameLocale]);
 
@@ -1175,7 +1176,10 @@ export function OrganizerPage(): React.JSX.Element {
                   <div className="grid gap-3 md:grid-cols-3">
                     <select
                       value={hotfixField}
-                      onChange={(e) => setHotfixField(e.target.value as HotfixField)}
+                      onChange={(e) => {
+                        setHotfixField(e.target.value as HotfixField);
+                        setHotfixSearch('');
+                      }}
                       className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
                     >
                       {(Object.keys(HOTFIX_FIELD_META) as HotfixField[]).map((f) => (
@@ -1184,23 +1188,28 @@ export function OrganizerPage(): React.JSX.Element {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="text"
+                    <SearchInput
                       value={hotfixSearch}
-                      onChange={(e) => setHotfixSearch(e.target.value)}
-                      placeholder={t('crafter.picker.searchPlaceholder')}
-                      className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 md:col-span-2"
+                      onChange={setHotfixSearch}
+                      className="md:col-span-2"
                     />
                   </div>
 
                   {/* Quick-select grid */}
                   <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-[#0b0f19] p-3 sm:grid-cols-3 lg:grid-cols-4">
+                    {hotfixCandidates.length === 0 && (
+                      <p role="status" className="col-span-full py-4 text-center text-xs text-slate-400">
+                        {t('common.noMatches', { query: hotfixSearch.trim() })}
+                      </p>
+                    )}
                     {hotfixCandidates.map((item) => {
                       const picked = hotfixSelections[hotfixField].includes(item.slug);
                       return (
                         <button
                           key={item.slug}
                           type="button"
+                          aria-pressed={picked}
+                          title={item.displayName}
                           onClick={() => toggleHotfixSlug(hotfixField, item.slug)}
                           className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
                             picked
