@@ -22,6 +22,8 @@ import { type TextMeasurer, createTextEstimator, makeFont, wrapText } from './te
 
 export const SHEET_WIDTH = 1440;
 export const DEFAULT_PIXEL_RATIO = 2;
+/** Shown on every sheet, in every language. */
+export const SERVICE_NAME = 'Ready by Daylight';
 
 const MARGIN_X = 36;
 const ROW_WIDTH = SHEET_WIDTH - MARGIN_X * 2;
@@ -35,11 +37,8 @@ const TEAM_GAP = 22;
 
 const PORTRAIT_CENTER_X = 114;
 const PORTRAIT_SIZE = 100;
-const PLAYER_LABEL_FONT_SIZE = 14;
-const PLAYER_LABEL_MAX_WIDTH = 136;
-/** Builds have no Survivor character to show, so their nickname gets its own line above the icons. */
+/** Nicknames get their own line above the icons, where even long and large ones fit. */
 const NICKNAME_INSET_X = 20;
-const NICKNAME_LINE_HEIGHT = 18;
 const NICKNAME_GAP = 4;
 
 const KILLER_PERK_CENTERS_X = [274, 442, 610, 778];
@@ -67,28 +66,43 @@ export interface BuildSheetDisplayOptions {
   showPerkNames: boolean;
   /** Names of items, add-ons and offerings. */
   showEquipmentNames: boolean;
-  /** In logical pixels of the 1440 px wide sheet. */
+  /** The players' nicknames. */
+  showNicknames: boolean;
+  /** How to import the sheet. */
+  showImportHint: boolean;
+  /** Of perk and equipment names, in logical pixels of the 1440 px wide sheet. */
   nameFontSize: number;
+  /** In logical pixels, like `nameFontSize`. */
+  nicknameFontSize: number;
   /** Percentage. */
   perkIconScale: number;
 }
 
 export const SHEET_DISPLAY_RANGES = {
   nameFontSize: { min: 12, max: 22, step: 1 },
+  nicknameFontSize: { min: 12, max: 32, step: 1 },
   perkIconScale: { min: 60, max: 115, step: 5 },
 } as const;
+
+/** The display settings that are either on or off. */
+export type SheetDisplayToggle = {
+  [K in keyof BuildSheetDisplayOptions]: BuildSheetDisplayOptions[K] extends boolean ? K : never;
+}[keyof BuildSheetDisplayOptions];
 
 export const DEFAULT_SHEET_DISPLAY: Readonly<BuildSheetDisplayOptions> = {
   showPerkNames: false,
   showEquipmentNames: false,
+  showNicknames: true,
+  showImportHint: true,
   nameFontSize: 16,
+  nicknameFontSize: 14,
   perkIconScale: 100,
 };
 
 /** Accepts anything, such as stored settings, and returns settings that the layout supports. */
 export function normalizeSheetDisplay(value: unknown): BuildSheetDisplayOptions {
   const input = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  const flag = (key: 'showPerkNames' | 'showEquipmentNames'): boolean => {
+  const flag = (key: SheetDisplayToggle): boolean => {
     const raw = input[key];
     return typeof raw === 'boolean' ? raw : DEFAULT_SHEET_DISPLAY[key];
   };
@@ -101,7 +115,10 @@ export function normalizeSheetDisplay(value: unknown): BuildSheetDisplayOptions 
   return {
     showPerkNames: flag('showPerkNames'),
     showEquipmentNames: flag('showEquipmentNames'),
+    showNicknames: flag('showNicknames'),
+    showImportHint: flag('showImportHint'),
     nameFontSize: size('nameFontSize'),
+    nicknameFontSize: size('nicknameFontSize'),
     perkIconScale: size('perkIconScale'),
   };
 }
@@ -116,7 +133,7 @@ export interface Rect {
 export type SlotShape = 'diamond' | 'bevel_square' | 'hexagon' | 'shield';
 export type SlotKind = 'character' | 'perk' | 'item' | 'addon' | 'offering';
 
-/** Centered below its slot, except for the left-aligned nickname of a Survivor. */
+/** Centered below its slot, except for the left-aligned nicknames. */
 export interface SlotLabelLayout {
   lines: string[];
   x: number;
@@ -152,9 +169,8 @@ export interface LoadoutRowLayout {
   role: 'killer' | 'survivor';
   survivorIndex?: number;
   bounds: Rect;
-  /** The Killer, labeled with the player's nickname, if any. */
   characterSlot?: SlotVisualLayout;
-  /** The Survivor player's nickname, if any, at the top left of the row. */
+  /** The player's nickname, if any, at the top left of the row. */
   nickname?: SlotLabelLayout;
   perkSlots: SlotVisualLayout[];
   dividerX: number;
@@ -165,6 +181,8 @@ export interface LoadoutRowLayout {
 
 export interface BuildSheetHeaderLayout {
   bounds: Rect;
+  serviceName: string;
+  /** The build's title. Empty if it has none. */
   title: string;
   /** Empty without a balancing. */
   balancingLabel: string;
@@ -177,6 +195,7 @@ export interface BuildSheetFooterLayout {
   violationsTitle: string;
   violationMessages: string[];
   timestampText: string;
+  /** Empty if hidden. */
   importHint: string;
 }
 
@@ -206,21 +225,18 @@ export interface BuildSheetLayoutOptions {
 }
 
 interface SheetStrings {
-  title: string;
   violationsTitle: string;
   importHint: string;
 }
 
 const EN_STRINGS: SheetStrings = {
-  title: 'Build sheet',
   violationsTitle: 'RULE VIOLATIONS',
-  importHint: 'Drop this PNG onto Ready by Daylight to import & edit',
+  importHint: 'Drop this PNG onto the site to import & edit',
 };
 
 const JA_STRINGS: SheetStrings = {
-  title: 'ビルドシート',
   violationsTitle: 'ルール違反',
-  importHint: 'このPNGをReady by Daylightにドロップして編集',
+  importHint: 'このPNGをサイトにドロップして編集',
 };
 
 export function getSheetStrings(locale: string): SheetStrings {
@@ -354,6 +370,10 @@ function findSlotEntity(
   }
 }
 
+function getLineHeight(fontSize: number): number {
+  return Math.round(fontSize * 1.25);
+}
+
 interface RowContext {
   catalog: GameCatalog;
   locale: string;
@@ -436,7 +456,7 @@ function buildRow(
       x: target.centerX,
       y: options.top,
       fontSize: options.fontSize,
-      lineHeight: Math.round(options.fontSize * 1.25),
+      lineHeight: getLineHeight(options.fontSize),
     };
   };
 
@@ -454,23 +474,16 @@ function buildRow(
       maxLines: LABEL_MAX_LINES,
     });
   }
-  const playerLabel = slot.playerLabel?.trim() ?? '';
+  const playerLabel = display.showNicknames ? (slot.playerLabel?.trim() ?? '') : '';
   let nickname: SlotLabelLayout | undefined;
-  if (characterSlot) {
-    addLabel(characterSlot, playerLabel, {
-      top: PORTRAIT_SIZE / 2 + LABEL_GAP,
-      fontSize: PLAYER_LABEL_FONT_SIZE,
-      maxWidth: PLAYER_LABEL_MAX_WIDTH,
-      maxLines: 1,
-    });
-  } else if (playerLabel) {
-    measurer.font = makeFont(600, PLAYER_LABEL_FONT_SIZE);
+  if (playerLabel) {
+    measurer.font = makeFont(600, display.nicknameFontSize);
     nickname = {
       lines: wrapText(measurer, playerLabel, ROW_WIDTH - NICKNAME_INSET_X * 2, 1),
       x: MARGIN_X + NICKNAME_INSET_X,
       y: 0,
-      fontSize: PLAYER_LABEL_FONT_SIZE,
-      lineHeight: NICKNAME_LINE_HEIGHT,
+      fontSize: display.nicknameFontSize,
+      lineHeight: getLineHeight(display.nicknameFontSize),
     };
   }
 
@@ -520,25 +533,24 @@ function moveSlots(slots: readonly SlotVisualLayout[], centerY: number): void {
 function placeRows(rows: readonly LoadoutRowLayout[]): number {
   const loadout = measureSlots(rows.flatMap(getLoadoutSlots));
   const portrait = measureSlots(rows.flatMap((row) => row.characterSlot ?? []));
-  // Reserved in every Survivor row, so that the icons of a squad sit at the same height.
-  const nicknameSpace = rows.some((row) => row.nickname) ? NICKNAME_LINE_HEIGHT + NICKNAME_GAP : 0;
-  const contentHeight = Math.max(
-    loadout.above + loadout.below + nicknameSpace,
-    portrait.above + portrait.below,
+  // Reserved in every row, so that all icons sit at the same height within their rows.
+  const nicknameSpace = Math.max(
+    0,
+    ...rows.map(({ nickname }) => (nickname ? nickname.lineHeight + NICKNAME_GAP : 0)),
   );
-  const height = Math.ceil(contentHeight + ROW_PADDING * 2);
+  const iconsHeight = Math.max(loadout.above + loadout.below, portrait.above + portrait.below);
+  const height = Math.ceil(nicknameSpace + iconsHeight + ROW_PADDING * 2);
 
   let y = FIRST_ROW_Y;
   rows.forEach((row, i) => {
     if (i > 0) y += rows[i - 1]!.role === row.role ? ROW_GAP : TEAM_GAP;
     row.bounds.y = y;
     row.bounds.height = height;
-    const top = row.role === 'survivor' ? nicknameSpace : 0;
     const center = ({ above, below }: { above: number; below: number }) =>
-      y + top + (height - top - above - below) / 2 + above;
+      y + nicknameSpace + (height - nicknameSpace - above - below) / 2 + above;
     moveSlots(getLoadoutSlots(row), center(loadout));
     if (row.characterSlot) {
-      moveSlots([row.characterSlot], center(measureSlots([row.characterSlot])));
+      moveSlots([row.characterSlot], center(portrait));
     }
     if (row.nickname) row.nickname.y = y + ROW_PADDING;
     y += height;
@@ -584,12 +596,13 @@ export function computeBuildSheetLayout(
   const locale = options.locale ?? payload.locale ?? 'en';
   const pixelRatio = options.pixelRatio ?? DEFAULT_PIXEL_RATIO;
   const strings = getSheetStrings(locale);
+  const display = normalizeSheetDisplay(options.display);
 
   const rows = buildRows(payload.build, {
     catalog: options.catalog ?? getCatalog(),
     locale,
     violationMap: indexViolationsBySlot(options.validation?.violations),
-    display: normalizeSheetDisplay(options.display),
+    display,
     measurer: options.measurer ?? createTextEstimator(),
   });
   const rowsEnd = placeRows(rows);
@@ -632,7 +645,8 @@ export function computeBuildSheetLayout(
     accentColor: getAccentColor(payload.compliance.status),
     header: {
       bounds: { x: MARGIN_X, y: HEADER_Y, width: ROW_WIDTH, height: HEADER_HEIGHT },
-      title: payload.title?.trim() || strings.title,
+      serviceName: SERVICE_NAME,
+      title: payload.title?.trim() ?? '',
       balancingLabel: formatBalancingLabel(payload.balancing),
     },
     rows,
@@ -642,7 +656,7 @@ export function computeBuildSheetLayout(
       violationsTitle: strings.violationsTitle,
       violationMessages,
       timestampText: formatTimestamp(payload.createdAt),
-      importHint: strings.importHint,
+      importHint: display.showImportHint ? strings.importHint : '',
     },
   };
 }

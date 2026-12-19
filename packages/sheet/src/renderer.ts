@@ -7,7 +7,7 @@ import {
   computeBuildSheetLayout,
 } from './layout.js';
 import type { BuildSheetMetadataPayload } from './png-codec.js';
-import { makeFont, truncateText } from './text.js';
+import { makeFont, truncateText, wrapText } from './text.js';
 
 export interface CanvasGradientLike {
   addColorStop(offset: number, color: string): void;
@@ -291,24 +291,32 @@ function drawBackground(ctx: Canvas2DContextLike, layout: BuildSheetLayout): voi
 // ---------------------------------------------------------------------------
 
 function drawHeader(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
-  const { bounds, title, balancingLabel } = layout.header;
-  const right = bounds.x + bounds.width;
+  const { bounds, serviceName, title, balancingLabel } = layout.header;
   const textY = bounds.y + bounds.height / 2;
 
   ctx.save();
   ctx.textBaseline = 'middle';
 
-  ctx.font = makeFont(700, 18);
-  ctx.fillStyle = '#cbd5e1';
-  ctx.textAlign = 'right';
-  const balancing = truncateText(ctx, balancingLabel, bounds.width * 0.7);
-  if (balancing) ctx.fillText(balancing, right, textY);
-  const balancingWidth = ctx.measureText(balancing).width;
-
   ctx.font = makeFont(800, 28);
   ctx.fillStyle = '#f8fafc';
-  ctx.textAlign = 'left';
-  ctx.fillText(truncateText(ctx, title, bounds.width - balancingWidth - 32), bounds.x, textY);
+  ctx.textAlign = 'center';
+  ctx.fillText(serviceName, bounds.x + bounds.width / 2, textY);
+  const sideWidth = (bounds.width - ctx.measureText(serviceName).width) / 2 - 32;
+
+  ctx.fillStyle = '#cbd5e1';
+  if (title) {
+    ctx.font = makeFont(700, 22);
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, title, sideWidth), bounds.x, textY);
+  }
+
+  // A second line keeps the version at the end of long names visible.
+  ctx.font = makeFont(700, 18);
+  ctx.textAlign = 'right';
+  const lines = wrapText(ctx, balancingLabel, sideWidth, 2);
+  lines.forEach((line, i) => {
+    ctx.fillText(line, bounds.x + bounds.width, textY + (i - (lines.length - 1) / 2) * 22);
+  });
   ctx.restore();
 }
 
@@ -849,7 +857,7 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
     ctx.restore();
   }
 
-  // Bottom bar: timestamp (left) + localized import hint (right)
+  // Bottom bar: timestamp (left), localized import hint (right)
   const barY = bounds.y + bounds.height - 8;
   ctx.save();
   ctx.font = makeFont(600, 11.5);
@@ -858,11 +866,12 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
   ctx.textBaseline = 'middle';
   ctx.fillText(footer.timestampText, bounds.x, barY);
 
-  ctx.font = makeFont(600, 12);
-  ctx.fillStyle = '#94a3b8';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(footer.importHint, bounds.x + bounds.width, barY);
+  if (footer.importHint) {
+    ctx.font = makeFont(600, 12);
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'right';
+    ctx.fillText(footer.importHint, bounds.x + bounds.width, barY);
+  }
   ctx.restore();
 }
 

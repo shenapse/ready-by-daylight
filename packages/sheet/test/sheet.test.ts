@@ -499,7 +499,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
         'Kuro',
         ...slots.map((slot) => slot.monogram),
         '2026-12-19 14:30 UTC',
-        'Drop this PNG onto Ready by Daylight to import & edit',
+        'Drop this PNG onto the site to import & edit',
+        'Ready by Daylight',
       ].sort(),
     );
   });
@@ -514,17 +515,14 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(texts).toEqual(expect.arrayContaining(['鬼プレイヤー', '選手A', '選手B', '選手C', '選手D']));
   });
 
-  it.each([
-    ['en', 'Build sheet'],
-    ['ja', 'ビルドシート'],
-  ])('draws no placeholder texts for empty slots or a missing balancing (%s)', (locale, title) => {
+  it.each(['en', 'ja'])('draws no placeholder texts for empty slots or a missing balancing (%s)', (locale) => {
     const texts = drawnTexts({
       ...SURVIVOR_SQUAD_PAYLOAD,
       locale,
       build: { mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors: [] },
     }, { display: { showPerkNames: true, showEquipmentNames: true } });
     // The last two are the footer.
-    expect(texts.slice(0, -2)).toEqual([title]);
+    expect(texts.slice(0, -2)).toEqual(['Ready by Daylight']);
   });
 
   it('keeps the balancing name at the top right when there are violations', () => {
@@ -550,7 +548,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(computeBuildSheetLayout(SURVIVOR_SQUAD_PAYLOAD).footer.violationsBox).toBeUndefined();
   });
 
-  it('shortens a long title and ruleset name so that they do not overlap', () => {
+  it('shortens a long title and ruleset name so that they do not overlap the centered service name', () => {
     const ctx = new MockCanvas2DContext();
     renderBuildSheetToContext(ctx, {
       ...SOLO_KILLER_PAYLOAD,
@@ -563,7 +561,10 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     };
     const title = ctx.texts.find(({ text }) => text.startsWith('Long title'))!;
     const balancing = ctx.texts.find(({ text }) => text.startsWith('Very Long'))!;
-    expect(title.x + widthOf(title)).toBeLessThan(balancing.x - widthOf(balancing));
+    const service = ctx.texts.find(({ text }) => text === 'Ready by Daylight')!;
+    expect(service.x).toBe(SHEET_WIDTH / 2);
+    expect(title.x + widthOf(title)).toBeLessThan(service.x - widthOf(service) / 2);
+    expect(service.x + widthOf(service) / 2).toBeLessThan(balancing.x - widthOf(balancing));
   });
 
   it('shows perk names and equipment names independently', () => {
@@ -587,14 +588,37 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(ctx.texts.find(({ text }) => text === 'Dead Hard')?.font).toContain(' 20px ');
   });
 
+  it('hides the nicknames and the import hint independently, but never the service name', () => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+      const all = drawnTexts(payload);
+      const nicknames = all.filter((text) => /^(Kuro|鬼プレイヤー|選手.)$/.test(text));
+      const hints = all.filter((text) => /Drop this PNG|このPNG/.test(text));
+      expect(nicknames).toHaveLength(payload === SOLO_KILLER_PAYLOAD ? 1 : 5);
+      expect(hints).toHaveLength(1);
+      expect(all).toContain('Ready by Daylight');
+      const without = (hidden: string[]) => all.filter((text) => !hidden.includes(text)).sort();
+      expect(drawnTexts(payload, { display: { showNicknames: false } }).sort()).toEqual(without(nicknames));
+      expect(drawnTexts(payload, { display: { showImportHint: false } }).sort()).toEqual(without(hints));
+    }
+  });
+
+  it('applies the nickname size to the Killer and the Survivors', () => {
+    const ctx = new MockCanvas2DContext();
+    renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, { display: { nicknameFontSize: 20 } });
+    for (const nickname of ['鬼プレイヤー', '選手A']) {
+      expect(ctx.texts.find(({ text }) => text === nickname)?.font).toContain(' 20px ');
+    }
+  });
+
   // Every setting at its extremes, in every build mode
-  const { nameFontSize, perkIconScale } = SHEET_DISPLAY_RANGES;
+  const { nameFontSize, nicknameFontSize, perkIconScale } = SHEET_DISPLAY_RANGES;
   const displays = [false, true].flatMap((names) =>
-    [nameFontSize.min, nameFontSize.max].flatMap((fontSize) =>
+    (['min', 'max'] as const).flatMap((fontSize) =>
       [perkIconScale.min, 100, perkIconScale.max].map((iconScale) => ({
         showPerkNames: names,
         showEquipmentNames: names,
-        nameFontSize: fontSize,
+        nameFontSize: nameFontSize[fontSize],
+        nicknameFontSize: nicknameFontSize[fontSize],
         perkIconScale: iconScale,
       })),
     ),
@@ -642,7 +666,15 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   );
 
   it('normalizes display settings from untrusted sources', () => {
-    const defaults = { showPerkNames: false, showEquipmentNames: false, nameFontSize: 16, perkIconScale: 100 };
+    const defaults = {
+      showPerkNames: false,
+      showEquipmentNames: false,
+      showNicknames: true,
+      showImportHint: true,
+      nameFontSize: 16,
+      nicknameFontSize: 14,
+      perkIconScale: 100,
+    };
     for (const value of [null, 'x', [], { showPerkNames: 'yes', nameFontSize: '20', perkIconScale: NaN }]) {
       expect(normalizeSheetDisplay(value)).toEqual(defaults);
     }

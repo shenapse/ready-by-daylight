@@ -22,6 +22,7 @@ export {
 
 export {
   SHEET_WIDTH,
+  SERVICE_NAME,
   SHEET_DISPLAY_RANGES,
   DEFAULT_SHEET_DISPLAY,
   normalizeSheetDisplay,
@@ -36,6 +37,7 @@ export {
   type SlotVisualLayout,
   type LoadoutRowLayout,
   type BuildSheetDisplayOptions,
+  type SheetDisplayToggle,
   type BuildSheetHeaderLayout,
   type BuildSheetFooterLayout,
   type BuildSheetLayout,
