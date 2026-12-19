@@ -10,6 +10,7 @@ import {
   resolveRuleEntity,
   type ComboGroup,
 } from '../lib/ruleCategories';
+import { CategoryConstraints } from './CategoryConstraints';
 import { EntityIcon } from './EntityIcon';
 
 export type RuleListMode = 'banned' | 'allowed';
@@ -117,6 +118,12 @@ export function RuleCategoryPanel({
           </button>
         </div>
       </div>
+
+      <CategoryConstraints
+        constraints={scope.teamConstraints}
+        category={current}
+        gameLocale={gameLocale}
+      />
 
       <div className="mb-4 flex items-center gap-2.5 text-xs text-slate-400">
         <label htmlFor={sliderId} className="shrink-0 font-semibold">

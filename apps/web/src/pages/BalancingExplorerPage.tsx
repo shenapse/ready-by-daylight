@@ -586,53 +586,28 @@ export function BalancingExplorerPage(): React.JSX.Element {
                   </div>
                 )}
 
-                {/* Maps + Team Constraints */}
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      <MapPin className="h-3.5 w-3.5 text-sky-400" />
-                      {t('explorer.killer.maps')}
-                    </div>
-                    {!selectedKiller.mapsRestricted ? (
-                      <p className="text-xs text-slate-300">{t('explorer.killer.allMaps')}</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedKiller.maps.allowed.map((mapSlug) => (
-                          <span
-                            key={mapSlug}
-                            className="rounded-md border border-sky-500/30 bg-sky-950/40 px-2 py-0.5 text-xs text-sky-200"
-                          >
-                            {catalog.maps[mapSlug]
-                              ? resolveEntityName(catalog.maps[mapSlug]!, gameLocale)
-                              : mapSlug}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
-                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      {t('explorer.constraints.maxRepetition')}
-                    </div>
-                    <div className="font-mono text-sm font-bold text-slate-100">
-                      {selectedKiller.teamConstraints.maxPerkRepetition} / 4
-                    </div>
-                    {Object.keys(selectedKiller.teamConstraints.itemTypeCaps).length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {Object.entries(selectedKiller.teamConstraints.itemTypeCaps).map(
-                          ([itemType, cap]) => (
-                            <span
-                              key={itemType}
-                              className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300"
-                            >
-                              {itemType}: max {cap}
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </div>
+                {/* Maps */}
+                <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-800 pt-3 text-xs">
+                  <h3 className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-400">
+                    <MapPin className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                    {t('explorer.killer.maps')}
+                  </h3>
+                  {!selectedKiller.mapsRestricted ? (
+                    <p className="text-slate-300">{t('explorer.killer.allMaps')}</p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-1.5">
+                      {selectedKiller.maps.allowed.map((mapSlug) => (
+                        <li
+                          key={mapSlug}
+                          className="rounded-md border border-sky-500/30 bg-sky-950/40 px-2 py-0.5 text-sky-200"
+                        >
+                          {catalog.maps[mapSlug]
+                            ? resolveEntityName(catalog.maps[mapSlug]!, gameLocale)
+                            : mapSlug}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
 
@@ -655,43 +630,11 @@ export function BalancingExplorerPage(): React.JSX.Element {
               )}
 
               {activeRuleset.baseline ? (
-                <>
-                  <div className="flex flex-wrap gap-x-10 gap-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-                    <div>
-                      <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-400">
-                        {t('explorer.constraints.maxRepetition')}
-                      </h3>
-                      <p className="font-mono text-lg font-bold text-slate-100">
-                        {activeRuleset.baseline.teamConstraints.maxPerkRepetition} / 4
-                      </p>
-                    </div>
-                    {Object.keys(activeRuleset.baseline.teamConstraints.itemTypeCaps).length > 0 && (
-                      <div>
-                        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-400">
-                          {t('explorer.constraints.itemCaps')}
-                        </h3>
-                        <div className="flex flex-wrap gap-1.5">
-                          {Object.entries(activeRuleset.baseline.teamConstraints.itemTypeCaps).map(
-                            ([k, v]) => (
-                              <span
-                                key={k}
-                                className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-200"
-                              >
-                                {k}: {v}
-                              </span>
-                            ),
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <RuleCategoryPanel
-                    {...rulePanelProps}
-                    scope={activeRuleset.baseline}
-                    categories={GENERAL_RULE_CATEGORIES}
-                  />
-                </>
+                <RuleCategoryPanel
+                  {...rulePanelProps}
+                  scope={activeRuleset.baseline}
+                  categories={GENERAL_RULE_CATEGORIES}
+                />
               ) : (
                 <p className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
                   {t('explorer.general.noBaseline')}

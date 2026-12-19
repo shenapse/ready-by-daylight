@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
 import type { EffectiveScope } from '@rbd/core';
 import { Markdown } from '../src/components/Markdown.js';
 import { getDemoRuleset } from '../src/lib/buildState.js';
@@ -12,6 +13,7 @@ import {
   textLanguages,
 } from '../src/lib/changelog.js';
 import { loadDisplayScale, parseDisplayScale } from '../src/lib/displayScale.js';
+import { formatMessage, UI_LOCALES } from '../src/i18n/index.js';
 import { comboGroups, GENERAL_RULE_CATEGORIES } from '../src/lib/ruleCategories.js';
 
 describe('display scale', () => {
@@ -116,6 +118,16 @@ describe('rule categories', () => {
     expect(comboGroups(scope, 'survivor_perks').map((g) => g.kind)).toEqual(['survivorTeamCombos']);
     expect(comboGroups(scope, 'killer_perks').map((g) => g.kind)).toEqual(['killerCombos']);
     expect(comboGroups(scope, 'survivor_items')).toEqual([]);
+  });
+});
+
+describe('constraint names', () => {
+  const keys = [
+    ...ITEM_TYPES.map((type) => `explorer.itemType.${type}`),
+    ...PERK_TAGS.map((tag) => `explorer.perkTag.${tag}`),
+  ];
+  it.each(UI_LOCALES.map((l) => l.code))('has a name for every item type and tag in %s', (code) => {
+    expect(keys.filter((key) => formatMessage(code, key) === key)).toEqual([]);
   });
 });
 
