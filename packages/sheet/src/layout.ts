@@ -501,13 +501,8 @@ function buildRow(
   };
 }
 
-function getLoadoutSlots(row: LoadoutRowLayout): SlotVisualLayout[] {
-  return [
-    ...row.perkSlots,
-    ...(row.itemSlot ? [row.itemSlot] : []),
-    ...row.addonSlots,
-    row.offeringSlot,
-  ];
+function getEquipmentSlots(row: LoadoutRowLayout): SlotVisualLayout[] {
+  return [...(row.itemSlot ? [row.itemSlot] : []), ...row.addonSlots, row.offeringSlot];
 }
 
 /** Distance from the icon centers to the top and bottom of everything in these slots. */
@@ -530,15 +525,25 @@ function moveSlots(slots: readonly SlotVisualLayout[], centerY: number): void {
 }
 
 /** Stacks the rows at one common height and returns where the last one ends. */
-function placeRows(rows: readonly LoadoutRowLayout[]): number {
-  const loadout = measureSlots(rows.flatMap(getLoadoutSlots));
-  const portrait = measureSlots(rows.flatMap((row) => row.characterSlot ?? []));
-  // Reserved in every row, so that all icons sit at the same height within their rows.
+function placeRows(
+  rows: readonly LoadoutRowLayout[],
+  { showPerkNames, showEquipmentNames }: BuildSheetDisplayOptions,
+): number {
+  const getPortraitSlots = (row: LoadoutRowLayout) => (row.characterSlot ? [row.characterSlot] : []);
+  const getPerkSlots = (row: LoadoutRowLayout) => row.perkSlots;
+  // Each group is centered on its own, so that icons without names are in the middle of the row.
+  // Perks and equipment line up with each other unless only one of them has names.
+  const groups = (
+    showPerkNames === showEquipmentNames
+      ? [getPortraitSlots, (row: LoadoutRowLayout) => [...row.perkSlots, ...getEquipmentSlots(row)]]
+      : [getPortraitSlots, getPerkSlots, getEquipmentSlots]
+  ).map((getSlots) => ({ getSlots, ...measureSlots(rows.flatMap(getSlots)) }));
+  // Reserved in every row, so that the icons of a group sit at the same height within their rows.
   const nicknameSpace = Math.max(
     0,
     ...rows.map(({ nickname }) => (nickname ? nickname.lineHeight + NICKNAME_GAP : 0)),
   );
-  const iconsHeight = Math.max(loadout.above + loadout.below, portrait.above + portrait.below);
+  const iconsHeight = Math.max(...groups.map(({ above, below }) => above + below));
   const height = Math.ceil(nicknameSpace + iconsHeight + ROW_PADDING * 2);
 
   let y = FIRST_ROW_Y;
@@ -546,11 +551,9 @@ function placeRows(rows: readonly LoadoutRowLayout[]): number {
     if (i > 0) y += rows[i - 1]!.role === row.role ? ROW_GAP : TEAM_GAP;
     row.bounds.y = y;
     row.bounds.height = height;
-    const center = ({ above, below }: { above: number; below: number }) =>
-      y + nicknameSpace + (height - nicknameSpace - above - below) / 2 + above;
-    moveSlots(getLoadoutSlots(row), center(loadout));
-    if (row.characterSlot) {
-      moveSlots([row.characterSlot], center(portrait));
+    for (const { getSlots, above, below } of groups) {
+      const top = y + nicknameSpace + (height - nicknameSpace - above - below) / 2;
+      moveSlots(getSlots(row), top + above);
     }
     if (row.nickname) row.nickname.y = y + ROW_PADDING;
     y += height;
@@ -605,7 +608,7 @@ export function computeBuildSheetLayout(
     display,
     measurer: options.measurer ?? createTextEstimator(),
   });
-  const rowsEnd = placeRows(rows);
+  const rowsEnd = placeRows(rows, display);
 
   const rawSummary =
     payload.compliance.summaryMessages && payload.compliance.summaryMessages.length > 0

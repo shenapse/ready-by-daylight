@@ -580,6 +580,28 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(japanese).toContain('呪術：破滅');
   });
 
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])('centers icons without names in their row (perk names: %s, equipment names: %s)', (showPerkNames, showEquipmentNames) => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+      const { rows } = computeBuildSheetLayout(payload, {
+        display: { showPerkNames, showEquipmentNames, showNicknames: false },
+      });
+      for (const { bounds, ...row } of rows) {
+        const unnamed = [
+          ...(row.characterSlot ? [row.characterSlot] : []),
+          ...(showPerkNames ? [] : row.perkSlots),
+          ...(showEquipmentNames ? [] : [...(row.itemSlot ? [row.itemSlot] : []), ...row.addonSlots, row.offeringSlot]),
+        ];
+        for (const slot of unnamed) {
+          expect(slot.centerY).toBeCloseTo(bounds.y + bounds.height / 2);
+        }
+      }
+    }
+  });
+
   it('applies the font size to the names', () => {
     const ctx = new MockCanvas2DContext();
     renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD, {
@@ -612,11 +634,11 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
 
   // Every setting at its extremes, in every build mode
   const { nameFontSize, nicknameFontSize, perkIconScale } = SHEET_DISPLAY_RANGES;
-  const displays = [false, true].flatMap((names) =>
+  const displays = [[false, false], [true, false], [false, true], [true, true]].flatMap(([perkNames, equipmentNames]) =>
     (['min', 'max'] as const).flatMap((fontSize) =>
       [perkIconScale.min, 100, perkIconScale.max].map((iconScale) => ({
-        showPerkNames: names,
-        showEquipmentNames: names,
+        showPerkNames: perkNames,
+        showEquipmentNames: equipmentNames,
         nameFontSize: nameFontSize[fontSize],
         nicknameFontSize: nicknameFontSize[fontSize],
         perkIconScale: iconScale,
