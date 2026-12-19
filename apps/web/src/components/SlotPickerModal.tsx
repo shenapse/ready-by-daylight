@@ -11,6 +11,7 @@ import { Ban, Check, EyeOff, Search, Trash2, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getEntityRuleStatus, rarityBadgeClass, rarityBorderClass } from '../lib/buildState';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { useDialog } from '../lib/useDialog';
 import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
@@ -74,33 +75,7 @@ export function SlotPickerModal({
 
   const isOpen = config !== null;
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const opener = document.activeElement;
-    const panel = panelRef.current;
-    // On touch devices, focusing the search field would open the keyboard over the list.
-    const search = window.matchMedia('(pointer: coarse)').matches
-      ? null
-      : panel?.querySelector<HTMLElement>('input[type="search"]');
-    (search ?? panel)?.focus();
-    return () => {
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'Tab' && panelRef.current) {
-        keepFocusInside(e, panelRef.current);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  useDialog(panelRef, isOpen, onClose, 'input[type="search"]');
 
   if (!config) return null;
 
@@ -190,23 +165,6 @@ export function SlotPickerModal({
       </div>
     </div>
   );
-}
-
-function keepFocusInside(e: KeyboardEvent, panel: HTMLElement): void {
-  const focusable = [
-    ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'),
-  ];
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  const current = document.activeElement;
-  const outside = !panel.contains(current);
-  if (e.shiftKey && (outside || current === first || current === panel)) {
-    e.preventDefault();
-    last?.focus();
-  } else if (!e.shiftKey && (outside || current === last)) {
-    e.preventDefault();
-    first?.focus();
-  }
 }
 
 interface PickerListProps extends Omit<SlotPickerModalProps, 'config' | 'onClose'> {
