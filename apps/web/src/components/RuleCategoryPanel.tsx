@@ -1,9 +1,8 @@
-import React, { useId } from 'react';
+import React from 'react';
 import { resolveEntityName } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
 import { Link2, Plus } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { DISPLAY_SCALE, parseDisplayScale } from '../lib/displayScale';
 import {
   comboGroups,
   RULE_CATEGORY_INFO,
@@ -11,6 +10,7 @@ import {
   type ComboGroup,
 } from '../lib/ruleCategories';
 import { CategoryConstraints } from './CategoryConstraints';
+import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
 
 export type RuleListMode = 'banned' | 'allowed';
@@ -47,7 +47,6 @@ export function RuleCategoryPanel({
   gameLocale,
 }: RuleCategoryPanelProps): React.JSX.Element {
   const { t } = useI18n();
-  const sliderId = useId();
 
   const current = categories.includes(category) ? category : (categories[0] ?? category);
   const rules = scope.rules[current];
@@ -125,24 +124,8 @@ export function RuleCategoryPanel({
         gameLocale={gameLocale}
       />
 
-      <div className="mb-4 flex items-center gap-2.5 text-xs text-slate-400">
-        <label htmlFor={sliderId} className="shrink-0 font-semibold">
-          {t('explorer.rules.displaySize')}
-        </label>
-        <input
-          id={sliderId}
-          type="range"
-          min={DISPLAY_SCALE.min}
-          max={DISPLAY_SCALE.max}
-          step={DISPLAY_SCALE.step}
-          value={scale}
-          aria-valuetext={`${scale}%`}
-          onChange={(e) => onScaleChange(parseDisplayScale(e.target.value))}
-          className="w-full min-w-0 max-w-56 cursor-pointer accent-rose-500"
-        />
-        <output htmlFor={sliderId} className="w-10 shrink-0 font-mono text-slate-200">
-          {scale}%
-        </output>
+      <div className="mb-4 flex">
+        <DisplaySizeSlider scale={scale} onChange={onScaleChange} />
       </div>
 
       {groups.map(({ kind, combos }) => (

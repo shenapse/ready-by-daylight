@@ -78,7 +78,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
   const [selectedCategory, setSelectedCategory] = useState<RuleCategory>('survivor_perks');
   const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
-  const [displayScale, setDisplayScale] = useState(loadDisplayScale);
+  const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
@@ -280,7 +280,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
     scale: displayScale,
     onScaleChange: (next) => {
       setDisplayScale(next);
-      saveDisplayScale(next);
+      saveDisplayScale('explorer', next);
     },
     gameLocale,
   };

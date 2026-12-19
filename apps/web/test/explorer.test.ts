@@ -32,7 +32,7 @@ describe('display scale', () => {
   });
 
   it('falls back to the default when storage is unavailable', () => {
-    expect(loadDisplayScale()).toBe(100);
+    expect(loadDisplayScale('explorer')).toBe(100);
   });
 });
 
