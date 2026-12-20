@@ -3,6 +3,7 @@ import {
   type BuildSheetLayout,
   type BuildSheetLayoutOptions,
   type LoadoutRowLayout,
+  type SlotShape,
   type SlotVisualLayout,
   computeBuildSheetLayout,
 } from './layout.js';
@@ -34,6 +35,7 @@ export interface Canvas2DContextLike {
   strokeStyle: CanvasStyleLike;
   lineWidth: number;
   globalAlpha: number;
+  imageSmoothingQuality?: ImageSmoothingQuality;
   font: string;
   textAlign: CanvasTextAlign | string;
   textBaseline: CanvasTextBaseline | string;
@@ -86,7 +88,7 @@ export interface Canvas2DContextLike {
 }
 
 export interface RenderBuildSheetContextOptions extends Omit<BuildSheetLayoutOptions, 'measurer'> {
-  /** Preloaded raster/vector images keyed by entity `slug` or `iconKey`. */
+  /** Preloaded raster/vector images keyed by `iconKey`. */
   icons?: Record<string, CanvasImageSourceLike>;
   /** Whether to apply `ctx.scale(pixelRatio, pixelRatio)`. Defaults to `true`. */
   applyPixelRatioScale?: boolean;
@@ -328,10 +330,7 @@ function lookupSlotIcon(
   slot: SlotVisualLayout,
   icons?: Record<string, CanvasImageSourceLike>,
 ): CanvasImageSourceLike | undefined {
-  if (!icons) return undefined;
-  if (slot.slug && icons[slot.slug]) return icons[slot.slug];
-  if (slot.iconKey && icons[slot.iconKey]) return icons[slot.iconKey];
-  return undefined;
+  return slot.iconKey ? icons?.[slot.iconKey] : undefined;
 }
 
 function violationBadgeRadius(size: number): number {
@@ -442,11 +441,7 @@ function drawItemSilhouette(
   ctx.restore();
 }
 
-function drawDiamondPerkSlot(
-  ctx: Canvas2DContextLike,
-  slot: SlotVisualLayout,
-  icon?: CanvasImageSourceLike,
-): void {
+function drawDiamondPerkSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   const { centerX: cx, centerY: cy, size, isEmpty, role, hasViolation } = slot;
   const half = size / 2;
 
@@ -487,21 +482,9 @@ function drawDiamondPerkSlot(
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-
-  // Optional preloaded image clipped inside diamond
-  if (icon && ctx.drawImage && !isEmpty) {
-    ctx.save();
-    traceRoundedRect(ctx, -half + 3, -half + 3, size - 6, size - 6, 3);
-    if (ctx.clip) ctx.clip();
-    ctx.rotate(-Math.PI / 4);
-    const drawDim = size * 1.15;
-    ctx.drawImage(icon, -drawDim / 2, -drawDim / 2, drawDim, drawDim);
-    ctx.restore();
-  }
   ctx.restore();
 
-  // Vector motif & crisp monogram when no external raster icon is drawn
-  if (!isEmpty && !(icon && ctx.drawImage)) {
+  if (!isEmpty) {
     drawPerkMotif(ctx, cx, cy, size, accentColor, slot.slug ?? slot.displayName);
 
     const monoSize = slot.monogram.length >= 3 ? Math.round(size * 0.32) : Math.round(size * 0.38);
@@ -513,18 +496,9 @@ function drawDiamondPerkSlot(
     ctx.fillText(slot.monogram, cx, cy + 1);
     ctx.restore();
   }
-
-  if (hasViolation) {
-    const diagHalf = (size * Math.SQRT2) / 2;
-    drawViolationBadge(ctx, cx + diagHalf * 0.56, cy - diagHalf * 0.56, violationBadgeRadius(size));
-  }
 }
 
-function drawBevelSquareSlot(
-  ctx: Canvas2DContextLike,
-  slot: SlotVisualLayout,
-  icon?: CanvasImageSourceLike,
-): void {
+function drawBevelSquareSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   const { centerX: cx, centerY: cy, size, isEmpty, hasViolation } = slot;
   const palette = RARITY_PALETTES[slot.rarity ?? 'common'];
 
@@ -551,17 +525,9 @@ function drawBevelSquareSlot(
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-
-  if (icon && ctx.drawImage && !isEmpty) {
-    ctx.save();
-    traceBevelSquare(ctx, cx, cy, size - 6);
-    if (ctx.clip) ctx.clip();
-    ctx.drawImage(icon, cx - (size - 8) / 2, cy - (size - 8) / 2, size - 8, size - 8);
-    ctx.restore();
-  }
   ctx.restore();
 
-  if (!isEmpty && !(icon && ctx.drawImage)) {
+  if (!isEmpty) {
     drawItemSilhouette(ctx, cx, cy, size, slot.itemType, palette.accent);
 
     const monoSize = slot.monogram.length >= 3 ? Math.round(size * 0.3) : Math.round(size * 0.36);
@@ -573,17 +539,9 @@ function drawBevelSquareSlot(
     ctx.fillText(slot.monogram, cx, cy + 1);
     ctx.restore();
   }
-
-  if (hasViolation) {
-    drawViolationBadge(ctx, cx + size * 0.44, cy - size * 0.44, violationBadgeRadius(size));
-  }
 }
 
-function drawHexagonOfferingSlot(
-  ctx: Canvas2DContextLike,
-  slot: SlotVisualLayout,
-  icon?: CanvasImageSourceLike,
-): void {
+function drawHexagonOfferingSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   const { centerX: cx, centerY: cy, size, isEmpty, hasViolation } = slot;
   const radius = size / 2;
   const palette = RARITY_PALETTES[slot.rarity ?? 'uncommon'];
@@ -611,18 +569,9 @@ function drawHexagonOfferingSlot(
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-
-  if (icon && ctx.drawImage && !isEmpty) {
-    ctx.save();
-    traceHexagon(ctx, cx, cy, radius - 3);
-    if (ctx.clip) ctx.clip();
-    const imgSize = size * 0.84;
-    ctx.drawImage(icon, cx - imgSize / 2, cy - imgSize / 2, imgSize, imgSize);
-    ctx.restore();
-  }
   ctx.restore();
 
-  if (!isEmpty && !(icon && ctx.drawImage)) {
+  if (!isEmpty) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, radius * 0.56, 0, Math.PI * 2);
@@ -641,17 +590,9 @@ function drawHexagonOfferingSlot(
     ctx.fillText(slot.monogram, cx, cy + 1);
     ctx.restore();
   }
-
-  if (hasViolation) {
-    drawViolationBadge(ctx, cx + radius * 0.72, cy - radius * 0.62, violationBadgeRadius(size));
-  }
 }
 
-function drawPortraitShieldSlot(
-  ctx: Canvas2DContextLike,
-  slot: SlotVisualLayout,
-  icon?: CanvasImageSourceLike,
-): void {
+function drawPortraitShieldSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   const { centerX: cx, centerY: cy, size, role, isEmpty, hasViolation } = slot;
   const isKiller = role === 'killer';
   const topColor = isEmpty ? '#0b1120' : isKiller ? '#3b0d15' : '#0c2738';
@@ -680,17 +621,9 @@ function drawPortraitShieldSlot(
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-
-  if (icon && ctx.drawImage && !isEmpty) {
-    ctx.save();
-    traceShield(ctx, cx, cy, size - 6);
-    if (ctx.clip) ctx.clip();
-    ctx.drawImage(icon, cx - size / 2, cy - size / 2, size, size);
-    ctx.restore();
-  }
   ctx.restore();
 
-  if (!isEmpty && !(icon && ctx.drawImage)) {
+  if (!isEmpty) {
     const monoSize = slot.monogram.length >= 3 ? Math.round(size * 0.24) : Math.round(size * 0.3);
     ctx.save();
     ctx.font = makeFont(800, Math.max(13, monoSize));
@@ -700,11 +633,45 @@ function drawPortraitShieldSlot(
     ctx.fillText(slot.monogram, cx, cy);
     ctx.restore();
   }
+}
+
+/** The game's icons come with their own frame, so they replace the whole emblem. */
+function drawImageSlot(
+  ctx: Canvas2DContextLike,
+  slot: SlotVisualLayout,
+  icon: CanvasImageSourceLike,
+): void {
+  const { centerX: cx, centerY: cy, size, shape, hasViolation } = slot;
+  const imageSize = shape === 'diamond' ? size * Math.SQRT2 : size;
+
+  ctx.save();
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage!(icon, cx - imageSize / 2, cy - imageSize / 2, imageSize, imageSize);
 
   if (hasViolation) {
-    drawViolationBadge(ctx, cx + size * 0.38, cy - size * 0.38, violationBadgeRadius(size));
+    if (shape === 'diamond') {
+      ctx.translate(cx, cy);
+      ctx.rotate(Math.PI / 4);
+      traceRoundedRect(ctx, -size / 2, -size / 2, size, size, 5);
+    } else if (shape === 'hexagon') {
+      traceHexagon(ctx, cx, cy, size / 2);
+    } else {
+      traceRoundedRect(ctx, cx - size / 2, cy - size / 2, size, size, 5);
+    }
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 3;
+    ctx.stroke();
   }
+  ctx.restore();
 }
+
+/** Right and up from the center, relative to the slot's size. */
+const VIOLATION_BADGE_OFFSETS: Record<SlotShape, readonly [number, number]> = {
+  diamond: [0.4, 0.4],
+  bevel_square: [0.44, 0.44],
+  hexagon: [0.36, 0.31],
+  shield: [0.38, 0.38],
+};
 
 function drawSlotLabel(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   if (!slot.label) return;
@@ -724,19 +691,32 @@ function drawSlot(
   icons?: Record<string, CanvasImageSourceLike>,
 ): void {
   const icon = lookupSlotIcon(slot, icons);
-  switch (slot.shape) {
-    case 'diamond':
-      drawDiamondPerkSlot(ctx, slot, icon);
-      break;
-    case 'bevel_square':
-      drawBevelSquareSlot(ctx, slot, icon);
-      break;
-    case 'hexagon':
-      drawHexagonOfferingSlot(ctx, slot, icon);
-      break;
-    case 'shield':
-      drawPortraitShieldSlot(ctx, slot, icon);
-      break;
+  if (icon && ctx.drawImage) {
+    drawImageSlot(ctx, slot, icon);
+  } else {
+    switch (slot.shape) {
+      case 'diamond':
+        drawDiamondPerkSlot(ctx, slot);
+        break;
+      case 'bevel_square':
+        drawBevelSquareSlot(ctx, slot);
+        break;
+      case 'hexagon':
+        drawHexagonOfferingSlot(ctx, slot);
+        break;
+      case 'shield':
+        drawPortraitShieldSlot(ctx, slot);
+        break;
+    }
+  }
+  if (slot.hasViolation) {
+    const [dx, dy] = VIOLATION_BADGE_OFFSETS[slot.shape];
+    drawViolationBadge(
+      ctx,
+      slot.centerX + slot.size * dx,
+      slot.centerY - slot.size * dy,
+      violationBadgeRadius(slot.size),
+    );
   }
   drawSlotLabel(ctx, slot);
 }

@@ -713,9 +713,9 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const fakeIcon = { width: 64, height: 64 } as unknown as CanvasImageSourceLike;
     renderBuildSheetToContext(ctx, SOLO_KILLER_PAYLOAD, {
       icons: {
-        the_trapper: fakeIcon,
-        hex_ruin: fakeIcon,
-        ebony_memento_mori: fakeIcon,
+        'killers/the_trapper.webp': fakeIcon,
+        'perks/killer/hex_ruin.webp': fakeIcon,
+        'offerings/ebony_memento_mori.webp': fakeIcon,
       },
     });
     expect(ctx.drawnImages.length).toBe(3);
@@ -749,8 +749,15 @@ describe('Browser PNG export and import helpers', () => {
       },
     });
 
+    const requestedIcons: string[] = [];
     const result = await renderBuildSheetPng({
       build: SOLO_KILLER_PAYLOAD.build,
+      loadIcon: async (iconKey) => {
+        requestedIcons.push(iconKey);
+        return iconKey.startsWith('perks/')
+          ? ({ width: 64, height: 64 } as unknown as CanvasImageSourceLike)
+          : undefined;
+      },
       title: SOLO_KILLER_PAYLOAD.title,
       locale: 'en',
       createdAt: SOLO_KILLER_PAYLOAD.createdAt,
@@ -758,6 +765,10 @@ describe('Browser PNG export and import helpers', () => {
       createCanvas,
     });
 
+    expect(requestedIcons).toContain('killers/the_trapper.webp');
+    expect(mockCtx.drawnImages.length).toBe(
+      requestedIcons.filter((iconKey) => iconKey.startsWith('perks/')).length,
+    );
     expect(result.filename).toBe('rbd-trapper-finals-set-1-20261219.png');
     expect(result.metadata.compliance).toEqual({ status: 'compliant', violationCount: 0 });
     expect(result.blob.type).toBe('image/png');
