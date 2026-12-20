@@ -11,6 +11,7 @@ import { Download, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { downloadBlob } from '../lib/buildState';
 import { useApp } from '../lib/context';
+import { loadGameIcon } from '../lib/gameIcons';
 import { loadSheetDisplay, saveSheetDisplay } from '../lib/sheetDisplay';
 import { useDialog } from '../lib/useDialog';
 import { RangeSlider } from './RangeSlider';
@@ -20,7 +21,7 @@ const RENDER_DELAY_MS = 80;
 
 export interface ExportSheetDialogProps {
   /** Must keep its identity while nothing changes: every new object generates a new image. */
-  sheet: Omit<RenderBuildSheetOptions, 'display'>;
+  sheet: Omit<RenderBuildSheetOptions, 'display' | 'loadIcon'>;
   onClose: () => void;
 }
 
@@ -48,7 +49,11 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const { blob, filename } = await renderBuildSheetPng({ ...sheet, display });
+        const { blob, filename } = await renderBuildSheetPng({
+          ...sheet,
+          display,
+          loadIcon: loadGameIcon,
+        });
         if (cancelled) return;
         setPreview({ url: URL.createObjectURL(blob), blob, filename, sheet, display });
         setFailed(false);
