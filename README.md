@@ -102,11 +102,14 @@ pnpm dev:web
 
 ### 5. Optional: Sync External WebP Game Iconography
 
-To keep the repository MIT-clean, binary game icons are gitignored and procedural DbD SVG emblems are rendered automatically as fallbacks. To generate or sync a local/R2 icon cache:
+To keep the repository MIT-clean, binary game icons are gitignored and procedural DbD SVG emblems are rendered automatically as fallbacks. To use the game's icons instead:
 
 ```bash
-pnpm assets:sync --dry-run
+git clone --depth 1 https://github.com/shenapse/dbd-assets.git ../dbd-assets
+pnpm assets:sync --from-dir ../dbd-assets   # add --dry-run to preview
 ```
+
+Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` or a Docker build to include them. Survivors, maps and event-only entities are skipped.
 
 ---
 

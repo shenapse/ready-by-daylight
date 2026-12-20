@@ -771,7 +771,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         </div>
 
         {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
-          <div className="loadout-solo grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
+          <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
             <SlotButton
               label={t('crafter.survivor.againstKiller')}
               emptyLabel={t('crafter.survivor.anyKiller')}
@@ -783,10 +783,19 @@ export function BuildCrafterPage(): React.JSX.Element {
         )}
 
         {build.mode === 'solo_killer' && (
-          <div className="loadout-solo">{renderCard({ role: 'killer' })}</div>
+          <div
+            className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
+            style={
+              entityView === 'icons' ? ({ '--solo-icons-cols': 7 } as React.CSSProperties) : undefined
+            }
+          >
+            {renderCard({ role: 'killer' })}
+          </div>
         )}
         {build.mode === 'solo_survivor' && (
-          <div className="loadout-solo">{renderCard({ role: 'survivor', survivorIndex: 0 })}</div>
+          <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
+            {renderCard({ role: 'survivor', survivorIndex: 0 })}
+          </div>
         )}
 
         {build.mode === 'survivor_squad' && (
@@ -815,7 +824,11 @@ export function BuildCrafterPage(): React.JSX.Element {
               ))}
             </div>
 
-            <div className="loadout-squad">
+            <div
+              className={
+                entityView === 'icons' ? 'loadout-squad loadout-squad-icons' : 'loadout-squad'
+              }
+            >
               {build.survivors.map((_, survivorIndex) => (
                 <div
                   key={survivorIndex}

@@ -2,6 +2,7 @@ import type { GameCatalog } from '@rbd/catalog';
 import type { BuildLoadout, BuildValidationResult } from '@rbd/core';
 import {
   type BuildSheetDisplayOptions,
+  type BuildSheetLayout,
   DEFAULT_PIXEL_RATIO,
   computeBuildSheetLayout,
 } from './layout.js';
@@ -38,7 +39,8 @@ export interface RenderBuildSheetOptions {
   pixelRatio?: number;
   /** Omitted settings use `DEFAULT_SHEET_DISPLAY`. */
   display?: Partial<BuildSheetDisplayOptions>;
-  icons?: Record<string, CanvasImageSourceLike>;
+  /** Loads the image of an `iconKey`. Entities without one get a generated emblem. */
+  loadIcon?: (iconKey: string) => Promise<CanvasImageSourceLike | undefined>;
   /** Optional canvas factory for custom environments (`OffscreenCanvas`, tests, etc.). */
   createCanvas?: (width: number, height: number) => CanvasLike;
 }
@@ -170,6 +172,31 @@ async function canvasToPngBytes(canvas: CanvasLike): Promise<Uint8Array> {
   throw new Error('Canvas object implements neither `toBlob` nor `convertToBlob`.');
 }
 
+async function loadSheetIcons(
+  layout: BuildSheetLayout,
+  loadIcon: NonNullable<RenderBuildSheetOptions['loadIcon']>,
+): Promise<Record<string, CanvasImageSourceLike>> {
+  const iconKeys = new Set(
+    layout.rows
+      .flatMap((row) => [
+        row.characterSlot,
+        ...row.perkSlots,
+        row.itemSlot,
+        ...row.addonSlots,
+        row.offeringSlot,
+      ])
+      .flatMap((slot) => slot?.iconKey ?? []),
+  );
+  const icons: Record<string, CanvasImageSourceLike> = {};
+  await Promise.all(
+    [...iconKeys].map(async (iconKey) => {
+      const icon = await loadIcon(iconKey);
+      if (icon) icons[iconKey] = icon;
+    }),
+  );
+  return icons;
+}
+
 /**
  * Renders a build sheet to an HTML5 `<canvas>` (or `OffscreenCanvas`), encodes it as PNG,
  * and embeds the lossless `rbd:build.v1` `iTXt` metadata chunk before returning the
@@ -195,10 +222,11 @@ export async function renderBuildSheetPng(
     throw new Error('Failed to acquire 2D rendering context from canvas.');
   }
   const layout = computeBuildSheetLayout(metadata, { ...layoutOptions, measurer: ctx });
+  const icons = options.loadIcon && (await loadSheetIcons(layout, options.loadIcon));
   canvas.width = layout.physicalWidth;
   canvas.height = layout.physicalHeight;
 
-  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons: options.icons });
+  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons });
 
   const rawPngBytes = await canvasToPngBytes(canvas);
   const bytes = embedBuildMetadataInPng(rawPngBytes, metadata);

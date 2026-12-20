@@ -466,7 +466,7 @@ function PickerList({
                       type="button"
                       aria-pressed={isOwn}
                       onClick={() => onChoose(item.slug)}
-                      className={`picker-option group flex min-w-0 items-start text-left ${box}`}
+                      className={`picker-option group flex min-w-0 items-center text-left ${box}`}
                     >
                       {icon}
                       <div className="min-w-0 flex-1">{details}</div>

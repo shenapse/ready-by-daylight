@@ -15,5 +15,8 @@
   },
   "dependencies": {
     "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.5"
   }
 }

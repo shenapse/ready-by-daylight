@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import {
   ITEM_TYPES,
@@ -15,6 +19,12 @@ import {
   searchCatalog,
   validateCatalogLocales,
 } from '../src/index.js';
+import {
+  copyDbdAsset,
+  dbdAssetCandidates,
+  needsDbdAsset,
+  planDbdAssetCopy,
+} from '../src/scripts/dbd-assets.js';
 
 describe('@rbd/catalog — master game catalog integrity', () => {
   const catalog = getCatalog();
@@ -355,5 +365,71 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
     expect(manifest.byCategory.power_addon.plaid_flannel).toBe(
       'power_addons/the_nurse/plaid_flannel.webp',
     );
+  });
+
+  it('maps catalog entries to dbd-assets files', () => {
+    const { entries } = buildIconManifest();
+    const candidates = (category: string, slug: string) =>
+      dbdAssetCandidates(
+        entries.find((e) => e.category === category && e.slug === slug)!,
+        getCatalog(),
+        { killer: {}, survivor: { babysitter: 'guardian' } },
+      );
+
+    expect(candidates('killer', 'the_nurse')).toEqual(['killers/icon/the-nurse.webp']);
+    expect(candidates('perk', 'babysitter')).toEqual(['perks/survivor/guardian.webp']);
+    expect(candidates('perk', 'knock_out')).toEqual(['perks/killer/knockout.webp']);
+    expect(candidates('item', 'camping_aid_kit')).toEqual([
+      'items/med-kit/variants/camping-aid-kit.webp',
+    ]);
+    expect(candidates('power_addon', 'plaid_flannel')).toEqual([
+      'powers/the-nurse/addons/plaid-flannel.webp',
+    ]);
+  });
+
+  it('finds PNG icons in dbd-assets and converts them to WebP', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rbd-assets-'));
+    try {
+      const source = path.join(dir, 'images/items/map/icon.png');
+      await fs.mkdir(path.dirname(source), { recursive: true });
+      await fs.mkdir(path.join(dir, 'data/entities'), { recursive: true });
+      for (const role of ['killer', 'survivor']) {
+        await fs.writeFile(path.join(dir, `data/entities/perks-${role}.json`), '{}');
+      }
+      // A frame on the flattened background, with the same gray inside it
+      const square = (size: number, background: string) =>
+        sharp({ create: { width: size, height: size, channels: 3, background } }).png();
+      await square(9, '#101010')
+        .composite([
+          { input: await square(5, '#123456').toBuffer() },
+          { input: await square(1, '#101010').toBuffer() },
+        ])
+        .toFile(source);
+
+      const { entries } = buildIconManifest();
+      const entry = entries.find((e) => e.category === 'item' && e.slug === 'map')!;
+      const plan = await planDbdAssetCopy(dir, [entry], getCatalog());
+      expect(plan).toEqual({ found: [{ entry, source }], missing: [] });
+
+      const target = path.join(dir, 'out', entry.iconPath);
+      await copyDbdAsset(source, target);
+      expect((await sharp(target).metadata()).format).toBe('webp');
+      const { data } = await sharp(target).raw().toBuffer({ resolveWithObject: true });
+      const alphaAt = (x: number, y: number) => data[(y * 9 + x) * 4 + 3];
+      expect([alphaAt(0, 0), alphaAt(2, 2), alphaAt(4, 4)]).toEqual([0, 255, 255]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips survivors, maps and event entities when syncing dbd-assets', () => {
+    const { entries } = buildIconManifest();
+    const needed = entries.filter((e) => needsDbdAsset(e, getCatalog()));
+    const slugs = needed.map((e) => e.slug);
+
+    expect(needed.some((e) => e.category === 'survivor' || e.category === 'map')).toBe(false);
+    expect(slugs).not.toContain('winter_party_starter');
+    expect(slugs).not.toContain('refined_serum');
+    expect(slugs).toContain('camping_aid_kit');
   });
 });

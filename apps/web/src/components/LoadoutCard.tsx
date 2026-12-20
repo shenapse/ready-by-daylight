@@ -80,9 +80,9 @@ export function SlotButton({
           // Empty slots look alike, so they keep their label.
           <span
             aria-hidden="true"
-            className="loadout-slot-icon flex flex-col items-center justify-center text-slate-400"
+            className="loadout-slot-icon flex flex-col items-center justify-center gap-0.5 text-slate-400"
           >
-            <Plus className="h-2/5 w-2/5 shrink-0" />
+            <Plus className="h-1/3 w-1/3 shrink-0" />
             <span className="loadout-slot-compact-label">{label}</span>
           </span>
         )}
@@ -109,7 +109,7 @@ export function SlotButton({
     >
       {icon ?? (
         <div className="loadout-slot-icon flex items-center justify-center rounded-lg border border-slate-800 bg-[#090d16] text-slate-600 group-hover:text-slate-400">
-          <Plus className="h-2/5 w-2/5" />
+          <Plus className="h-1/3 w-1/3" />
         </div>
       )}
 
@@ -246,22 +246,43 @@ export function LoadoutCard({
 
       <div className="space-y-3">
         {isKiller && (
-          <div className="grid">{renderSlot('character', t('crafter.killer.selectKiller'))}</div>
+          <div className={view === 'icons' ? 'loadout-killer-slot max-[50rem]:max-w-none' : 'loadout-killer-slot'}>
+            {renderSlot('character', t('crafter.killer.selectKiller'))}
+          </div>
         )}
         {view === 'icons' ? (
-          <div className="flex flex-wrap gap-x-5 gap-y-2">
-            <div className="icon-row">{perkSlots}</div>
-            <div className="icon-row">
-              {itemSlot}
-              {addonSlots}
-              {offeringSlot}
+          build.mode === 'survivor_squad' ? (
+            <div className="space-y-1.5">
+              <div className="icon-row">{perkSlots}</div>
+              <div className="icon-row">
+                {itemSlot}
+                {addonSlots}
+                {offeringSlot}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-[50rem]:flex-nowrap">
+              <div className="icon-row min-[50rem]:flex-nowrap">{perkSlots}</div>
+              <div
+                aria-hidden="true"
+                className="hidden w-px shrink-0 bg-slate-700/80 min-[50rem]:block"
+                style={{ height: 'calc(3.5rem * var(--loadout-scale, 1))' }}
+              />
+              <div className="icon-row min-[50rem]:flex-nowrap">
+                {itemSlot}
+                {addonSlots}
+                {offeringSlot}
+              </div>
+            </div>
+          )
         ) : (
           <>
             <div className="loadout-slots">{perkSlots}</div>
             {isKiller ? (
-              <div className="loadout-slots" style={{ '--slot-columns': 3, '--slot-min': '8.5rem' } as React.CSSProperties}>
+              <div
+                className="loadout-slots"
+                style={{ '--slot-columns': 3, '--slot-min': '10.5rem' } as React.CSSProperties}
+              >
                 {addonSlots}
                 {offeringSlot}
               </div>

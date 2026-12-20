@@ -7,6 +7,7 @@ import {
   type IconManifest,
   type IconManifestEntry,
 } from '../manifest.js';
+import { copyDbdAsset, planDbdAssetCopy } from './dbd-assets.js';
 
 export { buildIconManifest, type IconManifest, type IconManifestEntry };
 
@@ -15,6 +16,7 @@ interface CliArgs {
   manifestOnly: boolean;
   outDir: string;
   fromUrl?: string;
+  fromDir?: string;
   help: boolean;
 }
 
@@ -22,7 +24,7 @@ function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     dryRun: false,
     manifestOnly: false,
-    outDir: path.resolve(process.cwd(), 'assets-cache/game-icons'),
+    outDir: path.resolve(process.cwd(), 'apps/web/public/game-icons'),
     help: false,
   };
 
@@ -44,6 +46,11 @@ function parseArgs(argv: string[]): CliArgs {
       i += 1;
     } else if (token?.startsWith('--from-url=')) {
       args.fromUrl = token.slice('--from-url='.length).replace(/\/+$/, '');
+    } else if (token === '--from-dir' && argv[i + 1]) {
+      args.fromDir = path.resolve(process.cwd(), argv[i + 1]!);
+      i += 1;
+    } else if (token?.startsWith('--from-dir=')) {
+      args.fromDir = path.resolve(process.cwd(), token.slice('--from-dir='.length));
     }
   }
 
@@ -59,9 +66,10 @@ async function runCli(argv: string[]): Promise<void> {
         'Usage: tsx packages/catalog/src/scripts/sync-assets.ts [options]',
         '',
         'Options:',
-        '  --out <dir>         Output directory (default: ./assets-cache/game-icons)',
+        '  --out <dir>         Output directory (default: ./apps/web/public/game-icons)',
         '  --manifest-only     Write manifest.json without downloading icons',
         '  --from-url <url>    Optional base URL to fetch WebP icon files from',
+        '  --from-dir <dir>    Copy icons from a shenapse/dbd-assets checkout (PNG -> WebP)',
         '  --dry-run           Print planned output without writing files',
         '  -h, --help          Show help',
       ].join('\n'),
@@ -71,6 +79,10 @@ async function runCli(argv: string[]): Promise<void> {
 
   const manifest = buildIconManifest(CATALOG);
   const manifestPath = path.join(args.outDir, 'manifest.json');
+  const copyPlan =
+    args.fromDir && !args.manifestOnly
+      ? await planDbdAssetCopy(args.fromDir, manifest.entries, CATALOG)
+      : undefined;
 
   if (args.dryRun) {
     console.log(`[dry-run] Catalog version: ${manifest.catalogVersion}`);
@@ -78,12 +90,29 @@ async function runCli(argv: string[]): Promise<void> {
     if (args.fromUrl && !args.manifestOnly) {
       console.log(`[dry-run] Would sync WebP assets from: ${args.fromUrl}`);
     }
+    if (copyPlan) {
+      console.log(
+        `[dry-run] Would copy ${copyPlan.found.length} assets from: ${args.fromDir} (${copyPlan.missing.length} unavailable)`,
+      );
+    }
     return;
   }
 
   await fs.mkdir(args.outDir, { recursive: true });
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   console.log(`Wrote icon manifest (${manifest.total} entries) -> ${manifestPath}`);
+
+  if (copyPlan) {
+    for (const { entry, source } of copyPlan.found) {
+      await copyDbdAsset(source, path.join(args.outDir, entry.iconPath));
+    }
+    console.log(
+      `Asset copy complete: ${copyPlan.found.length} copied, ${copyPlan.missing.length} unavailable.`,
+    );
+    for (const entry of copyPlan.missing) {
+      console.log(`  missing ${entry.category}: ${entry.name} (${entry.slug})`);
+    }
+  }
 
   if (args.fromUrl && !args.manifestOnly) {
     let downloaded = 0;
