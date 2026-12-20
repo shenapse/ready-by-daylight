@@ -1,6 +1,34 @@
-import { getCatalog, type EntityCategory } from '@rbd/catalog';
+import {
+  getCatalog,
+  ITEM_TYPES,
+  resolveEntityName,
+  type EntityCategory,
+  type ItemType,
+} from '@rbd/catalog';
 import { RULE_CATEGORIES, type ComboRule, type EffectiveScope, type RuleCategory } from '@rbd/core';
+import {
+  compareRarityDesc,
+  groupByItemType,
+  itemTypeRank,
+  type ItemTypeGroup,
+} from './entityOrder';
 import { createSlugFilter } from './entitySearch';
+
+export type AddonItemTypeFilter = ItemType | 'all';
+
+/** Item types that actually have add-ons in the catalog (excludes firecrackers). */
+export const ADDON_ITEM_TYPES: readonly ItemType[] = ITEM_TYPES.filter((type) =>
+  Object.values(getCatalog().itemAddons).some((addon) => addon.itemType === type),
+);
+
+export function filterAddonSlugsByItemType(
+  slugs: readonly string[],
+  itemType: AddonItemTypeFilter,
+): string[] {
+  if (itemType === 'all') return [...slugs];
+  const { itemAddons } = getCatalog();
+  return slugs.filter((slug) => itemAddons[slug]?.itemType === itemType);
+}
 
 export const RULE_CATEGORY_INFO: Record<
   RuleCategory,
@@ -57,8 +85,21 @@ export function searchRules(
   category: RuleCategory,
   query: string,
   locale: string,
+  options?: { itemType?: AddonItemTypeFilter },
 ): RuleSearchResult {
-  const { banned, allowed, outOfPool } = scope.rules[category];
+  const raw = scope.rules[category];
+  const itemTypeFilter =
+    category === 'survivor_item_addons' && options?.itemType ? options.itemType : 'all';
+  const banned =
+    itemTypeFilter === 'all' ? raw.banned : filterAddonSlugsByItemType(raw.banned, itemTypeFilter);
+  const allowed =
+    itemTypeFilter === 'all'
+      ? raw.allowed
+      : filterAddonSlugsByItemType(raw.allowed, itemTypeFilter);
+  const outOfPool =
+    itemTypeFilter === 'all'
+      ? raw.outOfPool
+      : filterAddonSlugsByItemType(raw.outOfPool, itemTypeFilter);
   const groups = comboGroups(scope, category);
   const listed = [
     ...banned,
@@ -70,8 +111,8 @@ export function searchRules(
     createSlugFilter(query, RULE_CATEGORY_INFO[category].entityCategory, listed, locale) ??
     (() => true);
 
-  const bannedSlugs = banned.filter(matches);
-  const allowedSlugs = allowed.filter(matches);
+  const bannedSlugs = sortRuleSlugs(category, banned.filter(matches), locale);
+  const allowedSlugs = sortRuleSlugs(category, allowed.filter(matches), locale);
   const combos = groups
     .map(({ kind, combos }) => ({ kind, combos: combos.filter((c) => c.perks.some(matches)) }))
     .filter((group) => group.combos.length > 0);
@@ -79,8 +120,49 @@ export function searchRules(
   return {
     banned: { slugs: bannedSlugs, combos, count: bannedSlugs.length + comboCount },
     allowed: { slugs: allowedSlugs, combos: [], count: allowedSlugs.length },
-    outOfPool: outOfPool.filter(matches),
+    outOfPool: sortRuleSlugs(category, outOfPool.filter(matches), locale),
   };
+}
+
+/** Sorts items, add-ons and offerings by item type (if any), rarity (highest first) and name. */
+export function sortRuleSlugs(
+  category: RuleCategory,
+  slugs: readonly string[],
+  locale: string,
+): string[] {
+  if (category === 'survivor_perks' || category === 'killer_perks') {
+    return [...slugs];
+  }
+  return [...slugs].sort((slugA, slugB) => {
+    const entityA = resolveRuleEntity(category, slugA);
+    const entityB = resolveRuleEntity(category, slugB);
+    const typeA = entityA && 'itemType' in entityA ? entityA.itemType : undefined;
+    const typeB = entityB && 'itemType' in entityB ? entityB.itemType : undefined;
+    const rarityA = entityA && 'rarity' in entityA ? entityA.rarity : undefined;
+    const rarityB = entityB && 'rarity' in entityB ? entityB.rarity : undefined;
+    const nameA = entityA ? resolveEntityName(entityA, locale) : slugA;
+    const nameB = entityB ? resolveEntityName(entityB, locale) : slugB;
+    return (
+      itemTypeRank(typeA) - itemTypeRank(typeB) ||
+      compareRarityDesc(rarityA, rarityB) ||
+      nameA.localeCompare(nameB) ||
+      slugA.localeCompare(slugB)
+    );
+  });
+}
+
+/** Groups items and item add-ons by item type; returns null for other categories. */
+export function groupRuleSlugsByItemType(
+  category: RuleCategory,
+  slugs: readonly string[],
+): ItemTypeGroup<string>[] | null {
+  if (category !== 'survivor_items' && category !== 'survivor_item_addons') {
+    return null;
+  }
+  return groupByItemType(slugs, (slug) => {
+    const entity = resolveRuleEntity(category, slug);
+    return entity && 'itemType' in entity ? entity.itemType : undefined;
+  });
 }
 
 export function resolveRuleEntity(category: RuleCategory, slug: string) {

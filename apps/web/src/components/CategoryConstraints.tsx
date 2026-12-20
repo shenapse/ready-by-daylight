@@ -1,8 +1,9 @@
 import React from 'react';
-import { getCatalog, resolveEntityName } from '@rbd/catalog';
+import { getCatalog, resolveEntityName, type ItemType } from '@rbd/catalog';
 import type { EffectiveTeamConstraints, RuleCategory } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
 import { EntityIcon } from './EntityIcon';
 
 const TEAM_SIZE = 4;
@@ -114,10 +115,30 @@ export function CategoryConstraints({
       </>
     );
   } else if (category === 'survivor_items' && Object.keys(constraints.itemTypeCaps).length > 0) {
+    const { items } = getCatalog();
     content = (
       <CapList
         title={t('explorer.constraints.itemCaps')}
-        caps={caps(constraints.itemTypeCaps, (type) => t(`explorer.itemType.${type}`))}
+        caps={caps(constraints.itemTypeCaps, (type) => t(`explorer.itemType.${type}`)).map(
+          (cap) => {
+            const itemType = cap.key as ItemType;
+            const slug = ITEM_TYPE_ICON_SLUGS[itemType] ?? cap.key;
+            return {
+              ...cap,
+              icon: (
+                <EntityIcon
+                  category="item"
+                  slug={slug}
+                  rarity={items[slug]?.rarity}
+                  itemType={itemType}
+                  label={cap.label}
+                  alt=""
+                  className="h-14 w-14 shrink-0"
+                />
+              ),
+            };
+          },
+        )}
       />
     );
   } else {

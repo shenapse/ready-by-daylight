@@ -1,14 +1,19 @@
-import React, { useMemo } from 'react';
-import { resolveEntityName } from '@rbd/catalog';
+import React, { useMemo, useState } from 'react';
+import { getCatalog, resolveEntityName, type ItemType } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
-import { Link2 } from 'lucide-react';
+import { LayoutGrid, Link2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
 import type { EntityView } from '../lib/entityView';
 import {
+  ADDON_ITEM_TYPES,
   comboGroups,
+  filterAddonSlugsByItemType,
+  groupRuleSlugsByItemType,
   RULE_CATEGORY_INFO,
   resolveRuleEntity,
   searchRules,
+  type AddonItemTypeFilter,
   type ComboGroup,
 } from '../lib/ruleCategories';
 import { CategoryConstraints } from './CategoryConstraints';
@@ -35,6 +40,8 @@ export interface RuleCategoryPanelProps {
   onScaleChange: (scale: number) => void;
   view: EntityView;
   onViewChange: (view: EntityView) => void;
+  addonItemType?: AddonItemTypeFilter;
+  onAddonItemTypeChange?: (itemType: AddonItemTypeFilter) => void;
   gameLocale: string;
 }
 
@@ -60,15 +67,51 @@ export function RuleCategoryPanel({
   onScaleChange,
   view: entityView,
   onViewChange,
+  addonItemType,
+  onAddonItemTypeChange,
   gameLocale,
 }: RuleCategoryPanelProps): React.JSX.Element {
   const { t } = useI18n();
+  const [internalAddonItemType, setInternalAddonItemType] = useState<AddonItemTypeFilter>(
+    ADDON_ITEM_TYPES[0] ?? 'med_kit',
+  );
+  const activeAddonItemType = addonItemType ?? internalAddonItemType;
+  const handleAddonItemTypeChange = (next: AddonItemTypeFilter) => {
+    if (onAddonItemTypeChange) {
+      onAddonItemTypeChange(next);
+    } else {
+      setInternalAddonItemType(next);
+      onQueryChange('');
+    }
+  };
 
   const current = categories.includes(category) ? category : (categories[0] ?? category);
   const rules = scope.rules[current];
+  const isItemAddons = current === 'survivor_item_addons';
+  const scopedBannedCount = useMemo(
+    () =>
+      isItemAddons
+        ? filterAddonSlugsByItemType(rules.banned, activeAddonItemType).length
+        : rules.banned.length,
+    [isItemAddons, rules.banned, activeAddonItemType],
+  );
+  const scopedAllowedCount = useMemo(
+    () =>
+      isItemAddons
+        ? filterAddonSlugsByItemType(rules.allowed, activeAddonItemType).length
+        : rules.allowed.length,
+    [isItemAddons, rules.allowed, activeAddonItemType],
+  );
   const results = useMemo(
-    () => searchRules(scope, current, query, gameLocale),
-    [scope, current, query, gameLocale],
+    () =>
+      searchRules(
+        scope,
+        current,
+        query,
+        gameLocale,
+        isItemAddons ? { itemType: activeAddonItemType } : undefined,
+      ),
+    [scope, current, query, gameLocale, isItemAddons, activeAddonItemType],
   );
   const iconsOnly = entityView === 'icons';
   const searching = query.trim() !== '';
@@ -84,6 +127,61 @@ export function RuleCategoryPanel({
   const outOfPoolNames =
     results.outOfPool.slice(0, OUT_OF_POOL_NAMES).map(entityName).join(t('common.listSeparator')) +
     (results.outOfPool.length > OUT_OF_POOL_NAMES ? '…' : '');
+
+  const itemTypeGroups = useMemo(
+    () =>
+      isItemAddons && activeAddonItemType !== 'all'
+        ? null
+        : groupRuleSlugsByItemType(current, slugs),
+    [isItemAddons, activeAddonItemType, current, slugs],
+  );
+
+  const renderSlugList = (list: readonly string[]) => (
+    <ul className={iconsOnly ? 'icon-row' : 'rule-grid'}>
+      {list.map((slug) => {
+        const { entityCategory, role } = RULE_CATEGORY_INFO[current];
+        const entity = resolveRuleEntity(current, slug);
+        const name = entityName(slug);
+        const box =
+          mode === 'banned'
+            ? 'border-rose-900/50 bg-rose-950/15'
+            : 'border-slate-800/90 bg-[#0d1220]';
+        const icon = (
+          <EntityIcon
+            category={entityCategory}
+            slug={slug}
+            rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
+            role={role}
+            itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
+            label={name}
+            alt=""
+            className="rule-icon"
+          />
+        );
+        if (iconsOnly) {
+          return (
+            <li key={slug} className="flex">
+              <IconButton
+                tooltip={name}
+                className={`rounded-lg border p-1 hover:border-slate-400 ${box}`}
+              >
+                {icon}
+              </IconButton>
+            </li>
+          );
+        }
+        return (
+          <li key={slug} className={`flex items-center gap-2.5 rounded-xl border p-2 ${box}`}>
+            {icon}
+            <div className="min-w-0">
+              <div className="rule-name font-semibold text-slate-100">{name}</div>
+              <div className="rule-slug font-mono text-slate-500">{slug}</div>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <div
@@ -129,6 +227,76 @@ export function RuleCategoryPanel({
         gameLocale={gameLocale}
       />
 
+      {isItemAddons && (
+        <div
+          role="group"
+          aria-label={t('crafter.slot.item')}
+          className="mb-4 inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2"
+        >
+          {ADDON_ITEM_TYPES.map((type) => {
+            const active = activeAddonItemType === type;
+            const bannedCount = filterAddonSlugsByItemType(rules.banned, type).length;
+            const iconSlug = ITEM_TYPE_ICON_SLUGS[type];
+            const iconItem = getCatalog().items[iconSlug];
+            const label = t(`explorer.itemType.${type}`);
+            return (
+              <IconButton
+                key={type}
+                aria-pressed={active}
+                onClick={() => handleAddonItemTypeChange(type)}
+                tooltip={`${label} (${t('explorer.killer.bannedCount', { count: bannedCount })})`}
+                className={`rounded-xl border p-1.5 transition ${
+                  active
+                    ? 'border-sky-400 bg-sky-950/55 ring-2 ring-sky-400/40'
+                    : 'border-slate-800 bg-[#111623] opacity-65 hover:border-slate-600 hover:bg-[#161d2e] hover:opacity-100'
+                }`}
+              >
+                <EntityIcon
+                  category="item"
+                  slug={iconSlug}
+                  rarity={iconItem?.rarity}
+                  itemType={type}
+                  label={label}
+                  alt=""
+                  className="h-12 w-12 sm:h-14 sm:w-14"
+                />
+                {bannedCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold leading-none text-white shadow-sm shadow-black/60"
+                  >
+                    {bannedCount}
+                  </span>
+                )}
+              </IconButton>
+            );
+          })}
+          <div aria-hidden="true" className="mx-0.5 h-9 w-px bg-slate-800" />
+          <IconButton
+            aria-pressed={activeAddonItemType === 'all'}
+            onClick={() => handleAddonItemTypeChange('all')}
+            tooltip={`${t('common.all')} (${t('explorer.killer.bannedCount', { count: rules.banned.length })})`}
+            className={`flex items-center justify-center rounded-xl border p-1.5 transition ${
+              activeAddonItemType === 'all'
+                ? 'border-sky-400 bg-sky-950/55 text-sky-200 ring-2 ring-sky-400/40'
+                : 'border-slate-800 bg-[#111623] text-slate-300 opacity-65 hover:border-slate-600 hover:bg-[#161d2e] hover:opacity-100'
+            }`}
+          >
+            <span className="flex h-12 w-12 items-center justify-center sm:h-14 sm:w-14">
+              <LayoutGrid className="h-6 w-6 sm:h-7 sm:w-7" aria-hidden="true" />
+            </span>
+            {rules.banned.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold leading-none text-white shadow-sm shadow-black/60"
+              >
+                {rules.banned.length}
+              </span>
+            )}
+          </IconButton>
+        </div>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
           <button
@@ -139,7 +307,7 @@ export function RuleCategoryPanel({
               mode === 'banned' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            {t('explorer.killer.bannedCount', { count: rules.banned.length })}
+            {t('explorer.killer.bannedCount', { count: scopedBannedCount })}
           </button>
           <button
             type="button"
@@ -151,7 +319,7 @@ export function RuleCategoryPanel({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            {t('explorer.killer.allowedCount', { count: rules.allowed.length })}
+            {t('explorer.killer.allowedCount', { count: scopedAllowedCount })}
           </button>
         </div>
         <SearchInput
@@ -258,51 +426,35 @@ export function RuleCategoryPanel({
         ) : (
           <p className="py-6 text-center text-sm text-slate-500">{t('common.none')}</p>
         )
-      ) : (
-        <ul className={iconsOnly ? 'icon-row' : 'rule-grid'}>
-          {slugs.map((slug) => {
-            const { entityCategory, role } = RULE_CATEGORY_INFO[current];
-            const entity = resolveRuleEntity(current, slug);
-            const name = entityName(slug);
-            const box =
-              mode === 'banned'
-                ? 'border-rose-900/50 bg-rose-950/15'
-                : 'border-slate-800/90 bg-[#0d1220]';
-            const icon = (
-              <EntityIcon
-                category={entityCategory}
-                slug={slug}
-                rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
-                role={role}
-                itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
-                label={name}
-                alt=""
-                className="rule-icon"
-              />
-            );
-            if (iconsOnly) {
-              return (
-                <li key={slug} className="flex">
-                  <IconButton
-                    tooltip={name}
-                    className={`rounded-lg border p-1 hover:border-slate-400 ${box}`}
-                  >
-                    {icon}
-                  </IconButton>
-                </li>
-              );
-            }
+      ) : itemTypeGroups ? (
+        <div className="space-y-4">
+          {itemTypeGroups.map((group) => {
+            const iconSlug = ITEM_TYPE_ICON_SLUGS[group.itemType as ItemType];
+            const iconItem = getCatalog().items[iconSlug];
+            const label = t(`explorer.itemType.${group.itemType}`);
             return (
-              <li key={slug} className={`flex items-center gap-2.5 rounded-xl border p-2 ${box}`}>
-                {icon}
-                <div className="min-w-0">
-                  <div className="rule-name font-semibold text-slate-100">{name}</div>
-                  <div className="rule-slug font-mono text-slate-500">{slug}</div>
-                </div>
-              </li>
+              <section key={group.itemType}>
+                <h3 className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+                  <EntityIcon
+                    category="item"
+                    slug={iconSlug}
+                    rarity={iconItem?.rarity}
+                    itemType={group.itemType}
+                    label={label}
+                    alt=""
+                    className="h-7 w-7 shrink-0"
+                  />
+                  <span>
+                    {label} ({group.items.length})
+                  </span>
+                </h3>
+                {renderSlugList(group.items)}
+              </section>
             );
           })}
-        </ul>
+        </div>
+      ) : (
+        renderSlugList(slugs)
       )}
     </div>
   );

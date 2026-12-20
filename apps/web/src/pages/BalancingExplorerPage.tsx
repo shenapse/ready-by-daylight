@@ -52,7 +52,11 @@ import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { createSlugFilter } from '../lib/entitySearch';
 import { useEntityView } from '../lib/entityView';
-import { GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
+import {
+  ADDON_ITEM_TYPES,
+  GENERAL_RULE_CATEGORIES,
+  type AddonItemTypeFilter,
+} from '../lib/ruleCategories';
 import type { PublicRulesetDetailResponse } from '../lib/types';
 
 type ExplorerTab = 'killers' | 'general' | 'tiers' | 'changelog';
@@ -80,6 +84,9 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<ExplorerTab>('killers');
   const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
   const [selectedCategory, setSelectedCategory] = useState<RuleCategory>('survivor_perks');
+  const [addonItemType, setAddonItemType] = useState<AddonItemTypeFilter>(
+    ADDON_ITEM_TYPES[0] ?? 'med_kit',
+  );
   const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
   const [ruleQuery, setRuleQuery] = useState('');
   const [tierQuery, setTierQuery] = useState('');
@@ -310,6 +317,11 @@ export function BalancingExplorerPage(): React.JSX.Element {
     },
     view: entityView,
     onViewChange: setEntityView,
+    addonItemType,
+    onAddonItemTypeChange: (next) => {
+      setAddonItemType(next);
+      setRuleQuery('');
+    },
     gameLocale,
   };
 
