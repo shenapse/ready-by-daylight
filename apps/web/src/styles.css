@@ -110,27 +110,58 @@
   /* Build Crafter cards. --loadout-scale (1 = 100%) is set by the slot size slider. */
   .loadout-solo {
     margin-inline: auto;
-    max-width: calc(42rem * max(1, var(--loadout-scale, 1)));
+    max-width: calc(38rem * var(--loadout-scale, 1) + 2rem);
+  }
+
+  .loadout-solo-icons {
+    margin-inline: auto;
+    max-width: calc(20rem * var(--loadout-scale, 1) + 3.75rem);
+
+    @media (width >= 50rem) {
+      max-width: calc(
+        var(--solo-icons-cols, 8) * (5rem * var(--loadout-scale, 1) + 0.5rem) + 2.9375rem
+      );
+    }
   }
 
   .loadout-opponent {
     margin-inline: auto;
-    max-width: calc(21rem * var(--loadout-scale, 1) + 2rem);
+    max-width: calc(23rem * var(--loadout-scale, 1) + 2rem);
   }
 
   .loadout-killer-slot {
     display: grid;
-    max-width: calc(21rem * var(--loadout-scale, 1) - 1.25rem);
+    max-width: calc(19rem * var(--loadout-scale, 1) - 0.25rem);
   }
 
-  /* At most two Survivors per row. */
+  /* At most two Survivors per row; phones show one active tab at a time. */
   .loadout-squad {
+    margin-inline: auto;
+    max-width: calc(76rem * var(--loadout-scale, 1) + 5rem);
     display: grid;
     gap: 1rem;
     grid-template-columns: repeat(
       auto-fill,
-      minmax(min(100%, max(calc(50% - 0.5rem), calc(17rem * var(--loadout-scale, 1)))), 1fr)
+      minmax(min(100%, max(calc(50% - 0.5rem), calc(21rem * var(--loadout-scale, 1)))), 1fr)
     );
+
+    @media (width < 48rem) {
+      max-width: calc(38rem * var(--loadout-scale, 1) + 2rem);
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .loadout-squad-icons {
+    max-width: calc(40rem * var(--loadout-scale, 1) + 8.5rem);
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, max(calc(50% - 0.5rem), calc(19rem * var(--loadout-scale, 1)))), 1fr)
+    );
+
+    @media (width < 48rem) {
+      max-width: calc(20rem * var(--loadout-scale, 1) + 3.75rem);
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   /* At most --slot-columns boxes per row. */
@@ -143,7 +174,7 @@
     gap: var(--slot-gap);
     grid-template-columns: repeat(
       auto-fill,
-      minmax(min(100%, max(var(--slot-share), calc(var(--slot-min, 9.5rem) * var(--loadout-scale, 1)))), 1fr)
+      minmax(min(100%, max(var(--slot-share), calc(var(--slot-min, 11.5rem) * var(--loadout-scale, 1)))), 1fr)
     );
   }
 
@@ -157,17 +188,33 @@
   }
 
   .loadout-slot-compact-label {
-    font-size: calc(0.5625rem * var(--loadout-scale, 1));
+    font-size: calc(0.625rem * var(--loadout-scale, 1));
     font-weight: 600;
-    line-height: 1.1;
+    line-height: 1.15;
     text-align: center;
     overflow-wrap: anywhere;
   }
 
   .loadout-slot-icon {
     flex-shrink: 0;
-    width: calc(2.5rem * var(--loadout-scale, 1));
-    height: calc(2.5rem * var(--loadout-scale, 1));
+    width: calc(4.5rem * var(--loadout-scale, 1));
+    height: calc(4.5rem * var(--loadout-scale, 1));
+  }
+
+  /* Keeps four icons on one row even on narrow phone screens, and all solo icons on one row on desktop. */
+  .loadout-slot-compact .loadout-slot-icon {
+    --icon-fit: calc((100cqi - 2rem * var(--loadout-scale, 1) - 1.625rem) / 4);
+    width: min(calc(4.5rem * var(--loadout-scale, 1)), var(--icon-fit));
+    height: min(calc(4.5rem * var(--loadout-scale, 1)), var(--icon-fit));
+  }
+
+  @media (width >= 50rem) {
+    .loadout-solo-icons .loadout-slot-compact .loadout-slot-icon {
+      --icon-fit: calc(
+        (100cqi - 0.8125rem) / var(--solo-icons-cols, 8) -
+          0.5rem * (var(--loadout-scale, 1) + 1)
+      );
+    }
   }
 
   .loadout-slot-label {
