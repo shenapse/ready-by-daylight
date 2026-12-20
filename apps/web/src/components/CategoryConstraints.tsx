@@ -98,7 +98,7 @@ export function CategoryConstraints({
                 role="survivor"
                 label={cap.label}
                 alt=""
-                className="h-7 w-7 shrink-0"
+                className="h-14 w-14 shrink-0"
               />
             ),
           }))}

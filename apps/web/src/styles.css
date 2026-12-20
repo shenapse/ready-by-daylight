@@ -42,21 +42,21 @@
     gap: 0.5rem;
     grid-template-columns: repeat(
       auto-fill,
-      minmax(min(100%, calc(13rem * var(--rule-scale, 1))), 1fr)
+      minmax(min(100%, calc(15.25rem * var(--rule-scale, 1))), 1fr)
     );
   }
 
   .rule-grid-combos {
     grid-template-columns: repeat(
       auto-fill,
-      minmax(min(100%, calc(20rem * var(--rule-scale, 1))), 1fr)
+      minmax(min(100%, calc(24.5rem * var(--rule-scale, 1))), 1fr)
     );
   }
 
   .rule-icon {
     flex-shrink: 0;
-    width: calc(2.25rem * var(--rule-scale, 1));
-    height: calc(2.25rem * var(--rule-scale, 1));
+    width: calc(4.5rem * var(--rule-scale, 1));
+    height: calc(4.5rem * var(--rule-scale, 1));
   }
 
   .rule-name {
@@ -181,7 +181,7 @@
     gap: 0.625rem;
     grid-template-columns: repeat(
       auto-fill,
-      minmax(min(100%, calc(14.5rem * var(--picker-scale, 1))), 1fr)
+      minmax(min(100%, calc(16.25rem * var(--picker-scale, 1))), 1fr)
     );
   }
 
@@ -196,8 +196,8 @@
 
   .picker-icon {
     flex-shrink: 0;
-    width: calc(2.75rem * var(--picker-scale, 1));
-    height: calc(2.75rem * var(--picker-scale, 1));
+    width: calc(4.5rem * var(--picker-scale, 1));
+    height: calc(4.5rem * var(--picker-scale, 1));
   }
 
   .picker-name {
