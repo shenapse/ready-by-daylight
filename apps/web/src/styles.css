@@ -113,6 +113,16 @@
     max-width: calc(42rem * max(1, var(--loadout-scale, 1)));
   }
 
+  .loadout-opponent {
+    margin-inline: auto;
+    max-width: calc(21rem * var(--loadout-scale, 1) + 2rem);
+  }
+
+  .loadout-killer-slot {
+    display: grid;
+    max-width: calc(21rem * var(--loadout-scale, 1) - 1.25rem);
+  }
+
   /* At most two Survivors per row. */
   .loadout-squad {
     display: grid;

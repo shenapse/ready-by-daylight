@@ -771,7 +771,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         </div>
 
         {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
-          <div className="loadout-solo grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
+          <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
             <SlotButton
               label={t('crafter.survivor.againstKiller')}
               emptyLabel={t('crafter.survivor.anyKiller')}

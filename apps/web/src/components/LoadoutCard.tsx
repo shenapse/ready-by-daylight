@@ -246,7 +246,9 @@ export function LoadoutCard({
 
       <div className="space-y-3">
         {isKiller && (
-          <div className="grid">{renderSlot('character', t('crafter.killer.selectKiller'))}</div>
+          <div className="loadout-killer-slot">
+            {renderSlot('character', t('crafter.killer.selectKiller'))}
+          </div>
         )}
         {view === 'icons' ? (
           <div className="flex flex-wrap gap-x-5 gap-y-2">
