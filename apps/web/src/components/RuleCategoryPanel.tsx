@@ -429,6 +429,10 @@ export function RuleCategoryPanel({
       ) : itemTypeGroups ? (
         <div className="space-y-4">
           {itemTypeGroups.map((group) => {
+            // Item icons already show their type, so items need no heading.
+            if (current === 'survivor_items') {
+              return <div key={group.itemType}>{renderSlugList(group.items)}</div>;
+            }
             const iconSlug = ITEM_TYPE_ICON_SLUGS[group.itemType as ItemType];
             const iconItem = getCatalog().items[iconSlug];
             const label = t(`explorer.itemType.${group.itemType}`);
