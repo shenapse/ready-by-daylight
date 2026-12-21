@@ -11,12 +11,35 @@ CREATE TABLE IF NOT EXISTS users (
   suspended_at INTEGER,
   suspended_reason TEXT,
   suspended_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  -- Facts from the last Discord OAuth confirmation (identify + email scopes). Discord e-mail
+  -- addresses and OAuth tokens are never stored. NULL means unknown, which the eligibility policy
+  -- treats as "re-confirm with Discord" rather than as eligible.
+  discord_account_created_at INTEGER,
+  discord_email_verified INTEGER,
+  discord_mfa_enabled INTEGER,
+  discord_bot_or_system INTEGER,
+  discord_verified_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_platform_role ON users(platform_role);
 CREATE INDEX IF NOT EXISTS idx_users_suspended ON users(suspended_at);
+
+-- One row per successful check of one chosen Discord server. Only that server is stored, never
+-- the user's full server list.
+CREATE TABLE IF NOT EXISTS discord_guild_verifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  discord_id TEXT NOT NULL,
+  guild_id TEXT NOT NULL,
+  guild_name TEXT NOT NULL DEFAULT '',
+  permission_basis TEXT NOT NULL CHECK (permission_basis IN ('owner', 'administrator', 'manage_guild')),
+  verified_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_guild_verifications_user
+  ON discord_guild_verifications(user_id, verified_at DESC);
 
 CREATE TABLE IF NOT EXISTS org_registration_requests (
   id TEXT PRIMARY KEY,
@@ -26,6 +49,16 @@ CREATE TABLE IF NOT EXISTS org_registration_requests (
   description TEXT NOT NULL DEFAULT '',
   contact_url TEXT NOT NULL DEFAULT '',
   applicant_notes TEXT NOT NULL DEFAULT '',
+  -- Evidence submitted with the application, shown to the reviewer.
+  activity_evidence TEXT NOT NULL DEFAULT '',
+  representative_method TEXT CHECK (representative_method IN ('discord_guild', 'manual')),
+  representative_guild_id TEXT,
+  representative_guild_name TEXT,
+  representative_basis TEXT,
+  representative_verified_at INTEGER,
+  representative_manual_evidence TEXT NOT NULL DEFAULT '',
+  -- Snapshot of the applicant's eligibility when they applied (JSON), for the reviewer.
+  applicant_eligibility_json TEXT,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   reviewer_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   review_feedback TEXT,
@@ -46,6 +79,32 @@ CREATE TABLE IF NOT EXISTS organizations (
   contact_url TEXT NOT NULL DEFAULT '',
   avatar_url TEXT,
   owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  -- The organization's current representative verification, re-checked every six months.
+  -- It is valid only for the owner who proved it (`representative_verified_user_id`); an ownership
+  -- transfer clears it in the same transaction.
+  representative_method TEXT CHECK (representative_method IN ('discord_guild', 'manual')),
+  -- The reviewer-approved Discord server. It survives ownership transfers and manual re-checks:
+  -- a fresh check of this same server by the current owner renews the verification automatically.
+  representative_guild_id TEXT,
+  representative_guild_name TEXT,
+  representative_basis TEXT,
+  representative_verified_at INTEGER,
+  representative_verified_user_id TEXT,
+  representative_reviewer_user_id TEXT,
+  -- Set when an ownership transfer cleared the verification; cleared by the next verification.
+  representative_owner_changed_at INTEGER,
+  -- A re-check waiting for a reviewer: manual evidence, or a check of a server that is not (yet) the
+  -- approved one. `representative_pending_user_id` is the owner who submitted it.
+  representative_pending_method TEXT
+    CHECK (representative_pending_method IN ('discord_guild', 'manual')),
+  representative_pending_evidence TEXT,
+  representative_pending_guild_id TEXT,
+  representative_pending_guild_name TEXT,
+  representative_pending_basis TEXT,
+  representative_pending_checked_at INTEGER,
+  representative_pending_user_id TEXT,
+  representative_pending_at INTEGER,
+  representative_review_feedback TEXT,
   suspended_at INTEGER,
   suspended_reason TEXT,
   suspended_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -54,6 +113,8 @@ CREATE TABLE IF NOT EXISTS organizations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_organizations_suspended ON organizations(suspended_at);
+CREATE INDEX IF NOT EXISTS idx_organizations_representative_pending
+  ON organizations(representative_pending_at);
 
 CREATE TABLE IF NOT EXISTS org_members (
   org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
