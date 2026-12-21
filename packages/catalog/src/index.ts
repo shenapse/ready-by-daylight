@@ -33,7 +33,9 @@ export { renderEntityIconSvg, getEntitySvgDataUri } from './icons.js';
 
 export {
   buildIconManifest,
+  killerPortraitPath,
   type IconManifest,
+  type IconManifestCategory,
   type IconManifestEntry,
 } from './manifest.js';
 

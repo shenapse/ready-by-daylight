@@ -362,6 +362,7 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
     const manifest = buildIconManifest();
     expect(manifest.total).toBeGreaterThan(500);
     expect(manifest.byCategory.perk.dead_hard).toBe('perks/survivor/dead_hard.webp');
+    expect(manifest.killerPortraits.the_nurse).toBe('killers/portrait/the_nurse.webp');
     expect(manifest.byCategory.power_addon.plaid_flannel).toBe(
       'power_addons/the_nurse/plaid_flannel.webp',
     );
@@ -377,6 +378,9 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
       );
 
     expect(candidates('killer', 'the_nurse')).toEqual(['killers/icon/the-nurse.webp']);
+    expect(candidates('killer_portrait', 'the_nurse')).toEqual([
+      'killers/portrait/the-nurse.webp',
+    ]);
     expect(candidates('perk', 'babysitter')).toEqual(['perks/survivor/guardian.webp']);
     expect(candidates('perk', 'knock_out')).toEqual(['perks/killer/knockout.webp']);
     expect(candidates('item', 'camping_aid_kit')).toEqual([

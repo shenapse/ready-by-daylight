@@ -1,8 +1,11 @@
 import type { EntityCategory, GameCatalog } from './types.js';
 import { CATALOG } from './data/catalog.js';
 
+/** Killers also have a full-body portrait, drawn beside their build on the Build Sheets. */
+export type IconManifestCategory = Exclude<EntityCategory, 'chapter'> | 'killer_portrait';
+
 export interface IconManifestEntry {
-  category: EntityCategory;
+  category: IconManifestCategory;
   slug: string;
   iconPath: string;
   name: string;
@@ -13,7 +16,13 @@ export interface IconManifest {
   generatedAt: string;
   total: number;
   byCategory: Record<Exclude<EntityCategory, 'chapter'>, Record<string, string>>;
+  /** Killer slug -> path of the full-body portrait. */
+  killerPortraits: Record<string, string>;
   entries: IconManifestEntry[];
+}
+
+export function killerPortraitPath(killerSlug: string): string {
+  return `killers/portrait/${killerSlug}.webp`;
 }
 
 export function buildIconManifest(catalog: GameCatalog = CATALOG): IconManifest {
@@ -27,12 +36,18 @@ export function buildIconManifest(catalog: GameCatalog = CATALOG): IconManifest 
     offering: {},
     map: {},
   };
+  const killerPortraits: Record<string, string> = {};
   const entries: IconManifestEntry[] = [];
 
   for (const k of Object.values(catalog.killers)) {
     const iconPath = k.iconKey ?? `killers/${k.slug}.webp`;
     byCategory.killer[k.slug] = iconPath;
     entries.push({ category: 'killer', slug: k.slug, iconPath, name: k.names.en ?? k.slug });
+  }
+  for (const k of Object.values(catalog.killers)) {
+    const iconPath = killerPortraitPath(k.slug);
+    killerPortraits[k.slug] = iconPath;
+    entries.push({ category: 'killer_portrait', slug: k.slug, iconPath, name: k.names.en ?? k.slug });
   }
   for (const s of Object.values(catalog.survivors)) {
     const iconPath = s.iconKey ?? `survivors/${s.slug}.webp`;
@@ -80,6 +95,7 @@ export function buildIconManifest(catalog: GameCatalog = CATALOG): IconManifest 
     generatedAt: new Date().toISOString(),
     total: entries.length,
     byCategory,
+    killerPortraits,
     entries,
   };
 }

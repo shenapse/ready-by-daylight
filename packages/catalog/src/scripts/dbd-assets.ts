@@ -67,6 +67,8 @@ export function dbdAssetCandidates(
     switch (entry.category) {
       case 'killer':
         return [`killers/icon/${slug}.webp`];
+      case 'killer_portrait':
+        return [`killers/portrait/${slug}.webp`];
       case 'perk': {
         const role = catalog.perks[entry.slug]!.role;
         return [`perks/${role}/${renamed[role][slug] ?? slug}.webp`];
