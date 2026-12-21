@@ -34,6 +34,13 @@ import {
   X,
 } from 'lucide-react';
 import { ChangelogEditor } from '../components/ChangelogEditor';
+import {
+  DiscordEligibilityPanel,
+  EligibilityReasons,
+  GuildVerificationPicker,
+  useDiscordRedirectNotice,
+} from '../components/DiscordEligibilityPanel';
+import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
@@ -62,6 +69,7 @@ import {
 import { downloadBlob } from '../lib/buildState';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
+import { useErrorMessage } from '../lib/eligibility';
 import type {
   OrgDetailsResponse,
   OrgRequestItem,
@@ -113,6 +121,8 @@ export function OrganizerPage(): React.JSX.Element {
   const { gameLocale, auth, refreshAuth, signOut, refreshPublicRulesets, refreshHumanStatus, showToast } =
     useApp();
   const catalog = getCatalog();
+  const errorMessage = useErrorMessage();
+  useDiscordRedirectNotice();
 
   // Read optional ?invite=... from URL
   const initialInvite = useMemo(() => {
@@ -136,6 +146,10 @@ export function OrganizerPage(): React.JSX.Element {
     proposedName: '',
     contactUrl: '',
     description: '',
+    activityEvidence: '',
+    representativeMethod: 'discord_guild' as 'discord_guild' | 'manual',
+    verificationId: '',
+    manualEvidence: '',
     applicantNotes: '',
   });
   const [submittingReq, setSubmittingReq] = useState(false);
@@ -239,7 +253,7 @@ export function OrganizerPage(): React.JSX.Element {
           setVisArchived(Boolean(firstRs.archivedAt));
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to load organization.', 'error');
+        showToast(errorMessage(err, 'Failed to load organization.'), 'error');
       } finally {
         setOrgLoading(false);
       }
@@ -305,7 +319,7 @@ export function OrganizerPage(): React.JSX.Element {
       await refreshPublicRulesets();
       showToast(`Signed in as dev ${persona}.`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Dev login failed.', 'error');
+      showToast(errorMessage(err, 'Dev login failed.'), 'error');
     } finally {
       setDevBusy(false);
     }
@@ -324,7 +338,7 @@ export function OrganizerPage(): React.JSX.Element {
         'success',
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Seed failed.', 'error');
+      showToast(errorMessage(err, 'Seed failed.'), 'error');
     } finally {
       setDevBusy(false);
     }
@@ -341,7 +355,7 @@ export function OrganizerPage(): React.JSX.Element {
       await refreshAuth();
       setSelectedView(res.org.slug);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to accept invite.', 'error');
+      showToast(errorMessage(err, 'Failed to accept invite.'), 'error');
     } finally {
       setAcceptingInvite(false);
     }
@@ -351,19 +365,30 @@ export function OrganizerPage(): React.JSX.Element {
     e.preventDefault();
     setSubmittingReq(true);
     try {
-      await submitOrgRequest(reqForm);
-      showToast('Organization registration request submitted.', 'success');
+      const { representativeMethod, verificationId, manualEvidence, ...fields } = reqForm;
+      await submitOrgRequest({
+        ...fields,
+        representative:
+          representativeMethod === 'discord_guild'
+            ? { method: 'discord_guild', verificationId }
+            : { method: 'manual', evidence: manualEvidence.trim() },
+      });
+      showToast(t('organizer.register.submitted'), 'success');
       setReqForm({
         proposedSlug: '',
         proposedName: '',
         contactUrl: '',
         description: '',
+        activityEvidence: '',
+        representativeMethod: 'discord_guild',
+        verificationId: '',
+        manualEvidence: '',
         applicantNotes: '',
       });
       await loadMyRequests();
       await refreshAuth();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Submission failed.', 'error');
+      showToast(errorMessage(err, 'Submission failed.'), 'error');
     } finally {
       setSubmittingReq(false);
     }
@@ -381,7 +406,7 @@ export function OrganizerPage(): React.JSX.Element {
     } catch (err) {
       setStagedFiles(null);
       setStagedFileName('');
-      setLocalUnpackError(err instanceof Error ? err.message : 'Invalid ZIP bundle.');
+      setLocalUnpackError(errorMessage(err, 'Invalid ZIP bundle.'));
     }
   };
 
@@ -408,7 +433,7 @@ export function OrganizerPage(): React.JSX.Element {
           diff: null,
         });
       } else {
-        showToast(err instanceof Error ? err.message : 'Preview failed.', 'error');
+        showToast(errorMessage(err, 'Preview failed.'), 'error');
       }
     } finally {
       setPreviewing(false);
@@ -442,7 +467,7 @@ export function OrganizerPage(): React.JSX.Element {
           diff: null,
         });
       }
-      showToast(err instanceof Error ? err.message : 'Publish failed.', 'error');
+      showToast(errorMessage(err, 'Publish failed.'), 'error');
     } finally {
       setPublishing(false);
     }
@@ -462,7 +487,7 @@ export function OrganizerPage(): React.JSX.Element {
       });
       showToast(`Converted legacy BBD JSON into ${Object.keys(result.files).length} YAML files.`, 'success');
     } catch (err) {
-      setBbdError(err instanceof Error ? err.message : 'Could not parse Legacy BBD JSON.');
+      setBbdError(errorMessage(err, 'Could not parse Legacy BBD JSON.'));
     }
   };
 
@@ -543,7 +568,7 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Hotfix failed.', 'error');
+      showToast(errorMessage(err, 'Hotfix failed.'), 'error');
     } finally {
       setApplyingHotfix(false);
     }
@@ -570,7 +595,7 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
+      showToast(errorMessage(err, 'Failed to save settings.'), 'error');
     } finally {
       setSavingVis(false);
     }
@@ -591,7 +616,7 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       showToast('Invite link generated.', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to generate invite.', 'error');
+      showToast(errorMessage(err, 'Failed to generate invite.'), 'error');
     } finally {
       setCreatingInvite(false);
     }
@@ -615,7 +640,7 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       showToast('Short-lived API key minted.', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to mint key.', 'error');
+      showToast(errorMessage(err, 'Failed to mint key.'), 'error');
     } finally {
       setMintingKey(false);
     }
@@ -724,6 +749,9 @@ export function OrganizerPage(): React.JSX.Element {
         </div>
       </section>
 
+      {/* Discord verification and what each role needs */}
+      <DiscordEligibilityPanel />
+
       {/* Accept Collaborator Invite Bar (highlighted if ?invite= present) */}
       <form
         onSubmit={(e) => void handleAcceptInvite(e)}
@@ -815,6 +843,16 @@ export function OrganizerPage(): React.JSX.Element {
             <h2 className="text-base font-bold text-slate-100">
               {t('organizer.register.heading')}
             </h2>
+            <p className="text-xs text-slate-400">{t('organizer.register.policy')}</p>
+            {auth.eligibility && !auth.eligibility.orgApplication.eligible && (
+              <div
+                role="alert"
+                className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 text-xs"
+              >
+                <p className="font-semibold text-amber-100">{t('organizer.register.notEligible')}</p>
+                <EligibilityReasons eligibility={auth.eligibility.orgApplication} />
+              </div>
+            )}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -853,6 +891,7 @@ export function OrganizerPage(): React.JSX.Element {
                 {t('organizer.register.contactUrl')}
               </label>
               <input
+                required
                 type="url"
                 value={reqForm.contactUrl}
                 onChange={(e) => setReqForm((p) => ({ ...p, contactUrl: e.target.value }))}
@@ -875,6 +914,47 @@ export function OrganizerPage(): React.JSX.Element {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-400">
+                {t('organizer.register.activityEvidence')}
+              </label>
+              <textarea
+                required
+                rows={3}
+                minLength={20}
+                maxLength={4000}
+                value={reqForm.activityEvidence}
+                onChange={(e) => setReqForm((p) => ({ ...p, activityEvidence: e.target.value }))}
+                placeholder={t('organizer.register.activityEvidencePlaceholder')}
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
+              />
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <p className="font-semibold text-slate-400">{t('organizer.register.representative')}</p>
+              <MethodChooser
+                method={reqForm.representativeMethod}
+                onChange={(representativeMethod) => setReqForm((p) => ({ ...p, representativeMethod }))}
+              />
+              {reqForm.representativeMethod === 'discord_guild' ? (
+                <GuildVerificationPicker
+                  selectedId={reqForm.verificationId}
+                  onSelect={(verificationId) => setReqForm((p) => ({ ...p, verificationId }))}
+                />
+              ) : (
+                <textarea
+                  required
+                  rows={3}
+                  minLength={20}
+                  maxLength={4000}
+                  value={reqForm.manualEvidence}
+                  onChange={(e) => setReqForm((p) => ({ ...p, manualEvidence: e.target.value }))}
+                  placeholder={t('eligibility.representative.manualPlaceholder')}
+                  className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
+                />
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-400">
                 {t('organizer.register.notes')}
               </label>
               <textarea
@@ -887,7 +967,10 @@ export function OrganizerPage(): React.JSX.Element {
 
             <button
               type="submit"
-              disabled={submittingReq}
+              disabled={
+                submittingReq ||
+                (reqForm.representativeMethod === 'discord_guild' && !reqForm.verificationId)
+              }
               className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
             >
               {submittingReq ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -959,6 +1042,13 @@ export function OrganizerPage(): React.JSX.Element {
                   </p>
                 </div>
               )}
+
+              <OrgRepresentativePanel
+                orgSlug={orgDetails.org.slug}
+                representative={orgDetails.org.representative}
+                role={orgDetails.role}
+                onChanged={() => loadOrg(orgDetails.org.slug)}
+              />
 
               {/* Org Sub-navigation Tabs */}
               <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -1617,6 +1707,14 @@ export function OrganizerPage(): React.JSX.Element {
                               @{m.username} • <span className="uppercase">{m.role}</span>
                             </div>
                           </div>
+                          <div className="flex items-center gap-1.5">
+                          {orgDetails.role === 'owner' && (
+                            <MemberRoleControls
+                              orgSlug={orgDetails.org.slug}
+                              member={m}
+                              onChanged={() => loadOrg(orgDetails.org.slug)}
+                            />
+                          )}
                           {canManageOrg && m.role !== 'owner' && (
                             <button
                               type="button"
@@ -1625,7 +1723,7 @@ export function OrganizerPage(): React.JSX.Element {
                                   .then(() => loadOrg(orgDetails.org.slug))
                                   .catch((err) =>
                                     showToast(
-                                      err instanceof Error ? err.message : 'Remove failed.',
+                                      errorMessage(err, 'Remove failed.'),
                                       'error',
                                     ),
                                   )
@@ -1636,6 +1734,7 @@ export function OrganizerPage(): React.JSX.Element {
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
+                          </div>
                         </div>
                       ))}
                     </div>

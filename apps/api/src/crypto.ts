@@ -2,9 +2,15 @@ const encoder = new TextEncoder();
 
 export interface TokenClaims {
   /** What the token is for. A human-check token must never be accepted as a login, or vice versa. */
-  typ: 'session' | 'human';
-  /** User ID for session tokens. */
+  typ: 'session' | 'human' | 'oauth';
+  /** User ID for session tokens; for OAuth state, the user that a re-confirmation is bound to. */
   sub?: string;
+  /** OAuth state: the random `state` parameter sent to Discord. */
+  nonce?: string;
+  /** OAuth state: what the authorization is for. */
+  purpose?: 'login' | 'reconfirm' | 'guild';
+  /** OAuth state: the Discord server to check, for `purpose: 'guild'`. */
+  gid?: string;
   /** Epoch seconds. */
   iat: number;
   /** Epoch seconds. */

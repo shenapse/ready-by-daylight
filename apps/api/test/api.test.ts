@@ -10,6 +10,12 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { signJwt, verifyJwt } from '../src/crypto.js';
+import {
+  addCalendarMonths,
+  elapsedDays,
+  guildPermissionBasis,
+  snowflakeTimestamp,
+} from '../src/eligibility.js';
 import { purgeExpiredEphemeralRulesets } from '../src/ephemeral.js';
 import { mergeHotfixes, nextHotfixTag } from '../src/rulesets.js';
 import type { AppDeps, Env } from '../src/types.js';
@@ -99,9 +105,19 @@ class Client {
     this.call('POST', path, { body, status });
 }
 
-async function login(persona: string, username?: string): Promise<Client> {
+async function login(
+  persona: string,
+  username?: string,
+  accountAgeDays?: number,
+  facts: { mfaEnabled?: boolean; emailVerified?: boolean; verifiedDaysAgo?: number } = {},
+): Promise<Client> {
   const client = new Client();
-  const { user } = await client.post('/api/auth/dev-login', { persona, username });
+  const { user } = await client.post('/api/auth/dev-login', {
+    persona,
+    username,
+    accountAgeDays,
+    ...facts,
+  });
   client.userId = user.id;
   return client;
 }
@@ -138,13 +154,29 @@ const PUBLIC_MAIN = '/api/public/rulesets/night-league/main';
 const KEY_PUBLISH = '/api/v1/orgs/night-league/rulesets/main/publish';
 
 /** Runs the approval flow, so the returned owner has a real organization. */
-async function createOrg(): Promise<Client> {
-  const owner = await login('applicant');
-  const { request } = await owner.post(
-    '/api/org-requests',
-    { proposedSlug: 'night-league', proposedName: 'Night League' },
+const GUILD_ID = '123456789012345678';
+const ACTIVITY = 'Weekly scrims since 2024: https://example.com/brackets';
+
+/** A complete application, with a fresh (dev) Discord server check of `client`. */
+async function application(client: Client, overrides: Record<string, unknown> = {}) {
+  const { verification } = await client.post(
+    '/api/auth/dev-guild-verify',
+    { guildId: GUILD_ID, guildName: 'Night League' },
     201,
   );
+  return {
+    proposedSlug: 'night-league',
+    proposedName: 'Night League',
+    contactUrl: 'https://discord.gg/night',
+    activityEvidence: ACTIVITY,
+    representative: { method: 'discord_guild', verificationId: verification.id },
+    ...overrides,
+  };
+}
+
+async function createOrg(): Promise<Client> {
+  const owner = await login('applicant');
+  const { request } = await owner.post('/api/org-requests', await application(owner), 201);
   const reviewer = await login('reviewer');
   await reviewer.post(`/api/admin/org-requests/${request.id}/review`, { decision: 'approve' });
   return owner;
@@ -156,9 +188,14 @@ async function createPublishedRuleset(): Promise<Client> {
   return owner;
 }
 
-async function joinAs(owner: Client, role: 'admin' | 'editor', username: string) {
+async function joinAs(
+  owner: Client,
+  role: 'admin' | 'editor',
+  username: string,
+  accountAgeDays?: number,
+) {
   const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role }, 201);
-  const member = await login('collaborator', username);
+  const member = await login('collaborator', username, accountAgeDays);
   await member.post(`/api/invites/${inviteToken}/accept`);
   return member;
 }
@@ -311,7 +348,7 @@ describe('authentication', () => {
     const start = await client.raw('GET', '/api/auth/discord');
     expect(start.status).toBe(302);
     const authorize = new URL(start.headers.get('Location')!);
-    expect(authorize.searchParams.get('scope')).toBe('identify');
+    expect(authorize.searchParams.get('scope')).toBe('identify email');
     const state = authorize.searchParams.get('state')!;
 
     const attacker = new Client();
@@ -343,8 +380,8 @@ describe('authentication', () => {
     Object.assign(env, { DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'secret' });
     app = makeApp({ fetch: async () => new Response('nope', { status: 401 }) });
     const client = new Client();
-    await client.raw('GET', '/api/auth/discord');
-    const state = client.cookies.get('rbd_oauth_state');
+    const start = await client.raw('GET', '/api/auth/discord');
+    const state = new URL(start.headers.get('Location')!).searchParams.get('state');
     await client.get(`/api/auth/discord/callback?code=x&state=${state}`, 502);
     expect(client.cookies.has('rbd_session')).toBe(false);
   });
@@ -380,11 +417,27 @@ describe('organization registration', () => {
       proposedName: 'Night League',
       description: 'A league',
       contactUrl: 'https://example.com',
+      activityEvidence: ACTIVITY,
+      representative: { method: 'manual', evidence: 'We run on Matrix; see https://example.com/about' },
       applicantNotes: 'Please',
     };
     await new Client().post('/api/org-requests', draft, 401);
-    const bad = [{ proposedSlug: 'Bad_Slug' }, { proposedSlug: 'ab-' }, { contactUrl: 'javascript:1' }];
+    const bad = [
+      { proposedSlug: 'Bad_Slug' },
+      { proposedSlug: 'ab-' },
+      { contactUrl: 'javascript:1' },
+      { contactUrl: '' },
+      { activityEvidence: 'too short' },
+      { representative: { method: 'manual', evidence: 'short' } },
+      { representative: undefined },
+    ];
     for (const change of bad) await applicant.post('/api/org-requests', { ...draft, ...change }, 400);
+    // A server check must be this user's own and recent.
+    await applicant.post(
+      '/api/org-requests',
+      { ...draft, representative: { method: 'discord_guild', verificationId: 'nope' } },
+      409,
+    );
 
     const { request } = await applicant.post('/api/org-requests', draft, 201);
     expect(request.status).toBe('pending');
@@ -393,7 +446,18 @@ describe('organization registration', () => {
 
     await applicant.get('/api/admin/org-requests', 403);
     const pending = await admin.get('/api/admin/org-requests?status=pending');
-    expect(pending.requests).toMatchObject([{ id: request.id, applicant: { username: 'applicant' } }]);
+    expect(pending.requests).toMatchObject([
+      {
+        id: request.id,
+        activityEvidence: ACTIVITY,
+        representative: { method: 'manual', manualEvidence: draft.representative.evidence },
+        applicant: {
+          username: 'applicant',
+          eligibilityNow: { capability: 'org_owner', eligible: true },
+          eligibilityAtApplication: { capability: 'org_application', eligible: true },
+        },
+      },
+    ]);
 
     const review = `/api/admin/org-requests/${request.id}/review`;
     await applicant.post(review, { decision: 'approve' }, 403);
@@ -1262,11 +1326,17 @@ describe('ephemeral temporary events', () => {
       body: { files: bundle() },
       status: 403,
     });
-    await creator.post(
+    const blocked = await creator.post(
       '/api/org-requests',
-      { proposedSlug: 'blocked-org', proposedName: 'Blocked Org' },
+      await application(creator, { proposedSlug: 'blocked-org' }),
       403,
     );
+    expect(blocked.eligibility.unmet).toContainEqual({ code: 'user_suspended' });
+    // Remediation stays available: archiving and deleting.
+    await creator.call('PATCH', `/api/events/${third.event.id}/settings`, {
+      body: { archived: true },
+    });
+    await creator.call('DELETE', `/api/events/${third.event.id}`);
   });
 });
 
@@ -1373,5 +1443,466 @@ describe('dev seed', () => {
     ]);
     const owner = await login('organizer');
     expect((await owner.get('/api/orgs/sample-league')).role).toBe('owner');
+  });
+});
+
+describe('Discord eligibility policy', () => {
+  const DAY = 24 * HOUR;
+  const snowflakeAt = (ms: number) => ((BigInt(ms) - 1_420_070_400_000n) << 22n).toString();
+
+  it('derives exact account ages and six calendar months', () => {
+    const created = Date.UTC(2025, 0, 1, 12);
+    expect(snowflakeTimestamp(snowflakeAt(created))).toBe(created);
+    expect(snowflakeTimestamp('175928847299117063')).toBe(1462015105796);
+    expect(snowflakeTimestamp('dev-admin')).toBeNull();
+    expect(snowflakeTimestamp('99999999999999999999')).toBeNull();
+    expect(elapsedDays(created, created + 180 * DAY - 1)).toBe(179);
+    expect(elapsedDays(created, created + 180 * DAY)).toBe(180);
+    expect(addCalendarMonths(Date.UTC(2026, 7, 31), 6)).toBe(Date.UTC(2027, 1, 28));
+    expect(addCalendarMonths(Date.UTC(2026, 0, 15, 9), 6)).toBe(Date.UTC(2026, 6, 15, 9));
+    expect(guildPermissionBasis({ owner: true })).toBe('owner');
+    expect(guildPermissionBasis({ permissions: String(1n << 3n) })).toBe('administrator');
+    expect(guildPermissionBasis({ permissions: '32' })).toBe('manage_guild');
+    expect(guildPermissionBasis({ permissions: '2147483648' })).toBeNull();
+  });
+
+  const discordApi =
+    (user: Record<string, unknown>, guilds: object[] = []): AppDeps['fetch'] =>
+    async (url) => {
+      if (url.endsWith('/oauth2/token')) return Response.json({ access_token: 'discord-token' });
+      if (url.endsWith('/users/@me/guilds')) return Response.json(guilds);
+      return Response.json(user);
+    };
+
+  async function oauth(client: Client, query = '') {
+    const start = await client.raw('GET', `/api/auth/discord${query}`);
+    expect(start.status).toBe(302);
+    const authorize = new URL(start.headers.get('Location')!);
+    const state = authorize.searchParams.get('state');
+    const done = await client.raw('GET', `/api/auth/discord/callback?code=c&state=${state}`);
+    return { scope: authorize.searchParams.get('scope'), location: done.headers.get('Location') };
+  }
+
+  it('stores facts but no e-mail, binds re-confirmation and checks only the chosen server', async () => {
+    Object.assign(env, { DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'secret' });
+    const id = snowflakeAt(clock - 200 * DAY);
+    const profile = {
+      id,
+      username: 'host',
+      email: 'host@example.com',
+      verified: true,
+      mfa_enabled: false,
+    };
+    const otherGuild = { id: '222222222222222222', name: 'Other', owner: true };
+    app = makeApp({
+      fetch: discordApi(profile, [otherGuild, { id: GUILD_ID, name: 'Night', permissions: '32' }]),
+    });
+    const client = new Client();
+    expect((await oauth(client)).scope).toBe('identify email');
+    const row = sqlite.prepare('SELECT * FROM users WHERE discord_id = ?').get(id) as Json;
+    expect(JSON.stringify(row)).not.toContain('host@example.com');
+    expect(row).toMatchObject({
+      discord_account_created_at: clock - 200 * DAY,
+      discord_email_verified: 1,
+      discord_mfa_enabled: 0,
+      discord_verified_at: clock,
+    });
+    const me = await client.get('/api/auth/me');
+    expect(me.eligibility.temporaryEvent.eligible).toBe(true);
+    expect(me.eligibility.orgManager.unmet).toEqual([
+      { code: 'mfa_required' },
+    ]);
+    expect(me.eligibility.orgOwner.unmet).toContainEqual({
+      code: 'account_too_new',
+      eligibleAt: clock + 160 * DAY,
+      requiredDays: 360,
+      currentDays: 200,
+    });
+
+    // Guild checks request the guilds scope and store only the chosen server.
+    await new Client().get(`/api/auth/discord?purpose=guild&guildId=${GUILD_ID}`, 401);
+    await client.get('/api/auth/discord?purpose=guild&guildId=not-a-number', 400);
+    const guild = await oauth(client, `?purpose=guild&guildId=${GUILD_ID}`);
+    expect(guild).toEqual({ scope: 'identify email guilds', location: '/organizer?discord=guild_verified' });
+    const stored = sqlite.prepare('SELECT * FROM discord_guild_verifications').all() as Json[];
+    expect(stored).toMatchObject([{ guild_id: GUILD_ID, permission_basis: 'manage_guild' }]);
+    expect(JSON.stringify(stored)).not.toContain('Other');
+    expect((await client.get('/api/auth/me')).guildVerifications).toHaveLength(1);
+    const missing = await oauth(client, '?purpose=guild&guildId=333333333333333333');
+    expect(missing.location).toBe('/organizer?discord=guild_not_found');
+
+    app = makeApp({ fetch: discordApi(profile, [{ id: GUILD_ID, name: 'Night', permissions: '0' }]) });
+    expect((await oauth(client, `?purpose=guild&guildId=${GUILD_ID}`)).location).toBe(
+      '/organizer?discord=guild_not_permitted',
+    );
+
+    // Another Discord account never refreshes this user's facts.
+    clock += DAY;
+    app = makeApp({ fetch: discordApi({ ...profile, id: snowflakeAt(clock - 999 * DAY), mfa_enabled: true }) });
+    expect((await oauth(client, '?purpose=reconfirm')).location).toBe(
+      '/organizer?discord=account_mismatch',
+    );
+    expect((await client.get('/api/auth/me')).discord.mfaEnabled).toBe(false);
+    app = makeApp({ fetch: discordApi({ ...profile, mfa_enabled: true }) });
+    expect((await oauth(client, '?purpose=reconfirm')).location).toBe(
+      '/organizer?discord=reconfirmed',
+    );
+    expect((await client.get('/api/auth/me')).eligibility.orgManager.eligible).toBe(true);
+
+    // Bot or system accounts never qualify.
+    app = makeApp({ fetch: discordApi({ ...profile, id: snowflakeAt(clock - 999 * DAY), bot: true }) });
+    const bot = new Client();
+    await oauth(bot);
+    expect((await bot.get('/api/auth/me')).eligibility.temporaryEvent.unmet).toContainEqual({
+      code: 'bot_or_system_account',
+    });
+  });
+
+  it('gates temporary events at 180 days and treats missing facts as re-confirm', async () => {
+    const young = await login('applicant', 'young', 179);
+    const denied = await young.post('/api/events', { files: bundle() }, 403);
+    expect(denied).toMatchObject({
+      error: 'eligibility_unmet',
+      eligibility: {
+        capability: 'temporary_event',
+        unmet: [{ code: 'account_too_new', requiredDays: 180, currentDays: 179 }],
+      },
+    });
+    const ready = await login('applicant', 'ready', 180, { mfaEnabled: false });
+    await ready.post('/api/events', { files: bundle() }, 201);
+
+    const legacy = await login('applicant', 'legacy');
+    sqlite
+      .prepare('UPDATE users SET discord_verified_at = NULL, discord_mfa_enabled = NULL WHERE id = ?')
+      .run(legacy.userId);
+    const stale = await legacy.post('/api/events', { files: bundle() }, 403);
+    expect(stale.eligibility.unmet).toEqual([{ code: 'discord_reconfirm_required' }]);
+    expect((await legacy.get('/api/auth/me')).authenticated).toBe(true);
+
+    const unverified = await login('applicant', 'noemail', 400, { emailVerified: false });
+    expect(
+      (await unverified.post('/api/events', { files: bundle() }, 403)).eligibility.unmet,
+    ).toEqual([{ code: 'email_unverified' }]);
+  });
+
+  it('applies role thresholds and MFA to invites, publishing and role changes', async () => {
+    const owner = await createOrg();
+    const editorInvite = await owner.post('/api/orgs/night-league/invites', { role: 'editor', maxUses: 5 }, 201);
+    const adminInvite = await owner.post('/api/orgs/night-league/invites', { role: 'admin', maxUses: 5 }, 201);
+
+    const newbie = await login('collaborator', 'newbie', 6);
+    const tooNew = await newbie.post(`/api/invites/${editorInvite.inviteToken}/accept`, undefined, 403);
+    expect(tooNew.eligibility.unmet[0]).toMatchObject({ code: 'account_too_new', requiredDays: 7 });
+
+    // Collaborators need 7 days; MFA only once they publish directly.
+    const editor = await login('collaborator', 'editor', 7, { mfaEnabled: false });
+    await editor.post(`/api/invites/${editorInvite.inviteToken}/accept`);
+    const noMfa = await editor.post(`${MAIN}/publish`, { files: bundle() }, 403);
+    expect(noMfa.eligibility).toMatchObject({ capability: 'org_collaborator', mfaRequired: true });
+    await editor.post(`${MAIN}/preview`, { files: bundle() });
+
+    // Managers need 90 days and MFA.
+    const manager = await login('collaborator', 'manager', 89);
+    await manager.post(`/api/invites/${adminInvite.inviteToken}/accept`, undefined, 403);
+    const managerNoMfa = await login('collaborator', 'manager2', 90, { mfaEnabled: false });
+    await managerNoMfa.post(`/api/invites/${adminInvite.inviteToken}/accept`, undefined, 403);
+    const okManager = await login('collaborator', 'manager3', 90);
+    await okManager.post(`/api/invites/${adminInvite.inviteToken}/accept`);
+
+    // Promotion checks the target; demotion is remediation.
+    const role = (userId: string) => `/api/orgs/night-league/members/${userId}/role`;
+    const target = await owner.call('PATCH', role(editor.userId), { body: { role: 'admin' }, status: 403 });
+    expect(target).toMatchObject({ error: 'target_eligibility_unmet' });
+    await okManager.call('PATCH', role(editor.userId), { body: { role: 'admin' }, status: 403 });
+    await owner.call('PATCH', role(okManager.userId), { body: { role: 'editor' } });
+    await owner.call('PATCH', role(okManager.userId), { body: { role: 'admin' } });
+    await owner.call('PATCH', role(owner.userId), { body: { role: 'editor' }, status: 409 });
+    const members = (await owner.get('/api/orgs/night-league')).members;
+    expect(members.find((m: Json) => m.userId === okManager.userId).role).toBe('admin');
+  });
+
+  it('re-validates at approval and re-confirms every six months', async () => {
+    const applicant = await login('applicant');
+    const { request } = await applicant.post('/api/org-requests', await application(applicant), 201);
+    // The applicant turns off MFA before review.
+    await login('applicant', undefined, undefined, { mfaEnabled: false });
+    const reviewer = await login('reviewer');
+    const review = `/api/admin/org-requests/${request.id}/review`;
+    const ineligible = await reviewer.post(review, { decision: 'approve' }, 409);
+    expect(ineligible).toMatchObject({
+      error: 'applicant_ineligible',
+      eligibility: { unmet: [{ code: 'mfa_required' }] },
+    });
+    const owner = await login('applicant');
+    await reviewer.post(review, { decision: 'approve' });
+
+    // Account facts follow the six-month reconfirmation only (no extra 24-hour re-login), but the
+    // server check linked to an application must be from the last 24 hours.
+    const { verification: oldCheck } = await owner.post(
+      '/api/auth/dev-guild-verify',
+      { guildId: GUILD_ID },
+      201,
+    );
+    clock += 2 * DAY;
+    const staleGuild = await owner.post(
+      '/api/org-requests',
+      {
+        ...(await application(owner)),
+        proposedSlug: 'second-league',
+        representative: { method: 'discord_guild', verificationId: oldCheck.id },
+      },
+      409,
+    );
+    expect(staleGuild.error).toBe('guild_verification_required');
+    await owner.post(
+      '/api/org-requests',
+      { ...(await application(owner)), proposedSlug: 'second-league' },
+      201,
+    );
+
+    await owner.post(`${MAIN}/publish`, { files: bundle() });
+    const { apiKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'ci', ttlHours: 24 }, 201);
+
+    // Six calendar months later the facts must be re-confirmed: writes stop, reads and remediation stay.
+    // (The facts were confirmed on Jan 3; a new session keeps those facts.)
+    clock = Date.UTC(2026, 6, 3);
+    const staleOwner = await login('applicant', undefined, undefined, { verifiedDaysAgo: 181 });
+    expect((await staleOwner.get('/api/auth/me')).discord).toMatchObject({
+      verifiedAt: Date.UTC(2026, 0, 3),
+      reconfirmBy: Date.UTC(2026, 6, 3),
+    });
+    const expired = await staleOwner.post(`${MAIN}/publish`, { files: bundle() }, 403);
+    expect(expired.eligibility.unmet).toEqual([{ code: 'discord_reconfirm_expired' }]);
+    await staleOwner.get('/api/orgs/night-league');
+    await staleOwner.call('PATCH', `${MAIN}/settings`, { body: { isListed: false } });
+    await staleOwner.call('PATCH', `${MAIN}/settings`, { body: { isListed: true }, status: 403 });
+    await new Client().call('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files: bundle() },
+      status: 401,
+    });
+
+    // Re-confirming clears the user, but the representative check has lapsed too.
+    const fresh = await login('applicant');
+    const representative = await fresh.post(`${MAIN}/publish`, { files: bundle() }, 403);
+    expect(representative).toMatchObject({
+      error: 'org_representative_recheck_required',
+      representative: { status: 'expired', method: 'discord_guild', guildId: GUILD_ID },
+    });
+
+    // Manual evidence waits for a reviewer.
+    await fresh.post('/api/orgs/night-league/representative', {
+      method: 'manual',
+      evidence: 'Our server moved; see https://example.com/announcement',
+    });
+    const reviewer2 = await login('reviewer');
+    const { rechecks } = await reviewer2.get('/api/admin/representative-rechecks');
+    expect(rechecks).toMatchObject([{ org: { slug: 'night-league' }, ownerUsername: 'applicant' }]);
+    expect(rechecks[0]).toMatchObject({ method: 'manual', submittedByOwner: true });
+    await reviewer2.post(
+      `/api/admin/organizations/${rechecks[0].org.id}/representative/review`,
+      { decision: 'reject', feedback: 'Show the new server', submittedAt: rechecks[0].submittedAt },
+    );
+    // A fresh check of the approved server renews immediately.
+    const { verification } = await fresh.post(
+      '/api/auth/dev-guild-verify',
+      { guildId: GUILD_ID },
+      201,
+    );
+    const updated = await fresh.post('/api/orgs/night-league/representative', {
+      method: 'discord_guild',
+      verificationId: verification.id,
+    });
+    expect(updated).toMatchObject({
+      outcome: 'verified',
+      org: { representative: { status: 'verified', basis: 'owner', guildId: GUILD_ID } },
+    });
+    await fresh.post(`${MAIN}/publish`, { files: bundle({ 'changelog/v1.0.1.md': '- x\n' }), versionTag: 'v1.0.1' });
+  });
+
+  it('stops API keys whose creator is no longer eligible', async () => {
+    const owner = await createPublishedRuleset();
+    const { apiKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'ci' }, 201);
+    await login('applicant', undefined, undefined, { mfaEnabled: false });
+    const response = await new Client().call('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files: bundle() },
+      status: 403,
+    });
+    expect(response.eligibility.unmet).toEqual([{ code: 'mfa_required' }]);
+  });
+
+  it('transfers ownership only to an eligible member, without a 24-hour re-login', async () => {
+    const owner = await createOrg();
+    const young = await joinAs(owner, 'admin', 'young-admin', 100);
+    const veteran = await joinAs(owner, 'admin', 'veteran', 400);
+    const transfer = '/api/orgs/night-league/transfer-ownership';
+    await young.post(transfer, { userId: veteran.userId }, 403);
+    const tooNew = await owner.post(transfer, { userId: young.userId }, 403);
+    expect(tooNew.error).toBe('target_eligibility_unmet');
+    expect(tooNew.eligibility.unmet[0]).toMatchObject({ code: 'account_too_new', requiredDays: 360 });
+    const noMfa = await joinAs(owner, 'admin', 'no-mfa', 400);
+    await login('collaborator', 'no-mfa', 400, { mfaEnabled: false });
+    const noMfaTarget = await owner.post(transfer, { userId: noMfa.userId }, 403);
+    expect(noMfaTarget.eligibility.unmet).toEqual([{ code: 'mfa_required' }]);
+
+    // Facts confirmed a few days ago are fine: only the six-month reconfirmation applies.
+    clock += 3 * DAY;
+    await owner.post(transfer, { userId: veteran.userId });
+
+    const members = (await veteran.get('/api/orgs/night-league')).members as Json[];
+    expect(members.find((m) => m.userId === veteran.userId).role).toBe('owner');
+    expect(members.find((m) => m.userId === owner.userId).role).toBe('admin');
+    expect((await veteran.get('/api/orgs/night-league')).org.ownerUserId).toBe(veteran.userId);
+    await owner.post(transfer, { userId: young.userId }, 403);
+  });
+
+  it('makes a new owner prove representation and keeps the approved server bound', async () => {
+    const owner = await createPublishedRuleset();
+    const veteran = await joinAs(owner, 'admin', 'veteran', 400);
+    const rechecksPath = '/api/admin/representative-rechecks';
+    // The old owner has pending evidence when ownership moves.
+    await owner.post('/api/orgs/night-league/representative', {
+      method: 'manual',
+      evidence: 'Old owner evidence: https://example.com/old-owner',
+    });
+    const reviewer = await login('reviewer');
+    const [pendingBefore] = (await reviewer.get(rechecksPath)).rechecks;
+    expect(pendingBefore).toMatchObject({ method: 'manual', submittedByOwner: true });
+
+    await owner.post('/api/orgs/night-league/transfer-ownership', { userId: veteran.userId });
+
+    // The old proof and the pending evidence are gone, atomically with the transfer.
+    expect((await reviewer.get(rechecksPath)).rechecks).toEqual([]);
+    await reviewer.post(
+      `/api/admin/organizations/${pendingBefore.org.id}/representative/review`,
+      { decision: 'confirm', submittedAt: pendingBefore.submittedAt },
+      404,
+    );
+    const blocked = await veteran.post(
+      `${MAIN}/publish`,
+      { files: bundle({ 'changelog/v1.0.1.md': '- x\n' }), versionTag: 'v1.0.1' },
+      403,
+    );
+    expect(blocked).toMatchObject({
+      error: 'org_representative_recheck_required',
+      representative: { status: 'owner_changed', method: null, verifiedAt: null, guildId: GUILD_ID },
+    });
+    // The old owner can no longer act for the organization.
+    await owner.post(
+      '/api/orgs/night-league/representative',
+      { method: 'manual', evidence: 'Old owner evidence: https://example.com/old-owner' },
+      403,
+    );
+
+    // A fresh check of the approved server by the new owner renews automatically.
+    const { verification } = await veteran.post('/api/auth/dev-guild-verify', { guildId: GUILD_ID, basis: 'administrator' }, 201);
+    const renewed = await veteran.post('/api/orgs/night-league/representative', {
+      method: 'discord_guild',
+      verificationId: verification.id,
+    });
+    expect(renewed).toMatchObject({
+      outcome: 'verified',
+      org: { representative: { status: 'verified', basis: 'administrator', guildId: GUILD_ID, ownerChangedAt: null } },
+    });
+    await veteran.post(`${MAIN}/publish`, { files: bundle({ 'changelog/v1.0.1.md': '- x\n' }), versionTag: 'v1.0.1' });
+  });
+
+  it('renews automatically only for the approved server; other servers need a reviewer', async () => {
+    const owner = await createOrg();
+    const OTHER = '876543210987654321';
+    let reviewer = await login('reviewer');
+    const rechecksPath = '/api/admin/representative-rechecks';
+    const repPath = '/api/orgs/night-league/representative';
+    const check = async (client: Client, guildId: string) =>
+      (await client.post('/api/auth/dev-guild-verify', { guildId, guildName: 'Elsewhere' }, 201))
+        .verification.id as string;
+
+    // An unrelated server the owner manages does not renew the verification.
+    const other = await owner.post(repPath, { method: 'discord_guild', verificationId: await check(owner, OTHER) });
+    expect(other).toMatchObject({
+      outcome: 'pending_review',
+      org: {
+        representative: {
+          status: 'verified',
+          guildId: GUILD_ID,
+          pendingReview: true,
+          pendingMethod: 'discord_guild',
+          pendingGuildId: OTHER,
+        },
+      },
+    });
+    let [item] = (await reviewer.get(rechecksPath)).rechecks;
+    expect(item).toMatchObject({
+      method: 'discord_guild',
+      guild: { guildId: OTHER, basis: 'owner' },
+      approvedGuild: { guildId: GUILD_ID },
+      submittedByOwner: true,
+    });
+    const review = `/api/admin/organizations/${item.org.id}/representative/review`;
+    // A review of an older submission is refused (no stale approvals).
+    await reviewer.post(review, { decision: 'confirm', submittedAt: item.submittedAt - 1 }, 409);
+    // Once the organization's six months lapse, the other server still cannot renew it alone.
+    clock = addCalendarMonths(clock, 6);
+    const owner2 = await login('applicant');
+    reviewer = await login('reviewer');
+    await owner2.post(repPath, { method: 'discord_guild', verificationId: await check(owner2, OTHER) });
+    const lapsed = await owner2.get('/api/orgs/night-league');
+    expect(lapsed.org.representative).toMatchObject({ status: 'expired', pendingGuildId: OTHER });
+    [item] = (await reviewer.get(rechecksPath)).rechecks;
+    await reviewer.post(review, { decision: 'confirm', submittedAt: item.submittedAt });
+    const switched = (await owner2.get('/api/orgs/night-league')).org.representative;
+    expect(switched).toMatchObject({ status: 'verified', method: 'discord_guild', guildId: OTHER, pendingReview: false });
+
+    // The newly approved server now renews automatically; the old one no longer does.
+    const old = await owner2.post(repPath, { method: 'discord_guild', verificationId: await check(owner2, GUILD_ID) });
+    expect(old.outcome).toBe('pending_review');
+    const same = await owner2.post(repPath, { method: 'discord_guild', verificationId: await check(owner2, OTHER) });
+    expect(same).toMatchObject({ outcome: 'verified', org: { representative: { pendingReview: false } } });
+  });
+
+  it('sends any server check of a manually verified organization to a reviewer', async () => {
+    const applicant = await login('applicant');
+    const { request } = await applicant.post(
+      '/api/org-requests',
+      await application(applicant, {
+        representative: { method: 'manual', evidence: 'We run on Matrix; see https://example.com/about' },
+      }),
+      201,
+    );
+    const reviewer = await login('reviewer');
+    await reviewer.post(`/api/admin/org-requests/${request.id}/review`, { decision: 'approve' });
+    const org = (await applicant.get('/api/orgs/night-league')).org;
+    expect(org.representative).toMatchObject({ status: 'verified', method: 'manual', guildId: null });
+
+    const { verification } = await applicant.post('/api/auth/dev-guild-verify', { guildId: GUILD_ID }, 201);
+    const result = await applicant.post('/api/orgs/night-league/representative', {
+      method: 'discord_guild',
+      verificationId: verification.id,
+    });
+    expect(result).toMatchObject({
+      outcome: 'pending_review',
+      org: { representative: { method: 'manual', guildId: null, pendingGuildId: GUILD_ID } },
+    });
+    // Legacy organizations (no verification, no approved server) behave the same way.
+    sqlite
+      .prepare(
+        `UPDATE organizations SET representative_method = NULL, representative_verified_at = NULL,
+           representative_verified_user_id = NULL`,
+      )
+      .run();
+    const legacy = await applicant.post('/api/orgs/night-league/representative', {
+      method: 'discord_guild',
+      verificationId: verification.id,
+    });
+    expect(legacy).toMatchObject({ outcome: 'pending_review', org: { representative: { status: 'missing' } } });
+    // A server check older than 24 hours cannot be linked.
+    clock += 2 * DAY;
+    const stale = await applicant.post(
+      '/api/orgs/night-league/representative',
+      { method: 'discord_guild', verificationId: verification.id },
+      409,
+    );
+    expect(stale.error).toBe('guild_verification_required');
   });
 });

@@ -19,7 +19,8 @@ import {
   generateEventId,
 } from '../ephemeral.js';
 import { ApiError, notFound, readJson } from '../http.js';
-import { rateLimit, requireActiveUser, requireUser } from '../middleware.js';
+import { requireEligible } from '../eligibility.js';
+import { rateLimit, requireUser } from '../middleware.js';
 import type { AppEnv, EphemeralRulesetRow } from '../types.js';
 
 const HOUR_MS = 60 * 60_000;
@@ -69,6 +70,16 @@ const settingsSchema = z
   })
   .partial()
   .strict();
+
+function isRemediationOnly(input: z.infer<typeof settingsSchema>): boolean {
+  const { archived, allowDataDownload, visibility, ...rest } = input;
+  return (
+    Object.keys(rest).length === 0 &&
+    (archived === undefined || archived) &&
+    (allowDataDownload === undefined || !allowDataDownload) &&
+    Object.values(visibility ?? {}).every((value) => value === false)
+  );
+}
 
 function extractFiles(input: { files?: Record<string, string>; zipBase64?: string }) {
   if (input.zipBase64 !== undefined) {
@@ -134,7 +145,7 @@ export const eventRoutes = new Hono<AppEnv>()
 
   .post('/', rateLimit('ephemeral-create', 5, HOUR_MS), async (c) => {
     const user = await requireUser(c);
-    requireActiveUser(user);
+    await requireEligible(c, user, 'temporary_event');
     const input = await readJson(c, createEventSchema);
     const now = c.var.deps.now();
     const limits = ephemeralLimits(c.env);
@@ -237,7 +248,7 @@ export const eventRoutes = new Hono<AppEnv>()
 
   .put('/:eventId', async (c) => {
     const user = await requireUser(c);
-    requireActiveUser(user);
+    await requireEligible(c, user, 'temporary_event');
     const eventId = c.req.param('eventId');
     const now = c.var.deps.now();
     const limits = ephemeralLimits(c.env);
@@ -331,7 +342,6 @@ export const eventRoutes = new Hono<AppEnv>()
 
   .patch('/:eventId/settings', async (c) => {
     const user = await requireUser(c);
-    requireActiveUser(user);
     const eventId = c.req.param('eventId');
     const now = c.var.deps.now();
     const limits = ephemeralLimits(c.env);
@@ -345,6 +355,9 @@ export const eventRoutes = new Hono<AppEnv>()
     }
 
     const input = await readJson(c, settingsSchema);
+    // Archiving and withdrawing downloads stay available to fix problems; anything else is a
+    // protected write.
+    if (!isRemediationOnly(input)) await requireEligible(c, user, 'temporary_event');
     const visibility = { ...effectiveEphemeralVisibility(existing), ...input.visibility };
     if (input.allowDataDownload !== undefined) {
       visibility.allowDataDownload = input.allowDataDownload;

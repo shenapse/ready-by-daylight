@@ -47,6 +47,106 @@ export interface OrgMembership {
   joinedAt: number;
 }
 
+// ---------------------------------------------------------------------------
+// Discord eligibility
+// ---------------------------------------------------------------------------
+
+export type EligibilityCapability =
+  | 'temporary_event'
+  | 'org_application'
+  | 'org_owner'
+  | 'org_manager'
+  | 'org_collaborator';
+
+export type EligibilityUnmetCode =
+  | 'user_suspended'
+  | 'owns_suspended_organization'
+  | 'bot_or_system_account'
+  | 'discord_reconfirm_required'
+  | 'discord_reconfirm_expired'
+  | 'email_unverified'
+  | 'mfa_required'
+  | 'account_too_new';
+
+export interface EligibilityUnmetReason {
+  code: EligibilityUnmetCode;
+  eligibleAt?: number;
+  requiredDays?: number;
+  currentDays?: number;
+}
+
+export interface Eligibility {
+  capability: EligibilityCapability;
+  eligible: boolean;
+  unmet: EligibilityUnmetReason[];
+  requiredAccountAgeDays: number;
+  accountAgeDays: number | null;
+  accountCreatedAt: number | null;
+  mfaRequired: boolean;
+  ageEligibleAt: number | null;
+  verifiedAt: number | null;
+  reconfirmBy: number | null;
+}
+
+export interface EligibilitySummary {
+  temporaryEvent: Eligibility;
+  orgApplication: Eligibility;
+  orgOwner: Eligibility;
+  orgManager: Eligibility;
+  orgCollaborator: Eligibility;
+  orgCollaboratorPublishing: Eligibility;
+}
+
+export interface DiscordVerificationStatus {
+  verifiedAt: number | null;
+  reconfirmBy: number | null;
+  reconfirmSoon: boolean;
+  accountCreatedAt: number | null;
+  emailVerified: boolean | null;
+  mfaEnabled: boolean | null;
+  botOrSystem: boolean;
+}
+
+export type GuildPermissionBasis = 'owner' | 'administrator' | 'manage_guild';
+export type RepresentativeMethod = 'discord_guild' | 'manual';
+
+export interface GuildVerificationItem {
+  id: string;
+  guildId: string;
+  guildName: string;
+  basis: GuildPermissionBasis;
+  verifiedAt: number;
+}
+
+export interface OrgRepresentativeStatus {
+  status: 'verified' | 'missing' | 'expired' | 'owner_changed';
+  /** How the current owner proved it; `null` when there is no current proof. */
+  method: RepresentativeMethod | null;
+  /** The reviewer-approved Discord server: a fresh check of it renews automatically. */
+  guildId: string | null;
+  guildName: string | null;
+  basis: GuildPermissionBasis | null;
+  verifiedAt: number | null;
+  recheckBy: number | null;
+  recheckSoon: boolean;
+  ownerChangedAt: number | null;
+  pendingReview: boolean;
+  pendingMethod: RepresentativeMethod | null;
+  pendingGuildId: string | null;
+  pendingGuildName: string | null;
+  pendingAt: number | null;
+  reviewFeedback: string | null;
+}
+
+export interface OrgRequestRepresentative {
+  method: RepresentativeMethod | null;
+  guildId: string | null;
+  guildName: string | null;
+  basis: GuildPermissionBasis | null;
+  verifiedAt: number | null;
+  manualEvidence: string;
+}
+
 export interface OrgRequestItem {
   id: string;
   proposedSlug: string;
@@ -54,6 +154,8 @@ export interface OrgRequestItem {
   description: string;
   contactUrl: string;
   applicantNotes: string;
+  activityEvidence?: string;
+  representative?: OrgRequestRepresentative;
   status: OrgRequestStatus;
   reviewFeedback: string;
   createdAt: number;
@@ -65,6 +167,9 @@ export interface AdminOrgRequestItem extends OrgRequestItem {
     id: string;
     username: string;
     displayName: string | null;
+    discord?: DiscordVerificationStatus;
+    eligibilityNow?: Eligibility | null;
+    eligibilityAtApplication?: Eligibility | null;
   };
   reviewerUsername: string | null;
 }
@@ -74,7 +179,27 @@ export interface AuthMeResponse {
   user: AuthUser | null;
   memberships: OrgMembership[];
   pendingRequests: OrgRequestItem[];
+  discord?: DiscordVerificationStatus;
+  eligibility?: EligibilitySummary;
+  guildVerifications?: GuildVerificationItem[];
   devAuthEnabled: boolean;
+}
+
+export interface AdminRepresentativeRecheckItem {
+  org: PublicOrgSummary & { id: string; representative: OrgRepresentativeStatus };
+  ownerUsername: string;
+  /** False when the submission predates an ownership change: it can only be rejected. */
+  submittedByOwner: boolean;
+  method: RepresentativeMethod | null;
+  evidence: string | null;
+  guild: {
+    guildId: string | null;
+    guildName: string | null;
+    basis: GuildPermissionBasis | null;
+    checkedAt: number | null;
+  } | null;
+  approvedGuild: { guildId: string; guildName: string | null } | null;
+  submittedAt: number;
 }
 
 export interface PublicOrgSummary {
@@ -87,6 +212,9 @@ export interface PublicOrgSummary {
   suspendedAt?: number | null;
   suspendedReason?: string | null;
   createdAt?: number;
+  /** Members and platform staff only. */
+  ownerUserId?: string;
+  representative?: OrgRepresentativeStatus;
 }
 
 export interface PublicOrgFilterItem {

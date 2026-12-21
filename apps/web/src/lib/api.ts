@@ -8,8 +8,13 @@ import type {
   AdminEphemeralEventItem,
   AdminModerationOrgItem,
   AdminOrgRequestItem,
+  AdminRepresentativeRecheckItem,
   AuthMeResponse,
   AuthUser,
+  Eligibility,
+  GuildVerificationItem,
+  OrgRepresentativeStatus,
+  RepresentativeMethod,
   EphemeralEventItem,
   EphemeralModerationStatus,
   HumanStatusResponse,
@@ -49,6 +54,8 @@ export class ApiClientError extends Error {
       retryAfter?: number;
       reason?: string;
       path?: string;
+      eligibility?: Eligibility;
+      representative?: OrgRepresentativeStatus;
     },
   ) {
     super(message);
@@ -92,6 +99,14 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
       retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined,
       reason: typeof body.reason === 'string' ? body.reason : undefined,
       path: typeof body.path === 'string' ? body.path : undefined,
+      eligibility:
+        body.eligibility && typeof body.eligibility === 'object'
+          ? (body.eligibility as Eligibility)
+          : undefined,
+      representative:
+        body.representative && typeof body.representative === 'object'
+          ? (body.representative as OrgRepresentativeStatus)
+          : undefined,
     });
   }
 
@@ -255,6 +270,74 @@ export function devLogin(
   });
 }
 
+/** Full-page navigation to Discord; `reconfirm` and `guild` stay bound to the current account. */
+export function discordAuthUrl(
+  purpose: 'login' | 'reconfirm' | 'guild' = 'login',
+  guildId?: string,
+): string {
+  const params = new URLSearchParams();
+  if (purpose !== 'login') params.set('purpose', purpose);
+  if (guildId) params.set('guildId', guildId.trim());
+  const query = params.toString();
+  return `/api/auth/discord${query ? `?${query}` : ''}`;
+}
+
+export function devGuildVerify(guildId: string, guildName?: string): Promise<{
+  verification: GuildVerificationItem;
+}> {
+  return requestJson('/api/auth/dev-guild-verify', {
+    method: 'POST',
+    body: JSON.stringify({ guildId: guildId.trim(), ...(guildName ? { guildName } : {}) }),
+  });
+}
+
+export function updateOrgMemberRole(
+  orgSlug: string,
+  userId: string,
+  role: 'admin' | 'editor',
+): Promise<{ ok: true; role: 'admin' | 'editor' }> {
+  return requestJson(
+    `/api/orgs/${encodeURIComponent(orgSlug)}/members/${encodeURIComponent(userId)}/role`,
+    { method: 'PATCH', body: JSON.stringify({ role }) },
+  );
+}
+
+export function transferOrgOwnership(orgSlug: string, userId: string): Promise<{ ok: true }> {
+  return requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/transfer-ownership`, {
+    method: 'POST',
+    body: JSON.stringify({ userId }),
+  });
+}
+
+export function submitOrgRepresentative(
+  orgSlug: string,
+  payload: RepresentativeInput,
+): Promise<{ outcome: 'verified' | 'pending_review'; org: PublicOrgSummary }> {
+  return requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/representative`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminRepresentativeRechecks(): Promise<AdminRepresentativeRecheckItem[]> {
+  const data = await requestJson<{ rechecks: AdminRepresentativeRecheckItem[] }>(
+    '/api/admin/representative-rechecks',
+  );
+  return data.rechecks;
+}
+
+export function reviewAdminRepresentative(
+  orgId: string,
+  decision: 'confirm' | 'reject',
+  feedback: string,
+  submittedAt: number,
+): Promise<{ org: PublicOrgSummary }> {
+  return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/representative/review`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, feedback, submittedAt }),
+  });
+}
+
 export function logout(): Promise<{ ok: true }> {
   return requestJson('/api/auth/logout', { method: 'POST' });
 }
@@ -272,11 +355,17 @@ export function seedDevSample(): Promise<{
 // Organizer Portal
 // ---------------------------------------------------------------------------
 
+export type RepresentativeInput =
+  | { method: Extract<RepresentativeMethod, 'discord_guild'>; verificationId: string }
+  | { method: Extract<RepresentativeMethod, 'manual'>; evidence: string };
+
 export function submitOrgRequest(payload: {
   proposedSlug: string;
   proposedName: string;
   description: string;
   contactUrl: string;
+  activityEvidence: string;
+  representative: RepresentativeInput;
   applicantNotes: string;
 }): Promise<{ request: OrgRequestItem }> {
   return requestJson('/api/org-requests', {

@@ -36,9 +36,10 @@ export const devRoutes = new Hono<AppEnv>().post('/seed', async (c) => {
   await db.batch([
     db
       .prepare(
-        `INSERT INTO organizations (id, slug, name, description, owner_user_id, created_at, updated_at)
+        `INSERT INTO organizations (id, slug, name, description, owner_user_id, created_at, updated_at,
+           representative_method, representative_verified_at, representative_verified_user_id)
          VALUES (?1, ?2, 'DBD Competitive League', 'Sample organization for local development.',
-           ?3, ?4, ?4)
+           ?3, ?4, ?4, 'manual', ?4, ?3)
          ON CONFLICT (slug) DO NOTHING`,
       )
       .bind(crypto.randomUUID(), ORG_SLUG, owner.id, now),

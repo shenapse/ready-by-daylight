@@ -76,8 +76,27 @@ export interface UserRow {
   suspended_at: number | null;
   suspended_reason: string | null;
   suspended_by_user_id: string | null;
+  /** Facts from the last Discord OAuth confirmation. `null` means unknown: re-confirm. */
+  discord_account_created_at: number | null;
+  discord_email_verified: number | null;
+  discord_mfa_enabled: number | null;
+  discord_bot_or_system: number | null;
+  discord_verified_at: number | null;
   created_at: number;
   updated_at: number;
+}
+
+export type RepresentativeMethod = 'discord_guild' | 'manual';
+export type GuildPermissionBasis = 'owner' | 'administrator' | 'manage_guild';
+
+export interface GuildVerificationRow {
+  id: string;
+  user_id: string;
+  discord_id: string;
+  guild_id: string;
+  guild_name: string;
+  permission_basis: GuildPermissionBasis;
+  verified_at: number;
 }
 
 export interface OrgRow {
@@ -91,6 +110,23 @@ export interface OrgRow {
   suspended_at: number | null;
   suspended_reason: string | null;
   suspended_by_user_id: string | null;
+  representative_method: RepresentativeMethod | null;
+  representative_guild_id: string | null;
+  representative_guild_name: string | null;
+  representative_basis: GuildPermissionBasis | null;
+  representative_verified_at: number | null;
+  representative_verified_user_id: string | null;
+  representative_reviewer_user_id: string | null;
+  representative_owner_changed_at: number | null;
+  representative_pending_method: RepresentativeMethod | null;
+  representative_pending_evidence: string | null;
+  representative_pending_guild_id: string | null;
+  representative_pending_guild_name: string | null;
+  representative_pending_basis: GuildPermissionBasis | null;
+  representative_pending_checked_at: number | null;
+  representative_pending_user_id: string | null;
+  representative_pending_at: number | null;
+  representative_review_feedback: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -107,6 +143,14 @@ export interface OrgRequestRow {
   reviewer_user_id: string | null;
   review_feedback: string | null;
   approved_org_id: string | null;
+  activity_evidence: string;
+  representative_method: RepresentativeMethod | null;
+  representative_guild_id: string | null;
+  representative_guild_name: string | null;
+  representative_basis: GuildPermissionBasis | null;
+  representative_verified_at: number | null;
+  representative_manual_evidence: string;
+  applicant_eligibility_json: string | null;
   created_at: number;
   updated_at: number;
   reviewed_at: number | null;

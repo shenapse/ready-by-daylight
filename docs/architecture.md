@@ -36,6 +36,7 @@ ready-by-daylight/
 ├── docs/
 │   ├── architecture.md          # System architecture & deployment specification
 │   ├── balancing-schema.md      # Multi-file YAML balancing format & resolution semantics
+│   ├── organizer-eligibility.md # Discord-based organizer eligibility policy
 │   └── i18n-guide.md            # Guide for translators adding or updating UI/catalog locales
 ├── packages/
 │   ├── catalog/                 # @rbd/catalog — DbD game entities, chapters, multi-lang names, SVG icons, sync script
@@ -69,9 +70,10 @@ ready-by-daylight/
 
 Core relational tables in `apps/api/migrations/0001_initial.sql`:
 
-- **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_display_name`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `suspended_at`, `suspended_reason`, `suspended_by_user_id`, `created_at`, `updated_at`.
-- **`org_registration_requests`**: `id`, `applicant_user_id`, `proposed_slug`, `proposed_name`, `description`, `contact_url`, `applicant_notes`, `status` (`'pending' | 'approved' | 'rejected'`), `reviewer_user_id`, `review_feedback`, `approved_org_id`, `created_at`, `updated_at`, `reviewed_at`.
-- **`organizations`**: `id`, `slug` (unique), `name`, `description`, `contact_url`, `avatar_url`, `owner_user_id`, `suspended_at`, `suspended_reason`, `suspended_by_user_id`, `created_at`, `updated_at`.
+- **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_display_name`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `suspended_at`, `suspended_reason`, `suspended_by_user_id`, Discord verification facts (`discord_account_created_at`, `discord_email_verified`, `discord_mfa_enabled`, `discord_bot_or_system`, `discord_verified_at`; migration `0002`), `created_at`, `updated_at`. E-mail addresses and OAuth tokens are never stored.
+- **`discord_guild_verifications`**: `id`, `user_id`, `discord_id`, `guild_id`, `guild_name`, `permission_basis` (`'owner' | 'administrator' | 'manage_guild'`), `verified_at` — one row per check of one chosen server; full guild lists are never stored.
+- **`org_registration_requests`**: `id`, `applicant_user_id`, `proposed_slug`, `proposed_name`, `description`, `contact_url`, `applicant_notes`, `activity_evidence`, `representative_method` (`'discord_guild' | 'manual'`), `representative_guild_id`, `representative_guild_name`, `representative_basis`, `representative_verified_at`, `representative_manual_evidence`, `applicant_eligibility_json`, `status` (`'pending' | 'approved' | 'rejected'`), `reviewer_user_id`, `review_feedback`, `approved_org_id`, `created_at`, `updated_at`, `reviewed_at`.
+- **`organizations`**: `id`, `slug` (unique), `name`, `description`, `contact_url`, `avatar_url`, `owner_user_id`, `representative_*` (the current owner's representative verification, re-checked every six months and cleared by ownership transfers; the reviewer-approved Discord server, which survives transfers; a pending re-check — manual evidence or a non-approved server — with its submitting owner; reviewer feedback), `suspended_at`, `suspended_reason`, `suspended_by_user_id`, `created_at`, `updated_at`.
 - **`org_members`**: `(org_id, user_id)` PK, `role` (`'owner' | 'admin' | 'editor'`), `joined_at`.
 - **`org_invites`**: `id`, `org_id`, `token_hash` (unique), `role` (`'admin' | 'editor'`), `created_by_user_id`, `expires_at`, `max_uses`, `use_count`, `revoked_at`, `created_at`.
 - **`rulesets`**: `id`, `org_id`, `slug` (unique per org), `name_json`, `description_json`, `latest_version_id`, `is_listed` (boolean), `visibility_config_json`, `allow_data_download` (boolean), `lifecycle_mode` (`'permanent' | 'event'`), `ends_at`, `archived_at`, `moderation_status` (`'active' | 'unlisted' | 'hidden'`), `moderation_reason`, `moderated_by_user_id`, `moderated_at`, `created_at`, `updated_at`.
@@ -102,6 +104,9 @@ When `showTiers` or `showTierAssignments` is `false`, `@rbd/core`'s `projectPubl
 - Enforces atomic D1 rate-check: if `now - last_used_at < min_interval_seconds` (default 5 minutes / 300s), returns `429 Too Many Requests` with `Retry-After`.
 
 ---
+
+### 5.3 Discord Organizer Eligibility
+Protected writes (temporary events, organization applications, invites and their acceptance, API keys and API-key publishes, publishing, hotfixes, role promotion, ownership transfer) are checked server-side against Discord facts: account age from the Snowflake ID (temporary events 180 days, organization applicants/owners 360, managers 90, collaborators 7), verified e-mail, MFA (owners, managers, and collaborators who publish), no bot/system account, no local suspension, and a Discord re-confirmation every six calendar months. Organizations need a verified representative (Discord server owner/Administrator/Manage Server, or manually reviewed evidence), re-checked every six months: only a fresh check of the reviewer-approved server by the current owner renews automatically, anything else needs a reviewer, and an ownership transfer requires the new owner to verify again. Login, reading and remediation (delete, archive, unlist, revoke, remove, demote) always stay available. See [`organizer-eligibility.md`](./organizer-eligibility.md).
 
 ## 6. Local Docker Sandbox & MCP Surface (`@rbd/sandbox`)
 

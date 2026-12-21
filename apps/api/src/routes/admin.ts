@@ -13,6 +13,14 @@ import {
   userJson,
   versionJson,
 } from '../db.js';
+import {
+  addCalendarMonths,
+  CLEAR_PENDING,
+  discordVerificationJson,
+  evaluateEligibility,
+  ownsSuspendedOrg,
+  RECONFIRM_MONTHS,
+} from '../eligibility.js';
 import { deleteEphemeralEvent, findEphemeralEvent } from '../ephemeral.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import { requirePlatformRole } from '../middleware.js';
@@ -36,6 +44,18 @@ const reviewSchema = z
   .refine(({ decision, feedback }) => decision === 'approve' || feedback !== '', {
     path: ['feedback'],
     message: 'Tell the applicant why the request is rejected',
+  });
+
+const representativeReviewSchema = z
+  .object({
+    decision: z.enum(['confirm', 'reject']),
+    feedback: z.string().trim().max(4000).default(''),
+    /** The submission the reviewer looked at (`submittedAt`); a newer or withdrawn one is refused. */
+    submittedAt: z.number().int(),
+  })
+  .refine(({ decision, feedback }) => decision === 'confirm' || feedback !== '', {
+    path: ['feedback'],
+    message: 'Tell the owner why the evidence is not enough',
   });
 
 const roleSchema = z.object({ platformRole: z.enum(['user', 'reviewer', 'admin']) });
@@ -96,35 +116,53 @@ export const adminRoutes = new Hono<AppEnv>()
       z.object({ status: z.enum(['pending', 'approved', 'rejected']).optional() }),
       c.req.query(),
     );
-    const { results } = await c.env.DB.prepare(
-      `SELECT q.*, a.discord_username AS applicant_username,
-              a.discord_display_name AS applicant_display_name,
-              v.discord_username AS reviewer_username
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const { results } = await db.prepare(
+      `SELECT q.*, v.discord_username AS reviewer_username
        FROM org_registration_requests q
-       JOIN users a ON a.id = q.applicant_user_id
        LEFT JOIN users v ON v.id = q.reviewer_user_id
        WHERE ?1 IS NULL OR q.status = ?1
        ORDER BY q.created_at DESC`,
     )
       .bind(status ?? null)
-      .all<
-        OrgRequestRow & {
-          applicant_username: string;
-          applicant_display_name: string | null;
-          reviewer_username: string | null;
-        }
-      >();
-    return c.json({
-      requests: results.map((row) => ({
+      .all<OrgRequestRow & { reviewer_username: string | null }>();
+    const applicants = new Map<string, UserRow>();
+    for (const row of results) {
+      if (applicants.has(row.applicant_user_id)) continue;
+      const applicant = await db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .bind(row.applicant_user_id)
+        .first<UserRow>();
+      if (applicant) applicants.set(applicant.id, applicant);
+    }
+    const requests = [];
+    for (const row of results) {
+      const applicant = applicants.get(row.applicant_user_id)!;
+      requests.push({
         ...orgRequestJson(row),
         applicant: {
           id: row.applicant_user_id,
-          username: row.applicant_username,
-          displayName: row.applicant_display_name,
+          username: applicant.discord_username,
+          displayName: applicant.discord_display_name,
+          discord: discordVerificationJson(applicant, now),
+          // What approval will check now, and what was checked when they applied.
+          eligibilityNow:
+            row.status === 'pending'
+              ? evaluateEligibility(applicant, 'org_owner', {
+                  now,
+                  ownsSuspendedOrg: await ownsSuspendedOrg(db, applicant.id),
+                })
+              : null,
+          eligibilityAtApplication:
+            row.applicant_eligibility_json === null
+              ? null
+              : (JSON.parse(row.applicant_eligibility_json) as unknown),
         },
         reviewerUsername: row.reviewer_username,
-      })),
-    });
+      });
+    }
+    return c.json({ requests });
   })
 
   .post('/org-requests/:requestId/review', async (c) => {
@@ -134,6 +172,43 @@ export const adminRoutes = new Hono<AppEnv>()
     const now = c.var.deps.now();
     const requestId = c.req.param('requestId');
     const orgId = decision === 'approve' ? crypto.randomUUID() : null;
+
+    if (decision === 'approve') {
+      // Re-validated at approval: eligibility can lapse while a request waits.
+      const pending = await db
+        .prepare(`SELECT * FROM org_registration_requests WHERE id = ? AND status = 'pending'`)
+        .bind(requestId)
+        .first<OrgRequestRow>();
+      if (pending) {
+        const applicant = (await db
+          .prepare('SELECT * FROM users WHERE id = ?')
+          .bind(pending.applicant_user_id)
+          .first<UserRow>())!;
+        const eligibility = evaluateEligibility(applicant, 'org_owner', {
+          now,
+          ownsSuspendedOrg: await ownsSuspendedOrg(db, applicant.id),
+        });
+        if (!eligibility.eligible) {
+          throw new ApiError(
+            409,
+            'applicant_ineligible',
+            `The applicant no longer meets the owner requirements: ${eligibility.unmet.map((r) => r.code).join(', ')}`,
+            { eligibility },
+          );
+        }
+        const guildCheckExpired =
+          pending.representative_method === 'discord_guild' &&
+          (pending.representative_verified_at === null ||
+            now >= addCalendarMonths(pending.representative_verified_at, RECONFIRM_MONTHS));
+        if (pending.representative_method === null || guildCheckExpired) {
+          throw new ApiError(
+            409,
+            'representative_evidence_missing',
+            'The request has no current representative verification; reject it and ask the applicant to reapply',
+          );
+        }
+      }
+    }
 
     const statements = [
       db
@@ -159,12 +234,18 @@ export const adminRoutes = new Hono<AppEnv>()
         db
           .prepare(
             `INSERT INTO organizations (id, slug, name, description, contact_url, owner_user_id,
-               created_at, updated_at)
+               created_at, updated_at, representative_method, representative_guild_id,
+               representative_guild_name, representative_basis, representative_verified_at,
+               representative_verified_user_id, representative_reviewer_user_id)
              SELECT approved_org_id, proposed_slug, proposed_name, description, contact_url,
-               applicant_user_id, ?2, ?2
+               applicant_user_id, ?2, ?2, representative_method, representative_guild_id,
+               representative_guild_name, representative_basis,
+               CASE WHEN representative_method = 'discord_guild'
+                 THEN representative_verified_at ELSE ?2 END,
+               applicant_user_id, ?3
              FROM org_registration_requests WHERE approved_org_id = ?1 RETURNING *`,
           )
-          .bind(orgId, now),
+          .bind(orgId, now, reviewer.id),
         db
           .prepare(
             `INSERT INTO org_members (org_id, user_id, role, joined_at)
@@ -200,6 +281,127 @@ export const adminRoutes = new Hono<AppEnv>()
     }).run();
     const org = results[1]?.results[0] as OrgRow | undefined;
     return c.json({ request: orgRequestJson(request), org: org ? orgJson(org) : null });
+  })
+
+  .get('/representative-rechecks', async (c) => {
+    await requirePlatformRole(c, 'reviewer', 'admin');
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const { results } = await db
+      .prepare(
+        `SELECT o.*, u.discord_username AS owner_username FROM organizations o
+         JOIN users u ON u.id = o.owner_user_id
+         WHERE o.representative_pending_at IS NOT NULL ORDER BY o.representative_pending_at`,
+      )
+      .all<OrgRow & { owner_username: string }>();
+    return c.json({
+      rechecks: results.map((row) => ({
+        org: orgAdminJson(row, now),
+        ownerUsername: row.owner_username,
+        /** False when the submission predates an ownership change: it can only be rejected. */
+        submittedByOwner: row.representative_pending_user_id === row.owner_user_id,
+        method: row.representative_pending_method,
+        evidence: row.representative_pending_evidence,
+        guild:
+          row.representative_pending_method === 'discord_guild'
+            ? {
+                guildId: row.representative_pending_guild_id,
+                guildName: row.representative_pending_guild_name,
+                basis: row.representative_pending_basis,
+                checkedAt: row.representative_pending_checked_at,
+              }
+            : null,
+        approvedGuild:
+          row.representative_guild_id === null
+            ? null
+            : { guildId: row.representative_guild_id, guildName: row.representative_guild_name },
+        submittedAt: row.representative_pending_at,
+      })),
+    });
+  })
+
+  .post('/organizations/:orgId/representative/review', async (c) => {
+    const reviewer = await requirePlatformRole(c, 'reviewer', 'admin');
+    const { decision, feedback, submittedAt } = await readJson(c, representativeReviewSchema);
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const orgId = c.req.param('orgId');
+    const org = await db
+      .prepare('SELECT * FROM organizations WHERE id = ? AND representative_pending_at IS NOT NULL')
+      .bind(orgId)
+      .first<OrgRow>();
+    if (!org) throw notFound('Pending representative re-check');
+    const stale = () =>
+      new ApiError(
+        409,
+        'representative_review_stale',
+        'The re-check changed or the organization has a new owner since you loaded it; reload it',
+      );
+    if (org.representative_pending_at !== submittedAt) throw stale();
+    let updated: OrgRow | null;
+    if (decision === 'confirm') {
+      // Evidence counts only for the owner who submitted it.
+      if (org.representative_pending_user_id !== org.owner_user_id) throw stale();
+      const owner = (await db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .bind(org.owner_user_id)
+        .first<UserRow>())!;
+      const eligibility = evaluateEligibility(owner, 'org_owner', {
+        now,
+        ownsSuspendedOrg: await ownsSuspendedOrg(db, owner.id),
+      });
+      if (!eligibility.eligible) {
+        throw new ApiError(409, 'applicant_ineligible', 'The owner no longer meets the owner requirements', {
+          eligibility,
+        });
+      }
+      // A confirmed server check binds the organization to that server (later renewals of it are
+      // automatic). Confirmed manual evidence keeps any approved server.
+      updated = await db
+        .prepare(
+          `UPDATE organizations SET
+             representative_method = representative_pending_method,
+             representative_guild_id = CASE WHEN representative_pending_method = 'discord_guild'
+               THEN representative_pending_guild_id ELSE representative_guild_id END,
+             representative_guild_name = CASE WHEN representative_pending_method = 'discord_guild'
+               THEN representative_pending_guild_name ELSE representative_guild_name END,
+             representative_basis = CASE WHEN representative_pending_method = 'discord_guild'
+               THEN representative_pending_basis ELSE NULL END,
+             representative_verified_at = ?1, representative_verified_user_id = owner_user_id,
+             representative_reviewer_user_id = ?2, representative_owner_changed_at = NULL,
+             representative_review_feedback = ?3, ${CLEAR_PENDING}, updated_at = ?1
+           WHERE id = ?4 AND representative_pending_at = ?5
+             AND representative_pending_user_id = owner_user_id AND owner_user_id = ?6
+           RETURNING *`,
+        )
+        .bind(now, reviewer.id, feedback || null, orgId, submittedAt, org.owner_user_id)
+        .first<OrgRow>();
+    } else {
+      updated = await db
+        .prepare(
+          `UPDATE organizations SET ${CLEAR_PENDING}, representative_review_feedback = ?1,
+             updated_at = ?2
+           WHERE id = ?3 AND representative_pending_at = ?4 RETURNING *`,
+        )
+        .bind(feedback, now, orgId, submittedAt)
+        .first<OrgRow>();
+    }
+    if (!updated) throw stale();
+    await auditStatement(db, {
+      actorUserId: reviewer.id,
+      action: `org.representative.${decision}`,
+      targetType: 'organization',
+      targetId: orgId,
+      metadata: {
+        orgSlug: org.slug,
+        method: org.representative_pending_method,
+        guildId: org.representative_pending_guild_id,
+        ownerUserId: org.owner_user_id,
+        feedback,
+      },
+      now,
+    }).run();
+    return c.json({ org: orgAdminJson(updated, now) });
   })
 
   .get('/users', async (c) => {
@@ -548,7 +750,7 @@ export const adminRoutes = new Hono<AppEnv>()
     }
     return c.json({
       organizations: orgsRes.results.map((row) => ({
-        ...orgAdminJson(row),
+        ...orgAdminJson(row, now),
         owner: {
           id: row.owner_user_id,
           username: row.owner_username,
@@ -610,7 +812,7 @@ export const adminRoutes = new Hono<AppEnv>()
       metadata: { orgSlug: org.slug, reason, revokedApiKeys, revokedInvites },
       now,
     }).run();
-    return c.json({ org: orgAdminJson(org), revokedApiKeys, revokedInvites });
+    return c.json({ org: orgAdminJson(org, now), revokedApiKeys, revokedInvites });
   })
 
   .post('/organizations/:orgId/restore', async (c) => {
@@ -642,7 +844,7 @@ export const adminRoutes = new Hono<AppEnv>()
       metadata: { orgSlug: org.slug, reason },
       now,
     }).run();
-    return c.json({ org: orgAdminJson(org) });
+    return c.json({ org: orgAdminJson(org, now) });
   })
 
   .post('/organizations/:orgId/revoke-api-keys', async (c) => {

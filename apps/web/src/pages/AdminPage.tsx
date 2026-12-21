@@ -22,9 +22,11 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { AdminRepresentativeRechecks, AdminRequestProof } from '../components/AdminEligibilityReview';
 import { AdminEventsPanel } from '../components/AdminEventsPanel';
 import { AdminReportsPanel } from '../components/AdminReportsPanel';
 import { useI18n } from '../i18n';
+import { useErrorMessage } from '../lib/eligibility';
 import {
   getAdminAuditLogs,
   getAdminOrganizations,
@@ -58,6 +60,7 @@ type AdminTab = 'requests' | 'reports' | 'events' | 'moderation' | 'users' | 'au
 export function AdminPage(): React.JSX.Element {
   const { t } = useI18n();
   const { auth, gameLocale, showToast } = useApp();
+  const errorMessage = useErrorMessage();
 
   const role = auth.user?.platformRole;
   const isAuthorized = role === 'admin' || role === 'reviewer';
@@ -283,7 +286,7 @@ export function AdminPage(): React.JSX.Element {
       showToast(`Request ${decision}d.`, 'success');
       await loadRequests();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Review failed.', 'error');
+      showToast(errorMessage(err, 'Review failed.'), 'error');
     } finally {
       setBusyId(null);
     }
@@ -478,6 +481,7 @@ export function AdminPage(): React.JSX.Element {
       {/* REQUESTS QUEUE */}
       {activeTab === 'requests' && (
         <div className="space-y-4">
+          <AdminRepresentativeRechecks />
           <div className="flex flex-wrap gap-1.5">
             {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
               <button
@@ -561,6 +565,8 @@ export function AdminPage(): React.JSX.Element {
                       {req.applicantNotes}
                     </div>
                   )}
+
+                  <AdminRequestProof request={req} />
 
                   {req.status === 'pending' ? (
                     <div className="mt-4 flex flex-col gap-2 sm:flex-row">

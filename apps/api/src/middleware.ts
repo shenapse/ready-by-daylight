@@ -16,10 +16,12 @@ import type {
 
 export const HUMAN_COOKIE = 'rbd_human';
 export const SESSION_COOKIE = 'rbd_session';
+export const OAUTH_STATE_COOKIE = 'rbd_oauth_state';
 
 const TOKENS = {
   human: { cookie: HUMAN_COOKIE, ttlSeconds: 4 * 60 * 60 },
   session: { cookie: SESSION_COOKIE, ttlSeconds: 7 * 24 * 60 * 60 },
+  oauth: { cookie: OAUTH_STATE_COOKIE, ttlSeconds: 10 * 60 },
 } as const;
 
 export const isDevelopment = (env: Env): boolean => env.APP_ENV === 'development';
@@ -56,16 +58,17 @@ export async function issueCookie(
   c: AppContext,
   typ: TokenClaims['typ'],
   sub?: string,
+  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid'> = {},
 ): Promise<number> {
   const { cookie, ttlSeconds } = TOKENS[typ];
   const iat = Math.floor(c.var.deps.now() / 1000);
   const exp = iat + ttlSeconds;
-  const token = await signJwt({ typ, sub, iat, exp }, sessionSecret(c.env));
+  const token = await signJwt({ ...extra, typ, sub, iat, exp }, sessionSecret(c.env));
   setCookie(c, cookie, token, cookieOptions(c, ttlSeconds));
   return exp * 1000;
 }
 
-async function readCookie(c: AppContext, typ: TokenClaims['typ']): Promise<TokenClaims | null> {
+export async function readCookie(c: AppContext, typ: TokenClaims['typ']): Promise<TokenClaims | null> {
   const token = getCookie(c, TOKENS[typ].cookie);
   return token ? verifyJwt(token, sessionSecret(c.env), typ, c.var.deps.now()) : null;
 }
@@ -162,16 +165,6 @@ export async function requireUser(c: AppContext): Promise<UserRow> {
   const user = await currentUser(c);
   if (!user) throw new ApiError(401, 'unauthenticated', 'Log in first');
   return user;
-}
-
-export function requireActiveUser(user: UserRow): void {
-  if (user.suspended_at !== null) {
-    throw new ApiError(
-      403,
-      'user_suspended',
-      'Your account is suspended from creating or updating events',
-    );
-  }
 }
 
 export async function requirePlatformRole(

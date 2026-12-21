@@ -24,11 +24,14 @@ import {
   updateEphemeralEventSettings,
 } from '../lib/api';
 import { useApp } from '../lib/context';
+import { useErrorMessage } from '../lib/eligibility';
+import { EligibilityReasons } from './DiscordEligibilityPanel';
 import type { EphemeralEventItem, EphemeralEventLimits } from '../lib/types';
 
 export function TemporaryEventsPanel(): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale, auth, showToast } = useApp();
+  const errorMessage = useErrorMessage();
 
   const [events, setEvents] = useState<EphemeralEventItem[]>([]);
   const [limits, setLimits] = useState<EphemeralEventLimits>({
@@ -62,7 +65,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       setLimits(res.limits);
       setDurationDays((prev) => Math.min(prev, res.limits.maxDurationDays));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load temporary events.', 'error');
+      showToast(errorMessage(err, 'Failed to load temporary events.'), 'error');
     } finally {
       setLoading(false);
     }
@@ -82,7 +85,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     } catch (err) {
       setStagedFiles(null);
       setStagedFileName('');
-      setUnpackError(err instanceof Error ? err.message : 'Could not unpack zip bundle.');
+      setUnpackError(errorMessage(err, 'Could not unpack zip bundle.'));
     }
   };
 
@@ -108,7 +111,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to create temporary event.', 'error');
+      showToast(errorMessage(err, 'Failed to create temporary event.'), 'error');
     } finally {
       setCreating(false);
     }
@@ -123,7 +126,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       showToast(t('events.manager.updated', { rev: res.event.revision }), 'success');
       await loadEvents();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update event.', 'error');
+      showToast(errorMessage(err, 'Failed to update event.'), 'error');
     } finally {
       setBusyEventId(null);
     }
@@ -140,7 +143,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       );
       await loadEvents();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update event settings.', 'error');
+      showToast(errorMessage(err, 'Failed to update event settings.'), 'error');
     } finally {
       setBusyEventId(null);
     }
@@ -154,7 +157,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       showToast(t('events.manager.deleted'), 'success');
       await loadEvents();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete event.', 'error');
+      showToast(errorMessage(err, 'Failed to delete event.'), 'error');
     } finally {
       setBusyEventId(null);
     }
@@ -174,6 +177,8 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   };
 
   const isSuspended = Boolean(auth.user?.suspendedAt);
+  const eventEligibility = auth.eligibility?.temporaryEvent;
+  const ineligible = eventEligibility !== undefined && !eventEligibility.eligible;
   const quotaReached = events.length >= limits.maxActivePerUser;
 
   return (
@@ -270,12 +275,19 @@ export function TemporaryEventsPanel(): React.JSX.Element {
 
         <button
           type="submit"
-          disabled={creating || !stagedFiles || isSuspended || quotaReached}
+          disabled={creating || !stagedFiles || isSuspended || quotaReached || ineligible}
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-violet-500 disabled:opacity-50"
         >
           {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
           <span>{t('events.manager.createButton')}</span>
         </button>
+
+        {ineligible && eventEligibility && (
+          <div role="alert" className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 text-[11px]">
+            <p className="font-semibold text-amber-100">{t('events.manager.notEligible')}</p>
+            <EligibilityReasons eligibility={eventEligibility} />
+          </div>
+        )}
 
         {quotaReached && (
           <p className="text-center text-[11px] text-amber-300">
