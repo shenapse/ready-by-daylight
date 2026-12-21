@@ -163,14 +163,6 @@
     padding: calc(0.25rem * var(--loadout-scale, 1) * var(--slot-icon-ratio, 1));
   }
 
-  .loadout-slot-compact-label {
-    font-size: calc(0.625rem * var(--loadout-scale, 1) * max(0.85, var(--slot-icon-ratio, 1)));
-    font-weight: 600;
-    line-height: 1.15;
-    text-align: center;
-    overflow-wrap: anywhere;
-  }
-
   .loadout-slot-icon {
     flex-shrink: 0;
     width: calc(4.5rem * var(--loadout-scale, 1) * var(--slot-icon-ratio, 1));
