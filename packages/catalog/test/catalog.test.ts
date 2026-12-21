@@ -426,6 +426,27 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
     }
   });
 
+  it('crops the transparent margins of Killer portraits', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rbd-portrait-'));
+    try {
+      const source = path.join(dir, 'portrait.webp');
+      const figure = await sharp({
+        create: { width: 6, height: 8, channels: 4, background: '#a03020ff' },
+      }).png().toBuffer();
+      await sharp({ create: { width: 20, height: 40, channels: 4, background: '#00000000' } })
+        .composite([{ input: figure, left: 7, top: 25 }])
+        .webp({ lossless: true })
+        .toFile(source);
+
+      const target = path.join(dir, 'out/killers/portrait/the_good_guy.webp');
+      await copyDbdAsset(source, target, 'killer_portrait');
+      const { width, height } = await sharp(target).metadata();
+      expect([width, height]).toEqual([6, 8]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('skips survivors, maps and event entities when syncing dbd-assets', () => {
     const { entries } = buildIconManifest();
     const needed = entries.filter((e) => needsDbdAsset(e, getCatalog()));

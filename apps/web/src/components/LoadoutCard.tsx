@@ -15,7 +15,107 @@ import {
 import { EntityIcon } from './EntityIcon';
 import { IconButton } from './IconButton';
 
+type SlotKind = BuildSlotRef['slotType'];
+
+type Point = readonly [number, number];
+
+const BEVEL_SQUARE: readonly Point[] = [
+  [18, 4], [82, 4], [96, 18], [96, 82], [82, 96], [18, 96], [4, 82], [4, 18],
+];
+
+/** The outlines of the Build Sheet's slots, in a 100 × 100 box. */
+const SLOT_OUTLINES: Record<SlotKind, readonly Point[] | string> = {
+  // The perk icons are squares turned 45°.
+  perk: [[50, 4], [96, 50], [50, 96], [4, 50]],
+  item: BEVEL_SQUARE,
+  addon: BEVEL_SQUARE,
+  offering: [[50, 3], [90.7, 26.5], [90.7, 73.5], [50, 97], [9.3, 73.5], [9.3, 26.5]],
+  // The Killer's shield has curved sides.
+  character: 'M50 4 L90 16.6 L90 56.4 Q84 84 50 96 Q16 84 10 56.4 L10 16.6 Z',
+};
+
+/** One dash and one gap, as on the Build Sheet, in the units of the 100 × 100 box. */
+const DASH_PERIOD = 6;
+
+/**
+ * Dashes each side on its own, a whole number of times with half a dash at each end, so that
+ * every corner gets one dash bent around it instead of wherever the pattern happens to fall.
+ */
+function DashedEdges({ points }: { points: readonly Point[] }): React.JSX.Element {
+  return (
+    <>
+      {points.map(([x1, y1], i) => {
+        const [x2, y2] = points[(i + 1) % points.length]!;
+        const periods = Math.max(1, Math.round(Math.hypot(x2 - x1, y2 - y1) / DASH_PERIOD));
+        return (
+          <line
+            key={i}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            pathLength={periods * 2}
+            strokeDasharray="1 1"
+            strokeDashoffset={0.5}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/** An empty slot, in the shape of what it holds, drawn as the Build Sheet draws it. */
+function EmptySlotShape({
+  kind,
+  hasViolation,
+}: {
+  kind: SlotKind;
+  hasViolation: boolean;
+}): React.JSX.Element {
+  const outline = SLOT_OUTLINES[kind];
+  const area =
+    typeof outline === 'string' ? (
+      <path d={outline} />
+    ) : (
+      <polygon points={outline.map((point) => point.join(',')).join(' ')} />
+    );
+  return (
+    <span aria-hidden="true" className="loadout-slot-icon relative flex items-center justify-center">
+      <svg
+        viewBox="0 0 100 100"
+        className="absolute inset-0 h-full w-full overflow-visible"
+        strokeWidth={2.2}
+      >
+        {hasViolation ? (
+          <g className="fill-rose-950/40 stroke-rose-500" strokeWidth={3}>
+            {area}
+          </g>
+        ) : (
+          <>
+            <g className="fill-[#0b1120] stroke-none transition-colors group-hover:fill-[#121828]">
+              {area}
+            </g>
+            <g className="fill-none stroke-[#3b4a5f] transition-colors group-hover:stroke-slate-500">
+              {typeof outline === 'string' ? (
+                <path d={outline} strokeDasharray="3 3" />
+              ) : (
+                <DashedEdges points={outline} />
+              )}
+            </g>
+          </>
+        )}
+      </svg>
+      <Plus
+        strokeWidth={1.75}
+        className="relative h-[30%] w-[30%] text-slate-500/60 transition-colors group-hover:text-slate-200"
+      />
+    </span>
+  );
+}
+
 interface SlotButtonProps {
+  /** Gives an empty slot its shape. */
+  kind: SlotKind;
   label: string;
   emptyLabel: string;
   content: SlotContent | null;
@@ -29,6 +129,7 @@ interface SlotButtonProps {
 }
 
 export function SlotButton({
+  kind,
   label,
   emptyLabel,
   content,
@@ -49,6 +150,10 @@ export function SlotButton({
       : content
         ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]`
         : 'border-dashed border-slate-700/80 bg-[#0c101b] hover:border-slate-500 hover:bg-[#121828]';
+  // An empty icon draws its own outline instead of the box.
+  const compactBox = content
+    ? box
+    : `border-transparent bg-transparent${disabled ? ' cursor-not-allowed opacity-50' : ''}`;
   const icon = content && (
     <EntityIcon
       category={content.category}
@@ -77,19 +182,13 @@ export function SlotButton({
             )}
           </>
         }
-        className={`loadout-slot-compact rounded-xl border transition ${
+        className={`loadout-slot-compact group rounded-xl border transition ${
           secondary ? 'loadout-slot-secondary ' : ''
-        }${box}`}
+        }${compactBox}`}
       >
         {icon ?? (
-          // Empty slots look alike, so they keep their label.
-          <span
-            aria-hidden="true"
-            className="loadout-slot-icon flex flex-col items-center justify-center gap-0.5 text-slate-400"
-          >
-            <Plus className="h-1/3 w-1/3 shrink-0" />
-            <span className="loadout-slot-compact-label">{label}</span>
-          </span>
+          // The shape tells what goes in the slot, and the tooltip names it.
+          <EmptySlotShape kind={kind} hasViolation={hasViolation} />
         )}
         {hasViolation && (
           <span
@@ -115,9 +214,7 @@ export function SlotButton({
       }${box}`}
     >
       {icon ?? (
-        <div className="loadout-slot-icon flex items-center justify-center rounded-lg border border-slate-800 bg-[#090d16] text-slate-600 group-hover:text-slate-400">
-          <Plus className="h-1/3 w-1/3" />
-        </div>
+        <EmptySlotShape kind={kind} hasViolation={hasViolation} />
       )}
 
       <div className="min-w-0 flex-1">
@@ -192,6 +289,7 @@ export function LoadoutCard({
     return (
       <SlotButton
         key={`${slotType}-${slotIndex ?? 0}`}
+        kind={slotType}
         label={label}
         emptyLabel={needsItem ? t('crafter.slot.selectItemFirst') : t('crafter.slot.empty')}
         content={content}

@@ -122,7 +122,7 @@ pnpm assets:sync --from-dir ../dbd-assets   # add --dry-run to preview
 
 Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` or a Docker build to include them. Survivors, maps and event-only entities are skipped.
 
-The sync also copies each Killer's full-body portrait to `killers/portrait/`. Build Sheets show it left of the build: beside a Solo Killer build, or beside a Solo Survivor or Survivor Squad build that names the Killer faced. Without the portrait, the sheet keeps its plain layout.
+The sync also copies each Killer's full-body portrait to `killers/portrait/`, cropping its transparent margins. Build Sheets show it left of the build: beside a Solo Killer build, or beside a Solo Survivor or Survivor Squad build that names the Killer faced. Without the portrait, the sheet keeps its plain layout.
 
 ---
 
