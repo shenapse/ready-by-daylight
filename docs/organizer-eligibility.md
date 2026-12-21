@@ -11,7 +11,7 @@ from the user's last Discord OAuth confirmation. The web UI only mirrors the res
 | `org_application` | Applying for an organization | **360 days** | required |
 | `org_owner` | Organization owner, incl. ownership-transfer targets | **360 days** | required |
 | `org_manager` | Organization `admin` role | **90 days** | required |
-| `org_collaborator` | Organization `editor` role | **7 days** | required only for direct publication (publish, hotfix, publishing settings, API keys) |
+| `org_collaborator` | Organization `editor` role | **7 days** | required only for direct publication (publish, hotfix, publishing settings) |
 
 All capabilities also require:
 
@@ -82,13 +82,17 @@ status also never counts a verification whose prover is not the current owner.
 ## What is protected, and what is not
 
 Protected (server-side): temporary event create/update/non-remediation settings, organization
-applications, invite creation, invite acceptance (by the invitee's role), API key creation **and
-every API-key publish** (checked against the key's creator), publish, hotfix, non-remediation ruleset
-settings, promotion to admin, ownership transfer, representative updates.
+applications, invite creation, invite acceptance (by the invitee's role), GitHub authorization,
+linking, resuming, manual sync and approval (owners and managers, as `org_owner`/`org_manager` with
+MFA), **every automatic GitHub publication** (re-checked against the link's responsible owner or
+manager, who must still hold that role; otherwise the link pauses), publish, hotfix, non-remediation
+ruleset settings, promotion to admin, ownership transfer, representative updates.
 
 Always available: login, `/api/auth/me`, reading organizations/rulesets/versions/dumps, previews,
-deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites and API
-keys, removing members, demoting admins to editors.
+deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites, pausing
+or unlinking GitHub links, rejecting GitHub changes, removing members, demoting admins to editors.
+Removing or demoting the responsible manager pauses their GitHub links until another manager resumes
+them (and becomes responsible).
 
 Temporary event limits (`EPHEMERAL_*`) are unchanged.
 

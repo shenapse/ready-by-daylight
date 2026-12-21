@@ -25,7 +25,11 @@ import type {
   EphemeralModerationStatus,
   HumanStatusResponse,
   MyEphemeralEventsResponse,
-  OrgApiKeyItem,
+  GitHubLink,
+  GitHubSyncRun,
+  GitHubSyncRunDetail,
+  GitHubSyncStatus,
+  GitHubTrigger,
   OrgDetailsResponse,
   OrgInviteItem,
   OrgRequestItem,
@@ -431,26 +435,80 @@ export function removeOrgMember(orgSlug: string, userId: string): Promise<{ ok: 
   );
 }
 
-export function createApiKey(
+// ---------------------------------------------------------------------------
+// GitHub App sync
+// ---------------------------------------------------------------------------
+
+const githubBase = (orgSlug: string) => `/api/orgs/${encodeURIComponent(orgSlug)}/github`;
+
+/** Full-page navigation: GitHub authorization (or App installation) for this organization. */
+export const githubConnectUrl = (orgSlug: string, install = false): string =>
+  `/api/github/connect?${new URLSearchParams({ org: orgSlug, ...(install && { install: '1' }) })}`;
+
+export function getGitHubSync(orgSlug: string): Promise<GitHubSyncStatus> {
+  return requestJson(githubBase(orgSlug));
+}
+
+export interface GitHubLinkPayload {
+  rulesetSlug: string;
+  installationId: number;
+  repositoryId: number;
+  branch: string;
+  directory: string;
+  trigger: GitHubTrigger;
+}
+
+export function createGitHubLink(orgSlug: string, payload: GitHubLinkPayload): Promise<{ link: GitHubLink }> {
+  return requestJson(`${githubBase(orgSlug)}/links`, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function updateGitHubLink(
   orgSlug: string,
-  payload: {
-    name: string;
-    rulesetSlug?: string;
-    ttlHours: number;
-    minIntervalSeconds: number;
-  },
-): Promise<{ apiKey: string; key: OrgApiKeyItem }> {
-  return requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/api-keys`, {
+  linkId: string,
+  payload: Partial<Pick<GitHubLinkPayload, 'branch' | 'directory' | 'trigger'>> & { enabled?: boolean },
+): Promise<{ link: GitHubLink }> {
+  return requestJson(`${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteGitHubLink(orgSlug: string, linkId: string): Promise<{ ok: true }> {
+  return requestJson(`${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}`, { method: 'DELETE' });
+}
+
+export function syncGitHubLink(orgSlug: string, linkId: string): Promise<{ run: GitHubSyncRun; alreadyQueued?: boolean }> {
+  return requestJson(`${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}/sync`, { method: 'POST' });
+}
+
+export async function listGitHubRuns(orgSlug: string, linkId: string, limit = 20): Promise<GitHubSyncRun[]> {
+  const data = await requestJson<{ runs: GitHubSyncRun[] }>(
+    `${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}/runs?limit=${limit}`,
+  );
+  return data.runs;
+}
+
+export async function getGitHubRun(orgSlug: string, runId: string): Promise<GitHubSyncRunDetail> {
+  const data = await requestJson<{ run: GitHubSyncRunDetail }>(`${githubBase(orgSlug)}/runs/${encodeURIComponent(runId)}`);
+  return data.run;
+}
+
+export function approveGitHubRun(
+  orgSlug: string,
+  runId: string,
+  payload: { acknowledgeNewlyAllowed?: string; overrideHotfix?: boolean },
+): Promise<PublishBundleResponse & { run: GitHubSyncRun }> {
+  return requestJson(`${githubBase(orgSlug)}/runs/${encodeURIComponent(runId)}/approve`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export function revokeApiKey(orgSlug: string, keyId: string): Promise<{ ok: true }> {
-  return requestJson(
-    `/api/orgs/${encodeURIComponent(orgSlug)}/api-keys/${encodeURIComponent(keyId)}`,
-    { method: 'DELETE' },
-  );
+export function rejectGitHubRun(orgSlug: string, runId: string, reason = ''): Promise<{ run: GitHubSyncRun }> {
+  return requestJson(`${githubBase(orgSlug)}/runs/${encodeURIComponent(runId)}/reject`, {
+    method: 'POST',
+    body: JSON.stringify(reason ? { reason } : {}),
+  });
 }
 
 export interface BundleUploadPayload {
@@ -667,7 +725,7 @@ export async function getAdminOrganizations(): Promise<AdminModerationOrgItem[]>
 export function suspendAdminOrganization(
   orgId: string,
   reason: string,
-): Promise<{ org: PublicOrgSummary; revokedApiKeys: number; revokedInvites: number }> {
+): Promise<{ org: PublicOrgSummary; revokedInvites: number; pausedGithubLinks: number }> {
   return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/suspend`, {
     method: 'POST',
     body: JSON.stringify({ reason }),
@@ -684,11 +742,11 @@ export function restoreAdminOrganization(
   });
 }
 
-export function revokeAdminOrgApiKeys(
+export function pauseAdminOrgGithubSync(
   orgId: string,
   reason = '',
-): Promise<{ ok: true; revokedCount: number }> {
-  return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/revoke-api-keys`, {
+): Promise<{ ok: true; pausedCount: number }> {
+  return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/pause-github-sync`, {
     method: 'POST',
     body: JSON.stringify({ reason }),
   });

@@ -486,10 +486,8 @@ pnpm rbd import-bbd ./DEBUG.json --out ./my-balancing
 pnpm rbd export ./my-balancing --format zip --out ./release.zip
 pnpm rbd export ./my-balancing --format markdown --locale ja
 
-# Publish directly via short-lived API key. When content becomes newly allowed, the server
-# refuses and prints its review: read it, then repeat with --acknowledge <token>.
-RBD_API_KEY=rbd_live_... pnpm rbd publish ./my-balancing --url https://<site> \\
-  --org my-org --ruleset season-1 --version v1.2.0`;
+# Publish: upload release.zip on the Organizer page, or link the Git repository under
+# Organizer → GitHub (read-only GitHub App; newly allowed content always waits for approval).`;
 
   return (
     <div className="space-y-5">

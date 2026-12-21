@@ -1,11 +1,10 @@
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { createServer, request as httpRequest } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { compileRuleset, reviewPublication, unpackBundleZip } from '@rbd/core';
+import { unpackBundleZip } from '@rbd/core';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import {
@@ -781,7 +780,7 @@ describe('rbd CLI', () => {
   }
 
   it('explains itself and rejects bad usage', async () => {
-    expect(await rbd('--help')).toMatchObject({ code: 0, stdout: expect.stringContaining('rbd publish') });
+    expect(await rbd('--help')).toMatchObject({ code: 0, stdout: expect.stringContaining('The CLI does not publish') });
     expect(await rbd('validate', '--help')).toMatchObject({ code: 0 });
     expect(await rbd()).toMatchObject({ code: 2 });
     expect(await rbd('nope')).toMatchObject({ code: 2, stderr: expect.stringContaining('nope') });
@@ -927,56 +926,10 @@ describe('rbd CLI', () => {
     expect((await rbd('import-bbd', source)).code).toBe(2);
   });
 
-  it('publish sends the bundle and reports rejections', async () => {
-    const requests: { url?: string; authorization?: string; body: any }[] = [];
-    const api = createServer(async (request, response) => {
-      let body = '';
-      for await (const chunk of request) body += chunk;
-      requests.push({ url: request.url, authorization: request.headers.authorization, body: JSON.parse(body) });
-      response.statusCode = requests.length === 1 ? 200 : 429;
-      response.end(JSON.stringify(requests.length === 1 ? { ok: true } : { error: 'rate_limited', message: 'Retry in 300 seconds' }));
-    });
-    await new Promise<void>((ready) => api.listen(0, '127.0.0.1', ready));
-    onTestFinished(() => void api.close());
-    const url = `http://127.0.0.1:${(api.address() as AddressInfo).port}/`;
-    const args = ['publish', dir, '--url', url, '--org', 'my-org', '--ruleset', 'cup', '--version', 'v2.0.0', '--api-key', 'rbd_live_x'];
-
-    expect(await rbd(...args, '--changelog', 'Notes')).toMatchObject({ code: 0, stdout: 'Published my-org/cup@v2.0.0\n' });
-    const [sent] = requests;
-    expect(sent).toMatchObject({
-      url: '/api/v1/orgs/my-org/rulesets/cup/publish',
-      authorization: 'Bearer rbd_live_x',
-      body: { versionTag: 'v2.0.0', changelogMd: 'Notes' },
-    });
-    expect(unpackBundleZip(new Uint8Array(Buffer.from(sent!.body.zipBase64, 'base64')))).toEqual(await readWorkspaceFromDisk(dir));
-    expect(await rbd(...args)).toMatchObject({ code: 1, stderr: expect.stringContaining('Retry in 300 seconds') });
-
-    await breakGeneral();
-    expect((await rbd(...args)).code).toBe(1);
-    expect(requests).toHaveLength(2);
-  });
-
-  it('publish prints the review when the server asks for an acknowledgement, and forwards one', async () => {
-    const review = reviewPublication(null, compileRuleset(await readWorkspaceFromDisk(SAMPLE)).ruleset!);
-    const bodies: any[] = [];
-    const api = createServer(async (request, response) => {
-      let body = '';
-      for await (const chunk of request) body += chunk;
-      bodies.push(JSON.parse(body));
-      const acknowledged = bodies.at(-1).acknowledgeNewlyAllowed === review.acknowledgement.token;
-      response.statusCode = acknowledged ? 200 : 409;
-      response.end(JSON.stringify(acknowledged ? { ok: true } : { error: 'review_acknowledgement_required', message: 'Review', review }));
-    });
-    await new Promise<void>((ready) => api.listen(0, '127.0.0.1', ready));
-    onTestFinished(() => void api.close());
-    const url = `http://127.0.0.1:${(api.address() as AddressInfo).port}/`;
-    const args = ['publish', dir, '--url', url, '--org', 'my-org', '--ruleset', 'cup', '--version', 'v2.0.0', '--api-key', 'rbd_live_x'];
-
-    const refused = await rbd(...args);
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain('Newly allowed');
-    expect(refused.stderr).toContain(`--acknowledge ${review.acknowledgement.token}`);
-    expect(await rbd(...args, '--acknowledge', review.acknowledgement.token)).toMatchObject({ code: 0 });
-    expect(bodies.map((body) => body.acknowledgeNewlyAllowed)).toEqual([undefined, review.acknowledgement.token]);
+  it('no longer publishes, and points to Web upload and GitHub sync instead', async () => {
+    const result = await rbd('publish', dir, '--url', 'http://127.0.0.1:9/', '--api-key', 'rbd_live_x');
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('rbd publish was removed');
+    expect(result.stderr).toContain('GitHub');
   });
 });

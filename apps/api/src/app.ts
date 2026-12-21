@@ -8,6 +8,7 @@ import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { devRoutes } from './routes/dev.js';
 import { eventRoutes } from './routes/events.js';
+import { githubOrgRoutes, githubRoutes } from './routes/github.js';
 import { organizerRoutes } from './routes/organizer.js';
 import { publicRoutes } from './routes/public.js';
 import type { AppContext, AppDeps, AppEnv } from './types.js';
@@ -32,13 +33,16 @@ function errorResponse(error: Error, c: AppContext): Response {
   return c.json({ error: 'internal_error', message: 'Something went wrong' }, 500);
 }
 
+/** The real dependencies, for requests, the queue consumer and the cron alike. */
+export const defaultDeps = (overrides: Partial<AppDeps> = {}): AppDeps => ({
+  turnstileVerifier: verifyTurnstile,
+  fetch: (url, init) => fetch(url, init),
+  now: () => Date.now(),
+  ...overrides,
+});
+
 export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
-  const deps: AppDeps = {
-    turnstileVerifier: verifyTurnstile,
-    fetch: (url, init) => fetch(url, init),
-    now: () => Date.now(),
-    ...overrides,
-  };
+  const deps = defaultDeps(overrides);
   const app = new Hono<AppEnv>();
 
   app.use(async (c, next) => {
@@ -69,6 +73,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/api/admin', adminRoutes);
   app.route('/api/dev', devRoutes);
   app.route('/api/events', eventRoutes);
+  app.route('/api/github', githubRoutes);
+  app.route('/api/orgs', githubOrgRoutes);
   app.route('/api', organizerRoutes);
   app.all('/api/*', () => {
     throw notFound('Route');

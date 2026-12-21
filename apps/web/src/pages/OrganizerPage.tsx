@@ -10,7 +10,6 @@ import {
   type VisibilityPolicy,
 } from '@rbd/core';
 import {
-  AlertTriangle,
   Archive,
   Building2,
   Check,
@@ -20,7 +19,7 @@ import {
   Eye,
   FileJson,
   Flame,
-  KeyRound,
+  GitBranch,
   Link2,
   Loader2,
   LogOut,
@@ -41,6 +40,7 @@ import {
   useDiscordRedirectNotice,
 } from '../components/DiscordEligibilityPanel';
 import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
+import { GitHubSyncPanel, readGitHubRedirectOrg } from '../components/GitHubSyncPanel';
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
@@ -51,7 +51,6 @@ import {
   acceptInvite,
   ApiClientError,
   applyHotfix,
-  createApiKey,
   createInvite,
   devLogin,
   getMyOrgRequests,
@@ -62,7 +61,6 @@ import {
   publishBundle,
   reviewToAcknowledge,
   removeOrgMember,
-  revokeApiKey,
   revokeInvite,
   seedDevSample,
   submitOrgRequest,
@@ -94,7 +92,7 @@ function fromDateTimeLocalValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-type OrgTab = 'publish' | 'hotfix' | 'visibility' | 'collaborators' | 'apikeys';
+type OrgTab = 'publish' | 'hotfix' | 'visibility' | 'collaborators' | 'github';
 
 type HotfixField =
   | 'disabledKillers'
@@ -136,10 +134,12 @@ export function OrganizerPage(): React.JSX.Element {
   const [acceptingInvite, setAcceptingInvite] = useState(false);
 
   // Selected view: '__events__', an orgSlug, or '__register__'
-  const [selectedView, setSelectedView] = useState<string>('__events__');
+  // After a GitHub redirect (`?org=<slug>&github=...`), reopen that organization's GitHub tab.
+  const [githubRedirectOrg] = useState(readGitHubRedirectOrg);
+  const [selectedView, setSelectedView] = useState<string>(githubRedirectOrg ?? '__events__');
   const [orgDetails, setOrgDetails] = useState<OrgDetailsResponse | null>(null);
   const [orgLoading, setOrgLoading] = useState(false);
-  const [orgTab, setOrgTab] = useState<OrgTab>('publish');
+  const [orgTab, setOrgTab] = useState<OrgTab>(githubRedirectOrg ? 'github' : 'publish');
 
   // My org requests
   const [myRequests, setMyRequests] = useState<OrgRequestItem[]>([]);
@@ -215,16 +215,6 @@ export function OrganizerPage(): React.JSX.Element {
   const [invMaxUses, setInvMaxUses] = useState(1);
   const [createdInviteUrl, setCreatedInviteUrl] = useState('');
   const [creatingInvite, setCreatingInvite] = useState(false);
-
-  // API keys state
-  const [keyName, setKeyName] = useState('Claude Code Release Key');
-  const [keyRulesetSlug, setKeyRulesetSlug] = useState('');
-  const [keyTtlHours, setKeyTtlHours] = useState(1);
-  const [keyMinInterval, setKeyMinInterval] = useState(300);
-  const [mintedKeyToken, setMintedKeyToken] = useState<{ token: string; rulesetSlug: string } | null>(
-    null,
-  );
-  const [mintingKey, setMintingKey] = useState(false);
 
   const [devBusy, setDevBusy] = useState(false);
 
@@ -647,30 +637,6 @@ export function OrganizerPage(): React.JSX.Element {
     }
   };
 
-  const handleMintKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!orgDetails) return;
-    setMintingKey(true);
-    try {
-      const res = await createApiKey(orgDetails.org.slug, {
-        name: keyName.trim() || 'LLM Publish Key',
-        ...(keyRulesetSlug ? { rulesetSlug: keyRulesetSlug } : {}),
-        ttlHours: keyTtlHours,
-        minIntervalSeconds: Math.max(300, keyMinInterval),
-      });
-      setMintedKeyToken({
-        token: res.apiKey,
-        rulesetSlug: keyRulesetSlug || orgDetails.rulesets[0]?.slug || 'season-1',
-      });
-      await loadOrg(orgDetails.org.slug);
-      showToast('Short-lived API key minted.', 'success');
-    } catch (err) {
-      showToast(errorMessage(err, 'Failed to mint key.'), 'error');
-    } finally {
-      setMintingKey(false);
-    }
-  };
-
   const canManageOrg = orgDetails?.role === 'owner' || orgDetails?.role === 'admin';
 
   if (auth.loading) {
@@ -1083,7 +1049,7 @@ export function OrganizerPage(): React.JSX.Element {
                     { id: 'hotfix', icon: Flame, label: t('organizer.hotfix.heading') },
                     { id: 'visibility', icon: Eye, label: t('organizer.visibility.heading') },
                     { id: 'collaborators', icon: Users, label: t('organizer.invites.heading') },
-                    { id: 'apikeys', icon: KeyRound, label: t('organizer.apiKeys.heading') },
+                    { id: 'github', icon: GitBranch, label: t('organizer.github.tab') },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -1893,134 +1859,12 @@ export function OrganizerPage(): React.JSX.Element {
                 </div>
               )}
 
-              {/* TAB 5: SHORT-LIVED LLM PUBLISH API KEYS */}
-              {orgTab === 'apikeys' && (
-                <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-5">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-100">
-                      {t('organizer.apiKeys.heading')}
-                    </h2>
-                    <p className="mt-1 text-xs text-slate-400">
-                      {t('organizer.apiKeys.description')}
-                    </p>
-                  </div>
-
-                  {canManageOrg ? (
-                    <>
-                      <form
-                        onSubmit={(e) => void handleMintKey(e)}
-                        className="grid gap-3 md:grid-cols-5"
-                      >
-                        <input
-                          required
-                          type="text"
-                          value={keyName}
-                          onChange={(e) => setKeyName(e.target.value)}
-                          placeholder="Key name"
-                          className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 md:col-span-2"
-                        />
-                        <select
-                          value={keyRulesetSlug}
-                          onChange={(e) => setKeyRulesetSlug(e.target.value)}
-                          className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
-                        >
-                          <option value="">All org rulesets</option>
-                          {orgDetails.rulesets.map((rs) => (
-                            <option key={rs.slug} value={rs.slug}>
-                              {rs.slug}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={keyTtlHours}
-                          onChange={(e) => setKeyTtlHours(Number(e.target.value))}
-                          className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
-                        >
-                          <option value={1}>TTL: 1 hour</option>
-                          <option value={6}>TTL: 6 hours</option>
-                          <option value={24}>TTL: 24 hours (max)</option>
-                        </select>
-                        <input
-                          type="number"
-                          min={300}
-                          max={86400}
-                          value={keyMinInterval}
-                          onChange={(e) => setKeyMinInterval(Number(e.target.value))}
-                          title="Minimum cooldown seconds (>= 300)"
-                          className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100"
-                        />
-                        <button
-                          type="submit"
-                          disabled={mintingKey}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 md:col-span-5 sm:w-fit"
-                        >
-                          <KeyRound className="h-4 w-4" />
-                          <span>{t('organizer.apiKeys.mint')}</span>
-                        </button>
-                      </form>
-
-                      {mintedKeyToken && (
-                        <div className="space-y-2 rounded-xl border border-amber-500/45 bg-amber-950/25 p-4 text-xs">
-                          <div className="flex items-center gap-2 font-bold text-amber-300">
-                            <AlertTriangle className="h-4 w-4" />
-                            Plaintext API Key (shown once — copy it now!)
-                          </div>
-                          <pre className="overflow-x-auto rounded-lg bg-[#070a10] p-2.5 font-mono text-emerald-300">
-                            {mintedKeyToken.token}
-                          </pre>
-                          <pre className="overflow-x-auto rounded-lg bg-[#070a10] p-2.5 font-mono text-sky-200">
-                            {`pnpm rbd publish ./my-balancing --url ${window.location.origin} --org ${orgDetails.org.slug} --ruleset ${mintedKeyToken.rulesetSlug} --version v1.0.1 --api-key ${mintedKeyToken.token}\n# If content becomes newly allowed, review the printed list, then add: --acknowledge <token>`}
-                          </pre>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(mintedKeyToken.token);
-                              showToast(t('common.copied'), 'success');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                            Copy Token
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="space-y-2">
-                        {(orgDetails.apiKeys ?? []).map((k) => (
-                          <div
-                            key={k.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] px-3.5 py-2.5 text-xs"
-                          >
-                            <div>
-                              <span className="font-semibold text-slate-100">{k.name}</span>{' '}
-                              <span className="font-mono text-slate-400">({k.keyPrefix}...)</span>
-                              <div className="text-[11px] text-slate-400">
-                                Scope: {k.rulesetSlug ?? 'all rulesets'} • Cooldown:{' '}
-                                {k.minIntervalSeconds}s • Expires:{' '}
-                                {new Date(k.expiresAt).toLocaleString()}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void revokeApiKey(orgDetails.org.slug, k.id).then(() =>
-                                  loadOrg(orgDetails.org.slug),
-                                )
-                              }
-                              className="rounded-lg border border-rose-500/35 px-2.5 py-1 font-semibold text-rose-300 hover:bg-rose-950/50"
-                            >
-                              {t('common.revoke')}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-slate-400">
-                      Only organization owners and admins can mint or revoke publish API keys.
-                    </p>
-                  )}
-                </div>
+              {/* TAB 5: GITHUB APP READ-ONLY SYNC */}
+              {orgTab === 'github' && (
+                <GitHubSyncPanel
+                  orgSlug={orgDetails.org.slug}
+                  rulesetSlugs={orgDetails.rulesets.map((rs) => rs.slug)}
+                />
               )}
             </>
           )}

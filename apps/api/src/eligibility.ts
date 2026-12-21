@@ -8,7 +8,7 @@
  */
 import type { D1Database } from '@cloudflare/workers-types';
 import { ApiError } from './http.js';
-import type { AppContext, OrgRole, OrgRow, UserRow } from './types.js';
+import type { OrgRole, OrgRow, ServiceContext, UserRow } from './types.js';
 
 export const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
@@ -220,7 +220,7 @@ export const ownsSuspendedOrg = async (db: D1Database, userId: string): Promise<
 
 /** Evaluates with live sanction data. */
 export async function checkEligibility(
-  c: AppContext,
+  c: ServiceContext,
   user: UserRow,
   capability: Capability,
   options: Omit<EvaluateOptions, 'now' | 'ownsSuspendedOrg'> = {},
@@ -244,7 +244,7 @@ export const eligibilityError = (eligibility: Eligibility, subject: 'self' | 'ta
 
 /** Throws `403 eligibility_unmet` with the localized-ready reasons when the user is not eligible. */
 export async function requireEligible(
-  c: AppContext,
+  c: ServiceContext,
   user: UserRow,
   capability: Capability,
   options: Omit<EvaluateOptions, 'now' | 'ownsSuspendedOrg'> = {},
@@ -255,7 +255,7 @@ export async function requireEligible(
 }
 
 /** Every capability at once, for `/api/auth/me` and the eligibility screen. */
-export async function eligibilitySummary(c: AppContext, user: UserRow) {
+export async function eligibilitySummary(c: ServiceContext, user: UserRow) {
   const now = c.var.deps.now();
   const suspendedOrg = await ownsSuspendedOrg(c.env.DB, user.id);
   const evaluate = (capability: Capability, options: Partial<EvaluateOptions> = {}) =>
@@ -365,7 +365,7 @@ export interface OrgWriteOptions {
 
 /** The standard guard for an organization member's protected write. */
 export async function requireOrgWriteEligible(
-  c: AppContext,
+  c: ServiceContext,
   access: { user: UserRow; org: OrgRow; role: OrgRole },
   options: OrgWriteOptions = {},
 ): Promise<void> {

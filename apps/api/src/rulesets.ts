@@ -26,7 +26,14 @@ import { z } from 'zod';
 import { decodeBase64, sha256Hex } from './crypto.js';
 import { auditStatement, isUniqueViolation, versionChangelog, versionJson } from './db.js';
 import { ApiError, notFound, parseWith, readJson } from './http.js';
-import type { AppContext, OrgRow, PublishedVia, RulesetRow, VersionRow } from './types.js';
+import type {
+  AppContext,
+  OrgRow,
+  PublishedVia,
+  RulesetRow,
+  ServiceContext,
+  VersionRow,
+} from './types.js';
 
 // ---------------------------------------------------------------------------
 // Uploads
@@ -231,7 +238,23 @@ export interface PublishRequest extends BundleUpload {
   actorUserId: string;
   via: PublishedVia;
   hotfix?: HotfixOverlay;
+  /**
+   * The live version that the caller checked (GitHub sync: the one its review and hotfix check saw).
+   * Publishing fails with `409 publish_conflict` when another version became live meanwhile. Without
+   * it, the live version read here is the expectation.
+   */
+  expectedLiveVersionId?: string | null;
+  githubRunId?: string;
+  /** Extra audit metadata, such as the GitHub repository and commit. */
+  auditMetadata?: Record<string, unknown>;
 }
+
+export const publishConflict = (): ApiError =>
+  new ApiError(
+    409,
+    'publish_conflict',
+    'Another version became live meanwhile; review the changes again and retry',
+  );
 
 export interface PublishResult {
   ok: true;
@@ -267,7 +290,7 @@ export function requireReviewAcknowledged(
 
 /** Compiles a bundle, stores it, and makes it the ruleset's live version. */
 export async function publishVersion(
-  c: AppContext,
+  c: ServiceContext,
   request: PublishRequest,
 ): Promise<PublishResult> {
   const { org, rulesetSlug, actorUserId, via, files, hotfix } = request;
@@ -304,6 +327,10 @@ export async function publishVersion(
     throw versionExists;
   }
   const liveRow = existing && (await latestVersion(db, existing));
+  const liveId = liveRow?.id ?? null;
+  if (request.expectedLiveVersionId !== undefined && request.expectedLiveVersionId !== liveId) {
+    throw publishConflict();
+  }
   const live = liveRow && (await loadCompiled(storage, liveRow));
 
   const next: CompiledRuleset = { ...compiled, version: versionTag };
@@ -334,23 +361,33 @@ export async function publishVersion(
   // not reveal tiers again. The name and description follow the manifest when it changes them.
   const nameChanged = !live || !sameJson(live.name, next.name);
   const descriptionChanged = !live || !sameJson(live.description, next.description);
+  // Check the link in the same transaction as both metadata and version writes.
+  // A manager can pause or redirect it while the worker is fetching blobs.
+  const runGuard = request.githubRunId
+    ? ` AND EXISTS (SELECT 1 FROM github_sync_runs r JOIN github_ruleset_links l ON l.id = r.link_id
+                    WHERE r.id = ? AND r.status = 'running' AND l.enabled = 1 AND l.deleted_at IS NULL)`
+    : '';
+  const runParams = request.githubRunId ? [request.githubRunId] : [];
   const rulesetStatement = existing
     ? db
         .prepare(
           `UPDATE rulesets SET name_json = COALESCE(?, name_json),
-             description_json = COALESCE(?, description_json), updated_at = ? WHERE id = ?`,
+             description_json = COALESCE(?, description_json), updated_at = ?
+           WHERE id = ? AND COALESCE(latest_version_id, '') = ?${runGuard}`,
         )
         .bind(
           nameChanged ? JSON.stringify(next.name) : null,
           descriptionChanged ? JSON.stringify(next.description ?? '') : null,
           now,
           rulesetId,
+          liveId ?? '',
+          ...runParams,
         )
     : db
         .prepare(
           `INSERT INTO rulesets (id, org_id, slug, name_json, description_json, is_listed,
              visibility_config_json, allow_data_download, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+           SELECT ?, ?, ?, ?, ?, 1, ?, ?, ?, ? WHERE 1${runGuard}`,
         )
         .bind(
           rulesetId,
@@ -362,6 +399,7 @@ export async function publishVersion(
           Number(next.visibility.allowDataDownload),
           now,
           now,
+          ...runParams,
         );
 
   await Promise.all([
@@ -377,12 +415,15 @@ export async function publishVersion(
       rulesetStatement,
       db
         .prepare(
+          // Inserted only while the live version is still the one reviewed above, so two publications
+          // racing each other cannot skip a review.
           `INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
              changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
              published_by_user_id, published_via, created_at)
-           VALUES (?1, ?2, ?3,
+           SELECT ?1, ?2, ?3,
              (SELECT COALESCE(MAX(version_number), 0) + 1 FROM ruleset_versions WHERE ruleset_id = ?2),
-             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+           WHERE COALESCE((SELECT latest_version_id FROM rulesets WHERE id = ?2), '') = ?12${runGuard}
            RETURNING *`,
         )
         .bind(
@@ -397,23 +438,38 @@ export async function publishVersion(
           actorUserId,
           via,
           now,
+          liveId ?? '',
+          ...runParams,
         ),
       db
-        .prepare('UPDATE rulesets SET latest_version_id = ? WHERE id = ?')
+        .prepare(
+          `UPDATE rulesets SET latest_version_id = ?1
+           WHERE id = ?2 AND EXISTS (SELECT 1 FROM ruleset_versions WHERE id = ?1)`,
+        )
         .bind(versionId, rulesetId),
-      auditStatement(db, {
-        actorUserId,
-        action: hotfix ? 'ruleset.hotfix' : 'ruleset.publish',
-        targetType: 'ruleset',
-        targetId: rulesetId,
-        metadata: { orgSlug: org.slug, rulesetSlug, versionTag, via },
-        now,
-      }),
+      auditStatement(
+        db,
+        {
+          actorUserId,
+          action: hotfix ? 'ruleset.hotfix' : 'ruleset.publish',
+          targetType: 'ruleset',
+          targetId: rulesetId,
+          metadata: { orgSlug: org.slug, rulesetSlug, versionTag, via, ...request.auditMetadata },
+          now,
+        },
+        { sql: 'SELECT 1 FROM ruleset_versions WHERE id = ?8', params: [versionId] },
+      ),
     ]);
-    version = inserted!.results[0]!;
+    const row = inserted!.results[0];
+    if (!row) throw publishConflict();
+    version = row;
   } catch (error) {
     await storage.delete([sourceKey, compiledKey]);
-    throw isUniqueViolation(error) ? versionExists : error;
+    if (isUniqueViolation(error)) {
+      // A first publication racing another one for the same new ruleset also ends here.
+      throw (await findRuleset(db, org.id, rulesetSlug)) && !existing ? publishConflict() : versionExists;
+    }
+    throw error;
   }
 
   return {

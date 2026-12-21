@@ -1,0 +1,1535 @@
+/**
+ * GitHub App read-only sync: a ruleset follows one directory of one repository.
+ *
+ * Webhook (signed) → run row in D1 → Cloudflare Queue → `processRun`:
+ *   1. re-check the organization and the link's responsible owner/manager (else pause the link);
+ *   2. mint an installation token limited to that repository and to read access;
+ *   3. pin the commit: the branch head now (push), or the release's tag (release). The branch head is
+ *      authoritative, so webhooks arriving out of order or in bursts collapse into one run;
+ *   4. read only the balancing files of the directory, by blob SHA, within the bundle limits;
+ *   5. compile, review and publish with the same code as a web upload. Anything that newly allows
+ *      content or relaxes a restriction, or that would drop a live Web hotfix, waits for a person.
+ * The hourly cron catches up on missed deliveries and restarts stuck runs.
+ */
+import {
+  BUNDLE_LIMITS,
+  BundleError,
+  type BalancingFileMap,
+  type CompiledRuleset,
+  diffCompiledRulesets,
+  packBundleZip,
+  reviewPublication,
+  unpackBundleZip,
+  type ValidationDiagnostic,
+} from '@rbd/core';
+import type { LocalizedText } from '@rbd/catalog';
+import { decodeBase64, sha256Hex } from '../crypto.js';
+import { auditStatement } from '../db.js';
+import { requireOrgWriteEligible } from '../eligibility.js';
+import { ApiError } from '../http.js';
+import { membershipRole, ORG_MANAGERS } from '../middleware.js';
+import {
+  compileFor,
+  findRuleset,
+  latestVersion,
+  listVersions,
+  loadCompiled,
+  publishVersion,
+  versionTagSchema,
+} from '../rulesets.js';
+import type {
+  AppDeps,
+  Env,
+  GitHubApprovalReason,
+  GitHubLinkRow,
+  GitHubRunRow,
+  GitHubRunSource,
+  GitHubRunStatus,
+  OrgRole,
+  OrgRow,
+  ServiceContext,
+  UserRow,
+  VersionRow,
+} from '../types.js';
+import {
+  encodePath,
+  type GitHubConfig,
+  githubConfig,
+  GitHubError,
+  githubRequest,
+  type GitHubRelease,
+  type GitHubRepository,
+  type GitHubTree,
+  installationToken,
+} from './client.js';
+
+export const GRANT_TTL_MS = 30 * 60_000;
+const LOCK_MS = 10 * 60_000;
+export const MAX_ATTEMPTS = 5;
+/** Pushes in quick succession are processed once, after this delay. */
+export const WEBHOOK_DELAY_SECONDS = 20;
+const STUCK_MS = 30 * 60_000;
+const RECOVERY_INTERVAL_MS = 50 * 60_000;
+const RECOVERY_BATCH = 20;
+/** Fewer than the bundle limit: every file is one GitHub request (Workers subrequest limits). */
+export const MAX_SYNC_FILES = 150;
+const MAX_DIRECTORY_DEPTH = 8;
+const MAX_STORED_JSON = 300_000;
+export const MANUAL_SYNC_COOLDOWN_MS = 60_000;
+const HISTORY_DAYS = 180;
+
+export const serviceContext = (env: Env, deps: AppDeps): ServiceContext => ({ env, var: { deps } });
+
+/** A sync failure with a stable code. `pause` also disables the link until a manager resumes it. */
+export class SyncError extends Error {
+  override readonly name = 'SyncError';
+
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly options: {
+      retryable?: boolean;
+      pause?: boolean;
+      diagnostics?: ValidationDiagnostic[];
+      retryAfterSeconds?: number;
+    } = {},
+  ) {
+    super(message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Validation shared with the routes
+// ---------------------------------------------------------------------------
+
+/** A Git branch name, conservatively: no `..`, no leading or trailing `/`, no `.lock` suffix. */
+export function isValidBranch(branch: string): boolean {
+  return (
+    branch.length > 0 &&
+    branch.length <= 200 &&
+    /^[A-Za-z0-9._\/-]+$/.test(branch) &&
+    !branch.startsWith('/') &&
+    !branch.endsWith('/') &&
+    !branch.startsWith('-') &&
+    !branch.includes('..') &&
+    !branch.includes('//') &&
+    !branch.endsWith('.lock') &&
+    !branch.split('/').some((segment) => segment.startsWith('.'))
+  );
+}
+
+/** `''` for the repository root, else a relative POSIX path without `.`/`..` or hidden segments. */
+export function normalizeDirectory(directory: string): string | null {
+  const trimmed = directory.trim().replace(/^\.?\/+/, '').replace(/\/+$/, '');
+  if (trimmed === '' || trimmed === '.') return '';
+  if (trimmed.length > 200 || !/^[A-Za-z0-9._\/ -]+$/.test(trimmed)) return null;
+  const segments = trimmed.split('/');
+  if (segments.length > MAX_DIRECTORY_DEPTH) return null;
+  if (segments.some((s) => s === '' || s === '.' || s === '..' || s.startsWith('.'))) return null;
+  return segments.join('/');
+}
+
+/** Only the files the compiler reads: YAML anywhere, Markdown changelogs. No hidden paths. */
+export function isBalancingPath(path: string): boolean {
+  if (path.split('/').some((segment) => segment.startsWith('.') || segment === '')) return false;
+  return /\.ya?ml$/.test(path) || /^changelog\/[^/]+\.md$/.test(path);
+}
+
+const touchesDirectory = (file: string, directory: string): boolean =>
+  directory === '' || file === directory || file.startsWith(`${directory}/`);
+
+// ---------------------------------------------------------------------------
+// Rows and JSON
+// ---------------------------------------------------------------------------
+
+export const getLink = (ctx: ServiceContext, id: string) =>
+  ctx.env.DB.prepare('SELECT * FROM github_ruleset_links WHERE id = ?').bind(id).first<GitHubLinkRow>();
+
+export const getRun = (ctx: ServiceContext, id: string) =>
+  ctx.env.DB.prepare('SELECT * FROM github_sync_runs WHERE id = ?').bind(id).first<GitHubRunRow>();
+
+const parseJson = <T>(text: string | null): T | null => (text === null ? null : (JSON.parse(text) as T));
+
+/** Stored only when small enough for a D1 row. */
+const storableJson = (value: unknown): string | null => {
+  if (value === null || value === undefined) return null;
+  const text = JSON.stringify(value);
+  return text.length <= MAX_STORED_JSON ? text : null;
+};
+
+export const linkJson = (
+  link: GitHubLinkRow,
+  extra: { responsibleUsername?: string | null; latestRun?: GitHubRunRow | null; pendingApprovals?: number } = {},
+) => ({
+  id: link.id,
+  rulesetSlug: link.ruleset_slug,
+  installationId: link.installation_id,
+  repositoryId: link.repository_id,
+  repositoryFullName: link.repository_full_name,
+  branch: link.branch,
+  directory: link.directory,
+  trigger: link.trigger_event,
+  enabled: link.enabled === 1,
+  pausedReason: link.paused_reason,
+  pausedAt: link.paused_at,
+  responsibleUserId: link.responsible_user_id,
+  responsibleUsername: extra.responsibleUsername ?? null,
+  linkedGithubLogin: link.linked_github_login,
+  lastSyncedSha: link.last_synced_sha,
+  lastSyncedAt: link.last_synced_at,
+  lastVersionId: link.last_version_id,
+  lastReleaseTag: link.last_release_tag,
+  lastCheckedAt: link.last_checked_at,
+  lastErrorCode: link.last_error_code,
+  lastErrorMessage: link.last_error_message,
+  latestRun: extra.latestRun ? runJson(extra.latestRun) : null,
+  pendingApprovals: extra.pendingApprovals ?? 0,
+  createdAt: link.created_at,
+  updatedAt: link.updated_at,
+});
+
+export const runJson = (run: GitHubRunRow, detail = false) => ({
+  id: run.id,
+  linkId: run.link_id,
+  source: run.source,
+  status: run.status,
+  eventSha: run.event_sha,
+  commitSha: run.commit_sha,
+  releaseTag: run.release_tag,
+  commitMessage: run.commit_message,
+  attempts: run.attempts,
+  errorCode: run.error_code,
+  errorMessage: run.error_message,
+  versionTag: run.version_tag,
+  versionId: run.version_id,
+  approvalReasons: parseJson<GitHubApprovalReason[]>(run.approval_reasons_json) ?? [],
+  requestedByUserId: run.requested_by_user_id,
+  decidedByUserId: run.decided_by_user_id,
+  decidedAt: run.decided_at,
+  supersededByRunId: run.superseded_by_run_id,
+  createdAt: run.created_at,
+  updatedAt: run.updated_at,
+  finishedAt: run.finished_at,
+  ...(detail && {
+    diagnostics: parseJson<ValidationDiagnostic[]>(run.diagnostics_json) ?? [],
+    review: parseJson<unknown>(run.review_json),
+    diff: parseJson<unknown>(run.diff_json),
+  }),
+});
+
+// ---------------------------------------------------------------------------
+// Creating and sending runs
+// ---------------------------------------------------------------------------
+
+export interface NewRun {
+  link: GitHubLinkRow;
+  source: GitHubRunSource;
+  deliveryId?: string | null;
+  eventSha?: string | null;
+  releaseTag?: string | null;
+  releasePublishedAt?: number | null;
+  commitMessage?: string | null;
+  requestedByUserId?: string | null;
+}
+
+export function insertRunStatement(ctx: ServiceContext, run: NewRun, id: string, now: number) {
+  return ctx.env.DB.prepare(
+    `INSERT INTO github_sync_runs (id, link_id, org_id, source, delivery_id, event_sha, release_tag,
+       release_published_at, commit_message, requested_by_user_id, status, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', ?11, ?11)`,
+  ).bind(
+    id,
+    run.link.id,
+    run.link.org_id,
+    run.source,
+    run.deliveryId ?? null,
+    run.eventSha ?? null,
+    run.releaseTag ?? null,
+    run.releasePublishedAt ?? null,
+    run.commitMessage?.split('\n')[0]?.slice(0, 200) ?? null,
+    run.requestedByUserId ?? null,
+    now,
+  );
+}
+
+/**
+ * Hands a run to the queue. A failure is only logged: the run stays `queued` in D1 and the cron
+ * sends it again.
+ */
+export async function sendRun(env: Env, runId: string, delaySeconds = 0): Promise<boolean> {
+  if (!env.GITHUB_SYNC_QUEUE) {
+    console.error('GITHUB_SYNC_QUEUE is not bound; run stays queued', runId);
+    return false;
+  }
+  try {
+    await env.GITHUB_SYNC_QUEUE.send({ runId }, delaySeconds > 0 ? { delaySeconds } : undefined);
+    return true;
+  } catch (error) {
+    console.error('Could not enqueue GitHub sync run', runId, error);
+    return false;
+  }
+}
+
+export async function createRun(ctx: ServiceContext, run: NewRun, delaySeconds = 0): Promise<string> {
+  const id = crypto.randomUUID();
+  await insertRunStatement(ctx, run, id, ctx.var.deps.now()).run();
+  await sendRun(ctx.env, id, delaySeconds);
+  return id;
+}
+
+// ---------------------------------------------------------------------------
+// Pausing links
+// ---------------------------------------------------------------------------
+
+/**
+ * Disables matching links (enabled ones only) and records why. A person must resume a paused link,
+ * which makes them its responsible manager after their own eligibility check.
+ */
+export async function pauseLinks(
+  ctx: ServiceContext,
+  where: { sql: string; params: unknown[] },
+  reason: string,
+  actorUserId: string | null,
+): Promise<number> {
+  const db = ctx.env.DB;
+  const now = ctx.var.deps.now();
+  const { results } = await db
+    .prepare(
+      `UPDATE github_ruleset_links SET enabled = 0, paused_reason = ?1, paused_at = ?2, updated_at = ?2
+       WHERE enabled = 1 AND deleted_at IS NULL AND (${where.sql}) RETURNING id, org_id, ruleset_slug`,
+    )
+    .bind(reason, now, ...where.params)
+    .all<{ id: string; org_id: string; ruleset_slug: string }>();
+  if (results.length > 0) {
+    await db.batch(
+      results.map((link) =>
+        auditStatement(db, {
+          actorUserId,
+          action: 'github.link.pause',
+          targetType: 'github_link',
+          targetId: link.id,
+          metadata: { orgId: link.org_id, rulesetSlug: link.ruleset_slug, reason },
+          now,
+        }),
+      ),
+    );
+  }
+  return results.length;
+}
+
+// ---------------------------------------------------------------------------
+// Webhook events
+// ---------------------------------------------------------------------------
+
+interface PushPayload {
+  ref?: string;
+  after?: string;
+  deleted?: boolean;
+  repository?: { id?: number };
+  installation?: { id?: number };
+  head_commit?: { message?: string } | null;
+  commits?: Array<{ added?: string[]; modified?: string[]; removed?: string[] }>;
+}
+
+interface ReleasePayload {
+  action?: string;
+  release?: Partial<GitHubRelease>;
+  repository?: { id?: number };
+  installation?: { id?: number };
+}
+
+interface InstallationPayload {
+  action?: string;
+  installation?: {
+    id?: number;
+    account?: { login?: string; id?: number; type?: string } | null;
+    suspended_at?: string | null;
+  };
+  repositories_removed?: Array<{ id?: number }>;
+}
+
+const ZERO_SHA = /^0+$/;
+const SHA = /^[0-9a-f]{40}$/;
+/** GitHub lists at most 20 commits in a push payload; beyond that, file lists are incomplete. */
+const PUSH_COMMIT_LIST_LIMIT = 20;
+
+export interface WebhookResult {
+  event: string;
+  runs: string[];
+  ignored?: string;
+}
+
+function matchesReleaseBranch(target: string | undefined, branch: string): boolean {
+  return !!target && (target === branch || SHA.test(target));
+}
+
+/**
+ * Applies a verified webhook delivery. Deliveries are de-duplicated by `X-GitHub-Delivery` in the
+ * same D1 transaction that creates the runs, so a redelivery never creates a second run.
+ */
+export async function handleWebhookEvent(
+  ctx: ServiceContext,
+  event: string,
+  deliveryId: string,
+  payload: unknown,
+): Promise<WebhookResult> {
+  const db = ctx.env.DB;
+  const now = ctx.var.deps.now();
+  const seen = await db
+    .prepare('SELECT 1 AS hit FROM github_webhook_deliveries WHERE delivery_id = ?')
+    .bind(deliveryId)
+    .first<number>('hit');
+  if (seen) return { event, runs: [], ignored: 'duplicate_delivery' };
+  const recordDelivery = db
+    .prepare('INSERT INTO github_webhook_deliveries (delivery_id, event, received_at) VALUES (?, ?, ?)')
+    .bind(deliveryId, event, now);
+
+  if (event === 'installation' || event === 'installation_repositories') {
+    await db.batch([recordDelivery]);
+    await applyInstallationEvent(ctx, event, payload as InstallationPayload);
+    return { event, runs: [] };
+  }
+
+  const runs: NewRun[] = [];
+  if (event === 'push') {
+    const push = payload as PushPayload;
+    const branch = push.ref?.startsWith('refs/heads/') ? push.ref.slice('refs/heads/'.length) : null;
+    const sha = push.after ?? '';
+    if (!branch || push.deleted || !SHA.test(sha) || ZERO_SHA.test(sha)) {
+      await db.batch([recordDelivery]);
+      return { event, runs: [], ignored: 'not_a_branch_update' };
+    }
+    const { results: links } = await db
+      .prepare(
+        `SELECT * FROM github_ruleset_links WHERE repository_id = ? AND installation_id = ?
+           AND trigger_event = 'push' AND branch = ? AND enabled = 1 AND deleted_at IS NULL`,
+      )
+      .bind(push.repository?.id ?? -1, push.installation?.id ?? -1, branch)
+      .all<GitHubLinkRow>();
+    const commits = push.commits ?? [];
+    const changed =
+      commits.length > 0 && commits.length < PUSH_COMMIT_LIST_LIMIT
+        ? commits.flatMap((commit) => [
+            ...(commit.added ?? []),
+            ...(commit.modified ?? []),
+            ...(commit.removed ?? []),
+          ])
+        : null;
+    for (const link of links) {
+      // A complete file list that never touches the directory cannot change the ruleset.
+      if (changed && !changed.some((file) => touchesDirectory(file, link.directory))) continue;
+      runs.push({
+        link,
+        source: 'push',
+        deliveryId,
+        eventSha: sha,
+        commitMessage: push.head_commit?.message ?? null,
+      });
+    }
+  } else if (event === 'release') {
+    const { action, release, repository, installation } = payload as ReleasePayload;
+    if (action !== 'published' || !release?.tag_name || release.draft || release.prerelease) {
+      await db.batch([recordDelivery]);
+      return { event, runs: [], ignored: 'not_a_published_release' };
+    }
+    const { results: links } = await db
+      .prepare(
+        `SELECT * FROM github_ruleset_links WHERE repository_id = ? AND installation_id = ?
+           AND trigger_event = 'release' AND enabled = 1 AND deleted_at IS NULL`,
+      )
+      .bind(repository?.id ?? -1, installation?.id ?? -1)
+      .all<GitHubLinkRow>();
+    const target = release.target_commitish ?? '';
+    const publishedAt = release.published_at ? Date.parse(release.published_at) : now;
+    for (const link of links) {
+      // Releases cut from another branch do not belong to this link.
+      if (!matchesReleaseBranch(target, link.branch)) continue;
+      runs.push({
+        link,
+        source: 'release',
+        deliveryId,
+        releaseTag: release.tag_name,
+        releasePublishedAt: Number.isFinite(publishedAt) ? publishedAt : now,
+      });
+    }
+  } else {
+    await db.batch([recordDelivery]);
+    return { event, runs: [], ignored: 'event_not_used' };
+  }
+
+  const ids = runs.map(() => crypto.randomUUID());
+  try {
+    await db.batch([recordDelivery, ...runs.map((run, i) => insertRunStatement(ctx, run, ids[i]!, now))]);
+  } catch (error) {
+    // A concurrent redelivery won the race.
+    if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
+      return { event, runs: [], ignored: 'duplicate_delivery' };
+    }
+    throw error;
+  }
+  for (const id of ids) await sendRun(ctx.env, id, WEBHOOK_DELAY_SECONDS);
+  return { event, runs: ids };
+}
+
+async function applyInstallationEvent(
+  ctx: ServiceContext,
+  event: string,
+  payload: InstallationPayload,
+): Promise<void> {
+  const installationId = payload.installation?.id;
+  if (typeof installationId !== 'number') return;
+  const now = ctx.var.deps.now();
+  const account = payload.installation?.account;
+  if (event === 'installation') {
+    const action = payload.action;
+    await ctx.env.DB.prepare(
+      `INSERT INTO github_installations (installation_id, account_login, account_id, account_type,
+         suspended_at, deleted_at, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+       ON CONFLICT (installation_id) DO UPDATE SET
+         account_login = excluded.account_login, account_id = excluded.account_id,
+         account_type = excluded.account_type, suspended_at = excluded.suspended_at,
+         deleted_at = excluded.deleted_at, updated_at = excluded.updated_at`,
+    )
+      .bind(
+        installationId,
+        account?.login ?? '',
+        account?.id ?? null,
+        account?.type ?? '',
+        action === 'suspend' ? now : null,
+        action === 'deleted' ? now : null,
+        now,
+      )
+      .run();
+    if (action === 'deleted' || action === 'suspend') {
+      await pauseLinks(
+        ctx,
+        { sql: 'installation_id = ?3', params: [installationId] },
+        action === 'deleted' ? 'installation_removed' : 'installation_suspended',
+        null,
+      );
+    }
+    return;
+  }
+  if (payload.action === 'removed') {
+    for (const repository of payload.repositories_removed ?? []) {
+      if (typeof repository.id !== 'number') continue;
+      await pauseLinks(
+        ctx,
+        { sql: 'installation_id = ?3 AND repository_id = ?4', params: [installationId, repository.id] },
+        'repository_removed',
+        null,
+      );
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reading the repository
+// ---------------------------------------------------------------------------
+
+interface RepoReader {
+  token: string;
+  base: string;
+  repository: GitHubRepository;
+}
+
+async function openRepository(
+  ctx: ServiceContext,
+  config: GitHubConfig,
+  link: GitHubLinkRow,
+): Promise<RepoReader> {
+  const installation = await ctx.env.DB.prepare(
+    'SELECT suspended_at, deleted_at FROM github_installations WHERE installation_id = ?',
+  )
+    .bind(link.installation_id)
+    .first<{ suspended_at: number | null; deleted_at: number | null }>();
+  if (installation?.deleted_at) {
+    throw new SyncError('installation_removed', 'The GitHub App was uninstalled from this account', { pause: true });
+  }
+  if (installation?.suspended_at) {
+    throw new SyncError('installation_suspended', 'The GitHub App installation is suspended', { pause: true });
+  }
+  let token: string;
+  try {
+    token = await installationToken(ctx.var.deps, config, link.installation_id, link.repository_id);
+  } catch (error) {
+    if (error instanceof GitHubError && !error.retryable) {
+      // The installation or its access to the repository is gone.
+      throw new SyncError(
+        'repository_access_lost',
+        'The GitHub App can no longer read this repository; reinstall it or grant it access again',
+        { pause: true },
+      );
+    }
+    throw error;
+  }
+  const repository = await githubRequest<GitHubRepository>(ctx.var.deps, `/repositories/${link.repository_id}`, { token });
+  if (repository.id !== link.repository_id) {
+    throw new SyncError('repository_mismatch', 'GitHub returned a different repository', { pause: true });
+  }
+  return { token, base: `/repos/${encodePath(repository.full_name)}`, repository };
+}
+
+const get = <T>(ctx: ServiceContext, reader: RepoReader, path: string) =>
+  githubRequest<T>(ctx.var.deps, `${reader.base}${path}`, { token: reader.token });
+
+/** The commit a ref points to, following annotated tags. */
+async function resolveRef(ctx: ServiceContext, reader: RepoReader, ref: string): Promise<string> {
+  let object: { type: string; sha: string };
+  try {
+    ({ object } = await get<{ object: { type: string; sha: string } }>(ctx, reader, `/git/ref/${encodePath(ref)}`));
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) {
+      throw new SyncError('ref_not_found', `${ref} does not exist in ${reader.repository.full_name}`);
+    }
+    throw error;
+  }
+  for (let depth = 0; object.type === 'tag' && depth < 5; depth += 1) {
+    ({ object } = await get<{ object: { type: string; sha: string } }>(ctx, reader, `/git/tags/${object.sha}`));
+  }
+  if (object.type !== 'commit' || !SHA.test(object.sha)) {
+    throw new SyncError('ref_not_a_commit', `${ref} does not point to a commit`);
+  }
+  return object.sha;
+}
+
+/** The tree SHA of `directory` at `commitSha`. */
+async function directoryTree(
+  ctx: ServiceContext,
+  reader: RepoReader,
+  commitSha: string,
+  directory: string,
+): Promise<{ treeSha: string; message: string }> {
+  const commit = await get<{ tree: { sha: string }; message?: string }>(ctx, reader, `/git/commits/${commitSha}`);
+  let treeSha = commit.tree.sha;
+  for (const segment of directory === '' ? [] : directory.split('/')) {
+    const tree = await get<GitHubTree>(ctx, reader, `/git/trees/${treeSha}`);
+    const entry = tree.tree.find((e) => e.path === segment && e.type === 'tree');
+    if (!entry) {
+      throw new SyncError('directory_not_found', `${directory}/ does not exist at ${commitSha.slice(0, 7)}`);
+    }
+    treeSha = entry.sha;
+  }
+  return { treeSha, message: commit.message ?? '' };
+}
+
+/** Reads the balancing files under a tree, by blob SHA, within the bundle limits. */
+async function readBalancingFiles(
+  ctx: ServiceContext,
+  reader: RepoReader,
+  treeSha: string,
+): Promise<BalancingFileMap> {
+  const tree = await get<GitHubTree>(ctx, reader, `/git/trees/${treeSha}?recursive=1`);
+  if (tree.truncated) {
+    throw new SyncError('tree_too_large', 'The directory has too many entries for GitHub to list; use a smaller directory');
+  }
+  // Symbolic links (mode 120000) and submodules are never followed.
+  const blobs = tree.tree.filter((e) => e.type === 'blob' && e.mode !== '120000' && isBalancingPath(e.path));
+  if (!blobs.some((e) => e.path === 'manifest.yaml')) {
+    throw new SyncError('missing_manifest', 'The directory has no manifest.yaml');
+  }
+  if (blobs.length > MAX_SYNC_FILES) {
+    throw new SyncError('too_many_files', `The directory has more than ${MAX_SYNC_FILES} balancing files`);
+  }
+  let total = 0;
+  for (const blob of blobs) {
+    const size = blob.size ?? 0;
+    if (size > BUNDLE_LIMITS.maxFileBytes) {
+      throw new SyncError('file_too_large', `${blob.path} exceeds ${BUNDLE_LIMITS.maxFileBytes} bytes`);
+    }
+    total += size;
+  }
+  if (total > BUNDLE_LIMITS.maxTotalBytes) {
+    throw new SyncError('bundle_too_large', `The balancing files exceed ${BUNDLE_LIMITS.maxTotalBytes} bytes`);
+  }
+
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const files: BalancingFileMap = {};
+  const CONCURRENCY = 6;
+  for (let i = 0; i < blobs.length; i += CONCURRENCY) {
+    await Promise.all(
+      blobs.slice(i, i + CONCURRENCY).map(async (entry) => {
+        const blob = await get<{ content?: string; encoding?: string; size?: number }>(ctx, reader, `/git/blobs/${entry.sha}`);
+        const bytes = blob.encoding === 'base64' ? decodeBase64((blob.content ?? '').replace(/\s+/g, '')) : null;
+        if (!bytes || bytes.byteLength > BUNDLE_LIMITS.maxFileBytes) {
+          throw new SyncError('invalid_blob', `${entry.path} could not be read`);
+        }
+        try {
+          files[entry.path] = decoder.decode(bytes);
+        } catch {
+          throw new SyncError('invalid_encoding', `${entry.path} is not valid UTF-8 text`);
+        }
+      }),
+    );
+  }
+  return files;
+}
+
+// ---------------------------------------------------------------------------
+// Gatekeeping
+// ---------------------------------------------------------------------------
+
+const loadOrg = (ctx: ServiceContext, orgId: string) =>
+  ctx.env.DB.prepare('SELECT * FROM organizations WHERE id = ?').bind(orgId).first<OrgRow>();
+
+/**
+ * The organization must be active and represented, and the link's responsible person must still be
+ * an owner or manager who meets the publishing requirements. Otherwise the link pauses.
+ */
+async function requireSyncAllowed(
+  ctx: ServiceContext,
+  link: GitHubLinkRow,
+): Promise<{ org: OrgRow; responsible: UserRow; role: OrgRole }> {
+  const org = await loadOrg(ctx, link.org_id);
+  if (!org) throw new SyncError('org_missing', 'The organization no longer exists', { pause: true });
+  if (org.suspended_at !== null) {
+    throw new SyncError('org_suspended', 'The organization is suspended', { pause: true });
+  }
+  const responsible = link.responsible_user_id
+    ? await ctx.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(link.responsible_user_id).first<UserRow>()
+    : null;
+  const role = responsible && (await membershipRole(ctx.env.DB, org.id, responsible.id));
+  if (!responsible || !role || !ORG_MANAGERS.includes(role)) {
+    throw new SyncError(
+      'responsible_not_manager',
+      'The person responsible for this link is no longer an owner or manager of the organization',
+      { pause: true },
+    );
+  }
+  try {
+    await requireOrgWriteEligible(ctx, { user: responsible, org, role }, { publishes: true });
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw new SyncError(
+        error.code === 'org_representative_recheck_required' ? error.code : 'responsible_ineligible',
+        error.message,
+        { pause: true },
+      );
+    }
+    throw error;
+  }
+  return { org, responsible, role };
+}
+
+// ---------------------------------------------------------------------------
+// Processing one run
+// ---------------------------------------------------------------------------
+
+export type RunOutcome = { kind: 'done'; status?: GitHubRunStatus } | { kind: 'retry'; delaySeconds: number };
+
+async function finishRun(
+  ctx: ServiceContext,
+  runId: string,
+  status: GitHubRunStatus,
+  fields: Partial<
+    Pick<
+      GitHubRunRow,
+      | 'error_code'
+      | 'error_message'
+      | 'diagnostics_json'
+      | 'version_tag'
+      | 'version_id'
+      | 'base_version_id'
+      | 'approval_reasons_json'
+      | 'review_json'
+      | 'diff_json'
+      | 'staging_r2_key'
+      | 'decided_by_user_id'
+      | 'decided_at'
+      | 'superseded_by_run_id'
+    >
+  > = {},
+): Promise<void> {
+  const now = ctx.var.deps.now();
+  const entries = Object.entries(fields);
+  const terminal = status !== 'awaiting_approval' && status !== 'queued' && status !== 'running';
+  await ctx.env.DB.prepare(
+    `UPDATE github_sync_runs SET status = ?1, updated_at = ?2, finished_at = ?3
+       ${entries.map(([key], i) => `, ${key} = ?${i + 5}`).join('')}
+     WHERE id = ?4 AND status != 'cancelled'`,
+  )
+    .bind(status, now, terminal ? now : null, runId, ...entries.map(([, value]) => value ?? null))
+    .run();
+}
+
+/** Marks other queued runs of the link (and older approvals) as covered by `runId`. */
+async function supersedeOthers(
+  ctx: ServiceContext,
+  link: GitHubLinkRow,
+  runId: string,
+  statuses: GitHubRunStatus[],
+  extraSql = '',
+  extraParams: unknown[] = [],
+): Promise<void> {
+  const now = ctx.var.deps.now();
+  const { results } = await ctx.env.DB.prepare(
+    `UPDATE github_sync_runs SET status = 'superseded', superseded_by_run_id = ?1, updated_at = ?2,
+       finished_at = ?2
+     WHERE link_id = ?3 AND id != ?1 AND status IN (${statuses.map((s) => `'${s}'`).join(', ')})
+       ${extraSql}
+     RETURNING staging_r2_key`,
+  )
+    .bind(runId, now, link.id, ...extraParams)
+    .all<{ staging_r2_key: string | null }>();
+  const staged = results.map((r) => r.staging_r2_key).filter((key): key is string => key !== null);
+  if (staged.length > 0) await ctx.env.STORAGE.delete(staged);
+}
+
+function changelogFor(compiled: CompiledRuleset, versionTag: string, baseTag: string | null): LocalizedText | undefined {
+  if (versionTag === compiled.version) return undefined;
+  const newest = compiled.changelog[0];
+  return newest && newest.version === baseTag ? newest.body : '';
+}
+
+/** Picks the version tag, or `null` when this exact commit is already published. */
+function chooseVersionTag(
+  compiled: CompiledRuleset,
+  commitSha: string,
+  releaseTag: string | null,
+  existing: Set<string>,
+): { versionTag: string | null; baseTag: string | null } {
+  if (releaseTag !== null) {
+    if (!versionTagSchema.safeParse(releaseTag).success) {
+      throw new SyncError('invalid_version_tag', `The release tag "${releaseTag}" cannot be used as a version tag`);
+    }
+    return { versionTag: existing.has(releaseTag) ? null : releaseTag, baseTag: releaseTag };
+  }
+  const base = compiled.version && versionTagSchema.safeParse(compiled.version).success ? compiled.version : null;
+  if (base && !existing.has(base)) return { versionTag: base, baseTag: base };
+  const suffix = `+gh.${commitSha.slice(0, 7)}`;
+  const candidate = `${(base ?? 'github').slice(0, 64 - suffix.length)}${suffix}`;
+  return { versionTag: existing.has(candidate) ? null : candidate, baseTag: base };
+}
+
+interface Evaluation {
+  files: BalancingFileMap;
+  compiled: CompiledRuleset;
+  diagnostics: ValidationDiagnostic[];
+  liveRow: VersionRow | null;
+  live: CompiledRuleset | null;
+  reasons: GitHubApprovalReason[];
+  review: ReturnType<typeof reviewPublication>;
+  changelogMd: LocalizedText | undefined;
+}
+
+/** Compiles `files` for the link's ruleset and decides whether a person must approve it. */
+async function evaluate(
+  ctx: ServiceContext,
+  org: OrgRow,
+  link: GitHubLinkRow,
+  files: BalancingFileMap,
+  versionTag: string,
+  baseTag: string | null,
+  precompiled: ReturnType<typeof compileFor> = compileFor(link.ruleset_slug, files),
+): Promise<Evaluation> {
+  const { ruleset: compiled, diagnostics } = precompiled;
+  if (!compiled) {
+    throw new SyncError('invalid_ruleset', 'The ruleset has errors', {
+      diagnostics: diagnostics.filter((d) => d.severity === 'error').slice(0, 50),
+    });
+  }
+  const ruleset = await findRuleset(ctx.env.DB, org.id, link.ruleset_slug);
+  const liveRow = ruleset && (await latestVersion(ctx.env.DB, ruleset));
+  const live = liveRow ? await loadCompiled(ctx.env.STORAGE, liveRow) : null;
+  const next = { ...compiled, version: versionTag };
+  const review = reviewPublication(live, next, { diagnostics });
+  const reasons: GitHubApprovalReason[] = [];
+  if (review.acknowledgement.required) reasons.push('review_acknowledgement');
+  // Publishing from GitHub would replace a live Web hotfix: a person decides.
+  if (liveRow?.hotfix_json) reasons.push('hotfix_conflict');
+  return {
+    files,
+    compiled: next,
+    diagnostics,
+    liveRow: liveRow ?? null,
+    live,
+    reasons,
+    review,
+    changelogMd: changelogFor(compiled, versionTag, baseTag),
+  };
+}
+
+async function recordSynced(
+  ctx: ServiceContext,
+  link: GitHubLinkRow,
+  fields: { sha: string; treeSha: string; versionId: string | null; releaseTag: string | null; releasePublishedAt: number | null },
+): Promise<void> {
+  const now = ctx.var.deps.now();
+  await ctx.env.DB.prepare(
+    `UPDATE github_ruleset_links SET last_synced_sha = ?1, last_synced_tree_sha = ?2,
+       last_version_id = COALESCE(?3, last_version_id), last_synced_at = ?4,
+       last_release_tag = COALESCE(?5, last_release_tag),
+       last_release_published_at = COALESCE(?6, last_release_published_at),
+       last_error_code = NULL, last_error_message = NULL, last_checked_at = ?4, updated_at = ?4
+     WHERE id = ?7`,
+  )
+    .bind(fields.sha, fields.treeSha, fields.versionId, now, fields.releaseTag, fields.releasePublishedAt, link.id)
+    .run();
+}
+
+const stagingKey = (link: GitHubLinkRow, runId: string) => `github-staging/${link.org_id}/${runId}/source.zip`;
+
+async function syncRun(ctx: ServiceContext, link: GitHubLinkRow, run: GitHubRunRow): Promise<GitHubRunStatus> {
+  const db = ctx.env.DB;
+  const config = githubConfig(ctx.env);
+  if (!config) throw new SyncError('github_not_configured', 'The GitHub App is not configured on this server', { retryable: true });
+  const { org, responsible } = await requireSyncAllowed(ctx, link);
+  const reader = await openRepository(ctx, config, link);
+  if (reader.repository.full_name !== link.repository_full_name) {
+    await db
+      .prepare('UPDATE github_ruleset_links SET repository_full_name = ? WHERE id = ?')
+      .bind(reader.repository.full_name, link.id)
+      .run();
+  }
+
+  // Pin the commit.
+  let sha: string;
+  let releaseTag: string | null = null;
+  let releasePublishedAt: number | null = null;
+  if (link.trigger_event === 'push') {
+    // The branch head now, not the SHA in the event: later pushes and out-of-order deliveries all
+    // collapse into the newest state of the branch.
+    sha = await resolveRef(ctx, reader, `heads/${link.branch}`);
+  } else {
+    let release: GitHubRelease;
+    try {
+      release = await get<GitHubRelease>(
+        ctx,
+        reader,
+        run.release_tag ? `/releases/tags/${encodeURIComponent(run.release_tag)}` : '/releases/latest',
+      );
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) {
+        throw new SyncError('release_not_found', run.release_tag ? `Release ${run.release_tag} was not found` : 'The repository has no published release');
+      }
+      throw error;
+    }
+    if (release.draft || release.prerelease) {
+      throw new SyncError('release_not_published', `${release.tag_name} is a draft or a pre-release`);
+    }
+    if (!matchesReleaseBranch(release.target_commitish, link.branch)) {
+      await finishRun(ctx, run.id, 'superseded', { error_code: 'release_branch_mismatch' });
+      return 'superseded';
+    }
+    releaseTag = release.tag_name;
+    releasePublishedAt = release.published_at ? Date.parse(release.published_at) : null;
+    const pendingRelease = await db.prepare(
+      `SELECT MAX(release_published_at) AS at FROM github_sync_runs
+       WHERE link_id = ? AND status = 'awaiting_approval'`,
+    ).bind(link.id).first<number | null>('at');
+    if (releasePublishedAt !== null &&
+        releasePublishedAt < Math.max(link.last_release_published_at ?? 0, pendingRelease ?? 0)) {
+      await finishRun(ctx, run.id, 'superseded', {
+        error_code: 'older_release',
+        error_message: `${releaseTag} is older than a synced or pending release`,
+      });
+      return 'superseded';
+    }
+    sha = await resolveRef(ctx, reader, `tags/${releaseTag}`);
+  }
+  await db
+    .prepare(
+      `UPDATE github_sync_runs SET commit_sha = ?1, release_tag = COALESCE(?2, release_tag),
+         release_published_at = COALESCE(?3, release_published_at), updated_at = ?4 WHERE id = ?5`,
+    )
+    .bind(sha, releaseTag, releasePublishedAt, ctx.var.deps.now(), run.id)
+    .run();
+  // Everything queued for this link until now is covered by this run.
+  await supersedeOthers(
+    ctx,
+    link,
+    run.id,
+    ['queued'],
+    link.trigger_event === 'push'
+      ? 'AND created_at <= ?4'
+      : 'AND created_at <= ?4 AND COALESCE(release_published_at, 0) <= ?5',
+    link.trigger_event === 'push' ? [ctx.var.deps.now()] : [ctx.var.deps.now(), releasePublishedAt ?? 0],
+  );
+
+  const { treeSha, message } = await directoryTree(ctx, reader, sha, link.directory);
+  await db
+    .prepare('UPDATE github_sync_runs SET tree_sha = ?, commit_message = COALESCE(commit_message, ?) WHERE id = ?')
+    .bind(treeSha, message.split('\n')[0]!.slice(0, 200), run.id)
+    .run();
+
+  const ruleset = await findRuleset(db, org.id, link.ruleset_slug);
+  const liveRow = ruleset && (await latestVersion(db, ruleset));
+  const synced = { sha, treeSha, releaseTag, releasePublishedAt };
+  if (treeSha === link.last_synced_tree_sha && liveRow && liveRow.id === link.last_version_id) {
+    await supersedeOthers(ctx, link, run.id, ['awaiting_approval']);
+    await recordSynced(ctx, link, { ...synced, versionId: null });
+    await finishRun(ctx, run.id, 'unchanged');
+    return 'unchanged';
+  }
+
+  const files = await readBalancingFiles(ctx, reader, treeSha);
+  let sourceHash: string;
+  try {
+    sourceHash = await sha256Hex(packBundleZip(files) as Uint8Array<ArrayBuffer>);
+  } catch (error) {
+    if (error instanceof BundleError) throw new SyncError(error.code, error.message);
+    throw error;
+  }
+  // Same files as the live version (and no hotfix on top): nothing to publish.
+  if (liveRow && !liveRow.hotfix_json && liveRow.content_hash === sourceHash) {
+    await supersedeOthers(ctx, link, run.id, ['awaiting_approval']);
+    await recordSynced(ctx, link, { ...synced, versionId: liveRow.id });
+    await finishRun(ctx, run.id, 'unchanged', { version_tag: liveRow.version_tag, version_id: liveRow.id });
+    return 'unchanged';
+  }
+
+  const existingTags = new Set(ruleset ? (await listVersions(db, ruleset.id)).map((v) => v.version_tag) : []);
+  const compileResult = compileFor(link.ruleset_slug, files);
+  if (!compileResult.ruleset) {
+    throw new SyncError('invalid_ruleset', 'The ruleset has errors', {
+      diagnostics: compileResult.diagnostics.filter((d) => d.severity === 'error').slice(0, 50),
+    });
+  }
+  const { versionTag, baseTag } = chooseVersionTag(compileResult.ruleset, sha, releaseTag, existingTags);
+  if (versionTag === null) {
+    await supersedeOthers(ctx, link, run.id, ['awaiting_approval']);
+    await recordSynced(ctx, link, { ...synced, versionId: null });
+    await finishRun(ctx, run.id, 'unchanged', { error_code: 'version_already_published' });
+    return 'unchanged';
+  }
+
+  const evaluation = await evaluate(ctx, org, link, files, versionTag, baseTag, compileResult);
+  if (evaluation.reasons.length > 0) {
+    const key = stagingKey(link, run.id);
+    await ctx.env.STORAGE.put(key, packBundleZip(files), { httpMetadata: { contentType: 'application/zip' } });
+    await finishRun(ctx, run.id, 'awaiting_approval', {
+      version_tag: versionTag,
+      base_version_id: evaluation.liveRow?.id ?? null,
+      approval_reasons_json: JSON.stringify(evaluation.reasons),
+      review_json: storableJson(evaluation.review),
+      diff_json: evaluation.live ? storableJson(diffCompiledRulesets(evaluation.live, evaluation.compiled)) : null,
+      staging_r2_key: key,
+    });
+    // Only the newest change can be approved.
+    await supersedeOthers(ctx, link, run.id, ['awaiting_approval']);
+    await auditStatement(db, {
+      actorUserId: null,
+      action: 'github.sync.await_approval',
+      targetType: 'github_link',
+      targetId: link.id,
+      metadata: { orgSlug: org.slug, rulesetSlug: link.ruleset_slug, runId: run.id, commitSha: sha, reasons: evaluation.reasons },
+      now: ctx.var.deps.now(),
+    }).run();
+    return 'awaiting_approval';
+  }
+
+  const result = await publishGitHubVersion(ctx, {
+    org,
+    link,
+    run,
+    files,
+    versionTag,
+    changelogMd: evaluation.changelogMd,
+    actorUserId: responsible.id,
+    expectedLiveVersionId: evaluation.liveRow?.id ?? null,
+    acknowledgement: undefined,
+    repositoryFullName: reader.repository.full_name,
+    commitSha: sha,
+  });
+  await recordSynced(ctx, link, { ...synced, versionId: result.version.id });
+  await finishRun(ctx, run.id, 'published', { version_tag: result.version.versionTag, version_id: result.version.id });
+  await supersedeOthers(ctx, link, run.id, ['awaiting_approval']);
+  return 'published';
+}
+
+async function publishGitHubVersion(
+  ctx: ServiceContext,
+  input: {
+    org: OrgRow;
+    link: GitHubLinkRow;
+    run: GitHubRunRow;
+    files: BalancingFileMap;
+    versionTag: string;
+    changelogMd: LocalizedText | undefined;
+    actorUserId: string;
+    expectedLiveVersionId: string | null;
+    acknowledgement: string | undefined;
+    repositoryFullName: string;
+    commitSha: string;
+    approved?: boolean;
+  },
+) {
+  try {
+    return await publishVersion(ctx, {
+      files: input.files,
+      org: input.org,
+      rulesetSlug: input.link.ruleset_slug,
+      actorUserId: input.actorUserId,
+      via: 'github',
+      versionTag: input.versionTag,
+      ...(input.changelogMd !== undefined && { changelogMd: input.changelogMd }),
+      acknowledgeNewlyAllowed: input.acknowledgement,
+      expectedLiveVersionId: input.expectedLiveVersionId,
+      githubRunId: input.run.id,
+      auditMetadata: {
+        github: {
+          linkId: input.link.id,
+          runId: input.run.id,
+          repository: input.repositoryFullName,
+          repositoryId: input.link.repository_id,
+          commitSha: input.commitSha,
+          source: input.run.source,
+          ...(input.approved && { approved: true }),
+        },
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError) || input.approved) throw error;
+    // The live version changed between the check and the write: evaluate again.
+    if (['publish_conflict', 'review_acknowledgement_required', 'version_exists'].includes(error.code)) {
+      throw new SyncError(error.code, error.message, { retryable: true, retryAfterSeconds: 30 });
+    }
+    throw new SyncError(error.code, error.message, {
+      diagnostics: Array.isArray(error.details.diagnostics)
+        ? (error.details.diagnostics as ValidationDiagnostic[]).slice(0, 50)
+        : undefined,
+    });
+  }
+}
+
+const backoffSeconds = (attempt: number) => Math.min(30 * 2 ** attempt, 900);
+
+/**
+ * Processes one queued run. Returns whether the queue should retry the message later. Safe to call
+ * twice for the same run: finished runs are left alone, and a lease keeps one link to one consumer.
+ */
+export async function processRun(ctx: ServiceContext, runId: string): Promise<RunOutcome> {
+  const db = ctx.env.DB;
+  const now = ctx.var.deps.now();
+  const run = await getRun(ctx, runId);
+  if (!run || run.status !== 'queued') return { kind: 'done' };
+  const link = await getLink(ctx, run.link_id);
+  if (!link || link.deleted_at !== null || link.enabled !== 1) {
+    await finishRun(ctx, run.id, 'cancelled', {
+      error_code: link && link.deleted_at === null ? 'link_paused' : 'link_deleted',
+      error_message: link && link.deleted_at === null ? 'The link is paused' : 'The link was removed',
+    });
+    return { kind: 'done', status: 'cancelled' };
+  }
+  const leased = await db
+    .prepare(
+      `UPDATE github_ruleset_links SET lock_run_id = ?1, lock_expires_at = ?2
+       WHERE id = ?3 AND (lock_run_id IS NULL OR lock_expires_at < ?4) RETURNING id`,
+    )
+    .bind(run.id, now + LOCK_MS, link.id, now)
+    .first();
+  if (!leased) return { kind: 'retry', delaySeconds: 30 };
+
+  const attempt = run.attempts + 1;
+  try {
+    const claimed = await db
+      .prepare(
+        "UPDATE github_sync_runs SET status = 'running', attempts = ?1, updated_at = ?2 WHERE id = ?3 AND status = 'queued' RETURNING id",
+      )
+      .bind(attempt, now, run.id)
+      .first();
+    if (!claimed) return { kind: 'done' };
+    const status = await syncRun(ctx, link, { ...run, attempts: attempt });
+    return { kind: 'done', status };
+  } catch (error) {
+    const sync =
+      error instanceof SyncError
+        ? error
+        : error instanceof GitHubError
+          ? new SyncError(error.code, error.message, {
+              retryable: error.retryable,
+              retryAfterSeconds: error.retryAfterSeconds,
+            })
+          : new SyncError('internal_error', 'Unexpected error while syncing', { retryable: true });
+    if (!(error instanceof SyncError) && !(error instanceof GitHubError)) console.error(error);
+    if (sync.options.retryable && attempt < MAX_ATTEMPTS) {
+      await db
+        .prepare(
+          `UPDATE github_sync_runs SET status = 'queued', error_code = ?1, error_message = ?2,
+             updated_at = ?3 WHERE id = ?4 AND status = 'running'`,
+        )
+        .bind(sync.code, sync.message.slice(0, 500), ctx.var.deps.now(), run.id)
+        .run();
+      return { kind: 'retry', delaySeconds: sync.options.retryAfterSeconds ?? backoffSeconds(attempt) };
+    }
+    await finishRun(ctx, run.id, 'failed', {
+      error_code: sync.code,
+      error_message: sync.message.slice(0, 500),
+      diagnostics_json: sync.options.diagnostics ? storableJson(sync.options.diagnostics) : null,
+    });
+    await db
+      .prepare(
+        'UPDATE github_ruleset_links SET last_error_code = ?, last_error_message = ?, updated_at = ? WHERE id = ?',
+      )
+      .bind(sync.code, sync.message.slice(0, 500), ctx.var.deps.now(), link.id)
+      .run();
+    if (sync.options.pause) {
+      await pauseLinks(ctx, { sql: 'id = ?3', params: [link.id] }, sync.code, null);
+    }
+    return { kind: 'done', status: 'failed' };
+  } finally {
+    await db
+      .prepare('UPDATE github_ruleset_links SET lock_run_id = NULL, lock_expires_at = NULL WHERE id = ? AND lock_run_id = ?')
+      .bind(link.id, run.id)
+      .run();
+  }
+}
+
+/** Minimal shapes of the Workers queue types, so that tests can drive the consumer directly. */
+export interface SyncQueueMessage {
+  body: { runId?: unknown };
+  ack(): void;
+  retry(options?: { delaySeconds?: number }): void;
+}
+
+export async function handleSyncBatch(
+  messages: readonly SyncQueueMessage[],
+  env: Env,
+  deps: AppDeps,
+): Promise<void> {
+  const ctx = serviceContext(env, deps);
+  for (const message of messages) {
+    const runId = message.body?.runId;
+    if (typeof runId !== 'string') {
+      message.ack();
+      continue;
+    }
+    try {
+      const outcome = await processRun(ctx, runId);
+      if (outcome.kind === 'retry') message.retry({ delaySeconds: outcome.delaySeconds });
+      else message.ack();
+    } catch (error) {
+      console.error('GitHub sync run failed unexpectedly', runId, error);
+      message.retry({ delaySeconds: 60 });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Approval
+// ---------------------------------------------------------------------------
+
+export interface Decision {
+  run: GitHubRunRow;
+  link: GitHubLinkRow;
+  org: OrgRow;
+  user: UserRow;
+  acknowledgement?: string;
+  overrideHotfix?: boolean;
+}
+
+/**
+ * Publishes a run that waits for approval, from the files staged when it was reviewed. If the live
+ * version changed since, the run is re-reviewed against it and the approver must look again.
+ */
+export async function approveRun(ctx: ServiceContext, decision: Decision) {
+  const { run, link, org, user } = decision;
+  const db = ctx.env.DB;
+  if (run.status !== 'awaiting_approval' || !run.staging_r2_key || !run.version_tag) {
+    throw new ApiError(409, 'run_not_awaiting_approval', 'This sync is not waiting for approval');
+  }
+  if (link.deleted_at !== null || link.enabled !== 1) {
+    throw new ApiError(409, 'link_paused', 'Resume the GitHub link before approving its changes');
+  }
+  try {
+    await requireSyncAllowed(ctx, link);
+  } catch (error) {
+    if (!(error instanceof SyncError)) throw error;
+    if (error.options.pause) await pauseLinks(ctx, { sql: 'id = ?3', params: [link.id] }, error.code, null);
+    throw new ApiError(403, error.code, error.message);
+  }
+  const staged = await ctx.env.STORAGE.get(run.staging_r2_key);
+  if (!staged) throw new ApiError(409, 'staging_missing', 'The reviewed files are no longer available; sync again');
+  const files = unpackBundleZip(new Uint8Array(await staged.arrayBuffer()));
+  const compileResult = compileFor(link.ruleset_slug, files);
+  const compiled = compileResult.ruleset;
+  if (!compiled) throw new ApiError(409, 'staging_invalid', 'The reviewed files no longer compile; sync again');
+  const baseTag = run.release_tag ?? (compiled.version && run.version_tag.startsWith(compiled.version) ? compiled.version : null);
+  const evaluation = await evaluate(ctx, org, link, files, run.version_tag, baseTag, compileResult);
+
+  if ((evaluation.liveRow?.id ?? null) !== run.base_version_id) {
+    // Someone published meanwhile: store the new review and ask again.
+    await db
+      .prepare(
+        `UPDATE github_sync_runs SET base_version_id = ?1, approval_reasons_json = ?2, review_json = ?3,
+           diff_json = ?4, updated_at = ?5 WHERE id = ?6 AND status = 'awaiting_approval'`,
+      )
+      .bind(
+        evaluation.liveRow?.id ?? null,
+        JSON.stringify(evaluation.reasons),
+        storableJson(evaluation.review),
+        evaluation.live ? storableJson(diffCompiledRulesets(evaluation.live, evaluation.compiled)) : null,
+        ctx.var.deps.now(),
+        run.id,
+      )
+      .run();
+    throw new ApiError(409, 'review_changed', 'The live version changed; review the changes again', {
+      review: evaluation.review,
+      approvalReasons: evaluation.reasons,
+    });
+  }
+  if (evaluation.reasons.includes('hotfix_conflict') && !decision.overrideHotfix) {
+    throw new ApiError(
+      409,
+      'hotfix_override_required',
+      'A Web hotfix is live: confirm that this GitHub version replaces it',
+      { approvalReasons: evaluation.reasons },
+    );
+  }
+
+  // Claim the run, so that two approvals cannot both publish it.
+  const claimed = await db
+    .prepare(
+      `UPDATE github_sync_runs SET status = 'running', decided_by_user_id = ?1, decided_at = ?2,
+         updated_at = ?2 WHERE id = ?3 AND status = 'awaiting_approval' RETURNING id`,
+    )
+    .bind(user.id, ctx.var.deps.now(), run.id)
+    .first();
+  if (!claimed) throw new ApiError(409, 'run_not_awaiting_approval', 'This sync is not waiting for approval');
+
+  let result: Awaited<ReturnType<typeof publishVersion>>;
+  try {
+    result = await publishGitHubVersion(ctx, {
+      org,
+      link,
+      run,
+      files,
+      versionTag: run.version_tag,
+      changelogMd: evaluation.changelogMd,
+      actorUserId: user.id,
+      expectedLiveVersionId: run.base_version_id,
+      acknowledgement: decision.acknowledgement,
+      repositoryFullName: link.repository_full_name,
+      commitSha: run.commit_sha ?? '',
+      approved: true,
+    });
+  } catch (error) {
+    // Back to waiting: the approver can read the reason and try again.
+    await db
+      .prepare(
+        `UPDATE github_sync_runs SET status = 'awaiting_approval', decided_by_user_id = NULL,
+           decided_at = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
+      )
+      .bind(ctx.var.deps.now(), run.id)
+      .run();
+    throw error;
+  }
+  await finishRun(ctx, run.id, 'published', {
+    version_tag: result.version.versionTag,
+    version_id: result.version.id,
+    staging_r2_key: null,
+    decided_by_user_id: user.id,
+    decided_at: ctx.var.deps.now(),
+  });
+  await ctx.env.STORAGE.delete(run.staging_r2_key);
+  if (run.commit_sha && run.tree_sha) {
+    await recordSynced(ctx, link, {
+      sha: run.commit_sha,
+      treeSha: run.tree_sha,
+      versionId: result.version.id,
+      releaseTag: run.release_tag,
+      releasePublishedAt: run.release_published_at,
+    });
+  }
+  await auditStatement(db, {
+    actorUserId: user.id,
+    action: 'github.sync.approve',
+    targetType: 'github_link',
+    targetId: link.id,
+    metadata: {
+      orgSlug: org.slug,
+      rulesetSlug: link.ruleset_slug,
+      runId: run.id,
+      commitSha: run.commit_sha,
+      versionTag: result.version.versionTag,
+      reasons: evaluation.reasons,
+      overrideHotfix: decision.overrideHotfix === true,
+    },
+    now: ctx.var.deps.now(),
+  }).run();
+  return result;
+}
+
+export async function rejectRun(ctx: ServiceContext, decision: Decision & { reason?: string }) {
+  const { run, link, org, user } = decision;
+  const now = ctx.var.deps.now();
+  const rejected = await ctx.env.DB.prepare(
+    `UPDATE github_sync_runs SET status = 'rejected', decided_by_user_id = ?1, decided_at = ?2,
+       updated_at = ?2, finished_at = ?2, staging_r2_key = NULL, error_message = ?3
+     WHERE id = ?4 AND status = 'awaiting_approval' RETURNING id`,
+  )
+    .bind(user.id, now, decision.reason ? decision.reason.slice(0, 500) : null, run.id)
+    .first();
+  if (!rejected) throw new ApiError(409, 'run_not_awaiting_approval', 'This sync is not waiting for approval');
+  if (run.staging_r2_key) await ctx.env.STORAGE.delete(run.staging_r2_key);
+  await auditStatement(ctx.env.DB, {
+    actorUserId: user.id,
+    action: 'github.sync.reject',
+    targetType: 'github_link',
+    targetId: link.id,
+    metadata: { orgSlug: org.slug, rulesetSlug: link.ruleset_slug, runId: run.id, commitSha: run.commit_sha },
+    now,
+  }).run();
+}
+
+// ---------------------------------------------------------------------------
+// Hourly recovery
+// ---------------------------------------------------------------------------
+
+export interface RecoveryReport {
+  requeued: number;
+  checked: number;
+  created: number;
+  errors: number;
+}
+
+/**
+ * Runs from the existing hourly cron:
+ * - removes expired grants, old delivery IDs, stale leases and old finished history;
+ * - sends runs again that sat in the queue state for too long (lost message, DLQ, crash);
+ * - compares each enabled link with GitHub and creates a `recovery` run for a missed change.
+ */
+export async function recoverGitHubSync(ctx: ServiceContext): Promise<RecoveryReport> {
+  const db = ctx.env.DB;
+  const now = ctx.var.deps.now();
+  const report: RecoveryReport = { requeued: 0, checked: 0, created: 0, errors: 0 };
+
+  const { results: oldStaging } = await db
+    .prepare(
+      `SELECT staging_r2_key FROM github_sync_runs
+       WHERE staging_r2_key IS NOT NULL AND finished_at IS NOT NULL LIMIT 100`,
+    )
+    .all<{ staging_r2_key: string }>();
+  if (oldStaging.length > 0) await ctx.env.STORAGE.delete(oldStaging.map((r) => r.staging_r2_key));
+  await db.batch([
+    db.prepare('DELETE FROM github_access_grants WHERE expires_at < ?').bind(now),
+    db.prepare('DELETE FROM github_webhook_deliveries WHERE received_at < ?').bind(now - 7 * 24 * 60 * 60_000),
+    db
+      .prepare('UPDATE github_ruleset_links SET lock_run_id = NULL, lock_expires_at = NULL WHERE lock_expires_at < ?')
+      .bind(now),
+    db
+      .prepare(
+        `UPDATE github_sync_runs SET staging_r2_key = NULL
+         WHERE finished_at IS NOT NULL AND staging_r2_key IN (SELECT value FROM json_each(?))`,
+      ).bind(JSON.stringify(oldStaging.map((row) => row.staging_r2_key))),
+    db
+      .prepare(
+        `DELETE FROM github_sync_runs WHERE staging_r2_key IS NULL AND finished_at IS NOT NULL AND finished_at < ?
+           AND status IN ('unchanged', 'superseded', 'cancelled')`,
+      )
+      .bind(now - HISTORY_DAYS * 24 * 60 * 60_000),
+  ]);
+
+  if (!githubConfig(ctx.env)) return report;
+
+  const { results: stuck } = await db
+    .prepare(
+      `UPDATE github_sync_runs SET status = 'queued', updated_at = ?1
+       WHERE id IN (SELECT id FROM github_sync_runs
+                    WHERE status IN ('queued', 'running') AND updated_at < ?2 LIMIT 50)
+       RETURNING id`,
+    )
+    .bind(now, now - STUCK_MS)
+    .all<{ id: string }>();
+  for (const { id } of stuck) {
+    if (await sendRun(ctx.env, id)) report.requeued += 1;
+  }
+
+  const config = githubConfig(ctx.env)!;
+  const { results: links } = await db
+    .prepare(
+      `SELECT l.* FROM github_ruleset_links l JOIN organizations o ON o.id = l.org_id
+       WHERE l.deleted_at IS NULL AND l.enabled = 1 AND o.suspended_at IS NULL
+         AND (l.last_checked_at IS NULL OR l.last_checked_at < ?1)
+         AND NOT EXISTS (SELECT 1 FROM github_sync_runs r
+                         WHERE r.link_id = l.id AND r.status IN ('queued', 'running'))
+       ORDER BY COALESCE(l.last_checked_at, 0) LIMIT ?2`,
+    )
+    .bind(now - RECOVERY_INTERVAL_MS, RECOVERY_BATCH)
+    .all<GitHubLinkRow>();
+  for (const link of links) {
+    report.checked += 1;
+    try {
+      const created = await checkLinkForMissedChange(ctx, config, link);
+      if (created) report.created += 1;
+      await db
+        .prepare('UPDATE github_ruleset_links SET last_checked_at = ? WHERE id = ?')
+        .bind(ctx.var.deps.now(), link.id)
+        .run();
+    } catch (error) {
+      report.errors += 1;
+      const code = error instanceof SyncError || error instanceof GitHubError ? error.code : 'internal_error';
+      const message = error instanceof Error ? error.message.slice(0, 500) : 'Unexpected error';
+      await db
+        .prepare(
+          `UPDATE github_ruleset_links SET last_checked_at = ?1, last_error_code = ?2,
+             last_error_message = ?3 WHERE id = ?4`,
+        )
+        .bind(ctx.var.deps.now(), code, message, link.id)
+        .run();
+      if (error instanceof SyncError && error.options.pause) {
+        await pauseLinks(ctx, { sql: 'id = ?3', params: [link.id] }, error.code, null);
+      }
+    }
+  }
+  return report;
+}
+
+async function checkLinkForMissedChange(
+  ctx: ServiceContext,
+  config: GitHubConfig,
+  link: GitHubLinkRow,
+): Promise<boolean> {
+  const db = ctx.env.DB;
+  const reader = await openRepository(ctx, config, link);
+  if (link.trigger_event === 'push') {
+    const sha = await resolveRef(ctx, reader, `heads/${link.branch}`);
+    const pending = await db.prepare(
+      "SELECT 1 AS hit FROM github_sync_runs WHERE link_id = ? AND status = 'awaiting_approval' LIMIT 1",
+    ).bind(link.id).first<number>('hit');
+    if (!pending && sha === link.last_synced_sha) return false;
+    const known = await db
+      .prepare(
+        `SELECT 1 AS hit FROM github_sync_runs WHERE link_id = ? AND COALESCE(commit_sha, event_sha) = ?2
+           AND status IN ('awaiting_approval', 'rejected', 'failed') LIMIT 1`,
+      )
+      .bind(link.id, sha)
+      .first<number>('hit');
+    if (known) return false;
+    // A commit outside the directory: remember it without a run.
+    const { treeSha } = await directoryTree(ctx, reader, sha, link.directory);
+    if (!pending && treeSha === link.last_synced_tree_sha) {
+      await db
+        .prepare('UPDATE github_ruleset_links SET last_synced_sha = ? WHERE id = ?')
+        .bind(sha, link.id)
+        .run();
+      return false;
+    }
+    await createRun(ctx, { link, source: 'recovery', eventSha: sha });
+    return true;
+  }
+  let release: GitHubRelease;
+  try {
+    release = await get<GitHubRelease>(ctx, reader, '/releases/latest');
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) return false;
+    throw error;
+  }
+  if (!matchesReleaseBranch(release.target_commitish, link.branch)) return false;
+  if (release.tag_name === link.last_release_tag) return false;
+  const known = await db
+    .prepare(`SELECT 1 AS hit FROM github_sync_runs WHERE link_id = ? AND release_tag = ?
+              AND status IN ('awaiting_approval', 'rejected', 'failed', 'superseded') LIMIT 1`)
+    .bind(link.id, release.tag_name)
+    .first<number>('hit');
+  if (known) return false;
+  const publishedAt = release.published_at ? Date.parse(release.published_at) : null;
+  await createRun(ctx, {
+    link,
+    source: 'recovery',
+    releaseTag: release.tag_name,
+    releasePublishedAt: publishedAt !== null && Number.isFinite(publishedAt) ? publishedAt : null,
+  });
+  return true;
+}

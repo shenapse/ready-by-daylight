@@ -4,7 +4,6 @@ import type { VisibilityPolicy } from '@rbd/core';
 import { representativeJson } from './eligibility.js';
 import type {
   AbuseReportRow,
-  ApiKeyRow,
   EphemeralRulesetRow,
   InviteRow,
   OrgRequestRow,
@@ -28,11 +27,20 @@ export interface AuditEntry {
   now: number;
 }
 
-export const auditStatement = (db: D1Database, entry: AuditEntry): D1PreparedStatement =>
+/**
+ * Inserts one audit entry. With `onlyIfExists`, the entry is written only when that SQL `EXISTS`
+ * subquery (numbered parameters from `?8`) finds a row, so that a batch whose main write matched
+ * nothing does not record it.
+ */
+export const auditStatement = (
+  db: D1Database,
+  entry: AuditEntry,
+  onlyIfExists?: { sql: string; params: unknown[] },
+): D1PreparedStatement =>
   db
     .prepare(
       `INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, metadata_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7${onlyIfExists ? ` WHERE EXISTS (${onlyIfExists.sql})` : ''}`,
     )
     .bind(
       crypto.randomUUID(),
@@ -42,6 +50,7 @@ export const auditStatement = (db: D1Database, entry: AuditEntry): D1PreparedSta
       entry.targetId,
       JSON.stringify(entry.metadata ?? {}),
       entry.now,
+      ...(onlyIfExists?.params ?? []),
     );
 
 export interface DiscordProfile {
@@ -205,18 +214,6 @@ export const inviteJson = (invite: InviteRow) => ({
   maxUses: invite.max_uses,
   useCount: invite.use_count,
   createdAt: invite.created_at,
-});
-
-export const apiKeyJson = (key: ApiKeyRow, rulesetSlug: string | null) => ({
-  id: key.id,
-  name: key.name,
-  keyPrefix: key.key_prefix,
-  /** `null` when the key may publish to any ruleset of the organization. */
-  rulesetSlug,
-  expiresAt: key.expires_at,
-  minIntervalSeconds: key.min_interval_seconds,
-  lastUsedAt: key.last_used_at,
-  createdAt: key.created_at,
 });
 
 /** The stored policy. `allow_data_download` has its own column, which is authoritative. */

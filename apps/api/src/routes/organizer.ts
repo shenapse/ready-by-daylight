@@ -11,7 +11,6 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import {
-  apiKeyJson,
   auditStatement,
   effectiveVisibility,
   inviteJson,
@@ -23,7 +22,8 @@ import {
   userJson,
   versionJson,
 } from '../db.js';
-import { ApiError, notFound, rateLimited, readJson } from '../http.js';
+import { ApiError, notFound, readJson } from '../http.js';
+import { pauseLinks } from '../github/sync.js';
 import {
   capabilityForRole,
   checkEligibility,
@@ -35,8 +35,6 @@ import {
 } from '../eligibility.js';
 import {
   ANY_MEMBER,
-  findOrg,
-  membershipRole,
   ORG_MANAGERS,
   requireOrgRole,
   requireUser,
@@ -60,7 +58,6 @@ import {
   versionTagSchema,
 } from '../rulesets.js';
 import type {
-  ApiKeyRow,
   AppContext,
   AppEnv,
   GuildVerificationRow,
@@ -202,7 +199,7 @@ const orgRequestRoutes = new Hono<AppEnv>()
   });
 
 // ---------------------------------------------------------------------------
-// Organization, members, invites and API keys
+// Organization, members and invites
 // ---------------------------------------------------------------------------
 
 const inviteSchema = z.object({
@@ -214,19 +211,11 @@ const inviteSchema = z.object({
 const memberRoleSchema = z.object({ role: z.enum(['admin', 'editor']) });
 const transferSchema = z.object({ userId: z.string().min(1) });
 
-const apiKeySchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  /** Limits the key to one existing ruleset. */
-  rulesetSlug: z.string().optional(),
-  ttlHours: z.number().min(0.25).max(24).default(1),
-  minIntervalSeconds: z.number().int().min(300).max(86_400).default(300),
-});
-
 async function organizationDetails(c: AppContext, org: OrgRow, role: OrgRole) {
   const db = c.env.DB;
   const now = c.var.deps.now();
   const canManage = ORG_MANAGERS.includes(role);
-  const [members, rulesets, invites, apiKeys] = await Promise.all([
+  const [members, rulesets, invites] = await Promise.all([
     db
       .prepare(
         `SELECT u.*, m.role, m.joined_at FROM org_members m JOIN users u ON u.id = m.user_id
@@ -251,17 +240,6 @@ async function organizationDetails(c: AppContext, org: OrgRow, role: OrgRole) {
           .bind(org.id, now)
           .all<InviteRow>()
       : undefined,
-    canManage
-      ? db
-          .prepare(
-            `SELECT k.*, r.slug AS ruleset_slug FROM org_api_keys k
-             LEFT JOIN rulesets r ON r.id = k.ruleset_id
-             WHERE k.org_id = ? AND k.revoked_at IS NULL AND k.expires_at > ?
-             ORDER BY k.created_at DESC`,
-          )
-          .bind(org.id, now)
-          .all<ApiKeyRow & { ruleset_slug: string | null }>()
-      : undefined,
   ]);
   return {
     org: orgAdminJson(org, now),
@@ -279,7 +257,6 @@ async function organizationDetails(c: AppContext, org: OrgRow, role: OrgRole) {
       latestVersionTag: row.version_tag,
     })),
     ...(invites && { invites: invites.results.map(inviteJson) }),
-    ...(apiKeys && { apiKeys: apiKeys.results.map((row) => apiKeyJson(row, row.ruleset_slug)) }),
   };
 }
 
@@ -369,12 +346,8 @@ const orgRoutes = new Hono<AppEnv>()
       }
       throw notFound('Member');
     }
-    // Credentials the former member created would otherwise still give them access.
+    // Invites the former member created would otherwise still let people in.
     await c.env.DB.batch([
-      c.env.DB.prepare(
-        `UPDATE org_api_keys SET revoked_at = ?
-         WHERE org_id = ? AND created_by_user_id = ? AND revoked_at IS NULL`,
-      ).bind(now, org.id, userId),
       c.env.DB.prepare(
         `UPDATE org_invites SET revoked_at = ?
          WHERE org_id = ? AND created_by_user_id = ? AND revoked_at IS NULL`,
@@ -388,6 +361,13 @@ const orgRoutes = new Hono<AppEnv>()
         now,
       }),
     ]);
+    // GitHub links this member was responsible for stop until another manager takes them over.
+    await pauseLinks(
+      c,
+      { sql: 'org_id = ?3 AND responsible_user_id = ?4', params: [org.id, userId] },
+      'responsible_removed',
+      user.id,
+    );
     return c.json({ ok: true });
   })
 
@@ -430,6 +410,15 @@ const orgRoutes = new Hono<AppEnv>()
         now,
       }),
     ]);
+    if (role === 'editor') {
+      // Only owners and managers may be responsible for automatic GitHub publications.
+      await pauseLinks(
+        c,
+        { sql: 'org_id = ?3 AND responsible_user_id = ?4', params: [org.id, userId] },
+        'responsible_demoted',
+        user.id,
+      );
+    }
     return c.json({ ok: true, role });
   })
 
@@ -565,70 +554,6 @@ const orgRoutes = new Hono<AppEnv>()
       outcome: automatic ? 'verified' : 'pending_review',
       org: orgAdminJson(updated, now),
     });
-  })
-
-  .post('/:orgSlug/api-keys', async (c) => {
-    const access = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
-    const { org, user } = access;
-    requireActiveOrg(org);
-    // A key publishes directly, and keeps working until it expires.
-    await requireOrgWriteEligible(c, access, { publishes: true });
-    const input = await readJson(c, apiKeySchema);
-    const ruleset =
-      input.rulesetSlug === undefined ? null : await requireRuleset(c, org, input.rulesetSlug);
-    const now = c.var.deps.now();
-    const apiKey = `rbd_live_${randomToken()}`;
-    const id = crypto.randomUUID();
-    const [inserted] = await c.env.DB.batch<ApiKeyRow>([
-      c.env.DB.prepare(
-        `INSERT INTO org_api_keys (id, org_id, ruleset_id, name, key_prefix, key_hash,
-           created_by_user_id, expires_at, min_interval_seconds, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-      ).bind(
-        id,
-        org.id,
-        ruleset?.id ?? null,
-        input.name,
-        apiKey.slice(0, 16),
-        await sha256Hex(apiKey),
-        user.id,
-        now + Math.round(input.ttlHours * HOUR_MS),
-        input.minIntervalSeconds,
-        now,
-      ),
-      auditStatement(c.env.DB, {
-        actorUserId: user.id,
-        action: 'org.api_key.create',
-        targetType: 'org_api_key',
-        targetId: id,
-        metadata: { orgSlug: org.slug, rulesetSlug: ruleset?.slug, ttlHours: input.ttlHours },
-        now,
-      }),
-    ]);
-    const key = apiKeyJson(inserted!.results[0]!, ruleset?.slug ?? null);
-    return c.json({ apiKey, key }, 201);
-  })
-
-  .delete('/:orgSlug/api-keys/:keyId', async (c) => {
-    const { org, user } = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
-    const keyId = c.req.param('keyId');
-    const now = c.var.deps.now();
-    const revoked = await c.env.DB.prepare(
-      `UPDATE org_api_keys SET revoked_at = ?
-       WHERE id = ? AND org_id = ? AND revoked_at IS NULL RETURNING id`,
-    )
-      .bind(now, keyId, org.id)
-      .first();
-    if (!revoked) throw notFound('API key');
-    await auditStatement(c.env.DB, {
-      actorUserId: user.id,
-      action: 'org.api_key.revoke',
-      targetType: 'org_api_key',
-      targetId: keyId,
-      metadata: { orgSlug: org.slug },
-      now,
-    }).run();
-    return c.json({ ok: true });
   });
 
 const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
@@ -907,100 +832,9 @@ const rulesetRoutes = new Hono<AppEnv>()
     });
   });
 
-// ---------------------------------------------------------------------------
-// Publishing with a short-lived API key
-// ---------------------------------------------------------------------------
-
-const keyPublishRoutes = new Hono<AppEnv>().post(
-  '/orgs/:orgSlug/rulesets/:rulesetSlug/publish',
-  async (c) => {
-    const { orgSlug, rulesetSlug } = c.req.param();
-    const db = c.env.DB;
-    const now = c.var.deps.now();
-
-    const token = /^Bearer (rbd_live_[\w-]+)$/.exec(c.req.header('Authorization') ?? '')?.[1];
-    const key =
-      token &&
-      (await db
-        .prepare(
-          'SELECT * FROM org_api_keys WHERE key_hash = ? AND revoked_at IS NULL AND expires_at > ?',
-        )
-        .bind(await sha256Hex(token), now)
-        .first<ApiKeyRow>());
-    if (!key) {
-      throw new ApiError(401, 'invalid_api_key', 'The API key is missing, invalid or expired');
-    }
-    const org = await findOrg(db, orgSlug);
-    const outOfScope = new ApiError(403, 'out_of_scope', 'The API key cannot publish this ruleset');
-    if (!org || org.id !== key.org_id) throw outOfScope;
-    requireActiveOrg(org);
-    if (key.ruleset_id !== null) {
-      const ruleset = await findRuleset(db, org.id, rulesetSlug);
-      if (ruleset?.id !== key.ruleset_id) throw outOfScope;
-    }
-    // The key acts for its creator, who must still be a member that meets the requirements.
-    const creator = await db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .bind(key.created_by_user_id)
-      .first<UserRow>();
-    const creatorRole = creator && (await membershipRole(db, org.id, creator.id));
-    if (!creator || !creatorRole) throw outOfScope;
-    await requireOrgWriteEligible(
-      c,
-      { user: creator, org, role: creatorRole },
-      { publishes: true },
-    );
-
-    const previousUse = await db
-      .prepare('SELECT last_used_at FROM org_api_keys WHERE id = ?')
-      .bind(key.id)
-      .first<number | null>('last_used_at');
-    // Checking and claiming the slot is one statement, so parallel requests cannot both pass.
-    // Failed uploads use up the slot too, except a missing review acknowledgement: the publisher
-    // has to read the review and try again with its token.
-    const claimed = await db
-      .prepare(
-        `UPDATE org_api_keys SET last_used_at = ?1
-         WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at + min_interval_seconds * 1000 <= ?1)
-         RETURNING id`,
-      )
-      .bind(now, key.id)
-      .first();
-    if (!claimed) {
-      const lastUsedAt = await db
-        .prepare('SELECT last_used_at FROM org_api_keys WHERE id = ?')
-        .bind(key.id)
-        .first<number>('last_used_at');
-      const readyAt = (lastUsedAt ?? now) + key.min_interval_seconds * 1000;
-      throw rateLimited(Math.max(1, Math.ceil((readyAt - now) / 1000)));
-    }
-
-    try {
-      return c.json(
-        await publishVersion(c, {
-          ...(await readBundleUpload(c)),
-          org,
-          rulesetSlug,
-          actorUserId: key.created_by_user_id,
-          via: 'api_key',
-        }),
-      );
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'review_acknowledgement_required') {
-        await db
-          .prepare('UPDATE org_api_keys SET last_used_at = ? WHERE id = ? AND last_used_at = ?')
-          .bind(previousUse ?? null, key.id, now)
-          .run();
-      }
-      throw error;
-    }
-  },
-);
-
 /** Mounted at `/api`. */
 export const organizerRoutes = new Hono<AppEnv>()
   .route('/org-requests', orgRequestRoutes)
   .route('/orgs', orgRoutes)
   .route('/orgs', rulesetRoutes)
-  .route('/invites', inviteRoutes)
-  .route('/v1', keyPublishRoutes);
+  .route('/invites', inviteRoutes);

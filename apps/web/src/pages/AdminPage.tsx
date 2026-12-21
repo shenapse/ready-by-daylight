@@ -11,7 +11,7 @@ import {
   Eye,
   EyeOff,
   Flag,
-  KeyRound,
+  GitBranch,
   Loader2,
   RefreshCw,
   ScrollText,
@@ -38,7 +38,7 @@ import {
   restoreAdminOrganization,
   restoreAdminUser,
   reviewAdminOrgRequest,
-  revokeAdminOrgApiKeys,
+  pauseAdminOrgGithubSync,
   suspendAdminOrganization,
   suspendAdminUser,
   updateAdminUserRole,
@@ -180,7 +180,7 @@ export function AdminPage(): React.JSX.Element {
       const res = await suspendAdminOrganization(orgId, reason);
       showToast(
         t('admin.moderation.orgSuspended', {
-          keys: res.revokedApiKeys,
+          links: res.pausedGithubLinks,
           invites: res.revokedInvites,
         }),
         'success',
@@ -209,15 +209,15 @@ export function AdminPage(): React.JSX.Element {
     }
   };
 
-  const handleRevokeOrgKeys = async (orgId: string) => {
+  const handlePauseOrgGithub = async (orgId: string) => {
     const reason = (orgReasonById[orgId] ?? '').trim();
-    setBusyId(`keys:${orgId}`);
+    setBusyId(`github:${orgId}`);
     try {
-      const res = await revokeAdminOrgApiKeys(orgId, reason);
-      showToast(t('admin.moderation.keysRevoked', { count: res.revokedCount }), 'success');
+      const res = await pauseAdminOrgGithubSync(orgId, reason);
+      showToast(t('admin.moderation.githubPaused', { count: res.pausedCount }), 'success');
       await loadOrganizations();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Revoke failed.', 'error');
+      showToast(err instanceof Error ? err.message : 'Pause failed.', 'error');
     } finally {
       setBusyId(null);
     }
@@ -669,7 +669,7 @@ export function AdminPage(): React.JSX.Element {
                           {t('admin.moderation.orgMeta', {
                             owner: org.owner.displayName || org.owner.username,
                             members: org.memberCount,
-                            keys: org.activeApiKeyCount,
+                            links: org.activeGithubLinkCount,
                           })}
                         </p>
                         {isSuspended && org.suspendedReason && (
@@ -691,12 +691,12 @@ export function AdminPage(): React.JSX.Element {
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={busyId === `keys:${org.id}` || org.activeApiKeyCount === 0}
-                          onClick={() => void handleRevokeOrgKeys(org.id)}
+                          disabled={busyId === `github:${org.id}` || org.activeGithubLinkCount === 0}
+                          onClick={() => void handlePauseOrgGithub(org.id)}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
                         >
-                          <KeyRound className="h-3.5 w-3.5" />
-                          {t('admin.moderation.revokeKeys')}
+                          <GitBranch className="h-3.5 w-3.5" />
+                          {t('admin.moderation.pauseGithub')}
                         </button>
                         {isSuspended ? (
                           <button

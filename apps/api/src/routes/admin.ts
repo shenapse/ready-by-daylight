@@ -13,6 +13,7 @@ import {
   userJson,
   versionJson,
 } from '../db.js';
+import { pauseLinks } from '../github/sync.js';
 import {
   addCalendarMonths,
   CLEAR_PENDING,
@@ -691,20 +692,19 @@ export const adminRoutes = new Hono<AppEnv>()
           `SELECT o.*, u.discord_username AS owner_username,
                   u.discord_display_name AS owner_display_name,
                   (SELECT COUNT(*) FROM org_members m WHERE m.org_id = o.id) AS member_count,
-                  (SELECT COUNT(*) FROM org_api_keys k
-                   WHERE k.org_id = o.id AND k.revoked_at IS NULL AND k.expires_at > ?1)
-                    AS active_api_key_count
+                  (SELECT COUNT(*) FROM github_ruleset_links l
+                   WHERE l.org_id = o.id AND l.enabled = 1 AND l.deleted_at IS NULL)
+                    AS active_github_link_count
            FROM organizations o
            JOIN users u ON u.id = o.owner_user_id
            ORDER BY o.created_at DESC`,
         )
-        .bind(now)
         .all<
           OrgRow & {
             owner_username: string;
             owner_display_name: string | null;
             member_count: number;
-            active_api_key_count: number;
+            active_github_link_count: number;
           }
         >(),
       db
@@ -757,7 +757,7 @@ export const adminRoutes = new Hono<AppEnv>()
           displayName: row.owner_display_name,
         },
         memberCount: Number(row.member_count),
-        activeApiKeyCount: Number(row.active_api_key_count),
+        activeGithubLinkCount: Number(row.active_github_link_count),
         rulesets: rulesetsByOrg.get(row.id) ?? [],
       })),
     });
@@ -781,14 +781,6 @@ export const adminRoutes = new Hono<AppEnv>()
         .bind(now, reason, admin.id, orgId),
       db
         .prepare(
-          `UPDATE org_api_keys SET revoked_at = ?1
-           WHERE org_id = ?2 AND revoked_at IS NULL
-             AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)
-           RETURNING id`,
-        )
-        .bind(now, orgId),
-      db
-        .prepare(
           `UPDATE org_invites SET revoked_at = ?1
            WHERE org_id = ?2 AND revoked_at IS NULL
              AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)
@@ -802,17 +794,23 @@ export const adminRoutes = new Hono<AppEnv>()
       if (!exists) throw notFound('Organization');
       throw new ApiError(409, 'already_suspended', 'This organization is already suspended');
     }
-    const revokedApiKeys = results[1]!.results.length;
-    const revokedInvites = results[2]!.results.length;
+    const revokedInvites = results[1]!.results.length;
+    // Automatic GitHub publications stop; restoring the organization does not resume them.
+    const pausedGithubLinks = await pauseLinks(
+      c,
+      { sql: 'org_id = ?3', params: [orgId] },
+      'org_suspended',
+      admin.id,
+    );
     await auditStatement(db, {
       actorUserId: admin.id,
       action: 'org.suspend',
       targetType: 'organization',
       targetId: orgId,
-      metadata: { orgSlug: org.slug, reason, revokedApiKeys, revokedInvites },
+      metadata: { orgSlug: org.slug, reason, revokedInvites, pausedGithubLinks },
       now,
     }).run();
-    return c.json({ org: orgAdminJson(org, now), revokedApiKeys, revokedInvites });
+    return c.json({ org: orgAdminJson(org, now), revokedInvites, pausedGithubLinks });
   })
 
   .post('/organizations/:orgId/restore', async (c) => {
@@ -847,7 +845,7 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.json({ org: orgAdminJson(org, now) });
   })
 
-  .post('/organizations/:orgId/revoke-api-keys', async (c) => {
+  .post('/organizations/:orgId/pause-github-sync', async (c) => {
     const admin = await requirePlatformRole(c, 'admin');
     const { reason } = await readJson(c, optionalReasonSchema);
     const db = c.env.DB;
@@ -859,22 +857,21 @@ export const adminRoutes = new Hono<AppEnv>()
       .bind(orgId)
       .first<OrgRow>();
     if (!org) throw notFound('Organization');
-    const { results } = await db
-      .prepare(
-        'UPDATE org_api_keys SET revoked_at = ?1 WHERE org_id = ?2 AND revoked_at IS NULL RETURNING id',
-      )
-      .bind(now, orgId)
-      .all<{ id: string }>();
-    const revokedCount = results.length;
+    const pausedCount = await pauseLinks(
+      c,
+      { sql: 'org_id = ?3', params: [orgId] },
+      'paused_by_platform_admin',
+      admin.id,
+    );
     await auditStatement(db, {
       actorUserId: admin.id,
-      action: 'org.api_keys.revoke_all',
+      action: 'org.github_sync.pause_all',
       targetType: 'organization',
       targetId: orgId,
-      metadata: { orgSlug: org.slug, reason, revokedCount },
+      metadata: { orgSlug: org.slug, reason, pausedCount },
       now,
     }).run();
-    return c.json({ ok: true, revokedCount });
+    return c.json({ ok: true, pausedCount });
   })
 
   .patch('/rulesets/:rulesetId/moderation', async (c) => {

@@ -12,7 +12,6 @@ import {
   exportRulesetText,
   importLegacyBbdJson,
   packBundleZip,
-  type PublicationReview,
   reviewPublication,
   SAFE_SLUG,
   type ValidationDiagnostic,
@@ -44,18 +43,17 @@ Inspect
   rbd diff <dirA> <dirB> [--locale <locale>] [--json]
   rbd review [<liveDir>] [dir] [--locale <locale>] [--json]
       What publishing <dir> over <liveDir> changes, newly allowed content first. Without <liveDir>,
-      reviews a first publication. The live version on the server, hotfix included, is what
-      rbd publish compares with.
+      reviews a first publication. The live version on the server, hotfix included, is what a
+      publication (Web upload or GitHub sync) compares with.
 
 Share
   rbd export [dir] [--format zip|json|markdown|text] [--out <file>] [--locale <locale>]
       zip is the default and is written to <slug>.zip; other formats go to standard output.
-  rbd publish [dir] --url <apiBaseUrl> --org <orgSlug> --ruleset <rulesetSlug>
-              --version <versionTag> [--api-key <key>] [--changelog <md>] [--acknowledge <token>]
-      The key can also come from $RBD_API_KEY, which keeps it out of your shell history.
-      --changelog takes a file or text; by default the workspace changelog for that version is used.
-      When content becomes allowed, the server refuses and prints its review with a token: read the
-      newly allowed list, then publish again with --acknowledge <token>.
+
+Publish
+  The CLI does not publish. Upload the exported zip on the Organizer page, or link a GitHub
+  repository there (Organizer → GitHub) so that pushes or releases sync through a read-only
+  GitHub App. Publications that newly allow content always wait for a person's approval.
 
 Run
   rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1]   Web sandbox, with MCP at /mcp
@@ -208,61 +206,13 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  publish: async (args, io) => {
-    const { values, positionals } = parse(
-      args,
-      ['url', 'org', 'ruleset', 'version', 'api-key', 'changelog', 'acknowledge'],
-      1,
+  publish: async (_args, io) => {
+    io.stderr(
+      'rbd publish was removed together with machine API keys.\n' +
+        'Publish by uploading `rbd export` output on the Organizer page, or link a GitHub repository\n' +
+        'there (Organizer → GitHub) to sync pushes or releases through the read-only GitHub App.\n',
     );
-    const base = required(values.url, '--url <apiBaseUrl>');
-    const org = required(values.org, '--org <orgSlug>');
-    const slug = required(values.ruleset, '--ruleset <rulesetSlug>');
-    const versionTag = required(values.version, '--version <versionTag>');
-    const apiKey = required(values['api-key'] ?? process.env.RBD_API_KEY, '--api-key <key>');
-    if (!URL.canParse(base) || !/^https?:$/.test(new URL(base).protocol)) {
-      throw new UsageError(`--url must be an http(s) address: ${base}`);
-    }
-
-    const dir = workspaceDir(positionals);
-    const files = await readWorkspaceFromDisk(dir);
-    // The server would reject it anyway, but only after using up the key's publishing slot.
-    compileFiles(files, dir);
-    const changelog = values.changelog;
-    const changelogMd =
-      changelog !== undefined && existsSync(changelog) ? await readFile(changelog, 'utf8') : changelog;
-
-    const path = `/api/v1/orgs/${encodeURIComponent(org)}/rulesets/${encodeURIComponent(slug)}/publish`;
-    const response = await fetch(base.replace(/\/+$/, '') + path, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        zipBase64: Buffer.from(packBundleZip(files)).toString('base64'),
-        versionTag,
-        changelogMd,
-        acknowledgeNewlyAllowed: values.acknowledge,
-      }),
-    });
-    if (!response.ok) {
-      const body = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        message?: string;
-        diagnostics?: ValidationDiagnostic[];
-        review?: PublicationReview;
-      };
-      if (body.error === 'review_acknowledgement_required' && body.review) {
-        io.stderr(`${formatPublicationReview(body.review)}\n\n`);
-        io.stderr(
-          `Nothing was published. ${values.acknowledge ? 'The newly allowed list changed since that token. ' : ''}` +
-            `After reviewing the newly allowed list, run the same command with --acknowledge ${body.review.acknowledgement.token}\n`,
-        );
-        return 1;
-      }
-      io.stderr(`Publishing failed (${response.status}): ${body.message ?? response.statusText}\n`);
-      printDiagnostics(body.diagnostics ?? [], io);
-      return 1;
-    }
-    io.stdout(`Published ${org}/${slug}@${versionTag}\n`);
-    return 0;
+    return 2;
   },
 
   mcp: async (args, io) => {

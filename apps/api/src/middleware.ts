@@ -17,11 +17,13 @@ import type {
 export const HUMAN_COOKIE = 'rbd_human';
 export const SESSION_COOKIE = 'rbd_session';
 export const OAUTH_STATE_COOKIE = 'rbd_oauth_state';
+export const GITHUB_STATE_COOKIE = 'rbd_github_state';
 
 const TOKENS = {
   human: { cookie: HUMAN_COOKIE, ttlSeconds: 4 * 60 * 60 },
   session: { cookie: SESSION_COOKIE, ttlSeconds: 7 * 24 * 60 * 60 },
   oauth: { cookie: OAUTH_STATE_COOKIE, ttlSeconds: 10 * 60 },
+  github: { cookie: GITHUB_STATE_COOKIE, ttlSeconds: 10 * 60 },
 } as const;
 
 export const isDevelopment = (env: Env): boolean => env.APP_ENV === 'development';
@@ -58,7 +60,7 @@ export async function issueCookie(
   c: AppContext,
   typ: TokenClaims['typ'],
   sub?: string,
-  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid'> = {},
+  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'org'> = {},
 ): Promise<number> {
   const { cookie, ttlSeconds } = TOKENS[typ];
   const iat = Math.floor(c.var.deps.now() / 1000);

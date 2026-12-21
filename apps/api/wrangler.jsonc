@@ -23,10 +23,30 @@
       "bucket_name": "ready-by-daylight-storage"
     }
   ],
+  // GitHub App sync: webhooks enqueue runs here; the consumer in src/index.ts processes them.
+  // Create both queues once: `wrangler queues create rbd-github-sync` and
+  // `wrangler queues create rbd-github-sync-dlq`. Retries are counted per run in D1 (5 attempts);
+  // `max_retries` here only bounds lease contention, and the hourly cron re-sends anything left.
+  "queues": {
+    "producers": [{ "binding": "GITHUB_SYNC_QUEUE", "queue": "rbd-github-sync" }],
+    "consumers": [
+      {
+        "queue": "rbd-github-sync",
+        "max_batch_size": 10,
+        "max_batch_timeout": 30,
+        "max_retries": 20,
+        "dead_letter_queue": "rbd-github-sync-dlq"
+      }
+    ]
+  },
   "vars": {
     "APP_ENV": "production"
+    // Secrets (wrangler secret put): GITHUB_APP_ID, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET,
+    // GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET. Optional: GITHUB_APP_SLUG (install link),
+    // GITHUB_OAUTH_REDIRECT_URI. See docs/github-app-sync.md.
   },
   "triggers": {
+    // Also recovers missed GitHub webhooks and restarts stuck sync runs.
     "crons": ["0 * * * *"]
   }
 }

@@ -301,24 +301,12 @@ export interface OrgInviteItem {
   createdAt: number;
 }
 
-export interface OrgApiKeyItem {
-  id: string;
-  name: string;
-  keyPrefix: string;
-  rulesetSlug: string | null;
-  expiresAt: number;
-  minIntervalSeconds: number;
-  lastUsedAt: number | null;
-  createdAt: number;
-}
-
 export interface OrgDetailsResponse {
   org: PublicOrgSummary;
   role: OrgRole;
   members: OrgMemberItem[];
   rulesets: RulesetSummaryItem[];
   invites?: OrgInviteItem[];
-  apiKeys?: OrgApiKeyItem[];
 }
 
 export interface PreviewBundleSummary {
@@ -377,7 +365,7 @@ export interface AdminModerationOrgItem extends PublicOrgSummary {
     displayName: string | null;
   };
   memberCount: number;
-  activeApiKeyCount: number;
+  activeGithubLinkCount: number;
   rulesets: AdminModerationRulesetItem[];
 }
 
@@ -491,3 +479,94 @@ export type BalancingSelection =
       purgeAt: number;
       effectiveStatus: RulesetEffectiveStatus;
     };
+
+// ---------------------------------------------------------------------------
+// GitHub App sync
+// ---------------------------------------------------------------------------
+
+export type GitHubTrigger = 'push' | 'release';
+export type GitHubRunStatus =
+  | 'queued'
+  | 'running'
+  | 'published'
+  | 'unchanged'
+  | 'awaiting_approval'
+  | 'superseded'
+  | 'failed'
+  | 'rejected'
+  | 'cancelled';
+export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
+
+export interface GitHubSyncRun {
+  id: string;
+  linkId: string;
+  source: 'push' | 'release' | 'manual' | 'recovery';
+  status: GitHubRunStatus;
+  eventSha: string | null;
+  commitSha: string | null;
+  releaseTag: string | null;
+  commitMessage: string | null;
+  attempts: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+  versionTag: string | null;
+  versionId: string | null;
+  approvalReasons: GitHubApprovalReason[];
+  requestedByUserId: string | null;
+  decidedByUserId: string | null;
+  decidedAt: number | null;
+  supersededByRunId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
+export interface GitHubSyncRunDetail extends GitHubSyncRun {
+  diagnostics: ValidationDiagnostic[];
+  review: PublicationReview | null;
+  diff: RulesetDiff | null;
+}
+
+export interface GitHubLink {
+  id: string;
+  rulesetSlug: string;
+  installationId: number;
+  repositoryId: number;
+  repositoryFullName: string;
+  branch: string;
+  directory: string;
+  trigger: GitHubTrigger;
+  enabled: boolean;
+  pausedReason: string | null;
+  pausedAt: number | null;
+  responsibleUserId: string | null;
+  responsibleUsername: string | null;
+  linkedGithubLogin: string;
+  lastSyncedSha: string | null;
+  lastSyncedAt: number | null;
+  lastVersionId: string | null;
+  lastReleaseTag: string | null;
+  lastCheckedAt: number | null;
+  lastErrorCode: string | null;
+  lastErrorMessage: string | null;
+  latestRun: GitHubSyncRun | null;
+  pendingApprovals: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GitHubGrantRepository {
+  installationId: number;
+  repositoryId: number;
+  fullName: string;
+  defaultBranch: string;
+  private: boolean;
+}
+
+export interface GitHubSyncStatus {
+  configured: boolean;
+  canInstall: boolean;
+  canManage: boolean;
+  links: GitHubLink[];
+  grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
+}

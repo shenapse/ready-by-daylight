@@ -158,6 +158,7 @@ const STARTER_LIMITS = 'team_constraints:\n  max_perk_repetition: 1\n  item_type
 
 const MAIN = '/api/orgs/night-league/rulesets/main';
 const PUBLIC_MAIN = '/api/public/rulesets/night-league/main';
+/** The retired machine-key endpoint: it must stay gone. */
 const KEY_PUBLISH = '/api/v1/orgs/night-league/rulesets/main/publish';
 
 /** Runs the approval flow, so the returned owner has a real organization. */
@@ -515,24 +516,17 @@ describe('collaborators', () => {
     expect(seenByEditor).not.toHaveProperty('invites');
     expect(seenByEditor).not.toHaveProperty('apiKeys');
     await editor.post('/api/orgs/night-league/invites', { role: 'editor' }, 403);
-    await editor.post('/api/orgs/night-league/api-keys', { name: 'x' }, 403);
     await editor.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`, { status: 403 });
 
     const ownerPath = `/api/orgs/night-league/members/${owner.userId}`;
     await admin.call('DELETE', ownerPath, { status: 403 });
 
-    // Removing a member also disables the credentials they created.
-    const { apiKey } = await admin.post('/api/orgs/night-league/api-keys', { name: 'x' }, 201);
+    // Removing a member also disables the invites they created.
     const { inviteToken } = await admin.post('/api/orgs/night-league/invites', { role: 'admin' }, 201);
     await owner.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`);
     await owner.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`, { status: 404 });
     await admin.get('/api/orgs/night-league', 403);
     await admin.post(`/api/invites/${inviteToken}/accept`, undefined, 410);
-    await new Client().call('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files: bundle() },
-      status: 401,
-    });
   });
 
   it('enforces invite limits, expiry and revocation', async () => {
@@ -935,87 +929,20 @@ describe('hotfixes', () => {
   });
 });
 
-describe('publish API keys', () => {
-  const keys = '/api/orgs/night-league/api-keys';
-  const publish = (apiKey: string, versionTag: string, path = KEY_PUBLISH, files = bundle()) =>
-    new Client().raw('POST', path, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files, versionTag, changelogMd: 'From the LLM' },
-    });
-
-  it('publishes once per cooldown until the key expires', async () => {
+describe('retired publish API keys', () => {
+  it('no longer mints, lists, revokes or accepts machine keys', async () => {
     const owner = await createPublishedRuleset();
-    const name = 'Claude';
-    await owner.post(keys, { name, ttlHours: 25 }, 400);
-    await owner.post(keys, { name, ttlHours: 0.1 }, 400);
-    await owner.post(keys, { name, minIntervalSeconds: 299 }, 400);
-    const { apiKey, key } = await owner.post(keys, { name, ttlHours: 1 }, 201);
-    expect(apiKey).toMatch(/^rbd_live_/);
-    expect(key).toMatchObject({ expiresAt: clock + HOUR, minIntervalSeconds: 300 });
-    expect(JSON.stringify(sqlite.prepare('SELECT * FROM org_api_keys').all())).not.toContain(apiKey);
-    const listed = await owner.get('/api/orgs/night-league');
-    expect(listed.apiKeys).toEqual([key]);
-
-    const first = await publish(apiKey, 'v1.1.0');
-    expect(first.status).toBe(200);
-    expect(await first.json()).toMatchObject({
-      version: { versionTag: 'v1.1.0', publishedVia: 'api_key', changelogMd: 'From the LLM' },
+    await owner.post('/api/orgs/night-league/api-keys', { name: 'x' }, 404);
+    await owner.call('DELETE', '/api/orgs/night-league/api-keys/some-id', { status: 404 });
+    expect(await owner.get('/api/orgs/night-league')).not.toHaveProperty('apiKeys');
+    await new Client().call('POST', KEY_PUBLISH, {
+      headers: { Authorization: 'Bearer rbd_live_anything' },
+      body: { files: bundle(), versionTag: 'v2' },
+      status: 404,
     });
-
-    clock += MINUTE;
-    const second = await publish(apiKey, 'v1.2.0');
-    expect(second.status).toBe(429);
-    expect(second.headers.get('Retry-After')).toBe('240');
-    expect(await second.json()).toMatchObject({ error: 'rate_limited', retryAfterSeconds: 240 });
-
-    clock += 4 * MINUTE;
-    expect((await publish(apiKey, 'v1.2.0')).status).toBe(200);
-    clock += HOUR;
-    expect((await publish(apiKey, 'v1.3.0')).status).toBe(401);
-  });
-
-  it('gives the key its slot back when the review must be acknowledged first', async () => {
-    const owner = await createPublishedRuleset();
-    const { apiKey } = await owner.post(keys, { name: 'Claude', ttlHours: 1 }, 201);
-    const banning = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n' });
-    await owner.post(`${MAIN}/publish`, { files: banning, versionTag: 'v1.1.0' });
-    const lifted = bundle({
-      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: lithe, except: [{ killer: the_nurse }] }\n',
-    });
-    const refused = await publish(apiKey, 'v2', KEY_PUBLISH, lifted);
-    expect(refused.status).toBe(409);
-    const { review } = (await refused.json()) as Json;
-    expect(review.newlyAllowed).toMatchObject([{ slug: 'lithe' }]);
-
-    const acknowledged = await new Client().raw('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files: lifted, versionTag: 'v2', acknowledgeNewlyAllowed: review.acknowledgement.token },
-    });
-    expect(acknowledged.status).toBe(200);
-    clock += MINUTE;
-    expect((await publish(apiKey, 'v3')).status).toBe(429);
-  });
-
-  it('checks scope and revocation', async () => {
-    const owner = await createPublishedRuleset();
-    await owner.post(keys, { name: 'x', rulesetSlug: 'missing' }, 404);
-    const { apiKey, key } = await owner.post(keys, { name: 'x', rulesetSlug: 'main' }, 201);
-    expect(key.rulesetSlug).toBe('main');
-    await owner.post('/api/dev/seed');
-
-    const other = '/api/v1/orgs/night-league/rulesets/other/publish';
-    expect((await publish(apiKey, 'v2', other)).status).toBe(403);
-    const foreign = '/api/v1/orgs/sample-league/rulesets/season-1/publish';
-    expect((await publish(apiKey, 'v2', foreign)).status).toBe(403);
-    expect((await publish('rbd_live_wrong', 'v2')).status).toBe(401);
-    await owner.post(KEY_PUBLISH, { files: bundle(), versionTag: 'v2' }, 401);
-
-    // None of the refused calls used up the key's slot.
-    expect((await publish(apiKey, 'v2')).status).toBe(200);
-    await owner.call('DELETE', `${keys}/${key.id}`);
-    await owner.call('DELETE', `${keys}/${key.id}`, { status: 404 });
-    clock += HOUR / 2;
-    expect((await publish(apiKey, 'v3')).status).toBe(401);
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS n FROM ruleset_versions WHERE version_tag = 'v2'").get(),
+    ).toEqual({ n: 0 });
   });
 });
 
@@ -1079,7 +1006,7 @@ describe('admin moderation', () => {
       await client.get('/api/admin/organizations', 403);
       await client.post(`/api/admin/organizations/${orgRow.id}/suspend`, { reason: 'abuse' }, 403);
       await client.post(`/api/admin/organizations/${orgRow.id}/restore`, {}, 403);
-      await client.post(`/api/admin/organizations/${orgRow.id}/revoke-api-keys`, {}, 403);
+      await client.post(`/api/admin/organizations/${orgRow.id}/pause-github-sync`, {}, 403);
       await client.call('PATCH', `/api/admin/rulesets/${rsRow.id}/moderation`, {
         body: { status: 'hidden', reason: 'abuse' },
         status: 403,
@@ -1092,23 +1019,22 @@ describe('admin moderation', () => {
     }
   });
 
-  it('suspends and restores organizations, revoking API keys and invites', async () => {
+  it('suspends and restores organizations, revoking invites', async () => {
     const owner = await createPublishedRuleset();
     const admin = await login('admin');
     const player = await visitor();
-    const { apiKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'Bot' }, 201);
     const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);
 
     const { organizations } = await admin.get('/api/admin/organizations');
     expect(organizations).toHaveLength(1);
     const orgId = organizations[0].id as string;
-    expect(organizations[0].activeApiKeyCount).toBe(1);
+    expect(organizations[0].activeGithubLinkCount).toBe(0);
 
     await admin.post(`/api/admin/organizations/${orgId}/suspend`, { reason: '' }, 400);
     const suspended = await admin.post(`/api/admin/organizations/${orgId}/suspend`, {
       reason: 'Phishing links',
     });
-    expect(suspended).toMatchObject({ revokedApiKeys: 1, revokedInvites: 1 });
+    expect(suspended).toMatchObject({ revokedInvites: 1, pausedGithubLinks: 0 });
     expect(suspended.org.suspendedReason).toBe('Phishing links');
     await admin.post(`/api/admin/organizations/${orgId}/suspend`, { reason: 'again' }, 409);
 
@@ -1117,47 +1043,30 @@ describe('admin moderation', () => {
     await player.get(PUBLIC_MAIN, 404);
     await player.get(`${PUBLIC_MAIN}/versions/v1.0.0/export`, 404);
 
-    // Organizer writes and API-key publishing are blocked.
+    // Organizer writes are blocked.
     await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' }, 403);
     await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } }, 403);
     await owner.call('PATCH', `${MAIN}/settings`, { body: { isListed: true }, status: 403 });
-    await owner.post('/api/orgs/night-league/api-keys', { name: 'New' }, 403);
     await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 403);
     const invitee = await login('collaborator', 'late');
     await invitee.post(`/api/invites/${inviteToken}/accept`, undefined, 403);
-    const keyRes = await new Client().raw('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files: bundle(), versionTag: 'v2' },
-    });
-    expect(keyRes.status).toBe(401);
 
-    // Restore brings the org back, while previously revoked API keys remain invalid.
+    // Restore brings the org back.
     const restored = await admin.post(`/api/admin/organizations/${orgId}/restore`, { reason: 'Cleared' });
     expect(restored.org.suspendedAt).toBeNull();
     await admin.post(`/api/admin/organizations/${orgId}/restore`, {}, 409);
     expect((await player.get('/api/public/rulesets')).rulesets).toHaveLength(1);
     await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' });
-    const oldKeyAfterRestore = await new Client().raw('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files: bundle(), versionTag: 'v3' },
-    });
-    expect(oldKeyAfterRestore.status).toBe(401);
 
-    // Standalone revoke-api-keys works on active orgs.
-    const { apiKey: freshKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'Bot2' }, 201);
-    const revoked = await admin.post(`/api/admin/organizations/${orgId}/revoke-api-keys`, {
-      reason: 'Compromised token',
+    // Pausing every GitHub link works on active organizations too.
+    const paused = await admin.post(`/api/admin/organizations/${orgId}/pause-github-sync`, {
+      reason: 'Compromised repository',
     });
-    expect(revoked).toEqual({ ok: true, revokedCount: 1 });
-    const revokedKeyRes = await new Client().raw('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${freshKey}` },
-      body: { files: bundle(), versionTag: 'v3' },
-    });
-    expect(revokedKeyRes.status).toBe(401);
+    expect(paused).toEqual({ ok: true, pausedCount: 0 });
 
     const { auditLogs } = await admin.get('/api/admin/audit-logs');
     expect(auditLogs.map((l: Json) => l.action)).toEqual(
-      expect.arrayContaining(['org.suspend', 'org.restore', 'org.api_keys.revoke_all']),
+      expect.arrayContaining(['org.suspend', 'org.restore', 'org.github_sync.pause_all']),
     );
   });
 
@@ -1779,7 +1688,6 @@ describe('Discord eligibility policy', () => {
     );
 
     await owner.post(`${MAIN}/publish`, { files: bundle() });
-    const { apiKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'ci', ttlHours: 24 }, 201);
 
     // Six calendar months later the facts must be re-confirmed: writes stop, reads and remediation stay.
     // (The facts were confirmed on Jan 3; a new session keeps those facts.)
@@ -1794,11 +1702,6 @@ describe('Discord eligibility policy', () => {
     await staleOwner.get('/api/orgs/night-league');
     await staleOwner.call('PATCH', `${MAIN}/settings`, { body: { isListed: false } });
     await staleOwner.call('PATCH', `${MAIN}/settings`, { body: { isListed: true }, status: 403 });
-    await new Client().call('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files: bundle() },
-      status: 401,
-    });
 
     // Re-confirming clears the user, but the representative check has lapsed too.
     const fresh = await login('applicant');
@@ -1836,18 +1739,6 @@ describe('Discord eligibility policy', () => {
       org: { representative: { status: 'verified', basis: 'owner', guildId: GUILD_ID } },
     });
     await fresh.post(`${MAIN}/publish`, { files: bundle({ 'changelog/v1.0.1.md': '- x\n' }), versionTag: 'v1.0.1' });
-  });
-
-  it('stops API keys whose creator is no longer eligible', async () => {
-    const owner = await createPublishedRuleset();
-    const { apiKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'ci' }, 201);
-    await login('applicant', undefined, undefined, { mfaEnabled: false });
-    const response = await new Client().call('POST', KEY_PUBLISH, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: { files: bundle() },
-      status: 403,
-    });
-    expect(response.eligibility.unmet).toEqual([{ code: 'mfa_required' }]);
   });
 
   it('transfers ownership only to an eligible member, without a 24-hour re-login', async () => {

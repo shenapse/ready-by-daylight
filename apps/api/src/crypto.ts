@@ -2,7 +2,7 @@ const encoder = new TextEncoder();
 
 export interface TokenClaims {
   /** What the token is for. A human-check token must never be accepted as a login, or vice versa. */
-  typ: 'session' | 'human' | 'oauth';
+  typ: 'session' | 'human' | 'oauth' | 'github';
   /** User ID for session tokens; for OAuth state, the user that a re-confirmation is bound to. */
   sub?: string;
   /** OAuth state: the random `state` parameter sent to Discord. */
@@ -11,6 +11,8 @@ export interface TokenClaims {
   purpose?: 'login' | 'reconfirm' | 'guild';
   /** OAuth state: the Discord server to check, for `purpose: 'guild'`. */
   gid?: string;
+  /** GitHub authorization state: the organization (slug) that the repository grant is for. */
+  org?: string;
   /** Epoch seconds. */
   iat: number;
   /** Epoch seconds. */
@@ -75,11 +77,39 @@ export async function verifyJwt(
   return claims.typ === typ && claims.exp * 1000 > nowMs ? claims : null;
 }
 
+/** Hex encoding of bytes. */
+export const toHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+/** Decodes lowercase or uppercase hex. Returns `null` when the input is malformed. */
+export function fromHex(text: string): Uint8Array<ArrayBuffer> | null {
+  if (text.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(text)) return null;
+  const bytes = new Uint8Array(text.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+
+/**
+ * Checks an HMAC-SHA256 signature such as GitHub's `X-Hub-Signature-256: sha256=<hex>`. The
+ * comparison is done by WebCrypto's `verify`, which does not leak timing.
+ */
+export async function verifyHmacSha256(
+  secret: string,
+  body: Uint8Array<ArrayBuffer>,
+  signatureHex: string,
+): Promise<boolean> {
+  const signature = fromHex(signatureHex);
+  if (!signature || signature.length !== 32) return false;
+  return crypto.subtle.verify('HMAC', await hmacKey(secret), signature, body);
+}
+
 export async function sha256Hex(input: string | Uint8Array<ArrayBuffer>): Promise<string> {
   const bytes = typeof input === 'string' ? encoder.encode(input) : input;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return toHex(digest);
 }
+
+export { toBase64Url };
 
 /** A URL-safe random token with `byteLength` bytes of entropy. */
 export const randomToken = (byteLength = 32): string =>

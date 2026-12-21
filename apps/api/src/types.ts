@@ -1,6 +1,6 @@
 // Workers types are imported rather than ambient: their globals conflict with the Node types that the
 // shared packages and tests are written against.
-import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
+import type { D1Database, Queue, R2Bucket } from '@cloudflare/workers-types';
 import type { Context } from 'hono';
 
 /** Bindings from `wrangler.jsonc`, plus secrets from `.dev.vars` or `wrangler secret put`. */
@@ -27,6 +27,24 @@ export interface Env {
   EPHEMERAL_GRACE_DAYS?: string;
   EPHEMERAL_MAX_BYTES?: string;
   EPHEMERAL_MAX_UPDATES?: string;
+  /** GitHub App read-only sync. Without these the feature reports itself as not configured. */
+  GITHUB_APP_ID?: string;
+  /** The App's URL name, for `https://github.com/apps/<slug>/installations/new`. */
+  GITHUB_APP_SLUG?: string;
+  GITHUB_APP_CLIENT_ID?: string;
+  GITHUB_APP_CLIENT_SECRET?: string;
+  /** The App's private key (PEM, PKCS#1 or PKCS#8). Used only to mint short-lived tokens. */
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_WEBHOOK_SECRET?: string;
+  /** Defaults to `<PUBLIC_BASE_URL>/api/github/callback`. */
+  GITHUB_OAUTH_REDIRECT_URI?: string;
+  /** Cloudflare Queue that carries sync runs to the consumer in `index.ts`. */
+  GITHUB_SYNC_QUEUE?: Queue<GitHubSyncMessage>;
+}
+
+/** The only message on the sync queue: the run to process. Everything else is read from D1. */
+export interface GitHubSyncMessage {
+  runId: string;
 }
 
 export type TurnstileVerifier = (
@@ -50,10 +68,20 @@ export interface AppEnv {
 
 export type AppContext = Context<AppEnv>;
 
+/**
+ * What services need from a request: the bindings and the injected dependencies. A request context
+ * satisfies it, and so does the context that the queue consumer and the cron build.
+ */
+export interface ServiceContext {
+  env: Env;
+  var: { deps: AppDeps };
+}
+
 export type PlatformRole = 'user' | 'reviewer' | 'admin';
 export type OrgRole = 'owner' | 'admin' | 'editor';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
-export type PublishedVia = 'web_upload' | 'hotfix' | 'api_key' | 'seed';
+/** `api_key` is history only: versions published with the retired machine API keys. */
+export type PublishedVia = 'web_upload' | 'hotfix' | 'api_key' | 'seed' | 'github';
 export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
 export type RulesetLifecycleMode = 'permanent' | 'event';
 export type RulesetEffectiveStatus = 'active' | 'archived';
@@ -209,21 +237,6 @@ export interface VersionRow {
   created_at: number;
 }
 
-export interface ApiKeyRow {
-  id: string;
-  org_id: string;
-  ruleset_id: string | null;
-  name: string;
-  key_prefix: string;
-  key_hash: string;
-  created_by_user_id: string;
-  expires_at: number;
-  min_interval_seconds: number;
-  last_used_at: number | null;
-  revoked_at: number | null;
-  created_at: number;
-}
-
 export interface EphemeralRulesetRow {
   id: string;
   owner_user_id: string;
@@ -260,4 +273,114 @@ export interface AbuseReportRow {
   resolution_note: string | null;
   created_at: number;
   resolved_at: number | null;
+}
+
+export type GitHubTrigger = 'push' | 'release';
+export type GitHubRunSource = 'push' | 'release' | 'manual' | 'recovery';
+export type GitHubRunStatus =
+  | 'queued'
+  | 'running'
+  | 'published'
+  | 'unchanged'
+  | 'awaiting_approval'
+  | 'superseded'
+  | 'failed'
+  | 'rejected'
+  | 'cancelled';
+/** Why a sync waits for a person instead of publishing. */
+export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
+
+export interface GitHubInstallationRow {
+  installation_id: number;
+  account_login: string;
+  account_id: number | null;
+  account_type: string;
+  suspended_at: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface GitHubGrantRepository {
+  installationId: number;
+  repositoryId: number;
+  fullName: string;
+  defaultBranch: string;
+  private: boolean;
+}
+
+export interface GitHubGrantRow {
+  id: string;
+  user_id: string;
+  org_id: string;
+  github_user_id: number;
+  github_login: string;
+  repositories_json: string;
+  created_at: number;
+  expires_at: number;
+}
+
+export interface GitHubLinkRow {
+  id: string;
+  org_id: string;
+  ruleset_slug: string;
+  installation_id: number;
+  repository_id: number;
+  repository_full_name: string;
+  branch: string;
+  directory: string;
+  trigger_event: GitHubTrigger;
+  enabled: number;
+  paused_reason: string | null;
+  paused_at: number | null;
+  responsible_user_id: string | null;
+  linked_github_login: string;
+  last_synced_sha: string | null;
+  last_synced_tree_sha: string | null;
+  last_synced_at: number | null;
+  last_version_id: string | null;
+  last_release_tag: string | null;
+  last_release_published_at: number | null;
+  last_checked_at: number | null;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  lock_run_id: string | null;
+  lock_expires_at: number | null;
+  created_by_user_id: string | null;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export interface GitHubRunRow {
+  id: string;
+  link_id: string;
+  org_id: string;
+  source: GitHubRunSource;
+  delivery_id: string | null;
+  event_sha: string | null;
+  commit_sha: string | null;
+  tree_sha: string | null;
+  release_tag: string | null;
+  release_published_at: number | null;
+  status: GitHubRunStatus;
+  attempts: number;
+  error_code: string | null;
+  error_message: string | null;
+  diagnostics_json: string | null;
+  version_tag: string | null;
+  version_id: string | null;
+  base_version_id: string | null;
+  approval_reasons_json: string | null;
+  review_json: string | null;
+  diff_json: string | null;
+  staging_r2_key: string | null;
+  commit_message: string | null;
+  requested_by_user_id: string | null;
+  decided_by_user_id: string | null;
+  decided_at: number | null;
+  superseded_by_run_id: string | null;
+  created_at: number;
+  updated_at: number;
+  finished_at: number | null;
 }
