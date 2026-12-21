@@ -14,17 +14,19 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
+import { isRealDate } from './schema.js';
 import { checkEntity, type EntityKind, entityLabel } from './entities.js';
 import {
   ASSIGNMENT_PATH,
   GENERAL_PATH,
   killerPath,
+  MANIFEST_PATH,
   normalizeFileMap,
   POOL_PATH,
   SAFE_SLUG,
   tierPath,
 } from './paths.js';
-import type { BalancingFileMap, RuleCategory, RuleMode } from './types.js';
+import type { BalancingFileMap, ExceptionTarget, RuleCategory, RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
 
 /*
@@ -44,6 +46,9 @@ export type MutationErrorCode =
   | 'unknown_slug'
   | 'undeclared_tier'
   | 'invalid_argument';
+
+/** Perks in one survivor's or the killer's build. */
+const MAX_BUILD_PERKS = 4;
 
 export class MutationError extends Error {
   override readonly name = 'MutationError';
@@ -73,6 +78,15 @@ export interface PoolPatch {
   disabledAddons?: string[];
   disabledOfferings?: string[];
   disabledMaps?: string[];
+  /** Pool exceptions: content adopted despite the cutoffs. */
+  includeKillers?: string[];
+  includePerks?: string[];
+  includeItems?: string[];
+  includeAddons?: string[];
+  includeOfferings?: string[];
+  includeMaps?: string[];
+  /** Catalog version the selection is made against; `null` follows the locked catalog. */
+  selectedFromCatalog?: string | null;
 }
 
 export function mutatePoolCutoff(
@@ -88,9 +102,19 @@ export function mutatePoolCutoff(
     ['disabledAddons', 'disabled_addons', 'addon'],
     ['disabledOfferings', 'disabled_offerings', 'offering'],
     ['disabledMaps', 'disabled_maps', 'map'],
+    ['includeKillers', 'include_killers', 'killer'],
+    ['includePerks', 'include_perks', 'perk'],
+    ['includeItems', 'include_items', 'item'],
+    ['includeAddons', 'include_addons', 'addon'],
+    ['includeOfferings', 'include_offerings', 'offering'],
+    ['includeMaps', 'include_maps', 'map'],
   ];
+  if (typeof patch.untilDate === 'string' && !isRealDate(patch.untilDate)) {
+    throw new MutationError('invalid_argument', `"${patch.untilDate}" is not a calendar date in YYYY-MM-DD form.`);
+  }
   return editFile(files, POOL_PATH, '', (editor) => {
     if (patch.untilChapter) requireEntities(catalog, 'chapter', [patch.untilChapter]);
+    editor.set(editor.root, 'selected_from_catalog', patch.selectedFromCatalog, { first: true });
     editor.set(editor.root, 'until_chapter', patch.untilChapter);
     editor.set(editor.root, 'until_date', patch.untilDate);
     for (const [field, key, kind] of lists) {
@@ -148,74 +172,269 @@ export function mutateKillerTierAssignment(
   });
 }
 
+/**
+ * Locks the workspace to another catalog version. The pool keeps its selection: content that the new
+ * catalog adds stays out of the pool until it is included.
+ */
+export function mutateCatalogVersion(
+  files: BalancingFileMap,
+  version: string,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  const known = catalog.versions && catalog.versions.length > 0 ? catalog.versions : [catalog.version];
+  if (!known.includes(version)) {
+    throw new MutationError(
+      'invalid_argument',
+      `Catalog version "${version}" is not available (known: ${known.join(', ')}).`,
+    );
+  }
+  const normalized = normalizeFileMap(files);
+  const manifest = parseDocument(normalized[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
+  const previous = typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+  const pool = parseDocument(normalized[POOL_PATH] ?? '').toJS() as { selected_from_catalog?: unknown } | null;
+  let next = normalized;
+  if (previous && previous !== version && pool?.selected_from_catalog === undefined) {
+    next = editFile(next, POOL_PATH, '', (editor) =>
+      editor.set(editor.root, 'selected_from_catalog', previous, { first: true }),
+    );
+  }
+  return editFile(next, MANIFEST_PATH, '', (editor) => editor.set(editor.root, 'catalog_version', version));
+}
+
 export interface EntityRuleMutation {
   scope: MutationScope;
   category: RuleCategory;
-  action: 'ban' | 'allow' | 'unban' | 'unallow';
+  /**
+   * `ban`: this scope prohibits the entries (added to a blacklist, or dropped from a whitelist).
+   * `unban`: this scope no longer prohibits them. Bans of other scopes stay in force.
+   */
+  action: 'ban' | 'unban';
   slugs: string[];
-  /** Also switches the rule block to this mode. */
-  mode?: RuleMode;
 }
 
 /**
- * Edits one rule block so that the action takes effect in that layer: banning also removes a
- * conflicting `allow` entry and vice versa. In whitelist mode, dropping out of `allow` is the ban.
- * Power add-on rules need a tier or killer scope.
+ * Edits one scope's list for a category. A new block starts as a blacklist. Removing a blacklist
+ * entry also removes the exceptions recorded on it. Power add-on rules need a tier or killer scope.
  */
 export function mutateEntityRule(
   files: BalancingFileMap,
-  { scope, category, action, slugs, mode }: EntityRuleMutation,
+  { scope, category, action, slugs }: EntityRuleMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
+  requireRuleScope(scope, category);
+  const isWhitelist = (block: YAMLMap) => block.get('whitelist') != null;
+  // Slugs being added to a list are checked; slugs being removed are not.
+  const adds = (block: YAMLMap | undefined) => (action === 'ban') !== (block !== undefined && isWhitelist(block));
+  return editScope(files, scope, catalog, (editor) => {
+    const block = editor.mapAt(rulePath(editor, scope, category), action === 'ban');
+    if (!block) return;
+    if (adds(block)) {
+      requireEntities(catalog, category, slugs, scope.kind === 'killer' ? scope.killerSlug : undefined);
+    }
+    const key = isWhitelist(block) ? 'whitelist' : 'blacklist';
+    if ((action === 'ban') === (key === 'blacklist')) editor.addValues(block, key, slugs);
+    else editor.removeValues(block, key, slugs);
+  });
+}
+
+export interface RuleListMutation {
+  scope: MutationScope;
+  category: RuleCategory;
+  /** The list this scope uses; `null` removes it (rarity bans stay). */
+  list: RuleListKind | null;
+  /** The complete list. Ignored when `list` is `null`. */
+  slugs?: string[];
+}
+
+/**
+ * Replaces a scope's list, switching between blacklist and whitelist if needed. Exceptions carry over
+ * to the new list wherever the entity they permit is still prohibited by it.
+ */
+export function mutateRuleList(
+  files: BalancingFileMap,
+  { scope, category, list, slugs = [] }: RuleListMutation,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  requireRuleScope(scope, category);
+  return editScope(files, scope, catalog, (editor) => {
+    const block = editor.mapAt(rulePath(editor, scope, category), list !== null);
+    if (!block) return;
+    const current = block.get('whitelist') != null ? 'whitelist' : block.get('blacklist') != null ? 'blacklist' : undefined;
+    // Exceptions as (entity, target) pairs, so that they can move between list kinds.
+    const carried: { slug: string; target: ExceptionTarget }[] = [];
+    for (const item of editor.seq(block, 'blacklist', false)?.items ?? []) {
+      if (!isMap(item)) continue;
+      const slug = String(item.get('slug'));
+      for (const exception of editor.seqIn(item, 'except')) carried.push({ slug, target: targetOf(exception) });
+    }
+    for (const exception of editor.seq(block, 'except', false)?.items ?? []) {
+      if (isMap(exception)) carried.push({ slug: String(exception.get('slug')), target: targetOf(exception) });
+    }
+    if (list === null) {
+      editor.set(block, 'blacklist', null);
+      editor.set(block, 'whitelist', null);
+      editor.set(block, 'except', null);
+      return;
+    }
+    const owner = scope.kind === 'killer' ? scope.killerSlug : undefined;
+    if (current !== list) {
+      requireEntities(catalog, category, slugs, owner);
+      editor.set(block, current ?? 'blacklist', null);
+      editor.set(block, 'except', null);
+    }
+    editor.syncList(block, list, slugs, (added) => requireEntities(catalog, category, added, owner));
+    if (current === list) return;
+    const listed = new Set(slugs);
+    for (const { slug, target } of carried) {
+      if (list === 'blacklist' && listed.has(slug)) {
+        editor.addException(editor.entry(block, 'blacklist', slug, 'slug')!, { ...target });
+      } else if (list === 'whitelist' && !listed.has(slug)) {
+        editor.addValues(block, 'except', [{ slug, ...target }]);
+      }
+    }
+  });
+}
+
+/** The restriction an exception is recorded on. */
+export type RestrictionRef =
+  /** A blacklist entry. */
+  | { kind: 'blacklist'; slug: string }
+  /** A whitelist; `slug` is the unlisted entity the exception permits. */
+  | { kind: 'whitelist'; slug: string }
+  /** A rarity ban; `slug` exempts one entity, alone or together with a target. */
+  | { kind: 'rarity'; rarity: Rarity; slug?: string };
+
+export interface ExceptionMutation {
+  scope: MutationScope;
+  category: RuleCategory;
+  restriction: RestrictionRef;
+  /** One killer or one tier. Required except for rarity exceptions that name an entity. */
+  target?: ExceptionTarget;
+  action: 'add' | 'remove';
+}
+
+/**
+ * Records an exception on the restriction it changes, or withdraws it. A General restriction can
+ * name a killer or a tier, a Tier restriction a killer of that tier; killer files have no exceptions.
+ */
+export function mutateRuleException(
+  files: BalancingFileMap,
+  { scope, category, restriction, target, action }: ExceptionMutation,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  requireRuleScope(scope, category);
+  const owner = scope.kind === 'killer' ? scope.killerSlug : undefined;
+  const slug = restriction.slug;
+  if (action === 'add') {
+    requireTarget(files, scope, target, restriction.kind === 'rarity' && slug !== undefined, catalog);
+    if (slug !== undefined) requireEntities(catalog, category, [slug], owner);
+  }
+  return editScope(files, scope, catalog, (editor) => {
+    const block = editor.mapAt(rulePath(editor, scope, category), false);
+    const missing = (what: string) =>
+      new MutationError('invalid_argument', `${what} in this scope; add the restriction before recording an exception.`);
+    if (restriction.kind === 'whitelist') {
+      if (!block || block.get('whitelist') == null) {
+        if (action === 'remove') return;
+        throw missing(`There is no ${RULE_PATHS[category].join('.')} whitelist`);
+      }
+      const exception = { slug: restriction.slug, ...target };
+      if (action === 'add') editor.addValues(block, 'except', [exception]);
+      else editor.removeValues(block, 'except', [exception]);
+      return;
+    }
+    const [key, value, keyName] =
+      restriction.kind === 'blacklist'
+        ? (['blacklist', restriction.slug, 'slug'] as const)
+        : (['ban_rarities', restriction.rarity, 'rarity'] as const);
+    const entry = block && editor.entry(block, key, value, keyName);
+    if (!entry) {
+      if (action === 'remove') return;
+      throw missing(`"${value}" is not listed in ${RULE_PATHS[category].join('.')}.${key}`);
+    }
+    const exception: Record<string, string | undefined> =
+      restriction.kind === 'rarity' ? { slug, ...target } : { ...target };
+    if (action === 'add') editor.addException(entry, exception);
+    else editor.removeException(editor.seq(block!, key, false)!, entry, exception, keyName);
+  });
+}
+
+function requireRuleScope(scope: MutationScope, category: RuleCategory): void {
   if (scope.kind === 'general' && category === 'killer_power_addons') {
     throw new MutationError(
       'invalid_argument',
       `Power add-on rules cannot be set in ${GENERAL_PATH}; use a tier or killer scope instead.`,
     );
   }
-  if (action === 'ban' || action === 'allow') {
-    requireEntities(catalog, category, slugs, scope.kind === 'killer' ? scope.killerSlug : undefined);
-  }
-  return editScope(files, scope, catalog, (editor) => {
-    const path = rulePath(editor, scope, category);
-    const adds = action === 'ban' || action === 'allow' || mode !== undefined;
-    const block = editor.mapAt(path, adds);
-    if (!block) return;
-    if (mode) editor.set(block, 'mode', mode, { first: true });
-
-    const isWhitelist = block.get('mode') === 'whitelist';
-    switch (action) {
-      case 'ban':
-        editor.removeValues(block, 'allow', slugs);
-        if (!isWhitelist) editor.addValues(block, 'ban', slugs);
-        break;
-      case 'allow':
-        editor.removeValues(block, 'ban', slugs);
-        editor.addValues(block, 'allow', slugs);
-        break;
-      case 'unban':
-        editor.removeValues(block, 'ban', slugs);
-        break;
-      case 'unallow':
-        editor.removeValues(block, 'allow', slugs);
-        break;
-    }
-  });
 }
+
+function requireTarget(
+  files: BalancingFileMap,
+  scope: MutationScope,
+  target: ExceptionTarget | undefined,
+  optional: boolean,
+  catalog: GameCatalog,
+): void {
+  const named = target && [target.killer, target.tier].filter((value) => value !== undefined);
+  if (!target || named!.length === 0) {
+    if (optional) return;
+    throw new MutationError('invalid_argument', 'Name the killer or tier the exception is for.');
+  }
+  if (named!.length > 1) throw new MutationError('invalid_argument', 'Name either a killer or a tier, not both.');
+  if (scope.kind === 'killer') {
+    throw new MutationError(
+      'invalid_argument',
+      'A killer file applies to one killer only; change its rule instead of recording an exception.',
+    );
+  }
+  if (target.tier !== undefined) {
+    if (scope.kind === 'tier') {
+      throw new MutationError('invalid_argument', 'A tier rule can only record exceptions for killers; record tier exceptions on the general rule.');
+    }
+    const assignment = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '').toJS() as
+      | { tiers?: { slug?: string }[] }
+      | null;
+    const declared = (Array.isArray(assignment?.tiers) ? assignment.tiers : []).flatMap((tier) => tier?.slug ?? []);
+    if (!declared.includes(target.tier)) {
+      throw new MutationError(
+        'undeclared_tier',
+        `Tier "${target.tier}" is not declared in ${ASSIGNMENT_PATH}.`,
+        suggestSlugs(target.tier, declared.map((slug) => ({ slug }))),
+      );
+    }
+    return;
+  }
+  requireEntities(catalog, 'killer', [target.killer!]);
+}
+
+const targetOf = (exception: unknown): ExceptionTarget => {
+  if (!isMap(exception)) return {};
+  const killer = exception.get('killer');
+  const tier = exception.get('tier');
+  return {
+    ...(killer != null && { killer: String(killer) }),
+    ...(tier != null && { tier: String(tier) }),
+  };
+};
 
 export interface ComboRuleMutation {
   scope: MutationScope;
   role: 'survivor' | 'killer';
   /** Survivors only: ban the combination across the whole team instead of per player. */
   teamWide?: boolean;
-  action: 'add' | 'remove';
+  /**
+   * `add` / `remove` the combination ban; `add_exception` / `remove_exception` record or withdraw an
+   * exception on it for `target`.
+   */
+  action: 'add' | 'remove' | 'add_exception' | 'remove_exception';
   /** Order does not matter. */
-  combo: [string, string, ...string[]];
+  combo: readonly [string, string, ...string[]];
+  target?: ExceptionTarget;
 }
 
 export function mutateComboRule(
   files: BalancingFileMap,
-  { scope, role, teamWide = false, action, combo }: ComboRuleMutation,
+  { scope, role, teamWide = false, action, combo, target }: ComboRuleMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   if (teamWide && role === 'killer') {
@@ -224,28 +443,52 @@ export function mutateComboRule(
   if (new Set(combo).size < 2) {
     throw new MutationError('invalid_argument', 'A combo ban needs at least two different perks.');
   }
+  if (action === 'add' && !teamWide && new Set(combo).size > MAX_BUILD_PERKS) {
+    throw new MutationError(
+      'invalid_argument',
+      `A build holds at most ${MAX_BUILD_PERKS} perks, so a combination of ${new Set(combo).size} could never occur. Use a team-wide ban for survivors.`,
+    );
+  }
   if (action === 'add') requireEntities(catalog, `${role}_perks`, combo);
+  if (action === 'add_exception') requireTarget(files, scope, target, false, catalog);
+  const creates = action === 'add';
 
   return editScope(files, scope, catalog, (editor) => {
     const key = teamWide ? 'team_combo_perks_ban' : 'combo_perks_ban';
     const inKillerFile = role === 'killer' && scope.kind === 'killer';
     const shorthand = inKillerFile && !editor.hasKillerBlock();
-    const parent = shorthand ? editor.root : editor.mapAt([role], action === 'add');
+    const parent = shorthand ? editor.root : editor.mapAt([role], creates);
     if (!parent) return;
-    const combos = editor.seq(parent, shorthand ? `killer_${key}` : key, action === 'add');
+    const combos = editor.seq(parent, shorthand ? `killer_${key}` : key, creates);
     if (!combos) return;
 
     const wanted = comboKey(combo);
-    const matches = (item: unknown): boolean =>
-      isSeq(item) && comboKey(item.items.map((perk) => String(valueOf(perk)))) === wanted;
+    const matches = (item: unknown): boolean => entryKey(item) === wanted;
     if (action === 'remove') {
       for (let i = combos.items.length - 1; i >= 0; i--) {
         if (matches(combos.items[i])) editor.removeAt(combos, i);
       }
-    } else if (!combos.items.some(matches)) {
-      const node = editor.doc.createNode(combo) as YAMLSeq;
+    } else if (action === 'add') {
+      if (combos.items.some(matches)) return;
+      const node = editor.doc.createNode([...new Set(combo)]) as YAMLSeq;
       node.flow = true;
       editor.append(combos, node);
+    } else {
+      const index = combos.items.findIndex(matches);
+      if (index < 0) {
+        if (action === 'remove_exception') return;
+        throw new MutationError('invalid_argument', `There is no ban on ${combo.join(' + ')} in this scope.`);
+      }
+      let entry = combos.items[index];
+      if (isSeq(entry)) {
+        const map = new YAMLMap(editor.doc.schema);
+        map.add(editor.doc.createPair('perks', entry));
+        combos.items[index] = map;
+        entry = map;
+      }
+      if (!isMap(entry)) return;
+      if (action === 'add_exception') editor.addException(entry, { ...target });
+      else editor.removeException(combos, entry, { ...target }, 'perks');
     }
   });
 }
@@ -424,6 +667,34 @@ function editFile(
 
 const valueOf = (node: unknown): unknown => (isScalar(node) ? node.value : node);
 
+type ListValue = string | Record<string, string | undefined>;
+
+/** Identity of a list entry: its slug or rarity, or the perks of a combination. */
+function entryKey(node: unknown): string {
+  if (isScalar(node)) return String(node.value);
+  if (isSeq(node)) return comboKey(node.items.map((perk) => String(valueOf(perk))));
+  if (isMap(node)) {
+    const perks = node.get('perks', true);
+    if (isSeq(perks)) return entryKey(perks);
+    return String(node.get('slug') ?? node.get('rarity') ?? '');
+  }
+  return String(node);
+}
+
+/** Identity of an exception: the entity and target it names. */
+const exceptionKey = (value: Record<string, unknown>): string =>
+  ['slug', 'killer', 'tier'].map((key) => (value[key] == null ? '' : String(value[key]))).join('|');
+
+function valueKey(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (isMap(value)) return exceptionKey(value.toJSON() as Record<string, unknown>);
+  if (isScalar(value)) return String(value.value);
+  return exceptionKey(value as Record<string, unknown>);
+}
+
+const isException = (value: ListValue): value is Record<string, string | undefined> =>
+  typeof value === 'object';
+
 class YamlEditor {
   constructor(
     readonly doc: Document,
@@ -495,19 +766,72 @@ class YamlEditor {
     for (const [locale, value] of Object.entries(text)) this.set(existing, locale, value);
   }
 
-  addValues(parent: YAMLMap, key: string, values: readonly string[]): void {
+  addValues(parent: YAMLMap, key: string, values: readonly ListValue[]): void {
     const seq = this.seq(parent, key, true)!;
     for (const value of values) {
-      if (!seq.items.some((item) => valueOf(item) === value)) this.append(seq, value);
+      const wanted = isException(value) ? exceptionKey(value) : value;
+      const keyOfItem = isException(value) ? valueKey : entryKey;
+      if (seq.items.some((item) => keyOfItem(item) === wanted)) continue;
+      this.append(seq, isException(value) ? this.#plain(value) : value);
     }
   }
 
-  removeValues(parent: YAMLMap, key: string, values: readonly string[]): void {
+  removeValues(parent: YAMLMap, key: string, values: readonly ListValue[]): void {
     const seq = this.seq(parent, key, false);
     if (!seq) return;
+    const wanted = new Set(values.map((value) => (isException(value) ? exceptionKey(value) : value)));
+    const exceptions = values.some(isException);
     for (let i = seq.items.length - 1; i >= 0; i--) {
-      if (values.includes(String(valueOf(seq.items[i])))) this.removeAt(seq, i);
+      const item = seq.items[i];
+      if (wanted.has(exceptions ? valueKey(item) : entryKey(item))) this.removeAt(seq, i);
     }
+    if (seq.items.length === 0 && exceptions) this.#deleteKey(parent, key);
+  }
+
+  /** Items of a list inside `map`, or none. */
+  seqIn(map: YAMLMap, key: string): unknown[] {
+    const seq = map.get(key, true);
+    return isSeq(seq) ? seq.items : [];
+  }
+
+  /**
+   * The entry of `parent[key]` whose `entryKey` is `value`, written as a map so that exceptions can be
+   * added to it: `- unbreakable` becomes `- slug: unbreakable`, keeping its comment.
+   */
+  entry(parent: YAMLMap, key: string, value: string, keyName: 'slug' | 'rarity'): YAMLMap | undefined {
+    const seq = this.seq(parent, key, false);
+    const index = seq?.items.findIndex((item) => entryKey(item) === value) ?? -1;
+    if (!seq || index < 0) return undefined;
+    const item = seq.items[index];
+    if (isMap(item)) return item;
+    const map = new YAMLMap(this.doc.schema);
+    map.add(this.doc.createPair(keyName, item));
+    seq.items[index] = map;
+    return map;
+  }
+
+  addException(entry: YAMLMap, exception: Record<string, string | undefined>): void {
+    this.addValues(entry, 'except', [exception]);
+  }
+
+  /** Withdraws an exception. An entry left without exceptions goes back to its short form. */
+  removeException(
+    seq: YAMLSeq,
+    entry: YAMLMap,
+    exception: Record<string, string | undefined>,
+    keyName: 'slug' | 'rarity' | 'perks',
+  ): void {
+    this.removeValues(entry, 'except', [exception]);
+    if (entry.items.length !== 1) return;
+    const [only] = entry.items;
+    if (String(valueOf(only!.key)) !== keyName) return;
+    const index = seq.items.indexOf(entry);
+    if (index >= 0 && isNode(only!.value)) seq.items[index] = only!.value;
+  }
+
+  #plain(value: Record<string, string | undefined>): Node {
+    const defined = Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined));
+    return this.doc.createNode(defined) as Node;
   }
 
   /** Makes the list contain exactly `values`, keeping the entries (and comments) already there. */
@@ -518,7 +842,7 @@ class YamlEditor {
     checkAdded?: (added: string[]) => void,
     { flow = false } = {},
   ): void {
-    const current = (this.seq(parent, key, false)?.items ?? []).map((item) => String(valueOf(item)));
+    const current = (this.seq(parent, key, false)?.items ?? []).map(entryKey);
     checkAdded?.(values.filter((value) => !current.includes(value)));
     const isNew = !this.seq(parent, key, false);
     const seq = this.seq(parent, key, true)!;

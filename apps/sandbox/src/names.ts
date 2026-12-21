@@ -1,6 +1,6 @@
 import { type GameCatalog, getCatalog, resolveEntityName } from '@rbd/catalog';
 
-export type CatalogSection = Exclude<keyof GameCatalog, 'version' | 'updatedAt'>;
+export type CatalogSection = Exclude<keyof GameCatalog, 'version' | 'versions' | 'updatedAt'>;
 
 /** The localized name of an entity, or its slug when the catalog does not know it. */
 export function entityName(slug: string, locale: string, ...sections: CatalogSection[]): string {

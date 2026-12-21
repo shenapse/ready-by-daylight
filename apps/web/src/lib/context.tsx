@@ -31,6 +31,7 @@ import {
   type DemoWorkspace,
   demoOverrides,
   demoSandboxState,
+  isDemoPath,
   loadSampleLeague,
   readStoredDemoOverrides,
   restoreDemoWorkspace,
@@ -367,8 +368,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const setDemoDraft = useCallback(
     (path: string, content: string) => {
-      const applied = demoWorkspaceRef.current?.files[path];
-      if (applied === undefined) return;
+      const workspace = demoWorkspaceRef.current;
+      if (!workspace || !isDemoPath(workspace.sample, path)) return;
+      const applied = workspace.files[path];
       if (content === applied) {
         delete demoDraftsRef.current[path];
       } else {

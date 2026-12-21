@@ -29,6 +29,14 @@ export type DiagnosticCode =
   | 'wrong_killer_addon'
   | 'out_of_pool_reference'
   | 'conflicting_rule'
+  | 'invalid_exception'
+  | 'empty_whitelist'
+  | 'whitelist_entry_banned'
+  | 'ineffective_exception'
+  | 'unused_exception'
+  | 'overruled_team_limit'
+  | 'unknown_catalog_version'
+  | 'catalog_update_available'
   | 'duplicate_tier'
   | 'duplicate_tier_assignment'
   | 'undeclared_tier'
@@ -55,12 +63,64 @@ export interface ValidationDiagnostic {
 export type RuleStatus = 'allowed' | 'banned' | 'out_of_pool';
 export type RuleLayer = 'catalog' | 'pool' | 'general' | 'tier' | 'killer' | 'hotfix';
 
+/** The kinds of restriction that can prohibit an entity. */
+export type RestrictionKind =
+  | 'blacklist'
+  | 'whitelist'
+  | 'rarity'
+  | 'combo'
+  | 'maps'
+  | 'killer_disabled'
+  | 'hotfix'
+  | 'pool';
+
+/** Who an exception is recorded for: one killer, or every killer of a tier. */
+export interface ExceptionTarget {
+  killer?: string;
+  tier?: string;
+}
+
+/** The exception that lifts a restriction for one matchup. */
+export interface AppliedException extends ExceptionTarget {
+  /** The entity it names, for whitelist and rarity exceptions. */
+  slug?: string;
+  /** Path of the exception inside `file`. */
+  path: (string | number)[];
+  /** The organizer's inline YAML comment, if any. */
+  reason?: string;
+}
+
+/**
+ * One rule's verdict on one entity in one matchup.
+ *
+ * - `banned`: the rule prohibits it (a single one is enough).
+ * - `exempt`: the rule would prohibit it, but an exception recorded on the rule lifts it here.
+ * - `listed`: a whitelist names it, so it passes that whitelist.
+ */
+export interface RestrictionCheck {
+  kind: RestrictionKind;
+  outcome: 'banned' | 'exempt' | 'listed';
+  layer: RuleLayer;
+  file: string;
+  /** Path of the rule inside `file`: the list entry, the whitelist, or the rarity ban. */
+  path?: (string | number)[];
+  /** The organizer's inline YAML comment when there is one, otherwise a generated explanation. */
+  reason?: string;
+  /** For rarity bans. */
+  rarity?: string;
+  /** Set when `outcome` is `exempt`. */
+  exception?: AppliedException;
+}
+
 export interface RuleProvenance {
   status: RuleStatus;
+  /** The deciding rule: the first that bans, or what admitted the entity. */
   layer: RuleLayer;
   file: string;
   /** The organizer's inline YAML comment when there is one, otherwise a generated explanation. */
   reason?: string;
+  /** Every rule that covers the entity in this matchup, in evaluation order. Absent when none does. */
+  checks?: RestrictionCheck[];
 }
 
 export type ConstraintProvenance = Omit<RuleProvenance, 'status'>;
@@ -77,7 +137,7 @@ export interface VisibilityPolicy {
   allowDataDownload: boolean;
 }
 
-export type RuleMode = 'delta' | 'whitelist';
+export type RuleListKind = 'blacklist' | 'whitelist';
 
 export const RULE_CATEGORIES = [
   'survivor_perks',
@@ -90,12 +150,39 @@ export const RULE_CATEGORIES = [
 ] as const;
 export type RuleCategory = (typeof RULE_CATEGORIES)[number];
 
-/** One authored rule block, as written in a single file (before inheritance). */
+/**
+ * An exception recorded on a restriction. It names a killer or a tier (`target`), an entity (`slug`),
+ * or both:
+ * - on a blacklist entry: the target only; the entry is the entity;
+ * - on a whitelist: an unlisted entity and the target;
+ * - on a rarity ban: an entity, a target, or both.
+ */
+export interface RuleException extends ExceptionTarget {
+  slug?: string;
+}
+
+export interface RarityBan {
+  rarity: Rarity;
+  except: RuleException[];
+}
+
+export interface BlacklistEntry {
+  slug: string;
+  /** Targets only. */
+  except: RuleException[];
+}
+
+/** One authored rule block, as written in a single file. Each scope answers only for itself. */
 export interface RuleBlock {
-  mode: RuleMode;
-  ban: string[];
-  allow: string[];
-  banRarities: Rarity[];
+  /** `undefined` when the block only bans rarities. */
+  list?: RuleListKind;
+  /** Blacklist entries with their exceptions; empty for whitelists. */
+  blacklist: BlacklistEntry[];
+  /** Whitelisted slugs; empty for blacklists. */
+  whitelist: string[];
+  /** Whitelist exceptions: unlisted entities permitted for a killer or tier. */
+  whitelistExceptions: RuleException[];
+  banRarities: RarityBan[];
 }
 
 export interface TeamConstraintValues {
@@ -111,12 +198,16 @@ export interface ScopeRules {
   notes?: LocalizedText;
   teamConstraints?: TeamConstraintValues;
   rules: Partial<Record<RuleCategory, RuleBlock>>;
-  survivorCombos: string[][];
-  survivorTeamCombos: string[][];
-  killerCombos: string[][];
-  /** Whether this scope discards inherited combo bans instead of adding to them. */
-  replacesSurvivorCombos: boolean;
-  replacesKillerCombos: boolean;
+  survivorCombos: ComboBan[];
+  survivorTeamCombos: ComboBan[];
+  killerCombos: ComboBan[];
+}
+
+/** An authored combination ban. Combination bans accumulate across scopes. */
+export interface ComboBan {
+  perks: string[];
+  /** Targets only. */
+  except: RuleException[];
 }
 
 /** Final verdict for every entity of one category, after all layers are applied. */
@@ -128,6 +219,7 @@ export interface EffectiveRules {
   provenance?: Record<string, RuleProvenance>;
 }
 
+/** A combination ban in force for a matchup. Combinations lifted by an exception are left out. */
 export interface ComboRule {
   perks: string[];
   provenance?: RuleProvenance;
@@ -171,11 +263,15 @@ export interface CompiledTier extends ScopeRules {
 }
 
 export interface CompiledPool {
+  /** Catalog version the selection was made against; newer catalog content needs an inclusion. */
+  selectedFromCatalog: string;
   untilChapter?: string;
   untilDate?: string;
   excludeChapters: string[];
   /** Entities explicitly switched off in `pool.yaml`. */
   disabled: Record<PoolCategory, string[]>;
+  /** Entities explicitly adopted in `pool.yaml` (pool exceptions). */
+  included: Record<PoolCategory, string[]>;
   /** Every entity removed by any pool rule, including the explicit ones. */
   outOfPool: Record<PoolCategory, string[]>;
 }
@@ -216,7 +312,8 @@ export interface HotfixOverlay {
 
 export interface CompiledRuleset {
   kind: 'compiled';
-  schemaVersion: 1;
+  schemaVersion: 2;
+  /** The locked catalog version (`catalog_version` in `manifest.yaml`). */
   catalogVersion: string;
   slug: string;
   name: LocalizedText;

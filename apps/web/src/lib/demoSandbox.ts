@@ -1,3 +1,4 @@
+import { getCatalog } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   BUNDLE_LIMITS,
@@ -5,6 +6,7 @@ import {
   type CompileResult,
   compileRuleset,
   diffCompiledRulesets,
+  reviewPublication,
 } from '@rbd/core';
 import type { SandboxStateResponse } from './types';
 
@@ -174,6 +176,18 @@ export function createWorkerDemoCompiler(): DemoCompileRunner {
   };
 }
 
+const KILLER_FILE = /^killers\/([a-z0-9_]+)\.yaml$/;
+
+/**
+ * Paths the demo accepts: the sample's own files, plus a killer file for a catalog killer the sample
+ * has no file for, so that a killer-specific ban can be recorded. Nothing else can be created.
+ */
+export function isDemoPath(sample: Readonly<BalancingFileMap>, path: string): boolean {
+  if (Object.hasOwn(sample, path)) return true;
+  const killer = KILLER_FILE.exec(path)?.[1];
+  return killer !== undefined && Object.hasOwn(getCatalog().killers, killer);
+}
+
 export function createDemoWorkspace(
   sample: Readonly<BalancingFileMap>,
   overrides: BalancingFileMap = {},
@@ -188,7 +202,7 @@ export function createDemoWorkspace(
     updatedAt: new Date().toISOString(),
     snapshotAt: null,
   };
-  const known = Object.entries(overrides).filter(([path]) => Object.hasOwn(sample, path));
+  const known = Object.entries(overrides).filter(([path]) => isDemoPath(sample, path));
   return known.length === 0 ? base : withFiles(base, { ...sample, ...Object.fromEntries(known) });
 }
 
@@ -231,7 +245,7 @@ export async function restoreDemoWorkspace(
     snapshotAt: null,
   };
   const known = Object.fromEntries(
-    Object.entries(overrides).filter(([path]) => Object.hasOwn(sample, path)),
+    Object.entries(overrides).filter(([path]) => isDemoPath(sample, path)),
   );
   if (Object.keys(known).length === 0) {
     return { workspace: base, restoreIssue: null };
@@ -252,12 +266,12 @@ export async function restoreDemoWorkspace(
 }
 
 /**
- * Replaces existing files and recompiles once. Paths the workspace does not hold are ignored, and
- * nothing is recompiled when no content changes.
+ * Replaces files and recompiles once. Paths the demo does not accept ({@link isDemoPath}) are
+ * ignored, and nothing is recompiled when no content changes.
  */
 export function applyDemoChanges(workspace: DemoWorkspace, changes: BalancingFileMap): DemoWorkspace {
   const effective = Object.entries(changes).filter(
-    ([path, content]) => Object.hasOwn(workspace.files, path) && workspace.files[path] !== content,
+    ([path, content]) => isDemoPath(workspace.sample, path) && workspace.files[path] !== content,
   );
   if (effective.length === 0) return workspace;
   return withFiles(workspace, { ...workspace.files, ...Object.fromEntries(effective) });
@@ -270,7 +284,7 @@ export async function applyDemoChangesAsync(
   timeoutMs = DEMO_COMPILE_TIMEOUT_MS,
 ): Promise<DemoWorkspace> {
   const effective = Object.entries(changes).filter(
-    ([path, content]) => Object.hasOwn(workspace.files, path) && workspace.files[path] !== content,
+    ([path, content]) => isDemoPath(workspace.sample, path) && workspace.files[path] !== content,
   );
   if (effective.length === 0) return workspace;
   const files = { ...workspace.files, ...Object.fromEntries(effective) };
@@ -311,6 +325,11 @@ export function demoSandboxState(workspace: DemoWorkspace): SandboxStateResponse
     ruleset: current,
     diagnostics: compileResult.diagnostics,
     diff: baselineRuleset && current ? diffCompiledRulesets(baselineRuleset, current) : null,
+    review:
+      baselineRuleset && current
+        ? reviewPublication(baselineRuleset, current, { diagnostics: compileResult.diagnostics })
+        : null,
+    rawFiles: workspace.files,
     updatedAt: workspace.updatedAt,
     snapshotAt: workspace.snapshotAt,
   };

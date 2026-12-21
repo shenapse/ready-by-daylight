@@ -1,9 +1,12 @@
+import { getCatalog } from '@rbd/catalog';
 import { GENERAL_PATH, MANIFEST_PATH, ASSIGNMENT_PATH, POOL_PATH, SAFE_SLUG, tierPath } from './paths.js';
 import type { BalancingFileMap } from './types.js';
 
 export interface StarterWorkspaceOptions {
   slug?: string;
   name?: string;
+  /** Catalog version to lock the ruleset to. Defaults to the bundled catalog. */
+  catalogVersion?: string;
 }
 
 /**
@@ -13,14 +16,16 @@ export interface StarterWorkspaceOptions {
 export function createStarterWorkspace({
   slug = 'my-balancing',
   name = 'My Balancing',
+  catalogVersion = getCatalog().version,
 }: StarterWorkspaceOptions = {}): BalancingFileMap {
   if (!SAFE_SLUG.test(slug)) {
     throw new Error(`Invalid ruleset slug ${JSON.stringify(slug)}; use lowercase words joined by "-".`);
   }
   return {
-    [MANIFEST_PATH]: `schema_version: 1
+    [MANIFEST_PATH]: `schema_version: 2
 slug: ${JSON.stringify(slug)}
 name: ${JSON.stringify(name)}          # or a map per language: { en: "...", ja: "..." }
+catalog_version: ${JSON.stringify(catalogVersion)}   # The game data this event is locked to
 
 # What visitors can see on the public page
 visibility:
@@ -30,7 +35,7 @@ visibility:
   show_killer_overrides: true
   allow_data_download: false
 `,
-    [POOL_PATH]: `# Limits which game content exists before any balance rule applies.
+    [POOL_PATH]: `# The content this event has adopted. Nothing outside the pool can be allowed by any rule.
 # until_chapter: chapter_34      # Keep content up to and including this chapter
 # until_date: "2026-10-01"       # Keep content released on or before this date
 
@@ -41,8 +46,11 @@ disabled_items: []
 disabled_addons: []
 disabled_offerings: []
 disabled_maps: []
+
+# Pool exceptions: content adopted despite the cutoffs above, e.g. - some_newer_perk
+include_perks: []
 `,
-    [GENERAL_PATH]: `# Rules that apply to every match. Tier and killer files build on top of these.
+    [GENERAL_PATH]: `# Restrictions for every match. Tier and killer files add their own; a single ban prohibits.
 notes: "No perk may be used by more than one Survivor."
 
 team_constraints:
@@ -55,14 +63,16 @@ team_constraints:
 
 survivor:
   perks:
-    mode: delta                  # delta = everything is allowed except "ban"; whitelist = only "allow"
-    ban: []                      # e.g. - dead_hard
+    blacklist: []                # Banned here; or "whitelist:" to approve entries one by one
+    # e.g. - dead_hard
+    #      - slug: unbreakable   # An exception lifts this ban for one killer or tier
+    #        except:
+    #          - killer: the_nurse
   combo_perks_ban: []            # e.g. - [lithe, balanced_landing]
 
 killer:
   perks:
-    mode: delta
-    ban: []
+    blacklist: []
   # Power add-on rules are not allowed here: put them in tiers/<tier>.yaml or killers/<killer>.yaml
 `,
     [ASSIGNMENT_PATH]: `tiers:

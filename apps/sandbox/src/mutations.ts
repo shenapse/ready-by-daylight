@@ -2,11 +2,14 @@ import { ITEM_TYPES, PERK_TAGS, RARITIES } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type ComboRuleMutation,
+  mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
   mutateKillerSettings,
   mutateKillerTierAssignment,
   mutatePoolCutoff,
+  mutateRuleException,
+  mutateRuleList,
   mutateTeamConstraints,
   RULE_CATEGORIES,
 } from '@rbd/core';
@@ -22,7 +25,12 @@ const scope = z
     z.strictObject({ kind: z.literal('killer'), killerSlug: z.string() }),
   ])
   .describe(
-    'Which file to edit: general.yaml, one tier, or one killer. Killer rules override tier rules, which override general rules.',
+    'Which file to edit: general.yaml, one tier, or one killer. Every scope that applies to a matchup must allow an entity; one ban is enough to prohibit it. Only exceptions recorded on a restriction lift it.',
+  );
+const target = z
+  .union([z.strictObject({ killer: z.string() }), z.strictObject({ tier: z.string() })])
+  .describe(
+    'Whom the exception spares: one killer, or (on a general restriction) every killer of one tier. Restrictions in killer files take no exceptions.',
   );
 const slugs = z.array(z.string());
 const replacedList = slugs.optional().describe('Replaces the whole current list.');
@@ -50,6 +58,17 @@ export const MUTATIONS = {
       disabledAddons: replacedList,
       disabledOfferings: replacedList,
       disabledMaps: replacedList,
+      includeKillers: replacedList.describe('Pool exceptions: adopted despite the cutoffs. Replaces the whole current list.'),
+      includePerks: replacedList,
+      includeItems: replacedList,
+      includeAddons: replacedList,
+      includeOfferings: replacedList,
+      includeMaps: replacedList,
+      selectedFromCatalog: z
+        .string()
+        .nullable()
+        .optional()
+        .describe('Catalog version the cutoffs were chosen against; content added later stays out until included. null follows the locked catalog.'),
     }),
     apply: (files, patch) => mutatePoolCutoff(files, patch),
   }),
@@ -58,25 +77,53 @@ export const MUTATIONS = {
     schema: z.strictObject({ killerSlug: z.string(), tierSlug: z.string().nullable() }),
     apply: (files, { killerSlug, tierSlug }) => mutateKillerTierAssignment(files, killerSlug, tierSlug),
   }),
+  catalog_version: define({
+    description:
+      'Lock the workspace to another catalog version (manifest.yaml catalog_version). The pool keeps its selection: content the new catalog adds stays out of the pool until included.',
+    schema: z.strictObject({ version: z.string() }),
+    apply: (files, { version }) => mutateCatalogVersion(files, version),
+  }),
   entity_rule: define({
     description:
-      'Ban or allow perks, items, add-ons or offerings in one scope. "ban" and "allow" also remove a conflicting entry from the opposite list. "unban" and "unallow" only remove an entry, so that the inherited rule applies again. Power add-ons (killer_power_addons) can only be restricted in a tier or killer scope, never in general. YAML comments are kept.',
+      'Ban entries in one scope, or withdraw this scope\'s ban. "ban" adds to the blacklist (or drops from the whitelist); "unban" removes from the blacklist (or adds to the whitelist). Bans in other scopes stay in force: to spare one killer or tier from a General or Tier ban, record an exception with mutate_rule_exception instead. Power add-ons (killer_power_addons) can only be restricted in a tier or killer scope. YAML comments are kept.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
-      action: z.enum(['ban', 'allow', 'unban', 'unallow']),
+      action: z.enum(['ban', 'unban']),
       slugs: slugs.min(1),
-      mode: z
-        .enum(['delta', 'whitelist'])
-        .optional()
-        .describe(
-          'Also switches how this rule block works. "delta" adjusts the inherited rules; "whitelist" bans everything not in its allow list. Omit to keep the current mode.',
-        ),
     }),
     apply: (files, mutation) => mutateEntityRule(files, mutation),
   }),
+  rule_list: define({
+    description:
+      'Replace the list one scope uses for a category: a blacklist (bans exactly these) or a whitelist (bans everything else), or null to remove it. Exceptions recorded on entries that stay are kept.',
+    schema: z.strictObject({
+      scope,
+      category: z.enum(RULE_CATEGORIES),
+      list: z.enum(['blacklist', 'whitelist']).nullable(),
+      slugs: slugs.optional().describe('The complete list. Ignored when list is null.'),
+    }),
+    apply: (files, mutation) => mutateRuleList(files, mutation),
+  }),
+  rule_exception: define({
+    description:
+      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General restrictions take killer or tier targets, tier restrictions killer targets of that tier. Emergency hotfix bans cannot be lifted.',
+    schema: z.strictObject({
+      scope,
+      category: z.enum(RULE_CATEGORIES),
+      restriction: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('blacklist'), slug: z.string() }),
+        z.strictObject({ kind: z.literal('whitelist'), slug: z.string() }),
+        z.strictObject({ kind: z.literal('rarity'), rarity: z.enum(RARITIES), slug: z.string().optional() }),
+      ]),
+      target: target.optional(),
+      action: z.enum(['add', 'remove']),
+    }),
+    apply: (files, mutation) => mutateRuleException(files, mutation),
+  }),
   combo_rule: define({
-    description: 'Ban a combination of perks, or lift such a ban. Perk order does not matter.',
+    description:
+      'Ban a combination of perks, lift such a ban, or record/withdraw an exception on it for one killer or tier. Combination bans of every scope accumulate. Perk order does not matter.',
     schema: z.strictObject({
       scope,
       role: z.enum(['survivor', 'killer']),
@@ -84,15 +131,16 @@ export const MUTATIONS = {
         .boolean()
         .optional()
         .describe('Survivors only: ban the combination across the whole team instead of per player.'),
-      action: z.enum(['add', 'remove']),
+      action: z.enum(['add', 'remove', 'add_exception', 'remove_exception']),
       combo: slugs.min(2).describe('Two or more perk slugs.'),
+      target: target.optional().describe('Required for add_exception and remove_exception.'),
     }),
     apply: (files, { combo, ...mutation }) =>
-      mutateComboRule(files, { ...mutation, combo: combo as ComboRuleMutation['combo'] }),
+      mutateComboRule(files, { ...mutation, combo: combo as unknown as ComboRuleMutation['combo'] }),
   }),
   team_constraints: define({
     description:
-      'Set limits for the Survivor team. Only the limits you pass change; null removes a limit from this scope so that the inherited one applies.',
+      'Set limits for the Survivor team. Only the limits you pass change; null removes a limit from this scope. Limits only tighten: the strictest value of the General, Tier and Killer scopes applies, so a looser tier or killer value has no effect (warning overruled_team_limit). Within one scope, a per-perk override may exceed that scope\'s own maxPerkRepetition.',
     schema: z.strictObject({
       scope,
       maxPerkRepetition: limit(1, 4).optional().describe('Copies of one perk across the team; 4 means no limit.'),

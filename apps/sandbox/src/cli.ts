@@ -12,10 +12,12 @@ import {
   exportRulesetText,
   importLegacyBbdJson,
   packBundleZip,
+  type PublicationReview,
+  reviewPublication,
   SAFE_SLUG,
   type ValidationDiagnostic,
 } from '@rbd/core';
-import { CATEGORIES, formatRulesetDiff } from './diff-text.js';
+import { CATEGORIES, formatCheck, formatPublicationReview, formatRulesetDiff } from './diff-text.js';
 import { SandboxError } from './errors.js';
 import { runMcpStdioServer } from './mcp.js';
 import {
@@ -40,14 +42,20 @@ Inspect
   rbd validate [dir] [--json]                    Exits with 1 if there are errors
   rbd explain [dir] --killer <killerSlug> [--entity <slug>]... [--locale <locale>]
   rbd diff <dirA> <dirB> [--locale <locale>] [--json]
+  rbd review [<liveDir>] [dir] [--locale <locale>] [--json]
+      What publishing <dir> over <liveDir> changes, newly allowed content first. Without <liveDir>,
+      reviews a first publication. The live version on the server, hotfix included, is what
+      rbd publish compares with.
 
 Share
   rbd export [dir] [--format zip|json|markdown|text] [--out <file>] [--locale <locale>]
       zip is the default and is written to <slug>.zip; other formats go to standard output.
   rbd publish [dir] --url <apiBaseUrl> --org <orgSlug> --ruleset <rulesetSlug>
-              --version <versionTag> [--api-key <key>] [--changelog <md>]
+              --version <versionTag> [--api-key <key>] [--changelog <md>] [--acknowledge <token>]
       The key can also come from $RBD_API_KEY, which keeps it out of your shell history.
       --changelog takes a file or text; by default the workspace changelog for that version is used.
+      When content becomes allowed, the server refuses and prints its review with a token: read the
+      newly allowed list, then publish again with --acknowledge <token>.
 
 Run
   rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1]   Web sandbox, with MCP at /mcp
@@ -155,6 +163,19 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  review: async (args, io) => {
+    const { values, positionals } = parse(args, ['locale', 'json!'], 2);
+    const [liveDir, nextDir] = positionals.length > 1 ? positionals : [undefined, positionals[0]];
+    const dir = workspaceDir(nextDir === undefined ? [] : [nextDir]);
+    const files = await readWorkspaceFromDisk(dir);
+    const { ruleset, diagnostics } = compileRuleset(files);
+    if (!ruleset) throw new SandboxError(409, 'invalid_ruleset', `${dir} has errors:`, { diagnostics });
+    const live = liveDir === undefined ? null : await compileDir(liveDir);
+    const review = reviewPublication(live, ruleset, { diagnostics });
+    io.stdout(`${values.json ? JSON.stringify(review, null, 2) : formatPublicationReview(review, values.locale)}\n`);
+    return 0;
+  },
+
   export: async (args, io) => {
     const { values, positionals } = parse(args, ['format', 'out', 'locale'], 1);
     const { format = 'zip', locale } = values;
@@ -190,7 +211,7 @@ const COMMANDS: Record<string, Command> = {
   publish: async (args, io) => {
     const { values, positionals } = parse(
       args,
-      ['url', 'org', 'ruleset', 'version', 'api-key', 'changelog'],
+      ['url', 'org', 'ruleset', 'version', 'api-key', 'changelog', 'acknowledge'],
       1,
     );
     const base = required(values.url, '--url <apiBaseUrl>');
@@ -218,13 +239,24 @@ const COMMANDS: Record<string, Command> = {
         zipBase64: Buffer.from(packBundleZip(files)).toString('base64'),
         versionTag,
         changelogMd,
+        acknowledgeNewlyAllowed: values.acknowledge,
       }),
     });
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as {
+        error?: string;
         message?: string;
         diagnostics?: ValidationDiagnostic[];
+        review?: PublicationReview;
       };
+      if (body.error === 'review_acknowledgement_required' && body.review) {
+        io.stderr(`${formatPublicationReview(body.review)}\n\n`);
+        io.stderr(
+          `Nothing was published. ${values.acknowledge ? 'The newly allowed list changed since that token. ' : ''}` +
+            `After reviewing the newly allowed list, run the same command with --acknowledge ${body.review.acknowledgement.token}\n`,
+        );
+        return 1;
+      }
       io.stderr(`Publishing failed (${response.status}): ${body.message ?? response.statusText}\n`);
       printDiagnostics(body.diagnostics ?? [], io);
       return 1;
@@ -378,6 +410,8 @@ function formatExplanation(explanation: KillerExplanation): string {
     }
     for (const entity of rules.entities ?? []) {
       lines.push(`  ${entity.status} - ${entity.name} [${entity.slug}] - ${source(entity.provenance)}`);
+      // Every restriction that applies, including those an exception lifts.
+      for (const check of entity.provenance?.checks ?? []) lines.push(`      ${formatCheck(check)}`);
     }
   }
   for (const { slug, message, suggestions } of explanation.unmatchedEntities) {

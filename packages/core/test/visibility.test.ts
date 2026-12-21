@@ -17,13 +17,14 @@ notes: "Check the S-Tier page."
 team_constraints: { max_perk_repetition: 1 }
 survivor:
   perks:
-    ban:
+    blacklist:
       - adrenaline # Private rationale
+      - { slug: lithe, except: [{ tier: s-tier }] } # S Tier needs it
   combo_perks_ban: [[lithe, balanced_landing]]
 `,
   'tiers/assignment.yaml': TIERS,
-  'tiers/s-tier.yaml': 'notes: secret tier note\nsurvivor:\n  perks: { ban: [bond] }\n  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1 } }\n',
-  'killers/the_nurse.yaml': 'notes: { en: "Our only s tier killer", ja: "Sティアのキラー" }\nkiller_perks: { ban: [eruption] }\n',
+  'tiers/s-tier.yaml': 'notes: secret tier note\nsurvivor:\n  perks: { blacklist: [bond] }\n  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1 } }\n',
+  'killers/the_nurse.yaml': 'notes: { en: "Our only s tier killer", ja: "Sティアのキラー" }\nkiller_perks: { blacklist: [eruption] }\n',
   'changelog/v1.md': '---\nversion: v1\ntitle: "S Tier update"\n---\nMoved Nurse to **S-Tier**, not frostiers.\n',
   'changelog/v2.en.md': 'S Tier is stricter',
   'changelog/v2.ja.md': 'Sティアを厳格化 (S-Tier)',
@@ -97,7 +98,7 @@ describe('projectPublicRuleset', () => {
     expect(projection.tiers!.map((tier) => tier.slug)).toEqual(['s-tier', 'a-tier']);
     expect(projection.killers.the_nurse).toMatchObject({
       tierSlug: 's-tier',
-      overrides: { rules: { killer_perks: { ban: ['eruption'] } } },
+      overrides: { rules: { killer_perks: { blacklist: [{ slug: 'eruption', except: [] }] } } },
     });
     expect(projection.killers.the_nurse!.rules.survivor_perks.provenance!.adrenaline!.reason).toBe('Private rationale');
   });
@@ -109,7 +110,13 @@ describe('projectPublicRuleset', () => {
       status: 'banned',
       layer: 'general',
       file: 'general.yaml',
+      checks: [
+        { outcome: 'banned', kind: 'blacklist', layer: 'general', file: 'general.yaml', path: ['survivor', 'perks', 'blacklist', 0] },
+      ],
     });
+    const lithe = projection.killers.the_nurse!.rules.survivor_perks.provenance!.lithe!;
+    expect(lithe.checks).toMatchObject([{ outcome: 'exempt', exception: { tier: 's-tier' } }]);
+    expect(JSON.stringify(lithe)).not.toContain('S Tier needs it');
   });
 
   it('never copies the internal hotfix lists', () => {

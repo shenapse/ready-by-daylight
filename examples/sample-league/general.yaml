@@ -1,4 +1,5 @@
-# Base rules for every match. Tier files adjust these, and killer files have the final say.
+# Restrictions for every match. Tier and killer files add their own, and a single ban is enough to
+# prohibit something. To lift a ban below for some killers, record an exception on the ban itself.
 # Power add-ons are the exception: only tier and killer files can restrict them.
 
 notes:
@@ -12,7 +13,7 @@ team_constraints:
   item_type_caps:
     med_kit: 2
     toolbox: 1                   # Two toolboxes make the early game too short
-    flashlight: 1
+    flashlight: 2                # Killer files can tighten this further
     key: 0
     map: 0
     firecracker: 0
@@ -23,13 +24,19 @@ team_constraints:
 
 survivor:
   perks:
-    mode: delta
-    ban:
+    blacklist:
       # Second chances
       - adrenaline               # Decides endgames on its own
-      - unbreakable              # Re-enabled against S Tier killers
-      - deliverance
-      - off_the_record
+      - slug: unbreakable
+        except:
+          - tier: s-tier         # Counterplay to slugging by highly mobile killers
+      - slug: deliverance
+        except:
+          - killer: the_nurse    # Compensates for early double downs
+      - slug: off_the_record
+        except:
+          - tier: s-tier
+          - killer: the_spirit   # A fair answer to phasing
       # Tempo
       - streetwise
   combo_perks_ban:
@@ -38,23 +45,23 @@ survivor:
   team_combo_perks_ban:
     - [prove_thyself, hyperfocus]          # Generator speed stacks across players
   items:
-    mode: whitelist
-    allow:
+    whitelist:
       - camping_aid_kit
       - first_aid_kit
       - worn_out_tools
       - flashlight
+    except:
+      - slug: emergency_med_kit  # Extra healing against the strongest killers
+        tier: s-tier
   item_addons:
-    mode: delta
     ban_rarities: [very_rare, ultra_rare]
-    ban:
+    blacklist:
       - styptic_agent
       - gel_dressings
       - anti_hemorrhagic_syringe
       - brand_new_part
   offerings:
-    mode: whitelist
-    allow:
+    whitelist:
       - annotated_blueprint
       - bloodied_blueprint
       - torn_blueprint
@@ -62,15 +69,23 @@ survivor:
 
 killer:
   perks:
-    mode: delta
-    ban:
+    blacklist:
       - hex_no_one_escapes_death
-      - corrupt_intervention     # Three-generator setups from the first minute
-      - deadlock
+      - slug: corrupt_intervention   # Three-generator setups from the first minute
+        except:
+          - tier: c-tier
+      - slug: deadlock
+        except:
+          - tier: b-tier
+          - tier: c-tier
+  # Weaker killers may pair their regression perks.
   combo_perks_ban:
-    - [scourge_hook_pain_resonance, grim_embrace]
-    - [pop_goes_the_weasel, eruption]
+    - perks: [scourge_hook_pain_resonance, grim_embrace]
+      except:
+        - tier: c-tier
+    - perks: [pop_goes_the_weasel, eruption]
+      except:
+        - tier: c-tier
   offerings:
-    mode: whitelist
-    allow:
+    whitelist:
       - sacrificial_ward

@@ -17,7 +17,9 @@ import {
   ephemeralLimits,
   findEphemeralEvent,
   generateEventId,
+  loadEphemeralCompiled,
 } from '../ephemeral.js';
+import { acknowledgementSchema, requireReviewAcknowledged } from '../rulesets.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import { requireEligible } from '../eligibility.js';
 import { rateLimit, requireUser } from '../middleware.js';
@@ -39,6 +41,8 @@ const visibilityPatchSchema = z
 const bundleFieldsSchema = z.object({
   files: z.record(z.string()).optional(),
   zipBase64: z.string().optional(),
+  /** Token of the publication review whose newly allowed list the owner acknowledged. */
+  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
 });
 
 const createEventSchema = bundleFieldsSchema
@@ -175,6 +179,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const files = extractFiles(input);
     const { compiled, compiledJson, source, contentHash, diagnostics } =
       await compileAndPackEphemeral(files, eventId, 1, limits.maxBytes);
+    const review = requireReviewAcknowledged(null, compiled, diagnostics, input.acknowledgeNewlyAllowed);
 
     const visibility = defaultEphemeralVisibility(
       compiled,
@@ -241,6 +246,7 @@ export const eventRoutes = new Hono<AppEnv>()
         ok: true,
         event: ephemeralEventAdminJson(created, now),
         diagnostics,
+        review,
       },
       201,
     );
@@ -280,6 +286,12 @@ export const eventRoutes = new Hono<AppEnv>()
     const files = extractFiles(input);
     const { compiled, compiledJson, source, contentHash, diagnostics } =
       await compileAndPackEphemeral(files, eventId, nextRevision, limits.maxBytes);
+    const review = requireReviewAcknowledged(
+      await loadEphemeralCompiled(c.env.STORAGE, existing),
+      compiled,
+      diagnostics,
+      input.acknowledgeNewlyAllowed,
+    );
 
     const prefix = `ephemeral/${eventId}/rev-${nextRevision}/${crypto.randomUUID()}`;
     const sourceKey = `${prefix}/source.zip`;
@@ -337,6 +349,7 @@ export const eventRoutes = new Hono<AppEnv>()
       ok: true,
       event: ephemeralEventAdminJson(updated, now),
       diagnostics,
+      review,
     });
   })
 

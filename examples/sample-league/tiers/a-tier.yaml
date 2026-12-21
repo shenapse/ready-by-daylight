@@ -5,8 +5,7 @@ notes:
 
 killer:
   perks:
-    mode: delta
-    ban:
+    blacklist:
       - scourge_hook_pain_resonance
   power_addons:
     ban_rarities: [very_rare, ultra_rare]

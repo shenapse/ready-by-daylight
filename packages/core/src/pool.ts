@@ -8,6 +8,7 @@ import {
   type PoolCategory,
   type RuleProvenance,
 } from './types.js';
+import { addedAfter } from './catalog-lock.js';
 import { compareStrings, lookup } from './util.js';
 
 export interface ResolvedPool {
@@ -20,6 +21,7 @@ interface PooledEntity {
   slug: string;
   chapterSlug: string;
   releaseDate: string;
+  catalogSince?: string;
 }
 
 const pooledEntities = (catalog: GameCatalog): Record<PoolCategory, PooledEntity[]> => ({
@@ -52,10 +54,15 @@ export function resolvePool(
   const excluded = pool.exclude_chapters ?? [];
   const excludedIndex = firstIndexMap(excluded);
   const disabled = byCategory((category) => pool[`disabled_${category}`] ?? []);
+  const included = byCategory((category) => pool[`include_${category}`] ?? []);
+  const selectedFromCatalog = pool.selected_from_catalog ?? catalog.version;
   const removed = byCategory(() => new Map<string, RuleProvenance>());
   const entities = pooledEntities(catalog);
 
   const cutoffReason = (entity: PooledEntity): string | undefined => {
+    if (addedAfter(entity, selectedFromCatalog)) {
+      return `Added in catalog ${entity.catalogSince}, after the pool selection (selected_from_catalog ${selectedFromCatalog}); include it to adopt it`;
+    }
     const chapter = lookup(catalog.chapters, entity.chapterSlug);
     if (untilChapter) {
       const tooNew = chapter
@@ -77,10 +84,16 @@ export function resolvePool(
   for (const category of POOL_CATEGORIES) {
     const key = `disabled_${category}`;
     const disabledIndex = firstIndexMap(disabled[category]);
+    const includedSet = new Set(included[category]);
     for (const entity of entities[category]) {
       const index = disabledIndex.get(entity.slug);
+      // An explicit exclusion wins; an inclusion (pool exception) overrides every cutoff.
       const reason =
-        index !== undefined ? (source?.commentAt([key, index]) ?? `Listed in ${key}`) : cutoffReason(entity);
+        index !== undefined
+          ? (source?.commentAt([key, index]) ?? `Listed in ${key}`)
+          : includedSet.has(entity.slug)
+            ? undefined
+            : cutoffReason(entity);
       if (reason) {
         removed[category].set(entity.slug, {
           status: 'out_of_pool',
@@ -95,10 +108,12 @@ export function resolvePool(
   return {
     removed,
     compiled: {
+      selectedFromCatalog,
       untilChapter: pool.until_chapter,
       untilDate: pool.until_date,
       excludeChapters: excluded,
       disabled,
+      included,
       outOfPool: byCategory((category) => [...removed[category].keys()].sort(compareStrings)),
     },
   };

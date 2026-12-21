@@ -21,12 +21,19 @@ const FILE_TREE = `my-league/
 ├── general.yaml         # rules every killer shares
 ├── tiers/
 │   ├── assignment.yaml  # which killer is in which tier
-│   └── s-tier.yaml      # changes for one tier
+│   └── s-tier.yaml      # extra rules for one tier
 ├── killers/
-│   └── the_nurse.yaml   # changes for one killer
+│   └── the_nurse.yaml   # extra rules for one killer
 └── changelog/v1.1.0.md`;
 
-const KILLER_SAMPLE = `# killers/the_nurse.yaml
+const KILLER_SAMPLE = `# general.yaml: one ban covers every killer, except where an exception says otherwise
+survivor:
+  perks:
+    blacklist:
+      - slug: deliverance
+        except: [{ killer: the_nurse }]   # early double downs
+
+# killers/the_nurse.yaml
 killer: the_nurse
 
 notes:
@@ -34,8 +41,7 @@ notes:
   ja: "コモンのアドオンのみ使用可能。"
 
 power_addons:
-  mode: whitelist
-  allow: [plaid_flannel, wooden_horse]
+  whitelist: [plaid_flannel, wooden_horse]
 
 team_constraints:
   item_type_caps:

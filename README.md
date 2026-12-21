@@ -18,7 +18,8 @@
 ## Documentation
 
 - [System Architecture](docs/architecture.md)
-- [Multi-File YAML Balancing Schema (`v1`)](docs/balancing-schema.md)
+- [Balancing Rules for Tournament Organizers](docs/balancing-rules.md)
+- [Multi-File YAML Balancing Schema (`v2`)](docs/balancing-schema.md)
 - [Translator & Internationalization (`i18n`) Guide](docs/i18n-guide.md)
 
 ---
@@ -94,6 +95,7 @@ pnpm rbd init ./my-league --slug my-league --name "My DbD League"
 pnpm rbd validate ./examples/sample-league
 pnpm rbd explain ./examples/sample-league --killer the_nurse --locale en
 pnpm rbd diff ./examples/sample-league ./my-league
+pnpm rbd review ./examples/sample-league ./my-league   # newly allowed first, with the acknowledgement token
 pnpm rbd export ./examples/sample-league --format zip --out release.zip
 pnpm rbd export ./examples/sample-league --format markdown --locale ja --out rules-ja.md
 pnpm rbd import-bbd ./legacy-preset.json --out ./migrated-league

@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
-import { type BalancingFileMap, unpackBundleZip } from '@rbd/core';
+import {
+  type BalancingFileMap,
+  compileRuleset,
+  type PublicationReview,
+  reviewPublication,
+  unpackBundleZip,
+} from '@rbd/core';
 import { Link } from '@tanstack/react-router';
 import {
   Archive,
@@ -20,12 +26,14 @@ import {
   createEphemeralEvent,
   deleteEphemeralEvent,
   listMyEphemeralEvents,
+  reviewToAcknowledge,
   updateEphemeralEventBundle,
   updateEphemeralEventSettings,
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
+import { PublicationReviewDialog } from './PublicationReview';
 import type { EphemeralEventItem, EphemeralEventLimits } from '../lib/types';
 
 export function TemporaryEventsPanel(): React.JSX.Element {
@@ -56,6 +64,11 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   // Per-event action busy states
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  // A publication waiting for the acknowledgement of what it newly allows.
+  const [pendingReview, setPendingReview] = useState<{
+    review: PublicationReview;
+    publish: (acknowledgement: string | undefined) => Promise<void>;
+  } | null>(null);
 
   const loadEvents = useCallback(async () => {
     setLoading(true);
@@ -89,19 +102,19 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     }
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stagedFiles) return;
+  const create = async (files: BalancingFileMap, acknowledgeNewlyAllowed: string | undefined) => {
     setCreating(true);
     try {
       const res = await createEphemeralEvent({
-        files: stagedFiles,
+        files,
         durationDays,
         visibility: hideTiers
           ? { showTiers: false, showTierAssignments: false }
           : { showTiers: true, showTierAssignments: true },
         allowDataDownload: allowDownload,
+        ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
       });
+      setPendingReview(null);
       showToast(t('events.manager.created'), 'success');
       setStagedFiles(null);
       setStagedFileName('');
@@ -111,25 +124,67 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
       }
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to create temporary event.'), 'error');
+      const review = reviewToAcknowledge(err);
+      if (review) {
+        setPendingReview({ review, publish: (token) => create(files, token) });
+      } else {
+        showToast(errorMessage(err, 'Failed to create temporary event.'), 'error');
+      }
     } finally {
       setCreating(false);
     }
   };
 
-  const handleUpdateBundle = async (eventId: string, file: File) => {
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stagedFiles) return;
+    // Creating is rate limited: review a first publication here rather than spend a request on it.
+    const { ruleset, diagnostics } = compileRuleset(stagedFiles);
+    const review = ruleset && reviewPublication(null, ruleset, { diagnostics });
+    if (review?.acknowledgement.required) {
+      const files = stagedFiles;
+      setPendingReview({ review, publish: (token) => create(files, token) });
+      return;
+    }
+    await create(stagedFiles, undefined);
+  };
+
+  const updateBundle = async (
+    eventId: string,
+    files: BalancingFileMap,
+    acknowledgeNewlyAllowed: string | undefined,
+  ) => {
     setBusyEventId(eventId);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const files = unpackBundleZip(bytes);
-      const res = await updateEphemeralEventBundle(eventId, { files });
+      const res = await updateEphemeralEventBundle(eventId, {
+        files,
+        ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
+      });
+      setPendingReview(null);
       showToast(t('events.manager.updated', { rev: res.event.revision }), 'success');
       await loadEvents();
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to update event.'), 'error');
+      // The server compares with the event's current revision.
+      const review = reviewToAcknowledge(err);
+      if (review) {
+        setPendingReview({ review, publish: (token) => updateBundle(eventId, files, token) });
+      } else {
+        showToast(errorMessage(err, 'Failed to update event.'), 'error');
+      }
     } finally {
       setBusyEventId(null);
     }
+  };
+
+  const handleUpdateBundle = async (eventId: string, file: File) => {
+    let files: BalancingFileMap;
+    try {
+      files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
+    } catch (err) {
+      showToast(errorMessage(err, 'Failed to update event.'), 'error');
+      return;
+    }
+    await updateBundle(eventId, files, undefined);
   };
 
   const handleToggleArchive = async (event: EphemeralEventItem) => {
@@ -466,6 +521,16 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           </div>
         )}
       </div>
+
+      {pendingReview && (
+        <PublicationReviewDialog
+          review={pendingReview.review}
+          locale={gameLocale}
+          busy={creating || busyEventId !== null}
+          onConfirm={(token) => void pendingReview.publish(token)}
+          onCancel={() => setPendingReview(null)}
+        />
+      )}
     </div>
   );
 }

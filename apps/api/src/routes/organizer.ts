@@ -4,6 +4,7 @@ import {
   hotfixOverlaySchema,
   localizedDescriptionSchema,
   localizedNameSchema,
+  reviewPublication,
   unpackBundleZip,
 } from '@rbd/core';
 import { Hono } from 'hono';
@@ -41,6 +42,7 @@ import {
   requireUser,
 } from '../middleware.js';
 import {
+  acknowledgementSchema,
   changelogSchema,
   compileFor,
   exportResponse,
@@ -697,6 +699,7 @@ const hotfixSchema = z.object({
     'A hotfix must change at least one rule or note',
   ),
   changelogMd: changelogSchema.optional(),
+  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
 });
 
 const settingsSchema = z
@@ -740,13 +743,15 @@ const rulesetRoutes = new Hono<AppEnv>()
     const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
     const upload = await readBundleUpload(c);
     const { ok, ruleset: compiled, diagnostics } = compileFor(rulesetSlug, upload.files);
-    if (!compiled) return c.json({ ok, diagnostics, summary: null, diff: null });
+    if (!compiled) return c.json({ ok, diagnostics, summary: null, diff: null, review: null });
 
     const existing = await findRuleset(c.env.DB, org.id, rulesetSlug);
     const liveRow = existing && (await latestVersion(c.env.DB, existing));
+    // The stored live version carries its hotfix, so the review compares with what players see.
     const live = liveRow && (await loadCompiled(c.env.STORAGE, liveRow));
     const next = { ...compiled, version: upload.versionTag ?? compiled.version };
     const diff = live && diffCompiledRulesets(live, next);
+    const review = reviewPublication(live, next, { diagnostics });
     return c.json({
       ok,
       diagnostics,
@@ -760,6 +765,7 @@ const rulesetRoutes = new Hono<AppEnv>()
         changedKillers: diff?.killers.length ?? 0,
       },
       diff,
+      review,
     });
   })
 
@@ -805,6 +811,7 @@ const rulesetRoutes = new Hono<AppEnv>()
             versions.map((version) => version.version_tag),
           ),
         changelogMd: input.changelogMd ?? input.hotfix.reason ?? '',
+        acknowledgeNewlyAllowed: input.acknowledgeNewlyAllowed,
         org,
         rulesetSlug,
         actorUserId: user.id,
@@ -944,8 +951,13 @@ const keyPublishRoutes = new Hono<AppEnv>().post(
       { publishes: true },
     );
 
+    const previousUse = await db
+      .prepare('SELECT last_used_at FROM org_api_keys WHERE id = ?')
+      .bind(key.id)
+      .first<number | null>('last_used_at');
     // Checking and claiming the slot is one statement, so parallel requests cannot both pass.
-    // Failed uploads use up the slot too.
+    // Failed uploads use up the slot too, except a missing review acknowledgement: the publisher
+    // has to read the review and try again with its token.
     const claimed = await db
       .prepare(
         `UPDATE org_api_keys SET last_used_at = ?1
@@ -963,15 +975,25 @@ const keyPublishRoutes = new Hono<AppEnv>().post(
       throw rateLimited(Math.max(1, Math.ceil((readyAt - now) / 1000)));
     }
 
-    return c.json(
-      await publishVersion(c, {
-        ...(await readBundleUpload(c)),
-        org,
-        rulesetSlug,
-        actorUserId: key.created_by_user_id,
-        via: 'api_key',
-      }),
-    );
+    try {
+      return c.json(
+        await publishVersion(c, {
+          ...(await readBundleUpload(c)),
+          org,
+          rulesetSlug,
+          actorUserId: key.created_by_user_id,
+          via: 'api_key',
+        }),
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'review_acknowledgement_required') {
+        await db
+          .prepare('UPDATE org_api_keys SET last_used_at = ? WHERE id = ? AND last_used_at = ?')
+          .bind(previousUse ?? null, key.id, now)
+          .run();
+      }
+      throw error;
+    }
   },
 );
 

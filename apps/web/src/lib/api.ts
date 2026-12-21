@@ -1,5 +1,11 @@
 import type { LocalizedText } from '@rbd/catalog';
-import type { BalancingFileMap, HotfixOverlay, ValidationDiagnostic, VisibilityPolicy } from '@rbd/core';
+import type {
+  BalancingFileMap,
+  HotfixOverlay,
+  PublicationReview,
+  ValidationDiagnostic,
+  VisibilityPolicy,
+} from '@rbd/core';
 import type {
   AbuseReportReasonCategory,
   AbuseReportStatus,
@@ -56,10 +62,19 @@ export class ApiClientError extends Error {
       path?: string;
       eligibility?: Eligibility;
       representative?: OrgRepresentativeStatus;
+      /** With `review_acknowledgement_required`: the review to acknowledge. */
+      review?: PublicationReview;
     },
   ) {
     super(message);
   }
+}
+
+/** The review the server wants acknowledged before it publishes, if that is why it refused. */
+export function reviewToAcknowledge(error: unknown): PublicationReview | null {
+  return error instanceof ApiClientError && error.code === 'review_acknowledgement_required'
+    ? (error.details?.review ?? null)
+    : null;
 }
 
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
@@ -107,6 +122,8 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
         body.representative && typeof body.representative === 'object'
           ? (body.representative as OrgRepresentativeStatus)
           : undefined,
+      review:
+        body.review && typeof body.review === 'object' ? (body.review as PublicationReview) : undefined,
     });
   }
 
@@ -212,6 +229,7 @@ export function createEphemeralEvent(payload: {
   allowDataDownload?: boolean;
   name?: LocalizedText;
   description?: LocalizedText;
+  acknowledgeNewlyAllowed?: string;
 }): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson('/api/events', {
     method: 'POST',
@@ -221,7 +239,7 @@ export function createEphemeralEvent(payload: {
 
 export function updateEphemeralEventBundle(
   eventId: string,
-  payload: { files?: BalancingFileMap; zipBase64?: string },
+  payload: { files?: BalancingFileMap; zipBase64?: string; acknowledgeNewlyAllowed?: string },
 ): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson(`/api/events/${encodeURIComponent(eventId)}`, {
     method: 'PUT',
@@ -440,6 +458,8 @@ export interface BundleUploadPayload {
   zipBase64?: string;
   versionTag?: string;
   changelogMd?: LocalizedText;
+  /** Token of the publication review whose newly allowed list was acknowledged. */
+  acknowledgeNewlyAllowed?: string;
 }
 
 export function previewBundle(
@@ -734,6 +754,15 @@ export function normalizeSandboxState(raw: unknown): SandboxStateResponse {
       ? (obj.diagnostics as ValidationDiagnostic[])
       : [],
     diff: (obj.diff as SandboxStateResponse['diff']) ?? null,
+    review: (obj.review as SandboxStateResponse['review']) ?? null,
+    rawFiles:
+      obj.rawFiles && typeof obj.rawFiles === 'object'
+        ? Object.fromEntries(
+            Object.entries(obj.rawFiles as Record<string, unknown>).filter(
+              (entry): entry is [string, string] => typeof entry[1] === 'string',
+            ),
+          )
+        : undefined,
     updatedAt:
       typeof obj.updatedAt === 'number' || typeof obj.updatedAt === 'string'
         ? obj.updatedAt
@@ -778,6 +807,14 @@ export async function resetSandboxSnapshot(): Promise<SandboxStateResponse | { o
     return normalizeSandboxState(raw);
   }
   return { ok: true };
+}
+
+/** Applies one mutation in the local sandbox; the server keeps YAML comments. */
+export function mutateSandbox(
+  type: string,
+  input: Record<string, unknown>,
+): Promise<{ changedFiles: string[]; revision: number; ok: boolean; diagnostics: ValidationDiagnostic[] }> {
+  return requestJson('/api/sandbox/mutate', { method: 'POST', body: JSON.stringify({ type, ...input }) });
 }
 
 export function sandboxExportZipUrl(): string {

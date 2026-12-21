@@ -1,19 +1,19 @@
-# Ready by Daylight — Multi-File YAML Balancing Schema (`v1`)
+# Ready by Daylight — Multi-File YAML Balancing Schema (`v2`)
 
-This document defines the human-readable, Git-manageable multi-file YAML schema used by organizers, the Local Docker Sandbox, the `rbd` CLI/MCP server, and the Production compiler.
+This document defines the human-readable, Git-manageable multi-file YAML schema used by organizers, the Local Docker Sandbox, the `rbd` CLI/MCP server, and the Production compiler. [Balancing rules for tournament organizers](balancing-rules.md) explains the rules in plain terms; this document is the file reference.
 
 ---
 
 ## 1. Design Principles
 
-1. **One File = One Semantic Scope:** Global cutoffs, general rules, tier assignments, individual tier definitions, per-killer rules, and changelog entries live in separate, small, diff-friendly files.
+1. **One File = One Semantic Scope:** The locked catalog version, the pool, general rules, tier assignments, individual tier definitions, per-killer rules, and changelog entries live in separate, small, diff-friendly files.
 2. **Human-Readable Canonical Slugs:** Entities are referenced by stable snake_case slugs (`dead_hard`, `sprint_burst`, `scourge_hook_pain_resonance`, `the_nurse`, `med_kit`, `gel_dressings`), never opaque numeric IDs. The compiler also provides fuzzy "did you mean" diagnostics if an organizer writes a display name or typo.
-3. **Comment-Preserving Edits:** Organizers can document *why* a rule exists with standard `# YAML comments`. Programmatic mutations via MCP/CLI use YAML CST (`yaml.parseDocument`) so comments remain intact.
-4. **Deterministic Layered Inheritance:**
+3. **Comment-Preserving Edits:** Organizers document *why* a rule or an exception exists with standard `# YAML comments`. Programmatic mutations via the sandbox, MCP and CLI use the YAML CST (`yaml.parseDocument`), so comments remain intact.
+4. **Every Applicable Restriction Must Pass:**
    ```text
-   Catalog -> pool.yaml -> general.yaml -> tiers/<tier>.yaml -> killers/<killer>.yaml -> (optional production hotfix)
+   locked catalog -> pool.yaml -> general.yaml -> tiers/<tier>.yaml -> killers/<killer>.yaml -> (optional production hotfix)
    ```
-   Each downstream layer can either apply **deltas** (`ban` / `allow` overrides) or switch a category into strict **`whitelist`** mode.
+   An entity is usable in a matchup only if it is in the locked catalog and in the pool, and **every** applicable scope allows it. One active ban is enough to prohibit it. A later scope never lifts an earlier ban: a ban is lifted only by an **exception recorded on that ban**.
 5. **Optional Localization for Free Text:** Any note or text field (`LocalizedText`) accepts either a plain string (`"No facecamping."`) or a locale map (`{ en: "No facecamping.", ja: "フェイスキャンプ禁止。" }`).
 
 ---
@@ -22,21 +22,19 @@ This document defines the human-readable, Git-manageable multi-file YAML schema 
 
 ```text
 my-balancing/
-├── manifest.yaml                # Required: Ruleset identity, visibility defaults, metadata
-├── pool.yaml                    # Optional: Chapter / release-date cutoff & global entity exclusions
-├── general.yaml                 # Required: Team repetition/quantity caps & global base rules
+├── manifest.yaml                # Required: identity, locked catalog version, visibility defaults
+├── pool.yaml                    # Optional: content the event has adopted
+├── general.yaml                 # Required: team limits and restrictions for every match
 ├── tiers/
-│   ├── assignment.yaml          # Optional: Tier order, labels, killer -> tier assignments, disabled killers
-│   ├── s-tier.yaml              # Optional: Rules for killers assigned to 's-tier'
-│   ├── a-tier.yaml              # Optional: Rules for killers assigned to 'a-tier'
+│   ├── assignment.yaml          # Optional: tier order, labels, killer -> tier assignments
+│   ├── s-tier.yaml              # Optional: extra restrictions for killers in 's-tier'
 │   └── ...
 ├── killers/
-│   ├── the_nurse.yaml           # Optional: Per-killer maps, notes, power addons, perk/item overrides
-│   ├── the_trapper.yaml
+│   ├── the_nurse.yaml           # Optional: maps, notes, power add-ons, extra restrictions
 │   └── ...
 └── changelog/
-    ├── v1.0.0.md                # Optional: Markdown update history entries (sorted by frontmatter/version)
-    ├── v1.1.0.en.md            # ...or one file per language
+    ├── v1.0.0.md                # Optional: Markdown update history entries
+    ├── v1.1.0.en.md             # ...or one file per language
     └── v1.1.0.ja.md
 ```
 
@@ -49,14 +47,14 @@ Only `manifest.yaml` and `general.yaml` are strictly required; every other file 
 ### 3.1 `manifest.yaml`
 
 ```yaml
-schema_version: 1
+schema_version: 2
 slug: dbdl-season-12
 name:
   en: "DBDLeague Season 12"
   ja: "DBDLeague シーズン12"
+catalog_version: "2026.12.1"     # Required: the game data this ruleset is locked to
 description:
   en: "Official competitive ruleset for Season 12 Division 1."
-  ja: "シーズン12 ディビジョン1 公式競技ルールセット。"
 
 # Default public presentation policy (can also be toggled in Production UI)
 visibility:
@@ -64,21 +62,28 @@ visibility:
   show_tiers: false              # If false, players only see flattened per-killer effective rules
   show_tier_assignments: false
   show_killer_overrides: true
-  allow_data_download: false     # Whether end users / other orgs can download raw YAML/IR
+  allow_data_download: false     # Whether visitors can download the raw YAML (with its comments) and IR
 ```
+
+- `schema_version` must be `2`. Files in the v1 format (`mode`, `ban`, `allow`, `replace_combo_bans`) are rejected with a hint to the v2 key.
+- `catalog_version` locks the ruleset to one version of the game catalog: the compiler ignores catalog entries added after it, so a later catalog release cannot change an existing ruleset. An unknown version is an `unknown_catalog_version` error; a newer available version is reported as `catalog_update_available` (a warning).
 
 ---
 
-### 3.2 `pool.yaml` (Chapter & Time Availability Cutoff)
+### 3.2 `pool.yaml` (Adopted Content)
 
-Restricts which game content exists in the legal pool before any balance rules run. Any killer, perk, item, add-on, offering, or map outside the pool is automatically flagged as `out_of_pool` (`unavailable`).
+Selects which content of the locked catalog the event has adopted. Any killer, perk, item, add-on, offering, or map outside the pool has status `out_of_pool`, and no balance rule or exception can allow it.
 
 ```yaml
-# Keep only content released on or before a specific chapter slug or ISO date:
+# Keep only content released on or before a chapter or an ISO date:
 until_chapter: chapter_34        # Optional: inclusive chapter cutoff (by chapter release order)
 until_date: "2026-10-01"         # Optional: inclusive ISO-8601 release date cutoff (YYYY-MM-DD)
 
-# Fine-grained chapter or entity exclusions (e.g. bugged mid-chapter killswitch):
+# The catalog version the cutoffs were chosen against. Content the catalog added later stays out
+# of the pool until it is included below. Written automatically when catalog_version is raised.
+selected_from_catalog: "2026.12.1"
+
+# Exclusions (e.g. a bugged mid-chapter killswitch):
 exclude_chapters: []
 disabled_killers:
   - the_skull_merchant
@@ -87,36 +92,95 @@ disabled_items: []
 disabled_addons: []
 disabled_offerings: []
 disabled_maps: []
+
+# Pool exceptions: content adopted despite the cutoffs above, one entry at a time.
+include_killers: []
+include_perks:
+  - wicked
+include_items: []
+include_addons: []
+include_offerings: []
+include_maps: []
+```
+
+- When both `until_chapter` and `until_date` are set, content must pass both, so the earlier cutoff decides. Changing or clearing a cutoff leaves `include_*`, `disabled_*`, `exclude_chapters` and the catalog lock as they are.
+- `include_*` admits an entity for evaluation under the event's rules; it does not allow it in any matchup by itself.
+- `disabled_*` wins over everything. Listing a slug in both `include_*` and `disabled_*` is a `conflicting_rule` error.
+
+---
+
+### 3.3 Restriction blocks
+
+`general.yaml`, tier files and killer files restrict a category with a **block**. A block holds at most one list, plus optional rarity bans:
+
+```yaml
+perks:
+  blacklist:                     # Listed entries are banned here; everything else passes this check
+    - adrenaline                 # Decides endgames on its own
+    - slug: unbreakable          # An entry with exceptions
+      except:
+        - tier: s-tier           # Counterplay to slugging by highly mobile killers
+        - killer: the_spirit
+```
+
+```yaml
+items:
+  whitelist:                     # Listed entries pass this check; everything else is banned here
+    - camping_aid_kit
+    - flashlight
+  except:                        # Unlisted entries this whitelist permits for some matchups
+    - slug: emergency_med_kit
+      tier: s-tier
+```
+
+```yaml
+power_addons:
+  ban_rarities:                  # Bans every entry of these rarities
+    - very_rare
+    - rarity: ultra_rare
+      except:
+        - slug: bloody_coil      # This add-on is exempt in every matchup the ban covers
+        - slug: iridescent_stone
+          killer: the_trapper    # ...or only against one killer
+```
+
+| Rule | Listed content | Unlisted content |
+| --- | --- | --- |
+| `blacklist` | Banned here | Passes this check |
+| `whitelist` | Passes this check | Banned here |
+| No list | — | Passes this check |
+
+- A block with both `blacklist` and `whitelist` is a `conflicting_rule` error. An empty `whitelist` bans the whole category (warning `empty_whitelist`).
+- `except` outside a whitelist block is an `invalid_exception` error.
+- **Exception targets** depend on the file: a restriction in `general.yaml` may name a `killer` or a `tier`; a restriction in a tier file may name a `killer` (an exception for a killer outside the tier never applies and is reported as `unused_exception`); restrictions in killer files take no exceptions (edit the killer's own rule instead). A rarity exception names the exempt `slug`, optionally with a target.
+- A whitelist entry that another scope bans, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
+
+**Combination bans** accumulate across every applicable scope. Each entry is a list of perks, or a map with exceptions:
+
+```yaml
+combo_perks_ban:
+  - [for_the_people, buckle_up]          # Instant pick-up with Endurance
+  - perks: [pop_goes_the_weasel, eruption]
+    except:
+      - tier: c-tier
 ```
 
 ---
 
-### 3.3 `general.yaml` (Global Base Rules & Squad Constraints)
-
-Defines team-wide constraints across the 4 Survivors and baseline `survivor` / `killer` bans & whitelists inherited by all tiers and killers.
+### 3.4 `general.yaml` (Restrictions for Every Match & Team Limits)
 
 ```yaml
 notes:
   en: "No duplicate perks across survivors unless explicitly noted."
-  ja: "特記がない限り、サバイバー間での同一パーク重複は禁止です。"
 
 team_constraints:
-  # Max copies of any single perk across all 4 survivors (1 = no duplicates across team; 4 = unrestricted)
-  max_perk_repetition: 1
-  # Optional per-perk repetition overrides (e.g., allow up to 2 copies of a specific perk)
+  max_perk_repetition: 1         # Copies of one perk across the 4 survivors (4 = unrestricted)
   perk_repetition_overrides:
     borrowed_time: 2
-
-  # Max total items of a given item type across all 4 survivors
-  item_type_caps:
-    med_kit: 1
+  item_type_caps:                # Items of one type across the team; 0 bans the type
+    med_kit: 2
     toolbox: 1
-    flashlight: 2
     key: 0
-    map: 0
-    firecracker: 0
-
-  # Max perks sharing a gameplay tag across all 4 survivors (or per-survivor)
   team_perk_tag_caps:
     boon: 1
   individual_perk_tag_caps:
@@ -124,138 +188,93 @@ team_constraints:
 
 survivor:
   perks:
-    mode: delta                  # 'delta' (all in-pool allowed except `ban`) or 'whitelist' (only `allow` permitted)
-    ban:
-      - adrenaline               # Too strong endgame swing in comp
-      - unbreakable
-      - deliverance
-      - off_the_record
-    allow: []
-  # Combo bans: illegal together on the SAME survivor
-  combo_perks_ban:
-    - [lithe, balanced_landing]
-    - [for_the_people, buckle_up]
-  # Team combo bans: illegal together anywhere across the 4-survivor team
-  team_combo_perks_ban:
-    - [prove_thyself, streetwise]
+    blacklist:
+      - adrenaline
+      - slug: deliverance
+        except:
+          - killer: the_nurse    # Compensates for early double downs
+  combo_perks_ban:               # Illegal together on the same survivor
+    - [decisive_strike, dead_hard]
+  team_combo_perks_ban:          # Illegal together anywhere in the team
+    - [prove_thyself, hyperfocus]
   items:
-    mode: whitelist
-    allow:
-      - camping_aid_kit          # Brown Med-Kit
-      - worn_out_tools           # Brown Toolbox
-      - flashlight               # Yellow Flashlight
+    whitelist: [camping_aid_kit, first_aid_kit, worn_out_tools, flashlight]
   item_addons:
     ban_rarities: [very_rare, ultra_rare]
-    mode: delta
-    ban:
-      - gel_dressings
-      - anti_hemorrhagic_syringe
-      - styptic_agent
-      - brand_new_part
+    blacklist: [styptic_agent, gel_dressings]
   offerings:
-    mode: whitelist
-    allow:
-      - annotated_blueprint
-      - bloodied_blueprint
-      - torn_blueprint
-      - vigo_s_blueprint
+    whitelist: [annotated_blueprint, bloodied_blueprint]
 
 killer:
   perks:
-    mode: delta
-    ban:
+    blacklist:
       - hex_no_one_escapes_death
-      - deadlock
-      - corrupt_intervention
+      - slug: corrupt_intervention
+        except:
+          - tier: c-tier
   combo_perks_ban:
     - [scourge_hook_pain_resonance, grim_embrace]
-    - [pop_goes_the_weasel, eruption]
   offerings:
-    mode: whitelist
-    allow:
-      - sacrificial_ward
+    whitelist: [sacrificial_ward]
 ```
 
-`killer.power_addons` is not allowed here. Power add-ons belong to individual killers, so only tier files (§3.5) and killer files (§3.6) can restrict them; in `general.yaml` the key is a `misplaced_key` error. Killers without a tier need the rule in their own file.
+`killer.power_addons` is not allowed here. Power add-ons belong to individual killers, so only tier files (§3.6) and killer files (§3.7) can restrict them; in `general.yaml` the key is a `misplaced_key` error.
 
 ---
 
-### 3.4 `tiers/assignment.yaml` (Killer-to-Tier Mapping)
+### 3.5 `tiers/assignment.yaml` (Killer-to-Tier Mapping)
 
 ```yaml
 tiers:
   - slug: s-tier
     name: { en: "S Tier", ja: "Sティア" }
     color: "#ef4444"
-  - slug: a-tier
-    name: { en: "A Tier", ja: "Aティア" }
-    color: "#f97316"
-  - slug: b-tier
-    name: { en: "B Tier", ja: "Bティア" }
-    color: "#eab308"
   - slug: c-tier
     name: { en: "C Tier", ja: "Cティア" }
     color: "#22c55e"
 
-# Every killer can be assigned to at most one tier. Unassigned killers inherit only `general.yaml`,
-# so restrict their power add-ons in `killers/<killer>.yaml`.
+# Every killer can be assigned to at most one tier. Killers without a tier skip the tier check.
 assignments:
   s-tier:
     - the_nurse
     - the_blight
-  a-tier:
-    - the_spirit
-    - the_artist
-    - the_hillbilly
-  b-tier:
-    - the_huntress
-    - the_mastermind
   c-tier:
     - the_trapper
-    - the_wraith
 ```
+
+A tier exception (`tier: s-tier` on a General restriction) follows the tier's membership: moving a killer to another tier changes which exceptions apply to it. The publication review lists tier moves with the number of entries each one newly allows or prohibits.
 
 ---
 
-### 3.5 `tiers/<tier-slug>.yaml` (Per-Tier Rule File)
+### 3.6 `tiers/<tier-slug>.yaml` (Per-Tier Restrictions)
 
-Modifies `general.yaml` for all killers assigned to `<tier-slug>`.
+Adds restrictions for every killer assigned to `<tier-slug>`. It cannot lift a General ban; record that as an exception on the General restriction.
 
 ```yaml
 tier: s-tier
 notes:
-  en: "Strictest killer slowdown restrictions; survivors gain extra resilience options."
+  en: "Strictest killer slowdown restrictions."
 
-# Optional overrides to team_constraints when facing a killer in this tier:
-team_constraints:
-  max_perk_repetition: 1
+team_constraints:                # Can only tighten: the strictest value of every applicable scope holds
   item_type_caps:
-    med_kit: 2                   # Allow 2 Med-Kits against S-tier killers
-
-survivor:
-  perks:
-    mode: delta
-    allow:
-      - unbreakable              # Re-enabled against S-tier killers!
-      - adrenaline
-    ban: []
+    med_kit: 1
 
 killer:
   perks:
-    mode: delta
-    ban:
-      - scourge_hook_pain_resonance
+    blacklist:
       - grim_embrace
-      - pop_goes_the_weasel
-  power_addons:                  # 'ban', 'allow', 'mode' and 'ban_rarities', for every killer in the tier
+      - slug: pop_goes_the_weasel
+        except:
+          - killer: the_blight   # Exceptions here name killers of this tier, never a tier
+  power_addons:
     ban_rarities: [very_rare, ultra_rare]
 ```
 
 ---
 
-### 3.6 `killers/<killer-slug>.yaml` (Per-Killer Scope File)
+### 3.7 `killers/<killer-slug>.yaml` (Per-Killer Restrictions & Settings)
 
-Applies highest-precedence rules for a specific killer, plus killer-specific maps, power add-ons, notes, and match flags.
+Adds restrictions for one killer's matches, plus killer-specific maps, power add-ons, notes, and match flags. Its restrictions take no exceptions: to allow something again, change the killer's own rule.
 
 ```yaml
 killer: the_nurse
@@ -263,64 +282,31 @@ disabled: false
 anti_facecamp_permitted: false
 
 notes:
-  en: "Playable on Coal Tower or Wreckers' Yard. Only Common (Brown) add-ons permitted."
-  ja: "コール・タワーまたはレッカーズ・ヤードで実施。コモン（茶）アドオンのみ使用可能。"
+  en: "Common add-ons only."
 
-maps:
+maps:                            # The only maps allowed; omit or leave empty to allow every map
   - coal_tower
   - wreckers_yard
 
-# Killer's own power add-ons (scoped to `the_nurse` add-ons in @rbd/catalog)
-power_addons:
-  mode: whitelist                # 'delta' or 'whitelist'
-  allow:
-    - plaid_flannel
-    - wooden_horse
-    - white_nit_comb
-    - metal_spoon
+power_addons:                    # Scoped to the_nurse's add-ons in @rbd/catalog
+  whitelist: [plaid_flannel, wooden_horse, white_nit_comb, metal_spoon]
 
-# Optional overrides to team_constraints for matches against this killer
 team_constraints:
   item_type_caps:
     flashlight: 1
 
-# Optional killer perk overrides (delta on top of tier, OR full whitelist!)
-killer_perks:
-  mode: whitelist
-  allow:
-    - agitation
-    - barbecue_and_chili
-    - brutal_strength
-    - enduring
-    - infectious_fright
-    - lethal_pursuer
-    - nowhere_to_hide
-    - shadowborn
-    - sloppy_butcher
-    - spies_from_the_shadows
+killer_perks:                    # Same as killer.perks
+  whitelist: [agitation, barbecue_and_chili, brutal_strength, enduring]
 
-# Optional survivor overrides against this killer
-survivor:
+survivor:                        # Restrictions for survivors facing this killer
   perks:
-    mode: delta
-    allow:
-      - dead_hard
-    ban: []
+    blacklist: [bond]
   combo_perks_ban: []
-  items:
-    mode: whitelist
-    allow:
-      - camping_aid_kit
-      - emergency_med_kit
-      - flashlight
-  offerings:
-    mode: delta
-    ban: []
 ```
 
 ---
 
-### 3.7 `changelog/<version>[.<locale>].md` (Update History)
+### 3.8 `changelog/<version>[.<locale>].md` (Update History)
 
 Markdown files with YAML frontmatter so organizers maintain clean, Git-versioned patch notes. A single `changelog/<version>.md` is enough for a one-language changelog. To publish several languages, write one file per language:
 
@@ -348,25 +334,34 @@ title: "ミッドシーズン：ナースおよびSティア調整"
 
 ---
 
-## 4. Rule Resolution & Precedence Semantics
+## 4. Rule Resolution
 
-For every Killer $K$ (with assigned tier $T$, if any):
+For every killer $K$ (with tier $T$, if any) and every category:
 
-1. **Pool Filter (`pool.yaml`):**
-   - Compute `inPoolEntities` by filtering `@rbd/catalog` against `until_chapter`, `until_date`, `exclude_chapters`, and `disabled_*`.
-   - Any entity outside `inPoolEntities` gets status `OUT_OF_POOL` and cannot be re-enabled by downstream `allow` lists (compiler emits a warning if a downstream rule references an out-of-pool slug).
-2. **Base Set (`general.yaml`):**
-   - If `mode: delta` (default): allowed set starts as all `inPoolEntities` of that category, minus `ban` (and minus `ban_rarities` for add-ons), union `allow`.
-   - If `mode: whitelist`: allowed set is `allow ∩ inPoolEntities` (minus `ban_rarities` / `ban`).
-   - Power add-ons have no rules at this layer: every in-pool power add-on starts out allowed.
-3. **Tier Layer (`tiers/<T>.yaml`, if killer $K$ is assigned to tier $T$):**
-   - If `mode: delta`: `allowed = (allowed \ tier.ban) ∪ (tier.allow ∩ inPoolEntities)`.
-   - This is the first layer that can restrict power add-ons (`killer.power_addons`).
-   - If `mode: whitelist`: `allowed = tier.allow ∩ inPoolEntities` (replaces inherited set completely).
-   - Combo bans accumulate (`general.combo ∪ tier.combo`), unless `replace_combo_bans: true` is set.
-   - `team_constraints` fields shallow-merge per key (`max_perk_repetition`, `perk_repetition_overrides`, `item_type_caps`, `*_perk_tag_caps`).
-4. **Killer Layer (`killers/<K>.yaml`):**
-   - Same `delta` vs `whitelist` resolution on top of the Tier Layer.
-   - Killer `power_addons` filters `K`'s own add-ons from `@rbd/catalog` using the tier's `ban_rarities` unless `power_addons.mode: whitelist` explicitly whitelists specific add-on slugs.
-5. **Provenance Tracking:**
-   - Every effective decision (`ALLOWED`, `BANNED`, `OUT_OF_POOL`) records its provenance (`{ layer: 'pool' | 'general' | 'tier' | 'killer' | 'hotfix', file: string, reason?: string }`) so the Local Docker Sandbox Inspector can explain *why* any entity is allowed or banned.
+1. **Locked catalog.** Only entities of the catalog version named by `catalog_version` exist. A reference to anything else is an error.
+2. **Pool.** Entities outside the pool are `out_of_pool`. No restriction, exception or whitelist entry can change that; referencing one is an `out_of_pool_reference` warning.
+3. **Restrictions.** The entity must pass every applicable check, in any order:
+   - each list (`blacklist` or `whitelist`) and each `ban_rarities` entry in `general.yaml`, in `tiers/<T>.yaml` and in `killers/<K>.yaml`;
+   - the emergency hotfix, if one is active. Exceptions never lift a hotfix ban.
+
+   A check is skipped when an exception recorded on it covers the matchup (`killer: K`, or `tier: T`). A scope without a rule for the category adds no check, and a missing rule never clears an earlier ban.
+4. **Combination bans** accumulate from every applicable scope, minus those whose exceptions cover the matchup.
+5. **Team constraints** can only tighten. Each scope first resolves its own per-perk caps: its `perk_repetition_overrides` entry for the perk, otherwise its own `max_perk_repetition`. Across General, Tier and Killer, the **strictest** value of every key then holds: `max_perk_repetition`, each per-perk cap, each `item_type_caps` entry and each `*_perk_tag_caps` entry. A scope that leaves a key out adds no limit for it. So an override can loosen its own scope's maximum (General `max_perk_repetition: 1` with `borrowed_time: 2`), but never a stricter limit set by another scope: a tier with `max_perk_repetition: 1` and no override caps Borrowed Time at 1 for its killers. A value looser than a parent scope's has no effect and is reported as `overruled_team_limit`.
+6. **Survivor equipment** is judged by the killer the survivors face; **killer equipment** by the killer being played. Builds without a chosen opponent use the General rules only.
+
+### Provenance
+
+Every effective decision (`allowed`, `banned`, `out_of_pool`) records its provenance: the deciding layer, file and reason, and `checks`, the list of **every** applicable restriction with its outcome (`banned`, `exempt` with the exception that lifted it, or `listed` on a whitelist). The sandbox's Rule Manager, `rbd explain` and the MCP `explain_killer_rules` tool show this list, so a disputed ruling can be settled by reading every remaining ban.
+
+Inline YAML comments become the `reason` of a restriction or exception. They are public only when `allow_data_download` is enabled; hotfix reasons are always public.
+
+## 5. Publication Review
+
+Before a version goes live, the server compares it with the live version **including its hotfix** (`reviewPublication` in `@rbd/core`) and lists, newly allowed content first:
+
+- content that becomes allowed, per matchup, with the exceptions, pool inclusions or withdrawn hotfix bans that allow it;
+- **restrictions relaxed**, listed apart from individual unlocks: combination bans no longer in force for some matchups (individual survivor, survivor team and killer combinations are kept apart; a combination still banned by an identical entry in another scope is not listed), and team limits that become looser (`max_perk_repetition`, per-perk caps, item and tag caps). A lifted combination ban relaxes only that restriction: each perk still follows its own rules;
+- content that becomes prohibited, combination bans newly in force, exceptions added and removed, pool inclusions, tier moves and catalog changes;
+- warnings that call for review.
+
+A first publication lists only what exceptions and pool inclusions allow, combination bans that exceptions lift, and per-perk caps set above the maximum. Whenever something becomes newly allowed or a restriction is relaxed, publishing requires **one acknowledgement of both lists**: every publishing path (web upload, API key / `rbd publish`, hotfix, temporary events) refuses with `409 review_acknowledgement_required` and the review until the request carries `acknowledgeNewlyAllowed` set to the review's token. The token identifies the reviewed lists, so any change to them requires a new acknowledgement. `rbd review <liveDir> <dir>` prints the same review locally.

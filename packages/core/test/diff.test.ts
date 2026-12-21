@@ -8,8 +8,8 @@ const diff = (before: BalancingFileMap, after: BalancingFileMap) =>
 describe('diffCompiledRulesets', () => {
   it('reports no changes for equal rulesets, whatever the formatting', () => {
     const result = diff(
-      { 'general.yaml': 'survivor: { perks: { ban: [bond, alert] } }' },
-      { 'general.yaml': '# Reordered\nsurvivor:\n  perks:\n    ban: [alert, bond]\n' },
+      { 'general.yaml': 'survivor: { perks: { blacklist: [bond, alert] } }' },
+      { 'general.yaml': '# Reordered\nsurvivor:\n  perks:\n    blacklist: [alert, bond]\n' },
     );
     expect(result).toMatchObject({ hasChanges: false, killers: [], general: { rules: {}, constraints: [] } });
   });
@@ -29,8 +29,8 @@ describe('diffCompiledRulesets', () => {
 
   it('reports general rule, combo, constraint and note changes', () => {
     const { general } = diff(
-      { 'general.yaml': 'notes: Old\nteam_constraints: { max_perk_repetition: 1, item_type_caps: { key: 0 } }\nsurvivor:\n  perks: { ban: [bond] }\n  combo_perks_ban: [[lithe, alert]]\n' },
-      { 'general.yaml': 'notes: New\nteam_constraints: { max_perk_repetition: 2 }\nsurvivor:\n  perks: { ban: [alert] }\n  combo_perks_ban: [[alert, lithe], [bond, kindred]]\n' },
+      { 'general.yaml': 'notes: Old\nteam_constraints: { max_perk_repetition: 1, item_type_caps: { key: 0 } }\nsurvivor:\n  perks: { blacklist: [bond] }\n  combo_perks_ban: [[lithe, alert]]\n' },
+      { 'general.yaml': 'notes: New\nteam_constraints: { max_perk_repetition: 2 }\nsurvivor:\n  perks: { blacklist: [alert] }\n  combo_perks_ban: [[alert, lithe], [bond, kindred]]\n' },
     );
     expect(general).toEqual({
       notes: { before: 'Old', after: 'New' },
@@ -44,7 +44,7 @@ describe('diffCompiledRulesets', () => {
   });
 
   it('reports tier moves with their effect on the killer', () => {
-    const tierRules = { 'tiers/s-tier.yaml': 'killer: { perks: { ban: [eruption] } }' };
+    const tierRules = { 'tiers/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }' };
     const moved = TIERS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
     const result = diff({ 'tiers/assignment.yaml': TIERS, ...tierRules }, { 'tiers/assignment.yaml': moved, ...tierRules });
     expect(result.tierChanges).toEqual([{ killerSlug: 'the_nurse', fromTier: 's-tier', toTier: 'a-tier' }]);

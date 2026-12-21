@@ -1,12 +1,15 @@
 import type { LocalizedText } from '@rbd/catalog';
 import type {
+  ComboBan,
   ComboRule,
   CompiledKiller,
   CompiledRuleset,
   EffectiveRules,
   EffectiveScope,
   PublicRulesetProjection,
+  RestrictionCheck,
   RuleProvenance,
+  ScopeRules,
   VisibilityPolicy,
 } from './types.js';
 import { comboKey, compareStrings } from './util.js';
@@ -34,13 +37,53 @@ export function projectPublicRuleset(
 
   // Pool and hotfix verdicts are the same for every killer, so they reveal nothing about tiers.
   // Any other layer is only named when no layer is hidden: a gap would itself identify the layer.
+  // Reasons may quote private YAML comments, which belong to the raw source data.
+  const check = (entry: RestrictionCheck): RestrictionCheck => {
+    if (entry.layer === 'hotfix') return { ...entry, reason: text(entry.reason) };
+    if (visibility.allowDataDownload) return entry;
+    const { reason: _, exception, ...rest } = entry;
+    if (!exception) return rest;
+    const { reason: __, ...exceptionRest } = exception;
+    return { ...rest, exception: exceptionRest };
+  };
   const provenance = (entry: RuleProvenance | undefined): RuleProvenance | undefined => {
     if (!entry) return undefined;
     if (!showAllLayers && entry.layer !== 'pool' && entry.layer !== 'hotfix') return undefined;
-    const { reason, ...rest } = entry;
-    if (entry.layer === 'hotfix') return { ...rest, reason: text(reason) };
-    // Reasons may quote private YAML comments, which belong to the raw source data.
-    return visibility.allowDataDownload ? entry : rest;
+    const { reason, checks, ...rest } = entry;
+    // Every check names its rule's layer, so they are shown only when no layer is hidden.
+    const visibleChecks = showAllLayers && checks ? { checks: checks.map(check) } : {};
+    if (entry.layer === 'hotfix') return { ...rest, reason: text(reason), ...visibleChecks };
+    return visibility.allowDataDownload ? { ...rest, reason, ...visibleChecks } : { ...rest, ...visibleChecks };
+  };
+
+  // Exceptions recorded for a tier would name it.
+  const withoutTierExceptions = (rules: ScopeRules): ScopeRules => {
+    if (showTiers) return rules;
+    const combos = (list: ComboBan[]) =>
+      list.map((combo) => ({ ...combo, except: combo.except.filter((e) => e.tier === undefined) }));
+    return {
+      ...rules,
+      rules: Object.fromEntries(
+        Object.entries(rules.rules).map(([category, block]) => [
+          category,
+          {
+            ...block,
+            blacklist: block.blacklist.map((entry) => ({
+              ...entry,
+              except: entry.except.filter((e) => e.tier === undefined),
+            })),
+            whitelistExceptions: block.whitelistExceptions.filter((e) => e.tier === undefined),
+            banRarities: block.banRarities.map((ban) => ({
+              ...ban,
+              except: ban.except.filter((e) => e.tier === undefined),
+            })),
+          },
+        ]),
+      ),
+      survivorCombos: combos(rules.survivorCombos),
+      survivorTeamCombos: combos(rules.survivorTeamCombos),
+      killerCombos: combos(rules.killerCombos),
+    };
   };
 
   const effectiveRules = (rules: EffectiveRules): EffectiveRules => ({
@@ -110,7 +153,7 @@ export function projectPublicRuleset(
     visibility,
     pool: compiled.pool,
     ...(visibility.showGeneralRules && {
-      general: { ...compiled.general, notes: text(compiled.general.notes) },
+      general: { ...withoutTierExceptions(compiled.general), notes: text(compiled.general.notes) },
       baseline: scope(compiled.baseline),
     }),
     ...(showTiers && { tiers: compiled.tiers }),

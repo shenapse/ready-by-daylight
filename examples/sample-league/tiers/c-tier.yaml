@@ -4,23 +4,22 @@ notes:
   ja: "キラーは遅延パークを使用でき、サバイバーの回復アイテムは減少します。"
 
 team_constraints:
+  perk_repetition_overrides:
+    borrowed_time: 1             # Tighten the two-copy General allowance
   item_type_caps:
     med_kit: 1
 
 survivor:
   perks:
-    mode: delta
-    ban:
+    blacklist:
       - dead_hard
       - decisive_strike
 
+# Corrupt Intervention, Deadlock and the regression combinations are allowed by exceptions on the
+# general bans.
 killer:
-  # Lifts the inherited combo bans; weaker killers may pair their regression perks.
-  replace_combo_bans: true
-  perks:
-    mode: delta
-    allow:
-      - corrupt_intervention
-      - deadlock
   power_addons:
-    ban_rarities: [ultra_rare]
+    ban_rarities:
+      - rarity: ultra_rare
+        except:
+          - slug: bloody_coil    # Ultra Rare, but acceptable on The Trapper, the weakest killer

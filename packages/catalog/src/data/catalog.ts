@@ -51,6 +51,7 @@ function applyLocaleOverlays<T extends { slug: string; names: Record<string, str
 
 export const CATALOG: GameCatalog = {
   version: '2026.12.1',
+  versions: ['2026.12.1'],
   updatedAt: '2026-12-19',
   chapters: applyLocaleOverlays<ChapterEntity>('chapters', CHAPTERS),
   killers: applyLocaleOverlays<KillerEntity>('killers', KILLERS),
