@@ -31,6 +31,7 @@ import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
+import { OrganizerPromo } from '../components/OrganizerPromo';
 import { getSlotLabel, LoadoutTray } from '../components/LoadoutTray';
 import {
   SlotPickerModal,
@@ -494,6 +495,8 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   return (
     <div className="space-y-5">
+      <OrganizerPromo />
+
       {/* Drag-and-drop full-screen overlay */}
       {isDraggingFile && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-xs">

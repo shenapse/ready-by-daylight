@@ -23,7 +23,6 @@ import {
   KeyRound,
   Link2,
   Loader2,
-  LogIn,
   LogOut,
   Plus,
   Send,
@@ -35,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { ChangelogEditor } from '../components/ChangelogEditor';
+import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
 import { useI18n } from '../i18n';
@@ -597,26 +597,11 @@ export function OrganizerPage(): React.JSX.Element {
   // LOGGED OUT VIEW
   if (!auth.authenticated || !auth.user) {
     return (
-      <div className="mx-auto max-w-xl space-y-5">
-        <div className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center shadow-xl shadow-black/40">
-          <Building2 className="mx-auto mb-3 h-10 w-10 text-rose-400" />
-          <h1 className="text-xl font-bold text-slate-100">{t('organizer.title')}</h1>
-          <p className="mt-2 text-sm text-slate-400">
-            Register competitive organizations, publish validated balancing bundles, issue emergency
-            hotfixes, and manage collaborators.
-          </p>
-
-          <a
-            href="/api/auth/discord"
-            className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-[#5865F2] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#4752C4]"
-          >
-            <LogIn className="h-4 w-4" />
-            <span>{t('organizer.loginDiscord')}</span>
-          </a>
-        </div>
+      <div className="space-y-5">
+        <OrganizerGuide />
 
         {auth.devAuthEnabled && (
-          <div className="rounded-2xl border border-amber-500/35 bg-[#111623] p-5">
+          <div className="mx-auto max-w-xl rounded-2xl border border-amber-500/35 bg-[#111623] p-5">
             <h2 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-400">
               <Sparkles className="h-4 w-4" />
               {t('organizer.devLoginHeading')}
