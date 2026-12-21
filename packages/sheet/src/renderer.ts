@@ -3,9 +3,11 @@ import {
   type BuildSheetLayout,
   type BuildSheetLayoutOptions,
   type LoadoutRowLayout,
+  type SheetLoreLayout,
   type SlotShape,
   type SlotVisualLayout,
   computeBuildSheetLayout,
+  getSheetLoreIconKey,
 } from './layout.js';
 import type { BuildSheetMetadataPayload } from './png-codec.js';
 import { makeFont, truncateText, wrapText } from './text.js';
@@ -35,6 +37,9 @@ export interface Canvas2DContextLike {
   strokeStyle: CanvasStyleLike;
   lineWidth: number;
   globalAlpha: number;
+  globalCompositeOperation?: GlobalCompositeOperation | string;
+  /** Missing where the browser does not support filters on a canvas. */
+  filter?: string;
   imageSmoothingQuality?: ImageSmoothingQuality;
   font: string;
   textAlign: CanvasTextAlign | string;
@@ -87,8 +92,12 @@ export interface Canvas2DContextLike {
   ): void;
 }
 
-export interface RenderBuildSheetContextOptions extends Omit<BuildSheetLayoutOptions, 'measurer'> {
-  /** Preloaded raster/vector images keyed by `iconKey`. */
+export interface RenderBuildSheetContextOptions
+  extends Omit<BuildSheetLayoutOptions, 'measurer' | 'showLore'> {
+  /**
+   * Preloaded raster/vector images keyed by `iconKey`. With the Killer's portrait among them
+   * (see `getSheetLoreIconKey`), the sheet shows it left of the rows.
+   */
   icons?: Record<string, CanvasImageSourceLike>;
   /** Whether to apply `ctx.scale(pixelRatio, pixelRatio)`. Defaults to `true`. */
   applyPixelRatioScale?: boolean;
@@ -273,6 +282,10 @@ function drawBackground(ctx: Canvas2DContextLike, layout: BuildSheetLayout): voi
     ctx.stroke();
   }
   ctx.restore();
+}
+
+function drawFrame(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
+  const { width, height } = layout;
 
   // Top accent bar colored by compliance
   ctx.save();
@@ -286,6 +299,105 @@ function drawBackground(ctx: Canvas2DContextLike, layout: BuildSheetLayout): voi
   ctx.lineWidth = 1;
   ctx.strokeRect(12, 12, width - 24, height - 24);
   ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Killer Portrait
+// ---------------------------------------------------------------------------
+
+function imageSize(image: CanvasImageSourceLike): { width: number; height: number } {
+  const { width, height } = image as { width: number; height: number };
+  return { width: Number(width) || 1, height: Number(height) || 1 };
+}
+
+/**
+ * Draws the portrait onto the still empty canvas, so that its fades only take away from the
+ * portrait. The background goes behind it afterwards.
+ */
+function drawLorePortrait(
+  ctx: Canvas2DContextLike,
+  lore: SheetLoreLayout,
+  portrait: CanvasImageSourceLike,
+): void {
+  const { clip, image } = lore;
+  const size = imageSize(portrait);
+  const right = clip.x + clip.width;
+  const bottom = clip.y + clip.height;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(clip.x, clip.y);
+  ctx.lineTo(right, clip.y);
+  ctx.lineTo(right, bottom);
+  ctx.lineTo(clip.x, bottom);
+  ctx.closePath();
+  ctx.clip?.();
+
+  // A faced Killer is drawn duller than one played.
+  const dull = lore.relation === 'opponent';
+  const canFilter = dull && 'filter' in ctx;
+  if (canFilter) ctx.filter = 'saturate(45%) brightness(82%)';
+  ctx.imageSmoothingQuality = 'high';
+  ctx.globalAlpha = 0.92;
+  ctx.drawImage!(portrait, image.x, image.y, image.width, (image.width * size.height) / size.width);
+  ctx.globalAlpha = 1;
+  if (canFilter) ctx.filter = 'none';
+  if (dull && !canFilter) {
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.4)';
+    ctx.fillRect(clip.x, clip.y, clip.width, clip.height);
+  }
+
+  // Fade out to the right and to the bottom.
+  if (ctx.createLinearGradient) {
+    ctx.globalCompositeOperation = 'destination-in';
+    const fades: Array<[number, number, number, number]> = [
+      [lore.fadeStartX, 0, right, 0],
+      [0, lore.fadeStartY, 0, bottom],
+    ];
+    for (const [x0, y0, x1, y1] of fades) {
+      const fade = ctx.createLinearGradient(x0, y0, x1, y1);
+      fade.addColorStop(0, 'rgba(0, 0, 0, 1)');
+      fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = fade;
+      ctx.fillRect(clip.x, clip.y, clip.width, clip.height);
+    }
+  }
+  ctx.restore();
+}
+
+function drawLoreNameplate(ctx: Canvas2DContextLike, lore: SheetLoreLayout): void {
+  const { x, bottom, maxWidth, tagFontSize, nameFontSize, minNameFontSize } = lore.nameplate;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  if (ctx.shadowColor !== undefined) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+  }
+
+  let fontSize = nameFontSize;
+  ctx.font = makeFont(800, fontSize);
+  while (fontSize > minNameFontSize && ctx.measureText(lore.killerName).width > maxWidth) {
+    fontSize -= 1;
+    ctx.font = makeFont(800, fontSize);
+  }
+  const name = truncateText(ctx, lore.killerName, maxWidth);
+  ctx.fillStyle = lore.hasViolation ? '#fca5a5' : '#f8fafc';
+  ctx.fillText(name, x, bottom);
+  const nameWidth = ctx.measureText(name).width;
+
+  const tagY = bottom - fontSize - 6;
+  ctx.font = makeFont(800, tagFontSize);
+  ctx.fillStyle = lore.hasViolation ? '#ef4444' : lore.relation === 'player' ? '#f87171' : '#94a3b8';
+  ctx.fillText(lore.tag, x, tagY);
+  ctx.restore();
+
+  if (lore.hasViolation) {
+    const radius = violationBadgeRadius(fontSize * 1.6);
+    drawViolationBadge(ctx, x + Math.min(nameWidth, maxWidth) + radius + 6, bottom - fontSize * 0.36, radius);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -869,7 +981,13 @@ export function renderBuildSheetToContext(
   payload: BuildSheetMetadataPayload,
   options: RenderBuildSheetContextOptions = {},
 ): BuildSheetLayout {
-  const layout = computeBuildSheetLayout(payload, { ...options, measurer: ctx });
+  const loreKey = getSheetLoreIconKey(payload.build, options.catalog);
+  const portrait = loreKey ? options.icons?.[loreKey] : undefined;
+  const layout = computeBuildSheetLayout(payload, {
+    ...options,
+    measurer: ctx,
+    showLore: Boolean(portrait && ctx.drawImage),
+  });
   const applyScale = options.applyPixelRatioScale ?? true;
 
   ctx.save();
@@ -877,8 +995,19 @@ export function renderBuildSheetToContext(
     ctx.scale(layout.pixelRatio, layout.pixelRatio);
   }
 
-  drawBackground(ctx, layout);
+  if (layout.lore && portrait) {
+    ctx.clearRect?.(0, 0, layout.width, layout.height);
+    drawLorePortrait(ctx, layout.lore, portrait);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    drawBackground(ctx, layout);
+    ctx.restore();
+  } else {
+    drawBackground(ctx, layout);
+  }
+  drawFrame(ctx, layout);
   drawHeader(ctx, layout);
+  if (layout.lore) drawLoreNameplate(ctx, layout.lore);
 
   for (const row of layout.rows) {
     drawLoadoutRow(ctx, row, options.icons);

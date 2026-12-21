@@ -16,6 +16,7 @@ import {
   createPngChunk,
   embedBuildMetadataInPng,
   extractBuildMetadataFromPng,
+  getSheetLoreIconKey,
   normalizeSheetDisplay,
   parsePngChunks,
   readBuildSheetFromBlob,
@@ -734,6 +735,77 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     });
     expect(ctx.drawnImages.length).toBe(3);
   });
+
+  describe('Killer portrait', () => {
+    const portrait = { width: 512, height: 1000 } as unknown as CanvasImageSourceLike;
+    const withPortrait = (payload: BuildSheetMetadataPayload) => {
+      const ctx = new MockCanvas2DContext();
+      const iconKey = getSheetLoreIconKey(payload.build)!;
+      const layout = renderBuildSheetToContext(ctx, payload, { icons: { [iconKey]: portrait } });
+      return { ctx, layout };
+    };
+
+    it('picks the played or faced Killer, and none for full squads or unknown Killers', () => {
+      expect(getSheetLoreIconKey(SOLO_KILLER_PAYLOAD.build)).toBe('killers/portrait/the_trapper.webp');
+      expect(getSheetLoreIconKey(SOLO_SURVIVOR_PAYLOAD.build)).toBe('killers/portrait/the_wraith.webp');
+      expect(getSheetLoreIconKey(SURVIVOR_SQUAD_PAYLOAD.build)).toBe('killers/portrait/the_wraith.webp');
+      expect(getSheetLoreIconKey(FULL_SQUAD_JA_PAYLOAD.build)).toBeNull();
+      expect(
+        getSheetLoreIconKey({ mode: 'solo_survivor', againstKillerSlug: null, survivor: SQUAD_SURVIVORS[0]! }),
+      ).toBeNull();
+      expect(
+        getSheetLoreIconKey({ ...SOLO_KILLER_PAYLOAD.build, killer: { killerSlug: 'the_nobody', perks: [], addons: [] } } as BuildSheetMetadataPayload['build']),
+      ).toBeNull();
+    });
+
+    it('keeps the plain layout until the portrait has loaded', () => {
+      const layout = renderBuildSheetToContext(new MockCanvas2DContext(), SOLO_KILLER_PAYLOAD);
+      expect(layout.lore).toBeUndefined();
+      expect(layout.width).toBe(SHEET_WIDTH);
+    });
+
+    it('puts the Killer beside their own build instead of the shield, in a taller and wider sheet', () => {
+      const plain = renderBuildSheetToContext(new MockCanvas2DContext(), SOLO_KILLER_PAYLOAD);
+      const { ctx, layout } = withPortrait(SOLO_KILLER_PAYLOAD);
+      const row = layout.rows[0]!;
+
+      expect(layout.lore).toMatchObject({ relation: 'player', tag: 'PLAYING AS', killerSlug: 'the_trapper' });
+      expect(row.characterSlot).toBeUndefined();
+      expect(layout.height).toBeGreaterThan(plain.height + 100);
+      expect(layout.width).toBeGreaterThan(SHEET_WIDTH);
+      // The rows keep their size, right of the portrait.
+      expect(row.perkSlots[0]!.size).toBe(plain.rows[0]!.perkSlots[0]!.size);
+      expect(row.bounds.x).toBeGreaterThanOrEqual(layout.lore!.clip.width);
+      expect(row.bounds.x + row.bounds.width).toBe(layout.width - 36);
+      expect(row.offeringSlot.centerX + row.offeringSlot.size / 2).toBeLessThan(row.bounds.x + row.bounds.width);
+      expect(ctx.drawnImages[0]).toMatchObject({ dw: 330, dh: 330 * (1000 / 512) });
+      expect(ctx.texts.map(({ text }) => text)).toEqual(expect.arrayContaining(['PLAYING AS', layout.lore!.killerName]));
+    });
+
+    it('shows the faced Killer beside a solo Survivor and a Survivor squad', () => {
+      const solo = withPortrait(SOLO_SURVIVOR_PAYLOAD).layout;
+      expect(solo.lore).toMatchObject({ relation: 'opponent', tag: 'VS', killerSlug: 'the_wraith' });
+
+      const squad = withPortrait({ ...SURVIVOR_SQUAD_PAYLOAD, locale: 'ja' }).layout;
+      expect(squad.lore).toMatchObject({ relation: 'opponent', tag: '対戦キラー' });
+      expect(squad.rows).toHaveLength(4);
+      const first = squad.rows[0]!;
+      const last = squad.rows[3]!;
+      // The whole Killer, beside all four rows.
+      expect(squad.lore!.clip.y + squad.lore!.clip.height).toBe(last.bounds.y + last.bounds.height);
+      expect(squad.lore!.image.y).toBeLessThan(first.bounds.y);
+      expect(squad.width).toBe(first.bounds.x + first.bounds.width + 36);
+    });
+
+    it('has no portrait on full squad sheets', () => {
+      const ctx = new MockCanvas2DContext();
+      const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, {
+        icons: { 'killers/portrait/the_trapper.webp': portrait },
+      });
+      expect(layout.lore).toBeUndefined();
+      expect(layout.rows[0]!.characterSlot?.slug).toBe('the_trapper');
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -780,6 +852,7 @@ describe('Browser PNG export and import helpers', () => {
     });
 
     expect(requestedIcons).toContain('killers/the_trapper.webp');
+    expect(requestedIcons).toContain('killers/portrait/the_trapper.webp');
     expect(mockCtx.drawnImages.length).toBe(
       requestedIcons.filter((iconKey) => iconKey.startsWith('perks/')).length,
     );

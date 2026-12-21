@@ -3,6 +3,7 @@ import {
   type ItemType,
   type Rarity,
   getCatalog,
+  killerPortraitPath,
   resolveEntityName,
 } from '@rbd/catalog';
 import type {
@@ -61,6 +62,16 @@ const OFFERING_SIZE = 104;
 
 const LABEL_GAP = 6;
 const LABEL_MAX_LINES = 3;
+
+/**
+ * Width of the column for the Killer's portrait, left of the rows. The sheet gets that much wider,
+ * so that the rows keep their size.
+ */
+const LORE_COLUMN_WIDTH = { solo: 260, squad: 340 } as const;
+/** The shield at the start of the Killer row, left out when the portrait is beside it. */
+const KILLER_PORTRAIT_SPACE = KILLER_PERK_CENTERS_X[0]! - SURVIVOR_PERK_CENTERS_X[0]!;
+/** A single row is centered in a band this high, where the upper body of the Killer fits. */
+const LORE_SOLO_BAND_HEIGHT = 300;
 
 export interface BuildSheetDisplayOptions {
   showPerkNames: boolean;
@@ -199,6 +210,39 @@ export interface BuildSheetFooterLayout {
   importHint: string;
 }
 
+/** The Killer's full-body portrait in a column left of the rows, with their name below it. */
+export interface SheetLoreLayout {
+  killerSlug: string;
+  /** Of the portrait, for `icons`. */
+  iconKey: string;
+  /** `player` on the Killer's own build, `opponent` when the Survivors face them. */
+  relation: 'player' | 'opponent';
+  /** Above the name, such as PLAYING AS. */
+  tag: string;
+  killerName: string;
+  /** The Killer may not be played or faced. */
+  hasViolation: boolean;
+  violationMessages: string[];
+  /** Nothing of the portrait is drawn outside. */
+  clip: Rect;
+  /** Drawn at this width, keeping its aspect ratio, from this top left corner. */
+  image: { x: number; y: number; width: number };
+  /** The portrait fades out from here to the right edge of `clip`. */
+  fadeStartX: number;
+  /** The portrait fades out from here to the bottom of `clip`. */
+  fadeStartY: number;
+  nameplate: {
+    x: number;
+    /** Of the name's last line. */
+    bottom: number;
+    maxWidth: number;
+    tagFontSize: number;
+    /** Long names are drawn smaller, down to `minNameFontSize`, then shortened. */
+    nameFontSize: number;
+    minNameFontSize: number;
+  };
+}
+
 export interface BuildSheetLayout {
   mode: BuildMode;
   locale: string;
@@ -209,6 +253,8 @@ export interface BuildSheetLayout {
   physicalHeight: number;
   accentColor: string;
   header: BuildSheetHeaderLayout;
+  /** Only with `showLore`, on the sheets of a single build and of a Survivor squad facing a Killer. */
+  lore?: SheetLoreLayout;
   rows: LoadoutRowLayout[];
   footer: BuildSheetFooterLayout;
 }
@@ -222,21 +268,32 @@ export interface BuildSheetLayoutOptions {
   display?: Partial<BuildSheetDisplayOptions>;
   /** Wraps names by their real width. Text widths are estimated without it. */
   measurer?: TextMeasurer;
+  /**
+   * Makes room for the Killer's portrait (see `getSheetLoreIconKey`). Set it only once the portrait
+   * has loaded: without it the sheet keeps its plain layout.
+   */
+  showLore?: boolean;
 }
 
 interface SheetStrings {
   violationsTitle: string;
   importHint: string;
+  lorePlayer: string;
+  loreOpponent: string;
 }
 
 const EN_STRINGS: SheetStrings = {
   violationsTitle: 'RULE VIOLATIONS',
   importHint: 'Drop this PNG onto the site to import & edit',
+  lorePlayer: 'PLAYING AS',
+  loreOpponent: 'VS',
 };
 
 const JA_STRINGS: SheetStrings = {
   violationsTitle: 'ルール違反',
   importHint: 'このPNGをサイトにドロップして編集',
+  lorePlayer: '使用キラー',
+  loreOpponent: '対戦キラー',
 };
 
 export function getSheetStrings(locale: string): SheetStrings {
@@ -380,15 +437,22 @@ interface RowContext {
   violationMap: Map<string, string[]>;
   display: BuildSheetDisplayOptions;
   measurer: TextMeasurer;
+  /** Width of the portrait column left of the rows, 0 without one. */
+  loreWidth: number;
 }
 
 /** The slots of a row, whose vertical positions are still relative to the center of the icons. */
 function buildRow(
   slot: KillerBuildSlot | SurvivorBuildSlot,
   player: { role: 'killer' | 'survivor'; survivorIndex?: number },
-  { catalog, locale, violationMap, display, measurer }: RowContext,
+  { catalog, locale, violationMap, display, measurer, loreWidth }: RowContext,
 ): LoadoutRowLayout {
   const isKiller = 'killerSlug' in slot;
+  // The portrait column shows the Killer, so their row leaves out the shield and moves left.
+  const showShield = isKiller && loreWidth === 0;
+  const shiftX = loreWidth - (isKiller && !showShield ? KILLER_PORTRAIT_SPACE : 0);
+  const rowX = MARGIN_X + loreWidth;
+  const rowWidth = ROW_WIDTH - (isKiller && !showShield ? KILLER_PORTRAIT_SPACE : 0);
 
   const resolveSlot = (
     kind: SlotKind,
@@ -419,14 +483,14 @@ function buildRow(
       isEmpty: !slug,
       hasViolation: violationMessages.length > 0,
       violationMessages,
-      centerX,
+      centerX: centerX + shiftX,
       centerY: 0,
       size,
     };
   };
 
   const perkDiagonal = (PERK_DIAGONAL * display.perkIconScale) / 100;
-  const characterSlot = isKiller
+  const characterSlot = showShield
     ? resolveSlot('character', slot.killerSlug, PORTRAIT_CENTER_X, PORTRAIT_SIZE)
     : undefined;
   const perkSlots = (isKiller ? KILLER_PERK_CENTERS_X : SURVIVOR_PERK_CENTERS_X).map((x, i) =>
@@ -479,8 +543,8 @@ function buildRow(
   if (playerLabel) {
     measurer.font = makeFont(600, display.nicknameFontSize);
     nickname = {
-      lines: wrapText(measurer, playerLabel, ROW_WIDTH - NICKNAME_INSET_X * 2, 1),
-      x: MARGIN_X + NICKNAME_INSET_X,
+      lines: wrapText(measurer, playerLabel, rowWidth - NICKNAME_INSET_X * 2, 1),
+      x: rowX + NICKNAME_INSET_X,
       y: 0,
       fontSize: display.nicknameFontSize,
       lineHeight: getLineHeight(display.nicknameFontSize),
@@ -490,11 +554,11 @@ function buildRow(
   return {
     id: isKiller ? 'killer' : `survivor-${player.survivorIndex}`,
     ...player,
-    bounds: { x: MARGIN_X, y: 0, width: ROW_WIDTH, height: 0 },
+    bounds: { x: rowX, y: 0, width: rowWidth, height: 0 },
     characterSlot,
     nickname,
     perkSlots,
-    dividerX: isKiller ? KILLER_DIVIDER_X : SURVIVOR_DIVIDER_X,
+    dividerX: (isKiller ? KILLER_DIVIDER_X : SURVIVOR_DIVIDER_X) + shiftX,
     itemSlot,
     addonSlots,
     offeringSlot,
@@ -522,6 +586,16 @@ function moveSlots(slots: readonly SlotVisualLayout[], centerY: number): void {
     slot.centerY += centerY;
     if (slot.label) slot.label.y += centerY;
   }
+}
+
+function getRowSlots(row: LoadoutRowLayout): SlotVisualLayout[] {
+  return [...(row.characterSlot ? [row.characterSlot] : []), ...row.perkSlots, ...getEquipmentSlots(row)];
+}
+
+function shiftRow(row: LoadoutRowLayout, dy: number): void {
+  row.bounds.y += dy;
+  moveSlots(getRowSlots(row), dy);
+  if (row.nickname) row.nickname.y += dy;
 }
 
 /** Stacks the rows at one common height and returns where the last one ends. */
@@ -588,6 +662,74 @@ function buildRows(build: BuildSheetMetadataPayload['build'], context: RowContex
   }
 }
 
+/** The Killer drawn beside the rows: the one played, or the one the Survivors face. */
+function getLoreKiller(
+  build: BuildSheetMetadataPayload['build'],
+): { slug: string; relation: SheetLoreLayout['relation']; kind: 'solo' | 'squad' } | null {
+  switch (build.mode) {
+    case 'solo_killer':
+      return { slug: build.killer.killerSlug, relation: 'player', kind: 'solo' };
+    case 'solo_survivor':
+      return build.againstKillerSlug
+        ? { slug: build.againstKillerSlug, relation: 'opponent', kind: 'solo' }
+        : null;
+    case 'survivor_squad':
+      return build.againstKillerSlug
+        ? { slug: build.againstKillerSlug, relation: 'opponent', kind: 'squad' }
+        : null;
+    case 'full_squad':
+      return null;
+  }
+}
+
+/**
+ * The portrait to load for a sheet, as an `iconKey`. Null when the sheet has no place for one, or
+ * the Killer is unknown.
+ */
+export function getSheetLoreIconKey(
+  build: BuildSheetMetadataPayload['build'],
+  catalog: GameCatalog = getCatalog(),
+): string | null {
+  const killer = getLoreKiller(build);
+  return killer && Object.hasOwn(catalog.killers, killer.slug) ? killerPortraitPath(killer.slug) : null;
+}
+
+function buildLore(
+  killer: NonNullable<ReturnType<typeof getLoreKiller>>,
+  band: { top: number; bottom: number },
+  { catalog, locale, violationMap, loreWidth }: RowContext,
+): SheetLoreLayout {
+  const strings = getSheetStrings(locale);
+  const isSolo = killer.kind === 'solo';
+  const columnRight = MARGIN_X + loreWidth;
+  const clipTop = HEADER_Y + HEADER_HEIGHT + 4;
+  const violationMessages = violationMap.get(slotRefKey({ role: 'killer', slotType: 'character' })) ?? [];
+  return {
+    killerSlug: killer.slug,
+    iconKey: killerPortraitPath(killer.slug),
+    relation: killer.relation,
+    tag: killer.relation === 'player' ? strings.lorePlayer : strings.loreOpponent,
+    killerName: resolveEntityName(catalog.killers[killer.slug]!, locale),
+    hasViolation: violationMessages.length > 0,
+    violationMessages,
+    clip: { x: 0, y: clipTop, width: columnRight, height: band.bottom - clipTop },
+    // A single row leaves room for the upper body, a squad for the whole Killer.
+    image: isSolo
+      ? { x: 0, y: HEADER_Y + HEADER_HEIGHT - 4, width: 330 }
+      : { x: 4, y: band.top - 12, width: columnRight - 4 },
+    fadeStartX: Math.round(columnRight * (isSolo ? 0.55 : 0.62)),
+    fadeStartY: band.bottom - (isSolo ? 120 : 110),
+    nameplate: {
+      x: MARGIN_X + 4,
+      bottom: band.bottom - 10,
+      maxWidth: loreWidth - 8,
+      tagFontSize: 14,
+      nameFontSize: isSolo ? 30 : 34,
+      minNameFontSize: 20,
+    },
+  };
+}
+
 /**
  * Computes deterministic logical and physical layout geometry for a Dead by Daylight
  * build sheet for every build mode. The height follows from the rows and their content.
@@ -601,14 +743,37 @@ export function computeBuildSheetLayout(
   const strings = getSheetStrings(locale);
   const display = normalizeSheetDisplay(options.display);
 
-  const rows = buildRows(payload.build, {
-    catalog: options.catalog ?? getCatalog(),
+  const catalog = options.catalog ?? getCatalog();
+  const loreKiller =
+    options.showLore && getSheetLoreIconKey(payload.build, catalog) ? getLoreKiller(payload.build) : null;
+  const loreWidth = loreKiller ? LORE_COLUMN_WIDTH[loreKiller.kind] : 0;
+  const context: RowContext = {
+    catalog,
     locale,
     violationMap: indexViolationsBySlot(options.validation?.violations),
     display,
     measurer: options.measurer ?? createTextEstimator(),
-  });
-  const rowsEnd = placeRows(rows, display);
+    loreWidth,
+  };
+  const rows = buildRows(payload.build, context);
+  let rowsEnd = placeRows(rows, display);
+
+  let lore: SheetLoreLayout | undefined;
+  if (loreKiller) {
+    if (loreKiller.kind === 'solo') {
+      // The row sits in the middle of a band where the Killer's upper body fits.
+      const extra = FIRST_ROW_Y + LORE_SOLO_BAND_HEIGHT - rowsEnd;
+      if (extra > 0) {
+        for (const row of rows) shiftRow(row, Math.round(extra / 2));
+        rowsEnd += extra;
+      }
+    }
+    lore = buildLore(loreKiller, { top: FIRST_ROW_Y, bottom: rowsEnd }, context);
+  }
+  // The rows of a Killer without the shield end where those of the Survivors do.
+  const contentRight = Math.max(...rows.map(({ bounds }) => bounds.x + bounds.width));
+  const width = loreWidth ? contentRight + MARGIN_X : SHEET_WIDTH;
+  const contentWidth = width - MARGIN_X * 2;
 
   const rawSummary =
     payload.compliance.summaryMessages && payload.compliance.summaryMessages.length > 0
@@ -622,7 +787,7 @@ export function computeBuildSheetLayout(
       ? {
           x: MARGIN_X,
           y: footerY,
-          width: ROW_WIDTH,
+          width: contentWidth,
           // Two messages per line
           height: 32 + Math.ceil(violationMessages.length / 2) * 18,
         }
@@ -630,11 +795,10 @@ export function computeBuildSheetLayout(
   const footerBounds: Rect = {
     x: MARGIN_X,
     y: footerY,
-    width: ROW_WIDTH,
+    width: contentWidth,
     height: (violationsBox ? violationsBox.height + 12 : 0) + 16,
   };
 
-  const width = SHEET_WIDTH;
   const height = footerBounds.y + footerBounds.height + 24;
 
   return {
@@ -647,11 +811,12 @@ export function computeBuildSheetLayout(
     physicalHeight: Math.round(height * pixelRatio),
     accentColor: getAccentColor(payload.compliance.status),
     header: {
-      bounds: { x: MARGIN_X, y: HEADER_Y, width: ROW_WIDTH, height: HEADER_HEIGHT },
+      bounds: { x: MARGIN_X, y: HEADER_Y, width: contentWidth, height: HEADER_HEIGHT },
       serviceName: SERVICE_NAME,
       title: payload.title?.trim() ?? '',
       balancingLabel: formatBalancingLabel(payload.balancing),
     },
+    ...(lore && { lore }),
     rows,
     footer: {
       bounds: footerBounds,

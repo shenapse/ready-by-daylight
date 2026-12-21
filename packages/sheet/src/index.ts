@@ -30,6 +30,7 @@ export {
   getSheetStrings,
   buildSlotMonogram,
   computeBuildSheetLayout,
+  getSheetLoreIconKey,
   type Rect,
   type SlotShape,
   type SlotKind,
@@ -42,6 +43,7 @@ export {
   type BuildSheetFooterLayout,
   type BuildSheetLayout,
   type BuildSheetLayoutOptions,
+  type SheetLoreLayout,
 } from './layout.js';
 
 export {

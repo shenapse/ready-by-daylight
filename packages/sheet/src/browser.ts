@@ -5,6 +5,7 @@ import {
   type BuildSheetLayout,
   DEFAULT_PIXEL_RATIO,
   computeBuildSheetLayout,
+  getSheetLoreIconKey,
 } from './layout.js';
 import {
   type BuildSheetBalancingContext,
@@ -39,7 +40,10 @@ export interface RenderBuildSheetOptions {
   pixelRatio?: number;
   /** Omitted settings use `DEFAULT_SHEET_DISPLAY`. */
   display?: Partial<BuildSheetDisplayOptions>;
-  /** Loads the image of an `iconKey`. Entities without one get a generated emblem. */
+  /**
+   * Loads the image of an `iconKey`. Entities without one get a generated emblem. The Killer's
+   * portrait is requested too, and without it the sheet has no portrait column.
+   */
   loadIcon?: (iconKey: string) => Promise<CanvasImageSourceLike | undefined>;
   /** Optional canvas factory for custom environments (`OffscreenCanvas`, tests, etc.). */
   createCanvas?: (width: number, height: number) => CanvasLike;
@@ -175,6 +179,7 @@ async function canvasToPngBytes(canvas: CanvasLike): Promise<Uint8Array> {
 async function loadSheetIcons(
   layout: BuildSheetLayout,
   loadIcon: NonNullable<RenderBuildSheetOptions['loadIcon']>,
+  loreKey: string | null,
 ): Promise<Record<string, CanvasImageSourceLike>> {
   const iconKeys = new Set(
     layout.rows
@@ -185,7 +190,8 @@ async function loadSheetIcons(
         ...row.addonSlots,
         row.offeringSlot,
       ])
-      .flatMap((slot) => slot?.iconKey ?? []),
+      .flatMap((slot) => slot?.iconKey ?? [])
+      .concat(loreKey ?? []),
   );
   const icons: Record<string, CanvasImageSourceLike> = {};
   await Promise.all(
@@ -221,8 +227,15 @@ export async function renderBuildSheetPng(
   if (!ctx) {
     throw new Error('Failed to acquire 2D rendering context from canvas.');
   }
-  const layout = computeBuildSheetLayout(metadata, { ...layoutOptions, measurer: ctx });
-  const icons = options.loadIcon && (await loadSheetIcons(layout, options.loadIcon));
+  const loreKey = getSheetLoreIconKey(metadata.build, options.catalog);
+  // Which icons a sheet needs does not depend on the portrait, but its size does.
+  const plainLayout = computeBuildSheetLayout(metadata, { ...layoutOptions, measurer: ctx });
+  const icons = options.loadIcon && (await loadSheetIcons(plainLayout, options.loadIcon, loreKey));
+  const layout = computeBuildSheetLayout(metadata, {
+    ...layoutOptions,
+    measurer: ctx,
+    showLore: Boolean(loreKey && icons?.[loreKey]),
+  });
   canvas.width = layout.physicalWidth;
   canvas.height = layout.physicalHeight;
 
