@@ -25,6 +25,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
 6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
    - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Survivor Squad** (up to 4 Survivors, optionally against a Killer), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
    - Build Sheet PNGs are rendered client-side via HTML5 Canvas 2D and embed compressed build + version metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)**, allowing drag-and-drop re-import directly from the image file.
+   - When the Killer's synced portrait (`game-icons/killers/portrait/<slug>.webp`) loads, Solo Killer and Solo Survivor sheets show the played or faced Killer's upper body in a column left of the row, and Survivor Squad sheets show the faced Killer's whole body beside the four rows. The sheet grows wider by that column so the rows keep their size; Full Squad sheets keep the shield portrait in the Killer row.
 
 ---
 
