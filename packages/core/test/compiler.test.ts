@@ -350,8 +350,7 @@ survivor:
       'general.yaml': `team_constraints:
   max_perk_repetition: 2
   perk_repetition_overrides: { borrowed_time: 3 } # Safe unhooks
-  item_type_caps: { med_kit: 2, toolbox: 1 }
-  team_perk_tag_caps: { exhaustion: 2 }
+  item_type_caps: { med_kit: 2, toolbox: 1, flashlight: 2 }
 `,
       'tiers/assignment.yaml': TIERS,
       'tiers/s-tier.yaml': `team_constraints:
@@ -362,7 +361,7 @@ survivor:
       'killers/the_nurse.yaml': `killer: the_nurse
 team_constraints:
   perk_repetition_overrides: { borrowed_time: 4 }
-  team_perk_tag_caps: { exhaustion: 1 }
+  item_type_caps: { flashlight: 1 }
 `,
     });
     const result = compileRuleset(limits, { catalog });
@@ -372,15 +371,14 @@ team_constraints:
     expect(nurse).toMatchObject({
       maxPerkRepetition: 1,
       perkRepetitionOverrides: { lithe: 2 },
-      itemTypeCaps: { med_kit: 2, toolbox: 0 },
-      teamPerkTagCaps: { exhaustion: 1 },
+      itemTypeCaps: { med_kit: 2, toolbox: 0, flashlight: 1 },
     });
     expect(nurse.provenance).toMatchObject({
       max_perk_repetition: { file: 'tiers/s-tier.yaml', reason: 'Variety against the strongest killers' },
       'perk_repetition_overrides.lithe': { file: 'general.yaml', reason: 'Set by team_constraints.max_perk_repetition' },
       'item_type_caps.med_kit': { file: 'general.yaml' },
       'item_type_caps.toolbox': { file: 'tiers/s-tier.yaml' },
-      'team_perk_tag_caps.exhaustion': { file: 'killers/the_nurse.yaml' },
+      'item_type_caps.flashlight': { file: 'killers/the_nurse.yaml' },
     });
     expect(nurse.perkRepetitionOverrides.borrowed_time).toBeUndefined();
     // Within one scope an override does loosen that scope's own max.

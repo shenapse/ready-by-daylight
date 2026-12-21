@@ -57,8 +57,6 @@ interface Labels {
   maxRepetition: string;
   exceptions: string;
   itemCaps: string;
-  teamTagCaps: string;
-  individualTagCaps: string;
   combos: string;
   teamCombos: string;
   liftedCombos: string;
@@ -96,8 +94,6 @@ const EN: Labels = {
   maxRepetition: 'Copies of one perk per Survivor team',
   exceptions: 'exceptions',
   itemCaps: 'Items per team',
-  teamTagCaps: 'Perks of a kind per team',
-  individualTagCaps: 'Perks of a kind per Survivor',
   combos: 'Banned combinations',
   teamCombos: 'Banned combinations across the team',
   liftedCombos: 'Combinations allowed again',
@@ -143,8 +139,6 @@ const JA: Labels = {
   maxRepetition: 'サバイバーチーム内の同一パーク上限',
   exceptions: '例外',
   itemCaps: 'チーム内のアイテム上限',
-  teamTagCaps: 'チーム内の同系統パーク上限',
-  individualTagCaps: 'サバイバー1人あたりの同系統パーク上限',
   combos: '禁止コンボ',
   teamCombos: 'チーム全体での禁止コンボ',
   liftedCombos: '解禁コンボ',
@@ -179,9 +173,6 @@ const JA: Labels = {
     very_rare: 'ベリーレア',
     ultra_rare: 'ウルトラレア',
     event: 'イベント',
-    exhaustion: '疲労',
-    boon: '祝福',
-    hex: '呪術',
   },
 };
 
@@ -410,8 +401,6 @@ class RulebookWriter {
     }
     const term = (key: string) => this.#term(key);
     this.#list(labels.itemCaps, caps(limits.itemTypeCaps as Record<string, number>, term));
-    this.#list(labels.teamTagCaps, caps(limits.teamPerkTagCaps as Record<string, number>, term));
-    this.#list(labels.individualTagCaps, caps(limits.individualPerkTagCaps as Record<string, number>, term));
   }
 
   // --- Names -----------------------------------------------------------------
@@ -534,7 +523,5 @@ function changedLimits(
       own.maxPerkRepetition === inherited.maxPerkRepetition ? undefined : own.maxPerkRepetition,
     perkRepetitionOverrides: changed(inherited.perkRepetitionOverrides, own.perkRepetitionOverrides),
     itemTypeCaps: changed(inherited.itemTypeCaps, own.itemTypeCaps),
-    teamPerkTagCaps: changed(inherited.teamPerkTagCaps, own.teamPerkTagCaps),
-    individualPerkTagCaps: changed(inherited.individualPerkTagCaps, own.individualPerkTagCaps),
   };
 }

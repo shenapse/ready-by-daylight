@@ -224,8 +224,6 @@ team_constraints:
   max_perk_repetition: 1
   perk_repetition_overrides: { borrowed_time: 2, alert: 0 }
   item_type_caps: { med_kit: 1, key: 0 }
-  team_perk_tag_caps: { boon: 1 }
-  individual_perk_tag_caps: { exhaustion: 1 }
 survivor:
   combo_perks_ban: [[for_the_people, buckle_up]]
   team_combo_perks_ban: [[prove_thyself, streetwise]]
@@ -284,7 +282,6 @@ killer:
       { code: 'team_combo_banned', relatedSlotRefs: [{ survivorIndex: 2 }, { survivorIndex: 0 }] },
       { code: 'perk_repetition_exceeded', slotRef: { survivorIndex: 3 }, entitySlugs: ['bond'] },
       { code: 'item_type_cap_exceeded', slotRef: { survivorIndex: 3 } },
-      { code: 'team_perk_tag_cap_exceeded', slotRef: { survivorIndex: 2 } },
     ]);
   });
 
@@ -301,16 +298,5 @@ killer:
       },
     ]);
     expect(codes(soloSurvivor({ item: 'skeleton_key' }), ruleset)).toEqual(['item_type_cap_exceeded']);
-  });
-
-  it('caps perk tags per team and per player', () => {
-    const boons = [{ perks: ['boon_circle_of_healing'] }, { perks: ['boon_shadow_step'] }];
-    expect(violations(squad(boons), ruleset)).toMatchObject([
-      { code: 'team_perk_tag_cap_exceeded', slotRef: { survivorIndex: 1 }, i18nParams: { tag: 'boon', count: 2, limit: 1 } },
-    ]);
-    expect(codes(squad([{ perks: ['lithe'] }, { perks: ['dead_hard'] }]), ruleset)).toEqual([]);
-    expect(violations(squad([{}, {}, { perks: ['lithe', 'bond', 'dead_hard'] }]), ruleset)).toMatchObject([
-      { code: 'individual_perk_tag_cap_exceeded', slotRef: { survivorIndex: 2, slotIndex: 2 } },
-    ]);
   });
 });

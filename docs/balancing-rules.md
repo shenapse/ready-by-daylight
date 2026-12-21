@@ -92,7 +92,7 @@ Suppose the catalog covers content through Chapter 40 and the event normally acc
 
 A Pool exception admits content for evaluation under the event’s rules. It does not grant permission for a particular matchup. **No exception can admit content absent from the locked catalog.**
 
-Updating the catalog preserves the existing pool selection. Review new content separately and adopt only what the event intends to use. Also check changes to existing entries, such as tags or rarity, because they can change which restrictions apply even when the pool membership stays the same.
+Updating the catalog preserves the existing pool selection. Review new content separately and adopt only what the event intends to use. Also check changes to existing entries, such as rarity, because it can change which restrictions apply even when the pool membership stays the same.
 
 ## Reviewing changes before publication
 

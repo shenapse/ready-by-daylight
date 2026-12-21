@@ -294,7 +294,6 @@ export function getSlotViolations(
 const VIOLATION_PARAM_LABELS = {
   role: 'crafter.role',
   itemType: 'explorer.itemType',
-  tag: 'explorer.perkTag',
 };
 
 export function localizeViolation(

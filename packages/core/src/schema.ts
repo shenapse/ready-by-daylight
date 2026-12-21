@@ -157,8 +157,6 @@ const teamConstraints = z
     max_perk_repetition: z.number().int().min(1).max(4).optional(),
     perk_repetition_overrides: z.record(z.number().int().min(0).max(4)).optional(),
     item_type_caps: z.record(z.number().int().min(0).max(4)).optional(),
-    team_perk_tag_caps: z.record(z.number().int().min(0).max(16)).optional(),
-    individual_perk_tag_caps: z.record(z.number().int().min(0).max(4)).optional(),
   })
   .strict();
 

@@ -87,14 +87,12 @@ export interface ReviewComboRelaxation {
 export type ReviewLimitKind =
   | 'max_perk_repetition'
   | 'perk_repetition'
-  | 'item_type_cap'
-  | 'team_perk_tag_cap'
-  | 'individual_perk_tag_cap';
+  | 'item_type_cap';
 
 /** A team limit that becomes looser for some matchups. `null` means no limit. */
 export interface ReviewLimitRelaxation {
   limit: ReviewLimitKind;
-  /** Perk slug, item type or perk tag; absent for `max_perk_repetition`. */
+  /** Perk slug or item type; absent for `max_perk_repetition`. */
   key?: string;
   from: number | null;
   to: number | null;
@@ -335,8 +333,6 @@ export function acknowledgementToken(
 
 const LIMIT_MAPS = [
   ['itemTypeCaps', 'item_type_cap', 'item_type_caps'],
-  ['teamPerkTagCaps', 'team_perk_tag_cap', 'team_perk_tag_caps'],
-  ['individualPerkTagCaps', 'individual_perk_tag_cap', 'individual_perk_tag_caps'],
 ] as const;
 
 type LimitValue = { limit: ReviewLimitKind; key?: string; value: number | null; path: string };
@@ -433,7 +429,7 @@ class LimitGrouper {
   }
 
   entries(): ReviewLimitRelaxation[] {
-    const order: ReviewLimitKind[] = ['max_perk_repetition', 'perk_repetition', 'item_type_cap', 'team_perk_tag_cap', 'individual_perk_tag_cap'];
+    const order: ReviewLimitKind[] = ['max_perk_repetition', 'perk_repetition', 'item_type_cap'];
     return [...this.#groups.values()].sort(
       (a, b) =>
         order.indexOf(a.limit) - order.indexOf(b.limit) ||

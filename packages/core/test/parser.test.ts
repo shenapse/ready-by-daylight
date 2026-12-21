@@ -115,16 +115,24 @@ describe('diagnostics', () => {
     expect(diagnostics.map((d) => d.code)).toEqual(['wrong_role', 'wrong_killer_addon']);
   });
 
-  it('checks item types, perk tags and impossible dates', () => {
+  it('checks item types and impossible dates', () => {
     const diagnostics = check({
-      'general.yaml':
-        'team_constraints:\n  item_type_caps:\n    medkit: 1\n  team_perk_tag_caps:\n    boons: 1\n',
+      'general.yaml': 'team_constraints:\n  item_type_caps:\n    medkit: 1\n',
       'pool.yaml': 'until_date: "2026-02-30"\n',
     });
     expect(diagnostics).toMatchObject([
       { code: 'unknown_item_type', line: 3, column: 5, suggestions: ['med_kit'] },
-      { code: 'unknown_perk_tag', line: 5, suggestions: ['boon'] },
       { code: 'schema_violation', file: 'pool.yaml', line: 1, column: 13 },
+    ]);
+  });
+
+  it('rejects perk tag caps: the catalog keeps no perk effects', () => {
+    const diagnostics = check({
+      'general.yaml': 'team_constraints:\n  team_perk_tag_caps:\n    boon: 1\n  individual_perk_tag_caps:\n    exhaustion: 1\n',
+    });
+    expect(diagnostics).toMatchObject([
+      { code: 'unknown_key', line: 2, message: expect.stringContaining('team_perk_tag_caps') },
+      { code: 'unknown_key', line: 4, message: expect.stringContaining('individual_perk_tag_caps') },
     ]);
   });
 

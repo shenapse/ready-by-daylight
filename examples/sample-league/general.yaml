@@ -17,10 +17,6 @@ team_constraints:
     key: 0
     map: 0
     firecracker: 0
-  team_perk_tag_caps:
-    boon: 1
-  individual_perk_tag_caps:
-    exhaustion: 1
 
 survivor:
   perks:

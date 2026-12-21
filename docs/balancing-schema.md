@@ -181,10 +181,6 @@ team_constraints:
     med_kit: 2
     toolbox: 1
     key: 0
-  team_perk_tag_caps:
-    boon: 1
-  individual_perk_tag_caps:
-    exhaustion: 1
 
 survivor:
   perks:
@@ -346,7 +342,7 @@ For every killer $K$ (with tier $T$, if any) and every category:
 
    A check is skipped when an exception recorded on it covers the matchup (`killer: K`, or `tier: T`). A scope without a rule for the category adds no check, and a missing rule never clears an earlier ban.
 4. **Combination bans** accumulate from every applicable scope, minus those whose exceptions cover the matchup.
-5. **Team constraints** can only tighten. Each scope first resolves its own per-perk caps: its `perk_repetition_overrides` entry for the perk, otherwise its own `max_perk_repetition`. Across General, Tier and Killer, the **strictest** value of every key then holds: `max_perk_repetition`, each per-perk cap, each `item_type_caps` entry and each `*_perk_tag_caps` entry. A scope that leaves a key out adds no limit for it. So an override can loosen its own scope's maximum (General `max_perk_repetition: 1` with `borrowed_time: 2`), but never a stricter limit set by another scope: a tier with `max_perk_repetition: 1` and no override caps Borrowed Time at 1 for its killers. A value looser than a parent scope's has no effect and is reported as `overruled_team_limit`.
+5. **Team constraints** can only tighten. Each scope first resolves its own per-perk caps: its `perk_repetition_overrides` entry for the perk, otherwise its own `max_perk_repetition`. Across General, Tier and Killer, the **strictest** value of every key then holds: `max_perk_repetition`, each per-perk cap and each `item_type_caps` entry. A scope that leaves a key out adds no limit for it. So an override can loosen its own scope's maximum (General `max_perk_repetition: 1` with `borrowed_time: 2`), but never a stricter limit set by another scope: a tier with `max_perk_repetition: 1` and no override caps Borrowed Time at 1 for its killers. A value looser than a parent scope's has no effect and is reported as `overruled_team_limit`.
 6. **Survivor equipment** is judged by the killer the survivors face; **killer equipment** by the killer being played. Builds without a chosen opponent use the General rules only.
 
 ### Provenance

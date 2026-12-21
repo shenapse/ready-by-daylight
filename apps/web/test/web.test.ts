@@ -123,8 +123,8 @@ describe('@rbd/web build state helpers', () => {
     expect(s1Violations.length).toBeGreaterThan(0);
   });
 
-  it('names item types, perk types and roles in player language', () => {
-    const text = (locale: string, code: 'item_type_cap_exceeded' | 'team_perk_tag_cap_exceeded' | 'wrong_role', i18nParams: Record<string, string | number>) =>
+  it('names item types and roles in player language', () => {
+    const text = (locale: string, code: 'item_type_cap_exceeded' | 'wrong_role', i18nParams: Record<string, string | number>) =>
       localizeViolation((key, params) => formatMessage(locale, key, params), {
         code,
         slotRef: { role: 'survivor', survivorIndex: 0, slotType: 'item' },
@@ -139,7 +139,7 @@ describe('@rbd/web build state helpers', () => {
     expect(text('en', 'wrong_role', { entity: 'Enduring', role: 'survivor' })).toBe(
       "Enduring can't be used by a Survivor.",
     );
-    expect(text('ja', 'team_perk_tag_cap_exceeded', { tag: 'exhaustion', count: 2, limit: 1 })).toContain('疲労');
+    expect(text('ja', 'item_type_cap_exceeded', { itemType: 'med_kit', count: 3, limit: 2 })).toContain('医療キット');
   });
 
   it('names the rules behind a violation without exposing files or comments', () => {

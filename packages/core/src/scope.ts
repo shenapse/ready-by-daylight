@@ -54,8 +54,6 @@ function toConstraints(doc: TeamConstraintsDoc): TeamConstraintValues {
     maxPerkRepetition: doc.max_perk_repetition,
     perkRepetitionOverrides: doc.perk_repetition_overrides ?? {},
     itemTypeCaps: doc.item_type_caps ?? {},
-    teamPerkTagCaps: doc.team_perk_tag_caps ?? {},
-    individualPerkTagCaps: doc.individual_perk_tag_caps ?? {},
   };
 }
 

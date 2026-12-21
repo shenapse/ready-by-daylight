@@ -1,4 +1,4 @@
-import type { ItemType, LocalizedText, PerkTag, Rarity } from '@rbd/catalog';
+import type { ItemType, LocalizedText, Rarity } from '@rbd/catalog';
 
 /**
  * In-memory representation of a multi-file balancing workspace.
@@ -24,7 +24,6 @@ export type DiagnosticCode =
   | 'file_name_mismatch'
   | 'unknown_slug'
   | 'unknown_item_type'
-  | 'unknown_perk_tag'
   | 'wrong_role'
   | 'wrong_killer_addon'
   | 'out_of_pool_reference'
@@ -189,8 +188,6 @@ export interface TeamConstraintValues {
   maxPerkRepetition?: number;
   perkRepetitionOverrides: Record<string, number>;
   itemTypeCaps: Partial<Record<ItemType, number>>;
-  teamPerkTagCaps: Partial<Record<PerkTag, number>>;
-  individualPerkTagCaps: Partial<Record<PerkTag, number>>;
 }
 
 /** Rules authored in one scope file. Absent categories inherit unchanged. */
@@ -447,9 +444,7 @@ export type BuildViolationCode =
   | 'combo_banned'
   | 'team_combo_banned'
   | 'perk_repetition_exceeded'
-  | 'item_type_cap_exceeded'
-  | 'team_perk_tag_cap_exceeded'
-  | 'individual_perk_tag_cap_exceeded';
+  | 'item_type_cap_exceeded';
 
 export interface BuildViolation {
   code: BuildViolationCode;

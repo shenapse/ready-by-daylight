@@ -1,4 +1,4 @@
-import { ITEM_TYPES, PERK_TAGS, RARITIES } from '@rbd/catalog';
+import { ITEM_TYPES, RARITIES } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type ComboRuleMutation,
@@ -152,14 +152,6 @@ export const MUTATIONS = {
         .partialRecord(z.enum(ITEM_TYPES), limit(0, 4))
         .optional()
         .describe('Items of one type across the team; 0 bans the type.'),
-      teamPerkTagCaps: z
-        .partialRecord(z.enum(PERK_TAGS), limit(0, 16))
-        .optional()
-        .describe('Perks with a tag across the team.'),
-      individualPerkTagCaps: z
-        .partialRecord(z.enum(PERK_TAGS), limit(0, 4))
-        .optional()
-        .describe('Perks with a tag per Survivor.'),
     }),
     apply: (files, { scope, ...patch }) => mutateTeamConstraints(files, { scope, patch }),
   }),

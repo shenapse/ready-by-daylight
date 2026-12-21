@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getCatalog, ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
+import { getCatalog, ITEM_TYPES } from '@rbd/catalog';
 import type { EffectiveScope, RulesetDiff } from '@rbd/core';
 import { Markdown } from '../src/components/Markdown.js';
 import { getDemoRuleset } from '../src/lib/buildState.js';
@@ -391,11 +391,8 @@ describe('searchDiff', () => {
 });
 
 describe('constraint names', () => {
-  const keys = [
-    ...ITEM_TYPES.map((type) => `explorer.itemType.${type}`),
-    ...PERK_TAGS.map((tag) => `explorer.perkTag.${tag}`),
-  ];
-  it.each(UI_LOCALES.map((l) => l.code))('has a name for every item type and tag in %s', (code) => {
+  const keys = ITEM_TYPES.map((type) => `explorer.itemType.${type}`);
+  it.each(UI_LOCALES.map((l) => l.code))('has a name for every item type in %s', (code) => {
     expect(keys.filter((key) => formatMessage(code, key) === key)).toEqual([]);
   });
 });

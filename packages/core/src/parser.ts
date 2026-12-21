@@ -1,4 +1,4 @@
-import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText, PERK_TAGS } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText } from '@rbd/catalog';
 import { z } from 'zod';
 import {
   checkEntity,
@@ -1029,39 +1029,28 @@ class WorkspaceParser {
         return;
       }
     }
-    const checkKeys = (
-      key: string,
-      values: object,
-      known: readonly string[],
-      code: 'unknown_item_type' | 'unknown_perk_tag',
-    ): boolean => {
-      const knownSet = new Set(known);
-      let candidates: PreparedCandidate[] | undefined;
-      for (const name of Object.keys(values)) {
-        if (knownSet.has(name)) continue;
-        if (!this.#diagnostics.canEmitError(source.file)) {
-          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
-          return true;
-        }
-        let suggestions: string[] = [];
-        if (this.#diagnostics.consumeSuggestion(source.file)) {
-          candidates ??= prepareSuggestionCandidates(known.map((slug) => ({ slug })));
-          suggestions = suggestFromPrepared(name, candidates);
-        }
-        this.#report(
-          'error',
-          code,
-          source,
-          source.locateKey(['team_constraints', key], name),
-          `Unknown ${code === 'unknown_item_type' ? 'item type' : 'perk tag'} "${name}" in team_constraints.${key}.`,
-          suggestions,
-        );
+    const known = new Set<string>(ITEM_TYPES);
+    let candidates: PreparedCandidate[] | undefined;
+    for (const name of Object.keys(teamConstraints.itemTypeCaps)) {
+      if (known.has(name)) continue;
+      if (!this.#diagnostics.canEmitError(source.file)) {
+        this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+        return;
       }
-      return false;
-    };
-    if (checkKeys('item_type_caps', teamConstraints.itemTypeCaps, ITEM_TYPES, 'unknown_item_type')) return;
-    if (checkKeys('team_perk_tag_caps', teamConstraints.teamPerkTagCaps, PERK_TAGS, 'unknown_perk_tag')) return;
-    checkKeys('individual_perk_tag_caps', teamConstraints.individualPerkTagCaps, PERK_TAGS, 'unknown_perk_tag');
+      let suggestions: string[] = [];
+      if (this.#diagnostics.consumeSuggestion(source.file)) {
+        candidates ??= prepareSuggestionCandidates(ITEM_TYPES.map((slug) => ({ slug })));
+        suggestions = suggestFromPrepared(name, candidates);
+      }
+      this.#report(
+        'error',
+        'unknown_item_type',
+        source,
+        source.locateKey(['team_constraints', 'item_type_caps'], name),
+        `Unknown item type "${name}" in team_constraints.item_type_caps.`,
+        suggestions,
+      );
+    }
   }
 
   /** Returns `true` when the file's error cap was exceeded and remaining checks should stop. */

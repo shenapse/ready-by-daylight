@@ -710,11 +710,9 @@ function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: Overruled
     }
   }
 
-  // Item and tag caps: the strictest per key; an absent key adds no cap.
+  // Item caps: the strictest per key; an absent key adds no cap.
   const maps = [
     ['itemTypeCaps', 'item_type_caps'],
-    ['teamPerkTagCaps', 'team_perk_tag_caps'],
-    ['individualPerkTagCaps', 'individual_perk_tag_caps'],
   ] as const;
   const capped = {} as Record<(typeof maps)[number][0], Record<string, number>>;
   for (const [field, key] of maps) {
@@ -736,8 +734,6 @@ function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: Overruled
     maxPerkRepetition,
     perkRepetitionOverrides: sortedRecord(perkRepetitionOverrides),
     itemTypeCaps: sortedRecord(capped.itemTypeCaps),
-    teamPerkTagCaps: sortedRecord(capped.teamPerkTagCaps),
-    individualPerkTagCaps: sortedRecord(capped.individualPerkTagCaps),
     provenance: sortedRecord(provenance),
   };
 }
