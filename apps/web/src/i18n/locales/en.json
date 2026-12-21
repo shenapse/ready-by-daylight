@@ -70,7 +70,6 @@
   "crafter.survivor.heading": "Survivor {{index}}",
   "crafter.survivor.short": "S{{index}}",
   "crafter.survivor.named": "{{player}} · {{name}}",
-  "crafter.survivor.tabs": "Player to show",
   "crafter.survivor.againstKiller": "Facing Killer (Optional Rule Context)",
   "crafter.survivor.anyKiller": "General Baseline (Any Killer)",
   "crafter.survivor.playerLabelPlaceholder": "Player nickname",
