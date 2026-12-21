@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
+import { DEMO_MAX_FILE_BYTES, utf8ByteLength } from '../lib/demoSandbox';
 
 export interface EditorJump {
   line: number;
@@ -49,23 +50,38 @@ export function DemoFileEditor({
     textarea.scrollTop = Math.max(0, (index - 3) * lineHeight);
   }, [jump]);
 
+  const byteCount = utf8ByteLength(value);
+  const nearLimit = byteCount >= DEMO_MAX_FILE_BYTES * 0.9;
+  const overLimit = byteCount > DEMO_MAX_FILE_BYTES;
+
   return (
-    <textarea
-      ref={textareaRef}
-      value={value}
-      onChange={(e) => {
-        setValue(e.target.value);
-        onDraft(path, e.target.value);
-      }}
-      aria-label={t('sandbox.demo.editorLabel', { file: path })}
-      spellCheck={false}
-      autoCapitalize="off"
-      autoComplete="off"
-      autoCorrect="off"
-      wrap="off"
-      className={`block h-[60vh] w-full resize-y rounded-xl border bg-[#070a10] p-3.5 font-mono text-xs leading-relaxed text-slate-200 focus:outline-none ${
-        hasDraft ? 'border-amber-500/50 focus:border-amber-400/80' : 'border-slate-800 focus:border-sky-500/70'
-      }`}
-    />
+    <div>
+      <textarea
+        ref={textareaRef}
+        value={value}
+        maxLength={DEMO_MAX_FILE_BYTES}
+        onChange={(e) => {
+          setValue(e.target.value);
+          onDraft(path, e.target.value);
+        }}
+        aria-label={t('sandbox.demo.editorLabel', { file: path })}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        wrap="off"
+        className={`block h-[60vh] w-full resize-y rounded-xl border bg-[#070a10] p-3.5 font-mono text-xs leading-relaxed text-slate-200 focus:outline-none ${
+          hasDraft ? 'border-amber-500/50 focus:border-amber-400/80' : 'border-slate-800 focus:border-sky-500/70'
+        }`}
+      />
+      {nearLimit && (
+        <p className={`mt-1 text-right font-mono text-[11px] ${overLimit ? 'text-rose-300' : 'text-amber-300'}`}>
+          {t('sandbox.demo.fileSize', {
+            current: Math.ceil(byteCount / 1024),
+            limit: Math.floor(DEMO_MAX_FILE_BYTES / 1024),
+          })}
+        </p>
+      )}
+    </div>
   );
 }

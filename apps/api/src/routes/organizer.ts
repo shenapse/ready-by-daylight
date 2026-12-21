@@ -2,7 +2,8 @@ import {
   diffCompiledRulesets,
   type HotfixOverlay,
   hotfixOverlaySchema,
-  localizedTextSchema,
+  localizedDescriptionSchema,
+  localizedNameSchema,
   unpackBundleZip,
 } from '@rbd/core';
 import { Hono } from 'hono';
@@ -445,8 +446,8 @@ const settingsSchema = z
       .strict(),
     allowDataDownload: z.boolean(),
     isListed: z.boolean(),
-    name: localizedTextSchema,
-    description: localizedTextSchema,
+    name: localizedNameSchema,
+    description: localizedDescriptionSchema,
   })
   .partial()
   .strict();

@@ -78,4 +78,68 @@ describe('exportRulesetText', () => {
     expect(text).not.toMatch(/General rules|Tier/);
     expect(section(text, '### The Wraith')).toContain('- **Banned Survivor perks:** Adrenaline, Dead Hard');
   });
+
+  it('neutralizes Discord pings, mentions, masked links, and structure breaks in organizer text', () => {
+    const hostile = compile(
+      workspace({
+        'manifest.yaml': `
+schema_version: 1
+slug: hostile
+name: "Cup @everyone\\n# Fake [link](https://evil.example)"
+description: "Ping @here and @EVERYONE <@123> <@!456> <@&789> <#101> \\\\<@222>"
+`,
+        'general.yaml': `
+notes: |
+  [Log in](https://evil.example) **bold** ||spoiler|| \`code\`
+  # Fake heading
+  >>> multiline quote
+  -# subtext
+  + fake bullet
+`,
+        'tiers/assignment.yaml': `
+tiers:
+  - slug: s-tier
+    name: "Top @here [click](https://evil.example)\\n## Inject"
+assignments:
+  s-tier: [the_nurse]
+`,
+        'changelog/v1.0.0.md': 'x',
+      }),
+    );
+    const withHotfix = {
+      ...hostile,
+      version: 'v1.0.0\n@everyone',
+      hotfix: { reason: 'Emergency @here [verify](https://evil.example)\n> quote' },
+    };
+
+    const md = exportRulesetText(withHotfix, { catalog, format: 'discord_markdown' });
+    expect(md).not.toMatch(/@(?:everyone|here)\b/i);
+    expect(md).toContain('@\u200Beveryone');
+    expect(md).toContain('@\u200Bhere');
+    expect(md).toContain('@\u200BEVERYONE');
+    expect(md).toContain('\\<@123>');
+    expect(md).toContain('\\<@!456>');
+    expect(md).toContain('\\<@&789>');
+    expect(md).toContain('\\<#101>');
+    // The literal backslash in input is escaped first so it cannot unescape `<@222>`.
+    expect(md).toContain('\\\\\\<@222>');
+    expect(md).toContain('\\[Log in\\](https://evil.example)');
+    expect(md).toContain('\\*\\*bold\\*\\*');
+    expect(md).toContain('\\|\\|spoiler\\|\\|');
+    expect(md).toContain('\\`code\\`');
+    expect(md).toContain('\n\\# Fake heading');
+    expect(md).toContain('\n\\>>> multiline quote');
+    expect(md).toContain('\n\\-# subtext');
+    expect(md).toContain('\n\\+ fake bullet');
+    expect(md).not.toMatch(/^# Fake /m);
+    expect(md).not.toMatch(/^## Inject/m);
+    expect(md).toContain('- **Emergency hotfix:** Emergency @\u200Bhere \\[verify\\](https://evil.example) > quote');
+
+    const plain = exportRulesetText(withHotfix, { catalog, format: 'plain_text' });
+    expect(plain).not.toMatch(/@(?:everyone|here)\b/i);
+    expect(plain).toContain('<\u200B@123>');
+    expect(plain).toContain('<\u200B@!456>');
+    expect(plain).toContain('<\u200B@&789>');
+    expect(plain).toContain('<\u200B#101>');
+  });
 });

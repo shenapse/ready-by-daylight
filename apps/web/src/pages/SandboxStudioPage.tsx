@@ -118,6 +118,8 @@ export function SandboxStudioPage(): React.JSX.Element {
     applyDemoDrafts,
     resetDemoSandbox,
     snapshotDemoBaseline,
+    dismissDemoRestoreIssue,
+    dismissDemoStorageWarning,
     setCraftTarget,
     showToast,
   } = useApp();
@@ -133,11 +135,23 @@ export function SandboxStudioPage(): React.JSX.Element {
     [],
   );
 
-  const handleApplyDrafts = useCallback(() => {
-    if (!demoSandbox?.draftPaths.length) return;
-    applyDemoDrafts();
-    showToast(t('sandbox.demo.applied'), 'success');
-  }, [demoSandbox?.draftPaths.length, applyDemoDrafts, showToast, t]);
+  const handleApplyDrafts = useCallback(async () => {
+    if (!demoSandbox?.draftPaths.length || demoSandbox.compiling) return;
+    const result = await applyDemoDrafts();
+    if (result.ok) {
+      showToast(t('sandbox.demo.applied'), 'success');
+      return;
+    }
+    if (result.reason === 'timeout') {
+      showToast(t('sandbox.demo.applyTimeout'), 'error');
+    } else if (result.reason === 'file_too_large') {
+      showToast(t('sandbox.demo.fileTooLarge', { file: result.path ?? '' }), 'error');
+    } else if (result.reason === 'total_too_large') {
+      showToast(t('sandbox.demo.totalTooLarge'), 'error');
+    } else {
+      showToast(t('sandbox.demo.applyFailed'), 'error');
+    }
+  }, [demoSandbox?.draftPaths.length, demoSandbox?.compiling, applyDemoDrafts, showToast, t]);
 
   // Ctrl/⌘+S (or Ctrl/⌘+Enter) validates and applies, like saving a file in the local sandbox.
   useEffect(() => {
@@ -146,7 +160,7 @@ export function SandboxStudioPage(): React.JSX.Element {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       if (event.key.toLowerCase() !== 's' && event.key !== 'Enter') return;
       event.preventDefault();
-      handleApplyDrafts();
+      void handleApplyDrafts();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -548,9 +562,10 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
             {draftCount > 0 && (
               <button
                 type="button"
-                onClick={handleApplyDrafts}
+                disabled={demoSandbox?.compiling}
+                onClick={() => void handleApplyDrafts()}
                 title={`${t('sandbox.demo.apply')} (${applyShortcut})`}
-                className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-2.5 py-1 font-semibold text-amber-200 transition hover:bg-amber-900/50"
+                className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-2.5 py-1 font-semibold text-amber-200 transition hover:bg-amber-900/50 disabled:opacity-60"
               >
                 {t('sandbox.demo.pending', { count: draftCount })}
               </button>
@@ -558,6 +573,66 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
           </div>
         )}
       </section>
+
+      {isDemo && demoSandbox?.restoreIssue && (
+        <section
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/45 bg-rose-950/30 p-4 text-xs text-rose-100"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+            <p className="leading-relaxed">
+              {demoSandbox.restoreIssue === 'timeout'
+                ? t('sandbox.demo.restoreTimeout')
+                : demoSandbox.restoreIssue === 'oversized'
+                  ? t('sandbox.demo.restoreOversized')
+                  : t('sandbox.demo.restoreFailed')}
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                resetDemoSandbox();
+                showToast(t('sandbox.demo.resetDone'), 'success');
+              }}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white transition hover:bg-rose-500"
+            >
+              {t('sandbox.demo.resetSavedEdits')}
+            </button>
+            <button
+              type="button"
+              onClick={dismissDemoRestoreIssue}
+              className="rounded-lg border border-rose-500/40 px-3 py-1.5 font-semibold text-rose-200 transition hover:bg-rose-900/40"
+            >
+              {t('common.close')}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {isDemo && demoSandbox?.storageWarning && (
+        <section
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/45 bg-amber-950/25 p-4 text-xs text-amber-100"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <p className="leading-relaxed">
+              {demoSandbox.storageWarning === 'quota_exceeded'
+                ? t('sandbox.demo.storageQuotaExceeded')
+                : t('sandbox.demo.storageUnavailable')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={dismissDemoStorageWarning}
+            className="rounded-lg border border-amber-500/40 px-3 py-1.5 font-semibold text-amber-200 transition hover:bg-amber-900/40"
+          >
+            {t('common.close')}
+          </button>
+        </section>
+      )}
 
       {isDemo && (
         <section className="rounded-2xl border border-violet-500/35 bg-violet-950/20 p-4 text-sm text-violet-100 sm:p-5">
@@ -710,15 +785,25 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                 <div className="mt-2.5 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    disabled={draftCount === 0}
-                    onClick={handleApplyDrafts}
+                    disabled={draftCount === 0 || demoSandbox.compiling}
+                    onClick={() => void handleApplyDrafts()}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500"
                   >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>{t('sandbox.demo.apply')}</span>
-                    <kbd className="rounded border border-white/25 px-1 font-mono text-[10px]">
-                      {applyShortcut}
-                    </kbd>
+                    {demoSandbox.compiling ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    <span>
+                      {demoSandbox.compiling
+                        ? t('sandbox.demo.compiling')
+                        : t('sandbox.demo.apply')}
+                    </span>
+                    {!demoSandbox.compiling && (
+                      <kbd className="rounded border border-white/25 px-1 font-mono text-[10px]">
+                        {applyShortcut}
+                      </kbd>
+                    )}
                   </button>
                   <span
                     role="status"

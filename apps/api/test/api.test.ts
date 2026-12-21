@@ -170,6 +170,8 @@ describe('crawler exclusion', () => {
 
     const header = 'noindex, nofollow, noai, noimageai';
     expect(robots.headers.get('X-Robots-Tag')).toBe(header);
+    expect(robots.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(robots.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     for (const [path, status] of [
       ['/api/health', 200],
       ['/api/public/rulesets', 403],
@@ -179,6 +181,8 @@ describe('crawler exclusion', () => {
       const response = await client.raw('GET', path);
       expect(response.status).toBe(status);
       expect(response.headers.get('X-Robots-Tag')).toBe(header);
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(response.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     }
   });
 
@@ -757,6 +761,14 @@ describe('hotfixes', () => {
     expect((await owner.post(`${MAIN}/hotfix`, typo, 400)).diagnostics).toMatchObject([
       { code: 'unknown_slug' },
     ]);
+
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'], reason: 'x'.repeat(2_001) } }, 400);
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { globalNotesOverride: 'x'.repeat(10_001) } }, 400);
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { globalNotesOverride: { 'bad locale': 'x' } } }, 400);
+
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { name: 'x'.repeat(101) }, status: 400 });
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { description: 'x'.repeat(2_001) }, status: 400 });
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { name: { 'not a locale': 'x' } }, status: 400 });
   });
 
   it('names and merges hotfixes', () => {

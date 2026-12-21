@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { getCatalog } from '@rbd/catalog';
 import { type BuildViolation, type RuleLayer, validateBuild } from '@rbd/core';
@@ -270,5 +271,40 @@ describe('@rbd/web API adapters', () => {
     expect(err.status).toBe(429);
     expect(err.code).toBe('rate_limited');
     expect(err.details?.retryAfter).toBe(300);
+  });
+});
+
+describe('@rbd/web static security headers', () => {
+  it('defines CSP, nosniff, referrer-policy and robots headers in public/_headers', () => {
+    const content = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+    expect(content).toMatch(/^\/\*$/m);
+    const headers = Object.fromEntries(
+      content
+        .split('\n')
+        .filter((line) => line.startsWith('  ') && line.includes(':'))
+        .map((line) => {
+          const idx = line.indexOf(':');
+          return [line.slice(0, idx).trim(), line.slice(idx + 1).trim()];
+        }),
+    );
+    expect(headers['X-Content-Type-Options']).toBe('nosniff');
+    expect(headers['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+    expect(headers['X-Robots-Tag']).toBe('noindex, nofollow, noai, noimageai');
+    const csp = headers['Content-Security-Policy']!;
+    for (const directive of [
+      "default-src 'self'",
+      "script-src 'self' https://challenges.cloudflare.com",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https://cdn.discordapp.com",
+      'frame-src https://challenges.cloudflare.com',
+      "connect-src 'self' https://challenges.cloudflare.com",
+      "worker-src 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+      "form-action 'self'",
+    ]) {
+      expect(csp).toContain(directive);
+    }
   });
 });

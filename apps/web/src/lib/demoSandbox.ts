@@ -1,5 +1,6 @@
 import {
   type BalancingFileMap,
+  BUNDLE_LIMITS,
   type CompiledRuleset,
   type CompileResult,
   compileRuleset,
@@ -14,6 +15,66 @@ import type { SandboxStateResponse } from './types';
 
 export const DEMO_SANDBOX_STORAGE_KEY = 'rbd:demoSandbox:v1';
 export const DEMO_WORKSPACE_LABEL = 'examples/sample-league';
+export const DEMO_COMPILE_TIMEOUT_MS = 5_000;
+export const DEMO_MAX_FILE_BYTES = BUNDLE_LIMITS.maxFileBytes;
+export const DEMO_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+
+export type DemoRestoreIssue = 'timeout' | 'failed' | 'oversized';
+export type DemoStorageFailureReason = 'quota_exceeded' | 'storage_unavailable';
+export type DemoStorageResult =
+  | { ok: true }
+  | { ok: false; reason: DemoStorageFailureReason };
+
+export type DemoCompileRunner = (
+  files: BalancingFileMap,
+  options?: { timeoutMs?: number },
+) => Promise<CompileResult>;
+
+export type DemoSizeValidationResult =
+  | { ok: true }
+  | { ok: false; reason: 'file_too_large' | 'total_too_large'; path?: string };
+
+export class DemoCompileTimeoutError extends Error {
+  override readonly name = 'DemoCompileTimeoutError';
+
+  constructor(timeoutMs = DEMO_COMPILE_TIMEOUT_MS) {
+    super(`Demo compilation timed out after ${timeoutMs}ms`);
+  }
+}
+
+export class DemoSizeLimitError extends Error {
+  override readonly name = 'DemoSizeLimitError';
+
+  constructor(
+    readonly reason: 'file_too_large' | 'total_too_large',
+    readonly path?: string,
+  ) {
+    super(
+      reason === 'file_too_large'
+        ? `File exceeds ${DEMO_MAX_FILE_BYTES} bytes${path ? `: ${path}` : ''}`
+        : `Total edits exceed ${DEMO_MAX_TOTAL_BYTES} bytes`,
+    );
+  }
+}
+
+const UTF8_ENCODER = new TextEncoder();
+
+export const utf8ByteLength = (text: string): number => UTF8_ENCODER.encode(text).byteLength;
+
+export function validateDemoFileSizes(overrides: BalancingFileMap): DemoSizeValidationResult {
+  let totalBytes = 0;
+  for (const [path, content] of Object.entries(overrides)) {
+    const bytes = utf8ByteLength(content);
+    if (bytes > DEMO_MAX_FILE_BYTES) {
+      return { ok: false, reason: 'file_too_large', path };
+    }
+    totalBytes += bytes;
+    if (totalBytes > DEMO_MAX_TOTAL_BYTES) {
+      return { ok: false, reason: 'total_too_large', path };
+    }
+  }
+  return { ok: true };
+}
 
 export interface DemoWorkspace {
   /** The pristine sample, which edits are measured against. */
@@ -31,6 +92,86 @@ export interface DemoWorkspace {
 export async function loadSampleLeague(): Promise<Readonly<BalancingFileMap>> {
   const { SAMPLE_LEAGUE_FILES } = await import('./sampleLeagueFiles');
   return SAMPLE_LEAGUE_FILES;
+}
+
+interface PendingCompile {
+  id: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (result: CompileResult) => void;
+  reject: (error: Error) => void;
+}
+
+type WorkerReply = { id: number; result: CompileResult } | { id: number; error: string };
+
+/** Runs `compileRuleset` in a dedicated module Worker so runaway compiles can be terminated. */
+export function createWorkerDemoCompiler(): DemoCompileRunner {
+  if (typeof Worker === 'undefined') {
+    return async (files) => compileRuleset(files);
+  }
+
+  let worker: Worker | null = null;
+  let nextId = 1;
+  let pending: PendingCompile | null = null;
+
+  const terminateWorker = () => {
+    if (!worker) return;
+    worker.terminate();
+    worker = null;
+  };
+
+  const settleError = (error: Error, terminate: boolean) => {
+    const current = pending;
+    if (!current) return;
+    pending = null;
+    clearTimeout(current.timer);
+    if (terminate) terminateWorker();
+    current.reject(error);
+  };
+
+  const ensureWorker = (): Worker => {
+    if (worker) return worker;
+    const instance = new Worker(new URL('./demoCompileWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+    instance.onmessage = (event: MessageEvent<WorkerReply>) => {
+      const current = pending;
+      if (!current || event.data.id !== current.id) return;
+      pending = null;
+      clearTimeout(current.timer);
+      if ('error' in event.data) {
+        current.reject(new Error(event.data.error));
+      } else {
+        current.resolve(event.data.result);
+      }
+    };
+    instance.onerror = (event) => {
+      settleError(new Error(event.message || 'Demo compiler worker failed'), true);
+    };
+    instance.onmessageerror = () => {
+      settleError(new Error('Demo compiler worker returned unreadable data'), true);
+    };
+    worker = instance;
+    return instance;
+  };
+
+  return (files, { timeoutMs = DEMO_COMPILE_TIMEOUT_MS } = {}) => {
+    if (pending) {
+      settleError(new Error('Superseded by a newer compile request'), true);
+    }
+    const id = nextId++;
+    return new Promise<CompileResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!pending || pending.id !== id) return;
+        settleError(new DemoCompileTimeoutError(timeoutMs), true);
+      }, timeoutMs);
+      pending = { id, timer, resolve, reject };
+      try {
+        ensureWorker().postMessage({ id, files });
+      } catch (error) {
+        settleError(error instanceof Error ? error : new Error(String(error)), true);
+      }
+    });
+  };
 }
 
 export function createDemoWorkspace(
@@ -51,8 +192,11 @@ export function createDemoWorkspace(
   return known.length === 0 ? base : withFiles(base, { ...sample, ...Object.fromEntries(known) });
 }
 
-function withFiles(workspace: DemoWorkspace, files: BalancingFileMap): DemoWorkspace {
-  const compileResult = compileRuleset(files);
+function applyCompileResult(
+  workspace: DemoWorkspace,
+  files: BalancingFileMap,
+  compileResult: CompileResult,
+): DemoWorkspace {
   return {
     ...workspace,
     files,
@@ -60,6 +204,51 @@ function withFiles(workspace: DemoWorkspace, files: BalancingFileMap): DemoWorks
     lastGoodRuleset: compileResult.ruleset ?? workspace.lastGoodRuleset,
     updatedAt: new Date().toISOString(),
   };
+}
+
+function withFiles(workspace: DemoWorkspace, files: BalancingFileMap): DemoWorkspace {
+  return applyCompileResult(workspace, files, compileRuleset(files));
+}
+
+/**
+ * Restores stored edits off the main thread. If overrides are oversized, fail, or time out, falls
+ * back to the pristine sample and reports the issue so the UI can warn the user.
+ */
+export async function restoreDemoWorkspace(
+  sample: Readonly<BalancingFileMap>,
+  overrides: BalancingFileMap = {},
+  runner: DemoCompileRunner = async (files) => compileRuleset(files),
+  timeoutMs = DEMO_COMPILE_TIMEOUT_MS,
+): Promise<{ workspace: DemoWorkspace; restoreIssue: DemoRestoreIssue | null }> {
+  const pristine = await runner({ ...sample }, { timeoutMs });
+  const base: DemoWorkspace = {
+    sample,
+    files: { ...sample },
+    compileResult: pristine,
+    lastGoodRuleset: pristine.ruleset,
+    baselineRuleset: pristine.ruleset,
+    updatedAt: new Date().toISOString(),
+    snapshotAt: null,
+  };
+  const known = Object.fromEntries(
+    Object.entries(overrides).filter(([path]) => Object.hasOwn(sample, path)),
+  );
+  if (Object.keys(known).length === 0) {
+    return { workspace: base, restoreIssue: null };
+  }
+  if (!validateDemoFileSizes(known).ok) {
+    return { workspace: base, restoreIssue: 'oversized' };
+  }
+  const files = { ...sample, ...known };
+  try {
+    const compiled = await runner(files, { timeoutMs });
+    return { workspace: applyCompileResult(base, files, compiled), restoreIssue: null };
+  } catch (error) {
+    return {
+      workspace: base,
+      restoreIssue: error instanceof DemoCompileTimeoutError ? 'timeout' : 'failed',
+    };
+  }
 }
 
 /**
@@ -72,6 +261,28 @@ export function applyDemoChanges(workspace: DemoWorkspace, changes: BalancingFil
   );
   if (effective.length === 0) return workspace;
   return withFiles(workspace, { ...workspace.files, ...Object.fromEntries(effective) });
+}
+
+export async function applyDemoChangesAsync(
+  workspace: DemoWorkspace,
+  changes: BalancingFileMap,
+  runner: DemoCompileRunner = async (files) => compileRuleset(files),
+  timeoutMs = DEMO_COMPILE_TIMEOUT_MS,
+): Promise<DemoWorkspace> {
+  const effective = Object.entries(changes).filter(
+    ([path, content]) => Object.hasOwn(workspace.files, path) && workspace.files[path] !== content,
+  );
+  if (effective.length === 0) return workspace;
+  const files = { ...workspace.files, ...Object.fromEntries(effective) };
+  const overrides = Object.fromEntries(
+    Object.entries(files).filter(([path, content]) => workspace.sample[path] !== content),
+  );
+  const sizeCheck = validateDemoFileSizes(overrides);
+  if (!sizeCheck.ok) {
+    throw new DemoSizeLimitError(sizeCheck.reason, sizeCheck.path);
+  }
+  const compileResult = await runner(files, { timeoutMs });
+  return applyCompileResult(workspace, files, compileResult);
 }
 
 export const updateDemoFile = (workspace: DemoWorkspace, path: string, content: string): DemoWorkspace =>
@@ -121,15 +332,30 @@ export function readStoredDemoOverrides(): BalancingFileMap {
   }
 }
 
-export function storeDemoOverrides(overrides: BalancingFileMap): void {
-  if (typeof window === 'undefined') return;
+function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown };
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014
+  );
+}
+
+export function storeDemoOverrides(overrides: BalancingFileMap): DemoStorageResult {
+  if (typeof window === 'undefined') return { ok: true };
   try {
     if (Object.keys(overrides).length === 0) {
       window.localStorage.removeItem(DEMO_SANDBOX_STORAGE_KEY);
     } else {
       window.localStorage.setItem(DEMO_SANDBOX_STORAGE_KEY, JSON.stringify({ overrides }));
     }
-  } catch {
-    // ignore storage quota errors
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: isQuotaExceededError(error) ? 'quota_exceeded' : 'storage_unavailable',
+    };
   }
 }
