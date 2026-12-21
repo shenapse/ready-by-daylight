@@ -554,17 +554,69 @@ describe('HTTP server', () => {
     expect((await app.request('/mcp', { headers: { Accept: 'text/event-stream' } })).status).toBe(405);
   });
 
-  it('rejects other web sites and rebound host names', async () => {
+  it('rejects other web sites, rebound host names, and unconfigured non-loopback IPs', async () => {
     const { app } = await openApp({ allowedHosts: ['sandbox.example.com'] });
-    const status = async (headers: Record<string, string>) => (await app.request('/api/sandbox/state', { headers })).status;
+    const status = async (headers: Record<string, string>, path = '/api/sandbox/state', init: RequestInit = {}) =>
+      (await app.request(path, { ...init, headers: { ...init.headers, ...headers } })).status;
+
     expect(await status({ Origin: 'https://evil.example' })).toBe(403);
     expect(await status({ Origin: 'null' })).toBe(403);
+    expect(await status({ Origin: 'http://[' })).toBe(403);
+    expect(await status({ Origin: 'http://evil@localhost:5173' })).toBe(403);
     expect(await status({ Host: 'evil.example:4321', Origin: 'http://evil.example:4321' })).toBe(403);
     expect(await status({ Host: 'evil.example:4321' })).toBe(403);
+    expect(await status({ Host: 'localhost/evil' })).toBe(403);
+    expect(await status({ Host: 'evil@localhost' })).toBe(403);
+
+    // Loopback IPs and localhost are allowed without configuration.
     expect(await status({ Host: 'localhost:4321', Origin: 'http://localhost:5173' })).toBe(200);
-    expect(await status({ Host: '192.168.1.5:4321', Origin: 'http://192.168.1.5:4321' })).toBe(200);
+    expect(await status({ Host: '127.0.0.1:4321' })).toBe(200);
+    expect(await status({ Host: '127.42.0.1:4321' })).toBe(200);
     expect(await status({ Host: '[::1]:4321' })).toBe(200);
     expect(await status({ Host: 'sandbox.example.com', Origin: 'https://sandbox.example.com' })).toBe(200);
+
+    // Non-loopback IPv4 (including decimal form) and IPv6 require RBD_ALLOWED_HOSTS.
+    for (const host of [
+      '192.168.1.5:4321',
+      '10.0.0.5:4321',
+      '0.0.0.0:4321',
+      '3232235781:4321',
+      '[fe80::1]:4321',
+      '[2001:db8::1]:4321',
+      '[::]:4321',
+    ]) {
+      expect(await status({ Host: host }), host).toBe(403);
+      expect(await status({ Host: host, Origin: `http://${host}` }), `${host} with Origin`).toBe(403);
+      expect(await status({ Host: host }, '/mcp', post({ jsonrpc: '2.0', id: 1, method: 'ping' })), `${host} /mcp`).toBe(403);
+      expect(
+        await status({ Host: host }, '/api/sandbox/mutate', post({ type: 'nope' })),
+        `${host} /mutate`,
+      ).toBe(403);
+    }
+
+    const rejected = (await (await app.request('/api/sandbox/state', { headers: { Host: '192.168.1.5:4321' } })).json()) as {
+      message: string;
+    };
+    expect(rejected.message).toContain('192.168.1.5');
+    expect(rejected.message).not.toContain(':4321');
+
+    // Explicit opt-in allows non-loopback IPv4 and IPv6 (bare or bracketed, case-insensitive).
+    const { app: lanApp } = await openApp({
+      allowedHosts: ['192.168.1.5', '2001:DB8::1', '[2001:db8::2]:4321'],
+    });
+    const lanStatus = async (headers: Record<string, string>) =>
+      (await lanApp.request('/api/sandbox/state', { headers })).status;
+    expect(await lanStatus({ Host: '192.168.1.5:4321', Origin: 'http://192.168.1.5:4321' })).toBe(200);
+    expect(await lanStatus({ Host: '192.168.1.5:4321' })).toBe(200);
+    expect(await lanStatus({ Host: '[2001:db8::1]:4321', Origin: 'http://[2001:db8::1]:4321' })).toBe(200);
+    expect(await lanStatus({ Host: '[2001:DB8::2]:4321' })).toBe(200);
+    expect(await lanStatus({ Host: '192.168.1.6:4321' })).toBe(403);
+  });
+
+  it('publishes docker-compose sandbox on loopback by default and forwards RBD_ALLOWED_HOSTS', async () => {
+    const compose = await readFile(fileURLToPath(new URL('../../../docker-compose.yml', import.meta.url)), 'utf8');
+    expect(compose).toContain('"${RBD_BIND_ADDRESS:-127.0.0.1}:${RBD_PORT:-4321}:4321"');
+    expect(compose).toContain('RBD_ALLOWED_HOSTS=${RBD_ALLOWED_HOSTS:-}');
   });
 
   it('shows a status page, with file content escaped, until the web app is built', async () => {

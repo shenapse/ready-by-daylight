@@ -69,6 +69,15 @@ RBD_WORKSPACE_PATH=./examples/sample-league docker compose up --build
 # Open http://localhost:4321
 ```
 
+Both `rbd serve` (`--host 127.0.0.1`) and `docker compose up` (`127.0.0.1:4321`) bind to loopback by default, and non-loopback IP addresses in `Host` are rejected unless listed in `RBD_ALLOWED_HOSTS`. To opt in to LAN access (only on trusted networks, since the sandbox has no authentication and can edit workspace files):
+```bash
+# Docker (or set RBD_BIND_ADDRESS=<lan-ip> to bind only to a specific interface)
+RBD_BIND_ADDRESS=0.0.0.0 RBD_ALLOWED_HOSTS=<lan-ip> docker compose up
+
+# Node
+RBD_ALLOWED_HOSTS=<lan-ip> pnpm rbd serve ./examples/sample-league --host 0.0.0.0
+```
+
 Connect an LLM agent (such as Claude Code or Cursor) to edit balancing in natural language:
 ```bash
 # HTTP MCP (when Docker or `rbd serve` is running on port 4321)

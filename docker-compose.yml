@@ -4,10 +4,11 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${RBD_PORT:-4321}:4321"
+      - "${RBD_BIND_ADDRESS:-127.0.0.1}:${RBD_PORT:-4321}:4321"
     volumes:
       - "${RBD_WORKSPACE_PATH:-./examples/sample-league}:/workspace"
     environment:
       - PORT=4321
       - CHOKIDAR_USEPOLLING=${CHOKIDAR_USEPOLLING:-false}
+      - RBD_ALLOWED_HOSTS=${RBD_ALLOWED_HOSTS:-}
     restart: unless-stopped
