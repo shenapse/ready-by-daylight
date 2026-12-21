@@ -26,6 +26,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Share2,
   Terminal,
   Wrench,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import {
+  createEphemeralEvent,
   getSandboxFile,
   resetSandboxSnapshot,
   sandboxExportMarkdownUrl,
@@ -109,6 +111,7 @@ export function SandboxStudioPage(): React.JSX.Element {
   const navigate = useNavigate();
   const {
     gameLocale,
+    auth,
     sandbox,
     refreshSandbox,
     demoSandbox,
@@ -186,6 +189,7 @@ export function SandboxStudioPage(): React.JSX.Element {
   const [provQuery, setProvQuery] = useState('');
   const [provStatusFilter, setProvStatusFilter] = useState<'all' | RuleStatus>('all');
   const [resettingBaseline, setResettingBaseline] = useState(false);
+  const [publishingEvent, setPublishingEvent] = useState(false);
 
   const state = sandbox.state;
   const ruleset = state?.ruleset ?? null;
@@ -354,6 +358,32 @@ export function SandboxStudioPage(): React.JSX.Element {
     showToast(t('sandbox.demo.resetDone'), 'success');
   };
 
+  const handlePublishDemoEvent = async () => {
+    if (!demoSandbox || !ruleset || !state?.ok) return;
+    if (!auth.authenticated) {
+      showToast(t('sandbox.demo.publishLoginRequired'), 'info');
+      void navigate({ to: '/organizer' });
+      return;
+    }
+    setPublishingEvent(true);
+    try {
+      const res = await createEphemeralEvent({
+        files: demoSandbox.files,
+        durationDays: 14,
+      });
+      showToast(t('events.manager.created'), 'success');
+      if (typeof window !== 'undefined') {
+        const shareUrl = `${window.location.origin}/e/${encodeURIComponent(res.event.id)}`;
+        void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+      }
+      void navigate({ to: '/e/$eventId', params: { eventId: res.event.id } });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to publish temporary event.', 'error');
+    } finally {
+      setPublishingEvent(false);
+    }
+  };
+
   // The demo runs on the public site, where no MCP server listens: point at a local sandbox.
   const sandboxOrigin =
     typeof window !== 'undefined' && !isDemo ? window.location.origin : 'http://localhost:4321';
@@ -453,12 +483,32 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                   type="button"
                   onClick={() => {
                     setCraftTarget({ kind: 'sandbox' });
-                    void navigate({ to: '/' });
+                    void navigate({ to: '/', search: {} });
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
                 >
                   <Wrench className="h-4 w-4" />
                   <span>{t('explorer.export.craftWithThis')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!state?.ok || publishingEvent || draftCount > 0}
+                  title={
+                    draftCount > 0
+                      ? t('sandbox.demo.applyBeforePublish')
+                      : !state?.ok
+                        ? t('sandbox.demo.exportNeedsCompile')
+                        : undefined
+                  }
+                  onClick={() => void handlePublishDemoEvent()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+                >
+                  {publishingEvent ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Share2 className="h-4 w-4" />
+                  )}
+                  <span>{t('sandbox.demo.publishTempEvent')}</span>
                 </button>
                 <button
                   type="button"
@@ -495,12 +545,32 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                   type="button"
                   onClick={() => {
                     setCraftTarget({ kind: 'sandbox' });
-                    void navigate({ to: '/' });
+                    void navigate({ to: '/', search: {} });
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
                 >
                   <Wrench className="h-4 w-4" />
                   <span>{t('explorer.export.craftWithThis')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!state?.ok || publishingEvent || draftCount > 0}
+                  title={
+                    draftCount > 0
+                      ? t('sandbox.demo.applyBeforePublish')
+                      : !state?.ok
+                        ? t('sandbox.demo.exportNeedsCompile')
+                        : undefined
+                  }
+                  onClick={() => void handlePublishDemoEvent()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+                >
+                  {publishingEvent ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Share2 className="h-4 w-4" />
+                  )}
+                  <span>{t('sandbox.demo.publishTempEvent')}</span>
                 </button>
                 <a
                   href={sandboxExportZipUrl()}

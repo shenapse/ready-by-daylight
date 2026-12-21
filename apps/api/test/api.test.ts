@@ -10,6 +10,7 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { signJwt, verifyJwt } from '../src/crypto.js';
+import { purgeExpiredEphemeralRulesets } from '../src/ephemeral.js';
 import { mergeHotfixes, nextHotfixTag } from '../src/rulesets.js';
 import type { AppDeps, Env } from '../src/types.js';
 import { createD1, createR2 } from './mocks.js';
@@ -216,7 +217,7 @@ describe('human gate', () => {
     expect(cookie).toMatch(/SameSite=Lax/);
     expect(cookie).toMatch(/Max-Age=14400/);
 
-    expect(await client.get('/api/public/rulesets')).toEqual({ rulesets: [] });
+    expect(await client.get('/api/public/rulesets')).toEqual({ rulesets: [], organizations: [] });
     expect(await client.get('/api/public/human-status')).toMatchObject({
       verified: true,
       expiresAt: clock + 4 * HOUR,
@@ -1052,6 +1053,312 @@ describe('admin moderation', () => {
     expect(auditLogs.map((l: Json) => l.action)).toEqual(
       expect.arrayContaining(['ruleset.moderation', 'version.hide', 'version.restore']),
     );
+  });
+});
+
+describe('ruleset lifecycle and discovery filters', () => {
+  it('auto-archives event rulesets after endsAt, supports manual archive, and filters by org/status', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.post('/api/dev/seed'); // creates second verified org: sample-league/season-1
+    const player = await visitor();
+
+    // Event ruleset without endsAt is rejected.
+    await owner.call('PATCH', `${MAIN}/settings`, {
+      body: { lifecycleMode: 'event' },
+      status: 400,
+    });
+
+    // Configure night-league/main as an event ending in 2 hours.
+    const endsAt = clock + 2 * HOUR;
+    const { ruleset: eventRs } = await owner.call('PATCH', `${MAIN}/settings`, {
+      body: { lifecycleMode: 'event', endsAt },
+    });
+    expect(eventRs).toMatchObject({
+      lifecycleMode: 'event',
+      endsAt,
+      archivedAt: null,
+      effectiveStatus: 'active',
+    });
+
+    // Both orgs appear as active and in the verified organization filter list.
+    const beforeEnd = await player.get('/api/public/rulesets');
+    expect(beforeEnd.rulesets.map((r: Json) => `${r.org.slug}/${r.slug}`).sort()).toEqual([
+      'night-league/main',
+      'sample-league/season-1',
+    ]);
+    expect(beforeEnd.organizations).toEqual([
+      expect.objectContaining({ slug: 'sample-league', activeCount: 1, archivedCount: 0 }),
+      expect.objectContaining({ slug: 'night-league', activeCount: 1, archivedCount: 0 }),
+    ]);
+
+    // Filter by verified organization.
+    const onlyNight = await player.get('/api/public/rulesets?org=night-league');
+    expect(onlyNight.rulesets.map((r: Json) => r.slug)).toEqual(['main']);
+    expect(onlyNight.organizations).toHaveLength(2);
+
+    // Advance clock past endsAt -> night-league/main auto-archives, while direct link remains readable.
+    clock += 2 * HOUR;
+    const afterEndActive = await player.get('/api/public/rulesets?status=active');
+    expect(afterEndActive.rulesets.map((r: Json) => `${r.org.slug}/${r.slug}`)).toEqual([
+      'sample-league/season-1',
+    ]);
+    const afterEndArchived = await player.get('/api/public/rulesets?status=archived');
+    expect(afterEndArchived.rulesets).toMatchObject([
+      {
+        org: { slug: 'night-league' },
+        slug: 'main',
+        lifecycleMode: 'event',
+        effectiveStatus: 'archived',
+      },
+    ]);
+    expect(afterEndArchived.organizations).toEqual([
+      expect.objectContaining({ slug: 'sample-league', activeCount: 1, archivedCount: 0 }),
+      expect.objectContaining({ slug: 'night-league', activeCount: 0, archivedCount: 1 }),
+    ]);
+
+    const direct = await player.get(PUBLIC_MAIN);
+    expect(direct.ruleset.effectiveStatus).toBe('archived');
+
+    // Switching back to permanent clears endsAt and restores active status.
+    const { ruleset: restored } = await owner.call('PATCH', `${MAIN}/settings`, {
+      body: { lifecycleMode: 'permanent' },
+    });
+    expect(restored).toMatchObject({
+      lifecycleMode: 'permanent',
+      endsAt: null,
+      effectiveStatus: 'active',
+    });
+
+    // Manual archive hides from active list and reveals in archived list.
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { archived: true } });
+    expect((await player.get('/api/public/rulesets?status=active')).rulesets).toHaveLength(1);
+    expect((await player.get('/api/public/rulesets?status=archived')).rulesets).toHaveLength(1);
+    expect((await player.get('/api/public/rulesets?status=all')).rulesets).toHaveLength(2);
+
+    // Manual unarchive restores to active list.
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { archived: false } });
+    expect((await player.get('/api/public/rulesets?status=active')).rulesets).toHaveLength(2);
+  });
+});
+
+describe('ephemeral temporary events', () => {
+  const DAY = 24 * HOUR;
+
+  it('creates, updates, extends, archives, expires, and purges temporary events', async () => {
+    const creator = await login('applicant', 'casual-host');
+    const player = await visitor();
+
+    // Unauthenticated users cannot create temporary events.
+    await new Client().post('/api/events', { files: bundle() }, 401);
+
+    // Create an unreviewed temporary event with default duration (14d) and hidden tiers.
+    const created = await creator.post(
+      '/api/events',
+      {
+        files: bundle(),
+        visibility: { showTiers: false, showTierAssignments: false },
+      },
+      201,
+    );
+    const eventId = created.event.id as string;
+    expect(eventId).toHaveLength(16);
+    expect(created.event).toMatchObject({
+      revision: 1,
+      isTemporary: true,
+      isVerified: false,
+      effectiveStatus: 'active',
+      endsAt: clock + 14 * DAY,
+      purgeAt: clock + 28 * DAY,
+    });
+    expect(objects.size).toBe(2);
+
+    // Temporary events never appear in the public directory.
+    expect((await player.get('/api/public/rulesets?status=all')).rulesets).toEqual([]);
+
+    // Visitors with HumanGate can view via direct link, respecting visibility projection.
+    const pub = await player.get(`/api/public/events/${eventId}`);
+    expect(pub.event).toMatchObject({ id: eventId, isTemporary: true, isVerified: false });
+    expect(pub.projection.tiers).toBeUndefined();
+
+    // Raw download is blocked for visitors when disabled, but allowed for creator.
+    await player.get(`/api/public/events/${eventId}/export?format=zip`, 403);
+    const mdRes = await player.raw('GET', `/api/public/events/${eventId}/export?format=markdown`);
+    expect(mdRes.status).toBe(200);
+    const creatorZip = await creator.raw('GET', `/api/public/events/${eventId}/export?format=zip`);
+    expect(creatorZip.status).toBe(200);
+
+    // Overwrite update increments revision and cleans up superseded R2 objects.
+    const updated = await creator.call('PUT', `/api/events/${eventId}`, {
+      body: { files: bundle() },
+    });
+    expect(updated.event.revision).toBe(2);
+    expect(objects.size).toBe(2);
+
+    // Extend up to 30 days from creation, rejecting durations past the cap.
+    await creator.call('PATCH', `/api/events/${eventId}/settings`, {
+      body: { endsAt: clock + 31 * DAY },
+      status: 400,
+    });
+    const extendedEndsAt = clock + 30 * DAY;
+    const extended = await creator.call('PATCH', `/api/events/${eventId}/settings`, {
+      body: { endsAt: extendedEndsAt },
+    });
+    expect(extended.event).toMatchObject({
+      endsAt: extendedEndsAt,
+      purgeAt: extendedEndsAt + 14 * DAY,
+    });
+
+    // Advance past endsAt -> grace period (read-only archived, still readable by link).
+    clock = extendedEndsAt + HOUR;
+    const gracePlayer = await visitor();
+    const graceCreator = await login('applicant', 'casual-host');
+    const graceView = await gracePlayer.get(`/api/public/events/${eventId}`);
+    expect(graceView.event.effectiveStatus).toBe('archived');
+    await graceCreator.call('PUT', `/api/events/${eventId}`, {
+      body: { files: bundle() },
+      status: 409,
+    });
+
+    // Advance past purgeAt -> immediate 410 Gone, then Cron purge removes D1 + R2.
+    clock = extendedEndsAt + 14 * DAY;
+    const expiredPlayer = await visitor();
+    const expiredCreator = await login('applicant', 'casual-host');
+    await expiredPlayer.get(`/api/public/events/${eventId}`, 410);
+    expect((await expiredCreator.get('/api/events/mine')).events).toEqual([]);
+
+    const purgeResult = await purgeExpiredEphemeralRulesets(env, clock);
+    expect(purgeResult).toEqual({ scanned: 1, purged: 1, failed: 0 });
+    expect(objects.size).toBe(0);
+    await expiredPlayer.get(`/api/public/events/${eventId}`, 404);
+  });
+
+  it('enforces per-user quotas, update caps, and user suspension', async () => {
+    env.EPHEMERAL_MAX_ACTIVE_PER_USER = '2';
+    env.EPHEMERAL_MAX_UPDATES = '1';
+    const creator = await login('applicant', 'quota-host');
+
+    const first = await creator.post('/api/events', { files: bundle() }, 201);
+    const second = await creator.post('/api/events', { files: bundle() }, 201);
+    await creator.post('/api/events', { files: bundle() }, 409);
+
+    // Update limit (max 1 update -> revision 2 succeeds, revision 3 fails).
+    await creator.call('PUT', `/api/events/${first.event.id}`, { body: { files: bundle() } });
+    await creator.call('PUT', `/api/events/${first.event.id}`, {
+      body: { files: bundle() },
+      status: 409,
+    });
+
+    // Deleting frees a slot immediately.
+    await creator.call('DELETE', `/api/events/${second.event.id}`);
+    const third = await creator.post('/api/events', { files: bundle() }, 201);
+    expect((await creator.get('/api/events/mine')).usage.activeCount).toBe(2);
+
+    // Suspended users cannot create/update events or request organizations.
+    sqlite
+      .prepare("UPDATE users SET suspended_at = ?, suspended_reason = 'Spam' WHERE id = ?")
+      .run(clock, creator.userId);
+    await creator.post('/api/events', { files: bundle() }, 403);
+    await creator.call('PUT', `/api/events/${third.event.id}`, {
+      body: { files: bundle() },
+      status: 403,
+    });
+    await creator.post(
+      '/api/org-requests',
+      { proposedSlug: 'blocked-org', proposedName: 'Blocked Org' },
+      403,
+    );
+  });
+});
+
+describe('abuse reports and admin temporary event / user moderation', () => {
+  it('handles abuse reports, temporary event moderation, and user suspension with purge', async () => {
+    const admin = await login('admin');
+    const reviewer = await login('reviewer');
+    const creator = await login('applicant', 'bad-actor');
+    const reporter = await visitor();
+
+    const { event } = await creator.post('/api/events', { files: bundle() }, 201);
+    const eventId = event.id as string;
+
+    // Submit abuse report for the temporary event; duplicate open report is rejected.
+    const reported = await reporter.post(
+      '/api/public/reports',
+      {
+        targetType: 'ephemeral_ruleset',
+        targetId: eventId,
+        reasonCategory: 'impersonation',
+        details: 'Pretending to be an official league',
+      },
+      201,
+    );
+    expect(reported.ok).toBe(true);
+    await reporter.post(
+      '/api/public/reports',
+      {
+        targetType: 'ephemeral_ruleset',
+        targetId: eventId,
+        reasonCategory: 'spam',
+      },
+      409,
+    );
+    await reporter.post(
+      '/api/public/reports',
+      { targetType: 'ephemeral_ruleset', targetId: 'missing-id', reasonCategory: 'spam' },
+      404,
+    );
+
+    // Reviewer can inspect reports, but only admin can resolve or moderate events/users.
+    const { reports } = await reviewer.get('/api/admin/reports?status=open');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({
+      targetType: 'ephemeral_ruleset',
+      targetId: eventId,
+      reasonCategory: 'impersonation',
+      status: 'open',
+    });
+    await reviewer.call('PATCH', `/api/admin/reports/${reported.reportId}`, {
+      body: { status: 'resolved' },
+      status: 403,
+    });
+    await reviewer.get('/api/admin/events', 403);
+
+    // Admin searches temporary events, hides and restores one.
+    const { events: found } = await admin.get(`/api/admin/events?q=${eventId}`);
+    expect(found).toHaveLength(1);
+    expect(found[0].owner.username).toBe('bad-actor');
+
+    await admin.call('PATCH', `/api/admin/events/${eventId}/moderation`, {
+      body: { status: 'hidden', reason: 'Impersonation' },
+    });
+    await reporter.get(`/api/public/events/${eventId}`, 404);
+
+    await admin.call('PATCH', `/api/admin/events/${eventId}/moderation`, {
+      body: { status: 'active' },
+    });
+    expect((await reporter.get(`/api/public/events/${eventId}`)).event.id).toBe(eventId);
+
+    // Admin suspends user and purges all their temporary events.
+    await admin.post(`/api/admin/users/${admin.userId}/suspend`, { reason: 'self' }, 409);
+    const suspended = await admin.post(`/api/admin/users/${creator.userId}/suspend`, {
+      reason: 'Repeated impersonation',
+      deleteEphemeralEvents: true,
+    });
+    expect(suspended.deletedEvents).toBe(1);
+    expect(suspended.user.suspendedReason).toBe('Repeated impersonation');
+    expect(objects.size).toBe(0);
+    await creator.post('/api/events', { files: bundle() }, 403);
+
+    // Admin resolves report and restores user later.
+    const resolved = await admin.call('PATCH', `/api/admin/reports/${reported.reportId}`, {
+      body: { status: 'resolved', resolutionNote: 'Event deleted and user suspended' },
+    });
+    expect(resolved.report.status).toBe('resolved');
+
+    const restored = await admin.post(`/api/admin/users/${creator.userId}/restore`, {
+      reason: 'Appeal accepted',
+    });
+    expect(restored.user.suspendedAt).toBeNull();
+    await creator.post('/api/events', { files: bundle() }, 201);
   });
 });
 

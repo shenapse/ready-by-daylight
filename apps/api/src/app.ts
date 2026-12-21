@@ -7,6 +7,7 @@ import { verifyTurnstile } from './middleware.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { devRoutes } from './routes/dev.js';
+import { eventRoutes } from './routes/events.js';
 import { organizerRoutes } from './routes/organizer.js';
 import { publicRoutes } from './routes/public.js';
 import type { AppContext, AppDeps, AppEnv } from './types.js';
@@ -67,6 +68,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/api/auth', authRoutes);
   app.route('/api/admin', adminRoutes);
   app.route('/api/dev', devRoutes);
+  app.route('/api/events', eventRoutes);
   app.route('/api', organizerRoutes);
   app.all('/api/*', () => {
     throw notFound('Route');

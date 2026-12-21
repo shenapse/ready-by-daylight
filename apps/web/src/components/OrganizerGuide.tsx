@@ -55,7 +55,7 @@ const PLAYER_VIEWS = [
   { key: 'visibility', icon: EyeOff },
 ] as const;
 
-const START_ITEMS = ['discord', 'register', 'invite', 'local'] as const;
+const START_ITEMS = ['discord', 'temporary', 'register', 'invite', 'local'] as const;
 
 function CallToAction(): React.JSX.Element {
   const { t } = useI18n();

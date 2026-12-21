@@ -1,7 +1,22 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { effectiveVisibility, orgJson, rulesetJson, versionSummaryJson } from '../db.js';
-import { ApiError, notFound, readJson } from '../http.js';
+import { sha256Hex } from '../crypto.js';
+import {
+  effectiveVisibility,
+  ephemeralEventJson,
+  orgJson,
+  rulesetEffectiveStatus,
+  rulesetJson,
+  versionSummaryJson,
+} from '../db.js';
+import {
+  effectiveEphemeralVisibility,
+  exportEphemeralResponse,
+  findEphemeralEvent,
+  loadEphemeralCompiled,
+  projectEphemeral,
+} from '../ephemeral.js';
+import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   clientIp,
   currentUser,
@@ -71,7 +86,7 @@ async function rulesetResponse(
         };
   return c.json({
     org: orgJson(org),
-    ruleset: rulesetJson(ruleset),
+    ruleset: rulesetJson(ruleset, c.var.deps.now()),
     versionTag: version.version_tag,
     latestVersionTag: latest.version_tag,
     isOutdated: version.id !== latest.id,
@@ -99,8 +114,18 @@ export const publicRoutes = new Hono<AppEnv>()
   })
 
   .use('/rulesets/*', requireHumanSession, rateLimit('public', 60))
+  .use('/events/*', requireHumanSession, rateLimit('public', 60))
+  .use('/reports', requireHumanSession, rateLimit('public-report', 5, 60 * 60_000))
 
   .get('/rulesets', async (c) => {
+    const query = parseWith(
+      z.object({
+        status: z.enum(['active', 'archived', 'all']).default('active'),
+        org: z.string().trim().min(1).max(64).optional(),
+      }),
+      c.req.query(),
+    );
+    const now = c.var.deps.now();
     const { results } = await c.env.DB.prepare(
       `SELECT r.*, o.slug AS org_slug, o.name AS org_name, o.avatar_url AS org_avatar_url,
               v.version_tag
@@ -121,12 +146,54 @@ export const publicRoutes = new Hono<AppEnv>()
         version_tag: string;
       }
     >();
-    return c.json({
-      rulesets: results.map((row) => ({
-        ...rulesetJson(row),
+
+    const orgMap = new Map<
+      string,
+      {
+        slug: string;
+        name: string;
+        avatarUrl: string | null;
+        activeCount: number;
+        archivedCount: number;
+      }
+    >();
+    const filtered: Array<
+      ReturnType<typeof rulesetJson> & {
+        org: { slug: string; name: string; avatarUrl: string | null };
+        latestVersionTag: string;
+      }
+    > = [];
+
+    for (const row of results) {
+      const effectiveStatus = rulesetEffectiveStatus(row, now);
+      let orgEntry = orgMap.get(row.org_slug);
+      if (!orgEntry) {
+        orgEntry = {
+          slug: row.org_slug,
+          name: row.org_name,
+          avatarUrl: row.org_avatar_url,
+          activeCount: 0,
+          archivedCount: 0,
+        };
+        orgMap.set(row.org_slug, orgEntry);
+      }
+      if (effectiveStatus === 'active') orgEntry.activeCount += 1;
+      else orgEntry.archivedCount += 1;
+
+      if (query.status !== 'all' && effectiveStatus !== query.status) continue;
+      if (query.org !== undefined && row.org_slug !== query.org) continue;
+
+      filtered.push({
+        ...rulesetJson(row, now),
         org: { slug: row.org_slug, name: row.org_name, avatarUrl: row.org_avatar_url },
         latestVersionTag: row.version_tag,
-      })),
+      });
+    }
+
+    const organizations = [...orgMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return c.json({
+      rulesets: filtered,
+      organizations,
     });
   })
 
@@ -164,4 +231,119 @@ export const publicRoutes = new Hono<AppEnv>()
       filename: `${org.slug}-${ruleset.slug}-${version.version_tag}`,
       visibility: effectiveVisibility(ruleset),
     });
+  })
+
+  .get('/events/:eventId', async (c) => {
+    const eventId = c.req.param('eventId');
+    const now = c.var.deps.now();
+    const event = await findEphemeralEvent(c.env.DB, eventId);
+    if (!event || event.moderation_status === 'hidden') {
+      throw notFound('Event');
+    }
+    if (now >= event.purge_at) {
+      throw new ApiError(
+        410,
+        'event_expired',
+        'This temporary event has expired and is no longer available',
+      );
+    }
+    const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
+    const visibility = effectiveEphemeralVisibility(event);
+    return c.json({
+      event: ephemeralEventJson(event, now),
+      projection: projectEphemeral(compiled, visibility),
+    });
+  })
+
+  .get('/events/:eventId/export', async (c) => {
+    const eventId = c.req.param('eventId');
+    const now = c.var.deps.now();
+    const query = readExportQuery(c);
+    const event = await findEphemeralEvent(c.env.DB, eventId);
+    if (!event || event.moderation_status === 'hidden') {
+      throw notFound('Event');
+    }
+    if (now >= event.purge_at) {
+      throw new ApiError(
+        410,
+        'event_expired',
+        'This temporary event has expired and is no longer available',
+      );
+    }
+    if (query.format === 'json' || query.format === 'zip') {
+      const user = event.allow_data_download === 1 ? null : await currentUser(c);
+      const allowed = event.allow_data_download === 1 || user?.id === event.owner_user_id;
+      if (!allowed) {
+        throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
+      }
+    }
+    return exportEphemeralResponse(c, {
+      ...query,
+      event,
+      filename: `event-${event.id}-rev-${event.revision}`,
+      visibility: effectiveEphemeralVisibility(event),
+    });
+  })
+
+  .post('/reports', async (c) => {
+    const input = await readJson(
+      c,
+      z.object({
+        targetType: z.enum(['ephemeral_ruleset', 'ruleset']),
+        targetId: z.string().trim().min(1).max(128),
+        reasonCategory: z.enum(['spam', 'impersonation', 'inappropriate', 'other']),
+        details: z.string().trim().max(2000).default(''),
+      }),
+    );
+    const now = c.var.deps.now();
+    const user = await currentUser(c);
+    const ipHash = await sha256Hex(`report:${clientIp(c) ?? 'unknown'}`);
+
+    let targetLabel = input.targetId;
+    if (input.targetType === 'ephemeral_ruleset') {
+      const ev = await findEphemeralEvent(c.env.DB, input.targetId);
+      if (!ev || now >= ev.purge_at) throw notFound('Event');
+      targetLabel = `/e/${ev.id}`;
+    } else {
+      const rs = await c.env.DB.prepare(
+        `SELECT r.slug AS ruleset_slug, o.slug AS org_slug
+         FROM rulesets r JOIN organizations o ON o.id = r.org_id WHERE r.id = ?`,
+      )
+        .bind(input.targetId)
+        .first<{ ruleset_slug: string; org_slug: string }>();
+      if (!rs) throw notFound('Ruleset');
+      targetLabel = `${rs.org_slug}/${rs.ruleset_slug}`;
+    }
+
+    const duplicate = await c.env.DB.prepare(
+      `SELECT 1 FROM abuse_reports
+       WHERE target_type = ? AND target_id = ? AND reporter_ip_hash = ? AND status = 'open'`,
+    )
+      .bind(input.targetType, input.targetId, ipHash)
+      .first();
+    if (duplicate) {
+      throw new ApiError(409, 'already_reported', 'You have already reported this item');
+    }
+
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(
+      `INSERT INTO abuse_reports (
+         id, target_type, target_id, target_label, reporter_user_id, reporter_ip_hash,
+         reason_category, details, status, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+    )
+      .bind(
+        id,
+        input.targetType,
+        input.targetId,
+        targetLabel,
+        user?.id ?? null,
+        ipHash,
+        input.reasonCategory,
+        input.details,
+        now,
+      )
+      .run();
+
+    return c.json({ ok: true, reportId: id }, 201);
   });

@@ -12,6 +12,11 @@ export type PlatformRole = 'user' | 'reviewer' | 'admin';
 export type OrgRole = 'owner' | 'admin' | 'editor';
 export type OrgRequestStatus = 'pending' | 'approved' | 'rejected';
 export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
+export type RulesetLifecycleMode = 'permanent' | 'event';
+export type RulesetEffectiveStatus = 'active' | 'archived';
+export type EphemeralModerationStatus = 'active' | 'hidden';
+export type AbuseReportReasonCategory = 'spam' | 'impersonation' | 'inappropriate' | 'other';
+export type AbuseReportStatus = 'open' | 'resolved' | 'dismissed';
 
 export interface HumanStatusResponse {
   verified: boolean;
@@ -26,6 +31,8 @@ export interface AuthUser {
   displayName: string | null;
   avatarUrl: string | null;
   platformRole: PlatformRole;
+  suspendedAt?: number | null;
+  suspendedReason?: string | null;
   createdAt: number;
 }
 
@@ -82,6 +89,14 @@ export interface PublicOrgSummary {
   createdAt?: number;
 }
 
+export interface PublicOrgFilterItem {
+  slug: string;
+  name: string;
+  avatarUrl: string | null;
+  activeCount: number;
+  archivedCount: number;
+}
+
 export interface RulesetSummaryItem {
   id: string;
   slug: string;
@@ -90,12 +105,21 @@ export interface RulesetSummaryItem {
   isListed: boolean;
   allowDataDownload: boolean;
   visibility: VisibilityPolicy;
+  lifecycleMode?: RulesetLifecycleMode;
+  endsAt?: number | null;
+  archivedAt?: number | null;
+  effectiveStatus?: RulesetEffectiveStatus;
   moderationStatus?: RulesetModerationStatus;
   moderationReason?: string | null;
   moderatedAt?: number | null;
   createdAt: number;
   updatedAt: number;
   latestVersionTag: string | null;
+}
+
+export interface PublicRulesetListResponse {
+  rulesets: PublicRulesetListItem[];
+  organizations: PublicOrgFilterItem[];
 }
 
 export interface PublicRulesetListItem extends RulesetSummaryItem {
@@ -225,6 +249,30 @@ export interface AdminModerationOrgItem extends PublicOrgSummary {
   rulesets: AdminModerationRulesetItem[];
 }
 
+export interface AdminEphemeralEventItem extends EphemeralEventItem {
+  owner: {
+    id: string;
+    username: string;
+    displayName: string | null;
+    suspendedAt: number | null;
+  };
+}
+
+export interface AdminAbuseReportItem {
+  id: string;
+  targetType: 'ephemeral_ruleset' | 'ruleset' | 'organization';
+  targetId: string;
+  targetLabel: string;
+  reasonCategory: AbuseReportReasonCategory;
+  details: string;
+  status: AbuseReportStatus;
+  resolutionNote: string | null;
+  reporterUsername: string | null;
+  resolverUsername: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
 export interface SandboxStateResponse {
   ok: boolean;
   workspaceDir?: string;
@@ -241,6 +289,49 @@ export interface SandboxFileResponse {
   content: string;
 }
 
+export interface EphemeralEventLimits {
+  maxActivePerUser: number;
+  maxDurationDays: number;
+  defaultDurationDays: number;
+  graceDays: number;
+  maxBytes: number;
+  maxUpdates: number;
+}
+
+export interface EphemeralEventItem {
+  id: string;
+  name: LocalizedText;
+  description: LocalizedText;
+  revision: number;
+  contentHash: string;
+  visibility: VisibilityPolicy;
+  allowDataDownload: boolean;
+  endsAt: number;
+  purgeAt: number;
+  archivedAt: number | null;
+  effectiveStatus: RulesetEffectiveStatus;
+  isTemporary: true;
+  isVerified: false;
+  moderationStatus?: EphemeralModerationStatus;
+  moderationReason?: string | null;
+  moderatedAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MyEphemeralEventsResponse {
+  events: EphemeralEventItem[];
+  limits: EphemeralEventLimits;
+  usage: {
+    activeCount: number;
+  };
+}
+
+export interface PublicEphemeralEventDetailResponse {
+  event: EphemeralEventItem;
+  projection: PublicRulesetProjection;
+}
+
 export type BalancingSelection =
   | { kind: 'unrestricted' }
   | { kind: 'sandbox' }
@@ -254,4 +345,13 @@ export type BalancingSelection =
       versionTag: string;
       latestVersionTag: string;
       isOutdated: boolean;
+    }
+  | {
+      kind: 'event';
+      eventId: string;
+      eventName: LocalizedText;
+      revision: number;
+      endsAt: number;
+      purgeAt: number;
+      effectiveStatus: RulesetEffectiveStatus;
     };

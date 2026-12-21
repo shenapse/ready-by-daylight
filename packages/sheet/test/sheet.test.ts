@@ -418,6 +418,20 @@ describe('PNG iTXt metadata codec', () => {
     expect(extractBuildMetadataFromPng(pngWithUncompressed)).toEqual(SOLO_KILLER_PAYLOAD);
   });
 
+  it('round-trips optional temporary eventId in balancing context', () => {
+    const payload: BuildSheetMetadataPayload = {
+      ...SOLO_KILLER_PAYLOAD,
+      balancing: {
+        eventId: 'evt_abc123XYZ789',
+        rulesetSlug: 'evt_abc123XYZ789',
+        rulesetName: 'Weekend Custom Cup',
+        versionTag: 'rev-2',
+      },
+    };
+    const embedded = embedBuildMetadataInPng(createMinimalValidPng(), payload);
+    expect(extractBuildMetadataFromPng(embedded)).toEqual(payload);
+  });
+
   it('returns null without throwing on plain PNGs without metadata or non-PNG bytes', () => {
     expect(extractBuildMetadataFromPng(createMinimalValidPng())).toBeNull();
     expect(extractBuildMetadataFromPng(createTextBytes('not a png file at all'))).toBeNull();

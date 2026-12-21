@@ -2,7 +2,9 @@ import type { D1Result } from '@cloudflare/workers-types';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  abuseReportJson,
   auditStatement,
+  ephemeralEventAdminJson,
   isUniqueViolation,
   orgAdminJson,
   orgJson,
@@ -11,10 +13,20 @@ import {
   userJson,
   versionJson,
 } from '../db.js';
+import { deleteEphemeralEvent, findEphemeralEvent } from '../ephemeral.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import { requirePlatformRole } from '../middleware.js';
 import { listVersions } from '../rulesets.js';
-import type { AppEnv, OrgRequestRow, OrgRow, RulesetRow, UserRow, VersionRow } from '../types.js';
+import type {
+  AbuseReportRow,
+  AppEnv,
+  EphemeralRulesetRow,
+  OrgRequestRow,
+  OrgRow,
+  RulesetRow,
+  UserRow,
+  VersionRow,
+} from '../types.js';
 
 const reviewSchema = z
   .object({
@@ -55,6 +67,26 @@ const versionModerationSchema = z
     path: ['reason'],
     message: 'Provide a reason when hiding a version',
   });
+
+const eventModerationSchema = z
+  .object({
+    status: z.enum(['active', 'hidden']),
+    reason: z.string().trim().max(2000).default(''),
+  })
+  .refine(({ status, reason }) => status === 'active' || reason !== '', {
+    path: ['reason'],
+    message: 'Provide a reason when hiding a temporary event',
+  });
+
+const suspendUserSchema = z.object({
+  reason: z.string().trim().min(1).max(2000),
+  deleteEphemeralEvents: z.boolean().default(false),
+});
+
+const resolveReportSchema = z.object({
+  status: z.enum(['open', 'resolved', 'dismissed']),
+  resolutionNote: z.string().trim().max(2000).default(''),
+});
 
 /** Mounted at `/api/admin`. */
 export const adminRoutes = new Hono<AppEnv>()
@@ -212,6 +244,241 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.json({ user: userJson(updated) });
   })
 
+  .post('/users/:userId/suspend', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { reason, deleteEphemeralEvents } = await readJson(c, suspendUserSchema);
+    const db = c.env.DB;
+    const userId = c.req.param('userId');
+    const now = c.var.deps.now();
+
+    if (userId === admin.id) {
+      throw new ApiError(409, 'cannot_suspend_self', 'You cannot suspend your own account');
+    }
+    const target = await db.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>();
+    if (!target) throw notFound('User');
+    if (target.suspended_at !== null) {
+      throw new ApiError(409, 'already_suspended', 'This user is already suspended');
+    }
+    if (target.platform_role === 'admin') {
+      const adminCount =
+        (await db
+          .prepare("SELECT COUNT(*) AS cnt FROM users WHERE platform_role = 'admin' AND suspended_at IS NULL")
+          .first<number>('cnt')) ?? 0;
+      if (adminCount <= 1) {
+        throw new ApiError(409, 'last_admin', 'The last active admin cannot be suspended');
+      }
+    }
+
+    const updated = await db
+      .prepare(
+        `UPDATE users
+         SET suspended_at = ?1, suspended_reason = ?2, suspended_by_user_id = ?3, updated_at = ?1
+         WHERE id = ?4 RETURNING *`,
+      )
+      .bind(now, reason, admin.id, userId)
+      .first<UserRow>();
+
+    let deletedEvents = 0;
+    if (deleteEphemeralEvents) {
+      const { results: userEvents } = await db
+        .prepare('SELECT * FROM ephemeral_rulesets WHERE owner_user_id = ?')
+        .bind(userId)
+        .all<EphemeralRulesetRow>();
+      for (const ev of userEvents) {
+        await deleteEphemeralEvent(c.env, ev, admin.id, now, 'ephemeral_event.admin_delete');
+        deletedEvents += 1;
+      }
+    }
+
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: 'user.suspend',
+      targetType: 'user',
+      targetId: userId,
+      metadata: { username: target.discord_username, reason, deletedEvents },
+      now,
+    }).run();
+    return c.json({ user: userJson(updated!), deletedEvents });
+  })
+
+  .post('/users/:userId/restore', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { reason } = await readJson(c, optionalReasonSchema);
+    const db = c.env.DB;
+    const userId = c.req.param('userId');
+    const now = c.var.deps.now();
+
+    const updated = await db
+      .prepare(
+        `UPDATE users
+         SET suspended_at = NULL, suspended_reason = NULL, suspended_by_user_id = NULL, updated_at = ?1
+         WHERE id = ?2 AND suspended_at IS NOT NULL RETURNING *`,
+      )
+      .bind(now, userId)
+      .first<UserRow>();
+    if (!updated) {
+      const exists = await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(userId).first();
+      if (!exists) throw notFound('User');
+      throw new ApiError(409, 'not_suspended', 'This user is not suspended');
+    }
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: 'user.restore',
+      targetType: 'user',
+      targetId: userId,
+      metadata: { username: updated.discord_username, reason },
+      now,
+    }).run();
+    return c.json({ user: userJson(updated) });
+  })
+
+  .get('/events', async (c) => {
+    await requirePlatformRole(c, 'admin');
+    const now = c.var.deps.now();
+    const { q } = parseWith(z.object({ q: z.string().trim().max(128).optional() }), c.req.query());
+    const { results } = await c.env.DB.prepare(
+      `SELECT e.*, u.discord_username AS owner_username,
+              u.discord_display_name AS owner_display_name,
+              u.suspended_at AS owner_suspended_at
+       FROM ephemeral_rulesets e
+       JOIN users u ON u.id = e.owner_user_id
+       ORDER BY e.created_at DESC
+       LIMIT 200`,
+    ).all<
+      EphemeralRulesetRow & {
+        owner_username: string;
+        owner_display_name: string | null;
+        owner_suspended_at: number | null;
+      }
+    >();
+    const needle = q?.toLowerCase();
+    const events = results
+      .map((row) => ({
+        ...ephemeralEventAdminJson(row, now),
+        owner: {
+          id: row.owner_user_id,
+          username: row.owner_username,
+          displayName: row.owner_display_name,
+          suspendedAt: row.owner_suspended_at,
+        },
+      }))
+      .filter((item) => {
+        if (!needle) return true;
+        return (
+          item.id.toLowerCase().includes(needle) ||
+          item.owner.username.toLowerCase().includes(needle) ||
+          JSON.stringify(item.name).toLowerCase().includes(needle)
+        );
+      });
+    return c.json({ events });
+  })
+
+  .patch('/events/:eventId/moderation', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { status, reason } = await readJson(c, eventModerationSchema);
+    const eventId = c.req.param('eventId');
+    const now = c.var.deps.now();
+
+    const before = await findEphemeralEvent(c.env.DB, eventId);
+    if (!before) throw notFound('Event');
+
+    const updated = await c.env.DB.prepare(
+      `UPDATE ephemeral_rulesets
+       SET moderation_status = ?1, moderation_reason = ?2, moderated_by_user_id = ?3,
+           moderated_at = ?4, updated_at = ?5
+       WHERE id = ?6 RETURNING *`,
+    )
+      .bind(
+        status,
+        status === 'active' ? null : reason,
+        status === 'active' ? null : admin.id,
+        status === 'active' ? null : now,
+        now,
+        eventId,
+      )
+      .first<EphemeralRulesetRow>();
+
+    await auditStatement(c.env.DB, {
+      actorUserId: admin.id,
+      action: 'ephemeral_event.moderation',
+      targetType: 'ephemeral_ruleset',
+      targetId: eventId,
+      metadata: { from: before.moderation_status, to: status, reason },
+      now,
+    }).run();
+    return c.json({ event: ephemeralEventAdminJson(updated!, now) });
+  })
+
+  .delete('/events/:eventId', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const eventId = c.req.param('eventId');
+    const now = c.var.deps.now();
+    const existing = await findEphemeralEvent(c.env.DB, eventId);
+    if (!existing) throw notFound('Event');
+    await deleteEphemeralEvent(c.env, existing, admin.id, now, 'ephemeral_event.admin_delete');
+    return c.json({ ok: true });
+  })
+
+  .get('/reports', async (c) => {
+    await requirePlatformRole(c, 'reviewer', 'admin');
+    const { status } = parseWith(
+      z.object({ status: z.enum(['open', 'resolved', 'dismissed']).optional() }),
+      c.req.query(),
+    );
+    const { results } = await c.env.DB.prepare(
+      `SELECT r.*, rep.discord_username AS reporter_username,
+              res.discord_username AS resolver_username
+       FROM abuse_reports r
+       LEFT JOIN users rep ON rep.id = r.reporter_user_id
+       LEFT JOIN users res ON res.id = r.resolver_user_id
+       WHERE ?1 IS NULL OR r.status = ?1
+       ORDER BY r.created_at DESC
+       LIMIT 200`,
+    )
+      .bind(status ?? null)
+      .all<
+        AbuseReportRow & {
+          reporter_username: string | null;
+          resolver_username: string | null;
+        }
+      >();
+    return c.json({
+      reports: results.map((row) => ({
+        ...abuseReportJson(row),
+        reporterUsername: row.reporter_username,
+        resolverUsername: row.resolver_username,
+      })),
+    });
+  })
+
+  .patch('/reports/:reportId', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { status, resolutionNote } = await readJson(c, resolveReportSchema);
+    const reportId = c.req.param('reportId');
+    const now = c.var.deps.now();
+
+    const updated = await c.env.DB.prepare(
+      `UPDATE abuse_reports
+       SET status = ?1, resolution_note = ?2,
+           resolver_user_id = CASE WHEN ?1 = 'open' THEN NULL ELSE ?3 END,
+           resolved_at = CASE WHEN ?1 = 'open' THEN NULL ELSE ?4 END
+       WHERE id = ?5 RETURNING *`,
+    )
+      .bind(status, resolutionNote || null, admin.id, now, reportId)
+      .first<AbuseReportRow>();
+    if (!updated) throw notFound('Report');
+
+    await auditStatement(c.env.DB, {
+      actorUserId: admin.id,
+      action: 'abuse_report.update',
+      targetType: 'abuse_report',
+      targetId: reportId,
+      metadata: { status, resolutionNote },
+      now,
+    }).run();
+    return c.json({ report: abuseReportJson(updated) });
+  })
+
   .get('/organizations', async (c) => {
     await requirePlatformRole(c, 'admin');
     const db = c.env.DB;
@@ -272,7 +539,7 @@ export const adminRoutes = new Hono<AppEnv>()
     for (const row of rulesetsRes.results) {
       const list = rulesetsByOrg.get(row.org_id) ?? [];
       list.push({
-        ...rulesetModerationJson(row),
+        ...rulesetModerationJson(row, now),
         latestVersionTag: row.latest_version_tag,
         versionCount: Number(row.version_count),
         hiddenVersionCount: Number(row.hidden_version_count),
@@ -454,7 +721,7 @@ export const adminRoutes = new Hono<AppEnv>()
       },
       now,
     }).run();
-    return c.json({ ruleset: rulesetModerationJson(updated!) });
+    return c.json({ ruleset: rulesetModerationJson(updated!, now) });
   })
 
   .get('/rulesets/:rulesetId/versions', async (c) => {

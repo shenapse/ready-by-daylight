@@ -14,6 +14,7 @@ export type BuildSheetComplianceStatus = 'unrestricted' | 'compliant' | 'violati
 export interface BuildSheetBalancingContext {
   orgSlug?: string;
   orgName?: string;
+  eventId?: string;
   rulesetSlug: string;
   rulesetName?: string;
   versionTag?: string;
@@ -449,7 +450,14 @@ function validateMetadataPayload(value: unknown): BuildSheetMetadataPayload {
         'Build sheet metadata balancing context must be null or contain a string rulesetSlug.',
       );
     }
-    const optionalBalancingFields = ['orgSlug', 'orgName', 'rulesetName', 'versionTag', 'contentHash'] as const;
+    const optionalBalancingFields = [
+      'orgSlug',
+      'orgName',
+      'eventId',
+      'rulesetName',
+      'versionTag',
+      'contentHash',
+    ] as const;
     for (const field of optionalBalancingFields) {
       const v = value.balancing[field];
       if (v !== undefined && typeof v !== 'string') {

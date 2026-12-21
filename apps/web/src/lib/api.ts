@@ -1,12 +1,19 @@
 import type { LocalizedText } from '@rbd/catalog';
 import type { BalancingFileMap, HotfixOverlay, ValidationDiagnostic, VisibilityPolicy } from '@rbd/core';
 import type {
+  AbuseReportReasonCategory,
+  AbuseReportStatus,
+  AdminAbuseReportItem,
   AdminAuditLogItem,
+  AdminEphemeralEventItem,
   AdminModerationOrgItem,
   AdminOrgRequestItem,
   AuthMeResponse,
   AuthUser,
+  EphemeralEventItem,
+  EphemeralModerationStatus,
   HumanStatusResponse,
+  MyEphemeralEventsResponse,
   OrgApiKeyItem,
   OrgDetailsResponse,
   OrgInviteItem,
@@ -15,10 +22,12 @@ import type {
   OrgVersionItem,
   PlatformRole,
   PreviewBundleResponse,
+  PublicEphemeralEventDetailResponse,
   PublicOrgSummary,
   PublicRulesetDetailResponse,
-  PublicRulesetListItem,
+  PublicRulesetListResponse,
   PublishBundleResponse,
+  RulesetLifecycleMode,
   RulesetModerationStatus,
   RulesetSummaryItem,
   SandboxFileResponse,
@@ -104,9 +113,21 @@ export function verifyHuman(token: string): Promise<{ verified: true; expiresAt:
   });
 }
 
-export async function listPublicRulesets(): Promise<PublicRulesetListItem[]> {
-  const data = await requestJson<{ rulesets: PublicRulesetListItem[] }>('/api/public/rulesets');
-  return data.rulesets;
+export async function listPublicRulesets(options?: {
+  status?: 'active' | 'archived' | 'all';
+  org?: string;
+}): Promise<PublicRulesetListResponse> {
+  const params = new URLSearchParams();
+  if (options?.status) params.set('status', options.status);
+  if (options?.org) params.set('org', options.org);
+  const query = params.toString();
+  const data = await requestJson<PublicRulesetListResponse>(
+    query ? `/api/public/rulesets?${query}` : '/api/public/rulesets',
+  );
+  return {
+    rulesets: data.rulesets,
+    organizations: data.organizations ?? [],
+  };
 }
 
 export function getPublicRuleset(
@@ -128,6 +149,92 @@ export function publicExportUrl(
 ): string {
   const params = new URLSearchParams({ format, locale });
   return `/api/public/rulesets/${encodeURIComponent(orgSlug)}/${encodeURIComponent(rulesetSlug)}/versions/${encodeURIComponent(versionTag)}/export?${params.toString()}`;
+}
+
+export function getPublicEphemeralEvent(
+  eventId: string,
+): Promise<PublicEphemeralEventDetailResponse> {
+  return requestJson<PublicEphemeralEventDetailResponse>(
+    `/api/public/events/${encodeURIComponent(eventId)}`,
+  );
+}
+
+export function publicEventExportUrl(
+  eventId: string,
+  format: 'markdown' | 'text' | 'json' | 'zip',
+  locale = 'en',
+): string {
+  const params = new URLSearchParams({ format, locale });
+  return `/api/public/events/${encodeURIComponent(eventId)}/export?${params.toString()}`;
+}
+
+export function submitAbuseReport(payload: {
+  targetType: 'ephemeral_ruleset' | 'ruleset';
+  targetId: string;
+  reasonCategory: AbuseReportReasonCategory;
+  details: string;
+}): Promise<{ ok: true; reportId: string }> {
+  return requestJson('/api/public/reports', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Temporary (Ephemeral) Events
+// ---------------------------------------------------------------------------
+
+export function listMyEphemeralEvents(): Promise<MyEphemeralEventsResponse> {
+  return requestJson<MyEphemeralEventsResponse>('/api/events/mine');
+}
+
+export function createEphemeralEvent(payload: {
+  files?: BalancingFileMap;
+  zipBase64?: string;
+  durationDays?: number;
+  endsAt?: number;
+  visibility?: Partial<VisibilityPolicy>;
+  allowDataDownload?: boolean;
+  name?: LocalizedText;
+  description?: LocalizedText;
+}): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
+  return requestJson('/api/events', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateEphemeralEventBundle(
+  eventId: string,
+  payload: { files?: BalancingFileMap; zipBase64?: string },
+): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
+  return requestJson(`/api/events/${encodeURIComponent(eventId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateEphemeralEventSettings(
+  eventId: string,
+  payload: {
+    visibility?: Partial<VisibilityPolicy>;
+    allowDataDownload?: boolean;
+    endsAt?: number;
+    archived?: boolean;
+    name?: LocalizedText;
+    description?: LocalizedText;
+  },
+): Promise<{ event: EphemeralEventItem }> {
+  return requestJson(`/api/events/${encodeURIComponent(eventId)}/settings`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteEphemeralEvent(eventId: string): Promise<{ ok: true }> {
+  return requestJson(`/api/events/${encodeURIComponent(eventId)}`, {
+    method: 'DELETE',
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +402,9 @@ export function updateRulesetSettings(
     visibility?: Partial<VisibilityPolicy>;
     allowDataDownload?: boolean;
     isListed?: boolean;
+    lifecycleMode?: RulesetLifecycleMode;
+    endsAt?: number | null;
+    archived?: boolean;
     name?: LocalizedText;
     description?: LocalizedText;
   },
@@ -367,6 +477,67 @@ export function updateAdminUserRole(
   return requestJson(`/api/admin/users/${encodeURIComponent(userId)}/role`, {
     method: 'PATCH',
     body: JSON.stringify({ platformRole }),
+  });
+}
+
+export function suspendAdminUser(
+  userId: string,
+  reason: string,
+  deleteEphemeralEvents = false,
+): Promise<{ user: AuthUser; deletedEvents: number }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(userId)}/suspend`, {
+    method: 'POST',
+    body: JSON.stringify({ reason, deleteEphemeralEvents }),
+  });
+}
+
+export function restoreAdminUser(
+  userId: string,
+  reason = '',
+): Promise<{ user: AuthUser }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(userId)}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function getAdminEvents(q?: string): Promise<AdminEphemeralEventItem[]> {
+  const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+  const data = await requestJson<{ events: AdminEphemeralEventItem[] }>(`/api/admin/events${qs}`);
+  return data.events;
+}
+
+export function moderateAdminEvent(
+  eventId: string,
+  status: EphemeralModerationStatus,
+  reason = '',
+): Promise<{ event: EphemeralEventItem }> {
+  return requestJson(`/api/admin/events/${encodeURIComponent(eventId)}/moderation`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reason }),
+  });
+}
+
+export function deleteAdminEvent(eventId: string): Promise<{ ok: true }> {
+  return requestJson(`/api/admin/events/${encodeURIComponent(eventId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getAdminReports(status?: AbuseReportStatus): Promise<AdminAbuseReportItem[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const data = await requestJson<{ reports: AdminAbuseReportItem[] }>(`/api/admin/reports${qs}`);
+  return data.reports;
+}
+
+export function updateAdminReport(
+  reportId: string,
+  status: AbuseReportStatus,
+  resolutionNote = '',
+): Promise<{ report: AdminAbuseReportItem }> {
+  return requestJson(`/api/admin/reports/${encodeURIComponent(reportId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, resolutionNote }),
   });
 }
 

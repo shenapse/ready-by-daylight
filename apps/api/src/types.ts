@@ -20,6 +20,13 @@ export interface Env {
   /** Comma-separated Discord user IDs that become platform admins when they log in. */
   INITIAL_ADMIN_DISCORD_IDS?: string;
   DEV_AUTH_BYPASS?: string;
+  /** Optional overrides for unreviewed temporary event limits. */
+  EPHEMERAL_MAX_ACTIVE_PER_USER?: string;
+  EPHEMERAL_MAX_DURATION_DAYS?: string;
+  EPHEMERAL_DEFAULT_DURATION_DAYS?: string;
+  EPHEMERAL_GRACE_DAYS?: string;
+  EPHEMERAL_MAX_BYTES?: string;
+  EPHEMERAL_MAX_UPDATES?: string;
 }
 
 export type TurnstileVerifier = (
@@ -48,6 +55,12 @@ export type OrgRole = 'owner' | 'admin' | 'editor';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
 export type PublishedVia = 'web_upload' | 'hotfix' | 'api_key' | 'seed';
 export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
+export type RulesetLifecycleMode = 'permanent' | 'event';
+export type RulesetEffectiveStatus = 'active' | 'archived';
+export type EphemeralModerationStatus = 'active' | 'hidden';
+export type AbuseReportTargetType = 'ephemeral_ruleset' | 'ruleset' | 'organization';
+export type AbuseReportReasonCategory = 'spam' | 'impersonation' | 'inappropriate' | 'other';
+export type AbuseReportStatus = 'open' | 'resolved' | 'dismissed';
 
 // ---------------------------------------------------------------------------
 // D1 rows
@@ -60,6 +73,9 @@ export interface UserRow {
   discord_display_name: string | null;
   discord_avatar: string | null;
   platform_role: PlatformRole;
+  suspended_at: number | null;
+  suspended_reason: string | null;
+  suspended_by_user_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -109,6 +125,44 @@ export interface InviteRow {
   created_at: number;
 }
 
+export interface EphemeralRulesetRow {
+  id: string;
+  owner_user_id: string;
+  name_json: string;
+  description_json: string;
+  revision: number;
+  content_hash: string;
+  source_bundle_r2_key: string;
+  compiled_ir_r2_key: string;
+  visibility_config_json: string;
+  allow_data_download: number;
+  ends_at: number;
+  purge_at: number;
+  archived_at: number | null;
+  moderation_status: EphemeralModerationStatus;
+  moderation_reason: string | null;
+  moderated_by_user_id: string | null;
+  moderated_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AbuseReportRow {
+  id: string;
+  target_type: AbuseReportTargetType;
+  target_id: string;
+  target_label: string;
+  reporter_user_id: string | null;
+  reporter_ip_hash: string;
+  reason_category: AbuseReportReasonCategory;
+  details: string;
+  status: AbuseReportStatus;
+  resolver_user_id: string | null;
+  resolution_note: string | null;
+  created_at: number;
+  resolved_at: number | null;
+}
+
 export interface RulesetRow {
   id: string;
   org_id: string;
@@ -119,12 +173,31 @@ export interface RulesetRow {
   is_listed: number;
   visibility_config_json: string;
   allow_data_download: number;
+  lifecycle_mode: RulesetLifecycleMode;
+  ends_at: number | null;
+  archived_at: number | null;
   moderation_status: RulesetModerationStatus;
   moderation_reason: string | null;
   moderated_by_user_id: string | null;
   moderated_at: number | null;
   created_at: number;
   updated_at: number;
+}
+
+export interface AbuseReportRow {
+  id: string;
+  target_type: AbuseReportTargetType;
+  target_id: string;
+  target_label: string;
+  reporter_user_id: string | null;
+  reporter_ip_hash: string;
+  reason_category: AbuseReportReasonCategory;
+  details: string;
+  status: AbuseReportStatus;
+  resolver_user_id: string | null;
+  resolution_note: string | null;
+  created_at: number;
+  resolved_at: number | null;
 }
 
 export interface VersionRow {
@@ -161,4 +234,42 @@ export interface ApiKeyRow {
   last_used_at: number | null;
   revoked_at: number | null;
   created_at: number;
+}
+
+export interface EphemeralRulesetRow {
+  id: string;
+  owner_user_id: string;
+  name_json: string;
+  description_json: string;
+  revision: number;
+  content_hash: string;
+  source_bundle_r2_key: string;
+  compiled_ir_r2_key: string;
+  visibility_config_json: string;
+  allow_data_download: number;
+  ends_at: number;
+  purge_at: number;
+  archived_at: number | null;
+  moderation_status: EphemeralModerationStatus;
+  moderation_reason: string | null;
+  moderated_by_user_id: string | null;
+  moderated_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AbuseReportRow {
+  id: string;
+  target_type: AbuseReportTargetType;
+  target_id: string;
+  target_label: string;
+  reporter_user_id: string | null;
+  reporter_ip_hash: string;
+  reason_category: AbuseReportReasonCategory;
+  details: string;
+  status: AbuseReportStatus;
+  resolver_user_id: string | null;
+  resolution_note: string | null;
+  created_at: number;
+  resolved_at: number | null;
 }

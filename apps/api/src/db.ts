@@ -2,11 +2,14 @@ import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types'
 import type { LocalizedText } from '@rbd/catalog';
 import type { VisibilityPolicy } from '@rbd/core';
 import type {
+  AbuseReportRow,
   ApiKeyRow,
+  EphemeralRulesetRow,
   InviteRow,
   OrgRequestRow,
   OrgRow,
   PlatformRole,
+  RulesetEffectiveStatus,
   RulesetRow,
   UserRow,
   VersionRow,
@@ -97,6 +100,8 @@ export const userJson = (user: UserRow) => ({
   displayName: user.discord_display_name,
   avatarUrl: avatarUrl(user),
   platformRole: user.platform_role,
+  suspendedAt: user.suspended_at,
+  suspendedReason: user.suspended_reason,
   createdAt: user.created_at,
 });
 
@@ -159,7 +164,18 @@ export const effectiveVisibility = (
   allowDataDownload: ruleset.allow_data_download === 1,
 });
 
-export const rulesetJson = (ruleset: RulesetRow) => ({
+export const rulesetEffectiveStatus = (
+  ruleset: Pick<RulesetRow, 'lifecycle_mode' | 'ends_at' | 'archived_at'>,
+  now: number,
+): RulesetEffectiveStatus => {
+  if (ruleset.archived_at !== null) return 'archived';
+  if (ruleset.lifecycle_mode === 'event' && ruleset.ends_at !== null && now >= ruleset.ends_at) {
+    return 'archived';
+  }
+  return 'active';
+};
+
+export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => ({
   id: ruleset.id,
   slug: ruleset.slug,
   name: JSON.parse(ruleset.name_json) as LocalizedText,
@@ -167,13 +183,17 @@ export const rulesetJson = (ruleset: RulesetRow) => ({
   isListed: ruleset.is_listed === 1,
   allowDataDownload: ruleset.allow_data_download === 1,
   visibility: effectiveVisibility(ruleset),
+  lifecycleMode: ruleset.lifecycle_mode,
+  endsAt: ruleset.ends_at,
+  archivedAt: ruleset.archived_at,
+  effectiveStatus: rulesetEffectiveStatus(ruleset, now),
   createdAt: ruleset.created_at,
   updatedAt: ruleset.updated_at,
 });
 
 /** For organization members and platform admins: includes moderation state and reason. */
-export const rulesetModerationJson = (ruleset: RulesetRow) => ({
-  ...rulesetJson(ruleset),
+export const rulesetModerationJson = (ruleset: RulesetRow, now = Date.now()) => ({
+  ...rulesetJson(ruleset, now),
   moderationStatus: ruleset.moderation_status,
   moderationReason: ruleset.moderation_reason,
   moderatedAt: ruleset.moderated_at,
@@ -201,4 +221,51 @@ export const versionJson = (version: VersionRow) => ({
   hotfix: version.hotfix_json === null ? null : (JSON.parse(version.hotfix_json) as unknown),
   hiddenAt: version.hidden_at,
   hiddenReason: version.hidden_reason,
+});
+
+export const ephemeralEffectiveStatus = (
+  event: Pick<EphemeralRulesetRow, 'ends_at' | 'archived_at'>,
+  now: number,
+): RulesetEffectiveStatus => {
+  if (event.archived_at !== null || now >= event.ends_at) return 'archived';
+  return 'active';
+};
+
+export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
+  id: event.id,
+  name: JSON.parse(event.name_json) as LocalizedText,
+  description: JSON.parse(event.description_json) as LocalizedText,
+  revision: event.revision,
+  contentHash: event.content_hash,
+  visibility: effectiveVisibility(event),
+  allowDataDownload: event.allow_data_download === 1,
+  endsAt: event.ends_at,
+  purgeAt: event.purge_at,
+  archivedAt: event.archived_at,
+  effectiveStatus: ephemeralEffectiveStatus(event, now),
+  isTemporary: true as const,
+  isVerified: false as const,
+  createdAt: event.created_at,
+  updatedAt: event.updated_at,
+});
+
+/** For the event creator and platform admins: includes moderation details. */
+export const ephemeralEventAdminJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
+  ...ephemeralEventJson(event, now),
+  moderationStatus: event.moderation_status,
+  moderationReason: event.moderation_reason,
+  moderatedAt: event.moderated_at,
+});
+
+export const abuseReportJson = (report: AbuseReportRow) => ({
+  id: report.id,
+  targetType: report.target_type,
+  targetId: report.target_id,
+  targetLabel: report.target_label,
+  reasonCategory: report.reason_category,
+  details: report.details,
+  status: report.status,
+  resolutionNote: report.resolution_note,
+  createdAt: report.created_at,
+  resolvedAt: report.resolved_at,
 });

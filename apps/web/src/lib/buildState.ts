@@ -402,6 +402,15 @@ export function buildBalancingContext(
       versionTag: selection.versionTag,
     };
   }
+  if (selection.kind === 'event') {
+    return {
+      eventId: selection.eventId,
+      orgName: 'Temporary Event',
+      rulesetSlug: selection.eventId,
+      rulesetName: resolveLocalizedText(selection.eventName, locale) || selection.eventId,
+      versionTag: `rev-${selection.revision}`,
+    };
+  }
   if (selection.kind === 'sandbox') {
     return {
       orgSlug: 'local-sandbox',

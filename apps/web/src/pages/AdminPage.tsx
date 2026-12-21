@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Flag,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -17,9 +18,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
+  Sparkles,
   Users,
   XCircle,
 } from 'lucide-react';
+import { AdminEventsPanel } from '../components/AdminEventsPanel';
+import { AdminReportsPanel } from '../components/AdminReportsPanel';
 import { useI18n } from '../i18n';
 import {
   getAdminAuditLogs,
@@ -30,9 +34,11 @@ import {
   moderateAdminRuleset,
   moderateAdminVersion,
   restoreAdminOrganization,
+  restoreAdminUser,
   reviewAdminOrgRequest,
   revokeAdminOrgApiKeys,
   suspendAdminOrganization,
+  suspendAdminUser,
   updateAdminUserRole,
 } from '../lib/api';
 import { useApp } from '../lib/context';
@@ -47,7 +53,7 @@ import type {
   RulesetModerationStatus,
 } from '../lib/types';
 
-type AdminTab = 'requests' | 'moderation' | 'users' | 'audit';
+type AdminTab = 'requests' | 'reports' | 'events' | 'moderation' | 'users' | 'audit';
 
 export function AdminPage(): React.JSX.Element {
   const { t } = useI18n();
@@ -68,6 +74,7 @@ export function AdminPage(): React.JSX.Element {
   const [expandedRulesetIds, setExpandedRulesetIds] = useState<Record<string, boolean>>({});
   const [versionsByRulesetId, setVersionsByRulesetId] = useState<Record<string, OrgVersionItem[]>>({});
   const [users, setUsers] = useState<AuthUser[]>([]);
+  const [userReasonById, setUserReasonById] = useState<Record<string, string>>({});
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -295,6 +302,39 @@ export function AdminPage(): React.JSX.Element {
     }
   };
 
+  const handleSuspendUser = async (userId: string, deleteEvents: boolean) => {
+    const reason = (userReasonById[userId] ?? '').trim();
+    if (!reason) {
+      showToast(t('admin.moderation.reasonRequired'), 'error');
+      return;
+    }
+    setBusyId(`user:${userId}`);
+    try {
+      const res = await suspendAdminUser(userId, reason, deleteEvents);
+      setUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
+      setUserReasonById((prev) => ({ ...prev, [userId]: '' }));
+      showToast(t('admin.users.suspended', { deleted: res.deletedEvents }), 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Suspend failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRestoreUser = async (userId: string) => {
+    setBusyId(`user:${userId}`);
+    try {
+      const res = await restoreAdminUser(userId, (userReasonById[userId] ?? '').trim());
+      setUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
+      setUserReasonById((prev) => ({ ...prev, [userId]: '' }));
+      showToast(t('admin.users.restored'), 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Restore failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (auth.loading) {
     return (
       <div className="flex items-center justify-center py-20 text-slate-400">
@@ -362,6 +402,34 @@ export function AdminPage(): React.JSX.Element {
           <ClipboardList className="h-4 w-4" />
           {t('admin.requests.heading')}
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('reports')}
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
+            activeTab === 'reports'
+              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              : 'border-slate-800 bg-[#111623] text-slate-300'
+          }`}
+        >
+          <Flag className="h-4 w-4" />
+          {t('admin.reports.heading')}
+        </button>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('events')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
+              activeTab === 'events'
+                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                : 'border-slate-800 bg-[#111623] text-slate-300'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            {t('admin.events.heading')}
+          </button>
+        )}
 
         {isAdmin && (
           <button
@@ -847,6 +915,12 @@ export function AdminPage(): React.JSX.Element {
         </div>
       )}
 
+      {/* ABUSE REPORTS QUEUE */}
+      {activeTab === 'reports' && <AdminReportsPanel isAdmin={isAdmin} />}
+
+      {/* TEMPORARY EVENTS MODERATION */}
+      {activeTab === 'events' && isAdmin && <AdminEventsPanel />}
+
       {/* PLATFORM USERS */}
       {activeTab === 'users' && isAdmin && (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111623]">
@@ -856,34 +930,85 @@ export function AdminPage(): React.JSX.Element {
                 <th className="px-4 py-3">User</th>
                 <th className="px-4 py-3">Discord ID</th>
                 <th className="px-4 py-3">Platform Role</th>
+                <th className="px-4 py-3">Status & Moderation</th>
                 <th className="px-4 py-3">Joined</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
-              {users.map((u) => (
-                <tr key={u.id} className="hover:bg-slate-900/40">
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-100">{u.displayName || u.username}</div>
-                    <div className="text-[11px] text-slate-400">@{u.username}</div>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-slate-400">{u.discordId}</td>
-                  <td className="px-4 py-3">
-                    <select
-                      disabled={busyId === u.id}
-                      value={u.platformRole}
-                      onChange={(e) => void handleRoleChange(u.id, e.target.value as PlatformRole)}
-                      className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
-                    >
-                      <option value="user">user</option>
-                      <option value="reviewer">reviewer</option>
-                      <option value="admin">admin</option>
-                    </select>
-                  </td>
-                  <td className="px-4 py-3 text-slate-400">
-                    {new Date(u.createdAt).toLocaleDateString()}
-                  </td>
-                </tr>
-              ))}
+              {users.map((u) => {
+                const isSuspended = Boolean(u.suspendedAt);
+                const isSelf = u.id === auth.user?.id;
+                return (
+                  <tr key={u.id} className="hover:bg-slate-900/40">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-100">
+                          {u.displayName || u.username}
+                        </span>
+                        {isSuspended && (
+                          <span className="rounded bg-rose-950/70 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-300">
+                            {t('admin.moderation.statusSuspended')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-400">@{u.username}</div>
+                      {u.suspendedReason && (
+                        <div className="mt-0.5 text-[11px] text-rose-300">{u.suspendedReason}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-slate-400">{u.discordId}</td>
+                    <td className="px-4 py-3">
+                      <select
+                        disabled={busyId === u.id}
+                        value={u.platformRole}
+                        onChange={(e) => void handleRoleChange(u.id, e.target.value as PlatformRole)}
+                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="user">user</option>
+                        <option value="reviewer">reviewer</option>
+                        <option value="admin">admin</option>
+                      </select>
+                    </td>
+                    <td className="px-4 py-3">
+                      {!isSelf && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={userReasonById[u.id] ?? ''}
+                            onChange={(e) =>
+                              setUserReasonById((prev) => ({ ...prev, [u.id]: e.target.value }))
+                            }
+                            placeholder={t('admin.moderation.reasonPlaceholder')}
+                            className="w-40 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                          />
+                          {isSuspended ? (
+                            <button
+                              type="button"
+                              disabled={busyId === `user:${u.id}`}
+                              onClick={() => void handleRestoreUser(u.id)}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                            >
+                              {t('admin.users.restore')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyId === `user:${u.id}`}
+                              onClick={() => void handleSuspendUser(u.id, true)}
+                              className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                            >
+                              {t('admin.users.suspendAndPurge')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-400">
+                      {new Date(u.createdAt).toLocaleDateString()}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

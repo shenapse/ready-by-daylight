@@ -40,6 +40,7 @@ import {
 import type {
   AuthMeResponse,
   HumanStatusResponse,
+  PublicOrgFilterItem,
   PublicRulesetListItem,
   SandboxStateResponse,
 } from './types';
@@ -47,10 +48,11 @@ import type {
 const GAME_LOCALE_STORAGE_KEY = 'rbd:gameLocale';
 
 export interface CraftTarget {
-  kind: 'sandbox' | 'demo' | 'public';
+  kind: 'sandbox' | 'demo' | 'public' | 'event';
   orgSlug?: string;
   rulesetSlug?: string;
   versionTag?: string;
+  eventId?: string;
   nonce: number;
 }
 
@@ -94,6 +96,7 @@ export interface AppContextValue {
   dismissDemoRestoreIssue: () => void;
   dismissDemoStorageWarning: () => void;
   publicRulesets: PublicRulesetListItem[];
+  publicOrgs: PublicOrgFilterItem[];
   publicRulesetsLoading: boolean;
   refreshPublicRulesets: () => Promise<void>;
   craftTarget: CraftTarget | null;
@@ -220,6 +223,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const [publicRulesets, setPublicRulesets] = useState<PublicRulesetListItem[]>([]);
+  const [publicOrgs, setPublicOrgs] = useState<PublicOrgFilterItem[]>([]);
   const [publicRulesetsLoading, setPublicRulesetsLoading] = useState(false);
   const [craftTarget, setCraftTargetState] = useState<CraftTarget | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -251,8 +255,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const refreshPublicRulesets = useCallback(async () => {
     setPublicRulesetsLoading(true);
     try {
-      const list = await listPublicRulesets();
-      setPublicRulesets(list);
+      const { rulesets, organizations } = await listPublicRulesets({ status: 'all' });
+      setPublicRulesets(rulesets);
+      setPublicOrgs(organizations);
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 403) {
         markHumanRequired();
@@ -582,6 +587,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       dismissDemoRestoreIssue,
       dismissDemoStorageWarning,
       publicRulesets,
+      publicOrgs,
       publicRulesetsLoading,
       refreshPublicRulesets,
       craftTarget,
@@ -613,6 +619,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       dismissDemoRestoreIssue,
       dismissDemoStorageWarning,
       publicRulesets,
+      publicOrgs,
       publicRulesetsLoading,
       refreshPublicRulesets,
       craftTarget,

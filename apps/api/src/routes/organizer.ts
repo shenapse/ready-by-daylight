@@ -23,7 +23,7 @@ import {
   versionJson,
 } from '../db.js';
 import { ApiError, notFound, rateLimited, readJson } from '../http.js';
-import { ANY_MEMBER, findOrg, ORG_MANAGERS, requireOrgRole, requireUser } from '../middleware.js';
+import { ANY_MEMBER, findOrg, ORG_MANAGERS, requireActiveUser, requireOrgRole, requireUser } from '../middleware.js';
 import {
   changelogSchema,
   compileFor,
@@ -91,6 +91,7 @@ const orgRequestSchema = z.object({
 const orgRequestRoutes = new Hono<AppEnv>()
   .post('/', async (c) => {
     const user = await requireUser(c);
+    requireActiveUser(user);
     const input = await readJson(c, orgRequestSchema);
     const now = c.var.deps.now();
     const request = await c.env.DB.prepare(
@@ -200,7 +201,7 @@ async function organizationDetails(c: AppContext, org: OrgRow, role: OrgRole) {
       joinedAt: row.joined_at,
     })),
     rulesets: rulesets.results.map((row) => ({
-      ...rulesetModerationJson(row),
+      ...rulesetModerationJson(row, now),
       latestVersionTag: row.version_tag,
     })),
     ...(invites && { invites: invites.results.map(inviteJson) }),
@@ -457,6 +458,9 @@ const settingsSchema = z
       .strict(),
     allowDataDownload: z.boolean(),
     isListed: z.boolean(),
+    lifecycleMode: z.enum(['permanent', 'event']),
+    endsAt: z.number().int().positive().nullable(),
+    archived: z.boolean(),
     name: localizedNameSchema,
     description: localizedDescriptionSchema,
   })
@@ -547,16 +551,40 @@ const rulesetRoutes = new Hono<AppEnv>()
     const now = c.var.deps.now();
     const visibility = { ...effectiveVisibility(ruleset), ...input.visibility };
     visibility.allowDataDownload = input.allowDataDownload ?? visibility.allowDataDownload;
+    const nextLifecycleMode = input.lifecycleMode ?? ruleset.lifecycle_mode;
+    const nextEndsAt =
+      nextLifecycleMode === 'permanent'
+        ? null
+        : input.endsAt !== undefined
+          ? input.endsAt
+          : ruleset.ends_at;
+    if (nextLifecycleMode === 'event' && nextEndsAt === null) {
+      throw new ApiError(
+        400,
+        'ends_at_required',
+        'Event rulesets must specify an end date and time',
+      );
+    }
+    const nextArchivedAt =
+      input.archived === undefined
+        ? ruleset.archived_at
+        : input.archived
+          ? (ruleset.archived_at ?? now)
+          : null;
 
     const [updated] = await c.env.DB.batch<RulesetRow>([
       c.env.DB.prepare(
         `UPDATE rulesets SET visibility_config_json = ?, allow_data_download = ?, is_listed = ?,
+           lifecycle_mode = ?, ends_at = ?, archived_at = ?,
            name_json = ?, description_json = ?, updated_at = ?
          WHERE id = ? RETURNING *`,
       ).bind(
         JSON.stringify(visibility),
         Number(visibility.allowDataDownload),
         input.isListed === undefined ? ruleset.is_listed : Number(input.isListed),
+        nextLifecycleMode,
+        nextEndsAt,
+        nextArchivedAt,
         input.name === undefined ? ruleset.name_json : JSON.stringify(input.name),
         input.description === undefined
           ? ruleset.description_json
@@ -573,7 +601,7 @@ const rulesetRoutes = new Hono<AppEnv>()
         now,
       }),
     ]);
-    return c.json({ ruleset: rulesetModerationJson(updated!.results[0]!) });
+    return c.json({ ruleset: rulesetModerationJson(updated!.results[0]!, now) });
   })
 
   .get('/:orgSlug/rulesets/:rulesetSlug/versions', async (c) => {

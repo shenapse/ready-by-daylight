@@ -164,6 +164,16 @@ export async function requireUser(c: AppContext): Promise<UserRow> {
   return user;
 }
 
+export function requireActiveUser(user: UserRow): void {
+  if (user.suspended_at !== null) {
+    throw new ApiError(
+      403,
+      'user_suspended',
+      'Your account is suspended from creating or updating events',
+    );
+  }
+}
+
 export async function requirePlatformRole(
   c: AppContext,
   ...roles: PlatformRole[]

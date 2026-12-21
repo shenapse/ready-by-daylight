@@ -37,6 +37,7 @@ import { ChangelogEditor } from '../components/ChangelogEditor';
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
+import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
 import { useI18n } from '../i18n';
 import {
   acceptInvite,
@@ -66,7 +67,22 @@ import type {
   OrgRequestItem,
   OrgVersionItem,
   PreviewBundleResponse,
+  RulesetLifecycleMode,
 } from '../lib/types';
+
+function toDateTimeLocalValue(timestamp: number | null | undefined): string {
+  if (!timestamp) return '';
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromDateTimeLocalValue(value: string): number | null {
+  if (!value.trim()) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
 
 type OrgTab = 'publish' | 'hotfix' | 'visibility' | 'collaborators' | 'apikeys';
 
@@ -107,8 +123,8 @@ export function OrganizerPage(): React.JSX.Element {
   const [inviteTokenInput, setInviteTokenInput] = useState(initialInvite);
   const [acceptingInvite, setAcceptingInvite] = useState(false);
 
-  // Selected view: either an orgSlug or '__register__'
-  const [selectedView, setSelectedView] = useState<string>('__register__');
+  // Selected view: '__events__', an orgSlug, or '__register__'
+  const [selectedView, setSelectedView] = useState<string>('__events__');
   const [orgDetails, setOrgDetails] = useState<OrgDetailsResponse | null>(null);
   const [orgLoading, setOrgLoading] = useState(false);
   const [orgTab, setOrgTab] = useState<OrgTab>('publish');
@@ -170,6 +186,9 @@ export function OrganizerPage(): React.JSX.Element {
     allowDataDownload: false,
   });
   const [visListed, setVisListed] = useState(true);
+  const [visLifecycleMode, setVisLifecycleMode] = useState<RulesetLifecycleMode>('permanent');
+  const [visEndsAtInput, setVisEndsAtInput] = useState('');
+  const [visArchived, setVisArchived] = useState(false);
   const [savingVis, setSavingVis] = useState(false);
   const [rulesetVersions, setRulesetVersions] = useState<OrgVersionItem[]>([]);
   const [dumpVersion, setDumpVersion] = useState('');
@@ -215,6 +234,9 @@ export function OrganizerPage(): React.JSX.Element {
           setVisRulesetSlug(firstRs.slug);
           setVisPolicy(firstRs.visibility);
           setVisListed(firstRs.isListed);
+          setVisLifecycleMode(firstRs.lifecycleMode ?? 'permanent');
+          setVisEndsAtInput(toDateTimeLocalValue(firstRs.endsAt));
+          setVisArchived(Boolean(firstRs.archivedAt));
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to load organization.', 'error');
@@ -240,7 +262,12 @@ export function OrganizerPage(): React.JSX.Element {
 
   // Fetch org details when selectedView changes to an org slug
   useEffect(() => {
-    if (auth.authenticated && selectedView && selectedView !== '__register__') {
+    if (
+      auth.authenticated &&
+      selectedView &&
+      selectedView !== '__register__' &&
+      selectedView !== '__events__'
+    ) {
       void loadOrg(selectedView);
     }
   }, [auth.authenticated, selectedView, loadOrg]);
@@ -256,6 +283,9 @@ export function OrganizerPage(): React.JSX.Element {
     if (rs) {
       setVisPolicy(rs.visibility);
       setVisListed(rs.isListed);
+      setVisLifecycleMode(rs.lifecycleMode ?? 'permanent');
+      setVisEndsAtInput(toDateTimeLocalValue(rs.endsAt));
+      setVisArchived(Boolean(rs.archivedAt));
     }
     void listRulesetVersions(orgDetails.org.slug, visRulesetSlug)
       .then((versions) => {
@@ -521,12 +551,20 @@ export function OrganizerPage(): React.JSX.Element {
 
   const handleSaveVisibility = async () => {
     if (!orgDetails || !visRulesetSlug) return;
+    const endsAt = visLifecycleMode === 'event' ? fromDateTimeLocalValue(visEndsAtInput) : null;
+    if (visLifecycleMode === 'event' && endsAt === null) {
+      showToast(t('organizer.lifecycle.endsAtRequired'), 'error');
+      return;
+    }
     setSavingVis(true);
     try {
       await updateRulesetSettings(orgDetails.org.slug, visRulesetSlug, {
         visibility: visPolicy,
         allowDataDownload: visPolicy.allowDataDownload,
         isListed: visListed,
+        lifecycleMode: visLifecycleMode,
+        endsAt,
+        archived: visArchived,
       });
       showToast('Visibility settings saved.', 'success');
       await loadOrg(orgDetails.org.slug);
@@ -718,6 +756,19 @@ export function OrganizerPage(): React.JSX.Element {
 
       {/* Organization Switcher Pills */}
       <div className="flex gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setSelectedView('__events__')}
+          className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+            selectedView === '__events__'
+              ? 'border-violet-500 bg-violet-600 text-white'
+              : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
+          }`}
+        >
+          <Sparkles className="h-4 w-4" />
+          <span>{t('events.manager.tabLabel')}</span>
+        </button>
+
         {auth.memberships.map((m) => (
           <button
             key={m.orgId}
@@ -750,6 +801,9 @@ export function OrganizerPage(): React.JSX.Element {
           <span>{t('organizer.register.heading')}</span>
         </button>
       </div>
+
+      {/* TEMPORARY EVENTS VIEW (NO REVIEW REQUIRED) */}
+      {selectedView === '__events__' && <TemporaryEventsPanel />}
 
       {/* REGISTER ORGANIZATION & MY REQUESTS VIEW */}
       {selectedView === '__register__' && (
@@ -885,7 +939,7 @@ export function OrganizerPage(): React.JSX.Element {
       )}
 
       {/* ORGANIZATION MANAGEMENT DASHBOARD */}
-      {selectedView !== '__register__' && (
+      {selectedView !== '__register__' && selectedView !== '__events__' && (
         <div className="space-y-4">
           {orgLoading || !orgDetails ? (
             <div className="flex items-center justify-center py-14 text-slate-400">
@@ -1370,17 +1424,117 @@ export function OrganizerPage(): React.JSX.Element {
                         />
                         <span>{t('organizer.visibility.isListed')}</span>
                       </label>
+
+                      {/* Lifecycle & Archive settings */}
+                      <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-3.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-200">
+                            {t('organizer.lifecycle.heading')}
+                          </span>
+                          {(() => {
+                            const activeRs = orgDetails.rulesets.find(
+                              (r) => r.slug === visRulesetSlug,
+                            );
+                            if (!activeRs) return null;
+                            const isArch = activeRs.effectiveStatus === 'archived';
+                            return (
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  isArch
+                                    ? 'border border-amber-500/40 bg-amber-950/40 text-amber-200'
+                                    : 'border border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
+                                }`}
+                              >
+                                {isArch
+                                  ? t('explorer.status.archived')
+                                  : t('organizer.lifecycle.activeBadge')}
+                              </span>
+                            );
+                          })()}
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-[#111623] px-3 py-2 text-slate-200">
+                            <input
+                              type="radio"
+                              name="lifecycleMode"
+                              checked={visLifecycleMode === 'permanent'}
+                              onChange={() => setVisLifecycleMode('permanent')}
+                              className="accent-rose-500"
+                            />
+                            <span>{t('organizer.lifecycle.permanent')}</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-[#111623] px-3 py-2 text-slate-200">
+                            <input
+                              type="radio"
+                              name="lifecycleMode"
+                              checked={visLifecycleMode === 'event'}
+                              onChange={() => setVisLifecycleMode('event')}
+                              className="accent-rose-500"
+                            />
+                            <span>{t('organizer.lifecycle.event')}</span>
+                          </label>
+                        </div>
+
+                        {visLifecycleMode === 'event' && (
+                          <div>
+                            <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                              {t('organizer.lifecycle.endsAtLabel')}
+                            </label>
+                            <input
+                              type="datetime-local"
+                              value={visEndsAtInput}
+                              onChange={(e) => setVisEndsAtInput(e.target.value)}
+                              className="w-full rounded-lg border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100 focus:border-rose-500/70 focus:outline-none"
+                            />
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {t('organizer.lifecycle.endsAtHelp')}
+                            </p>
+                          </div>
+                        )}
+
+                        <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={visArchived}
+                            onChange={(e) => setVisArchived(e.target.checked)}
+                            className="h-4 w-4 rounded accent-amber-500"
+                          />
+                          <span>{t('organizer.lifecycle.manualArchive')}</span>
+                        </label>
+                      </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={savingVis || !visRulesetSlug}
-                      onClick={() => void handleSaveVisibility()}
-                      className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
-                    >
-                      {savingVis && <Loader2 className="h-4 w-4 animate-spin" />}
-                      <span>{t('organizer.visibility.save')}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingVis || !visRulesetSlug}
+                        onClick={() => void handleSaveVisibility()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                      >
+                        {savingVis && <Loader2 className="h-4 w-4 animate-spin" />}
+                        <span>{t('organizer.visibility.save')}</span>
+                      </button>
+
+                      {visRulesetSlug && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const origin =
+                              typeof window !== 'undefined' ? window.location.origin : '';
+                            const url = `${origin}/rules/${encodeURIComponent(orgDetails.org.slug)}/${encodeURIComponent(visRulesetSlug)}`;
+                            void navigator.clipboard
+                              .writeText(url)
+                              .then(() => showToast(t('explorer.share.copied'), 'success'))
+                              .catch(() => showToast(url, 'info'));
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:border-slate-500"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>{t('explorer.share.copyLink')}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Dump Balancing Data */}

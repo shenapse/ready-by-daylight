@@ -80,8 +80,17 @@ function AppShell(): React.JSX.Element {
       : []),
   ];
 
-  const isRouteActive = (to: string) =>
-    to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
+  const isRouteActive = (to: string) => {
+    if (to === '/') return pathname === '/' || /^\/e\/[^/]+\/craft$/.test(pathname);
+    if (to === '/rules') {
+      return (
+        pathname === '/rules' ||
+        pathname.startsWith('/rules/') ||
+        /^\/e\/[^/]+$/.test(pathname)
+      );
+    }
+    return pathname === to || pathname.startsWith(`${to}/`);
+  };
 
   return (
     <div className="min-h-dvh bg-[#090b10] text-slate-100">
@@ -299,12 +308,44 @@ const rootRoute = createRootRoute({
 const crafterRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { ruleset?: string; v?: string; event?: string } => ({
+    ruleset:
+      typeof search.ruleset === 'string' && search.ruleset.trim()
+        ? search.ruleset.trim()
+        : undefined,
+    v: typeof search.v === 'string' && search.v.trim() ? search.v.trim() : undefined,
+    event:
+      typeof search.event === 'string' && search.event.trim() ? search.event.trim() : undefined,
+  }),
+  component: BuildCrafterPage,
+});
+
+const eventExplorerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/e/$eventId',
+  component: BalancingExplorerPage,
+});
+
+const eventCrafterRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/e/$eventId/craft',
   component: BuildCrafterPage,
 });
 
 const explorerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/rules',
+  component: BalancingExplorerPage,
+});
+
+const explorerPermalinkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/rules/$orgSlug/$rulesetSlug',
+  validateSearch: (search: Record<string, unknown>): { v?: string } => ({
+    v: typeof search.v === 'string' && search.v.trim() ? search.v.trim() : undefined,
+  }),
   component: BalancingExplorerPage,
 });
 
@@ -329,6 +370,9 @@ const adminRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   crafterRoute,
   explorerRoute,
+  explorerPermalinkRoute,
+  eventExplorerRoute,
+  eventCrafterRoute,
   sandboxRoute,
   organizerRoute,
   adminRoute,
