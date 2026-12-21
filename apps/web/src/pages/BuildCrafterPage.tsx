@@ -114,9 +114,6 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
 
-  // Phones show one player of a team at a time (0 to 3)
-  const [mobileSquadTab, setMobileSquadTab] = useState(0);
-
   const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
   const [entityView, setEntityView] = useEntityView('crafter');
 
@@ -793,7 +790,9 @@ export function BuildCrafterPage(): React.JSX.Element {
           <div
             className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
             style={
-              entityView === 'icons' ? ({ '--solo-icons-cols': 7 } as React.CSSProperties) : undefined
+              entityView === 'icons'
+                ? ({ '--icons-weight': 7, '--icons-overhead': '4.3125rem' } as React.CSSProperties)
+                : undefined
             }
           >
             {renderCard({ role: 'killer' })}
@@ -806,46 +805,19 @@ export function BuildCrafterPage(): React.JSX.Element {
         )}
 
         {build.mode === 'survivor_squad' && (
-          <>
-            {/* Phones show one player at a time */}
-            <div
-              role="group"
-              aria-label={t('crafter.survivor.tabs')}
-              className="flex gap-1.5 md:hidden"
-            >
-              {build.survivors.map((_, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  aria-pressed={mobileSquadTab === idx}
-                  aria-label={t('crafter.survivor.heading', { index: idx + 1 })}
-                  onClick={() => setMobileSquadTab(idx)}
-                  className={`flex-1 rounded-xl border px-2 py-2 text-xs font-bold ${
-                    mobileSquadTab === idx
-                      ? 'border-sky-500 bg-sky-600 text-white'
-                      : 'border-slate-800 bg-[#111623] text-slate-300'
-                  }`}
-                >
-                  {t('crafter.survivor.short', { index: idx + 1 })}
-                </button>
-              ))}
-            </div>
-
-            <div
-              className={
-                entityView === 'icons' ? 'loadout-squad loadout-squad-icons' : 'loadout-squad'
-              }
-            >
-              {build.survivors.map((_, survivorIndex) => (
-                <div
-                  key={survivorIndex}
-                  className={mobileSquadTab === survivorIndex ? undefined : 'max-md:hidden'}
-                >
-                  {renderCard({ role: 'survivor', survivorIndex })}
-                </div>
-              ))}
-            </div>
-          </>
+          <div
+            className={
+              entityView === 'icons'
+                ? 'loadout-solo-icons space-y-3 sm:space-y-4'
+                : 'loadout-solo space-y-3 sm:space-y-4'
+            }
+          >
+            {build.survivors.map((_, survivorIndex) => (
+              <React.Fragment key={survivorIndex}>
+                {renderCard({ role: 'survivor', survivorIndex })}
+              </React.Fragment>
+            ))}
+          </div>
         )}
       </div>
 

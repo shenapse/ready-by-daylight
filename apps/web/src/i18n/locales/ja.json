@@ -70,7 +70,6 @@
   "crafter.survivor.heading": "サバイバー {{index}}",
   "crafter.survivor.short": "S{{index}}",
   "crafter.survivor.named": "{{player}} · {{name}}",
-  "crafter.survivor.tabs": "表示するプレイヤー",
   "crafter.survivor.againstKiller": "対面キラー（ルール適用対象・任意）",
   "crafter.survivor.anyKiller": "共通ルールのみ（キラー未指定）",
   "crafter.survivor.playerLabelPlaceholder": "プレイヤー名",
