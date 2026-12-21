@@ -152,10 +152,10 @@ describe('SandboxWorkspaceManager', () => {
   it('picks up edits, new files and deletions while watching', async () => {
     const manager = await openManager();
     await manager.startWatching();
-    await writeFile(join(dir, 'changelog/v1.2.0.md'), '---\nversion: "v1.2.0"\n---\nNew');
+    await writeFile(join(dir, 'changelog/v1.3.0.md'), '---\nversion: "v1.3.0"\n---\nNew');
+    await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.3.0'), 3000);
+    await rm(join(dir, 'changelog/v1.3.0.md'));
     await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.2.0'), 3000);
-    await rm(join(dir, 'changelog/v1.2.0.md'));
-    await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.1.0'), 3000);
   });
 });
 
@@ -835,8 +835,9 @@ describe('rbd CLI', () => {
     expect(first.stdout).toMatch(/^First publication/);
     expect(first.stdout).toMatch(/Newly allowed \(\d+\)[\s\S]*Unbreakable \[unbreakable\] absent -> allowed/);
     expect(first.stdout).toMatch(/acknowledgement of the newly allowed list and relaxed restrictions: ack-\d+-[0-9a-f]{16}/);
-    // The c-tier exception on a killer combination ban is a deliberate relaxation.
-    expect(first.stdout).toMatch(/Restrictions relaxed: combination bans lifted \(2\)[\s\S]*Killer combination: .*\[grim_embrace\+scourge_hook_pain_resonance\] ban lifted/);
+    expect(first.stdout).toContain('Survivor team combination: Bond + Kindred [bond+kindred] ban lifted (against The Ghoul)');
+    expect(first.stdout).toContain('Pool inclusions added\n  - killers: the_ghoul');
+    expect(first.stdout).toMatch(/Restrictions relaxed: combination bans lifted \(3\)[\s\S]*Killer combination: .*\[grim_embrace\+scourge_hook_pain_resonance\] ban lifted/);
 
     expect((await rbd('review', SAMPLE, dir)).stdout).toContain('Nothing becomes allowed');
     const manager = await openManager();

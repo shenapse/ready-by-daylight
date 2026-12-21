@@ -22,7 +22,7 @@ describe('examples/sample-league', () => {
   it('compiles without errors or warnings', () => {
     const result = compileRuleset(files, { catalog });
     expect(result.diagnostics).toEqual([]);
-    expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.1.0' });
+    expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.2.0' });
   });
 
   it('has its changelog in two languages', () => {

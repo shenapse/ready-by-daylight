@@ -1,7 +1,8 @@
 # Content this league has adopted. Nothing outside the pool can be allowed by general, tier or
 # killer rules; adopt newer content one entry at a time with the include_* lists.
 
-until_chapter: chapter_34        # Newer chapters join the pool at the next season break
+selected_from_catalog: "2026.12.1"
+until_chapter: chapter_34        # Later content needs an explicit inclusion
 
 exclude_chapters: []
 
@@ -22,4 +23,5 @@ disabled_offerings: []
 disabled_maps: []
 
 # Pool exceptions: content adopted despite the cutoff above.
-include_perks: []
+include_killers:
+  - the_ghoul                    # Trial the killer without adopting Chapter 35 add-ons

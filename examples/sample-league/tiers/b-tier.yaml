@@ -1,7 +1,13 @@
 tier: b-tier
 notes:
-  en: "Plays by the general rules, with Deadlock available to the Killer. Ultra Rare add-ons are banned."
-  ja: "共通ルールに準じますが、キラーは「デッドロック」を使用できます。ウルトラレアのアドオンは禁止です。"
+  en: "Deadlock is available. Ultra Rare add-ons are banned. Only against The Ghoul may the team bring both Bond and Kindred."
+  ja: "「デッドロック」は使用可能。ウルトラレアのアドオンは禁止です。チームで「絆」と「血族」を併用できるのはBティアではグール戦のみです。"
+
+survivor:
+  team_combo_perks_ban:
+    - perks: [bond, kindred]
+      except:
+        - killer: the_ghoul
 
 # Deadlock is allowed by an exception on the general ban.
 killer:

@@ -30,6 +30,24 @@ describe('demo sandbox', () => {
     expect(state.diff?.hasChanges).toBe(false);
   });
 
+  it('demonstrates pool, combination and team limits in the bundled league', async () => {
+    const state = demoSandboxState(createDemoWorkspace(await loadSampleLeague()));
+    expect(state.diagnostics).toEqual([]);
+    const { killers, pool } = state.ruleset!;
+    expect(pool.untilChapter).toBe('chapter_34');
+    expect(killers.the_ghoul!.status).toBe('allowed');
+    expect(killers.the_ghoul!.rules.killer_power_addons.outOfPool.length).toBeGreaterThan(0);
+    const pair = { perks: ['bond', 'kindred'] };
+    expect(killers.the_oni!.survivorTeamCombos).toContainEqual(expect.objectContaining(pair));
+    expect(killers.the_ghoul!.survivorTeamCombos).not.toContainEqual(expect.objectContaining(pair));
+    const copies = (slug: string) => {
+      const limits = killers[slug]!.teamConstraints;
+      return limits.perkRepetitionOverrides.borrowed_time ?? limits.maxPerkRepetition;
+    };
+    expect(copies('the_oni')).toBe(2);
+    expect(copies('the_trapper')).toBe(1);
+  });
+
   it('diffs edits against the sample and snapshots a new baseline', async () => {
     const sample = await loadSampleLeague();
     const edited = sample[NURSE]!.replace('flashlight: 1', 'flashlight: 0');

@@ -6,8 +6,8 @@ name:
   ja: "サンプルリーグ シーズン2"
 catalog_version: "2026.12.1"     # The game data this season is locked to
 description:
-  en: "Reference competitive ruleset: 4v1, best of two killers, one perk copy per Survivor team."
-  ja: "競技用リファレンスルールセット。4対1、サバイバーチーム内の同一パークは1つまで。"
+  en: "Chapter 34 pool plus The Ghoul. One copy of each survivor perk per team, except Borrowed Time (two outside C Tier)."
+  ja: "Chapter 34までのコンテンツにグールを追加。サバイバーの同一パークはチームで1つまで。Cティア以外では「与えられた猶予」のみ2つまで。"
 
 # What visitors can see. Tier details are public only when BOTH tier flags are true; otherwise
 # players just see the flattened rules for each killer.

@@ -4,6 +4,8 @@ notes:
   ja: "キラーは遅延パークを使用でき、サバイバーの回復アイテムは減少します。"
 
 team_constraints:
+  perk_repetition_overrides:
+    borrowed_time: 1             # Tighten the two-copy General allowance
   item_type_caps:
     med_kit: 1
 
