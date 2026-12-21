@@ -27,7 +27,7 @@ This replaces the retired machine API keys and `rbd publish`. The following stay
 | Retries | Rate limits, 5xx responses and lock contention are retried with backoff, up to 5 attempts per run. Queue-level retries go to the dead-letter queue. Invalid content fails the run without retrying. |
 | Pausing | A link pauses (`paused_reason`) and stops syncing when any of these happens: the responsible manager is removed or demoted, or no longer passes eligibility; the organization is suspended or archived; the installation is deleted or suspended; or the repository is removed from the installation. An admin can also pause every link of an organization. Resuming re-checks the caller, who becomes responsible. |
 | Missed webhooks | The existing hourly cron re-queues runs that are stuck for 30 minutes. It also checks up to 20 links that have not been checked for 50 minutes, compares their branch head (or latest release) with the last synced one, and queues a `recovery` run when they differ. It also purges expired grants, old deliveries, finished staging bundles, and quiet history older than 180 days. |
-| Audit | `github.link.create/update/delete/pause`, `github.sync.approve/reject`, `org.github_sync.pause_all`, `org.api_keys.retire`. Publications carry `{source:'github', runId, linkId, commitSha, repository}` in their audit metadata. |
+| Audit | `github.link.create/update/delete/pause`, `github.sync.approve/reject`, `org.github_sync.pause_all`. Publications carry `{source:'github', runId, linkId, commitSha, repository}` in their audit metadata. |
 
 ### Security model
 
@@ -97,14 +97,6 @@ If any of the five required secrets is missing, the GitHub tab shows that sync i
 
 For local development, put the same variable names in `apps/api/.dev.vars`. To receive webhooks locally, forward them with a tunnel (for example `smee` or `cloudflared`).
 
-## 4. Migrating an existing deployment
+## 4. Database setup
 
-1. Back up D1: `wrangler d1 export ready-by-daylight-db --remote --output backup.sql`.
-2. Apply the migrations: `pnpm exec wrangler d1 migrations apply ready-by-daylight-db --remote`. Migration `0002_github_app_sync.sql` does the following:
-   - Writes one `org.api_keys.retire` audit entry per organization that had active keys, then revokes those keys. The `org_api_keys` rows stay as history; nothing reads them any more.
-   - Rebuilds `ruleset_versions` so that `published_via` also accepts `'github'`. Existing versions, including those published `via 'api_key'`, are copied unchanged.
-   - Creates the `github_*` tables.
-3. Deploy the Worker and web build.
-4. Tell organizers:
-   - API keys and `rbd publish` are gone. The old endpoint answers `404`.
-   - They can link a repository in Organizer → GitHub, or keep uploading the zip from `rbd`.
+The [initial D1 schema](../apps/api/migrations/0001_initial.sql) includes the GitHub sync tables and the `github` publication source. Apply it to a fresh database before deploying the Worker. See the [development setup](../README.md#5-run-cloudflare-production-stack-locally) for older databases.

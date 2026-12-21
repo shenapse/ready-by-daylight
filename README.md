@@ -117,6 +117,8 @@ pnpm dev:api
 pnpm dev:web
 ```
 
+The initial D1 schema includes GitHub sync and Remote MCP. Wrangler skips `0001_initial.sql` if an earlier version is already recorded. For an older development database, keep a backup and use a fresh local state directory (pass the same `--persist-to` directory to both `wrangler d1 migrations apply` and `wrangler dev`). To keep existing data in place, use the migrations from commit `474b693` to apply only missing migrations before switching to this revision. Databases with all three migrations from that commit already have the required tables.
+
 ### 6. Optional: Sync External WebP Game Iconography
 
 To keep the repository MIT-clean, binary game icons are gitignored and procedural DbD SVG emblems are rendered automatically as fallbacks. To use the game's icons instead:

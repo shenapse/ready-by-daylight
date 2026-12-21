@@ -1024,12 +1024,11 @@ describe('publication conflicts', () => {
   });
 });
 
-describe('migration 0002', () => {
-  it('retires active API keys and keeps every existing version', () => {
+describe('initial publication schema', () => {
+  it('accepts GitHub publications, rejects retired API keys and cascades deletions', () => {
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
     const db = new DatabaseSync(':memory:');
-    const migration = (name: string) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
-    db.exec(migration('0001_initial.sql'));
+    db.exec(readFileSync(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8'));
     db.exec(`
       INSERT INTO users (id, discord_id, discord_username, created_at, updated_at) VALUES ('u1', '1', 'owner', 1, 1);
       INSERT INTO organizations (id, slug, name, owner_user_id, created_at, updated_at) VALUES ('o1', 'league', 'League', 'u1', 1, 1);
@@ -1038,30 +1037,14 @@ describe('migration 0002', () => {
       INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash, source_bundle_r2_key,
         compiled_ir_r2_key, published_by_user_id, published_via, created_at)
         VALUES ('v1', 'r1', 'v1.0.0', 1, 'h1', 's1', 'c1', 'u1', 'web_upload', 1),
-               ('v2', 'r1', 'v1.1.0', 2, 'h2', 's2', 'c2', 'u1', 'api_key', 2);
-      INSERT INTO org_api_keys (id, org_id, name, key_prefix, key_hash, created_by_user_id, expires_at, created_at, revoked_at)
-        VALUES ('k1', 'o1', 'active', 'rbd_live_a', 'hash1', 'u1', 9999999999999, 1, NULL),
-               ('k2', 'o1', 'old', 'rbd_live_b', 'hash2', 'u1', 9999999999999, 1, 5);
+               ('v2', 'r1', 'v1.1.0', 2, 'h2', 's2', 'c2', 'u1', 'github', 2);
     `);
-    const before = db.prepare('SELECT * FROM ruleset_versions ORDER BY id').all();
-    db.exec(migration('0002_github_app_sync.sql'));
-
-    expect(db.prepare('SELECT * FROM ruleset_versions ORDER BY id').all()).toEqual(before);
-    const keys = db.prepare('SELECT id, revoked_at FROM org_api_keys ORDER BY id').all() as Json[];
-    expect(keys[0].revoked_at).toBeGreaterThan(1_700_000_000_000);
-    expect(keys[1].revoked_at).toBe(5);
-    const audit = db.prepare('SELECT action, target_id, metadata_json FROM audit_logs').all() as Json[];
-    expect(audit).toMatchObject([{ action: 'org.api_keys.retire', target_id: 'o1' }]);
-    expect(JSON.parse(audit[0].metadata_json)).toMatchObject({ revokedCount: 1 });
-    db.exec(`INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
-      source_bundle_r2_key, compiled_ir_r2_key, published_via, created_at)
-      VALUES ('v3', 'r1', 'v1.2.0', 3, 'h3', 's3', 'c3', 'github', 3)`);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(() =>
       db.exec(`INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
         source_bundle_r2_key, compiled_ir_r2_key, published_via, created_at)
-        VALUES ('v4', 'r1', 'v1.3.0', 4, 'h4', 's4', 'c4', 'nonsense', 4)`),
+        VALUES ('v4', 'r1', 'v1.3.0', 4, 'h4', 's4', 'c4', 'api_key', 4)`),
     ).toThrow(/CHECK/);
-    // Cascades from rulesets still work after the rebuild.
     db.exec("DELETE FROM rulesets WHERE id = 'r1'");
     expect(db.prepare('SELECT COUNT(*) AS n FROM ruleset_versions').get()).toEqual({ n: 0 });
   });

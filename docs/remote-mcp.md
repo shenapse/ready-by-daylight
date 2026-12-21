@@ -95,7 +95,7 @@ The token, registration, revocation and metadata endpoints allow CORS from any o
 
 ## 6. Operations
 
-- Apply migration `apps/api/migrations/0003_remote_mcp_drafts.sql` (`wrangler d1 migrations apply ready-by-daylight-db --remote`). It only adds tables (`ruleset_drafts`, `mcp_tokens`, `oauth_clients`, `oauth_authorization_codes`, `mcp_oauth_tokens`, `r2_pending_deletions`) and two triggers on `ruleset_drafts`.
+- Initialize a fresh D1 database with [the initial schema](../apps/api/migrations/0001_initial.sql) before deployment. It includes the draft and OAuth tables and both R2 cleanup triggers. See the [development setup](../README.md#5-run-cloudflare-production-stack-locally) for older databases.
 - **Set `PUBLIC_BASE_URL`** to the public origin (e.g. `https://rbd.example.com`). It is the OAuth issuer and resource identifier: clients reject metadata whose `issuer` differs from the URL they fetched, and tokens are bound to `<PUBLIC_BASE_URL>/api/mcp`.
 - `wrangler.jsonc` runs the Worker first for `/.well-known/*` (OAuth discovery) besides `/api/*`. `/oauth/consent` is a page of the web app.
 - Draft zips live in the existing R2 bucket under `orgs/<orgId>/drafts/<draftId>/`.

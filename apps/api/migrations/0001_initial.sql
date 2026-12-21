@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS ruleset_versions (
   compiled_ir_r2_key TEXT NOT NULL,
   hotfix_json TEXT,
   published_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-  published_via TEXT NOT NULL CHECK (published_via IN ('web_upload', 'hotfix', 'api_key', 'seed')),
+  published_via TEXT NOT NULL CHECK (published_via IN ('web_upload', 'hotfix', 'seed', 'github')),
   hidden_at INTEGER,
   hidden_reason TEXT,
   hidden_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -193,23 +193,6 @@ CREATE TABLE IF NOT EXISTS ruleset_versions (
 
 CREATE INDEX IF NOT EXISTS idx_ruleset_versions_ruleset ON ruleset_versions(ruleset_id, version_number DESC);
 CREATE INDEX IF NOT EXISTS idx_ruleset_versions_visible ON ruleset_versions(ruleset_id, hidden_at, version_number DESC);
-
-CREATE TABLE IF NOT EXISTS org_api_keys (
-  id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  ruleset_id TEXT REFERENCES rulesets(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  key_prefix TEXT NOT NULL,
-  key_hash TEXT NOT NULL UNIQUE,
-  created_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  expires_at INTEGER NOT NULL,
-  min_interval_seconds INTEGER NOT NULL DEFAULT 300,
-  last_used_at INTEGER,
-  revoked_at INTEGER,
-  created_at INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_org_api_keys_org ON org_api_keys(org_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS ephemeral_rulesets (
   id TEXT PRIMARY KEY,
@@ -273,3 +256,269 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+
+-- GitHub App sync
+
+-- What is known about installations of the GitHub App, from user grants and installation webhooks.
+CREATE TABLE IF NOT EXISTS github_installations (
+  installation_id INTEGER PRIMARY KEY,
+  account_login TEXT NOT NULL DEFAULT '',
+  account_id INTEGER,
+  account_type TEXT NOT NULL DEFAULT '',
+  suspended_at INTEGER,
+  deleted_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- Repositories that a user proved access to through GitHub (user-to-server OAuth), for one
+-- organization, for a short time. The user's GitHub token is used once and never stored.
+CREATE TABLE IF NOT EXISTS github_access_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  github_user_id INTEGER NOT NULL,
+  github_login TEXT NOT NULL,
+  -- JSON array of { installationId, repositoryId, fullName, defaultBranch, private }.
+  repositories_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_github_grants_user
+  ON github_access_grants(user_id, org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_github_grants_expiry ON github_access_grants(expires_at);
+
+-- One GitHub source per ruleset. Soft-deleted (`deleted_at`) so that its sync history stays.
+CREATE TABLE IF NOT EXISTS github_ruleset_links (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  -- The ruleset may not exist yet: its first sync creates it, like a first web upload.
+  ruleset_slug TEXT NOT NULL,
+  installation_id INTEGER NOT NULL,
+  repository_id INTEGER NOT NULL,
+  -- For display only; refreshed on every sync. The repository is identified by its ID.
+  repository_full_name TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  directory TEXT NOT NULL DEFAULT '',
+  trigger_event TEXT NOT NULL CHECK (trigger_event IN ('push', 'release')),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  paused_reason TEXT,
+  paused_at INTEGER,
+  -- The owner or manager accountable for automatic publications; re-checked before every sync.
+  responsible_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  linked_github_login TEXT NOT NULL DEFAULT '',
+  last_synced_sha TEXT,
+  last_synced_tree_sha TEXT,
+  last_synced_at INTEGER,
+  last_version_id TEXT,
+  last_release_tag TEXT,
+  last_release_published_at INTEGER,
+  last_checked_at INTEGER,
+  last_error_code TEXT,
+  last_error_message TEXT,
+  -- A lease, so that one link is never synced by two consumers at once.
+  lock_run_id TEXT,
+  lock_expires_at INTEGER,
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_github_links_ruleset
+  ON github_ruleset_links(org_id, ruleset_slug) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_github_links_repository
+  ON github_ruleset_links(repository_id, installation_id);
+CREATE INDEX IF NOT EXISTS idx_github_links_check
+  ON github_ruleset_links(enabled, last_checked_at);
+
+CREATE TABLE IF NOT EXISTS github_sync_runs (
+  id TEXT PRIMARY KEY,
+  link_id TEXT NOT NULL REFERENCES github_ruleset_links(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK (source IN ('push', 'release', 'manual', 'recovery')),
+  delivery_id TEXT,
+  -- The SHA named by the event; `commit_sha` is the SHA actually fetched (pinned when processed).
+  event_sha TEXT,
+  commit_sha TEXT,
+  tree_sha TEXT,
+  release_tag TEXT,
+  release_published_at INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'published', 'unchanged',
+    'awaiting_approval', 'superseded', 'failed', 'rejected', 'cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  diagnostics_json TEXT,
+  version_tag TEXT,
+  version_id TEXT,
+  -- The live version that the review and approval were computed against.
+  base_version_id TEXT,
+  approval_reasons_json TEXT,
+  review_json TEXT,
+  diff_json TEXT,
+  staging_r2_key TEXT,
+  commit_message TEXT,
+  requested_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  decided_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  decided_at INTEGER,
+  superseded_by_run_id TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_github_runs_delivery
+  ON github_sync_runs(link_id, delivery_id) WHERE delivery_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_github_runs_link ON github_sync_runs(link_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_github_runs_status ON github_sync_runs(status, updated_at);
+
+-- Webhook deliveries already accepted (GitHub may redeliver). Purged after a week by the cron.
+CREATE TABLE IF NOT EXISTS github_webhook_deliveries (
+  delivery_id TEXT PRIMARY KEY,
+  event TEXT NOT NULL,
+  received_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_github_deliveries_received ON github_webhook_deliveries(received_at);
+
+-- Remote MCP drafts, OAuth and R2 cleanup
+-- - `ruleset_drafts` holds one shared, persistent draft per organization ruleset (also for a ruleset
+--   that has not been published yet). The files live in R2 as one zip per revision; D1 keeps the
+--   revision for optimistic concurrency. A draft is never public and never becomes a version by
+--   itself: an organizer publishes it through the usual web preview and review.
+-- - `mcp_tokens` are per-user bearer tokens for `POST /api/mcp`, each bound to one ruleset draft of
+--   one organization, with `read` or `edit` access. Only a SHA-256 hash is stored. They cannot
+--   publish, change settings or reach any other route. A row is also the grant behind an OAuth
+--   connection (`client_id` set, no `token_hash`): the client then holds short-lived access tokens and
+--   rotating refresh tokens (`mcp_oauth_tokens`) instead of the token itself.
+-- - `oauth_clients` and `oauth_authorization_codes` implement the OAuth 2.1 authorization server that
+--   the MCP authorization specification asks for (dynamic client registration, PKCE, single-use codes).
+-- - `r2_pending_deletions` lists R2 objects to delete. Triggers add a draft's zip when the draft row
+--   goes away by any route (discard, or the cascade of an organization deletion) or moves to a new
+--   revision, and the hourly cron deletes the objects. A revision being written is listed before it is
+--   uploaded and taken off when the row that uses it is committed, so a failed or lost write is
+--   cleaned up as well.
+
+CREATE TABLE IF NOT EXISTS ruleset_drafts (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  -- A slug rather than a ruleset ID, so that a ruleset can be drafted before its first publication.
+  ruleset_slug TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  files_r2_key TEXT NOT NULL,
+  -- The live version the draft started from (NULL for a new ruleset). When another version becomes
+  -- live later, the draft is reported as based on an older version.
+  base_version_id TEXT,
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  updated_via TEXT NOT NULL CHECK (updated_via IN ('create', 'mcp', 'reset')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (org_id, ruleset_slug)
+);
+
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  ruleset_slug TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  access TEXT NOT NULL CHECK (access IN ('read', 'edit')),
+  -- The first characters of the token, so that people can tell their tokens apart.
+  -- NULL for OAuth grants.
+  token_prefix TEXT,
+  token_hash TEXT UNIQUE,
+  -- The OAuth client that the grant was given to; NULL for a token created on the Organizer page.
+  client_id TEXT REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  revoked_at INTEGER,
+  revoked_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  CHECK ((client_id IS NULL) = (token_hash IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_org ON mcp_tokens (org_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens (user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_client ON mcp_tokens (client_id) WHERE client_id IS NOT NULL;
+
+-- OAuth clients. All are public clients: they prove themselves with PKCE, never with a secret.
+-- `cimd`: the ID is the HTTPS URL of a Client ID Metadata Document, fetched and cached here.
+-- `dcr`: registered by the client itself (RFC 7591). Unused clients are removed by the cron.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('cimd', 'dcr')),
+  client_name TEXT NOT NULL,
+  client_uri TEXT,
+  redirect_uris_json TEXT NOT NULL,
+  -- `cimd`: when the cached document must be fetched again.
+  metadata_expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+
+-- Approved authorization requests, exchanged once for tokens within minutes.
+CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
+  code_hash TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  ruleset_slug TEXT NOT NULL,
+  access TEXT NOT NULL CHECK (access IN ('read', 'edit')),
+  grant_days INTEGER NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  -- The grant the code was exchanged for, revoked if the code is presented again.
+  grant_id TEXT,
+  created_at INTEGER NOT NULL
+);
+
+-- Tokens issued to OAuth clients; only hashes are stored. A refresh token is used once: the
+-- exchange marks it used, and presenting it again revokes the whole grant.
+CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL REFERENCES mcp_tokens(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_grant ON mcp_oauth_tokens (grant_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_expiry ON mcp_oauth_tokens (expires_at);
+
+CREATE TABLE IF NOT EXISTS r2_pending_deletions (
+  r2_key TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  -- Not deleted before this time (epoch ms): gives a write in progress time to commit.
+  not_before INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_r2_pending_deletions_due ON r2_pending_deletions (not_before);
+
+-- Fires for every deletion, including the cascade when an organization row is deleted.
+CREATE TRIGGER IF NOT EXISTS ruleset_drafts_release_files AFTER DELETE ON ruleset_drafts
+BEGIN
+  INSERT INTO r2_pending_deletions (r2_key, reason, not_before, created_at)
+  VALUES (OLD.files_r2_key, 'draft_deleted', 0, CAST(unixepoch('subsec') * 1000 AS INTEGER))
+  ON CONFLICT (r2_key) DO UPDATE SET not_before = 0, reason = excluded.reason;
+END;
+
+CREATE TRIGGER IF NOT EXISTS ruleset_drafts_release_old_revision AFTER UPDATE OF files_r2_key ON ruleset_drafts
+WHEN OLD.files_r2_key <> NEW.files_r2_key
+BEGIN
+  INSERT INTO r2_pending_deletions (r2_key, reason, not_before, created_at)
+  -- Kept for ten minutes, for requests still reading the revision they started with.
+  VALUES (OLD.files_r2_key, 'draft_superseded', CAST(unixepoch('subsec') * 1000 AS INTEGER) + 600000,
+    CAST(unixepoch('subsec') * 1000 AS INTEGER))
+  ON CONFLICT (r2_key) DO UPDATE SET not_before = excluded.not_before, reason = excluded.reason;
+END;

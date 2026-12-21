@@ -80,8 +80,7 @@ export interface ServiceContext {
 export type PlatformRole = 'user' | 'reviewer' | 'admin';
 export type OrgRole = 'owner' | 'admin' | 'editor';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
-/** `api_key` is history only: versions published with the retired machine API keys. */
-export type PublishedVia = 'web_upload' | 'hotfix' | 'api_key' | 'seed' | 'github';
+export type PublishedVia = 'web_upload' | 'hotfix' | 'seed' | 'github';
 export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
 export type RulesetLifecycleMode = 'permanent' | 'event';
 export type RulesetEffectiveStatus = 'active' | 'archived';
