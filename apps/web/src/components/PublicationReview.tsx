@@ -191,11 +191,7 @@ function LimitList({ limits, locale }: { limits: ReviewLimitRelaxation[]; locale
   const label = ({ limit, key }: ReviewLimitRelaxation): string => {
     if (key === undefined) return t(`review.limit.${limit}`);
     const name =
-      limit === 'perk_repetition'
-        ? perkLabel(key, locale)
-        : limit === 'item_type_cap'
-          ? t(`explorer.itemType.${key}`)
-          : t(`explorer.perkTag.${key}`);
+      limit === 'perk_repetition' ? perkLabel(key, locale) : t(`explorer.itemType.${key}`);
     return t(`review.limit.${limit}`, { name });
   };
   const value = (limit: number | null) => (limit === null ? t('review.limit.none') : String(limit));

@@ -154,7 +154,7 @@ assignments:
   };
 }
 
-const STARTER_LIMITS = 'team_constraints:\n  max_perk_repetition: 1\n  item_type_caps: { med_kit: 2, toolbox: 1 }\n  individual_perk_tag_caps: { exhaustion: 1 }\n';
+const STARTER_LIMITS = 'team_constraints:\n  max_perk_repetition: 1\n  item_type_caps: { med_kit: 2, toolbox: 1 }\n';
 
 const MAIN = '/api/orgs/night-league/rulesets/main';
 const PUBLIC_MAIN = '/api/public/rulesets/night-league/main';

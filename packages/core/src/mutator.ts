@@ -498,8 +498,6 @@ export interface TeamConstraintsPatch {
   maxPerkRepetition?: number | null;
   perkRepetitionOverrides?: Record<string, number | null>;
   itemTypeCaps?: Record<string, number | null>;
-  teamPerkTagCaps?: Record<string, number | null>;
-  individualPerkTagCaps?: Record<string, number | null>;
 }
 
 export function mutateTeamConstraints(
@@ -516,8 +514,6 @@ export function mutateTeamConstraints(
   const groups = {
     perk_repetition_overrides: patch.perkRepetitionOverrides,
     item_type_caps: patch.itemTypeCaps,
-    team_perk_tag_caps: patch.teamPerkTagCaps,
-    individual_perk_tag_caps: patch.individualPerkTagCaps,
   };
   const limits = [
     patch.maxPerkRepetition,

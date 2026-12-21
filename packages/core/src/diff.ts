@@ -229,8 +229,6 @@ function flattenConstraints(constraints: TeamConstraintValues | undefined): Map<
   const groups = {
     perk_repetition_overrides: constraints.perkRepetitionOverrides,
     item_type_caps: constraints.itemTypeCaps,
-    team_perk_tag_caps: constraints.teamPerkTagCaps,
-    individual_perk_tag_caps: constraints.individualPerkTagCaps,
   };
   for (const [group, values] of Object.entries(groups)) {
     for (const [name, limit] of Object.entries(values)) flat.set(`${group}.${name}`, limit);

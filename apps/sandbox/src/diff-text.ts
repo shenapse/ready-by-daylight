@@ -201,8 +201,6 @@ export function formatPublicationReview(review: PublicationReview, locale = 'en'
     max_perk_repetition: 'Copies of one perk per team',
     perk_repetition: 'Copies per team of',
     item_type_cap: 'Items per team of type',
-    team_perk_tag_cap: 'Perks per team tagged',
-    individual_perk_tag_cap: 'Perks per survivor tagged',
   } as const;
   const limitValue = (value: number | null) => (value === null ? 'no limit' : String(value));
   const limit = ({ limit: kind, key, from, to, killers, baseline, causes }: PublicationReview['relaxedLimits'][number]): string[] => {

@@ -162,7 +162,6 @@ class BuildCheck {
     const perks = this.#perks(slot.perks, owner, 'survivor_perks', scope);
     if (scope) {
       this.#combos(scope.survivorCombos, perks, 'combo_banned', `Survivor ${survivorIndex + 1}`);
-      this.#tagCaps(scope, perks, 'individual');
     }
 
     const item = slot.item ? lookup(this.catalog.items, slot.item) : undefined;
@@ -385,31 +384,6 @@ class BuildCheck {
         {
           related: items.map((item) => item.slotRef),
           provenance: constraintSource(limits, `item_type_caps.${itemType}`),
-        },
-      );
-    }
-    this.#tagCaps(scope, allPerks, 'team');
-  }
-
-  #tagCaps(scope: EffectiveScope, placed: PlacedEntity[], reach: 'team' | 'individual'): void {
-    const { teamConstraints: limits } = scope;
-    const caps = reach === 'team' ? limits.teamPerkTagCaps : limits.individualPerkTagCaps;
-    for (const [tag, limit] of Object.entries(caps)) {
-      const tagged = placed.filter(({ slug }) =>
-        (lookup(this.catalog.perks, slug)?.tags as string[] | undefined)?.includes(tag),
-      );
-      if (limit === undefined || tagged.length <= limit) continue;
-      this.#add(
-        reach === 'team' ? 'team_perk_tag_cap_exceeded' : 'individual_perk_tag_cap_exceeded',
-        tagged[limit]!.slotRef,
-        [...new Set(tagged.map((perk) => perk.slug))],
-        { tag, count: tagged.length, limit },
-        reach === 'team'
-          ? 'The team uses {{count}} {{tag}} perks; the limit is {{limit}}.'
-          : 'One Survivor uses {{count}} {{tag}} perks; the limit is {{limit}}.',
-        {
-          related: tagged.map((perk) => perk.slotRef),
-          provenance: constraintSource(limits, `${reach}_perk_tag_caps.${tag}`),
         },
       );
     }

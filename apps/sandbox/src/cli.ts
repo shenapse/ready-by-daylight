@@ -385,8 +385,6 @@ function formatExplanation(explanation: KillerExplanation): string {
       max_perk_repetition: teamConstraints.maxPerkRepetition,
       perk_repetition_overrides: teamConstraints.perkRepetitionOverrides,
       item_type_caps: teamConstraints.itemTypeCaps,
-      team_perk_tag_caps: teamConstraints.teamPerkTagCaps,
-      individual_perk_tag_caps: teamConstraints.individualPerkTagCaps,
     }[group!];
     const value = typeof values === 'object' ? (values as Record<string, number>)[item!] : values;
     return `  ${key}: ${value} - ${source(entry)}`;

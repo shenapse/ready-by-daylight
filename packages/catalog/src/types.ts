@@ -46,26 +46,6 @@ export const ITEM_TYPES = [
 ] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
-export const PERK_TAGS = [
-  'exhaustion',
-  'boon',
-  'hex',
-  'scourge_hook',
-  'teamwork',
-  'invocation',
-  'obsession',
-  'aura',
-  'endgame',
-  'haste',
-  'stealth',
-  'healing',
-  'gen_speed',
-  'gen_regression',
-  'gen_block',
-  'second_chance',
-] as const;
-export type PerkTag = (typeof PERK_TAGS)[number];
-
 export type OfferingCategory =
   | 'map'
   | 'ward'
@@ -129,7 +109,6 @@ export interface PerkEntity {
   ownerSlug?: string;
   chapterSlug: string;
   releaseDate: string;
-  tags: PerkTag[];
   names: Record<string, string>;
   legacyBbdId?: string;
   iconKey?: string;

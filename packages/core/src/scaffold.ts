@@ -58,8 +58,6 @@ team_constraints:
   item_type_caps:
     med_kit: 2
     toolbox: 1
-  individual_perk_tag_caps:
-    exhaustion: 1
 
 survivor:
   perks:

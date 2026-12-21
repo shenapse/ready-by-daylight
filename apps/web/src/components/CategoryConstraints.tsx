@@ -73,7 +73,6 @@ export function CategoryConstraints({
   if (category === 'survivor_perks') {
     const { maxPerkRepetition, perkRepetitionOverrides } = constraints;
     const { perks } = getCatalog();
-    const tagName = (tag: string) => t(`explorer.perkTag.${tag}`);
     const perkName = (slug: string) =>
       perks[slug] ? resolveEntityName(perks[slug], gameLocale) : slug;
     content = (
@@ -106,14 +105,6 @@ export function CategoryConstraints({
               />
             ),
           }))}
-        />
-        <CapList
-          title={t('explorer.constraints.teamTagCaps')}
-          caps={caps(constraints.teamPerkTagCaps, tagName)}
-        />
-        <CapList
-          title={t('explorer.constraints.individualTagCaps')}
-          caps={caps(constraints.individualPerkTagCaps, tagName)}
         />
       </>
     );
