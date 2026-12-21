@@ -882,6 +882,167 @@ describe('administration', () => {
   });
 });
 
+describe('admin moderation', () => {
+  it('restricts moderation endpoints to admins', async () => {
+    await createPublishedRuleset();
+    const reviewer = await login('reviewer');
+    const applicant = await login('applicant', 'other');
+    const orgRow = sqlite.prepare("SELECT id FROM organizations WHERE slug = 'night-league'").get() as { id: string };
+    const rsRow = sqlite.prepare("SELECT id FROM rulesets WHERE slug = 'main'").get() as { id: string };
+    const verRow = sqlite.prepare("SELECT id FROM ruleset_versions WHERE version_tag = 'v1.0.0'").get() as { id: string };
+
+    for (const client of [reviewer, applicant]) {
+      await client.get('/api/admin/organizations', 403);
+      await client.post(`/api/admin/organizations/${orgRow.id}/suspend`, { reason: 'abuse' }, 403);
+      await client.post(`/api/admin/organizations/${orgRow.id}/restore`, {}, 403);
+      await client.post(`/api/admin/organizations/${orgRow.id}/revoke-api-keys`, {}, 403);
+      await client.call('PATCH', `/api/admin/rulesets/${rsRow.id}/moderation`, {
+        body: { status: 'hidden', reason: 'abuse' },
+        status: 403,
+      });
+      await client.get(`/api/admin/rulesets/${rsRow.id}/versions`, 403);
+      await client.call('PATCH', `/api/admin/rulesets/${rsRow.id}/versions/${verRow.id}/moderation`, {
+        body: { hidden: true, reason: 'abuse' },
+        status: 403,
+      });
+    }
+  });
+
+  it('suspends and restores organizations, revoking API keys and invites', async () => {
+    const owner = await createPublishedRuleset();
+    const admin = await login('admin');
+    const player = await visitor();
+    const { apiKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'Bot' }, 201);
+    const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);
+
+    const { organizations } = await admin.get('/api/admin/organizations');
+    expect(organizations).toHaveLength(1);
+    const orgId = organizations[0].id as string;
+    expect(organizations[0].activeApiKeyCount).toBe(1);
+
+    await admin.post(`/api/admin/organizations/${orgId}/suspend`, { reason: '' }, 400);
+    const suspended = await admin.post(`/api/admin/organizations/${orgId}/suspend`, {
+      reason: 'Phishing links',
+    });
+    expect(suspended).toMatchObject({ revokedApiKeys: 1, revokedInvites: 1 });
+    expect(suspended.org.suspendedReason).toBe('Phishing links');
+    await admin.post(`/api/admin/organizations/${orgId}/suspend`, { reason: 'again' }, 409);
+
+    // Public endpoints hide the suspended organization.
+    expect((await player.get('/api/public/rulesets')).rulesets).toEqual([]);
+    await player.get(PUBLIC_MAIN, 404);
+    await player.get(`${PUBLIC_MAIN}/versions/v1.0.0/export`, 404);
+
+    // Organizer writes and API-key publishing are blocked.
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' }, 403);
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } }, 403);
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { isListed: true }, status: 403 });
+    await owner.post('/api/orgs/night-league/api-keys', { name: 'New' }, 403);
+    await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 403);
+    const invitee = await login('collaborator', 'late');
+    await invitee.post(`/api/invites/${inviteToken}/accept`, undefined, 403);
+    const keyRes = await new Client().raw('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files: bundle(), versionTag: 'v2' },
+    });
+    expect(keyRes.status).toBe(401);
+
+    // Restore brings the org back, while previously revoked API keys remain invalid.
+    const restored = await admin.post(`/api/admin/organizations/${orgId}/restore`, { reason: 'Cleared' });
+    expect(restored.org.suspendedAt).toBeNull();
+    await admin.post(`/api/admin/organizations/${orgId}/restore`, {}, 409);
+    expect((await player.get('/api/public/rulesets')).rulesets).toHaveLength(1);
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' });
+    const oldKeyAfterRestore = await new Client().raw('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files: bundle(), versionTag: 'v3' },
+    });
+    expect(oldKeyAfterRestore.status).toBe(401);
+
+    // Standalone revoke-api-keys works on active orgs.
+    const { apiKey: freshKey } = await owner.post('/api/orgs/night-league/api-keys', { name: 'Bot2' }, 201);
+    const revoked = await admin.post(`/api/admin/organizations/${orgId}/revoke-api-keys`, {
+      reason: 'Compromised token',
+    });
+    expect(revoked).toEqual({ ok: true, revokedCount: 1 });
+    const revokedKeyRes = await new Client().raw('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${freshKey}` },
+      body: { files: bundle(), versionTag: 'v3' },
+    });
+    expect(revokedKeyRes.status).toBe(401);
+
+    const { auditLogs } = await admin.get('/api/admin/audit-logs');
+    expect(auditLogs.map((l: Json) => l.action)).toEqual(
+      expect.arrayContaining(['org.suspend', 'org.restore', 'org.api_keys.revoke_all']),
+    );
+  });
+
+  it('moderates rulesets and individual versions without leaking hidden changelogs', async () => {
+    const owner = await createPublishedRuleset();
+    const admin = await login('admin');
+    const player = await visitor();
+    await owner.post(`${MAIN}/publish`, {
+      files: bundle({
+        'changelog/v1.0.0.md': '---\nversion: "v1.0.0"\n---\n\nAbusive old note\n',
+        'changelog/v2.0.0.md': '---\nversion: "v2.0.0"\n---\n\nClean release\n',
+      }),
+      versionTag: 'v2.0.0',
+    });
+
+    const { organizations } = await admin.get('/api/admin/organizations');
+    const rulesetId = organizations[0].rulesets[0].id as string;
+    const modPath = `/api/admin/rulesets/${rulesetId}/moderation`;
+
+    // Force-unlist requires a reason, hides from directory even when org keeps isListed=true.
+    await admin.call('PATCH', modPath, { body: { status: 'unlisted' }, status: 400 });
+    await admin.call('PATCH', modPath, { body: { status: 'unlisted', reason: 'Spam listing' } });
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { isListed: true } });
+    expect((await player.get('/api/public/rulesets')).rulesets).toEqual([]);
+    expect((await player.get(PUBLIC_MAIN)).versionTag).toBe('v2.0.0');
+
+    // Hidden blocks direct URL and export until restored.
+    await admin.call('PATCH', modPath, { body: { status: 'hidden', reason: 'Malicious content' } });
+    await player.get(PUBLIC_MAIN, 404);
+    await player.get(`${PUBLIC_MAIN}/versions/v2.0.0/export`, 404);
+    await admin.call('PATCH', modPath, { body: { status: 'active' } });
+    expect((await player.get('/api/public/rulesets')).rulesets).toHaveLength(1);
+
+    // Version moderation: hiding v1.0.0 blocks it and strips its changelog from v2.0.0.
+    const { versions } = await admin.get(`/api/admin/rulesets/${rulesetId}/versions`);
+    const v2 = versions.find((v: Json) => v.versionTag === 'v2.0.0');
+    const v1 = versions.find((v: Json) => v.versionTag === 'v1.0.0');
+    const vPath = (id: string) => `/api/admin/rulesets/${rulesetId}/versions/${id}/moderation`;
+
+    await admin.call('PATCH', vPath(v1.id), { body: { hidden: true }, status: 400 });
+    await admin.call('PATCH', vPath(v1.id), { body: { hidden: true, reason: 'Abusive changelog' } });
+    await player.get(`${PUBLIC_MAIN}/versions/v1.0.0`, 404);
+    await player.get(`${PUBLIC_MAIN}/versions/v1.0.0/export`, 404);
+    const live = await player.get(PUBLIC_MAIN);
+    expect(live.versions.map((v: Json) => v.versionTag)).toEqual(['v2.0.0']);
+    expect(JSON.stringify(live)).not.toContain('Abusive old note');
+
+    // Hiding the latest version falls back to v1.0.0 once v1.0.0 is restored.
+    await admin.call('PATCH', vPath(v1.id), { body: { hidden: false } });
+    await admin.call('PATCH', vPath(v2.id), { body: { hidden: true, reason: 'Bad v2' } });
+    expect((await player.get(PUBLIC_MAIN)).versionTag).toBe('v1.0.0');
+    expect((await player.get('/api/public/rulesets')).rulesets[0].latestVersionTag).toBe('v1.0.0');
+
+    // Hiding all versions removes the ruleset from public routes and the directory.
+    await admin.call('PATCH', vPath(v1.id), { body: { hidden: true, reason: 'Bad v1' } });
+    expect((await player.get('/api/public/rulesets')).rulesets).toEqual([]);
+    await player.get(PUBLIC_MAIN, 404);
+
+    // Restoring v2.0.0 restores public access and audit trail records actions.
+    await admin.call('PATCH', vPath(v2.id), { body: { hidden: false } });
+    expect((await player.get(PUBLIC_MAIN)).versionTag).toBe('v2.0.0');
+
+    const { auditLogs } = await admin.get('/api/admin/audit-logs');
+    expect(auditLogs.map((l: Json) => l.action)).toEqual(
+      expect.arrayContaining(['ruleset.moderation', 'version.hide', 'version.restore']),
+    );
+  });
+});
+
 describe('dev seed', () => {
   it('creates the sample league once', async () => {
     const client = await visitor();

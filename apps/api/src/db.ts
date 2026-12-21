@@ -110,6 +110,13 @@ export const orgJson = (org: OrgRow) => ({
   createdAt: org.created_at,
 });
 
+/** For organization members and platform admins: includes suspension details. */
+export const orgAdminJson = (org: OrgRow) => ({
+  ...orgJson(org),
+  suspendedAt: org.suspended_at,
+  suspendedReason: org.suspended_reason,
+});
+
 export const orgRequestJson = (request: OrgRequestRow) => ({
   id: request.id,
   proposedSlug: request.proposed_slug,
@@ -164,6 +171,14 @@ export const rulesetJson = (ruleset: RulesetRow) => ({
   updatedAt: ruleset.updated_at,
 });
 
+/** For organization members and platform admins: includes moderation state and reason. */
+export const rulesetModerationJson = (ruleset: RulesetRow) => ({
+  ...rulesetJson(ruleset),
+  moderationStatus: ruleset.moderation_status,
+  moderationReason: ruleset.moderation_reason,
+  moderatedAt: ruleset.moderated_at,
+});
+
 /** Safe for the public: changelogs are left out because they may mention hidden tiers. */
 export const versionSummaryJson = (version: VersionRow) => ({
   versionTag: version.version_tag,
@@ -177,11 +192,13 @@ export const versionChangelog = (version: VersionRow): LocalizedText =>
     ? version.changelog_md
     : (JSON.parse(version.changelog_json) as Record<string, string>);
 
-/** For organization members only. */
+/** For organization members and platform admins. */
 export const versionJson = (version: VersionRow) => ({
   id: version.id,
   ...versionSummaryJson(version),
   contentHash: version.content_hash,
   changelogMd: versionChangelog(version),
   hotfix: version.hotfix_json === null ? null : (JSON.parse(version.hotfix_json) as unknown),
+  hiddenAt: version.hidden_at,
+  hiddenReason: version.hidden_reason,
 });

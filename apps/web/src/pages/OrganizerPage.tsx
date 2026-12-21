@@ -894,6 +894,18 @@ export function OrganizerPage(): React.JSX.Element {
             </div>
           ) : (
             <>
+              {orgDetails.org.suspendedAt && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-rose-500/45 bg-rose-950/35 p-4 text-sm text-rose-100"
+                >
+                  <p className="font-bold">{t('organizer.moderation.suspendedTitle')}</p>
+                  <p className="mt-1 text-xs text-rose-200">
+                    {orgDetails.org.suspendedReason || t('organizer.moderation.suspendedBody')}
+                  </p>
+                </div>
+              )}
+
               {/* Org Sub-navigation Tabs */}
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {(
@@ -1297,6 +1309,33 @@ export function OrganizerPage(): React.JSX.Element {
                     </div>
 
                     <div className="space-y-2.5 text-sm">
+                      {(() => {
+                        const activeRs = orgDetails.rulesets.find(
+                          (r) => r.slug === visRulesetSlug,
+                        );
+                        if (!activeRs || !activeRs.moderationStatus || activeRs.moderationStatus === 'active') {
+                          return null;
+                        }
+                        return (
+                          <div
+                            role="alert"
+                            className={`rounded-xl border p-3 text-xs ${
+                              activeRs.moderationStatus === 'hidden'
+                                ? 'border-rose-500/45 bg-rose-950/30 text-rose-200'
+                                : 'border-amber-500/45 bg-amber-950/25 text-amber-200'
+                            }`}
+                          >
+                            <p className="font-semibold">
+                              {activeRs.moderationStatus === 'hidden'
+                                ? t('organizer.moderation.rulesetHidden')
+                                : t('organizer.moderation.rulesetUnlisted')}
+                            </p>
+                            {activeRs.moderationReason && (
+                              <p className="mt-0.5">{activeRs.moderationReason}</p>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {(
                         [
                           ['showGeneralRules', t('organizer.visibility.showGeneral')],

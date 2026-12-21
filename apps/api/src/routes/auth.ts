@@ -160,7 +160,8 @@ export const authRoutes = new Hono<AppEnv>()
     }
     const [memberships, pending] = await Promise.all([
       c.env.DB.prepare(
-        `SELECT o.id, o.slug, o.name, o.avatar_url, m.role, m.joined_at
+        `SELECT o.id, o.slug, o.name, o.avatar_url, o.suspended_at, o.suspended_reason,
+                m.role, m.joined_at
          FROM org_members m JOIN organizations o ON o.id = m.org_id
          WHERE m.user_id = ? ORDER BY o.name`,
       )
@@ -170,6 +171,8 @@ export const authRoutes = new Hono<AppEnv>()
           slug: string;
           name: string;
           avatar_url: string | null;
+          suspended_at: number | null;
+          suspended_reason: string | null;
           role: OrgRole;
           joined_at: number;
         }>(),
@@ -188,6 +191,8 @@ export const authRoutes = new Hono<AppEnv>()
         orgSlug: row.slug,
         orgName: row.name,
         orgAvatarUrl: row.avatar_url,
+        suspendedAt: row.suspended_at,
+        suspendedReason: row.suspended_reason,
         role: row.role,
         joinedAt: row.joined_at,
       })),

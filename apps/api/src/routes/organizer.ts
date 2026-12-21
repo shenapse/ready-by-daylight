@@ -14,9 +14,10 @@ import {
   effectiveVisibility,
   inviteJson,
   isUniqueViolation,
+  orgAdminJson,
   orgJson,
   orgRequestJson,
-  rulesetJson,
+  rulesetModerationJson,
   userJson,
   versionJson,
 } from '../db.js';
@@ -53,6 +54,12 @@ import type {
 } from '../types.js';
 
 const HOUR_MS = 60 * 60_000;
+
+function requireActiveOrg(org: OrgRow): void {
+  if (org.suspended_at !== null) {
+    throw new ApiError(403, 'org_suspended', 'This organization is suspended');
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Organization registration
@@ -181,7 +188,7 @@ async function organizationDetails(c: AppContext, org: OrgRow, role: OrgRole) {
       : undefined,
   ]);
   return {
-    org: orgJson(org),
+    org: orgAdminJson(org),
     role,
     members: members.results.map((row) => ({
       userId: row.id,
@@ -192,7 +199,7 @@ async function organizationDetails(c: AppContext, org: OrgRow, role: OrgRole) {
       joinedAt: row.joined_at,
     })),
     rulesets: rulesets.results.map((row) => ({
-      ...rulesetJson(row),
+      ...rulesetModerationJson(row),
       latestVersionTag: row.version_tag,
     })),
     ...(invites && { invites: invites.results.map(inviteJson) }),
@@ -214,6 +221,7 @@ const orgRoutes = new Hono<AppEnv>()
 
   .post('/:orgSlug/invites', async (c) => {
     const { org, user } = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
+    requireActiveOrg(org);
     const input = await readJson(c, inviteSchema);
     const now = c.var.deps.now();
     const inviteToken = randomToken();
@@ -307,6 +315,7 @@ const orgRoutes = new Hono<AppEnv>()
 
   .post('/:orgSlug/api-keys', async (c) => {
     const { org, user } = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
+    requireActiveOrg(org);
     const input = await readJson(c, apiKeySchema);
     const ruleset =
       input.rulesetSlug === undefined ? null : await requireRuleset(c, org, input.rulesetSlug);
@@ -374,6 +383,12 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
     .bind(await sha256Hex(c.req.param('token')))
     .first<InviteRow>();
   if (!invite) throw notFound('Invite');
+  const org = await db
+    .prepare('SELECT * FROM organizations WHERE id = ?')
+    .bind(invite.org_id)
+    .first<OrgRow>();
+  if (!org) throw notFound('Organization');
+  requireActiveOrg(org);
 
   // Both statements re-check the invite inside one transaction, so a single-use invite cannot
   // admit two people who accept it at the same moment.
@@ -410,11 +425,7 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
     metadata: { inviteId: invite.id, role: invite.role },
     now,
   }).run();
-  const org = await db
-    .prepare('SELECT * FROM organizations WHERE id = ?')
-    .bind(invite.org_id)
-    .first<OrgRow>();
-  return c.json({ org: orgJson(org!), role: invite.role });
+  return c.json({ org: orgJson(org), role: invite.role });
 });
 
 // ---------------------------------------------------------------------------
@@ -483,6 +494,7 @@ const rulesetRoutes = new Hono<AppEnv>()
   .post('/:orgSlug/rulesets/:rulesetSlug/publish', async (c) => {
     const { orgSlug, rulesetSlug } = c.req.param();
     const { org, user } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
+    requireActiveOrg(org);
     const upload = await readBundleUpload(c);
     return c.json(
       await publishVersion(c, {
@@ -498,6 +510,7 @@ const rulesetRoutes = new Hono<AppEnv>()
   .post('/:orgSlug/rulesets/:rulesetSlug/hotfix', async (c) => {
     const { orgSlug, rulesetSlug } = c.req.param();
     const { org, user } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
+    requireActiveOrg(org);
     const ruleset = await requireRuleset(c, org, rulesetSlug);
     const input = await readJson(c, hotfixSchema);
     const versions = await listVersions(c.env.DB, ruleset.id);
@@ -527,6 +540,7 @@ const rulesetRoutes = new Hono<AppEnv>()
   .patch('/:orgSlug/rulesets/:rulesetSlug/settings', async (c) => {
     const { orgSlug, rulesetSlug } = c.req.param();
     const { org, user } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
+    requireActiveOrg(org);
     const ruleset = await requireRuleset(c, org, rulesetSlug);
     const input = await readJson(c, settingsSchema);
     const now = c.var.deps.now();
@@ -558,7 +572,7 @@ const rulesetRoutes = new Hono<AppEnv>()
         now,
       }),
     ]);
-    return c.json({ ruleset: rulesetJson(updated!.results[0]!) });
+    return c.json({ ruleset: rulesetModerationJson(updated!.results[0]!) });
   })
 
   .get('/:orgSlug/rulesets/:rulesetSlug/versions', async (c) => {
@@ -607,6 +621,7 @@ const keyPublishRoutes = new Hono<AppEnv>().post(
     const org = await findOrg(db, orgSlug);
     const outOfScope = new ApiError(403, 'out_of_scope', 'The API key cannot publish this ruleset');
     if (!org || org.id !== key.org_id) throw outOfScope;
+    requireActiveOrg(org);
     if (key.ruleset_id !== null) {
       const ruleset = await findRuleset(db, org.id, rulesetSlug);
       if (ruleset?.id !== key.ruleset_id) throw outOfScope;
