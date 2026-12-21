@@ -51,7 +51,6 @@ import {
   getPublicRuleset,
   publicEventExportUrl,
   publicExportUrl,
-  sandboxExportZipUrl,
 } from '../lib/api';
 import { downloadText, getDemoRuleset } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
@@ -439,8 +438,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   const zipDownloadHref = useMemo(() => {
     if (!canDownloadZip) return null;
-    // The demo sandbox has no server to download from; it exports from the sandbox page itself.
-    if (sourceKey === 'sandbox') return sandbox.active ? sandboxExportZipUrl() : null;
+    // The demo exports from the sandbox page itself; the local Studio only reviews (`rbd export` bundles).
+    if (sourceKey === 'sandbox') return null;
     if (sourceKey.startsWith('event:') && eventDetail) {
       return publicEventExportUrl(eventDetail.event.id, 'zip', gameLocale);
     }
@@ -454,7 +453,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       );
     }
     return null;
-  }, [canDownloadZip, sourceKey, sandbox.active, eventDetail, publicDetail, gameLocale]);
+  }, [canDownloadZip, sourceKey, eventDetail, publicDetail, gameLocale]);
 
   const tierNameBySlug = useMemo(() => {
     const map = new Map<string, { name: string; color?: string }>();
@@ -843,7 +842,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                 <Archive className="h-4 w-4" />
                 <span>{t('explorer.export.zip')}</span>
               </a>
-            ) : (
+            ) : sourceKey === 'sandbox' && sandbox.active ? null : (
               <span
                 title={t('explorer.export.downloadDisabled')}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-500"

@@ -581,17 +581,21 @@ describe('HTTP server', () => {
     expect((await app.request('/api/sandbox/check-build', post({ build: {} }))).status).toBe(400);
   });
 
-  it('mutates, diffs against the baseline or an upload, and moves the baseline', async () => {
+  it('takes edits over HTTP MCP, diffs against the baseline or an upload, and moves the baseline', async () => {
     const { app } = await openApp();
     const original = await readWorkspaceFromDisk(dir);
     const zip = Buffer.from(await (await app.request('/api/sandbox/export/zip')).arrayBuffer());
     const diff = async (init: RequestInit) => (await (await app.request('/api/sandbox/diff', init)).json()) as any;
 
-    const mutation = { type: 'killer_tier', killerSlug: 'the_oni', tierSlug: 's-tier' };
-    expect(await (await app.request('/api/sandbox/mutate', post(mutation))).json()).toMatchObject({
-      ok: true,
-      changedFiles: ['tiers/assignment.yaml'],
-    });
+    const edit = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'mutate_killer_tier', arguments: { killerSlug: 'the_oni', tierSlug: 's-tier' } },
+    };
+    const edited = (await (await app.request('/mcp', post(edit))).json()) as any;
+    expect(JSON.parse(edited.result.content[0].text)).toMatchObject({ ok: true, changedFiles: ['tiers/assignment.yaml'] });
+    expect(await onDisk('tiers/assignment.yaml')).not.toBe(original['tiers/assignment.yaml']);
     const tierChanges = [{ killerSlug: 'the_oni', fromTier: 'b-tier', toTier: 's-tier' }];
     expect(await diff({ method: 'POST' })).toMatchObject({ against: 'baseline', diff: { tierChanges } });
     expect(await diff(post({ files: original }))).toMatchObject({ against: 'upload', diff: { tierChanges } });
@@ -602,8 +606,20 @@ describe('HTTP server', () => {
 
     expect((await app.request('/api/sandbox/diff', post({ files: {} }))).status).toBe(422);
     expect((await app.request('/api/sandbox/diff', post({ zipBase64: 'AAAA' }))).status).toBe(422);
-    expect((await app.request('/api/sandbox/mutate', post({ type: 'nope' }))).status).toBe(400);
-    expect((await app.request('/api/sandbox/mutate', { method: 'POST', body: '{' })).status).toBe(400);
+  });
+
+  it('has no Studio endpoint that writes workspace files', async () => {
+    const { app } = await openApp();
+    const original = await readWorkspaceFromDisk(dir);
+    const mutation = { type: 'killer_tier', killerSlug: 'the_oni', tierSlug: 's-tier' };
+    expect((await app.request('/api/sandbox/mutate', post(mutation))).status).toBe(404);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const request = { ...post({ path: 'pool.yaml', content: '' }), method };
+      expect((await app.request('/api/sandbox/file?path=pool.yaml', request)).status, method).toBe(404);
+    }
+    // Moving the baseline only changes what diffs compare against.
+    expect((await app.request('/api/sandbox/snapshot', { method: 'POST' })).status).toBe(200);
+    expect(await readWorkspaceFromDisk(dir)).toEqual(original);
   });
 
   it('exports zip, JSON and Markdown', async () => {
@@ -679,8 +695,8 @@ describe('HTTP server', () => {
       expect(await status({ Host: host, Origin: `http://${host}` }), `${host} with Origin`).toBe(403);
       expect(await status({ Host: host }, '/mcp', post({ jsonrpc: '2.0', id: 1, method: 'ping' })), `${host} /mcp`).toBe(403);
       expect(
-        await status({ Host: host }, '/api/sandbox/mutate', post({ type: 'nope' })),
-        `${host} /mutate`,
+        await status({ Host: host }, '/api/sandbox/snapshot', { method: 'POST' }),
+        `${host} /snapshot`,
       ).toBe(403);
     }
 
@@ -709,7 +725,8 @@ describe('HTTP server', () => {
     const page = await (await app.request('/')).text();
     expect(page).toContain('Sample League Season 2');
     expect(page).toContain('/mcp');
-    expect(page).toContain('/api/sandbox/export/zip');
+    expect(page).toContain('review the result here');
+    expect(page).not.toContain('/api/sandbox/export/zip');
     expect(page).toContain('&lt;img src=x&gt;.yaml');
     expect(page).not.toContain('<img');
     expect((await app.request('/missing')).status).toBe(404);

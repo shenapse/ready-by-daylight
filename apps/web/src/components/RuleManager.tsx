@@ -49,31 +49,34 @@ const STATUS_BADGE: Record<RuleStatus, string> = {
   allowed: 'bg-emerald-950/60 text-emerald-300',
 };
 
-export interface RuleManagerProps {
-  ruleset: CompiledRuleset;
-  diagnostics: readonly ValidationDiagnostic[];
-  /** The workspace files the edits are previewed against; without them the view is read-only. */
+export interface RuleManagerEditing {
+  /** The workspace files the edits are previewed against. */
   files: BalancingFileMap | undefined;
-  locale: string;
   /** Why editing is unavailable right now, if it is. */
-  editBlockedReason?: string;
+  blockedReason?: string;
   /** Whether an edit may create a file (the demo can only add killer files for catalog killers). */
   canCreateFile: (path: string) => boolean;
   onApply: (edit: RuleEdit, preview: RuleEditPreview) => Promise<boolean>;
 }
 
+export interface RuleManagerProps {
+  ruleset: CompiledRuleset;
+  diagnostics: readonly ValidationDiagnostic[];
+  locale: string;
+  /** Omit for a review-only view without any editing controls (the local Studio). */
+  editing?: RuleManagerEditing;
+}
+
 /**
  * Every restriction that applies to each entity in one killer's matchup, with actions that change
- * the restriction itself: lifting a General or Tier ban records an exception on that ban.
+ * the restriction itself: lifting a General or Tier ban records an exception on that ban. Without
+ * `editing`, the same rules are shown for review only.
  */
 export function RuleManager({
   ruleset,
   diagnostics,
-  files,
   locale,
-  editBlockedReason,
-  canCreateFile,
-  onApply,
+  editing,
 }: RuleManagerProps): React.JSX.Element {
   const { t } = useI18n();
   const catalog = getCatalog();
@@ -161,10 +164,10 @@ export function RuleManager({
 
   const requestPreview = (request: EditRequest, entity?: { category: RuleCategory; slug: string }) => {
     setPreviewError(null);
-    if (!files) return;
+    if (!editing?.files) return;
     try {
       const preview = previewRuleEdit(
-        files,
+        editing.files,
         { ruleset, diagnostics },
         request.edit,
         entity && { killerSlug: killer.killerSlug, ...entity },
@@ -179,35 +182,35 @@ export function RuleManager({
     requestPreview({ label: actionLabel(action), subject: entityName(slug), edit: action.edit }, { category, slug });
 
   const apply = async () => {
-    if (!pending) return;
+    if (!pending || !editing) return;
     setApplying(true);
     try {
-      if (await onApply(pending.edit, pending.preview)) setPending(null);
+      if (await editing.onApply(pending.edit, pending.preview)) setPending(null);
     } finally {
       setApplying(false);
     }
   };
 
-  const editable = Boolean(files) && !editBlockedReason;
+  const editable = Boolean(editing?.files) && !editing?.blockedReason;
   const preview = pending?.preview;
   const comboAfter =
     pending?.combo && preview?.result.ruleset
       ? comboStatus(preview.result.ruleset, pending.killerSlug, pending.combo.kind, pending.combo.key)
       : undefined;
   const previewErrors = preview?.newDiagnostics.filter((d) => d.severity === 'error') ?? [];
-  const blockedFiles = preview?.newFiles.filter((path) => !canCreateFile(path)) ?? [];
+  const blockedFiles = preview?.newFiles.filter((path) => !editing?.canCreateFile(path)) ?? [];
   const blockedByNewFiles = blockedFiles.length > 0;
 
   return (
     <div className="space-y-4">
-      <p className="text-xs leading-relaxed text-slate-400">{t('manage.intro')}</p>
-      {editBlockedReason && (
+      <p className="text-xs leading-relaxed text-slate-400">{t(editing ? 'manage.intro' : 'manage.review.intro')}</p>
+      {editing?.blockedReason && (
         <p className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
           <Lock className="h-3.5 w-3.5" />
-          {editBlockedReason}
+          {editing.blockedReason}
         </p>
       )}
-      <div role="tablist" aria-label={t('sandbox.tab.manage')} className="flex flex-wrap gap-1.5">
+      <div role="tablist" aria-label={t(editing ? 'sandbox.tab.manage' : 'sandbox.tab.rules')} className="flex flex-wrap gap-1.5">
         {SECTIONS.map((option) => (
           <button
             key={option}
@@ -421,11 +424,16 @@ export function RuleManager({
           editable={editable}
           killerName={killerName}
           tierName={tierName}
-          onRequest={(request) => requestPreview(request)}
+          onRequest={editing && ((request) => requestPreview(request))}
         />
       )}
       {section === 'pool' && (
-        <PoolSection ruleset={ruleset} locale={locale} editable={editable} onRequest={(request) => requestPreview(request)} />
+        <PoolSection
+          ruleset={ruleset}
+          locale={locale}
+          editable={editable}
+          onRequest={editing && ((request) => requestPreview(request))}
+        />
       )}
 
       {section === 'entities' && (
@@ -437,14 +445,14 @@ export function RuleManager({
                   <th className="px-3 py-2.5">{t('manage.col.entity')}</th>
                   <th className="px-3 py-2.5">{t('manage.col.status')}</th>
                   <th className="px-3 py-2.5">{t('manage.col.restrictions')}</th>
-                  <th className="px-3 py-2.5">{t('manage.col.actions')}</th>
+                  {editing && <th className="px-3 py-2.5">{t('manage.col.actions')}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {rows.map(({ slug, status }) => {
                   const provenance = killer.rules[category].provenance?.[slug];
                   const checks = provenance?.checks ?? [];
-                  const actions = ruleActions(ruleset, killer, category, slug);
+                  const actions = editing ? ruleActions(ruleset, killer, category, slug) : [];
                   const byCheck = (check: RestrictionCheck) => actions.filter((action) => action.check === check);
                   const general = actions.filter((action) => !action.check);
                   const actionButton = (action: RuleAction, index: number) => (
@@ -494,9 +502,11 @@ export function RuleManager({
                           </ul>
                         )}
                       </td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-wrap gap-1">{general.map(actionButton)}</div>
-                      </td>
+                      {editing && (
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">{general.map(actionButton)}</div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

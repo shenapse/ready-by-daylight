@@ -11,7 +11,7 @@
 - **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Solo Killer**, **Solo Survivor**, and **Survivor Squad** builds, embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
 - **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
 - **Remote MCP for LLM Editing (`@rbd/mcp` + `@rbd/api`):** The standard way to edit balancing in natural language. claude.ai, Claude Code, Cursor, Codex or any MCP client connects to `https://<site>/api/mcp` (Streamable HTTP) — signing in with OAuth 2.1 (the MCP authorization spec: PKCE, consent on the site) or with a per-ruleset token from the Organizer page — and edits a **persistent server-side draft** with comment-preserving tools. Tokens are draft-only (`read` or `edit`), bound to one ruleset of one organization, expire, and stop working when their owner leaves the organization. MCP never publishes: organizers load the draft into the publish form, review it and publish on the website.
-- **Local CLI & stdio MCP (`@rbd/sandbox`):** For organizers who keep rules in Git: the `rbd` CLI, a local **stdio MCP server** (`rbd mcp <dir>`) with the same tools, and the local browser studio (`rbd serve`) with `chokidar` live file watching, Rule Provenance Inspector and Visual Diff viewer. Prospective organizers can try the studio on the public site as an in-browser demo, with no login or install.
+- **Local CLI & stdio MCP (`@rbd/sandbox`):** For organizers who keep rules in Git: the `rbd` CLI, a local **stdio MCP server** (`rbd mcp <dir>`) with the same tools, and the local browser studio (`rbd serve`): edit through its HTTP MCP endpoint (or any editor), and review effective rules, provenance and exceptions, diagnostics, visual diffs and test builds in the browser, kept current by `chokidar` live file watching. The local studio is review-only. Prospective organizers can try authoring on the public site in an in-browser demo, which has its own YAML editor and Rule Manager, with no login or install.
 - **Cloudflare-Native Production Platform (`@rbd/api` + `@rbd/web`):** Cloudflare Workers + Hono + D1 + R2 + Turnstile human-only public gating, Discord OAuth2, Admin/Reviewer org approval workflow, collaborator invite links, server-enforced public visibility projections, emergency hotfixes, and a read-only **GitHub App sync** (branch push or published release → the same validation, review and publication as a Web upload, with human approval for anything newly allowed). There are no machine publishing keys: MCP tokens only reach drafts, and MCP never publishes.
 
 ---
@@ -74,25 +74,26 @@ claude mcp add --transport http rbd-night-league-main https://<your-site>/api/mc
 
 The agent edits a shared, persistent draft of that ruleset on the server (the first edit starts it from the live version). When it looks right, press **Load into publish form** on the same tab, preview the review, and publish. See [Remote MCP](docs/remote-mcp.md).
 
-### 3. Work Locally (optional): Studio, stdio MCP and CLI
+### 3. Work Locally (optional): Studio, MCP and CLI
 
-Run the local studio against a folder (Node.js 22+):
+Edit through MCP, review in the browser. Run the local studio and its HTTP MCP endpoint against a folder (Node.js 22+):
 ```bash
 pnpm dev:sandbox                       # examples/sample-league on http://localhost:4321
 pnpm rbd serve ./my-league             # or your own balancing folder
 ```
 
-`rbd serve` binds to loopback (`--host 127.0.0.1`) by default, and non-loopback IP addresses in `Host` are rejected unless listed in `RBD_ALLOWED_HOSTS`. To opt in to LAN access (only on trusted networks, since the local studio has no authentication and can edit workspace files):
+`rbd serve` binds to loopback (`--host 127.0.0.1`) by default, and non-loopback IP addresses in `Host` are rejected unless listed in `RBD_ALLOWED_HOSTS`. To opt in to LAN access (only on trusted networks, since the server has no authentication and its `/mcp` endpoint can edit workspace files):
 ```bash
 RBD_ALLOWED_HOSTS=<lan-ip> pnpm rbd serve ./examples/sample-league --host 0.0.0.0
 ```
 
-Connect an LLM agent to a local folder over stdio (no server needed):
+Connect an LLM agent, over HTTP while `rbd serve` runs or over stdio without it:
 ```bash
-claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp ./examples/sample-league
-# While `rbd serve` runs, its HTTP endpoint works too:
 claude mcp add --transport http rbd-sandbox http://localhost:4321/mcp
+claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp ./examples/sample-league
 ```
+
+The studio itself never writes workspace files: saved changes from MCP, your editor or Git appear in it automatically. To publish, create the bundle with `rbd export` (below) or use GitHub sync.
 
 ### 4. CLI (`rbd`) Commands
 

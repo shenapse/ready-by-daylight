@@ -51,7 +51,8 @@ export function ComboSection({
   editable: boolean;
   killerName: (slug: string) => string;
   tierName: (slug: string) => string;
-  onRequest: (request: EditRequest) => void;
+  /** Omit for a review-only view. */
+  onRequest?: (request: EditRequest) => void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const entries = useMemo(() => comboEntries(ruleset, killer), [ruleset, killer]);
@@ -67,16 +68,18 @@ export function ComboSection({
 
   return (
     <div className="space-y-3">
-      <p className="text-xs leading-relaxed text-slate-400">{t('manage.combos.intro')}</p>
-      <ComboBanForm
-        ruleset={ruleset}
-        killer={killer}
-        locale={locale}
-        editable={editable}
-        killerName={killerName}
-        tierName={tierName}
-        onRequest={onRequest}
-      />
+      <p className="text-xs leading-relaxed text-slate-400">{t(onRequest ? 'manage.combos.intro' : 'manage.review.combosIntro')}</p>
+      {onRequest && (
+        <ComboBanForm
+          ruleset={ruleset}
+          killer={killer}
+          locale={locale}
+          editable={editable}
+          killerName={killerName}
+          tierName={tierName}
+          onRequest={onRequest}
+        />
+      )}
       {entries.length === 0 ? (
         <p role="status" className="py-4 text-center text-sm text-slate-400">
           {t('manage.combos.none')}
@@ -107,26 +110,28 @@ export function ComboSection({
                   </div>
                 )}
               </div>
-              <div className="flex flex-wrap gap-1">
-                {entry.actions.map((action, actionIndex) => (
-                  <button
-                    key={`${action.kind}-${actionIndex}`}
-                    type="button"
-                    disabled={!editable}
-                    onClick={() =>
-                      onRequest({
-                        label: label(action),
-                        subject: comboName(entry.perks),
-                        edit: action.edit,
-                        combo: { kind: entry.kind, key: entry.key, perks: entry.perks },
-                      })
-                    }
-                    className={BUTTON}
-                  >
-                    {label(action)}
-                  </button>
-                ))}
-              </div>
+              {onRequest && (
+                <div className="flex flex-wrap gap-1">
+                  {entry.actions.map((action, actionIndex) => (
+                    <button
+                      key={`${action.kind}-${actionIndex}`}
+                      type="button"
+                      disabled={!editable}
+                      onClick={() =>
+                        onRequest({
+                          label: label(action),
+                          subject: comboName(entry.perks),
+                          edit: action.edit,
+                          combo: { kind: entry.kind, key: entry.key, perks: entry.perks },
+                        })
+                      }
+                      className={BUTTON}
+                    >
+                      {label(action)}
+                    </button>
+                  ))}
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -333,7 +338,8 @@ export function PoolSection({
   ruleset: CompiledRuleset;
   locale: string;
   editable: boolean;
-  onRequest: (request: EditRequest) => void;
+  /** Omit for a review-only view. */
+  onRequest?: (request: EditRequest) => void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const catalog = getCatalog();
@@ -358,13 +364,13 @@ export function PoolSection({
   const known = trimmed !== '' && records[trimmed] !== undefined;
   const listId = `pool-candidates-${category}`;
   const request = (list: 'include' | 'disable', action: 'add' | 'remove', entry: string, label: string) =>
-    onRequest({ label, subject: name(entry), edit: poolListEdit(ruleset, list, category, entry, action) });
+    onRequest?.({ label, subject: name(entry), edit: poolListEdit(ruleset, list, category, entry, action) });
 
   const lockedLatest = ruleset.catalogVersion === versions[versions.length - 1];
 
   return (
     <div className="space-y-4">
-      <p className="text-xs leading-relaxed text-slate-400">{t('manage.pool.intro')}</p>
+      <p className="text-xs leading-relaxed text-slate-400">{t(onRequest ? 'manage.pool.intro' : 'manage.review.poolIntro')}</p>
 
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
         <h3 className="text-xs font-bold text-slate-200">{t('manage.pool.catalogTitle')}</h3>
@@ -372,37 +378,41 @@ export function PoolSection({
         {pool.selectedFromCatalog !== ruleset.catalogVersion && (
           <p className="text-xs text-amber-200">{t('manage.pool.selectedFrom', { version: pool.selectedFromCatalog })}</p>
         )}
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="space-y-1 text-[11px] text-slate-400">
-            <span>{t('manage.pool.version')}</span>
-            <select
-              value={version}
-              onChange={(e) => setVersion(e.target.value)}
-              className="block rounded-xl border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100"
+        {onRequest && (
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="space-y-1 text-[11px] text-slate-400">
+              <span>{t('manage.pool.version')}</span>
+              <select
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                className="block rounded-xl border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100"
+              >
+                {versions.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={!editable || version === ruleset.catalogVersion}
+              onClick={() =>
+                onRequest({
+                  label: t('manage.pool.lockTo', { version }),
+                  subject: 'manifest.yaml',
+                  edit: { type: 'catalog_version', input: { version } },
+                })
+              }
+              className={BUTTON}
             >
-              {versions.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            disabled={!editable || version === ruleset.catalogVersion}
-            onClick={() =>
-              onRequest({
-                label: t('manage.pool.lockTo', { version }),
-                subject: 'manifest.yaml',
-                edit: { type: 'catalog_version', input: { version } },
-              })
-            }
-            className={BUTTON}
-          >
-            {t('manage.pool.lockTo', { version })}
-          </button>
-        </div>
-        <p className="text-[11px] text-slate-400">{lockedLatest ? t('manage.pool.upToDate') : t('manage.pool.lockNote')}</p>
+              {t('manage.pool.lockTo', { version })}
+            </button>
+          </div>
+        )}
+        {(onRequest || lockedLatest) && (
+          <p className="text-[11px] text-slate-400">{lockedLatest ? t('manage.pool.upToDate') : t('manage.pool.lockNote')}</p>
+        )}
       </section>
 
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs text-slate-300">
@@ -413,13 +423,15 @@ export function PoolSection({
         {pool.excludeChapters.length > 0 && (
           <p>{t('manage.pool.excludeChapters', { chapters: pool.excludeChapters.map(chapterName).join(t('common.listSeparator')) })}</p>
         )}
-        <CutoffForm
-          key={`${pool.untilChapter ?? ''}|${pool.untilDate ?? ''}`}
-          ruleset={ruleset}
-          locale={locale}
-          editable={editable}
-          onRequest={onRequest}
-        />
+        {onRequest && (
+          <CutoffForm
+            key={`${pool.untilChapter ?? ''}|${pool.untilDate ?? ''}`}
+            ruleset={ruleset}
+            locale={locale}
+            editable={editable}
+            onRequest={onRequest}
+          />
+        )}
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
@@ -442,40 +454,44 @@ export function PoolSection({
               ))}
             </select>
           </label>
-          <label className="min-w-48 flex-1 space-y-1 text-[11px] text-slate-400">
-            <span>{t('manage.pool.entity')}</span>
-            <input
-              value={slug}
-              list={listId}
-              onChange={(e) => setSlug(e.target.value)}
-              placeholder="slug"
-              className="block w-full rounded-xl border border-slate-700 bg-[#111623] px-3 py-1.5 font-mono text-xs text-slate-100"
-            />
-            <datalist id={listId}>
-              {Object.values(records).map((record) => (
-                <option key={record.slug} value={record.slug}>
-                  {resolveEntityName(record, locale)}
-                  {outOfPool.has(record.slug) ? ` (${t('review.status.out_of_pool')})` : ''}
-                </option>
-              ))}
-            </datalist>
-          </label>
-          <button
-            type="button"
-            disabled={!editable || !known || included.includes(trimmed) || !outOfPool.has(trimmed) || disabled.includes(trimmed)}
-            onClick={() => request('include', 'add', trimmed, t('manage.pool.include'))}
-            className={BUTTON}
-          >
-            {t('manage.pool.include')}
-          </button>
-          <button
-            type="button"
-            disabled={!editable || !known || disabled.includes(trimmed)}
-            onClick={() => request('disable', 'add', trimmed, t('manage.pool.disable'))}
-            className={BUTTON}
-          >
-            {t('manage.pool.disable')}
-          </button>
+          {onRequest && (
+            <>
+              <label className="min-w-48 flex-1 space-y-1 text-[11px] text-slate-400">
+                <span>{t('manage.pool.entity')}</span>
+                <input
+                  value={slug}
+                  list={listId}
+                  onChange={(e) => setSlug(e.target.value)}
+                  placeholder="slug"
+                  className="block w-full rounded-xl border border-slate-700 bg-[#111623] px-3 py-1.5 font-mono text-xs text-slate-100"
+                />
+                <datalist id={listId}>
+                  {Object.values(records).map((record) => (
+                    <option key={record.slug} value={record.slug}>
+                      {resolveEntityName(record, locale)}
+                      {outOfPool.has(record.slug) ? ` (${t('review.status.out_of_pool')})` : ''}
+                    </option>
+                  ))}
+                </datalist>
+              </label>
+              <button
+                type="button"
+                disabled={!editable || !known || included.includes(trimmed) || !outOfPool.has(trimmed) || disabled.includes(trimmed)}
+                onClick={() => request('include', 'add', trimmed, t('manage.pool.include'))}
+                className={BUTTON}
+              >
+                {t('manage.pool.include')}
+              </button>
+              <button
+                type="button"
+                disabled={!editable || !known || disabled.includes(trimmed)}
+                onClick={() => request('disable', 'add', trimmed, t('manage.pool.disable'))}
+                className={BUTTON}
+              >
+                {t('manage.pool.disable')}
+              </button>
+            </>
+          )}
         </div>
         {trimmed !== '' && !known && (
           <p className="text-[11px] text-amber-200">{t('manage.pool.unknown', { slug: trimmed })}</p>
@@ -497,14 +513,16 @@ export function PoolSection({
                   <li key={entry} className="flex items-center gap-1.5 rounded-lg border border-slate-800 px-2 py-1 text-[11px] text-slate-200">
                     <span>{name(entry)}</span>
                     <span className="font-mono text-[10px] text-slate-500">{entry}</span>
-                    <button
-                      type="button"
-                      disabled={!editable}
-                      onClick={() => request(list, 'remove', entry, action)}
-                      className={BUTTON}
-                    >
-                      {action}
-                    </button>
+                    {onRequest && (
+                      <button
+                        type="button"
+                        disabled={!editable}
+                        onClick={() => request(list, 'remove', entry, action)}
+                        className={BUTTON}
+                      >
+                        {action}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
