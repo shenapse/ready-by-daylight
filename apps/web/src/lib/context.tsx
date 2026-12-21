@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { SUPPORTED_GAME_LOCALES, type GameLocaleCode } from '@rbd/catalog';
+import type { BalancingFileMap } from '@rbd/core';
 import { useI18n } from '../i18n';
 import {
   ApiClientError,
@@ -20,6 +21,17 @@ import {
   normalizeSandboxState,
   verifyHuman,
 } from './api';
+import {
+  applyDemoChanges,
+  createDemoWorkspace,
+  type DemoWorkspace,
+  demoOverrides,
+  demoSandboxState,
+  loadSampleLeague,
+  readStoredDemoOverrides,
+  snapshotDemoBaseline as snapshotDemoWorkspaceBaseline,
+  storeDemoOverrides,
+} from './demoSandbox';
 import type {
   AuthMeResponse,
   HumanStatusResponse,
@@ -55,14 +67,21 @@ export interface AppContextValue {
   auth: AuthMeResponse & { loading: boolean };
   refreshAuth: () => Promise<void>;
   signOut: () => Promise<void>;
-  sandbox: {
-    active: boolean;
-    loading: boolean;
-    wsConnected: boolean;
-    state: SandboxStateResponse | null;
-    error: string | null;
-  };
+  /**
+   * `active` is true only for a local sandbox server. Without one, `/sandbox` can start the
+   * in-browser demo instead: then `mode` is `'demo'` and `state` holds the demo workspace.
+   */
+  sandbox: SandboxStatus;
   refreshSandbox: () => Promise<void>;
+  demoSandbox: DemoSandboxStatus | null;
+  startDemoSandbox: () => Promise<void>;
+  /** Keeps an unapplied edit; content equal to the applied file drops it. */
+  setDemoDraft: (path: string, content: string) => void;
+  getDemoDraft: (path: string) => string | undefined;
+  /** Validates every draft at once and makes them the workspace. */
+  applyDemoDrafts: () => void;
+  resetDemoSandbox: () => void;
+  snapshotDemoBaseline: () => void;
   publicRulesets: PublicRulesetListItem[];
   publicRulesetsLoading: boolean;
   refreshPublicRulesets: () => Promise<void>;
@@ -71,6 +90,23 @@ export interface AppContextValue {
   clearCraftTarget: () => void;
   toast: ToastMessage | null;
   showToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
+}
+
+export interface SandboxStatus {
+  active: boolean;
+  mode: 'live' | 'demo' | null;
+  loading: boolean;
+  wsConnected: boolean;
+  state: SandboxStateResponse | null;
+  error: string | null;
+}
+
+export interface DemoSandboxStatus {
+  files: BalancingFileMap;
+  /** Applied files that differ from the sample. */
+  editedPaths: string[];
+  /** Files with edits that have not been validated and applied yet. */
+  draftPaths: string[];
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -142,19 +178,21 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     loading: true,
   });
 
-  const [sandbox, setSandbox] = useState<{
-    active: boolean;
-    loading: boolean;
-    wsConnected: boolean;
-    state: SandboxStateResponse | null;
-    error: string | null;
-  }>({
+  const [liveSandbox, setSandbox] = useState<Omit<SandboxStatus, 'mode'>>({
     active: false,
     loading: true,
     wsConnected: false,
     state: null,
     error: null,
   });
+  const [demoWorkspace, setDemoWorkspace] = useState<DemoWorkspace | null>(null);
+  const demoStartRef = useRef<Promise<void> | null>(null);
+  const demoWorkspaceRef = useRef<DemoWorkspace | null>(null);
+  demoWorkspaceRef.current = demoWorkspace;
+  // Drafts live in a ref so typing does not re-render every consumer; only the set of drafted
+  // paths is state.
+  const demoDraftsRef = useRef<BalancingFileMap>({});
+  const [demoDraftPaths, setDemoDraftPaths] = useState<string[]>([]);
 
   const [publicRulesets, setPublicRulesets] = useState<PublicRulesetListItem[]>([]);
   const [publicRulesetsLoading, setPublicRulesetsLoading] = useState(false);
@@ -259,6 +297,102 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }
   }, []);
 
+  const startDemoSandbox = useCallback(async () => {
+    demoStartRef.current ??= loadSampleLeague().then(
+      (sample) => {
+        setDemoWorkspace((prev) => prev ?? createDemoWorkspace(sample, readStoredDemoOverrides()));
+      },
+      (err: unknown) => {
+        demoStartRef.current = null;
+        throw err;
+      },
+    );
+    await demoStartRef.current;
+  }, []);
+
+  const changeDemoWorkspace = useCallback((change: (workspace: DemoWorkspace) => DemoWorkspace) => {
+    setDemoWorkspace((prev) => {
+      if (!prev) return prev;
+      const next = change(prev);
+      if (next !== prev && next.files !== prev.files) storeDemoOverrides(demoOverrides(next));
+      return next;
+    });
+  }, []);
+
+  const syncDemoDraftPaths = useCallback(() => {
+    const next = Object.keys(demoDraftsRef.current).sort();
+    setDemoDraftPaths((prev) =>
+      prev.length === next.length && prev.every((path, i) => path === next[i]) ? prev : next,
+    );
+  }, []);
+
+  const setDemoDraft = useCallback(
+    (path: string, content: string) => {
+      const applied = demoWorkspaceRef.current?.files[path];
+      if (applied === undefined) return;
+      if (content === applied) {
+        delete demoDraftsRef.current[path];
+      } else {
+        demoDraftsRef.current[path] = content;
+      }
+      syncDemoDraftPaths();
+    },
+    [syncDemoDraftPaths],
+  );
+
+  const getDemoDraft = useCallback((path: string) => demoDraftsRef.current[path], []);
+
+  const applyDemoDrafts = useCallback(() => {
+    const changes = demoDraftsRef.current;
+    demoDraftsRef.current = {};
+    syncDemoDraftPaths();
+    changeDemoWorkspace((workspace) => applyDemoChanges(workspace, changes));
+  }, [changeDemoWorkspace, syncDemoDraftPaths]);
+
+  const resetDemoSandbox = useCallback(() => {
+    storeDemoOverrides({});
+    demoDraftsRef.current = {};
+    syncDemoDraftPaths();
+    setDemoWorkspace((prev) => (prev ? createDemoWorkspace(prev.sample) : prev));
+  }, [syncDemoDraftPaths]);
+
+  const snapshotDemoBaseline = useCallback(
+    () => changeDemoWorkspace(snapshotDemoWorkspaceBaseline),
+    [changeDemoWorkspace],
+  );
+
+  const demoState = useMemo(
+    () => (demoWorkspace ? demoSandboxState(demoWorkspace) : null),
+    [demoWorkspace],
+  );
+
+  const demoSandbox = useMemo<DemoSandboxStatus | null>(
+    () =>
+      demoWorkspace
+        ? {
+            files: demoWorkspace.files,
+            editedPaths: Object.keys(demoOverrides(demoWorkspace)),
+            draftPaths: demoDraftPaths,
+          }
+        : null,
+    [demoWorkspace, demoDraftPaths],
+  );
+
+  // A local sandbox server always wins over the demo.
+  const sandbox = useMemo<SandboxStatus>(() => {
+    if (liveSandbox.active || !demoState) {
+      return { ...liveSandbox, mode: liveSandbox.active ? 'live' : null };
+    }
+    return {
+      active: false,
+      mode: 'demo',
+      loading: liveSandbox.loading,
+      wsConnected: false,
+      state: demoState,
+      error: null,
+    };
+  }, [liveSandbox, demoState]);
+
   // Boot fetches
   useEffect(() => {
     void refreshHumanStatus();
@@ -275,7 +409,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   // Live WebSocket when sandbox backend is active
   useEffect(() => {
-    if (!sandbox.active || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+    if (!liveSandbox.active || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
       return;
     }
 
@@ -339,7 +473,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [sandbox.active, refreshSandbox]);
+  }, [liveSandbox.active, refreshSandbox]);
 
   const setCraftTarget = useCallback((target: Omit<CraftTarget, 'nonce'>) => {
     setCraftTargetState({ ...target, nonce: Date.now() });
@@ -364,6 +498,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       signOut,
       sandbox,
       refreshSandbox,
+      demoSandbox,
+      startDemoSandbox,
+      setDemoDraft,
+      getDemoDraft,
+      applyDemoDrafts,
+      resetDemoSandbox,
+      snapshotDemoBaseline,
       publicRulesets,
       publicRulesetsLoading,
       refreshPublicRulesets,
@@ -386,6 +527,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       signOut,
       sandbox,
       refreshSandbox,
+      demoSandbox,
+      startDemoSandbox,
+      setDemoDraft,
+      getDemoDraft,
+      applyDemoDrafts,
+      resetDemoSandbox,
+      snapshotDemoBaseline,
       publicRulesets,
       publicRulesetsLoading,
       refreshPublicRulesets,
