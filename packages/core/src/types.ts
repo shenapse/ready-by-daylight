@@ -31,12 +31,13 @@ export type DiagnosticCode =
   | 'conflicting_rule'
   | 'duplicate_tier'
   | 'duplicate_tier_assignment'
-  | 'undeclared_tier';
+  | 'undeclared_tier'
+  | 'diagnostics_truncated';
 
 export interface ValidationDiagnostic {
   severity: DiagnosticSeverity;
   code: DiagnosticCode;
-  /** Workspace-relative path, or `hotfix` for problems inside a {@link HotfixOverlay}. */
+  /** Workspace-relative path, `hotfix` for a {@link HotfixOverlay}, or `workspace` for workspace-wide limits. */
   file: string;
   /** 1-based. */
   line?: number;

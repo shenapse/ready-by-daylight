@@ -1,6 +1,12 @@
 import type { GameCatalog } from '@rbd/catalog';
 import type { PoolCategory, RuleCategory } from './types.js';
-import { lookup, type SuggestionCandidate, suggestSlugs } from './util.js';
+import {
+  lookup,
+  type PreparedCandidate,
+  prepareSuggestionCandidates,
+  suggestFromPrepared,
+  type SuggestionCandidate,
+} from './util.js';
 
 /** Everything a workspace file may reference by slug. */
 export type EntityKind = RuleCategory | 'killer' | 'map' | 'chapter' | 'perk' | 'item' | 'addon' | 'offering';
@@ -70,11 +76,49 @@ export type EntityCheck =
   | { ok: false; problem: 'unknown'; suggestions: string[] }
   | { ok: false; problem: 'wrong_role' | 'wrong_killer' };
 
+const suggestionCache = new WeakMap<GameCatalog, Map<string, PreparedCandidate[]>>();
+
+function preparedCandidatesFor(
+  catalog: GameCatalog,
+  kind: EntityKind,
+  scope: EntityScope,
+): PreparedCandidate[] {
+  let byKey = suggestionCache.get(catalog);
+  if (!byKey) {
+    byKey = new Map<string, PreparedCandidate[]>();
+    suggestionCache.set(catalog, byKey);
+  }
+  const cacheKey = scope.killerSlug ? `${kind}:${scope.killerSlug}` : kind;
+  let cached = byKey.get(cacheKey);
+  if (!cached) {
+    const candidates: SuggestionCandidate[] = entitiesOf(catalog, kind, scope).map((entity) => {
+      const { codeName, legacyBbdName } = entity as { codeName?: string; legacyBbdName?: string };
+      const aliases = Object.values(entity.names);
+      if (codeName) aliases.push(codeName);
+      if (legacyBbdName) aliases.push(legacyBbdName);
+      return { slug: entity.slug, aliases };
+    });
+    cached = prepareSuggestionCandidates(candidates);
+    byKey.set(cacheKey, cached);
+  }
+  return cached;
+}
+
+export function suggestEntitySlugs(
+  catalog: GameCatalog,
+  kind: EntityKind,
+  slug: string,
+  scope: EntityScope = {},
+): string[] {
+  return suggestFromPrepared(slug, preparedCandidatesFor(catalog, kind, scope));
+}
+
 export function checkEntity(
   catalog: GameCatalog,
   kind: EntityKind,
   slug: string,
   scope: EntityScope = {},
+  suggest = true,
 ): EntityCheck {
   const { records, role } = KINDS[kind];
   for (const record of records(catalog)) {
@@ -84,12 +128,9 @@ export function checkEntity(
     if (!belongsTo(entity, scope)) return { ok: false, problem: 'wrong_killer' };
     return { ok: true };
   }
-  const candidates: SuggestionCandidate[] = entitiesOf(catalog, kind, scope).map((entity) => {
-    const { codeName, legacyBbdName } = entity as { codeName?: string; legacyBbdName?: string };
-    const aliases = Object.values(entity.names);
-    if (codeName) aliases.push(codeName);
-    if (legacyBbdName) aliases.push(legacyBbdName);
-    return { slug: entity.slug, aliases };
-  });
-  return { ok: false, problem: 'unknown', suggestions: suggestSlugs(slug, candidates) };
+  return {
+    ok: false,
+    problem: 'unknown',
+    suggestions: suggest ? suggestEntitySlugs(catalog, kind, slug, scope) : [],
+  };
 }

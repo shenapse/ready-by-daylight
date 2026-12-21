@@ -47,32 +47,56 @@ export function slugify(input: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
+const MAX_SUGGESTION_INPUT_LENGTH = 128;
+
+// Killer slugs all start with `the_`; counting it would make unrelated killers look similar.
+const normalizeSuggestion = (label: string): string => slugify(label).replace(/^the_(?=.)/, '');
+
 export interface SuggestionCandidate {
   slug: string;
   aliases?: readonly string[];
 }
 
-/**
- * Ranks candidates by how likely they are to be what the author meant by `input`.
- * Display names in any language are matched through `aliases`.
- */
-export function suggestSlugs(
-  input: string,
+export interface PreparedCandidate {
+  slug: string;
+  labels: string[];
+}
+
+/** Pre-normalizes candidate slugs and aliases so repeated lookups skip `slugify`. */
+export function prepareSuggestionCandidates(
   candidates: Iterable<SuggestionCandidate>,
+): PreparedCandidate[] {
+  const prepared: PreparedCandidate[] = [];
+  for (const { slug, aliases = [] } of candidates) {
+    const labels: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of [slug, ...aliases]) {
+      if (raw.length > MAX_SUGGESTION_INPUT_LENGTH * 2) continue;
+      const hay = normalizeSuggestion(raw);
+      if (!hay || hay.length > MAX_SUGGESTION_INPUT_LENGTH || seen.has(hay)) continue;
+      seen.add(hay);
+      labels.push(hay);
+    }
+    if (labels.length > 0) prepared.push({ slug, labels });
+  }
+  return prepared;
+}
+
+/** Ranks pre-normalized candidates against `input`. */
+export function suggestFromPrepared(
+  input: string,
+  candidates: readonly PreparedCandidate[],
   limit = 3,
 ): string[] {
-  // Killer slugs all start with `the_`; counting it would make unrelated killers look similar.
-  const normalize = (label: string): string => slugify(label).replace(/^the_(?=.)/, '');
-  const needle = normalize(input);
-  if (!needle) return [];
+  if (input.length > MAX_SUGGESTION_INPUT_LENGTH * 2) return [];
+  const needle = normalizeSuggestion(input);
+  if (!needle || needle.length > MAX_SUGGESTION_INPUT_LENGTH) return [];
   const maxDistance = Math.max(2, Math.floor(needle.length / 3));
   const ranked: { slug: string; score: number }[] = [];
 
-  for (const { slug, aliases = [] } of candidates) {
+  for (const { slug, labels } of candidates) {
     let best = Infinity;
-    for (const label of [slug, ...aliases]) {
-      const hay = normalize(label);
-      if (!hay) continue;
+    for (const hay of labels) {
       if (hay === needle) {
         best = 0;
         break;
@@ -91,6 +115,21 @@ export function suggestSlugs(
     .sort((a, b) => a.score - b.score || compareStrings(a.slug, b.slug))
     .slice(0, limit)
     .map((entry) => entry.slug);
+}
+
+/**
+ * Ranks candidates by how likely they are to be what the author meant by `input`.
+ * Display names in any language are matched through `aliases`.
+ */
+export function suggestSlugs(
+  input: string,
+  candidates: Iterable<SuggestionCandidate>,
+  limit = 3,
+): string[] {
+  if (input.length > MAX_SUGGESTION_INPUT_LENGTH * 2) return [];
+  const needle = normalizeSuggestion(input);
+  if (!needle || needle.length > MAX_SUGGESTION_INPUT_LENGTH) return [];
+  return suggestFromPrepared(input, prepareSuggestionCandidates(candidates), limit);
 }
 
 export function didYouMean(suggestions: readonly string[]): string {

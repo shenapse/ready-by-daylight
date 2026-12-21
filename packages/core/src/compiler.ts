@@ -179,14 +179,19 @@ class Compiler {
     const verdicts = this.#initialVerdicts('map');
     const listed = doc?.data.maps ?? [];
     if (doc && listed.length > 0) {
+      const listedIndex = new Map<string, number>();
+      for (let i = 0; i < listed.length; i++) {
+        const slug = listed[i]!;
+        if (!listedIndex.has(slug)) listedIndex.set(slug, i);
+      }
       setVerdicts(verdicts, (slug) => {
-        const index = listed.indexOf(slug);
+        const index = listedIndex.get(slug);
         return {
-          status: index >= 0 ? 'allowed' : 'banned',
+          status: index !== undefined ? 'allowed' : 'banned',
           layer: 'killer',
           file: doc.file,
           reason:
-            index >= 0
+            index !== undefined
               ? (doc.source.commentAt(['maps', index]) ?? 'Listed in maps')
               : 'Not listed in maps',
         };

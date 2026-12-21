@@ -1,6 +1,13 @@
 import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText, PERK_TAGS } from '@rbd/catalog';
 import { z } from 'zod';
-import { checkEntity, type EntityKind, type EntityScope, entityLabel, entityPool } from './entities.js';
+import {
+  checkEntity,
+  type EntityKind,
+  type EntityScope,
+  entityLabel,
+  entityPool,
+  suggestEntitySlugs,
+} from './entities.js';
 import {
   ASSIGNMENT_PATH,
   classifyPath,
@@ -10,6 +17,7 @@ import {
   normalizeWorkspacePath,
   parseChangelogPath,
   POOL_PATH,
+  WORKSPACE_FILE,
 } from './paths.js';
 import { type ResolvedPool, resolvePool } from './pool.js';
 import {
@@ -43,7 +51,192 @@ import {
   type RuleCategory,
   type ValidationDiagnostic,
 } from './types.js';
-import { compareStrings, didYouMean, suggestSlugs } from './util.js';
+import {
+  compareStrings,
+  didYouMean,
+  type PreparedCandidate,
+  prepareSuggestionCandidates,
+  suggestFromPrepared,
+  suggestSlugs,
+} from './util.js';
+
+export const DIAGNOSTIC_LIMITS = {
+  maxPerFile: 100,
+  maxTotal: 300,
+  maxSuggestionsPerFile: 20,
+  maxTotalSuggestions: 50,
+} as const;
+
+const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`);
+
+/** Collects diagnostics with separate error/warning caps so warnings can never hide errors. */
+class DiagnosticCollector {
+  readonly #items: ValidationDiagnostic[] = [];
+  readonly #fileErrors = new Map<string, number>();
+  readonly #fileWarnings = new Map<string, number>();
+  readonly #fileSuggestions = new Map<string, number>();
+  readonly #fileOmittedErrors = new Map<string, { count: number; skippedRemainder: boolean }>();
+  readonly #fileOmittedWarnings = new Map<string, number>();
+  #totalErrors = 0;
+  #totalWarnings = 0;
+  #totalSuggestions = 0;
+  #totalOmittedErrors = 0;
+  #totalOmittedWarnings = 0;
+  #totalStoppedEarly = false;
+  #skippedFiles = 0;
+
+  remainingErrors(file: string): number {
+    return Math.max(
+      0,
+      Math.min(
+        DIAGNOSTIC_LIMITS.maxPerFile - (this.#fileErrors.get(file) ?? 0),
+        DIAGNOSTIC_LIMITS.maxTotal - this.#totalErrors,
+      ),
+    );
+  }
+
+  remainingWarnings(file: string): number {
+    return Math.max(
+      0,
+      Math.min(
+        DIAGNOSTIC_LIMITS.maxPerFile - (this.#fileWarnings.get(file) ?? 0),
+        DIAGNOSTIC_LIMITS.maxTotal - this.#totalWarnings,
+      ),
+    );
+  }
+
+  canEmitError(file: string): boolean {
+    return this.remainingErrors(file) > 0;
+  }
+
+  canEmitWarning(file: string): boolean {
+    return this.remainingWarnings(file) > 0;
+  }
+
+  isFileErrorTruncated(file: string): boolean {
+    return !this.canEmitError(file);
+  }
+
+  isTotalErrorCapReached(): boolean {
+    return this.#totalErrors >= DIAGNOSTIC_LIMITS.maxTotal;
+  }
+
+  consumeSuggestion(file: string): boolean {
+    const fileCount = this.#fileSuggestions.get(file) ?? 0;
+    if (
+      fileCount >= DIAGNOSTIC_LIMITS.maxSuggestionsPerFile ||
+      this.#totalSuggestions >= DIAGNOSTIC_LIMITS.maxTotalSuggestions
+    ) {
+      return false;
+    }
+    this.#fileSuggestions.set(file, fileCount + 1);
+    this.#totalSuggestions += 1;
+    return true;
+  }
+
+  add(diagnostic: ValidationDiagnostic): boolean {
+    const { file, severity } = diagnostic;
+    if (severity === 'error') {
+      if (!this.canEmitError(file)) {
+        this.recordOmittedErrors(file, 1, false);
+        return false;
+      }
+      this.#items.push(diagnostic);
+      this.#fileErrors.set(file, (this.#fileErrors.get(file) ?? 0) + 1);
+      this.#totalErrors += 1;
+      return true;
+    }
+    if (!this.canEmitWarning(file)) {
+      this.recordOmittedWarnings(file, 1);
+      return false;
+    }
+    this.#items.push(diagnostic);
+    this.#fileWarnings.set(file, (this.#fileWarnings.get(file) ?? 0) + 1);
+    this.#totalWarnings += 1;
+    return true;
+  }
+
+  recordOmittedErrors(file: string, count: number, skippedRemainder: boolean): void {
+    if (count <= 0 && !skippedRemainder) return;
+    if ((this.#fileErrors.get(file) ?? 0) >= DIAGNOSTIC_LIMITS.maxPerFile) {
+      const prev = this.#fileOmittedErrors.get(file) ?? { count: 0, skippedRemainder: false };
+      this.#fileOmittedErrors.set(file, {
+        count: prev.count + count,
+        skippedRemainder: prev.skippedRemainder || skippedRemainder,
+      });
+    } else {
+      this.#totalOmittedErrors += count;
+      this.#totalStoppedEarly ||= skippedRemainder;
+    }
+  }
+
+  recordOmittedWarnings(file: string, count: number): void {
+    if (count <= 0) return;
+    if ((this.#fileWarnings.get(file) ?? 0) >= DIAGNOSTIC_LIMITS.maxPerFile) {
+      this.#fileOmittedWarnings.set(file, (this.#fileOmittedWarnings.get(file) ?? 0) + count);
+    } else {
+      this.#totalOmittedWarnings += count;
+    }
+  }
+
+  recordSkippedFiles(count: number): void {
+    if (count > 0) this.#skippedFiles += count;
+  }
+
+  finalize(): ValidationDiagnostic[] {
+    for (const [file, { count, skippedRemainder }] of this.#fileOmittedErrors) {
+      const message = skippedRemainder
+        ? `At least ${count} more ${plural(count, 'error')} omitted in ${file} (limit: ${DIAGNOSTIC_LIMITS.maxPerFile} per file); remaining checks were skipped.`
+        : `${count} more ${plural(count, 'error')} omitted in ${file} (limit: ${DIAGNOSTIC_LIMITS.maxPerFile} per file).`;
+      this.#items.push({ severity: 'error', code: 'diagnostics_truncated', file, message });
+    }
+    for (const [file, count] of this.#fileOmittedWarnings) {
+      this.#items.push({
+        severity: 'warning',
+        code: 'diagnostics_truncated',
+        file,
+        message: `${count} more ${plural(count, 'warning')} omitted in ${file} (limit: ${DIAGNOSTIC_LIMITS.maxPerFile} per file).`,
+      });
+    }
+    if (this.#skippedFiles > 0 || this.#totalOmittedErrors > 0 || this.#totalStoppedEarly) {
+      const message =
+        this.#skippedFiles > 0
+          ? `Error limit (${DIAGNOSTIC_LIMITS.maxTotal}) reached; ${this.#skippedFiles} remaining ${plural(this.#skippedFiles, 'file')} ${this.#skippedFiles === 1 ? 'was' : 'were'} not checked.`
+          : this.#totalStoppedEarly
+            ? `At least ${this.#totalOmittedErrors} more ${plural(this.#totalOmittedErrors, 'error')} omitted (limit: ${DIAGNOSTIC_LIMITS.maxTotal} total); remaining checks were skipped.`
+            : `${this.#totalOmittedErrors} more ${plural(this.#totalOmittedErrors, 'error')} omitted (limit: ${DIAGNOSTIC_LIMITS.maxTotal} total).`;
+      this.#items.push({
+        severity: 'error',
+        code: 'diagnostics_truncated',
+        file: WORKSPACE_FILE,
+        message,
+      });
+    }
+    if (this.#totalOmittedWarnings > 0) {
+      this.#items.push({
+        severity: 'warning',
+        code: 'diagnostics_truncated',
+        file: WORKSPACE_FILE,
+        message: `${this.#totalOmittedWarnings} more ${plural(this.#totalOmittedWarnings, 'warning')} omitted (limit: ${DIAGNOSTIC_LIMITS.maxTotal} total).`,
+      });
+    }
+
+    const isWorkspaceTruncated = (d: ValidationDiagnostic) =>
+      d.code === 'diagnostics_truncated' && d.file === WORKSPACE_FILE;
+    const isFileTruncated = (d: ValidationDiagnostic) =>
+      d.code === 'diagnostics_truncated' && d.file !== WORKSPACE_FILE;
+
+    return this.#items.sort(
+      (a, b) =>
+        Number(b.severity === 'error') - Number(a.severity === 'error') ||
+        Number(isWorkspaceTruncated(a)) - Number(isWorkspaceTruncated(b)) ||
+        compareStrings(a.file, b.file) ||
+        Number(isFileTruncated(a)) - Number(isFileTruncated(b)) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        (a.column ?? 0) - (b.column ?? 0),
+    );
+  }
+}
 
 export interface ParsedWorkspace {
   manifest?: SourceDoc<ManifestDoc>;
@@ -95,14 +288,23 @@ export function validateHotfix(
   hotfix: unknown,
   catalog: GameCatalog = getCatalog(),
 ): ValidationDiagnostic[] {
+  const diagnostics = new DiagnosticCollector();
   const parsed = hotfixOverlaySchema.safeParse(hotfix);
   if (!parsed.success) {
-    return parsed.error.issues.map((issue) => ({
-      severity: 'error',
-      code: 'schema_violation',
-      file: HOTFIX_FILE,
-      message: `${issue.path.join('.') || 'hotfix'}: ${issue.message}`,
-    }));
+    for (let i = 0; i < parsed.error.issues.length; i++) {
+      if (!diagnostics.canEmitError(HOTFIX_FILE)) {
+        diagnostics.recordOmittedErrors(HOTFIX_FILE, parsed.error.issues.length - i, true);
+        break;
+      }
+      const issue = parsed.error.issues[i]!;
+      diagnostics.add({
+        severity: 'error',
+        code: 'schema_violation',
+        file: HOTFIX_FILE,
+        message: `${issue.path.join('.') || 'hotfix'}: ${issue.message}`,
+      });
+    }
+    return diagnostics.finalize();
   }
   const kinds: Partial<Record<keyof HotfixOverlay, EntityKind>> = {
     disabledKillers: 'killer',
@@ -113,13 +315,20 @@ export function validateHotfix(
     bannedOfferings: 'offering',
     bannedMaps: 'map',
   };
-  const diagnostics: ValidationDiagnostic[] = [];
-  for (const [key, kind] of Object.entries(kinds) as [keyof HotfixOverlay, EntityKind][]) {
-    for (const slug of (parsed.data[key] as string[] | undefined) ?? []) {
-      const check = checkEntity(catalog, kind, slug);
+  outer: for (const [key, kind] of Object.entries(kinds) as [keyof HotfixOverlay, EntityKind][]) {
+    const slugs = (parsed.data[key] as string[] | undefined) ?? [];
+    for (const slug of slugs) {
+      const check = checkEntity(catalog, kind, slug, {}, false);
       if (check.ok) continue;
-      const suggestions = check.problem === 'unknown' ? check.suggestions : [];
-      diagnostics.push({
+      if (!diagnostics.canEmitError(HOTFIX_FILE)) {
+        diagnostics.recordOmittedErrors(HOTFIX_FILE, 1, true);
+        break outer;
+      }
+      const suggestions =
+        check.problem === 'unknown' && diagnostics.consumeSuggestion(HOTFIX_FILE)
+          ? suggestEntitySlugs(catalog, kind, slug)
+          : [];
+      diagnostics.add({
         severity: 'error',
         code: check.problem === 'unknown' ? 'unknown_slug' : 'wrong_role',
         file: HOTFIX_FILE,
@@ -128,7 +337,7 @@ export function validateHotfix(
       });
     }
   }
-  return diagnostics;
+  return diagnostics.finalize();
 }
 
 const COMBO_KINDS: [ComboKind, EntityKind][] = [
@@ -137,8 +346,10 @@ const COMBO_KINDS: [ComboKind, EntityKind][] = [
   ['killerCombos', 'killer_perks'],
 ];
 
+const MAX_TIER_SUGGESTION_CANDIDATES = 500;
+
 class WorkspaceParser {
-  readonly #diagnostics: ValidationDiagnostic[] = [];
+  readonly #diagnostics = new DiagnosticCollector();
   #pool: ResolvedPool;
 
   constructor(private readonly catalog: GameCatalog) {
@@ -147,12 +358,16 @@ class WorkspaceParser {
 
   parse(rawFiles: BalancingFileMap): ParseResult {
     const files = this.#normalize(rawFiles);
-    const read = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>) =>
-      files.has(path) ? this.#readYaml(path, files.get(path)!, schema) : undefined;
+    const remainingFiles = new Set<string>(files.keys());
+
+    const read = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>) => {
+      remainingFiles.delete(path);
+      return files.has(path) ? this.#readYaml(path, files.get(path)!, schema) : undefined;
+    };
 
     for (const path of [MANIFEST_PATH, GENERAL_PATH]) {
       if (files.has(path)) continue;
-      this.#diagnostics.push({
+      this.#diagnostics.add({
         severity: 'error',
         code: 'missing_file',
         file: path,
@@ -160,30 +375,58 @@ class WorkspaceParser {
       });
     }
 
-    const manifest = read(MANIFEST_PATH, manifestSchema);
-    const pool = read(POOL_PATH, poolSchema);
-    if (pool) {
-      this.#checkPool(pool);
-      this.#pool = resolvePool(this.catalog, pool.data, pool.source);
-    }
-
-    const generalDoc = read(GENERAL_PATH, generalSchema);
-    const general = generalDoc && sharedScope('general', generalDoc);
-    if (general) this.#checkScope(general);
-
-    const assignment = read(ASSIGNMENT_PATH, assignmentSchema);
-    const declaredTiers = (assignment?.data.tiers ?? []).map((tier) => tier.slug);
-    if (assignment) this.#checkAssignment(assignment, declaredTiers);
-
+    let manifest: SourceDoc<ManifestDoc> | undefined;
+    let pool: SourceDoc<PoolDoc> | undefined;
+    let general: AuthoredScope | undefined;
+    let assignment: SourceDoc<AssignmentDoc> | undefined;
+    let declaredTiers: string[] = [];
+    let declaredTierSet = new Set<string>();
     const tiers: ParsedWorkspace['tiers'] = new Map();
     const killers: ParsedWorkspace['killers'] = new Map();
     const changelogFiles: ChangelogFile[] = [];
 
+    const checkBudget = (): boolean => {
+      if (!this.#diagnostics.isTotalErrorCapReached()) return true;
+      this.#diagnostics.recordSkippedFiles(remainingFiles.size);
+      remainingFiles.clear();
+      return false;
+    };
+
+    if (checkBudget()) manifest = read(MANIFEST_PATH, manifestSchema);
+    if (checkBudget()) {
+      pool = read(POOL_PATH, poolSchema);
+      if (pool) {
+        this.#checkPool(pool);
+        this.#pool = resolvePool(this.catalog, pool.data, pool.source);
+      }
+    }
+    if (checkBudget()) {
+      const generalDoc = read(GENERAL_PATH, generalSchema);
+      general = generalDoc && sharedScope('general', generalDoc);
+      if (general) this.#checkScope(general);
+    }
+    if (checkBudget()) {
+      assignment = read(ASSIGNMENT_PATH, assignmentSchema);
+      declaredTiers = (assignment?.data.tiers ?? []).map((tier) => tier.slug);
+      declaredTierSet = new Set(declaredTiers);
+      if (assignment) this.#checkAssignment(assignment, declaredTiers, declaredTierSet);
+    }
+
     for (const [path, text] of files) {
       const type = classifyPath(path);
+      if (
+        type.kind === 'manifest' ||
+        type.kind === 'pool' ||
+        type.kind === 'general' ||
+        type.kind === 'assignment'
+      ) {
+        continue;
+      }
+      if (!checkBudget()) break;
+      remainingFiles.delete(path);
       if (type.kind === 'tier') {
         // A broken assignment file already has its own errors; don't blame every tier file too.
-        const knownTiers = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredTiers;
+        const knownTiers = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredTierSet;
         const scope = this.#readTier(path, text, type.slug, knownTiers);
         if (scope) tiers.set(type.slug, scope);
       } else if (type.kind === 'killer') {
@@ -198,13 +441,6 @@ class WorkspaceParser {
     }
 
     const changelog = this.#mergeChangelog(changelogFiles).sort(compareChangelog);
-    this.#diagnostics.sort(
-      (a, b) =>
-        Number(b.severity === 'error') - Number(a.severity === 'error') ||
-        compareStrings(a.file, b.file) ||
-        (a.line ?? 0) - (b.line ?? 0) ||
-        (a.column ?? 0) - (b.column ?? 0),
-    );
     return {
       workspace: {
         manifest,
@@ -216,7 +452,7 @@ class WorkspaceParser {
         changelog,
         resolvedPool: this.#pool,
       },
-      diagnostics: this.#diagnostics,
+      diagnostics: this.#diagnostics.finalize(),
     };
   }
 
@@ -227,7 +463,7 @@ class WorkspaceParser {
       if (normalized) {
         result.set(normalized, files[path]!);
       } else {
-        this.#diagnostics.push({
+        this.#diagnostics.add({
           severity: 'error',
           code: 'invalid_path',
           file: path,
@@ -245,8 +481,8 @@ class WorkspaceParser {
     position: { line: number; column: number },
     message: string,
     suggestions: string[] = [],
-  ): void {
-    this.#diagnostics.push({
+  ): boolean {
+    return this.#diagnostics.add({
       severity,
       code,
       file: source.file,
@@ -265,9 +501,14 @@ class WorkspaceParser {
     lineOffset = 0,
   ): SourceDoc<T> | undefined {
     const source = new YamlSource(file, text, lineOffset);
-    const syntax = source.syntaxDiagnostics();
-    this.#diagnostics.push(...syntax);
-    if (hasErrors(syntax)) return undefined;
+    const syntax = source.collectSyntaxDiagnostics({
+      maxErrors: this.#diagnostics.remainingErrors(file),
+      maxWarnings: this.#diagnostics.remainingWarnings(file),
+    });
+    for (const diagnostic of syntax.diagnostics) this.#diagnostics.add(diagnostic);
+    this.#diagnostics.recordOmittedErrors(file, syntax.omittedErrors, false);
+    this.#diagnostics.recordOmittedWarnings(file, syntax.omittedWarnings);
+    if (syntax.hasErrors) return undefined;
 
     let json: unknown;
     try {
@@ -280,7 +521,13 @@ class WorkspaceParser {
 
     const parsed = schema.safeParse(json);
     if (parsed.success) return { file, data: parsed.data, source };
-    for (const issue of parsed.error.issues) this.#reportSchemaIssue(source, schema, issue);
+    for (let i = 0; i < parsed.error.issues.length; i++) {
+      if (!this.#diagnostics.canEmitError(file)) {
+        this.#diagnostics.recordOmittedErrors(file, parsed.error.issues.length - i, true);
+        break;
+      }
+      this.#reportSchemaIssue(source, schema, parsed.error.issues[i]!);
+    }
     return undefined;
   }
 
@@ -290,12 +537,24 @@ class WorkspaceParser {
       // Report the branch that got furthest into the value.
       const depth = (error: z.ZodError) => Math.max(...error.issues.map((i) => i.path.length + Number(i.code === 'unrecognized_keys')));
       const best = issue.unionErrors.reduce((a, b) => (depth(b) > depth(a) ? b : a));
-      for (const nested of best.issues) this.#reportSchemaIssue(source, schema, nested);
+      for (let i = 0; i < best.issues.length; i++) {
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, best.issues.length - i, true);
+          return;
+        }
+        this.#reportSchemaIssue(source, schema, best.issues[i]!);
+      }
       return;
     }
     if (issue.code === 'unrecognized_keys') {
       const known = knownKeys(schema, path);
-      for (const key of issue.keys) {
+      const candidates = prepareSuggestionCandidates(known.map((slug) => ({ slug })));
+      for (let i = 0; i < issue.keys.length; i++) {
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, issue.keys.length - i, false);
+          return;
+        }
+        const key = issue.keys[i]!;
         const inKillerRules = path.length === 0 || (path.length === 1 && path[0] === 'killer');
         if (source.file === GENERAL_PATH && key === 'power_addons' && inKillerRules) {
           this.#report(
@@ -308,19 +567,26 @@ class WorkspaceParser {
           continue;
         }
         const where = path.length > 0 ? ` in ${formatPath(path)}` : '';
+        const suggestions = this.#diagnostics.consumeSuggestion(source.file)
+          ? suggestFromPrepared(key, candidates)
+          : [];
         this.#report(
           'error',
           'unknown_key',
           source,
           source.locateKey(path, key),
           `Unknown key "${key}"${where}.`,
-          suggestSlugs(key, known.map((slug) => ({ slug }))),
+          suggestions,
         );
       }
       return;
     }
+    if (!this.#diagnostics.canEmitError(source.file)) {
+      this.#diagnostics.recordOmittedErrors(source.file, 1, false);
+      return;
+    }
     const suggestions =
-      issue.code === 'invalid_enum_value'
+      issue.code === 'invalid_enum_value' && this.#diagnostics.consumeSuggestion(source.file)
         ? suggestSlugs(String(issue.received), issue.options.map((slug) => ({ slug: String(slug) })))
         : [];
     const subject = path.length > 0 ? `${formatPath(path)}: ` : '';
@@ -338,7 +604,7 @@ class WorkspaceParser {
     path: string,
     text: string,
     slug: string,
-    declaredTiers: string[] | undefined,
+    declaredTiers: ReadonlySet<string> | undefined,
   ): AuthoredScope | undefined {
     const doc = this.#readYaml<TierDoc>(path, text, tierSchema);
     if (!doc) return undefined;
@@ -346,14 +612,18 @@ class WorkspaceParser {
     if (declared !== slug) {
       this.#report('error', 'file_name_mismatch', doc.source, doc.source.locate(['tier']), `File ${path} declares tier "${declared}"; rename the file to tiers/${declared}.yaml or fix the key.`);
     }
-    if (declaredTiers && !declaredTiers.includes(slug)) {
+    if (declaredTiers && !declaredTiers.has(slug)) {
+      const suggestions =
+        declaredTiers.size <= MAX_TIER_SUGGESTION_CANDIDATES && this.#diagnostics.consumeSuggestion(doc.source.file)
+          ? suggestSlugs(slug, [...declaredTiers].map((tier) => ({ slug: tier })))
+          : [];
       this.#report(
         'error',
         'undeclared_tier',
         doc.source,
         doc.source.locate(['tier']),
         `Tier "${slug}" is not declared under "tiers" in ${ASSIGNMENT_PATH}.`,
-        suggestSlugs(slug, declaredTiers.map((tier) => ({ slug: tier }))),
+        suggestions,
       );
     }
     const scope = sharedScope('tier', doc);
@@ -372,17 +642,20 @@ class WorkspaceParser {
       this.#report('error', 'file_name_mismatch', source, source.locate(slugPath), `File ${path} declares killer "${declared}"; rename the file to killers/${declared}.yaml or fix the key.`);
       return undefined;
     }
-    this.#checkReference(source, slugPath, 'killer', slug);
+    if (this.#checkReference(source, slugPath, 'killer', slug)) return { doc, scope: killerScope(doc) };
     if (block) {
       for (const [shorthand, key] of Object.entries(KILLER_SHORTHANDS) as [keyof typeof KILLER_SHORTHANDS, (typeof KILLER_SHORTHANDS)[keyof typeof KILLER_SHORTHANDS]][]) {
+        if (this.#diagnostics.isFileErrorTruncated(source.file)) break;
         if (data[shorthand] && block[key]) {
           this.#report('error', 'duplicate_definition', source, source.locateKey([], shorthand), `"${shorthand}" and "killer.${key}" define the same rules; keep only one.`);
         }
       }
     }
-    this.#checkReferences(source, ['maps'], 'map', data.maps);
     const scope = killerScope(doc);
-    this.#checkScope(scope, { killerSlug: slug });
+    if (!this.#diagnostics.isFileErrorTruncated(source.file)) {
+      if (this.#checkReferences(source, ['maps'], 'map', data.maps)) return { doc, scope };
+      this.#checkScope(scope, { killerSlug: slug });
+    }
     return { doc, scope };
   }
 
@@ -406,7 +679,14 @@ class WorkspaceParser {
   /** Turns the language files of each version into one entry. The file without a suffix is `en`. */
   #mergeChangelog(files: ChangelogFile[]): ChangelogEntry[] {
     const versions = new Map<string, ChangelogFile[]>();
-    for (const file of files) versions.set(file.version, [...(versions.get(file.version) ?? []), file]);
+    for (const file of files) {
+      let group = versions.get(file.version);
+      if (!group) {
+        group = [];
+        versions.set(file.version, group);
+      }
+      group.push(file);
+    }
 
     return [...versions].flatMap(([version, group]): ChangelogEntry[] => {
       if (group.every((file) => file.locale === undefined)) {
@@ -422,7 +702,7 @@ class WorkspaceParser {
           byLocale.set(locale, file);
           continue;
         }
-        this.#diagnostics.push({
+        this.#diagnostics.add({
           severity: 'error',
           code: 'duplicate_definition',
           file: file.file,
@@ -444,12 +724,18 @@ class WorkspaceParser {
 
   #checkUnknownFile(path: string): void {
     if (!/\.ya?ml$/.test(path) || path.split('/').some((segment) => segment.startsWith('.'))) return;
+    if (!this.#diagnostics.canEmitWarning(path)) {
+      this.#diagnostics.recordOmittedWarnings(path, 1);
+      return;
+    }
     const asYaml = path.replace(/\.yml$/, '.yaml');
     const suggestions =
       classifyPath(asYaml).kind !== 'other'
         ? [asYaml]
-        : suggestSlugs(path, [MANIFEST_PATH, POOL_PATH, GENERAL_PATH, ASSIGNMENT_PATH].map((slug) => ({ slug })));
-    this.#diagnostics.push({
+        : this.#diagnostics.consumeSuggestion(path)
+          ? suggestSlugs(path, [MANIFEST_PATH, POOL_PATH, GENERAL_PATH, ASSIGNMENT_PATH].map((slug) => ({ slug })))
+          : [];
+    this.#diagnostics.add({
       severity: 'warning',
       code: 'unknown_file',
       file: path,
@@ -461,39 +747,70 @@ class WorkspaceParser {
   // --- References ----------------------------------------------------------
 
   #checkPool({ data, source }: SourceDoc<PoolDoc>): void {
-    if (data.until_chapter) this.#checkReference(source, ['until_chapter'], 'chapter', data.until_chapter);
-    this.#checkReferences(source, ['exclude_chapters'], 'chapter', data.exclude_chapters);
-    this.#checkReferences(source, ['disabled_killers'], 'killer', data.disabled_killers);
-    this.#checkReferences(source, ['disabled_perks'], 'perk', data.disabled_perks);
-    this.#checkReferences(source, ['disabled_items'], 'item', data.disabled_items);
-    this.#checkReferences(source, ['disabled_addons'], 'addon', data.disabled_addons);
-    this.#checkReferences(source, ['disabled_offerings'], 'offering', data.disabled_offerings);
+    if (data.until_chapter && this.#checkReference(source, ['until_chapter'], 'chapter', data.until_chapter)) return;
+    if (this.#checkReferences(source, ['exclude_chapters'], 'chapter', data.exclude_chapters)) return;
+    if (this.#checkReferences(source, ['disabled_killers'], 'killer', data.disabled_killers)) return;
+    if (this.#checkReferences(source, ['disabled_perks'], 'perk', data.disabled_perks)) return;
+    if (this.#checkReferences(source, ['disabled_items'], 'item', data.disabled_items)) return;
+    if (this.#checkReferences(source, ['disabled_addons'], 'addon', data.disabled_addons)) return;
+    if (this.#checkReferences(source, ['disabled_offerings'], 'offering', data.disabled_offerings)) return;
     this.#checkReferences(source, ['disabled_maps'], 'map', data.disabled_maps);
   }
 
-  #checkAssignment({ data, source }: SourceDoc<AssignmentDoc>, declaredTiers: string[]): void {
-    declaredTiers.forEach((slug, index) => {
-      if (declaredTiers.indexOf(slug) !== index) {
+  #checkAssignment(
+    { data, source }: SourceDoc<AssignmentDoc>,
+    declaredTiers: string[],
+    declaredTierSet: ReadonlySet<string>,
+  ): void {
+    const seenTiers = new Set<string>();
+    for (let index = 0; index < declaredTiers.length; index++) {
+      const slug = declaredTiers[index]!;
+      if (seenTiers.has(slug)) {
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+          return;
+        }
         this.#report('error', 'duplicate_tier', source, source.locate(['tiers', index, 'slug']), `Tier "${slug}" is declared more than once.`);
+      } else {
+        seenTiers.add(slug);
       }
-    });
+    }
+
+    let tierCandidates: PreparedCandidate[] | undefined;
+    const suggestTier = (tierSlug: string): string[] => {
+      if (declaredTierSet.size > MAX_TIER_SUGGESTION_CANDIDATES || !this.#diagnostics.consumeSuggestion(source.file)) {
+        return [];
+      }
+      tierCandidates ??= prepareSuggestionCandidates([...declaredTierSet].map((slug) => ({ slug })));
+      return suggestFromPrepared(tierSlug, tierCandidates);
+    };
+
     const assignedTo = new Map<string, string>();
     for (const [tierSlug, killers] of Object.entries(data.assignments ?? {})) {
-      if (!declaredTiers.includes(tierSlug)) {
+      if (!declaredTierSet.has(tierSlug)) {
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+          return;
+        }
         this.#report(
           'error',
           'undeclared_tier',
           source,
           source.locateKey(['assignments'], tierSlug),
           `Tier "${tierSlug}" is not declared under "tiers".`,
-          suggestSlugs(tierSlug, declaredTiers.map((slug) => ({ slug }))),
+          suggestTier(tierSlug),
         );
       }
-      killers.forEach((killerSlug, index) => {
+      for (let index = 0; index < killers.length; index++) {
+        const killerSlug = killers[index]!;
         const path = ['assignments', tierSlug, index];
-        this.#checkReference(source, path, 'killer', killerSlug);
+        if (this.#checkReference(source, path, 'killer', killerSlug)) return;
         const previous = assignedTo.get(killerSlug);
         if (previous !== undefined) {
+          if (!this.#diagnostics.canEmitError(source.file)) {
+            this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+            return;
+          }
           const message =
             previous === tierSlug
               ? `Killer "${killerSlug}" is listed twice in tier "${tierSlug}".`
@@ -501,7 +818,7 @@ class WorkspaceParser {
           this.#report('error', 'duplicate_tier_assignment', source, source.locate(path), message);
         }
         assignedTo.set(killerSlug, previous ?? tierSlug);
-      });
+      }
     }
   }
 
@@ -509,86 +826,124 @@ class WorkspaceParser {
     const { source, rules } = scope;
     for (const [category, path] of Object.entries(scope.blockPaths) as [RuleCategory, YamlPath][]) {
       const block = rules.rules[category]!;
-      this.#checkReferences(source, [...path, 'ban'], category, block.ban, owner);
-      this.#checkReferences(source, [...path, 'allow'], category, block.allow, owner);
-      block.allow.forEach((slug, index) => {
-        if (!block.ban.includes(slug)) return;
-        const winner = block.mode === 'whitelist' ? 'the ban' : 'the allow';
+      if (this.#checkReferences(source, [...path, 'ban'], category, block.ban, owner)) return;
+      if (this.#checkReferences(source, [...path, 'allow'], category, block.allow, owner)) return;
+      const banned = new Set(block.ban);
+      const winner = block.mode === 'whitelist' ? 'the ban' : 'the allow';
+      for (let index = 0; index < block.allow.length; index++) {
+        const slug = block.allow[index]!;
+        if (!banned.has(slug)) continue;
+        if (!this.#diagnostics.canEmitWarning(source.file)) {
+          this.#diagnostics.recordOmittedWarnings(source.file, 1);
+          continue;
+        }
         this.#report('warning', 'conflicting_rule', source, source.locate([...path, 'allow', index]), `"${slug}" is both banned and allowed in ${formatPath(path)}; ${winner} wins.`);
-      });
+      }
     }
     for (const [combos, kind] of COMBO_KINDS) {
-      rules[combos].forEach((combo, index) => {
-        this.#checkReferences(source, [...scope.comboPaths[combos], index], kind, combo);
-      });
+      for (let index = 0; index < rules[combos].length; index++) {
+        if (this.#checkReferences(source, [...scope.comboPaths[combos], index], kind, rules[combos][index])) return;
+      }
     }
     this.#checkConstraints(scope);
   }
 
   #checkConstraints({ source, rules: { teamConstraints } }: AuthoredScope): void {
-    if (!teamConstraints) return;
+    if (!teamConstraints || this.#diagnostics.isFileErrorTruncated(source.file)) return;
     const base = ['team_constraints', 'perk_repetition_overrides'];
     for (const slug of Object.keys(teamConstraints.perkRepetitionOverrides)) {
-      this.#checkReference(source, [...base, slug], 'survivor_perks', slug, {}, source.locateKey(base, slug));
+      if (this.#checkReference(source, [...base, slug], 'survivor_perks', slug, {}, () => source.locateKey(base, slug))) {
+        return;
+      }
     }
     const checkKeys = (
       key: string,
       values: object,
       known: readonly string[],
       code: 'unknown_item_type' | 'unknown_perk_tag',
-    ) => {
+    ): boolean => {
+      const knownSet = new Set(known);
+      let candidates: PreparedCandidate[] | undefined;
       for (const name of Object.keys(values)) {
-        if (known.includes(name)) continue;
+        if (knownSet.has(name)) continue;
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+          return true;
+        }
+        let suggestions: string[] = [];
+        if (this.#diagnostics.consumeSuggestion(source.file)) {
+          candidates ??= prepareSuggestionCandidates(known.map((slug) => ({ slug })));
+          suggestions = suggestFromPrepared(name, candidates);
+        }
         this.#report(
           'error',
           code,
           source,
           source.locateKey(['team_constraints', key], name),
           `Unknown ${code === 'unknown_item_type' ? 'item type' : 'perk tag'} "${name}" in team_constraints.${key}.`,
-          suggestSlugs(name, known.map((slug) => ({ slug }))),
+          suggestions,
         );
       }
+      return false;
     };
-    checkKeys('item_type_caps', teamConstraints.itemTypeCaps, ITEM_TYPES, 'unknown_item_type');
-    checkKeys('team_perk_tag_caps', teamConstraints.teamPerkTagCaps, PERK_TAGS, 'unknown_perk_tag');
+    if (checkKeys('item_type_caps', teamConstraints.itemTypeCaps, ITEM_TYPES, 'unknown_item_type')) return;
+    if (checkKeys('team_perk_tag_caps', teamConstraints.teamPerkTagCaps, PERK_TAGS, 'unknown_perk_tag')) return;
     checkKeys('individual_perk_tag_caps', teamConstraints.individualPerkTagCaps, PERK_TAGS, 'unknown_perk_tag');
   }
 
+  /** Returns `true` when the file's error cap was exceeded and remaining checks should stop. */
   #checkReferences(
     source: YamlSource,
     path: YamlPath,
     kind: EntityKind,
     slugs: readonly string[] | undefined,
     owner?: EntityScope,
-  ): void {
-    slugs?.forEach((slug, index) => this.#checkReference(source, [...path, index], kind, slug, owner));
+  ): boolean {
+    if (!slugs) return false;
+    for (let index = 0; index < slugs.length; index++) {
+      if (this.#checkReference(source, [...path, index], kind, slugs[index]!, owner)) return true;
+    }
+    return false;
   }
 
+  /** Returns `true` when the file's error cap was exceeded and remaining checks should stop. */
   #checkReference(
     source: YamlSource,
     path: YamlPath,
     kind: EntityKind,
     slug: string,
     owner: EntityScope = {},
-    position = source.locate(path),
-  ): void {
-    const check = checkEntity(this.catalog, kind, slug, owner);
+    locate: () => { line: number; column: number } = () => source.locate(path),
+  ): boolean {
+    const check = checkEntity(this.catalog, kind, slug, owner, false);
     const label = entityLabel(kind);
     if (!check.ok) {
-      if (check.problem === 'unknown') {
-        this.#report('error', 'unknown_slug', source, position, `Unknown ${label} "${slug}".`, check.suggestions);
-      } else if (check.problem === 'wrong_role') {
-        this.#report('error', 'wrong_role', source, position, `"${slug}" is not a ${label}.`);
-      } else {
-        this.#report('error', 'wrong_killer_addon', source, position, `Power add-on "${slug}" does not belong to ${owner.killerSlug}.`);
+      if (!this.#diagnostics.canEmitError(source.file)) {
+        this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+        return true;
       }
-      return;
+      if (check.problem === 'unknown') {
+        const suggestions = this.#diagnostics.consumeSuggestion(source.file)
+          ? suggestEntitySlugs(this.catalog, kind, slug, owner)
+          : [];
+        this.#report('error', 'unknown_slug', source, locate(), `Unknown ${label} "${slug}".`, suggestions);
+      } else if (check.problem === 'wrong_role') {
+        this.#report('error', 'wrong_role', source, locate(), `"${slug}" is not a ${label}.`);
+      } else {
+        this.#report('error', 'wrong_killer_addon', source, locate(), `Power add-on "${slug}" does not belong to ${owner.killerSlug}.`);
+      }
+      return false;
     }
     const pool = entityPool(kind);
     const removed = pool && source.file !== POOL_PATH && this.#pool.removed[pool].get(slug);
     if (removed) {
-      this.#report('warning', 'out_of_pool_reference', source, position, `${label[0]!.toUpperCase()}${label.slice(1)} "${slug}" is out of the pool, so this entry has no effect (${removed.reason}).`);
+      if (!this.#diagnostics.canEmitWarning(source.file)) {
+        this.#diagnostics.recordOmittedWarnings(source.file, 1);
+        return false;
+      }
+      this.#report('warning', 'out_of_pool_reference', source, locate(), `${label[0]!.toUpperCase()}${label.slice(1)} "${slug}" is out of the pool, so this entry has no effect (${removed.reason}).`);
     }
+    return false;
   }
 }
 
