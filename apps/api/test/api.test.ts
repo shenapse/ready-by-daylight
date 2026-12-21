@@ -683,7 +683,7 @@ describe('localized changelogs', () => {
       '- The Nurse joins the Titan Bracket.',
     ]);
     const row = sqlite.prepare("SELECT * FROM ruleset_versions WHERE version_tag = 'v2'").get();
-    expect(row).toMatchObject({ changelog_md: body.en, changelog_json: JSON.stringify(body) });
+    expect(row).toMatchObject({ changelog_json: JSON.stringify(body) });
 
     const live = await (await visitor()).get(PUBLIC_MAIN);
     expect(live.changelogMd).toEqual(redacted);

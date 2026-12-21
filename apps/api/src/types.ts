@@ -125,44 +125,6 @@ export interface InviteRow {
   created_at: number;
 }
 
-export interface EphemeralRulesetRow {
-  id: string;
-  owner_user_id: string;
-  name_json: string;
-  description_json: string;
-  revision: number;
-  content_hash: string;
-  source_bundle_r2_key: string;
-  compiled_ir_r2_key: string;
-  visibility_config_json: string;
-  allow_data_download: number;
-  ends_at: number;
-  purge_at: number;
-  archived_at: number | null;
-  moderation_status: EphemeralModerationStatus;
-  moderation_reason: string | null;
-  moderated_by_user_id: string | null;
-  moderated_at: number | null;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface AbuseReportRow {
-  id: string;
-  target_type: AbuseReportTargetType;
-  target_id: string;
-  target_label: string;
-  reporter_user_id: string | null;
-  reporter_ip_hash: string;
-  reason_category: AbuseReportReasonCategory;
-  details: string;
-  status: AbuseReportStatus;
-  resolver_user_id: string | null;
-  resolution_note: string | null;
-  created_at: number;
-  resolved_at: number | null;
-}
-
 export interface RulesetRow {
   id: string;
   org_id: string;
@@ -184,32 +146,14 @@ export interface RulesetRow {
   updated_at: number;
 }
 
-export interface AbuseReportRow {
-  id: string;
-  target_type: AbuseReportTargetType;
-  target_id: string;
-  target_label: string;
-  reporter_user_id: string | null;
-  reporter_ip_hash: string;
-  reason_category: AbuseReportReasonCategory;
-  details: string;
-  status: AbuseReportStatus;
-  resolver_user_id: string | null;
-  resolution_note: string | null;
-  created_at: number;
-  resolved_at: number | null;
-}
-
 export interface VersionRow {
   id: string;
   ruleset_id: string;
   version_tag: string;
   version_number: number;
   content_hash: string;
-  /** Plain Markdown: the whole changelog, or its default language when `changelog_json` is set. */
-  changelog_md: string;
-  /** Markdown per locale, or `null` when the changelog has only one text. */
-  changelog_json: string | null;
+  /** JSON-encoded `LocalizedText`: either a plain Markdown string or a `{ locale: Markdown }` map. */
+  changelog_json: string;
   source_bundle_r2_key: string;
   compiled_ir_r2_key: string;
   hotfix_json: string | null;

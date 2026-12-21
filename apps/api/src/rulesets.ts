@@ -1,5 +1,5 @@
 import type { D1Database, R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
-import { type LocalizedText, resolveLocalizedText } from '@rbd/catalog';
+import type { LocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type CompiledRuleset,
@@ -44,7 +44,7 @@ const localeSchema = z
 
 const changelogTextSchema = z.string().max(50_000);
 const MAX_CHANGELOG_LOCALES = 20;
-/** Keeps the row, which repeats the default language, below D1's 2 MB limit at 3 bytes a character. */
+/** Keeps the row well below D1's 2 MB limit at 3 bytes a character. */
 const MAX_CHANGELOG_JSON_LENGTH = 300_000;
 const MAX_HOTFIX_JSON_LENGTH = 300_000;
 const MAX_COMPILED_IR_BYTES = 10 * 1024 * 1024;
@@ -262,8 +262,8 @@ export async function publishVersion(
   parseWith(z.object({ versionTag: versionTagSchema }), { versionTag });
   const changelogMd =
     request.changelogMd ?? (newestEntry?.version === versionTag ? newestEntry.body : '');
-  const changelogJson = typeof changelogMd === 'string' ? null : JSON.stringify(changelogMd);
-  if (changelogJson && changelogJson.length > MAX_CHANGELOG_JSON_LENGTH) {
+  const changelogJson = JSON.stringify(changelogMd);
+  if (changelogJson.length > MAX_CHANGELOG_JSON_LENGTH) {
     throw new ApiError(400, 'invalid_request', 'changelogMd: The languages are too long in total');
   }
 
@@ -346,11 +346,11 @@ export async function publishVersion(
       db
         .prepare(
           `INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
-             changelog_md, changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
+             changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
              published_by_user_id, published_via, created_at)
            VALUES (?1, ?2, ?3,
              (SELECT COALESCE(MAX(version_number), 0) + 1 FROM ruleset_versions WHERE ruleset_id = ?2),
-             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
            RETURNING *`,
         )
         .bind(
@@ -358,7 +358,6 @@ export async function publishVersion(
           rulesetId,
           versionTag,
           hotfixJson ? await sha256Hex(`${sourceHash}:${hotfixJson}`) : sourceHash,
-          resolveLocalizedText(changelogMd),
           changelogJson,
           sourceKey,
           compiledKey,

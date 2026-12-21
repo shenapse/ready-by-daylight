@@ -66,16 +66,19 @@ ready-by-daylight/
 
 ## 4. Database Schema (Cloudflare D1)
 
-Core relational tables in `apps/api/migrations/`:
+Core relational tables in `apps/api/migrations/0001_initial.sql`:
 
-- **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `created_at`, `updated_at`.
-- **`org_registration_requests`**: `id`, `applicant_user_id`, `proposed_slug`, `proposed_name`, `description`, `contact_url`, `applicant_notes`, `status` (`'pending' | 'approved' | 'rejected'`), `reviewer_user_id`, `review_feedback`, `created_at`, `reviewed_at`.
+- **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_display_name`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `suspended_at`, `suspended_reason`, `suspended_by_user_id`, `created_at`, `updated_at`.
+- **`org_registration_requests`**: `id`, `applicant_user_id`, `proposed_slug`, `proposed_name`, `description`, `contact_url`, `applicant_notes`, `status` (`'pending' | 'approved' | 'rejected'`), `reviewer_user_id`, `review_feedback`, `approved_org_id`, `created_at`, `updated_at`, `reviewed_at`.
 - **`organizations`**: `id`, `slug` (unique), `name`, `description`, `contact_url`, `avatar_url`, `owner_user_id`, `suspended_at`, `suspended_reason`, `suspended_by_user_id`, `created_at`, `updated_at`.
 - **`org_members`**: `(org_id, user_id)` PK, `role` (`'owner' | 'admin' | 'editor'`), `joined_at`.
 - **`org_invites`**: `id`, `org_id`, `token_hash` (unique), `role` (`'admin' | 'editor'`), `created_by_user_id`, `expires_at`, `max_uses`, `use_count`, `revoked_at`, `created_at`.
-- **`rulesets`**: `id`, `org_id`, `slug` (unique per org), `name`, `description`, `latest_version_id`, `is_listed` (boolean), `visibility_config_json`, `allow_data_download` (boolean), `moderation_status` (`'active' | 'unlisted' | 'hidden'`), `moderation_reason`, `moderated_by_user_id`, `moderated_at`, `created_at`, `updated_at`.
-- **`ruleset_versions`**: `id`, `ruleset_id`, `version_tag` (unique per ruleset, e.g. `v1.2.0`), `version_number` (monotonic integer), `content_hash`, `changelog_md` (Markdown; the default language when there are several), `changelog_json` (nullable `{ locale: Markdown }` map, set only for multi-language changelogs), `source_bundle_r2_key`, `compiled_ir_r2_key`, `hotfix_json` (nullable metadata if created via emergency hotfix), `published_by_user_id`, `published_via` (`'web_upload' | 'hotfix' | 'api_key'`), `hidden_at`, `hidden_reason`, `hidden_by_user_id`, `created_at`.
+- **`rulesets`**: `id`, `org_id`, `slug` (unique per org), `name_json`, `description_json`, `latest_version_id`, `is_listed` (boolean), `visibility_config_json`, `allow_data_download` (boolean), `lifecycle_mode` (`'permanent' | 'event'`), `ends_at`, `archived_at`, `moderation_status` (`'active' | 'unlisted' | 'hidden'`), `moderation_reason`, `moderated_by_user_id`, `moderated_at`, `created_at`, `updated_at`.
+- **`ruleset_versions`**: `id`, `ruleset_id`, `version_tag` (unique per ruleset, e.g. `v1.2.0`), `version_number` (monotonic integer), `content_hash`, `changelog_json` (JSON-encoded `LocalizedText`: plain Markdown string or `{ locale: Markdown }` map), `source_bundle_r2_key`, `compiled_ir_r2_key`, `hotfix_json` (nullable metadata if created via emergency hotfix), `published_by_user_id`, `published_via` (`'web_upload' | 'hotfix' | 'api_key' | 'seed'`), `hidden_at`, `hidden_reason`, `hidden_by_user_id`, `created_at`.
 - **`org_api_keys`**: `id`, `org_id`, `ruleset_id` (optional scope), `name`, `key_prefix`, `key_hash` (SHA-256), `created_by_user_id`, `expires_at` (<= 24h from creation), `min_interval_seconds` (default `300`), `last_used_at`, `revoked_at`, `created_at`.
+- **`ephemeral_rulesets`**: `id`, `owner_user_id`, `name_json`, `description_json`, `revision`, `content_hash`, `source_bundle_r2_key`, `compiled_ir_r2_key`, `visibility_config_json`, `allow_data_download`, `ends_at`, `purge_at`, `archived_at`, `moderation_status` (`'active' | 'hidden'`), `moderation_reason`, `moderated_by_user_id`, `moderated_at`, `created_at`, `updated_at`.
+- **`abuse_reports`**: `id`, `target_type` (`'ephemeral_ruleset' | 'ruleset' | 'organization'`), `target_id`, `target_label`, `reporter_user_id`, `reporter_ip_hash`, `reason_category` (`'spam' | 'impersonation' | 'inappropriate' | 'other'`), `details`, `status` (`'open' | 'resolved' | 'dismissed'`), `resolver_user_id`, `resolution_note`, `created_at`, `resolved_at`.
+- **`rate_limits`**: `bucket_key`, `window_start`, `request_count`.
 - **`audit_logs`**: `id`, `actor_user_id`, `action`, `target_type`, `target_id`, `metadata_json`, `created_at`.
 
 ---

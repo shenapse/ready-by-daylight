@@ -208,9 +208,7 @@ export const versionSummaryJson = (version: VersionRow) => ({
 });
 
 export const versionChangelog = (version: VersionRow): LocalizedText =>
-  version.changelog_json === null
-    ? version.changelog_md
-    : (JSON.parse(version.changelog_json) as Record<string, string>);
+  JSON.parse(version.changelog_json) as LocalizedText;
 
 /** For organization members and platform admins. */
 export const versionJson = (version: VersionRow) => ({
