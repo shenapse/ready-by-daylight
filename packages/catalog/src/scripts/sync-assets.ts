@@ -104,7 +104,7 @@ async function runCli(argv: string[]): Promise<void> {
 
   if (copyPlan) {
     for (const { entry, source } of copyPlan.found) {
-      await copyDbdAsset(source, path.join(args.outDir, entry.iconPath));
+      await copyDbdAsset(source, path.join(args.outDir, entry.iconPath), entry.category);
     }
     console.log(
       `Asset copy complete: ${copyPlan.found.length} copied, ${copyPlan.missing.length} unavailable.`,

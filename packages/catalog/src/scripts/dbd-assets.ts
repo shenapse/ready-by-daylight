@@ -145,10 +145,48 @@ async function cutOutPngIcon(source: string): Promise<Sharp> {
   return sharp(data, { raw: { width, height, channels: 4 } });
 }
 
-/** Catalog icon paths are always WebP, so PNG sources are cut out and converted losslessly. */
-export async function copyDbdAsset(source: string, target: string): Promise<void> {
+/** Pixels at most this opaque count as the empty margin around a portrait. */
+const PORTRAIT_MARGIN_ALPHA = 8;
+
+/**
+ * Crops the transparent margins of a portrait. Build Sheets scale portraits to a column's width and
+ * draw them from the top, so a figure set low in its picture (such as The Good Guy) would be cut off.
+ */
+async function trimPortrait(source: string): Promise<Sharp> {
+  const { data, info } = await sharp(source).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  let top = height;
+  let bottom = -1;
+  let left = width;
+  let right = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3]! <= PORTRAIT_MARGIN_ALPHA) continue;
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+  }
+  const image = sharp(data, { raw: { width, height, channels: 4 } });
+  return bottom < 0
+    ? image
+    : image.extract({ left, top, width: right - left + 1, height: bottom - top + 1 });
+}
+
+/**
+ * Catalog icon paths are always WebP, so PNG sources are cut out and converted losslessly.
+ * Portraits lose their transparent margins.
+ */
+export async function copyDbdAsset(
+  source: string,
+  target: string,
+  category?: IconManifestEntry['category'],
+): Promise<void> {
   await fs.mkdir(path.dirname(target), { recursive: true });
-  if (path.extname(source) === '.png') {
+  if (category === 'killer_portrait') {
+    await (await trimPortrait(source)).webp({ quality: 90, alphaQuality: 100 }).toFile(target);
+  } else if (path.extname(source) === '.png') {
     await (await cutOutPngIcon(source)).webp({ lossless: true }).toFile(target);
   } else {
     await fs.copyFile(source, target);
