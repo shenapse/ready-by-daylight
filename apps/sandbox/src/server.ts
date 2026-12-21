@@ -35,7 +35,7 @@ const MAX_BODY_BYTES = 16 * 1024 * 1024;
 export interface SandboxAppOptions {
   /** Built web app. Defaults to `RBD_WEB_DIST`, then `apps/web/dist`. */
   webDistDir?: string;
-  /** Host names to accept besides local ones. Defaults to the comma-separated `RBD_ALLOWED_HOSTS`. */
+  /** Host names or non-loopback IP addresses to accept besides local ones. Defaults to the comma-separated `RBD_ALLOWED_HOSTS`. */
   allowedHosts?: string[];
 }
 
@@ -58,6 +58,7 @@ export function createSandboxApp(
   }: SandboxAppOptions = {},
 ): SandboxApp {
   const app = new Hono();
+  const allowedHostSet = normalizeAllowedHosts(allowedHosts);
   const { injectWebSocket, upgradeWebSocket, wss } = createNodeWebSocket({ app });
 
   app.onError((error, c) => {
@@ -66,7 +67,7 @@ export function createSandboxApp(
     return c.json(body, status);
   });
   app.use(async (c, next) => {
-    requireLocalCaller(c, allowedHosts);
+    requireLocalCaller(c, allowedHostSet);
     await next();
   });
   app.use(
@@ -238,36 +239,77 @@ export function createSandboxApp(
 // Requests and responses
 // ---------------------------------------------------------------------------
 
-/**
- * The server can edit files and has no login, so other web sites must not be able to reach it through
- * the user's browser: neither directly (checked by `Origin`) nor by pointing their own domain at this
- * machine (DNS rebinding, checked by `Host`). IP addresses and dotless names cannot be rebound.
- */
-function requireLocalCaller(c: Context, allowedHosts: string[]): void {
-  const isLocal = (host: string): boolean => {
-    let hostname: string;
-    try {
-      ({ hostname } = new URL(`http://${host}`));
-    } catch {
-      return false;
+function parseHostHeader(host: string): URL | null {
+  if (!host || /[\s/?#@]/.test(host)) return null;
+  try {
+    const url = new URL(`http://${host}`);
+    if (url.username !== '' || url.password !== '' || url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+      return null;
     }
-    return (
-      isIP(hostname.replace(/^\[|\]$/g, '')) !== 0 ||
-      !hostname.includes('.') ||
-      /\.(?:localhost|local|internal)$/.test(hostname) ||
-      allowedHosts.includes(hostname)
-    );
-  };
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function stripBrackets(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+}
+
+function isLoopbackIp(ip: string): boolean {
+  const version = isIP(ip);
+  if (version === 4) return ip.startsWith('127.');
+  if (version === 6) return ip === '::1';
+  return false;
+}
+
+function normalizeAllowedHosts(hosts: readonly string[]): Set<string> {
+  const normalized = new Set<string>();
+  for (const raw of hosts) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    const candidate = isIP(entry) === 6 ? `[${entry}]` : entry;
+    const parsed = parseHostHeader(candidate);
+    if (parsed) normalized.add(parsed.hostname);
+  }
+  return normalized;
+}
+
+function isAllowedHost(hostname: string, allowed: ReadonlySet<string>): boolean {
+  if (allowed.has(hostname)) return true;
+  const bare = stripBrackets(hostname);
+  if (isIP(bare) !== 0 || hostname.startsWith('[')) return isLoopbackIp(bare);
+  return !hostname.includes('.') || /\.(?:localhost|local|internal)$/.test(hostname);
+}
+
+/**
+ * The server can edit files and has no login, so other web sites and unexpected network hosts must
+ * not be able to reach it: neither cross-site (checked by `Origin`) nor by pointing another domain
+ * or non-loopback IP at this machine (checked by `Host`). Only loopback IPs (`127.0.0.0/8`, `::1`),
+ * dotless local names, and `.localhost`/`.local`/`.internal` names are allowed without configuration;
+ * non-loopback IPs or external host names must be added to `RBD_ALLOWED_HOSTS`.
+ */
+function requireLocalCaller(c: Context, allowed: ReadonlySet<string>): void {
   const host = c.req.header('Host') ?? new URL(c.req.url).host;
-  if (!isLocal(host)) {
-    throw new SandboxError(403, 'forbidden_host', `Add ${host} to RBD_ALLOWED_HOSTS to use this host name`);
+  const hostUrl = parseHostHeader(host);
+  if (!hostUrl || !isAllowedHost(hostUrl.hostname, allowed)) {
+    const suggestion = hostUrl ? stripBrackets(hostUrl.hostname) : host;
+    throw new SandboxError(403, 'forbidden_host', `Add ${suggestion} to RBD_ALLOWED_HOSTS to use this host`);
   }
   const origin = c.req.header('Origin');
-  if (origin === undefined || origin === `http://${host}` || origin === `https://${host}`) return;
-  const originHost = /^https?:\/\/([^/]+)$/.exec(origin)?.[1];
-  const hostname = originHost && new URL(origin).hostname;
+  if (origin === undefined) return;
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    throw new SandboxError(403, 'forbidden_origin', `Requests from ${origin} are not allowed`);
+  }
+  if ((originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') || originUrl.origin !== origin) {
+    throw new SandboxError(403, 'forbidden_origin', `Requests from ${origin} are not allowed`);
+  }
+  if (originUrl.host === hostUrl.host) return;
   // Development servers on other local ports, such as Vite, are fine.
-  if (hostname && (/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname) || allowedHosts.includes(hostname))) {
+  if (originUrl.hostname === 'localhost' || isLoopbackIp(stripBrackets(originUrl.hostname)) || allowed.has(originUrl.hostname)) {
     return;
   }
   throw new SandboxError(403, 'forbidden_origin', `Requests from ${origin} are not allowed`);

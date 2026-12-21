@@ -105,8 +105,10 @@ Organizers run the sandbox locally against any Git repository of balancing YAML 
 
 ```bash
 docker compose up
-# Mounts ./my-balancing -> /workspace and serves http://localhost:4321
+# Mounts ./my-balancing -> /workspace and serves http://127.0.0.1:4321
 ```
+
+Docker Compose publishes on `127.0.0.1:4321` by default; LAN access is opt-in via `RBD_BIND_ADDRESS` and `RBD_ALLOWED_HOSTS`.
 
 ### Capabilities:
 1. **Live Watcher & WebSocket Push:** Watches `/workspace/**/*.yaml` and `/workspace/**/*.md`, recompiles on every save in `<20ms`, and broadcasts diagnostics + compiled IR to connected browser tabs.

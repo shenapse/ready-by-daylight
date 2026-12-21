@@ -51,6 +51,7 @@ Share
 
 Run
   rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1]   Web sandbox, with MCP at /mcp
+      Set RBD_ALLOWED_HOSTS to allow non-loopback IPs or external host names.
   rbd mcp [dir]                                  MCP server over stdio
 `;
 

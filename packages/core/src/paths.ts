@@ -7,6 +7,7 @@ export const GENERAL_PATH = 'general.yaml';
 export const ASSIGNMENT_PATH = 'tiers/assignment.yaml';
 export const CATALOG_FILE = '@rbd/catalog';
 export const HOTFIX_FILE = 'hotfix';
+export const WORKSPACE_FILE = 'workspace';
 
 /** Slugs that may safely be used as a file name. */
 export const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;

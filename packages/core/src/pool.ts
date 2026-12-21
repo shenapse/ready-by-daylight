@@ -34,6 +34,15 @@ const pooledEntities = (catalog: GameCatalog): Record<PoolCategory, PooledEntity
 const byCategory = <T>(make: (category: PoolCategory) => T): Record<PoolCategory, T> =>
   Object.fromEntries(POOL_CATEGORIES.map((c) => [c, make(c)])) as Record<PoolCategory, T>;
 
+const firstIndexMap = (values: readonly string[]): Map<string, number> => {
+  const index = new Map<string, number>();
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i]!;
+    if (!index.has(value)) index.set(value, i);
+  }
+  return index;
+};
+
 export function resolvePool(
   catalog: GameCatalog,
   pool: PoolDoc = {},
@@ -41,6 +50,7 @@ export function resolvePool(
 ): ResolvedPool {
   const untilChapter = pool.until_chapter ? lookup(catalog.chapters, pool.until_chapter) : undefined;
   const excluded = pool.exclude_chapters ?? [];
+  const excludedIndex = firstIndexMap(excluded);
   const disabled = byCategory((category) => pool[`disabled_${category}`] ?? []);
   const removed = byCategory(() => new Map<string, RuleProvenance>());
   const entities = pooledEntities(catalog);
@@ -56,9 +66,9 @@ export function resolvePool(
     if (pool.until_date && entity.releaseDate > pool.until_date) {
       return `Released on ${entity.releaseDate}, after until_date ${pool.until_date}`;
     }
-    const excludedIndex = excluded.indexOf(entity.chapterSlug);
-    if (excludedIndex >= 0) {
-      const comment = source?.commentAt(['exclude_chapters', excludedIndex]);
+    const excludedPos = excludedIndex.get(entity.chapterSlug);
+    if (excludedPos !== undefined) {
+      const comment = source?.commentAt(['exclude_chapters', excludedPos]);
       return comment ?? `Chapter ${entity.chapterSlug} is listed in exclude_chapters`;
     }
     return undefined;
@@ -66,10 +76,11 @@ export function resolvePool(
 
   for (const category of POOL_CATEGORIES) {
     const key = `disabled_${category}`;
+    const disabledIndex = firstIndexMap(disabled[category]);
     for (const entity of entities[category]) {
-      const index = disabled[category].indexOf(entity.slug);
+      const index = disabledIndex.get(entity.slug);
       const reason =
-        index >= 0 ? (source?.commentAt([key, index]) ?? `Listed in ${key}`) : cutoffReason(entity);
+        index !== undefined ? (source?.commentAt([key, index]) ?? `Listed in ${key}`) : cutoffReason(entity);
       if (reason) {
         removed[category].set(entity.slug, {
           status: 'out_of_pool',

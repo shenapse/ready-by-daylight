@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { compileRuleset, parseWorkspace, validateWorkspace } from '../src/index.js';
+import {
+  compileRuleset,
+  DIAGNOSTIC_LIMITS,
+  parseWorkspace,
+  validateHotfix,
+  validateWorkspace,
+} from '../src/index.js';
 import { catalog, MANIFEST, TIERS, workspace } from './fixture.js';
 
 const check = (files: Record<string, string>) => validateWorkspace(workspace(files), catalog);
@@ -257,5 +263,171 @@ describe('changelog', () => {
   it('reports frontmatter problems at their line in the Markdown file', () => {
     const [diagnostic] = check({ 'changelog/v1.md': '---\nversion: "v1"\ndate: soon\n---\n' });
     expect(diagnostic).toMatchObject({ code: 'schema_violation', file: 'changelog/v1.md', line: 3, column: 7 });
+  });
+});
+
+describe('diagnostic limits and performance', () => {
+  it('caps unknown top-level keys and compiles 43.7k keys within budget', () => {
+    const yaml = `${Array.from({ length: 43_690 }, (_, i) => `k${i}: 1`).join('\n')}\n`;
+    const start = performance.now();
+    const result = compileRuleset(workspace({ 'general.yaml': yaml }), { catalog });
+    const elapsed = performance.now() - start;
+
+    expect(result).toMatchObject({ ok: false, ruleset: null });
+    expect(result.diagnostics).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      severity: 'error',
+      code: 'diagnostics_truncated',
+      file: 'general.yaml',
+      message: expect.stringContaining('43590'),
+    });
+    const withSuggestions = result.diagnostics.filter((d) => d.suggestions?.length).length;
+    expect(withSuggestions).toBeLessThanOrEqual(DIAGNOSTIC_LIMITS.maxSuggestionsPerFile);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
+  it('caps unknown slugs and compiles 37.4k unknown slugs within budget', () => {
+    const yaml = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 37_449 }, (_, i) => `      - u${i}`).join('\n')}\n`;
+    const start = performance.now();
+    const result = compileRuleset(workspace({ 'general.yaml': yaml }), { catalog });
+    const elapsed = performance.now() - start;
+
+    expect(result).toMatchObject({ ok: false, ruleset: null });
+    expect(result.diagnostics).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      severity: 'error',
+      code: 'diagnostics_truncated',
+      file: 'general.yaml',
+    });
+    const withSuggestions = result.diagnostics.filter((d) => d.suggestions?.length).length;
+    expect(withSuggestions).toBeLessThanOrEqual(DIAGNOSTIC_LIMITS.maxSuggestionsPerFile);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
+  it('bounds total diagnostics across a 500-file hostile bundle', () => {
+    const body = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 200 }, (_, i) => `      - u${i}`).join('\n')}\n`;
+    const extra: Record<string, string> = {};
+    for (let i = 0; i < 498; i++) extra[`tiers/t${i}.yaml`] = body;
+
+    const start = performance.now();
+    const result = compileRuleset(workspace(extra), { catalog });
+    const elapsed = performance.now() - start;
+
+    expect(result).toMatchObject({ ok: false, ruleset: null });
+    expect(result.diagnostics.length).toBeLessThanOrEqual(DIAGNOSTIC_LIMITS.maxTotal + 10);
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      severity: 'error',
+      code: 'diagnostics_truncated',
+      file: 'workspace',
+    });
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('reports duplicate YAML keys accurately and caps large duplicate maps', () => {
+    const single = check({ 'general.yaml': 'notes: a\nnotes: b\n' });
+    expect(single).toMatchObject([
+      {
+        severity: 'error',
+        code: 'yaml_syntax_error',
+        file: 'general.yaml',
+        line: 2,
+        column: 1,
+        message: 'Invalid YAML: Map keys must be unique',
+      },
+    ]);
+
+    const many = `${Array.from({ length: 10_000 }, () => 'dup: 1').join('\n')}\n`;
+    const start = performance.now();
+    const result = compileRuleset(workspace({ 'general.yaml': many }), { catalog });
+    const elapsed = performance.now() - start;
+
+    expect(result).toMatchObject({ ok: false, ruleset: null });
+    expect(result.diagnostics).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      severity: 'error',
+      code: 'diagnostics_truncated',
+      file: 'general.yaml',
+    });
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('truncates only when diagnostics exceed maxPerFile', () => {
+    const exact = `${Array.from({ length: DIAGNOSTIC_LIMITS.maxPerFile }, (_, i) => `k${i}: 1`).join('\n')}\n`;
+    const exactResult = check({ 'general.yaml': exact });
+    expect(exactResult).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile);
+    expect(exactResult.some((d) => d.code === 'diagnostics_truncated')).toBe(false);
+
+    const over = `${Array.from({ length: DIAGNOSTIC_LIMITS.maxPerFile + 1 }, (_, i) => `k${i}: 1`).join('\n')}\n`;
+    const overResult = check({ 'general.yaml': over });
+    expect(overResult).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(overResult.at(-1)).toMatchObject({
+      severity: 'error',
+      code: 'diagnostics_truncated',
+      file: 'general.yaml',
+      message: expect.stringContaining('1 more error'),
+    });
+  });
+
+  it('never lets warnings suppress errors or fail a valid ruleset', () => {
+    const outOfPoolThenError = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 1000 }, () => '      - wicked').join('\n')}\n      - no_such_perk\n`;
+    const invalid = compileRuleset(
+      workspace({ 'pool.yaml': 'until_chapter: chapter_34\n', 'general.yaml': outOfPoolThenError }),
+      { catalog },
+    );
+    expect(invalid.ok).toBe(false);
+    expect(invalid.diagnostics[0]).toMatchObject({
+      severity: 'error',
+      code: 'unknown_slug',
+      file: 'general.yaml',
+    });
+    const warnings = invalid.diagnostics.filter((d) => d.severity === 'warning');
+    expect(warnings).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(warnings.at(-1)).toMatchObject({
+      severity: 'warning',
+      code: 'diagnostics_truncated',
+      file: 'general.yaml',
+    });
+
+    const conflicting = `survivor:\n  perks:\n    ban: [lithe]\n    allow:\n${Array.from({ length: 1000 }, () => '      - lithe').join('\n')}\n`;
+    const valid = compileRuleset(workspace({ 'general.yaml': conflicting }), { catalog });
+    expect(valid.ok).toBe(true);
+    expect(valid.ruleset).not.toBeNull();
+    expect(valid.diagnostics).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(valid.diagnostics.at(-1)).toMatchObject({
+      severity: 'warning',
+      code: 'diagnostics_truncated',
+      file: 'general.yaml',
+    });
+  });
+
+  it('caps validateHotfix diagnostics and suggestions', () => {
+    const bannedSurvivorPerks = Array.from({ length: 500 }, (_, i) => `bad_${i}`);
+    const start = performance.now();
+    const diagnostics = validateHotfix({ bannedSurvivorPerks }, catalog);
+    const elapsed = performance.now() - start;
+
+    expect(diagnostics).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
+    expect(diagnostics.at(-1)).toMatchObject({
+      severity: 'error',
+      code: 'diagnostics_truncated',
+      file: 'hotfix',
+    });
+    const withSuggestions = diagnostics.filter((d) => d.suggestions?.length).length;
+    expect(withSuggestions).toBeLessThanOrEqual(DIAGNOSTIC_LIMITS.maxSuggestionsPerFile);
+    expect(elapsed).toBeLessThan(500);
+  });
+
+  it('compiles large valid rulesets without quadratic blowups', () => {
+    const conflicts = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 15_000 }, () => '      - bond').join('\n')}\n    allow:\n${Array.from({ length: 15_000 }, () => '      - lithe').join('\n')}\n`;
+    const startConflicts = performance.now();
+    const conflictResult = compileRuleset(workspace({ 'general.yaml': conflicts }), { catalog });
+    expect(conflictResult.ok).toBe(true);
+    expect(performance.now() - startConflicts).toBeLessThan(1000);
+
+    const tiers = `tiers:\n${Array.from({ length: 10_000 }, (_, i) => `  - slug: t${i}`).join('\n')}\n`;
+    const startTiers = performance.now();
+    const tiersResult = compileRuleset(workspace({ 'tiers/assignment.yaml': tiers }), { catalog });
+    expect(tiersResult.ok).toBe(true);
+    expect(performance.now() - startTiers).toBeLessThan(1000);
   });
 });

@@ -7,7 +7,9 @@ import {
   isSeq,
   LineCounter,
   type Node,
+  type Pair,
   parseDocument,
+  type YAMLMap,
 } from 'yaml';
 import type { ValidationDiagnostic } from './types.js';
 
@@ -15,10 +17,18 @@ export type YamlPath = readonly (string | number)[];
 
 const keyOf = (key: unknown): unknown => (isScalar(key) ? key.value : key);
 
+export interface SyntaxDiagnosticsResult {
+  diagnostics: ValidationDiagnostic[];
+  omittedErrors: number;
+  omittedWarnings: number;
+  hasErrors: boolean;
+}
+
 /** A parsed YAML document that can map data paths back to source positions and comments. */
 export class YamlSource {
   readonly doc: Document.Parsed;
   readonly #lines = new LineCounter();
+  readonly #mapIndex = new WeakMap<YAMLMap, Map<string, Pair>>();
 
   constructor(
     readonly file: string,
@@ -26,20 +36,103 @@ export class YamlSource {
     /** Lines preceding the YAML inside the file (used for Markdown frontmatter). */
     private readonly lineOffset = 0,
   ) {
-    this.doc = parseDocument(text, { lineCounter: this.#lines, prettyErrors: false });
+    // Disable yaml's O(n^2) uniqueKeys scan; collectSyntaxDiagnostics checks duplicates in O(n).
+    this.doc = parseDocument(text, {
+      lineCounter: this.#lines,
+      prettyErrors: false,
+      uniqueKeys: false,
+    });
   }
 
   syntaxDiagnostics(): ValidationDiagnostic[] {
-    return [
-      ...this.doc.errors.map((issue) => ({ issue, severity: 'error' as const })),
-      ...this.doc.warnings.map((issue) => ({ issue, severity: 'warning' as const })),
-    ].map(({ issue, severity }) => ({
-      severity,
-      code: 'yaml_syntax_error',
-      file: this.file,
-      ...this.#position(issue.pos[0]),
-      message: `Invalid YAML: ${issue.message}`,
-    }));
+    return this.collectSyntaxDiagnostics().diagnostics;
+  }
+
+  collectSyntaxDiagnostics({
+    maxErrors = Infinity,
+    maxWarnings = Infinity,
+  }: { maxErrors?: number; maxWarnings?: number } = {}): SyntaxDiagnosticsResult {
+    const diagnostics: ValidationDiagnostic[] = [];
+    let errorsEmitted = 0;
+    let omittedErrors = 0;
+    let warningsEmitted = 0;
+    let omittedWarnings = 0;
+
+    const pushError = (offset: number, message: string): void => {
+      if (errorsEmitted < maxErrors) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'yaml_syntax_error',
+          file: this.file,
+          ...this.#position(offset),
+          message,
+        });
+        errorsEmitted += 1;
+      } else {
+        omittedErrors += 1;
+      }
+    };
+
+    for (const issue of this.doc.errors) {
+      pushError(issue.pos[0], `Invalid YAML: ${issue.message}`);
+    }
+
+    // Iterative walk avoids call-stack overflows on deeply nested documents.
+    const stack: Node[] = [];
+    if (isNode(this.doc.contents) && (isMap(this.doc.contents) || isSeq(this.doc.contents))) {
+      stack.push(this.doc.contents);
+    }
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (isMap(node)) {
+        const seenScalars = new Set<unknown>();
+        const seenNodes = new Set<Node>();
+        for (const pair of node.items) {
+          const { key, value } = pair;
+          if (isScalar(key)) {
+            if (seenScalars.has(key.value)) {
+              pushError(key.range?.[0] ?? 0, 'Invalid YAML: Map keys must be unique');
+            } else {
+              seenScalars.add(key.value);
+            }
+          } else if (isNode(key)) {
+            if (seenNodes.has(key)) {
+              pushError(key.range?.[0] ?? 0, 'Invalid YAML: Map keys must be unique');
+            } else {
+              seenNodes.add(key);
+            }
+          }
+          if (isNode(value) && (isMap(value) || isSeq(value))) stack.push(value);
+          if (isNode(key) && (isMap(key) || isSeq(key))) stack.push(key);
+        }
+      } else if (isSeq(node)) {
+        for (const item of node.items) {
+          if (isNode(item) && (isMap(item) || isSeq(item))) stack.push(item);
+        }
+      }
+    }
+
+    for (const issue of this.doc.warnings) {
+      if (warningsEmitted < maxWarnings) {
+        diagnostics.push({
+          severity: 'warning',
+          code: 'yaml_syntax_error',
+          file: this.file,
+          ...this.#position(issue.pos[0]),
+          message: `Invalid YAML: ${issue.message}`,
+        });
+        warningsEmitted += 1;
+      } else {
+        omittedWarnings += 1;
+      }
+    }
+
+    return {
+      diagnostics,
+      omittedErrors,
+      omittedWarnings,
+      hasErrors: errorsEmitted > 0 || omittedErrors > 0,
+    };
   }
 
   /** Position of the value at `path`, or of its closest existing ancestor. */
@@ -88,12 +181,25 @@ export class YamlSource {
     return isAlias(node) ? (node.resolve(this.doc) ?? null) : node;
   }
 
+  #mapLookup(node: YAMLMap, key: string): Pair | undefined {
+    let index = this.#mapIndex.get(node);
+    if (!index) {
+      index = new Map<string, Pair>();
+      for (const item of node.items) {
+        const name = String(keyOf(item.key));
+        if (!index.has(name)) index.set(name, item);
+      }
+      this.#mapIndex.set(node, index);
+    }
+    return index.get(key);
+  }
+
   #child(
     node: Node | null,
     segment: string | number,
   ): { key?: Node; value: Node | null } | undefined {
     if (isMap(node)) {
-      const pair = node.items.find((item) => String(keyOf(item.key)) === String(segment));
+      const pair = this.#mapLookup(node, String(segment));
       if (!pair) return undefined;
       return {
         key: isNode(pair.key) ? pair.key : undefined,
