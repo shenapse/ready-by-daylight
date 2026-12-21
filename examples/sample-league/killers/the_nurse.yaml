@@ -10,8 +10,7 @@ maps:
   - wreckers_yard
 
 power_addons:
-  mode: whitelist
-  allow:
+  whitelist:
     - plaid_flannel
     - wooden_horse
     - white_nit_comb
@@ -19,8 +18,7 @@ power_addons:
 
 # No slowdown at all: blinking through walls is pressure enough.
 killer_perks:
-  mode: whitelist
-  allow:
+  whitelist:
     - agitation
     - barbecue_and_chili
     - brutal_strength
@@ -34,10 +32,6 @@ killer_perks:
 
 team_constraints:
   item_type_caps:
-    flashlight: 1                # Back to the general limit; blinds are easy after a fatigue
+    flashlight: 1                # Stricter than the general limit; blinds are easy after a fatigue
 
-survivor:
-  perks:
-    mode: delta
-    allow:
-      - deliverance              # Compensates for early double downs
+# Deliverance is allowed against The Nurse by an exception on the general ban.

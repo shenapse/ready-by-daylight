@@ -15,7 +15,9 @@ import {
   type ExportTextOptions,
   exportRulesetText,
   POOL_CATEGORIES,
+  reviewPublication,
   RULE_CATEGORIES,
+  type PublicationReview,
   type RuleProvenance,
   type RulesetDiff,
   type RuleStatus,
@@ -23,7 +25,7 @@ import {
   type ValidationDiagnostic,
 } from '@rbd/core';
 import { z } from 'zod/v4';
-import { CATEGORIES, formatRulesetDiff } from './diff-text.js';
+import { CATEGORIES, formatPublicationReview, formatRulesetDiff } from './diff-text.js';
 import { SandboxError } from './errors.js';
 import { entityName } from './names.js';
 import type { WorkspaceSnapshot } from './workspace.js';
@@ -319,6 +321,15 @@ export function checkBuild(
   };
 }
 
+/** What publishing over the baseline would newly allow or prohibit. `null` until it compiles once. */
+export function reviewFromBaseline(snapshot: WorkspaceSnapshot): PublicationReview | null {
+  const { baselineRuleset, compileResult, lastGoodRuleset } = snapshot;
+  const current = compileResult.ruleset ?? lastGoodRuleset;
+  return baselineRuleset && current
+    ? reviewPublication(baselineRuleset, current, { diagnostics: compileResult.diagnostics })
+    : null;
+}
+
 /** `null` until the workspace has compiled at least once. */
 export function diffFromBaseline(snapshot: WorkspaceSnapshot): RulesetDiff | null {
   const { baselineRuleset, compileResult, lastGoodRuleset } = snapshot;
@@ -328,12 +339,17 @@ export function diffFromBaseline(snapshot: WorkspaceSnapshot): RulesetDiff | nul
 
 export function diffWorkspace(snapshot: WorkspaceSnapshot, locale: string, before?: CompiledRuleset) {
   const current = effectiveRuleset(snapshot);
-  const diff = diffCompiledRulesets(before ?? snapshot.baselineRuleset ?? current, current);
+  const previous = before ?? snapshot.baselineRuleset ?? current;
+  const diff = diffCompiledRulesets(previous, current);
+  // Compared with the baseline or an upload, not with what is live on a server.
+  const review = reviewPublication(previous, current, { diagnostics: snapshot.compileResult.diagnostics });
   return {
     hasChanges: diff.hasChanges,
     usingLastGood: isUsingLastGood(snapshot),
     summary: formatRulesetDiff(diff, locale),
     diff,
+    review,
+    reviewSummary: formatPublicationReview(review, locale),
   };
 }
 

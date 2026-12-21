@@ -4,21 +4,24 @@ import { catalog, compile, TIERS, workspace } from './fixture.js';
 
 const ruleset = compile(
   workspace({
-    'manifest.yaml': 'schema_version: 1\nslug: cup\nname: { en: Cup, ja: カップ }\n',
+    'manifest.yaml': 'schema_version: 2\nslug: cup\nname: { en: Cup, ja: カップ }\ncatalog_version: "2026.12.1"\n',
     'pool.yaml': 'until_chapter: chapter_34\n',
     'general.yaml': `
 notes: { en: Play fair., ja: 公平に。 }
 team_constraints: { max_perk_repetition: 1, item_type_caps: { med_kit: 2 } }
 survivor:
-  perks: { ban: [dead_hard, adrenaline] }
-  items: { mode: whitelist, allow: [camping_aid_kit] }
+  perks:
+    blacklist:
+      - dead_hard
+      - { slug: adrenaline, except: [{ tier: s-tier }] }
+  items: { whitelist: [camping_aid_kit] }
 killer:
-  combo_perks_ban: [[eruption, deadlock]]
+  combo_perks_ban:
+    - { perks: [eruption, deadlock], except: [{ tier: a-tier }] }
 `,
     'tiers/assignment.yaml': TIERS,
-    'tiers/s-tier.yaml': 'survivor:\n  perks: { allow: [adrenaline] }\nteam_constraints: { item_type_caps: { med_kit: 3 } }\n',
-    'tiers/a-tier.yaml': 'replace_combo_bans: true\n',
-    'killers/the_nurse.yaml': 'maps: [coal_tower]\nnotes: { en: Browns only., ja: 茶のみ。 }\npower_addons: { mode: whitelist, allow: [plaid_flannel] }\n',
+    'tiers/s-tier.yaml': 'team_constraints: { item_type_caps: { med_kit: 1 } }\n',
+    'killers/the_nurse.yaml': 'maps: [coal_tower]\nnotes: { en: Browns only., ja: 茶のみ。 }\npower_addons: { whitelist: [plaid_flannel] }\n',
     'killers/the_oni.yaml': 'disabled: true\n',
     'changelog/v1.2.0.md': 'x',
   }),
@@ -36,9 +39,9 @@ describe('exportRulesetText', () => {
         'Play fair.',
         '- **Copies of one perk per Survivor team:** 1',
         '- **Items per team:** Med-Kit ×2',
-        '- **Banned Survivor perks:** Dead Hard, Adrenaline',
+        '- **Banned Survivor perks:** Dead Hard, Adrenaline (except against S Tier)',
         '- **Only these items are allowed:** Camping Aid Kit',
-        '- **Banned combinations:** Eruption + Deadlock',
+        '- **Banned combinations:** Eruption + Deadlock (except against A Tier)',
       ].join('\n'),
     );
     expect(section(text, '### The Nurse')).toBe(
@@ -48,7 +51,7 @@ describe('exportRulesetText', () => {
         '- **Maps:** Coal Tower',
         '- **Only these power add-ons are allowed:** Plaid Flannel',
         '- **Allowed Survivor perks:** Adrenaline',
-        '- **Items per team:** Med-Kit ×3',
+        '- **Items per team:** Med-Kit ×1',
       ].join('\n'),
     );
     expect(section(text, '### The Trapper')).toContain('- **Combinations allowed again:** Eruption + Deadlock');
@@ -83,7 +86,8 @@ describe('exportRulesetText', () => {
     const hostile = compile(
       workspace({
         'manifest.yaml': `
-schema_version: 1
+schema_version: 2
+catalog_version: "2026.12.1"
 slug: hostile
 name: "Cup @everyone\\n# Fake [link](https://evil.example)"
 description: "Ping @here and @EVERYONE <@123> <@!456> <@&789> <#101> \\\\<@222>"

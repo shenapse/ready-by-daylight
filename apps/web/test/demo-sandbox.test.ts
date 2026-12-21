@@ -8,6 +8,7 @@ import {
   DemoSizeLimitError,
   demoOverrides,
   demoSandboxState,
+  isDemoPath,
   loadSampleLeague,
   restoreDemoWorkspace,
   snapshotDemoBaseline,
@@ -61,6 +62,28 @@ describe('demo sandbox', () => {
     expect(workspace.files[NURSE]).toBe(edited);
     expect(workspace.files).not.toHaveProperty('killers/unknown.yaml');
     expect(updateDemoFile(workspace, 'killers/unknown.yaml', 'x')).toBe(workspace);
+  });
+
+  it('creates killer files for catalog killers only, within the size limits', async () => {
+    const sample = await loadSampleLeague();
+    const OTHER = 'killers/the_huntress.yaml';
+    expect(sample).not.toHaveProperty(OTHER);
+    expect(isDemoPath(sample, OTHER)).toBe(true);
+    for (const path of ['killers/unknown.yaml', 'killers/__proto__.yaml', 'killers/../general.yaml', 'tiers/new.yaml', 'notes.yaml', 'killers/the_huntress.yml']) {
+      expect(isDemoPath(sample, path)).toBe(false);
+    }
+
+    const content = 'killer: the_huntress\nsurvivor:\n  perks:\n    blacklist: [lithe]\n';
+    const workspace = updateDemoFile(createDemoWorkspace(sample), OTHER, content);
+    expect(demoOverrides(workspace)).toEqual({ [OTHER]: content });
+    expect(demoSandboxState(workspace).ruleset?.killers.the_huntress?.rules.survivor_perks.banned).toContain('lithe');
+    // Stored edits restore the new file too.
+    const restored = await restoreDemoWorkspace(sample, demoOverrides(workspace));
+    expect(restored.workspace.files[OTHER]).toBe(content);
+
+    await expect(
+      applyDemoChangesAsync(createDemoWorkspace(sample), { [OTHER]: 'x'.repeat(DEMO_MAX_FILE_BYTES + 1) }),
+    ).rejects.toBeInstanceOf(DemoSizeLimitError);
   });
 
   it('applies several drafts with one compile and skips unchanged or unknown files', async () => {

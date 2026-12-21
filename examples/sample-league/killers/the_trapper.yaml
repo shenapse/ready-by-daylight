@@ -9,7 +9,4 @@ maps:
   - suffocation_pit
   - rotten_fields
 
-power_addons:
-  mode: delta
-  allow:
-    - bloody_coil                # Ultra Rare, but acceptable on the weakest killer
+# Bloody Coil is allowed by an exception on the C Tier ban of Ultra Rare add-ons.

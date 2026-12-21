@@ -1,4 +1,5 @@
 import type {
+  ComboDoc,
   GeneralDoc,
   KillerDoc,
   KillerRulesDoc,
@@ -8,7 +9,7 @@ import type {
   TierDoc,
 } from './schema.js';
 import type { YamlPath, YamlSource } from './source.js';
-import type { RuleBlock, RuleCategory, ScopeRules, TeamConstraintValues } from './types.js';
+import type { ComboBan, RuleBlock, RuleCategory, ScopeRules, TeamConstraintValues } from './types.js';
 
 /** A successfully parsed YAML file. */
 export interface SourceDoc<T> {
@@ -31,12 +32,22 @@ export interface AuthoredScope {
 
 function toBlock(doc: RuleBlockDoc): RuleBlock {
   return {
-    mode: doc.mode ?? 'delta',
-    ban: doc.ban ?? [],
-    allow: doc.allow ?? [],
-    banRarities: doc.ban_rarities ?? [],
+    list: doc.whitelist ? 'whitelist' : doc.blacklist ? 'blacklist' : undefined,
+    blacklist: (doc.blacklist ?? []).map((entry) =>
+      typeof entry === 'string' ? { slug: entry, except: [] } : { slug: entry.slug, except: entry.except ?? [] },
+    ),
+    whitelist: doc.whitelist ?? [],
+    whitelistExceptions: doc.except ?? [],
+    banRarities: (doc.ban_rarities ?? []).map((ban) =>
+      typeof ban === 'string' ? { rarity: ban, except: [] } : { rarity: ban.rarity, except: ban.except ?? [] },
+    ),
   };
 }
+
+const toCombos = (docs: ComboDoc[] | undefined): ComboBan[] =>
+  (docs ?? []).map((doc) =>
+    Array.isArray(doc) ? { perks: doc, except: [] } : { perks: doc.perks, except: doc.except ?? [] },
+  );
 
 function toConstraints(doc: TeamConstraintsDoc): TeamConstraintValues {
   return {
@@ -56,15 +67,14 @@ interface LocatedBlock {
 function buildScope(
   layer: AuthoredScope['layer'],
   { file, source }: SourceDoc<unknown>,
-  shared: Pick<TierDoc, 'notes' | 'team_constraints' | 'replace_combo_bans'>,
+  shared: Pick<TierDoc, 'notes' | 'team_constraints'>,
   survivor: SurvivorRulesDoc,
   killer: {
     perks: LocatedBlock;
     powerAddons: LocatedBlock;
     offerings: LocatedBlock;
-    combos: string[][] | undefined;
+    combos: ComboDoc[] | undefined;
     combosPath: YamlPath;
-    replaceCombos: boolean | undefined;
   },
 ): AuthoredScope {
   const located: Record<RuleCategory, LocatedBlock> = {
@@ -83,7 +93,6 @@ function buildScope(
     rules[category] = toBlock(doc);
     blockPaths[category] = path;
   }
-  const replaceAll = shared.replace_combo_bans ?? false;
   return {
     layer,
     file,
@@ -92,11 +101,9 @@ function buildScope(
       notes: shared.notes,
       teamConstraints: shared.team_constraints && toConstraints(shared.team_constraints),
       rules,
-      survivorCombos: survivor.combo_perks_ban ?? [],
-      survivorTeamCombos: survivor.team_combo_perks_ban ?? [],
-      killerCombos: killer.combos ?? [],
-      replacesSurvivorCombos: survivor.replace_combo_bans ?? replaceAll,
-      replacesKillerCombos: killer.replaceCombos ?? replaceAll,
+      survivorCombos: toCombos(survivor.combo_perks_ban),
+      survivorTeamCombos: toCombos(survivor.team_combo_perks_ban),
+      killerCombos: toCombos(killer.combos),
     },
     blockPaths,
     comboPaths: {
@@ -119,7 +126,6 @@ export function sharedScope(
     offerings: { doc: killer.offerings, path: ['killer', 'offerings'] },
     combos: killer.combo_perks_ban,
     combosPath: ['killer', 'combo_perks_ban'],
-    replaceCombos: killer.replace_combo_bans,
   });
 }
 
@@ -149,6 +155,5 @@ export function killerScope(source: SourceDoc<KillerDoc>): AuthoredScope {
     combosPath: data.killer_combo_perks_ban
       ? ['killer_combo_perks_ban']
       : ['killer', 'combo_perks_ban'],
-    replaceCombos: block.replace_combo_bans,
   });
 }

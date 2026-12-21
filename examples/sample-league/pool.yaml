@@ -1,5 +1,5 @@
-# Content that exists in this league at all. Nothing listed or cut off here can be re-enabled by
-# general, tier or killer rules.
+# Content this league has adopted. Nothing outside the pool can be allowed by general, tier or
+# killer rules; adopt newer content one entry at a time with the include_* lists.
 
 until_chapter: chapter_34        # Newer chapters join the pool at the next season break
 
@@ -20,3 +20,6 @@ disabled_addons:
 
 disabled_offerings: []
 disabled_maps: []
+
+# Pool exceptions: content adopted despite the cutoff above.
+include_perks: []

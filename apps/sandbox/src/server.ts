@@ -19,6 +19,7 @@ import {
   checkBuildSchema,
   diffFromBaseline,
   diffWorkspace,
+  reviewFromBaseline,
   explainKiller,
   explainSchema,
   exportRulebook,
@@ -357,6 +358,7 @@ function sandboxState(snapshot: WorkspaceSnapshot) {
     ruleset: compileResult.ruleset ?? lastGoodRuleset,
     usingLastGood: isUsingLastGood(snapshot),
     diff: diffFromBaseline(snapshot),
+    review: reviewFromBaseline(snapshot),
   };
 }
 

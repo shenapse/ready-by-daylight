@@ -13,7 +13,9 @@ import {
   normalizeFileMap,
   packBundleZip,
   projectPublicRuleset,
+  type PublicationReview,
   type PublicRulesetProjection,
+  reviewPublication,
   type RulesetDiff,
   SAFE_SLUG,
   unpackBundleZip,
@@ -66,9 +68,13 @@ export const changelogSchema = z
   });
 
 /** Form fields and query parameters can only carry a single text. */
+/** The token of the publication review whose newly allowed list the organizer acknowledged. */
+export const acknowledgementSchema = z.string().max(64);
+
 const uploadMetaSchema = z.object({
   versionTag: versionTagSchema.optional(),
   changelogMd: changelogTextSchema.optional(),
+  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
 });
 
 const uploadJsonSchema = uploadMetaSchema
@@ -85,14 +91,15 @@ export interface BundleUpload {
   files: BalancingFileMap;
   versionTag?: string;
   changelogMd?: LocalizedText;
+  acknowledgeNewlyAllowed?: string;
 }
 
 /**
  * Reads a bundle in any of the supported forms:
- * - JSON `{ files, versionTag?, changelogMd? }` or `{ zipBase64, versionTag?, changelogMd? }`, where
- *   `changelogMd` may be a map of locale to Markdown
+ * - JSON `{ files, versionTag?, changelogMd?, acknowledgeNewlyAllowed? }` or the same with `zipBase64`,
+ *   where `changelogMd` may be a map of locale to Markdown
  * - `multipart/form-data` with a `file` field holding the zip, plus the same optional fields
- * - a raw zip body, with `versionTag` and `changelogMd` as query parameters
+ * - a raw zip body, with `versionTag`, `changelogMd` and `acknowledgeNewlyAllowed` as query parameters
  */
 export async function readBundleUpload(c: AppContext): Promise<BundleUpload> {
   const contentType = c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase();
@@ -232,6 +239,30 @@ export interface PublishResult {
   diagnostics: ValidationDiagnostic[];
   /** `null` for the first version of a ruleset. */
   diff: RulesetDiff | null;
+  review: PublicationReview;
+}
+
+/**
+ * Compares a proposed version with the live one, hotfix included. Newly allowed content must be
+ * acknowledged with the review's token, which changes whenever that list does.
+ */
+export function requireReviewAcknowledged(
+  live: CompiledRuleset | null | undefined,
+  next: CompiledRuleset,
+  diagnostics: readonly ValidationDiagnostic[],
+  acknowledgement: string | undefined,
+): PublicationReview {
+  const review = reviewPublication(live, next, { diagnostics });
+  const { required, token } = review.acknowledgement;
+  if (required && acknowledgement !== token) {
+    throw new ApiError(
+      409,
+      'review_acknowledgement_required',
+      `${review.newlyAllowed.length} entries become allowed, ${review.relaxedCombos.length} combination bans are lifted and ${review.relaxedLimits.length} team limits are loosened. Review them, then publish again with acknowledgeNewlyAllowed set to the review token.`,
+      { review },
+    );
+  }
+  return review;
 }
 
 /** Compiles a bundle, stores it, and makes it the ruleset's live version. */
@@ -276,6 +307,7 @@ export async function publishVersion(
   const live = liveRow && (await loadCompiled(storage, liveRow));
 
   const next: CompiledRuleset = { ...compiled, version: versionTag };
+  const review = requireReviewAcknowledged(live, next, diagnostics, request.acknowledgeNewlyAllowed);
   const compiledJson = JSON.stringify(next);
   if (new TextEncoder().encode(compiledJson).byteLength > MAX_COMPILED_IR_BYTES) {
     throw new ApiError(
@@ -389,6 +421,7 @@ export async function publishVersion(
     version: versionJson(version),
     diagnostics,
     diff: live && diffCompiledRulesets(live, next),
+    review,
   };
 }
 

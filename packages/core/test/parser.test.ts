@@ -35,7 +35,7 @@ describe('workspace structure', () => {
   });
 
   it('treats keys without a value as unset', () => {
-    expect(check({ 'pool.yaml': 'until_chapter:\ndisabled_perks:\n', 'general.yaml': 'survivor:\n  perks:\n    ban:\n' })).toEqual([]);
+    expect(check({ 'pool.yaml': 'until_chapter:\ndisabled_perks:\n', 'general.yaml': 'survivor:\n  perks:\n    blacklist:\n' })).toEqual([]);
   });
 });
 
@@ -47,7 +47,7 @@ describe('diagnostics', () => {
   });
 
   it('points unknown slugs at their list item and suggests the fix', () => {
-    const yaml = 'survivor:\n  perks:\n    ban:\n      - unbreakable\n      - ded_hard # typo\n';
+    const yaml = 'survivor:\n  perks:\n    blacklist:\n      - unbreakable\n      - ded_hard # typo\n';
     expect(check({ 'general.yaml': yaml })).toEqual([
       {
         severity: 'error',
@@ -66,7 +66,7 @@ describe('diagnostics', () => {
     ['デッド・ハード', 'survivor', 'dead_hard'],
     ['pain_resonance', 'killer', 'scourge_hook_pain_resonance'],
   ])('suggests a slug for the display name or fragment %s', (input, role, expected) => {
-    const [diagnostic] = check({ 'general.yaml': `${role}:\n  perks:\n    ban: ["${input}"]\n` });
+    const [diagnostic] = check({ 'general.yaml': `${role}:\n  perks:\n    blacklist: ["${input}"]\n` });
     expect(diagnostic!.suggestions?.[0]).toBe(expected);
   });
 
@@ -94,7 +94,7 @@ describe('diagnostics', () => {
 
   it.each([
     ['killer:\n  perks: {}\n  power_addons:\n    ban_rarities: [ultra_rare]\n', 3, 3],
-    ['power_addons: { ban: [matchbox] }\n', 1, 1],
+    ['power_addons: { blacklist: [matchbox] }\n', 1, 1],
   ])('sends power add-on rules in general.yaml to tier and killer files', (yaml, line, column) => {
     const [diagnostic, ...others] = check({ 'general.yaml': yaml });
     expect(others).toEqual([]);
@@ -103,14 +103,14 @@ describe('diagnostics', () => {
   });
 
   it('finds unknown keys inside the killer block', () => {
-    const [diagnostic] = check({ 'killers/the_nurse.yaml': 'killer:\n  perkz:\n    ban: []\n' });
+    const [diagnostic] = check({ 'killers/the_nurse.yaml': 'killer:\n  perkz:\n    blacklist: []\n' });
     expect(diagnostic).toMatchObject({ code: 'unknown_key', line: 2, suggestions: ['perks'] });
   });
 
   it('rejects perks of the other role and add-ons of another killer', () => {
     const diagnostics = check({
-      'general.yaml': 'survivor:\n  perks:\n    ban: [hex_ruin]\n',
-      'killers/the_nurse.yaml': 'killer: the_nurse\npower_addons:\n  ban: [padded_jaws]\n',
+      'general.yaml': 'survivor:\n  perks:\n    blacklist: [hex_ruin]\n',
+      'killers/the_nurse.yaml': 'killer: the_nurse\npower_addons:\n  blacklist: [padded_jaws]\n',
     });
     expect(diagnostics.map((d) => d.code)).toEqual(['wrong_role', 'wrong_killer_addon']);
   });
@@ -131,7 +131,7 @@ describe('diagnostics', () => {
   it('warns, without failing, when a rule references an out-of-pool entity', () => {
     const files = workspace({
       'pool.yaml': 'until_chapter: chapter_34\n',
-      'general.yaml': 'survivor:\n  perks:\n    allow: [wicked]\n',
+      'general.yaml': 'survivor:\n  perks:\n    whitelist: [wicked]\n',
     });
     const result = compileRuleset(files, { catalog });
     expect(result.ok).toBe(true);
@@ -141,11 +141,11 @@ describe('diagnostics', () => {
     expect(result.ruleset!.baseline.rules.survivor_perks.outOfPool).toContain('wicked');
   });
 
-  it('warns about slugs that are both banned and allowed', () => {
+  it('rejects a block with both a blacklist and a whitelist', () => {
     const [diagnostic] = check({
-      'general.yaml': 'survivor:\n  perks:\n    ban: [lithe]\n    allow: [lithe]\n',
+      'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n    whitelist: [lithe]\n',
     });
-    expect(diagnostic).toMatchObject({ severity: 'warning', code: 'conflicting_rule', line: 4 });
+    expect(diagnostic).toMatchObject({ severity: 'error', code: 'conflicting_rule', line: 4 });
   });
 
   it('lists errors before warnings', () => {
@@ -184,7 +184,7 @@ describe('tiers', () => {
   });
 
   it('rejects the same killer rules written in both styles', () => {
-    const yaml = 'killer:\n  slug: the_nurse\n  perks: { ban: [eruption] }\nkiller_perks: { ban: [hex_ruin] }\n';
+    const yaml = 'killer:\n  slug: the_nurse\n  perks: { blacklist: [eruption] }\nkiller_perks: { blacklist: [hex_ruin] }\n';
     expect(check({ 'killers/the_nurse.yaml': yaml })).toMatchObject([
       { code: 'duplicate_definition', line: 4 },
     ]);
@@ -287,7 +287,7 @@ describe('diagnostic limits and performance', () => {
   });
 
   it('caps unknown slugs and compiles 37.4k unknown slugs within budget', () => {
-    const yaml = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 37_449 }, (_, i) => `      - u${i}`).join('\n')}\n`;
+    const yaml = `survivor:\n  perks:\n    blacklist:\n${Array.from({ length: 37_449 }, (_, i) => `      - u${i}`).join('\n')}\n`;
     const start = performance.now();
     const result = compileRuleset(workspace({ 'general.yaml': yaml }), { catalog });
     const elapsed = performance.now() - start;
@@ -305,7 +305,7 @@ describe('diagnostic limits and performance', () => {
   });
 
   it('bounds total diagnostics across a 500-file hostile bundle', () => {
-    const body = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 200 }, (_, i) => `      - u${i}`).join('\n')}\n`;
+    const body = `survivor:\n  perks:\n    blacklist:\n${Array.from({ length: 200 }, (_, i) => `      - u${i}`).join('\n')}\n`;
     const extra: Record<string, string> = {};
     for (let i = 0; i < 498; i++) extra[`tiers/t${i}.yaml`] = body;
 
@@ -369,7 +369,7 @@ describe('diagnostic limits and performance', () => {
   });
 
   it('never lets warnings suppress errors or fail a valid ruleset', () => {
-    const outOfPoolThenError = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 1000 }, () => '      - wicked').join('\n')}\n      - no_such_perk\n`;
+    const outOfPoolThenError = `survivor:\n  perks:\n    blacklist:\n${Array.from({ length: 1000 }, () => '      - wicked').join('\n')}\n      - no_such_perk\n`;
     const invalid = compileRuleset(
       workspace({ 'pool.yaml': 'until_chapter: chapter_34\n', 'general.yaml': outOfPoolThenError }),
       { catalog },
@@ -388,8 +388,11 @@ describe('diagnostic limits and performance', () => {
       file: 'general.yaml',
     });
 
-    const conflicting = `survivor:\n  perks:\n    ban: [lithe]\n    allow:\n${Array.from({ length: 1000 }, () => '      - lithe').join('\n')}\n`;
-    const valid = compileRuleset(workspace({ 'general.yaml': conflicting }), { catalog });
+    const outOfPool = `survivor:\n  perks:\n    whitelist:\n      - lithe\n${Array.from({ length: 1000 }, () => '      - wicked').join('\n')}\n`;
+    const valid = compileRuleset(
+      workspace({ 'pool.yaml': 'until_chapter: chapter_34\n', 'general.yaml': outOfPool }),
+      { catalog },
+    );
     expect(valid.ok).toBe(true);
     expect(valid.ruleset).not.toBeNull();
     expect(valid.diagnostics).toHaveLength(DIAGNOSTIC_LIMITS.maxPerFile + 1);
@@ -418,7 +421,7 @@ describe('diagnostic limits and performance', () => {
   });
 
   it('compiles large valid rulesets without quadratic blowups', () => {
-    const conflicts = `survivor:\n  perks:\n    ban:\n${Array.from({ length: 15_000 }, () => '      - bond').join('\n')}\n    allow:\n${Array.from({ length: 15_000 }, () => '      - lithe').join('\n')}\n`;
+    const conflicts = `survivor:\n  perks:\n    blacklist:\n${Array.from({ length: 15_000 }, () => '      - bond').join('\n')}\nkiller:\n  perks:\n    whitelist:\n${Array.from({ length: 15_000 }, () => '      - hex_ruin').join('\n')}\n`;
     const startConflicts = performance.now();
     const conflictResult = compileRuleset(workspace({ 'general.yaml': conflicts }), { catalog });
     expect(conflictResult.ok).toBe(true);
@@ -433,12 +436,12 @@ describe('diagnostic limits and performance', () => {
 
   it('rejects oversized organizer text and invalid or excessive locale maps', () => {
     const manifestNameOver = check({
-      'manifest.yaml': `schema_version: 1\nslug: cup\nname: "${'a'.repeat(101)}"\n`,
+      'manifest.yaml': `schema_version: 2\nslug: cup\nname: "${'a'.repeat(101)}"\ncatalog_version: "2026.12.1"\n`,
     });
     expect(manifestNameOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'manifest.yaml' }]);
 
     const descOver = check({
-      'manifest.yaml': `schema_version: 1\nslug: cup\nname: Cup\ndescription: "${'a'.repeat(2_001)}"\n`,
+      'manifest.yaml': `schema_version: 2\nslug: cup\nname: Cup\ncatalog_version: "2026.12.1"\ndescription: "${'a'.repeat(2_001)}"\n`,
     });
     expect(descOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'manifest.yaml' }]);
 

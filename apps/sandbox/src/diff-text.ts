@@ -3,12 +3,16 @@ import type { LocalizedText } from '@rbd/catalog';
 import type {
   ComboChange,
   PoolCategory,
+  PublicationReview,
+  RestrictionCheck,
+  ReviewEntry,
   RuleCategory,
   RulesetDiff,
   ScopeDiff,
   StatusChange,
   ValueChange,
 } from '@rbd/core';
+import { describeCheck } from '@rbd/core';
 import { type CatalogSection, entityName } from './names.js';
 
 export const CATEGORIES: Record<RuleCategory | 'maps', { label: string; section: CatalogSection }> = {
@@ -138,4 +142,105 @@ export function formatRulesetDiff(diff: RulesetDiff, locale = 'en'): string {
     .filter(([, lines]) => lines.length > 0)
     .map(([title, lines]) => `${title}\n${lines.map((line) => `  - ${line}`).join('\n')}`)
     .join('\n\n');
+}
+
+/** One line per restriction that applies to an entity, e.g. `exempt: general.yaml survivor.perks.blacklist (tier s-tier)`. */
+export function formatCheck(check: RestrictionCheck): string {
+  const target = check.exception
+    ? ` (exception for ${check.exception.killer ? `killer ${check.exception.killer}` : check.exception.tier ? `tier ${check.exception.tier}` : 'everyone'}${check.exception.reason ? `: ${check.exception.reason}` : ''})`
+    : '';
+  const reason = check.reason && check.outcome !== 'exempt' ? ` - ${check.reason}` : '';
+  return `${check.outcome}: ${describeCheck(check)}${check.rarity ? ` [${check.rarity}]` : ''}${target}${reason}`;
+}
+
+/**
+ * The publication review as plain text: newly allowed content first, since publishing it needs an
+ * acknowledgement, then what becomes prohibited and how exceptions and inclusions changed.
+ */
+export function formatPublicationReview(review: PublicationReview, locale = 'en'): string {
+  const section = (key: ReviewEntry['category']): CatalogSection[] =>
+    key === 'killers' ? ['killers'] : key === 'maps' ? ['maps'] : [CATEGORIES[key].section];
+  const entry = ({ category, slug, from, to, killers, baseline, causes }: ReviewEntry): string[] => {
+    const label = category === 'killers' ? 'Killer' : CATEGORIES[category].label;
+    const where = [
+      ...(killers.length > 0 ? [`against ${killers.map((killer) => entityName(killer, locale, 'killers')).join(', ')}`] : []),
+      ...(baseline ? ['without an opponent'] : []),
+    ].join('; ');
+    return [
+      `${label}: ${entityName(slug, locale, ...section(category))} [${slug}] ${from} -> ${to}${where ? ` (${where})` : ''}`,
+      ...causes.map((cause) => `    ${cause}`),
+    ];
+  };
+  const lines: string[] = [];
+  const block = (title: string, body: string[]) => {
+    if (body.length > 0) lines.push(title, ...body.map((line) => (line.startsWith('    ') ? line : `  - ${line}`)), '');
+  };
+  lines.push(
+    review.firstPublication
+      ? 'First publication: only content allowed through exceptions and pool inclusions is listed.'
+      : `Compared with the live version ${review.previous?.version ?? ''}${review.previous?.hotfixActive ? ' and its hotfix' : ''}.`.replace(' .', '.'),
+    '',
+  );
+  block(`Newly allowed (${review.newlyAllowed.length})`, review.newlyAllowed.flatMap(entry));
+  const COMBO_LABELS = { survivor: 'Survivor combination', survivor_team: 'Survivor team combination', killer: 'Killer combination' } as const;
+  const combo = ({ kind, perks, killers, baseline, causes }: PublicationReview['relaxedCombos'][number]): string[] => {
+    const where = [
+      ...(killers.length > 0 ? [`against ${killers.map((killer) => entityName(killer, locale, 'killers')).join(', ')}`] : []),
+      ...(baseline ? ['without an opponent'] : []),
+    ].join('; ');
+    return [
+      `${COMBO_LABELS[kind]}: ${perks.map((perk) => entityName(perk, locale, 'perks')).join(' + ')} [${perks.join('+')}] ban lifted${where ? ` (${where})` : ''}`,
+      ...causes.map((cause) => `    ${cause}`),
+    ];
+  };
+  block(
+    `Restrictions relaxed: combination bans lifted (${review.relaxedCombos.length}); each perk still follows its own rules`,
+    review.relaxedCombos.flatMap(combo),
+  );
+  const LIMIT_LABELS = {
+    max_perk_repetition: 'Copies of one perk per team',
+    perk_repetition: 'Copies per team of',
+    item_type_cap: 'Items per team of type',
+    team_perk_tag_cap: 'Perks per team tagged',
+    individual_perk_tag_cap: 'Perks per survivor tagged',
+  } as const;
+  const limitValue = (value: number | null) => (value === null ? 'no limit' : String(value));
+  const limit = ({ limit: kind, key, from, to, killers, baseline, causes }: PublicationReview['relaxedLimits'][number]): string[] => {
+    const where = [
+      ...(killers.length > 0 ? [`against ${killers.map((killer) => entityName(killer, locale, 'killers')).join(', ')}`] : []),
+      ...(baseline ? ['without an opponent'] : []),
+    ].join('; ');
+    const subject = key === undefined ? '' : kind === 'perk_repetition' ? ` ${entityName(key, locale, 'perks')} [${key}]` : ` ${key}`;
+    return [
+      `${LIMIT_LABELS[kind]}${subject}: ${limitValue(from)} -> ${limitValue(to)}${where ? ` (${where})` : ''}`,
+      ...causes.map((cause) => `    ${cause}`),
+    ];
+  };
+  block(`Restrictions relaxed: team limits loosened (${review.relaxedLimits.length})`, review.relaxedLimits.flatMap(limit));
+  block(
+    `Combination bans added (${review.newlyBannedCombos.length})`,
+    review.newlyBannedCombos.flatMap((entry) => combo(entry).map((line, index) => (index === 0 ? line.replace(' ban lifted', ' banned') : line))),
+  );
+  block(`Newly prohibited (${review.newlyProhibited.length})`, review.newlyProhibited.flatMap(entry));
+  const exception = (e: PublicationReview['exceptions']['added'][number]) =>
+    `${e.file} ${e.restriction}${e.slug && !e.restriction.endsWith(e.slug) ? ` ${e.slug}` : ''}${e.killer ? ` for killer ${e.killer}` : ''}${e.tier ? ` for tier ${e.tier}` : ''}`;
+  block('Exceptions added', review.exceptions.added.map(exception));
+  block('Exceptions removed', review.exceptions.removed.map(exception));
+  block('Pool inclusions added', review.poolInclusions.added.map(({ category, slug }) => `${category}: ${slug}`));
+  block('Pool inclusions removed', review.poolInclusions.removed.map(({ category, slug }) => `${category}: ${slug}`));
+  block(
+    'Tier moves',
+    review.tierMoves.map(
+      (move) =>
+        `${entityName(move.killerSlug, locale, 'killers')}: ${move.fromTier ?? '(none)'} -> ${move.toTier ?? '(none)'} (${move.newlyAllowed} newly allowed, ${move.newlyProhibited} newly prohibited${move.relaxedRestrictions > 0 ? `, ${move.relaxedRestrictions} restrictions relaxed` : ''})`,
+    ),
+  );
+  block('Hotfix bans withdrawn', review.withdrawnHotfixBans);
+  block('Warnings', review.warnings.map((warning) => `${warning.file}${warning.line ? `:${warning.line}` : ''} ${warning.message}`));
+  lines.push(
+    review.acknowledgement.required
+      ? `Publishing needs an acknowledgement of the newly allowed list and relaxed restrictions: ${review.acknowledgement.token}`
+      : 'Nothing becomes allowed and no restriction is relaxed; no acknowledgement is needed.',
+  );
+  return lines.join('\n');
 }

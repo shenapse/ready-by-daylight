@@ -13,6 +13,7 @@ import type {
   PoolCategory,
   RuleBlock,
   RuleCategory,
+  RuleException,
   ScopeRules,
   TeamConstraintValues,
 } from './types.js';
@@ -65,6 +66,10 @@ interface Labels {
   allowed: (what: string) => string;
   only: (what: string) => string;
   bannedRarities: (what: string) => string;
+  exceptFor: (list: string) => string;
+  against: (who: string) => string;
+  alsoAllowed: (what: string) => string;
+  adopted: string;
   none: string;
   categories: Record<RuleCategory, string>;
   terms: Record<string, string>;
@@ -100,6 +105,10 @@ const EN: Labels = {
   allowed: (what) => `Allowed ${what}`,
   only: (what) => `Only these ${what} are allowed`,
   bannedRarities: (what) => `Banned rarities for ${what}`,
+  exceptFor: (list) => `except ${list}`,
+  against: (who) => `against ${who}`,
+  alsoAllowed: (what) => `Also allowed ${what}`,
+  adopted: 'Also adopted',
   none: 'none',
   categories: {
     survivor_perks: 'Survivor perks',
@@ -143,6 +152,10 @@ const JA: Labels = {
   allowed: (what) => `許可${what}`,
   only: (what) => `使用可能な${what}（以下のみ）`,
   bannedRarities: (what) => `禁止${what}のレアリティ`,
+  exceptFor: (list) => `${list}を除く`,
+  against: (who) => `${who}戦`,
+  alsoAllowed: (what) => `例外として許可される${what}`,
+  adopted: '個別に追加',
   none: 'なし',
   categories: {
     survivor_perks: 'サバイバーパーク',
@@ -227,6 +240,15 @@ class RulebookWriter {
       ...this.#nameList('offerings', disabled.offerings),
       ...this.#nameList('maps', disabled.maps),
     ]);
+    const { included } = pool;
+    this.#list(labels.adopted, [
+      ...this.#nameList('killers', included.killers),
+      ...this.#nameList('perks', included.perks),
+      ...this.#nameList('items', included.items),
+      ...this.#nameList('addons', included.addons),
+      ...this.#nameList('offerings', included.offerings),
+      ...this.#nameList('maps', included.maps),
+    ]);
     if (this.#lines.length === headingEnd) this.#lines.length = start;
   }
 
@@ -238,18 +260,6 @@ class RulebookWriter {
       this.#paragraph(tier.notes);
       this.#list(labels.tierKillers, this.#nameList('killers', tier.killerSlugs));
       this.#scope({ ...tier, notes: undefined });
-      const general = this.ruleset.general;
-      this.#combos(labels.liftedCombos, [
-        ...(tier.replacesSurvivorCombos
-          ? missingCombos(
-              [...(general?.survivorCombos ?? []), ...(general?.survivorTeamCombos ?? [])],
-              [...tier.survivorCombos, ...tier.survivorTeamCombos],
-            )
-          : []),
-        ...(tier.replacesKillerCombos
-          ? missingCombos(general?.killerCombos ?? [], tier.killerCombos)
-          : []),
-      ]);
     }
   }
 
@@ -309,8 +319,10 @@ class RulebookWriter {
     for (const [category, block] of Object.entries(scope.rules) as [RuleCategory, RuleBlock][]) {
       this.#block(category, block);
     }
-    this.#combos(this.#labels.combos, [...scope.survivorCombos, ...scope.killerCombos]);
-    this.#combos(this.#labels.teamCombos, scope.survivorTeamCombos);
+    const combos = (list: ScopeRules['survivorCombos']) =>
+      list.map(({ perks, except }) => `${this.#nameList('perks', perks).join(' + ')}${this.#except(except)}`);
+    this.#list(this.#labels.combos, [...combos(scope.survivorCombos), ...combos(scope.killerCombos)]);
+    this.#list(this.#labels.teamCombos, combos(scope.survivorTeamCombos));
   }
 
   // --- Rules -----------------------------------------------------------------
@@ -319,15 +331,40 @@ class RulebookWriter {
     const labels = this.#labels;
     const what = labels.categories[category];
     if (block.banRarities.length > 0) {
-      this.#list(labels.bannedRarities(what), block.banRarities.map((rarity) => this.#term(rarity)));
+      this.#list(
+        labels.bannedRarities(what),
+        block.banRarities.map(({ rarity, except }) => `${this.#term(rarity)}${this.#except(except, category)}`),
+      );
     }
-    if (block.mode === 'whitelist') {
-      const allow = block.allow.filter((slug) => !block.ban.includes(slug));
-      this.#bullet(labels.only(what), this.#entityNames(category, allow) || labels.none);
-      return;
+    if (block.list === 'whitelist') {
+      this.#bullet(labels.only(what), this.#entityNames(category, block.whitelist) || labels.none);
+      this.#list(
+        labels.alsoAllowed(what),
+        block.whitelistExceptions.map(
+          (exception) => `${this.#entityNames(category, [exception.slug!])}${this.#except([{ ...exception, slug: undefined }])}`,
+        ),
+      );
+    } else if (block.list === 'blacklist') {
+      this.#list(
+        labels.banned(what),
+        block.blacklist.map(({ slug, except }) => `${this.#entityNames(category, [slug])}${this.#except(except)}`),
+      );
     }
-    this.#bullet(labels.banned(what), this.#entityNames(category, block.ban.filter((slug) => !block.allow.includes(slug))));
-    this.#bullet(labels.allowed(what), this.#entityNames(category, block.allow));
+  }
+
+  /** " (except against The Nurse, against S Tier)" */
+  #except(exceptions: readonly RuleException[], category?: RuleCategory): string {
+    if (exceptions.length === 0) return '';
+    const who = exceptions.map(({ killer, tier, slug }) => {
+      const target = killer
+        ? this.#names('killers', [killer])
+        : tier
+          ? this.#inline(this.#text(this.ruleset.tiers?.find((entry) => entry.slug === tier)?.name ?? tier))
+          : '';
+      const entity = slug && category ? this.#entityNames(category, [slug]) : '';
+      return [entity, target && this.#labels.against(target)].filter(Boolean).join(' ');
+    });
+    return ` (${this.#labels.exceptFor(who.join(this.#labels.separator))})`;
   }
 
   #changes(category: RuleCategory, inherited: EffectiveRules, own: EffectiveRules): void {

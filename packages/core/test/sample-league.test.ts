@@ -37,8 +37,17 @@ describe('examples/sample-league', () => {
     const nurse = killers.the_nurse!;
     expect(nurse.rules.survivor_perks.provenance).toMatchObject({
       adrenaline: { status: 'banned', layer: 'general' },
-      unbreakable: { status: 'allowed', layer: 'tier' },
-      deliverance: { status: 'allowed', layer: 'killer', reason: 'Compensates for early double downs' },
+      unbreakable: {
+        status: 'allowed',
+        layer: 'general',
+        checks: [{ outcome: 'exempt', exception: { tier: 's-tier' } }],
+      },
+      deliverance: {
+        status: 'allowed',
+        layer: 'general',
+        reason: 'Compensates for early double downs',
+        checks: [{ outcome: 'exempt', exception: { killer: 'the_nurse' } }],
+      },
       wicked: { status: 'out_of_pool', layer: 'pool' },
     });
     expect(nurse.teamConstraints.itemTypeCaps.flashlight).toBe(1);

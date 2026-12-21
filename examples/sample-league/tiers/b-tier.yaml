@@ -3,10 +3,7 @@ notes:
   en: "Plays by the general rules, with Deadlock available to the Killer. Ultra Rare add-ons are banned."
   ja: "共通ルールに準じますが、キラーは「デッドロック」を使用できます。ウルトラレアのアドオンは禁止です。"
 
+# Deadlock is allowed by an exception on the general ban.
 killer:
-  perks:
-    mode: delta
-    allow:
-      - deadlock
   power_addons:
     ban_rarities: [ultra_rare]

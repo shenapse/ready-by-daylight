@@ -6,7 +6,7 @@ import {
   RARITIES,
   resolveLegacyBbdSlug,
 } from '@rbd/catalog';
-import { Document, isSeq, visit } from 'yaml';
+import { Document, isPair, isScalar, isSeq, visit } from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_VISIBILITY } from './compiler.js';
 import { type EntityKind, entitiesOf, entityLabel } from './entities.js';
@@ -81,7 +81,8 @@ export interface BbdImportResult {
  *
  * Legacy presets repeat item, add-on and offering whitelists for every killer and let a killer use
  * any number of tiers. Here the most common whitelist moves to `general.yaml`, each killer gets one
- * tier, and killer files record only what differs, so the effective rules stay the same.
+ * tier, and killer files record only additional restrictions. Where a killer was spared an inherited
+ * ban, the ban gets an exception for that killer, so the effective rules stay the same.
  *
  * Throws if `rawBbdPreset` is not a preset at all. Unknown IDs are skipped with a warning.
  */
@@ -105,6 +106,21 @@ interface TierRules {
 }
 
 type Combos = Map<string, string[]>;
+/** Entry (perk slug or combo key) -> killers exempt from it. */
+type Exemptions = Map<string, Set<string>>;
+
+interface Lifts {
+  perks: Record<Role, Exemptions>;
+  combos: Record<Role, Exemptions>;
+}
+
+const emptyLifts = (): Lifts => ({
+  perks: { survivor: new Map(), killer: new Map() },
+  combos: { survivor: new Map(), killer: new Map() },
+});
+
+const exempt = (map: Exemptions, key: string, killer: string) =>
+  map.set(key, (map.get(key) ?? new Set()).add(killer));
 
 interface ResolvedTier extends TierRules {
   index: number;
@@ -146,11 +162,17 @@ class BbdImporter {
     const ranked = tiers.filter((tier) => tier !== general);
     const killers = this.#killers(tiers, general);
     const shared = this.#sharedWhitelists(killers);
+    const lifts = this.#lifts(killers, general, shared);
 
     const name = preset.Name.trim() || 'Imported balancing';
     const files: BalancingFileMap = {
       [MANIFEST_PATH]: toYaml(
-        { schema_version: 1, slug: fileSlug(name) ?? 'imported-balancing', name },
+        {
+          schema_version: 2,
+          slug: fileSlug(name) ?? 'imported-balancing',
+          name,
+          catalog_version: this.catalog.version,
+        },
         {
           visibility: {
             show_general_rules: DEFAULT_VISIBILITY.showGeneralRules,
@@ -161,7 +183,7 @@ class BbdImporter {
           },
         },
       ),
-      [GENERAL_PATH]: this.#generalYaml(general, shared),
+      [GENERAL_PATH]: this.#generalYaml(general, shared, lifts),
     };
 
     if (ranked.length > 0) {
@@ -177,7 +199,9 @@ class BbdImporter {
         },
       );
     }
-    for (const tier of ranked) files[tierPath(tier.slug)] = tierYaml(tier, general);
+    for (const tier of ranked) {
+      files[tierPath(tier.slug)] = tierYaml(tier, general, lifts.tiers.get(tier.slug) ?? emptyLifts());
+    }
     for (const killer of killers) {
       const yaml = this.#killerYaml(killer, general, shared);
       if (yaml) files[killerPath(killer.slug)] = yaml;
@@ -395,24 +419,63 @@ class BbdImporter {
     );
   }
 
+  /**
+   * Bans a killer was spared become exceptions on the ban they were spared from; whitelist entries a
+   * killer may use beyond the shared whitelist become whitelist exceptions.
+   */
+  #lifts(
+    killers: ResolvedKiller[],
+    general: ResolvedTier | undefined,
+    shared: Partial<Record<WhitelistKey, string[]>>,
+  ): Lifts & { tiers: Map<string, Lifts>; whitelists: Partial<Record<WhitelistKey, Exemptions>> } {
+    const result = { ...emptyLifts(), tiers: new Map<string, Lifts>(), whitelists: {} as Partial<Record<WhitelistKey, Exemptions>> };
+    for (const killer of killers) {
+      const tierLifts = killer.tier ? (result.tiers.get(killer.tier.slug) ?? emptyLifts()) : undefined;
+      if (killer.tier && tierLifts) result.tiers.set(killer.tier.slug, tierLifts);
+      for (const role of ['survivor', 'killer'] as const) {
+        for (const perk of general?.bans[role] ?? []) {
+          if (!killer.bans[role].has(perk)) exempt(result.perks[role], perk, killer.slug);
+        }
+        for (const perk of killer.tier?.bans[role] ?? []) {
+          if (general?.bans[role].has(perk)) continue;
+          if (!killer.bans[role].has(perk)) exempt(tierLifts!.perks[role], perk, killer.slug);
+        }
+        for (const key of general?.combos[role].keys() ?? []) {
+          if (!killer.combos[role].has(key)) exempt(result.combos[role], key, killer.slug);
+        }
+        for (const key of killer.tier?.combos[role].keys() ?? []) {
+          if (general?.combos[role].has(key)) continue;
+          if (!killer.combos[role].has(key)) exempt(tierLifts!.combos[role], key, killer.slug);
+        }
+      }
+      for (const [key, list] of Object.entries(shared) as [WhitelistKey, string[]][]) {
+        const own = killer.whitelists[key];
+        if (!own) continue;
+        const exemptions = (result.whitelists[key] ??= new Map());
+        for (const slug of own) if (!list.includes(slug)) exempt(exemptions, slug, killer.slug);
+      }
+    }
+    return result;
+  }
+
   #generalYaml(
     general: ResolvedTier | undefined,
     shared: Partial<Record<WhitelistKey, string[]>>,
+    lifts: Lifts & { whitelists: Partial<Record<WhitelistKey, Exemptions>> },
   ): string {
     const { GlobalNotes, MaxPerkRepetition } = this.preset;
     const limit = Math.min(Math.max(Math.trunc(MaxPerkRepetition) || 1, 1), 4);
     if (limit !== MaxPerkRepetition) {
       this.#warnings.add(`MaxPerkRepetition ${MaxPerkRepetition} was changed to ${limit}.`);
     }
-    const whitelist = (key: WhitelistKey) =>
-      shared[key] && { mode: 'whitelist', allow: shared[key] };
+    const whitelist = (key: WhitelistKey) => whitelistBlock(shared[key], lifts.whitelists[key]);
     return toYaml(
       { notes: GlobalNotes.trim() || undefined },
       { team_constraints: { max_perk_repetition: limit } },
       {
         survivor: {
-          perks: banBlock(general?.bans.survivor),
-          combo_perks_ban: comboList(general?.combos.survivor),
+          perks: blacklistBlock(general?.bans.survivor, lifts.perks.survivor),
+          combo_perks_ban: comboList(general?.combos.survivor, lifts.combos.survivor),
           items: whitelist('survivor.items'),
           item_addons: whitelist('survivor.item_addons'),
           offerings: whitelist('survivor.offerings'),
@@ -420,8 +483,8 @@ class BbdImporter {
       },
       {
         killer: {
-          perks: banBlock(general?.bans.killer),
-          combo_perks_ban: comboList(general?.combos.killer),
+          perks: blacklistBlock(general?.bans.killer, lifts.perks.killer),
+          combo_perks_ban: comboList(general?.combos.killer, lifts.combos.killer),
           offerings: whitelist('killer.offerings'),
         },
       },
@@ -437,29 +500,19 @@ class BbdImporter {
     const where = `killer "${legacy.Name.trim()}"`;
     const inherited = [general, tier].filter((entry) => entry !== undefined);
 
+    // Inherited bans the killer was spared are exceptions on those bans; only extra bans go here.
     const perks = (role: Role) => {
       const base = new Set(inherited.flatMap((entry) => [...entry.bans[role]]));
-      return banBlock(
-        [...killer.bans[role]].filter((perk) => !base.has(perk)),
-        [...base].filter((perk) => !killer.bans[role].has(perk)),
-      );
+      return blacklistBlock([...killer.bans[role]].filter((perk) => !base.has(perk)));
     };
-    const inheritedCombos = (role: Role): Combos =>
-      new Map(inherited.flatMap((entry) => [...entry.combos[role]]));
-    // Inherited combos cannot be lifted one by one, so restate the full list when any is dropped.
-    const replace = (['survivor', 'killer'] as const).some((role) =>
-      [...inheritedCombos(role).keys()].some((key) => !killer.combos[role].has(key)),
-    );
     const combos = (role: Role) => {
-      const base = inheritedCombos(role);
-      return comboList(
-        new Map([...killer.combos[role]].filter(([key]) => replace || !base.has(key))),
-      );
+      const base = new Set(inherited.flatMap((entry) => [...entry.combos[role].keys()]));
+      return comboList(new Map([...killer.combos[role]].filter(([key]) => !base.has(key))));
     };
     const whitelist = (key: WhitelistKey) => {
       const own = killer.whitelists[key];
       if (!own || own.join() === shared[key]?.join()) return undefined;
-      return { mode: 'whitelist', allow: own };
+      return { whitelist: own };
     };
 
     const rarities = legacy.AddonTiersBanned.flatMap((index) => {
@@ -482,10 +535,9 @@ class BbdImporter {
       {
         power_addons: {
           ban_rarities: rarities.length > 0 ? rarities : undefined,
-          ban: addons.length > 0 ? addons : undefined,
+          blacklist: addons.length > 0 ? addons : undefined,
         },
       },
-      { replace_combo_bans: replace || undefined },
       { killer_perks: perks('killer') },
       { killer_combo_perks_ban: combos('killer') },
       { killer_offerings: whitelist('killer.offerings') },
@@ -524,28 +576,49 @@ const CATALOG_CATEGORY: Partial<Record<EntityKind, EntityCategory>> = {
   killer_offerings: 'offering',
 };
 
-function tierYaml(tier: ResolvedTier, general: ResolvedTier | undefined): string {
+function tierYaml(tier: ResolvedTier, general: ResolvedTier | undefined, lifts: Lifts): string {
   const rules = (role: Role) => ({
-    perks: banBlock([...tier.bans[role]].filter((perk) => !general?.bans[role].has(perk))),
+    perks: blacklistBlock(
+      [...tier.bans[role]].filter((perk) => !general?.bans[role].has(perk)),
+      lifts.perks[role],
+    ),
     combo_perks_ban: comboList(
       new Map([...tier.combos[role]].filter(([key]) => !general?.combos[role].has(key))),
+      lifts.combos[role],
     ),
   });
   return toYaml({ tier: tier.slug }, { survivor: rules('survivor') }, { killer: rules('killer') });
 }
 
-function banBlock(ban: Iterable<string> = [], allow: Iterable<string> = []) {
-  const [banned, allowed] = [[...ban].sort(compareStrings), [...allow].sort(compareStrings)];
-  if (banned.length === 0 && allowed.length === 0) return undefined;
+const exceptList = (killers: Set<string> | undefined) =>
+  killers && killers.size > 0 ? [...killers].sort(compareStrings).map((killer) => ({ killer })) : undefined;
+
+function blacklistBlock(ban: Iterable<string> = [], exemptions?: Exemptions) {
+  const banned = [...ban].sort(compareStrings);
+  if (banned.length === 0) return undefined;
   return {
-    mode: 'delta',
-    ban: banned.length > 0 ? banned : undefined,
-    allow: allowed.length > 0 ? allowed : undefined,
+    blacklist: banned.map((slug) => {
+      const except = exceptList(exemptions?.get(slug));
+      return except ? { slug, except } : slug;
+    }),
   };
 }
 
-const comboList = (combos: Combos | undefined): string[][] | undefined =>
-  combos && combos.size > 0 ? [...combos.values()] : undefined;
+function whitelistBlock(list: string[] | undefined, exemptions?: Exemptions) {
+  if (!list) return undefined;
+  const except = [...(exemptions ?? [])]
+    .sort(([a], [b]) => compareStrings(a, b))
+    .flatMap(([slug, killers]) => (exceptList(killers) ?? []).map((target) => ({ slug, ...target })));
+  return { whitelist: list, except: except.length > 0 ? except : undefined };
+}
+
+const comboList = (combos: Combos | undefined, exemptions?: Exemptions) =>
+  combos && combos.size > 0
+    ? [...combos].map(([key, perks]) => {
+        const except = exceptList(exemptions?.get(key));
+        return except ? { perks, except } : perks;
+      })
+    : undefined;
 
 const sameMembers = <T>(a: T[], b: T[]): boolean =>
   a.length === b.length && a.every((value) => b.includes(value));
@@ -563,9 +636,11 @@ function toYaml(...sections: Record<string, unknown>[]): string {
     .map((section) => {
       const doc = new Document(section);
       visit(doc, {
-        // Nested lists are perk combinations: `- [lithe, balanced_landing]`
+        // Nested lists are perk combinations: `- [lithe, balanced_landing]` or `perks: [...]`
         Seq: (_, node, ancestors) => {
-          if (isSeq(ancestors.at(-1))) node.flow = true;
+          const parent = ancestors.at(-1);
+          const isPerks = isPair(parent) && isScalar(parent.key) && parent.key.value === 'perks';
+          if (isSeq(parent) || isPerks) node.flow = true;
         },
       });
       return doc.toString({ lineWidth: 0, flowCollectionPadding: false });

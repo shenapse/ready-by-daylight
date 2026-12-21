@@ -86,14 +86,13 @@ maps:
   - wreckers_yard
 
 power_addons:
-  ban:
+  blacklist:
     - matchbox
     - heavy_panting
 
 survivor:
   items:
-    mode: whitelist
-    allow:
+    whitelist:
       - camping_aid_kit
       - first_aid_kit
       - flashlight

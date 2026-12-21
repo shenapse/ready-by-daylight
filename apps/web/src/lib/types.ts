@@ -2,6 +2,7 @@ import type { LocalizedText } from '@rbd/catalog';
 import type {
   CompiledRuleset,
   HotfixOverlay,
+  PublicationReview,
   PublicRulesetProjection,
   RulesetDiff,
   ValidationDiagnostic,
@@ -335,6 +336,8 @@ export interface PreviewBundleResponse {
   diagnostics: ValidationDiagnostic[];
   summary: PreviewBundleSummary | null;
   diff: RulesetDiff | null;
+  /** Compared with the live version, hotfix included. `null` when the bundle does not compile. */
+  review: PublicationReview | null;
 }
 
 export interface PublishBundleResponse {
@@ -342,6 +345,7 @@ export interface PublishBundleResponse {
   version: OrgVersionItem;
   diagnostics: ValidationDiagnostic[];
   diff: RulesetDiff | null;
+  review?: PublicationReview;
 }
 
 export interface AdminAuditLogItem {
@@ -405,9 +409,13 @@ export interface SandboxStateResponse {
   ok: boolean;
   workspaceDir?: string;
   files: string[];
+  /** File contents, when the sandbox sends them; edits are previewed against these. */
+  rawFiles?: Record<string, string>;
   ruleset: CompiledRuleset | null;
   diagnostics: ValidationDiagnostic[];
   diff: RulesetDiff | null;
+  /** What publishing over the baseline would newly allow or prohibit. */
+  review?: PublicationReview | null;
   updatedAt?: number | string;
   snapshotAt?: number | string | null;
 }

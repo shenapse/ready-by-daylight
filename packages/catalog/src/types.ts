@@ -95,6 +95,8 @@ export interface ChapterEntity {
   order: number;
   releaseDate: string; // YYYY-MM-DD
   names: Record<string, string>;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface KillerEntity {
@@ -106,6 +108,8 @@ export interface KillerEntity {
   names: Record<string, string>;
   legacyBbdName?: string;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface SurvivorEntity {
@@ -115,6 +119,8 @@ export interface SurvivorEntity {
   names: Record<string, string>;
   legacyBbdId?: string;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface PerkEntity {
@@ -127,6 +133,8 @@ export interface PerkEntity {
   names: Record<string, string>;
   legacyBbdId?: string;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface ItemEntity {
@@ -138,6 +146,8 @@ export interface ItemEntity {
   names: Record<string, string>;
   legacyBbdId?: number;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface ItemAddonEntity {
@@ -149,6 +159,8 @@ export interface ItemAddonEntity {
   names: Record<string, string>;
   legacyBbdId?: number;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface PowerAddonEntity {
@@ -160,6 +172,8 @@ export interface PowerAddonEntity {
   names: Record<string, string>;
   legacyBbdGlobalId?: number;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface OfferingEntity {
@@ -172,6 +186,8 @@ export interface OfferingEntity {
   names: Record<string, string>;
   legacyBbdId?: number;
   iconKey?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface MapEntity {
@@ -182,10 +198,17 @@ export interface MapEntity {
   releaseDate: string;
   names: Record<string, string>;
   legacyBbdId?: string;
+  /** Catalog version that first contained this entry. Absent: present since the first version. */
+  catalogSince?: string;
 }
 
 export interface GameCatalog {
   version: string;
+  /**
+   * Every catalog version this data can reproduce, oldest first, ending with `version`. A ruleset
+   * locked to an older version sees only the entries whose `catalogSince` is not newer than it.
+   */
+  versions?: string[];
   updatedAt: string;
   chapters: Record<string, ChapterEntity>;
   killers: Record<string, KillerEntity>;

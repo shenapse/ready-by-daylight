@@ -7,11 +7,7 @@ maps:
   - family_residence
   - sanctum_of_wrath
 
-survivor:
-  perks:
-    mode: delta
-    allow:
-      - off_the_record           # Banned by general.yaml, but a fair answer to phasing
+# Off the Record is allowed against The Spirit by an exception on the general ban.
 
 killer_combo_perks_ban:
   - [hex_ruin, hex_undying]

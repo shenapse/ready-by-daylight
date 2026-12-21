@@ -109,17 +109,17 @@ describe('entity rules', () => {
       'general.yaml': `
 survivor:
   perks:
-    ban:
-      - adrenaline # Too strong
-  items: { ban: [flashlight] }
-  item_addons: { ban: [gauze_roll] }
-  offerings: { ban: [vigo_s_shroud] }
+    blacklist:
+      - { slug: adrenaline, except: [{ tier: s-tier }] } # Too strong
+  items: { blacklist: [flashlight] }
+  item_addons: { blacklist: [gauze_roll] }
+  offerings: { blacklist: [vigo_s_shroud] }
 killer:
-  perks: { ban: [deadlock] }
-  offerings: { ban: [cut_coin] }
+  perks: { blacklist: [deadlock] }
+  offerings: { blacklist: [cut_coin] }
 `,
       'tiers/assignment.yaml': TIERS,
-      'tiers/s-tier.yaml': 'survivor:\n  perks: { allow: [adrenaline], ban: [bond] }\nkiller:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
+      'tiers/s-tier.yaml': 'survivor:\n  perks: { blacklist: [bond] }\nkiller:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
       'killers/the_blight.yaml': 'disabled: true # Broken\n',
       'changelog/v2.md': 'x',
     }),
@@ -131,7 +131,7 @@ killer:
     for (const against of [undefined, null]) {
       expect(violations(survivorSquad(team, against), ruleset)).toMatchObject([{ code: 'perk_banned', ...atSurvivor(1) }]);
     }
-    // S tier allows Adrenaline and bans Bond.
+    // General rules spare S tier from the Adrenaline ban; S tier bans Bond.
     expect(violations(survivorSquad(team, 'the_nurse'), ruleset)).toMatchObject([
       { code: 'perk_banned', ...atSurvivor(3), provenance: { file: 'tiers/s-tier.yaml' } },
     ]);
@@ -154,7 +154,22 @@ killer:
           i18nKey: 'violation.perk_banned',
           i18nParams: { perk: 'Adrenaline' },
           message: 'Adrenaline is banned.',
-          provenance: { status: 'banned', layer: 'general', file: 'general.yaml', reason: 'Too strong' },
+          provenance: {
+            status: 'banned',
+            layer: 'general',
+            file: 'general.yaml',
+            reason: 'Too strong',
+            checks: [
+              {
+                outcome: 'banned',
+                kind: 'blacklist',
+                layer: 'general',
+                file: 'general.yaml',
+                path: ['survivor', 'perks', 'blacklist', 0],
+                reason: 'Too strong',
+              },
+            ],
+          },
         },
       ],
     });

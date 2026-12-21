@@ -1,0 +1,120 @@
+# Balancing rules for tournament organizers
+
+> **Status** — Implemented by [schema version 2](balancing-schema.md), which describes the YAML syntax for each rule below.
+
+## Can a player use this perk?
+
+**A perk must be in the tournament pool and pass every applicable restriction. A single active ban is enough to prohibit it.** Listing a perk on a whitelist clears only that whitelist’s requirement.
+
+For example, suppose the tournament bans Adrenaline and the S-Tier whitelist includes it. A survivor facing an S-Tier killer still cannot use Adrenaline. To permit it against The Nurse, the organizer must add an exception for The Nurse to the tournament-wide ban. All other restrictions still apply.
+
+The same principle governs individual perks, items, add-ons and offerings. For survivor equipment, use the killer the survivors face. For killer equipment, use the killer being played. Only equipment compatible with that killer or item is eligible. A build must also satisfy any separate combination bans, repetition limits and team restrictions.
+
+## What each rule decides
+
+| Scope | Question for the organizer | Effect |
+| --- | --- | --- |
+| Locked catalog | Which version of the game data does the event use? | Defines everything the event can reference. |
+| Pool | Which content has the event adopted? | Excludes everything outside the selection, including content added to the catalog later unless expressly adopted. |
+| General | What restrictions apply throughout the event? | Applies to every killer unless the restriction names an exception. |
+| Tier | What additional restrictions apply to this group of killers? | Applies to each killer assigned to the tier, subject to any exceptions. |
+| Per-killer | What additional restrictions apply to this matchup? | Applies only to the named killer. |
+| Hotfix | What must be suspended immediately? | Prohibits use while the emergency ban is active. Ordinary exceptions cannot lift it. |
+
+A killer without a tier skips the Tier check. If a scope has no rule for a category, it adds no restriction to that category. A missing rule never clears an earlier ban.
+
+## Choosing a blacklist or whitelist
+
+Choose the list that makes the organizer’s intent easiest to review. Each list answers one question for **its own scope and category**.
+
+| Rule | Listed content | Unlisted content |
+| --- | --- | --- |
+| Blacklist | Banned here | Passes this check |
+| Whitelist | Passes this check | Banned here |
+| No rule | — | Passes this check |
+
+Use a **blacklist** when only a few entries need to be excluded. Use a **whitelist** when the organizer wants to approve each entry individually. An empty blacklist restricts nothing. An empty whitelist prohibits the entire category.
+
+For example, if General blacklists only Adrenaline and Unbreakable, Bond passes the General check without an explicit approval. A Tier whitelist that omits Bond will still prohibit it. Conversely, a per-killer blacklist that names only Bond leaves both General bans in force.
+
+The same reasoning applies to a group restriction such as a ban on a rarity of add-ons. To permit one add-on covered by that ban, record the exception on the rarity ban itself. Including the add-on on another list cannot lift the ban.
+
+## Managing exceptions
+
+**Record an exception on the restriction it changes.** A reviewer reading that restriction should be able to see everyone it affects and every exception to it.
+
+- To lift a General ban for one killer, name the killer on that General ban. To cover a whole tier, name the tier instead.
+- To lift a Tier ban for one killer, name the killer on that Tier ban.
+- If a whitelist excludes a perk, record the exception on that whitelist. Adding the perk to the main list would admit it for everyone covered by the list.
+- To remove a per-killer ban, change the individual killer’s rule. To lift an emergency ban, withdraw the hotfix.
+
+An exception removes **one reason for prohibition**. If two independent rules prohibit the same perk, both must be addressed before it can be used. Removing a hotfix likewise leaves all ordinary restrictions in place.
+
+A tier exception follows the tier’s membership. A named killer exception applies to that killer. Use the narrower exception when only one matchup has been reviewed.
+
+### Worked example — The Nurse in S-Tier
+
+Suppose the event has adopted all five perks below and no hotfix is active.
+
+- **General** bans Adrenaline and Unbreakable. The Unbreakable ban has one exception for The Nurse.
+- **S-Tier** whitelists Adrenaline, Unbreakable, Bond and Kindred.
+- **The Nurse** blacklists Bond.
+
+| Survivor perk | General | S-Tier | The Nurse | Final ruling against The Nurse |
+| --- | --- | --- | --- | --- |
+| Adrenaline | Banned | Listed | Pass | **Banned** by General |
+| Unbreakable | Exempt | Listed | Pass | **Allowed** |
+| Bond | Pass | Listed | Banned | **Banned** by the killer rule |
+| Kindred | Pass | Listed | Pass | **Allowed** |
+| Lithe | Pass | Omitted | Pass | **Banned** by the tier whitelist |
+
+Against another S-Tier killer, Unbreakable remains banned by General. If the organizer later removes Unbreakable from the S-Tier whitelist, it becomes prohibited against The Nurse too. The General exception still exists, but it has no effect on the Tier restriction.
+
+## Combination bans and team limits
+
+**Combination bans accumulate.** Each applicable scope can ban perks that are illegal together: on one survivor, anywhere in the survivor team, or in the killer’s build. To lift a combination ban for one killer or tier, record the exception on that combination ban, as with any other restriction. If another scope bans the same combination, it stays banned.
+
+**Team limits can only tighten.** General, Tier and Per-killer rules can each limit copies of a perk, items of one type and perks of one tag across the team. The strictest applicable limit holds. Within one scope, a per-perk allowance can exceed that scope’s own repetition limit. It can never exceed a stricter limit set by another scope.
+
+For example, General allows one copy of each perk but two copies of Borrowed Time. If the S-Tier file also allows one copy of each perk, S-Tier killers face a limit of one Borrowed Time. A Tier or Per-killer limit looser than the General one has no effect and is reported as a warning.
+
+## Catalog updates and pool exceptions
+
+Lock the catalog to the game data used for the event. Keep that version with the tournament rules so organizers can reconstruct a ruling later.
+
+Suppose the catalog covers content through Chapter 40 and the event normally accepts content through Chapter 38.
+
+| Requested perk | Ruling | How to adopt it |
+| --- | --- | --- |
+| Introduced in Chapter 37 and already in the pool | Eligible for balancing checks | No pool change needed |
+| Introduced in Chapter 39 and outside the pool | Out of pool | Add the individual perk as a Pool exception |
+| Introduced in Chapter 41 and absent from the locked catalog | Unknown to this event | Update the catalog first, then add the perk to the pool |
+
+A Pool exception admits content for evaluation under the event’s rules. It does not grant permission for a particular matchup. **No exception can admit content absent from the locked catalog.**
+
+Updating the catalog preserves the existing pool selection. Review new content separately and adopt only what the event intends to use. Also check changes to existing entries, such as tags or rarity, because they can change which restrictions apply even when the pool membership stays the same.
+
+## Reviewing changes before publication
+
+Start with **newly allowed content**. For each affected matchup, compare the previous and proposed rulings. Verify that the organizer intended each change from banned or out of pool to allowed.
+
+1. Review **relaxed restrictions**: combination bans lifted and team limits loosened. Lifting a combination ban only removes that restriction. Each perk must still pass its own rules.
+2. Check new exceptions and confirm that each covers exactly the intended perks, killers or tiers.
+3. Review tier moves for both restrictions and exceptions gained or lost.
+4. Check pool additions, catalog changes and withdrawn hotfixes for newly available choices.
+5. Review newly prohibited content and any intended exceptions that still leave a ban in force.
+6. For disputed rulings, identify every active restriction and any exceptions that apply. A single remaining ban settles the ruling.
+
+### Errors and warnings
+
+| Situation | How to handle it |
+| --- | --- |
+| A rule references content absent from the locked catalog | **Error.** Correct the reference or update the catalog before publication. |
+| The same rule explicitly allows and bans the same entry | **Error.** Resolve the contradiction before publication. Record an intended exemption on the restriction. |
+| A whitelist includes content outside the pool | **Warning.** The content remains out of pool. Review the Pool selection. |
+| A whitelist includes content banned at another scope | **Warning.** The ban remains in force. Check whether an exception was intended. |
+| An exception leaves another prohibition in force | **Warning.** The entry remains prohibited. Review the other restrictions. |
+| A whitelist is empty | **Warning.** Confirm that the organizer intends to prohibit the entire category. |
+| A Tier or Per-killer team limit is looser than a limit that also applies | **Warning.** The stricter limit holds. Remove the looser value or change the stricter one. |
+
+A warning calls for review. It never grants permission.

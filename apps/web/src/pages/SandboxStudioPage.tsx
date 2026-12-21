@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import {
+  describeCheck,
   exportRulesetText,
   packBundleZip,
+  type PublicationReview,
+  reviewPublication,
   RULE_CATEGORIES,
   type RuleCategory,
   type RuleLayer,
@@ -27,10 +30,13 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  SlidersHorizontal,
   Terminal,
   Wrench,
 } from 'lucide-react';
 import { DemoFileEditor, type EditorJump } from '../components/DemoFileEditor';
+import { PublicationReviewDialog, PublicationReviewPanel } from '../components/PublicationReview';
+import { RuleManager } from '../components/RuleManager';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
@@ -38,6 +44,8 @@ import { useI18n } from '../i18n';
 import {
   createEphemeralEvent,
   getSandboxFile,
+  mutateSandbox,
+  reviewToAcknowledge,
   resetSandboxSnapshot,
   sandboxExportMarkdownUrl,
   sandboxExportZipUrl,
@@ -45,8 +53,10 @@ import {
 import { downloadBlob, downloadText } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { createSlugFilter } from '../lib/entitySearch';
+import { isDemoPath } from '../lib/demoSandbox';
+import type { RuleEdit, RuleEditPreview } from '../lib/ruleEditing';
 
-type SandboxTab = 'diagnostics' | 'provenance' | 'diff' | 'mcp';
+type SandboxTab = 'diagnostics' | 'manage' | 'provenance' | 'diff' | 'mcp';
 type ProvenanceCategory = RuleCategory | 'maps';
 
 const LAYER_BADGE: Record<RuleLayer, string> = {
@@ -190,6 +200,7 @@ export function SandboxStudioPage(): React.JSX.Element {
   const [provStatusFilter, setProvStatusFilter] = useState<'all' | RuleStatus>('all');
   const [resettingBaseline, setResettingBaseline] = useState(false);
   const [publishingEvent, setPublishingEvent] = useState(false);
+  const [eventReview, setEventReview] = useState<PublicationReview | null>(null);
 
   const state = sandbox.state;
   const ruleset = state?.ruleset ?? null;
@@ -300,6 +311,7 @@ export function SandboxStudioPage(): React.JSX.Element {
           layer: prov?.layer ?? 'catalog',
           file: prov?.file ?? 'catalog',
           reason: prov?.reason ?? '',
+          checks: prov?.checks ?? [],
         };
       })
       .filter((row) => {
@@ -358,19 +370,56 @@ export function SandboxStudioPage(): React.JSX.Element {
     showToast(t('sandbox.demo.resetDone'), 'success');
   };
 
+  const publishableFiles = demoSandbox?.files ?? state?.rawFiles;
+
+  /** Applies a previewed rule edit: the local sandbox writes it to disk, the demo applies it in memory. */
+  const handleApplyRuleEdit = async (edit: RuleEdit, preview: RuleEditPreview): Promise<boolean> => {
+    try {
+      if (isDemo) {
+        for (const path of preview.changedFiles) setDemoDraft(path, preview.files[path]!);
+        const result = await applyDemoDrafts();
+        if (!result.ok) {
+          showToast(t('manage.applyFailed'), 'error');
+          return false;
+        }
+      } else {
+        await mutateSandbox(edit.type, edit.input as unknown as Record<string, unknown>);
+        await refreshSandbox();
+      }
+      showToast(t('manage.applied'), 'success');
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('manage.applyFailed'), 'error');
+      return false;
+    }
+  };
+
+  /** A temporary event is always a first publication: review what exceptions and inclusions allow. */
   const handlePublishDemoEvent = async () => {
-    if (!demoSandbox || !ruleset || !state?.ok) return;
+    if (!publishableFiles || !ruleset || !state?.ok) return;
     if (!auth.authenticated) {
       showToast(t('sandbox.demo.publishLoginRequired'), 'info');
       void navigate({ to: '/organizer' });
       return;
     }
+    const review = reviewPublication(null, ruleset, { diagnostics: state.diagnostics });
+    if (review.acknowledgement.required) {
+      setEventReview(review);
+      return;
+    }
+    await publishEvent(undefined);
+  };
+
+  const publishEvent = async (acknowledgeNewlyAllowed: string | undefined) => {
+    if (!publishableFiles) return;
     setPublishingEvent(true);
     try {
       const res = await createEphemeralEvent({
-        files: demoSandbox.files,
+        files: publishableFiles,
         durationDays: 14,
+        ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
       });
+      setEventReview(null);
       showToast(t('events.manager.created'), 'success');
       if (typeof window !== 'undefined') {
         const shareUrl = `${window.location.origin}/e/${encodeURIComponent(res.event.id)}`;
@@ -378,6 +427,12 @@ export function SandboxStudioPage(): React.JSX.Element {
       }
       void navigate({ to: '/e/$eventId', params: { eventId: res.event.id } });
     } catch (err) {
+      const review = reviewToAcknowledge(err);
+      if (review) {
+        setEventReview(review);
+        showToast(t('review.required'), 'info');
+        return;
+      }
       showToast(err instanceof Error ? err.message : 'Failed to publish temporary event.', 'error');
     } finally {
       setPublishingEvent(false);
@@ -421,6 +476,9 @@ pnpm rbd explain ./my-balancing --killer the_nurse
 # Structural diff between two directories
 pnpm rbd diff ./baseline ./my-balancing
 
+# Review what publishing would newly allow or prohibit (newly allowed first)
+pnpm rbd review ./live ./my-balancing
+
 # Migrate a legacy Balanced by Daylight DEBUG.json preset
 pnpm rbd import-bbd ./DEBUG.json --out ./my-balancing
 
@@ -428,8 +486,10 @@ pnpm rbd import-bbd ./DEBUG.json --out ./my-balancing
 pnpm rbd export ./my-balancing --format zip --out ./release.zip
 pnpm rbd export ./my-balancing --format markdown --locale ja
 
-# Publish directly via short-lived API key
-pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0 --token rbd_live_...`;
+# Publish directly via short-lived API key. When content becomes newly allowed, the server
+# refuses and prints its review: read it, then repeat with --acknowledge <token>.
+RBD_API_KEY=rbd_live_... pnpm rbd publish ./my-balancing --url https://<site> \\
+  --org my-org --ruleset season-1 --version v1.2.0`;
 
   return (
     <div className="space-y-5">
@@ -733,6 +793,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
         {(
           [
             { id: 'diagnostics', icon: AlertTriangle, label: t('sandbox.tab.diagnostics') },
+            { id: 'manage', icon: SlidersHorizontal, label: t('sandbox.tab.manage') },
             { id: 'provenance', icon: Layers, label: t('sandbox.tab.provenance') },
             { id: 'diff', icon: GitCompare, label: t('sandbox.tab.diff') },
             { id: 'mcp', icon: Terminal, label: t('sandbox.tab.mcp') },
@@ -902,6 +963,33 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
         </div>
       )}
 
+      {/* RULE MANAGER */}
+      {activeTab === 'manage' && (
+        <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+          {ruleset ? (
+            <RuleManager
+              ruleset={ruleset}
+              diagnostics={state?.diagnostics ?? []}
+              files={publishableFiles}
+              locale={gameLocale}
+              canCreateFile={isDemo ? (path) => isDemoPath({}, path) : () => true}
+              editBlockedReason={
+                !state?.ok
+                  ? t('manage.blocked.errors')
+                  : isDemo && draftCount > 0
+                    ? t('manage.blocked.drafts')
+                    : !publishableFiles
+                      ? t('manage.blocked.noFiles')
+                      : undefined
+              }
+              onApply={handleApplyRuleEdit}
+            />
+          ) : (
+            <p className="text-sm text-slate-400">{t('common.none')}</p>
+          )}
+        </div>
+      )}
+
       {/* PROVENANCE INSPECTOR */}
       {activeTab === 'provenance' && (
         <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5 space-y-4">
@@ -952,6 +1040,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                   <th className="px-3 py-2.5">Layer</th>
                   <th className="px-3 py-2.5">Source File</th>
                   <th className="px-3 py-2.5">Reason / Comment</th>
+                  <th className="px-3 py-2.5">{t('manage.col.restrictions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
@@ -983,6 +1072,32 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                     </td>
                     <td className="px-3 py-2 font-mono text-slate-300">{row.file}</td>
                     <td className="px-3 py-2 text-slate-400">{row.reason || '—'}</td>
+                    <td className="px-3 py-2">
+                      {row.checks.length === 0 ? (
+                        <span className="text-slate-600">—</span>
+                      ) : (
+                        <ul className="space-y-0.5">
+                          {row.checks.map((check, index) => (
+                            <li key={index} className="font-mono text-[10px] text-slate-400">
+                              <span
+                                className={
+                                  check.outcome === 'banned'
+                                    ? 'text-rose-300'
+                                    : check.outcome === 'exempt'
+                                      ? 'text-emerald-300'
+                                      : 'text-sky-300'
+                                }
+                              >
+                                {t(`manage.outcome.${check.outcome}`)}
+                              </span>{' '}
+                              {check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check)}
+                              {check.exception &&
+                                ` (${check.exception.killer ?? (check.exception.tier ? t('review.target.tier', { tier: check.exception.tier }) : t('review.target.everyone'))})`}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1027,6 +1142,14 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
               <span>{t('sandbox.resetBaseline')}</span>
             </button>
           </div>
+          {state?.review && (
+            <PublicationReviewPanel
+              review={state.review}
+              locale={gameLocale}
+              title={t('review.baselineTitle')}
+              description={t('review.comparedWithBaseline')}
+            />
+          )}
           <RulesetDiffView diff={state?.diff} locale={gameLocale} />
         </div>
       )}
@@ -1067,6 +1190,16 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
         </div>
+      )}
+
+      {eventReview && (
+        <PublicationReviewDialog
+          review={eventReview}
+          locale={gameLocale}
+          busy={publishingEvent}
+          onConfirm={(token) => void publishEvent(token)}
+          onCancel={() => setEventReview(null)}
+        />
       )}
     </div>
   );

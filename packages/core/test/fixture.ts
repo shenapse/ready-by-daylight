@@ -83,7 +83,7 @@ const offering = (slug: string, role: SharedRole, extra: Extra = {}) => ({
 });
 
 export const catalog: GameCatalog = {
-  version: 'test-1',
+  version: '2026.12.1',
   updatedAt: '2026-01-01',
   chapters: CHAPTERS,
   killers: index([
@@ -243,7 +243,8 @@ export const catalog: GameCatalog = {
   ),
 };
 
-export const MANIFEST = 'schema_version: 1\nslug: test-league\nname: Test League\n';
+export const MANIFEST =
+  'schema_version: 2\nslug: test-league\nname: Test League\ncatalog_version: "2026.12.1"\n';
 
 /** A workspace with the two required files; `overrides` adds or replaces files. */
 export const workspace = (overrides: BalancingFileMap = {}): BalancingFileMap => ({

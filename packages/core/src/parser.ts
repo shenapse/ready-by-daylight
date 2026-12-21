@@ -19,6 +19,7 @@ import {
   POOL_PATH,
   WORKSPACE_FILE,
 } from './paths.js';
+import { compareCatalogVersions, knownCatalogVersions, lockCatalog } from './catalog-lock.js';
 import { type ResolvedPool, resolvePool } from './pool.js';
 import {
   type AssignmentDoc,
@@ -48,7 +49,9 @@ import {
   type BalancingFileMap,
   type ChangelogEntry,
   type HotfixOverlay,
+  POOL_CATEGORIES,
   type RuleCategory,
+  type RuleException,
   type ValidationDiagnostic,
 } from './types.js';
 import {
@@ -239,6 +242,8 @@ class DiagnosticCollector {
 }
 
 export interface ParsedWorkspace {
+  /** The catalog as of the version `manifest.yaml` locks the workspace to. */
+  catalog: GameCatalog;
   manifest?: SourceDoc<ManifestDoc>;
   pool?: SourceDoc<PoolDoc>;
   assignment?: SourceDoc<AssignmentDoc>;
@@ -348,11 +353,22 @@ const COMBO_KINDS: [ComboKind, EntityKind][] = [
 
 const MAX_TIER_SUGGESTION_CANDIDATES = 500;
 
+/** Keys of schema version 1, which let later rules override earlier bans. */
+const LEGACY_KEYS: Record<string, string> = {
+  mode: 'schema 2 replaces "mode" with a "blacklist" or a "whitelist" list.',
+  ban: 'schema 2 lists bans under "blacklist".',
+  allow:
+    'schema 2 has no "allow" list. A rule can no longer lift another scope\'s ban: record an exception on that ban ("except"), or use a "whitelist".',
+  replace_combo_bans:
+    'combination bans now always accumulate. Record an exception on the combination ban instead ("except").',
+};
+
 class WorkspaceParser {
   readonly #diagnostics = new DiagnosticCollector();
   #pool: ResolvedPool;
+  #declaredTiers: ReadonlySet<string> | undefined;
 
-  constructor(private readonly catalog: GameCatalog) {
+  constructor(private catalog: GameCatalog) {
     this.#pool = resolvePool(catalog);
   }
 
@@ -392,7 +408,10 @@ class WorkspaceParser {
       return false;
     };
 
-    if (checkBudget()) manifest = read(MANIFEST_PATH, manifestSchema);
+    if (checkBudget()) {
+      manifest = read(MANIFEST_PATH, manifestSchema);
+      if (manifest) this.#lockCatalog(manifest);
+    }
     if (checkBudget()) {
       pool = read(POOL_PATH, poolSchema);
       if (pool) {
@@ -401,15 +420,17 @@ class WorkspaceParser {
       }
     }
     if (checkBudget()) {
-      const generalDoc = read(GENERAL_PATH, generalSchema);
-      general = generalDoc && sharedScope('general', generalDoc);
-      if (general) this.#checkScope(general);
-    }
-    if (checkBudget()) {
       assignment = read(ASSIGNMENT_PATH, assignmentSchema);
       declaredTiers = (assignment?.data.tiers ?? []).map((tier) => tier.slug);
       declaredTierSet = new Set(declaredTiers);
       if (assignment) this.#checkAssignment(assignment, declaredTiers, declaredTierSet);
+      // A broken assignment file already has its own errors; don't blame every exception too.
+      this.#declaredTiers = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredTierSet;
+    }
+    if (checkBudget()) {
+      const generalDoc = read(GENERAL_PATH, generalSchema);
+      general = generalDoc && sharedScope('general', generalDoc);
+      if (general) this.#checkScope(general);
     }
 
     for (const [path, text] of files) {
@@ -443,6 +464,7 @@ class WorkspaceParser {
     const changelog = this.#mergeChangelog(changelogFiles).sort(compareChangelog);
     return {
       workspace: {
+        catalog: this.catalog,
         manifest,
         pool,
         assignment,
@@ -567,6 +589,11 @@ class WorkspaceParser {
           continue;
         }
         const where = path.length > 0 ? ` in ${formatPath(path)}` : '';
+        const legacy = LEGACY_KEYS[key];
+        if (legacy) {
+          this.#report('error', 'unknown_key', source, source.locateKey(path, key), `Unknown key "${key}"${where}: ${legacy}`);
+          continue;
+        }
         const suggestions = this.#diagnostics.consumeSuggestion(source.file)
           ? suggestFromPrepared(key, candidates)
           : [];
@@ -746,15 +773,68 @@ class WorkspaceParser {
 
   // --- References ----------------------------------------------------------
 
+  #lockCatalog({ data, source }: SourceDoc<ManifestDoc>): void {
+    const version = data.catalog_version;
+    const lockedCatalog = lockCatalog(this.catalog, version);
+    const known = knownCatalogVersions(this.catalog);
+    if (!lockedCatalog) {
+      this.#report(
+        'error',
+        'unknown_catalog_version',
+        source,
+        source.locate(['catalog_version']),
+        `Catalog version "${version}" is not available in this software (known: ${known.join(', ')}). Update the software or lock the ruleset to a known version.`,
+        suggestSlugs(version, known.map((slug) => ({ slug }))),
+      );
+      return;
+    }
+    this.catalog = lockedCatalog;
+    this.#pool = resolvePool(lockedCatalog);
+    const newest = known[known.length - 1]!;
+    if (compareCatalogVersions(newest, version) > 0) {
+      this.#report(
+        'warning',
+        'catalog_update_available',
+        source,
+        source.locate(['catalog_version']),
+        `This ruleset is locked to catalog ${version}; catalog ${newest} is available. Updating keeps the pool selection: review new content and changed entries, then adopt what the event should use.`,
+      );
+    }
+  }
+
   #checkPool({ data, source }: SourceDoc<PoolDoc>): void {
+    const selected = data.selected_from_catalog;
+    if (
+      selected !== undefined &&
+      (!knownCatalogVersions(this.catalog).includes(selected) ||
+        compareCatalogVersions(selected, this.catalog.version) > 0)
+    ) {
+      this.#report(
+        'error',
+        'unknown_catalog_version',
+        source,
+        source.locate(['selected_from_catalog']),
+        `selected_from_catalog "${selected}" must be a catalog version up to the locked catalog ${this.catalog.version}.`,
+      );
+    }
     if (data.until_chapter && this.#checkReference(source, ['until_chapter'], 'chapter', data.until_chapter)) return;
     if (this.#checkReferences(source, ['exclude_chapters'], 'chapter', data.exclude_chapters)) return;
-    if (this.#checkReferences(source, ['disabled_killers'], 'killer', data.disabled_killers)) return;
-    if (this.#checkReferences(source, ['disabled_perks'], 'perk', data.disabled_perks)) return;
-    if (this.#checkReferences(source, ['disabled_items'], 'item', data.disabled_items)) return;
-    if (this.#checkReferences(source, ['disabled_addons'], 'addon', data.disabled_addons)) return;
-    if (this.#checkReferences(source, ['disabled_offerings'], 'offering', data.disabled_offerings)) return;
-    this.#checkReferences(source, ['disabled_maps'], 'map', data.disabled_maps);
+    const kinds = { killers: 'killer', perks: 'perk', items: 'item', addons: 'addon', offerings: 'offering', maps: 'map' } as const;
+    for (const category of POOL_CATEGORIES) {
+      if (this.#checkReferences(source, [`disabled_${category}`], kinds[category], data[`disabled_${category}`])) return;
+      const included = data[`include_${category}`] ?? [];
+      if (this.#checkReferences(source, [`include_${category}`], kinds[category], included)) return;
+      const disabled = new Set(data[`disabled_${category}`] ?? []);
+      for (let index = 0; index < included.length; index++) {
+        const slug = included[index]!;
+        if (!disabled.has(slug)) continue;
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+          return;
+        }
+        this.#report('error', 'conflicting_rule', source, source.locate([`include_${category}`, index]), `"${slug}" is both included and listed in disabled_${category}; keep only one.`);
+      }
+    }
   }
 
   #checkAssignment(
@@ -824,28 +904,121 @@ class WorkspaceParser {
 
   #checkScope(scope: AuthoredScope, owner: EntityScope = {}): void {
     const { source, rules } = scope;
+    const stop = () => this.#diagnostics.isFileErrorTruncated(source.file);
     for (const [category, path] of Object.entries(scope.blockPaths) as [RuleCategory, YamlPath][]) {
       const block = rules.rules[category]!;
-      if (this.#checkReferences(source, [...path, 'ban'], category, block.ban, owner)) return;
-      if (this.#checkReferences(source, [...path, 'allow'], category, block.allow, owner)) return;
-      const banned = new Set(block.ban);
-      const winner = block.mode === 'whitelist' ? 'the ban' : 'the allow';
-      for (let index = 0; index < block.allow.length; index++) {
-        const slug = block.allow[index]!;
-        if (!banned.has(slug)) continue;
-        if (!this.#diagnostics.canEmitWarning(source.file)) {
-          this.#diagnostics.recordOmittedWarnings(source.file, 1);
-          continue;
-        }
-        this.#report('warning', 'conflicting_rule', source, source.locate([...path, 'allow', index]), `"${slug}" is both banned and allowed in ${formatPath(path)}; ${winner} wins.`);
+      const raw = this.#rawBlock(source, path) ?? {};
+      if (raw.blacklist != null && raw.whitelist != null) {
+        this.#report('error', 'conflicting_rule', source, source.locateKey(path, 'whitelist'), `${formatPath(path)} has both a blacklist and a whitelist. Each scope answers with one list: keep only one.`);
       }
+      if (raw.except != null && raw.whitelist == null) {
+        this.#report('error', 'invalid_exception', source, source.locateKey(path, 'except'), `"except" in ${formatPath(path)} records exceptions to a whitelist. To exempt a blacklisted entry, write the exception on that entry: { slug: ..., except: [{ killer: ... }] }.`);
+      }
+      for (let index = 0; index < block.blacklist.length; index++) {
+        const entry = block.blacklist[index]!;
+        const entryPath = [...path, 'blacklist', index];
+        if (this.#checkReference(source, entryPath, category, entry.slug, owner)) return;
+        if (this.#checkTargets(scope, entry.except, [...entryPath, 'except'])) return;
+      }
+      if (this.#checkReferences(source, [...path, 'whitelist'], category, block.whitelist, owner)) return;
+      if (raw.whitelist != null && block.whitelist.length === 0) {
+        this.#warn(source, [...path, 'whitelist'], 'empty_whitelist', `The ${formatPath(path)} whitelist is empty, so it prohibits every entry of this category. Confirm that this is intended.`);
+      }
+      for (let index = 0; index < block.whitelistExceptions.length; index++) {
+        const exception = block.whitelistExceptions[index]!;
+        const exceptionPath = [...path, 'except', index];
+        if (this.#checkReference(source, [...exceptionPath, 'slug'], category, exception.slug!, owner)) return;
+        if (this.#checkTargets(scope, [exception], [...path, 'except'], index)) return;
+      }
+      for (let index = 0; index < block.banRarities.length; index++) {
+        const ban = block.banRarities[index]!;
+        const exceptPath = [...path, 'ban_rarities', index, 'except'];
+        for (let j = 0; j < ban.except.length; j++) {
+          const slug = ban.except[j]!.slug;
+          if (slug !== undefined && this.#checkReference(source, [...exceptPath, j, 'slug'], category, slug, owner)) return;
+        }
+        if (this.#checkTargets(scope, ban.except, exceptPath)) return;
+      }
+      if (stop()) return;
     }
     for (const [combos, kind] of COMBO_KINDS) {
       for (let index = 0; index < rules[combos].length; index++) {
-        if (this.#checkReferences(source, [...scope.comboPaths[combos], index], kind, rules[combos][index])) return;
+        const comboPath = [...scope.comboPaths[combos], index];
+        const combo = rules[combos][index]!;
+        const perksPath = Array.isArray(this.#rawAt(source, comboPath)) ? comboPath : [...comboPath, 'perks'];
+        if (this.#checkReferences(source, perksPath, kind, combo.perks)) return;
+        if (this.#checkTargets(scope, combo.except, [...comboPath, 'except'])) return;
       }
     }
     this.#checkConstraints(scope);
+  }
+
+  /** Checks who exceptions are recorded for. Returns `true` when the file's error cap was exceeded. */
+  #checkTargets(
+    { layer, source }: AuthoredScope,
+    exceptions: readonly RuleException[],
+    path: YamlPath,
+    firstIndex = 0,
+  ): boolean {
+    for (let offset = 0; offset < exceptions.length; offset++) {
+      const index = firstIndex + offset;
+      const { killer, tier } = exceptions[offset]!;
+      if (killer === undefined && tier === undefined) continue;
+      if (!this.#diagnostics.canEmitError(source.file)) {
+        this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+        return true;
+      }
+      const at = source.locate([...path, index]);
+      if (layer === 'killer') {
+        this.#report('error', 'invalid_exception', source, at, 'A killer file applies to one killer only, so it cannot record exceptions for killers or tiers. Change the rule itself instead.');
+        continue;
+      }
+      if (tier !== undefined) {
+        if (layer === 'tier') {
+          this.#report('error', 'invalid_exception', source, at, `A tier rule cannot record an exception for a tier. Name a killer of this tier, or record the tier exception on the general rule.`);
+          continue;
+        }
+        const declared = this.#declaredTiers;
+        if (declared && !declared.has(tier)) {
+          const suggestions =
+            declared.size <= MAX_TIER_SUGGESTION_CANDIDATES && this.#diagnostics.consumeSuggestion(source.file)
+              ? suggestSlugs(tier, [...declared].map((slug) => ({ slug })))
+              : [];
+          this.#report('error', 'undeclared_tier', source, source.locate([...path, index, 'tier']), `Tier "${tier}" is not declared under "tiers" in ${ASSIGNMENT_PATH}.`, suggestions);
+        }
+        continue;
+      }
+      if (this.#checkReference(source, [...path, index, 'killer'], 'killer', killer!)) return true;
+    }
+    return false;
+  }
+
+  #rawAt(source: YamlSource, path: YamlPath): unknown {
+    let node: unknown = this.#json.get(source);
+    if (node === undefined) {
+      node = source.doc.toJS();
+      this.#json.set(source, node);
+    }
+    for (const segment of path) {
+      if (typeof node !== 'object' || node === null) return undefined;
+      node = (node as Record<string | number, unknown>)[segment];
+    }
+    return node;
+  }
+
+  readonly #json = new WeakMap<YamlSource, unknown>();
+
+  #rawBlock(source: YamlSource, path: YamlPath): Record<string, unknown> | undefined {
+    const value = this.#rawAt(source, path);
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+  }
+
+  #warn(source: YamlSource, path: YamlPath, code: ValidationDiagnostic['code'], message: string): void {
+    if (!this.#diagnostics.canEmitWarning(source.file)) {
+      this.#diagnostics.recordOmittedWarnings(source.file, 1);
+      return;
+    }
+    this.#report('warning', code, source, source.locate(path), message);
   }
 
   #checkConstraints({ source, rules: { teamConstraints } }: AuthoredScope): void {
@@ -941,7 +1114,11 @@ class WorkspaceParser {
         this.#diagnostics.recordOmittedWarnings(source.file, 1);
         return false;
       }
-      this.#report('warning', 'out_of_pool_reference', source, locate(), `${label[0]!.toUpperCase()}${label.slice(1)} "${slug}" is out of the pool, so this entry has no effect (${removed.reason}).`);
+      const onWhitelist = path.includes('whitelist');
+      const effect = onWhitelist
+        ? 'it remains out of pool. Review the pool selection'
+        : 'so this entry has no effect';
+      this.#report('warning', 'out_of_pool_reference', source, locate(), `${label[0]!.toUpperCase()}${label.slice(1)} "${slug}" is out of the pool${onWhitelist ? ';' : ','} ${effect} (${removed.reason}).`);
     }
     return false;
   }

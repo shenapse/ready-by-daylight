@@ -43,6 +43,7 @@ import {
 import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
+import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
 import { SearchInput } from '../components/SearchInput';
 import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
 import { useI18n } from '../i18n';
@@ -59,6 +60,7 @@ import {
   orgDumpUrl,
   previewBundle,
   publishBundle,
+  reviewToAcknowledge,
   removeOrgMember,
   revokeApiKey,
   revokeInvite,
@@ -431,6 +433,7 @@ export function OrganizerPage(): React.JSX.Element {
           diagnostics: err.details.diagnostics,
           summary: null,
           diff: null,
+          review: null,
         });
       } else {
         showToast(errorMessage(err, 'Preview failed.'), 'error');
@@ -439,6 +442,13 @@ export function OrganizerPage(): React.JSX.Element {
       setPreviewing(false);
     }
   };
+
+  const {
+    acknowledged: publishAcknowledged,
+    setAcknowledged: setPublishAcknowledged,
+    acknowledgement: publishAcknowledgement,
+    ready: publishReviewReady,
+  } = useReviewAcknowledgement(previewResult?.review);
 
   const handlePublishBundle = async () => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
@@ -449,6 +459,7 @@ export function OrganizerPage(): React.JSX.Element {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
         ...(changelogMd ? { changelogMd } : {}),
+        ...(publishAcknowledgement ? { acknowledgeNewlyAllowed: publishAcknowledgement } : {}),
       });
       showToast(`Published ${pubRulesetSlug}@${res.version.versionTag}!`, 'success');
       setPreviewResult(null);
@@ -459,12 +470,26 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
+      const review = reviewToAcknowledge(err);
+      if (review) {
+        // The live version or the bundle differs from what was reviewed: review it again.
+        setPreviewResult((previous) => ({
+          ok: true,
+          diagnostics: previous?.diagnostics ?? [],
+          summary: previous?.summary ?? null,
+          diff: previous?.diff ?? null,
+          review,
+        }));
+        showToast(t('review.required'), 'info');
+        return;
+      }
       if (err instanceof ApiClientError && err.details?.diagnostics) {
         setPreviewResult({
           ok: false,
           diagnostics: err.details.diagnostics,
           summary: null,
           diff: null,
+          review: null,
         });
       }
       showToast(errorMessage(err, 'Publish failed.'), 'error');
@@ -1169,7 +1194,8 @@ export function OrganizerPage(): React.JSX.Element {
 
                       <button
                         type="button"
-                        disabled={!stagedFiles || publishing}
+                        disabled={!stagedFiles || publishing || !publishReviewReady}
+                        title={publishReviewReady ? undefined : t('review.required')}
                         onClick={() => void handlePublishBundle()}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
                       >
@@ -1208,6 +1234,14 @@ export function OrganizerPage(): React.JSX.Element {
                               </li>
                             ))}
                           </ul>
+                        )}
+                        {previewResult.review && (
+                          <PublicationReviewPanel
+                            review={previewResult.review}
+                            locale={gameLocale}
+                            acknowledged={publishAcknowledged}
+                            onAcknowledgedChange={setPublishAcknowledged}
+                          />
                         )}
                         {previewResult.diff && (
                           <RulesetDiffView diff={previewResult.diff} locale={gameLocale} />
@@ -1935,7 +1969,7 @@ export function OrganizerPage(): React.JSX.Element {
                             {mintedKeyToken.token}
                           </pre>
                           <pre className="overflow-x-auto rounded-lg bg-[#070a10] p-2.5 font-mono text-sky-200">
-                            {`pnpm rbd publish ./my-balancing --org ${orgDetails.org.slug} --ruleset ${mintedKeyToken.rulesetSlug} --version v1.0.1 --token ${mintedKeyToken.token}`}
+                            {`pnpm rbd publish ./my-balancing --url ${window.location.origin} --org ${orgDetails.org.slug} --ruleset ${mintedKeyToken.rulesetSlug} --version v1.0.1 --api-key ${mintedKeyToken.token}\n# If content becomes newly allowed, review the printed list, then add: --acknowledge <token>`}
                           </pre>
                           <button
                             type="button"

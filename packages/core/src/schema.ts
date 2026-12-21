@@ -3,11 +3,12 @@ import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
 
 /**
- * Zod schemas for the authored YAML (`schema_version: 1`). Keys are snake_case, exactly as written.
+ * Zod schemas for the authored YAML (`schema_version: 2`). Keys are snake_case, exactly as written.
  * Entity slugs are only checked for shape here; the parser checks them against the catalog.
  */
 
-const isRealDate = (value: string): boolean => {
+/** Whether `value` is a real calendar date in YYYY-MM-DD form. */
+export const isRealDate = (value: string): boolean => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
@@ -101,19 +102,55 @@ export const localizedNotesSchema = createLocalizedTextSchema(TEXT_LIMITS.notes)
 export const localizedTitleSchema = createLocalizedTextSchema(TEXT_LIMITS.changelogTitle);
 export const localizedTextSchema = localizedNotesSchema;
 
-const combo = z.array(slug).refine((perks) => new Set(perks).size >= 2, {
+const target = { killer: slug.optional(), tier: slug.optional() };
+const oneTarget = (value: { killer?: string; tier?: string }) =>
+  (value.killer === undefined) !== (value.tier === undefined);
+const ONE_TARGET = 'Name exactly one of "killer" or "tier"';
+
+/** An exception on a blacklist entry or a combination ban: one killer or one tier. */
+const targetException = z.object(target).strict().refine(oneTarget, ONE_TARGET);
+/** An exception on a whitelist: an unlisted entry permitted for one killer or one tier. */
+const whitelistException = z
+  .object({ slug, ...target })
+  .strict()
+  .refine(oneTarget, ONE_TARGET);
+/** An exception on a rarity ban: an entry, a killer or tier, or an entry for a killer or tier. */
+const rarityException = z
+  .object({ slug: slug.optional(), ...target })
+  .strict()
+  .refine((value) => value.killer === undefined || value.tier === undefined, 'Name at most one of "killer" or "tier"')
+  .refine(
+    (value) => value.slug !== undefined || value.killer !== undefined || value.tier !== undefined,
+    'Name the exempt entry ("slug"), a "killer" or a "tier"',
+  );
+
+const blacklistEntry = z.union([
+  slug,
+  z.object({ slug, except: z.array(targetException).optional() }).strict(),
+]);
+
+const comboPerks = z.array(slug).refine((perks) => new Set(perks).size >= 2, {
   message: 'A combo ban needs at least two different perks',
 });
+const combo = z.union([
+  comboPerks,
+  z.object({ perks: comboPerks, except: z.array(targetException).optional() }).strict(),
+]);
 const comboList = z.array(combo);
 
 const ruleBlock = z
   .object({
-    mode: z.enum(['delta', 'whitelist']).optional(),
-    ban: slugList.optional(),
-    allow: slugList.optional(),
+    blacklist: z.array(blacklistEntry).optional(),
+    whitelist: slugList.optional(),
+    /** Whitelist exceptions. Blacklist exceptions are written on the entry itself. */
+    except: z.array(whitelistException).optional(),
   })
   .strict();
-const addonRuleBlock = ruleBlock.extend({ ban_rarities: z.array(rarity).optional() }).strict();
+const rarityBan = z.union([
+  rarity,
+  z.object({ rarity, except: z.array(rarityException).optional() }).strict(),
+]);
+const addonRuleBlock = ruleBlock.extend({ ban_rarities: z.array(rarityBan).optional() }).strict();
 
 const teamConstraints = z
   .object({
@@ -128,7 +165,6 @@ const teamConstraints = z
 const survivorRules = z
   .object({
     perks: ruleBlock.optional(),
-    replace_combo_bans: z.boolean().optional(),
     combo_perks_ban: comboList.optional(),
     team_combo_perks_ban: comboList.optional(),
     items: ruleBlock.optional(),
@@ -140,7 +176,6 @@ const survivorRules = z
 const killerRules = z
   .object({
     perks: ruleBlock.optional(),
-    replace_combo_bans: z.boolean().optional(),
     combo_perks_ban: comboList.optional(),
     power_addons: addonRuleBlock.optional(),
     offerings: ruleBlock.optional(),
@@ -149,8 +184,12 @@ const killerRules = z
 
 export const manifestSchema = z
   .object({
-    schema_version: z.literal(1),
+    schema_version: z.literal(2, {
+      errorMap: () => ({ message: 'Expected 2; see docs/balancing-schema.md for the current format' }),
+    }),
     slug: fileSlug,
+    /** The catalog version (game data) the event is locked to. */
+    catalog_version: z.string().min(1),
     name: localizedNameSchema,
     description: localizedDescriptionSchema.optional(),
     visibility: z
@@ -168,6 +207,8 @@ export const manifestSchema = z
 
 export const poolSchema = z
   .object({
+    /** Catalog content added after this version stays out of the pool unless it is included. */
+    selected_from_catalog: z.string().min(1).optional(),
     until_chapter: slug.optional(),
     until_date: isoDate.optional(),
     exclude_chapters: slugList.optional(),
@@ -177,6 +218,12 @@ export const poolSchema = z
     disabled_addons: slugList.optional(),
     disabled_offerings: slugList.optional(),
     disabled_maps: slugList.optional(),
+    include_killers: slugList.optional(),
+    include_perks: slugList.optional(),
+    include_items: slugList.optional(),
+    include_addons: slugList.optional(),
+    include_offerings: slugList.optional(),
+    include_maps: slugList.optional(),
   })
   .strict();
 
@@ -216,7 +263,6 @@ export const tierSchema = z
   .object({
     tier: fileSlug.optional(),
     notes: localizedNotesSchema.optional(),
-    replace_combo_bans: z.boolean().optional(),
     team_constraints: teamConstraints.optional(),
     survivor: survivorRules.optional(),
     killer: killerRules.optional(),
@@ -233,7 +279,6 @@ export const killerSchema = z
     anti_facecamp_permitted: z.boolean().optional(),
     notes: localizedNotesSchema.optional(),
     maps: slugList.optional(),
-    replace_combo_bans: z.boolean().optional(),
     team_constraints: teamConstraints.optional(),
     // Shorthands for the matching `killer.*` keys, usable while `killer` is a plain slug.
     power_addons: addonRuleBlock.optional(),
@@ -276,3 +321,4 @@ export type TeamConstraintsDoc = z.infer<typeof teamConstraints>;
 export type SurvivorRulesDoc = z.infer<typeof survivorRules>;
 export type KillerRulesDoc = z.infer<typeof killerRules>;
 export type RuleBlockDoc = z.infer<typeof addonRuleBlock>;
+export type ComboDoc = z.infer<typeof combo>;

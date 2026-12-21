@@ -146,8 +146,15 @@ assignments:
 `,
     'changelog/v1.0.0.md': '---\nversion: "v1.0.0"\n---\n\n- The Nurse joins the Titan Bracket.\n',
     ...overrides,
+    // Keep the starter's team limits: dropping them loosens limits, which needs an acknowledgement.
+    ...(overrides['general.yaml'] !== undefined &&
+      !overrides['general.yaml'].includes('team_constraints') && {
+        'general.yaml': `${STARTER_LIMITS}${overrides['general.yaml']}`,
+      }),
   };
 }
+
+const STARTER_LIMITS = 'team_constraints:\n  max_perk_repetition: 1\n  item_type_caps: { med_kit: 2, toolbox: 1 }\n  individual_perk_tag_caps: { exhaustion: 1 }\n';
 
 const MAIN = '/api/orgs/night-league/rulesets/main';
 const PUBLIC_MAIN = '/api/public/rulesets/night-league/main';
@@ -667,7 +674,7 @@ describe('publishing', () => {
 
   it('rejects broken bundles and reused version tags without changing anything', async () => {
     const owner = await createPublishedRuleset();
-    const broken = bundle({ 'general.yaml': 'survivor:\n  perks:\n    ban: [ded_hard]\n' });
+    const broken = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [ded_hard]\n' });
 
     const preview = await owner.post(`${MAIN}/preview`, { files: broken });
     expect(preview).toMatchObject({ ok: false, diff: null, summary: null });
@@ -706,7 +713,7 @@ describe('publishing', () => {
 
   it('serves old versions and dumps everything to members', async () => {
     const owner = await createPublishedRuleset();
-    const files = bundle({ 'general.yaml': 'survivor:\n  perks:\n    ban: [dead_hard]\n' });
+    const files = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [dead_hard]\n' });
     const preview = await owner.post(`${MAIN}/preview`, { files, versionTag: 'v2' });
     expect(preview.diff.general.rules.survivor_perks.nowBanned).toEqual(['dead_hard']);
     const published = await owner.post(`${MAIN}/publish`, { files, versionTag: 'v2' });
@@ -728,6 +735,84 @@ describe('publishing', () => {
     expect(await dump('format=text&version=v1.0.0')).not.toMatch(/Dead Hard/);
     expect((await owner.raw('GET', `${MAIN}/dump?format=zip`)).status).toBe(200);
     await player.get(`${MAIN}/dump`, 401);
+  });
+});
+
+describe('publication review', () => {
+  const lifted = bundle({
+    'general.yaml':
+      'survivor:\n  perks:\n    blacklist:\n      - dead_hard\n      - { slug: lithe, except: [{ killer: the_nurse }] }\n',
+  });
+
+  it('requires acknowledging newly allowed content, compared with the live version and its hotfix', async () => {
+    const owner = await createPublishedRuleset();
+    const strict = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [dead_hard, lithe]\n' });
+    // Only new bans: nothing to acknowledge.
+    expect((await owner.post(`${MAIN}/publish`, { files: strict, versionTag: 'v2' })).review).toMatchObject({
+      newlyAllowed: [],
+      acknowledgement: { required: false },
+    });
+
+    const preview = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v3' });
+    expect(preview.review).toMatchObject({
+      firstPublication: false,
+      previous: { version: 'v2', hotfixActive: false },
+      newlyAllowed: [{ slug: 'lithe', from: 'banned', to: 'allowed', killers: ['the_nurse'], baseline: false }],
+      exceptions: { added: [{ file: 'general.yaml', slug: 'lithe', killer: 'the_nurse' }] },
+      acknowledgement: { required: true },
+    });
+    const { token } = preview.review.acknowledgement;
+    const refused = await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v3' }, 409);
+    expect(refused).toMatchObject({ error: 'review_acknowledgement_required', review: { acknowledgement: { token } } });
+    await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v3', acknowledgeNewlyAllowed: 'ack-1-0000000000000000' }, 409);
+    expect((await owner.get(`${MAIN}/versions`)).versions).toHaveLength(2);
+    await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v3', acknowledgeNewlyAllowed: token });
+
+    // A hotfix only adds bans; uploading files without it withdraws them, which needs a new review.
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { bannedSurvivorPerks: ['bond'], reason: 'Bug' } });
+    const withdrawn = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v4' });
+    expect(withdrawn.review).toMatchObject({
+      previous: { version: 'v3-hotfix.1', hotfixActive: true },
+      withdrawnHotfixBans: ['bannedSurvivorPerks: bond'],
+      newlyAllowed: [{ slug: 'bond', causes: ['Emergency hotfix ban withdrawn'] }],
+    });
+    expect(withdrawn.review.acknowledgement.token).not.toBe(token);
+    await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v4', acknowledgeNewlyAllowed: token }, 409);
+    await owner.post(`${MAIN}/publish`, {
+      files: lifted,
+      versionTag: 'v4',
+      acknowledgeNewlyAllowed: withdrawn.review.acknowledgement.token,
+    });
+  });
+
+  it('reviews only deliberate permissions on a first publication', async () => {
+    const owner = await createOrg();
+    const files = { ...lifted, 'changelog/v1.0.0.md': bundle()['changelog/v1.0.0.md']! };
+    const preview = await owner.post(`${MAIN}/preview`, { files });
+    expect(preview.review).toMatchObject({
+      firstPublication: true,
+      newlyAllowed: [{ slug: 'lithe', from: 'absent', killers: ['the_nurse'] }],
+      acknowledgement: { required: true },
+    });
+    await owner.post(`${MAIN}/publish`, { files }, 409);
+    await owner.post(`${MAIN}/publish`, { files, acknowledgeNewlyAllowed: preview.review.acknowledgement.token });
+  });
+
+  it('requires acknowledging lifted combination bans and loosened team limits even when nothing else is allowed', async () => {
+    const owner = await createPublishedRuleset();
+    const combo = 'survivor:\n  team_combo_perks_ban:\n    - [lithe, dead_hard]\n';
+    await owner.post(`${MAIN}/publish`, { files: bundle({ 'general.yaml': combo }), versionTag: 'v2' });
+    const lifted = bundle({ 'general.yaml': `${STARTER_LIMITS.replace('med_kit: 2', 'med_kit: 3')}survivor:\n  team_combo_perks_ban: []\n` });
+    const preview = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v3' });
+    expect(preview.review).toMatchObject({
+      newlyAllowed: [],
+      relaxedCombos: [{ kind: 'survivor_team', perks: ['dead_hard', 'lithe'], baseline: true }],
+      relaxedLimits: [{ limit: 'item_type_cap', key: 'med_kit', from: 2, to: 3 }],
+      acknowledgement: { required: true },
+    });
+    const refused = await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v3' }, 409);
+    expect(refused.message).toContain('1 combination bans are lifted and 1 team limits are loosened');
+    await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v3', acknowledgeNewlyAllowed: preview.review.acknowledgement.token });
   });
 });
 
@@ -887,6 +972,28 @@ describe('publish API keys', () => {
     expect((await publish(apiKey, 'v1.2.0')).status).toBe(200);
     clock += HOUR;
     expect((await publish(apiKey, 'v1.3.0')).status).toBe(401);
+  });
+
+  it('gives the key its slot back when the review must be acknowledged first', async () => {
+    const owner = await createPublishedRuleset();
+    const { apiKey } = await owner.post(keys, { name: 'Claude', ttlHours: 1 }, 201);
+    const banning = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n' });
+    await owner.post(`${MAIN}/publish`, { files: banning, versionTag: 'v1.1.0' });
+    const lifted = bundle({
+      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: lithe, except: [{ killer: the_nurse }] }\n',
+    });
+    const refused = await publish(apiKey, 'v2', KEY_PUBLISH, lifted);
+    expect(refused.status).toBe(409);
+    const { review } = (await refused.json()) as Json;
+    expect(review.newlyAllowed).toMatchObject([{ slug: 'lithe' }]);
+
+    const acknowledged = await new Client().raw('POST', KEY_PUBLISH, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: { files: lifted, versionTag: 'v2', acknowledgeNewlyAllowed: review.acknowledgement.token },
+    });
+    expect(acknowledged.status).toBe(200);
+    clock += MINUTE;
+    expect((await publish(apiKey, 'v3')).status).toBe(429);
   });
 
   it('checks scope and revocation', async () => {
@@ -1257,6 +1364,17 @@ describe('ephemeral temporary events', () => {
     });
     expect(updated.event.revision).toBe(2);
     expect(objects.size).toBe(2);
+
+    // An update that allows more than the current revision needs the review acknowledged.
+    const lifted = bundle({ 'pool.yaml': 'include_perks: []\n', 'general.yaml': 'survivor:\n  perks:\n    blacklist: []\n' });
+    const banning = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n' });
+    await creator.call('PUT', `/api/events/${eventId}`, { body: { files: banning } });
+    const refused = await creator.call('PUT', `/api/events/${eventId}`, { body: { files: lifted }, status: 409 });
+    expect(refused).toMatchObject({ error: 'review_acknowledgement_required', review: { newlyAllowed: [{ slug: 'lithe' }] } });
+    const acknowledged = await creator.call('PUT', `/api/events/${eventId}`, {
+      body: { files: lifted, acknowledgeNewlyAllowed: refused.review.acknowledgement.token },
+    });
+    expect(acknowledged.event.revision).toBe(4);
 
     // Extend up to 30 days from creation, rejecting durations past the cap.
     await creator.call('PATCH', `/api/events/${eventId}/settings`, {

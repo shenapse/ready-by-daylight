@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   MutationError,
+  mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
   mutateKillerSettings,
   mutateKillerTierAssignment,
   mutatePoolCutoff,
+  mutateRuleException,
+  mutateRuleList,
   mutateTeamConstraints,
 } from '../src/index.js';
 import { catalog, compile, TIERS, workspace } from './fixture.js';
@@ -18,20 +21,21 @@ notes: 'Single quoted'
 
 survivor:
   perks:
-    mode: delta                  # Everything else is allowed
-    ban:
+    # Everything else is allowed
+    blacklist:
       # Endgame
       - adrenaline               # Too strong
       - "unbreakable"
       # Rescue
       - deliverance
-    allow: []                    # None yet
   combo_perks_ban:
     - [lithe,   balanced_landing]   # Double exhaustion
+  offerings:
+    whitelist: []                # None yet
 
 killer:
     perks:
-        ban: [eruption]   # Four-space indent
+        blacklist: [eruption]   # Four-space indent
 
 # Trailing comment
 `;
@@ -76,9 +80,9 @@ describe('formatting', () => {
     });
     expect(emptied).toContain('# Endgame');
     expect(emptied).toContain('# Rescue');
-    const filled = editGeneral({ category: 'survivor_perks', action: 'allow', slugs: ['bond'] });
+    const filled = editGeneral({ category: 'survivor_offerings', action: 'unban', slugs: ['vigo_s_shroud'] });
     expect(filled).toContain('# None yet');
-    expect(compile({ ...files, 'general.yaml': filled }).general.rules.survivor_perks!.allow).toEqual(['bond']);
+    expect(compile({ ...files, 'general.yaml': filled }).general.rules.survivor_offerings!.whitelist).toEqual(['vigo_s_shroud']);
   });
 
   it('returns identical text when nothing changes, and never mutates its input', () => {
@@ -89,7 +93,7 @@ describe('formatting', () => {
   });
 
   it('keeps CRLF line endings and unindented lists', () => {
-    const crlf = 'survivor:\r\n  perks:\r\n    ban:\r\n    - bond   # why\r\n';
+    const crlf = 'survivor:\r\n  perks:\r\n    blacklist:\r\n    - bond   # why\r\n';
     const result = mutateEntityRule(
       workspace({ 'general.yaml': crlf }),
       { scope: general, category: 'survivor_perks', action: 'ban', slugs: ['alert'] },
@@ -100,7 +104,7 @@ describe('formatting', () => {
 
   it('keeps a comment on a key that has no value yet', () => {
     const result = mutateEntityRule(
-      workspace({ 'general.yaml': 'survivor:\n  perks:\n    ban: # nothing yet\n' }),
+      workspace({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: # nothing yet\n' }),
       { scope: general, category: 'survivor_perks', action: 'ban', slugs: ['alert'] },
       catalog,
     );
@@ -126,21 +130,27 @@ describe('formatting', () => {
         catalog,
       );
     expect(edit('survivor: [\n')).toThrow(MutationError);
-    expect(edit('survivor:\n  perks:\n    ban: &shared [bond]\n    allow: *shared\n')).toThrow(/anchor/);
+    expect(edit('survivor:\n  perks:\n    blacklist: &shared [bond]\n  offerings:\n    blacklist: *shared\n')).toThrow(/anchor/);
   });
 });
 
 describe('mutateEntityRule', () => {
-  it('moves a slug between ban and allow so that the action takes effect', () => {
-    const after = editGeneral({ category: 'survivor_perks', action: 'allow', slugs: ['adrenaline'] });
-    const { baseline } = compile({ ...files, 'general.yaml': after });
-    expect(baseline.rules.survivor_perks.allowed).toContain('adrenaline');
+  it('lifts only this scope\'s ban', () => {
+    const start = workspace({
+      'general.yaml': 'survivor:\n  perks:\n    blacklist: [adrenaline]\n',
+      'killers/the_nurse.yaml': 'survivor:\n  perks:\n    blacklist: [adrenaline]\n',
+    });
+    const scope = { kind: 'killer', killerSlug: 'the_nurse' } as const;
+    const after = mutateEntityRule(start, { scope, category: 'survivor_perks', action: 'unban', slugs: ['adrenaline'] }, catalog);
+    expect(compile(after).killers.the_nurse!.rules.survivor_perks.provenance!.adrenaline).toMatchObject({ status: 'banned', layer: 'general' });
   });
 
-  it('bans in whitelist mode by leaving the whitelist', () => {
-    const start = workspace({ 'general.yaml': 'survivor:\n  items:\n    mode: whitelist\n    allow: [flashlight, camping_aid_kit]\n' });
+  it('bans and unbans in a whitelist by leaving and joining it', () => {
+    const start = workspace({ 'general.yaml': 'survivor:\n  items:\n    whitelist: [flashlight, camping_aid_kit]\n' });
     const result = mutateEntityRule(start, { scope: general, category: 'survivor_items', action: 'ban', slugs: ['flashlight'] }, catalog);
-    expect(result['general.yaml']).toBe('survivor:\n  items:\n    mode: whitelist\n    allow: [camping_aid_kit]\n');
+    expect(result['general.yaml']).toBe('survivor:\n  items:\n    whitelist: [camping_aid_kit]\n');
+    const back = mutateEntityRule(result, { scope: general, category: 'survivor_items', action: 'unban', slugs: ['flashlight'] }, catalog);
+    expect(back['general.yaml']).toBe('survivor:\n  items:\n    whitelist: [camping_aid_kit, flashlight]\n');
   });
 
   it('creates tier and killer files on demand', () => {
@@ -150,13 +160,13 @@ describe('mutateEntityRule', () => {
       { scope: { kind: 'tier', tierSlug: 's-tier' }, category: 'killer_perks', action: 'ban', slugs: ['eruption'] },
       catalog,
     );
-    const withKiller = mutateEntityRule(
+    const withKiller = mutateRuleList(
       withTier,
-      { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'killer_perks', action: 'allow', slugs: ['agitation'], mode: 'whitelist' },
+      { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'killer_perks', list: 'whitelist', slugs: ['agitation'] },
       catalog,
     );
-    expect(withKiller['tiers/s-tier.yaml']).toBe('tier: s-tier\n\nkiller:\n  perks:\n    ban:\n      - eruption\n');
-    expect(withKiller['killers/the_nurse.yaml']).toBe('killer: the_nurse\n\nkiller_perks:\n  mode: whitelist\n  allow:\n    - agitation\n');
+    expect(withKiller['tiers/s-tier.yaml']).toBe('tier: s-tier\n\nkiller:\n  perks:\n    blacklist:\n      - eruption\n');
+    expect(withKiller['killers/the_nurse.yaml']).toBe('killer: the_nurse\n\nkiller_perks:\n  whitelist:\n    - agitation\n');
     expect(compile(withKiller).killers.the_nurse!.rules.killer_perks.allowed).toEqual(['agitation']);
   });
 
@@ -167,7 +177,7 @@ describe('mutateEntityRule', () => {
       { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'killer_power_addons', action: 'ban', slugs: ['matchbox'] },
       catalog,
     );
-    expect(result['killers/the_nurse.yaml']).toBe('killer:\n  slug: the_nurse\n  power_addons:\n    ban:\n      - matchbox\n');
+    expect(result['killers/the_nurse.yaml']).toBe('killer:\n  slug: the_nurse\n  power_addons:\n    blacklist:\n      - matchbox\n');
   });
 
   it.each([
@@ -204,7 +214,7 @@ describe('mutateEntityRule', () => {
   });
 
   it('refuses power add-on rules in the general scope', () => {
-    for (const action of ['ban', 'allow', 'unban', 'unallow'] as const) {
+    for (const action of ['ban', 'unban'] as const) {
       expect(() => editGeneral({ category: 'killer_power_addons', action, slugs: ['matchbox'] })).toThrow(
         /general\.yaml; use a tier or killer scope/,
       );
@@ -214,9 +224,9 @@ describe('mutateEntityRule', () => {
   it('rejects unknown slugs when adding, but lets typos be removed', () => {
     const attempt = () => editGeneral({ category: 'survivor_perks', action: 'ban', slugs: ['ded_hard'] });
     expect(attempt).toThrow('Did you mean "dead_hard"?');
-    const start = workspace({ 'general.yaml': 'survivor:\n  perks:\n    ban: [ded_hard, bond]\n' });
+    const start = workspace({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [ded_hard, bond]\n' });
     const result = mutateEntityRule(start, { scope: general, category: 'survivor_perks', action: 'unban', slugs: ['ded_hard'] }, catalog);
-    expect(result['general.yaml']).toBe('survivor:\n  perks:\n    ban: [bond]\n');
+    expect(result['general.yaml']).toBe('survivor:\n  perks:\n    blacklist: [bond]\n');
   });
 
   it('rejects slugs that would escape the workspace', () => {
@@ -224,6 +234,109 @@ describe('mutateEntityRule', () => {
     expect(() =>
       mutateEntityRule(files, { scope, category: 'survivor_perks', action: 'ban', slugs: ['bond'] }, catalog),
     ).toThrow(MutationError);
+  });
+});
+
+describe('mutateRuleException', () => {
+  const start = workspace({ 'general.yaml': GENERAL, 'tiers/assignment.yaml': TIERS });
+  const exception = (
+    mutation: Partial<Parameters<typeof mutateRuleException>[1]>,
+    from = start,
+  ) =>
+    mutateRuleException(
+      from,
+      {
+        scope: general,
+        category: 'survivor_perks',
+        restriction: { kind: 'blacklist', slug: 'unbreakable' },
+        target: { killer: 'the_nurse' },
+        action: 'add',
+        ...mutation,
+      },
+      catalog,
+    );
+
+  it('records the exception on the ban it lifts, and withdraws it again', () => {
+    const added = exception({});
+    expect(changedLines(GENERAL, added['general.yaml']!)).toEqual([
+      '- - "unbreakable"',
+      '+ - slug: "unbreakable"',
+      '+ except:',
+      '+ - killer: the_nurse',
+    ]);
+    const ruleset = compile(added);
+    expect(ruleset.killers.the_nurse!.rules.survivor_perks.allowed).toContain('unbreakable');
+    expect(ruleset.killers.the_blight!.rules.survivor_perks.banned).toContain('unbreakable');
+    const tier = exception({ target: { tier: 's-tier' } }, added);
+    expect(compile(tier).general.rules.survivor_perks!.blacklist[1]!.except).toEqual([{ killer: 'the_nurse' }, { tier: 's-tier' }]);
+    const withdrawn = exception({ action: 'remove' }, exception({ action: 'remove', target: { tier: 's-tier' } }, tier));
+    expect(withdrawn['general.yaml']).toBe(GENERAL);
+  });
+
+  it('records whitelist and rarity exceptions', () => {
+    const files = workspace({
+      'general.yaml': 'survivor:\n  items:\n    whitelist: [flashlight]\n  item_addons:\n    ban_rarities: [ultra_rare]\n',
+    });
+    const whitelist = exception({ category: 'survivor_items', restriction: { kind: 'whitelist', slug: 'camping_aid_kit' } }, files);
+    expect(whitelist['general.yaml']).toContain('except:\n      - slug: camping_aid_kit\n        killer: the_nurse\n');
+    expect(compile(whitelist).killers.the_nurse!.rules.survivor_items.allowed).toEqual(['camping_aid_kit', 'flashlight']);
+    const rarity = exception(
+      { category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'ultra_rare', slug: 'gel_dressings' }, target: undefined },
+      files,
+    );
+    expect(compile(rarity).baseline.rules.survivor_item_addons.allowed).toContain('gel_dressings');
+    const back = exception(
+      { action: 'remove', category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'ultra_rare', slug: 'gel_dressings' }, target: undefined },
+      rarity,
+    );
+    expect(back['general.yaml']).toBe(files['general.yaml']);
+  });
+
+  it('only accepts exceptions a scope may record', () => {
+    expect(() => exception({ target: { tier: 'z-tier' } })).toThrow(/not declared/);
+    expect(() => exception({ target: undefined })).toThrow(/Name the killer or tier/);
+    expect(() => exception({ scope: { kind: 'killer', killerSlug: 'the_nurse' } })).toThrow(/change its rule/);
+    expect(() => exception({ scope: { kind: 'tier', tierSlug: 's-tier' }, target: { tier: 's-tier' } })).toThrow(/general rule/);
+    expect(() => exception({ restriction: { kind: 'blacklist', slug: 'bond' } })).toThrow(/not listed/);
+  });
+
+  it('records exceptions on combination bans', () => {
+    const mutation = { scope: general, role: 'survivor', combo: ['lithe', 'balanced_landing'], target: { killer: 'the_nurse' } } as const;
+    const added = mutateComboRule(start, { ...mutation, action: 'add_exception' }, catalog);
+    expect(compile(added).killers.the_nurse!.survivorCombos).toEqual([]);
+    expect(compile(added).killers.the_blight!.survivorCombos).toHaveLength(1);
+    const removed = mutateComboRule(added, { ...mutation, action: 'remove_exception' }, catalog);
+    expect(removed['general.yaml']).toContain('- [lithe, balanced_landing] # Double exhaustion\n');
+    expect(changedLines(GENERAL, removed['general.yaml']!)).toHaveLength(2);
+  });
+});
+
+describe('mutateRuleList', () => {
+  it('switches list kinds and carries exceptions over', () => {
+    const start = workspace({
+      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - bond\n      - slug: lithe\n        except: [{ killer: the_nurse }]\n',
+    });
+    const scope = general;
+    const whitelist = mutateRuleList(start, { scope, category: 'survivor_perks', list: 'whitelist', slugs: ['alert', 'kindred'] }, catalog);
+    const rules = compile(whitelist).general.rules.survivor_perks!;
+    expect(rules).toMatchObject({ list: 'whitelist', whitelist: ['alert', 'kindred'], whitelistExceptions: [{ slug: 'lithe', killer: 'the_nurse' }] });
+    const back = mutateRuleList(whitelist, { scope, category: 'survivor_perks', list: 'blacklist', slugs: ['bond', 'lithe'] }, catalog);
+    expect(compile(back).general.rules.survivor_perks!.blacklist).toEqual([
+      { slug: 'bond', except: [] },
+      { slug: 'lithe', except: [{ killer: 'the_nurse' }] },
+    ]);
+    const removed = mutateRuleList(back, { scope, category: 'survivor_perks', list: null }, catalog);
+    expect(compile(removed).general.rules.survivor_perks).toMatchObject({ list: undefined });
+  });
+});
+
+describe('mutateCatalogVersion', () => {
+  it('locks a new version and keeps the pool selection', () => {
+    const versioned = { ...catalog, version: '2026.12.2', versions: ['2026.12.1', '2026.12.2'] };
+    const result = mutateCatalogVersion(workspace(), '2026.12.2', versioned);
+    expect(result['manifest.yaml']).toContain('catalog_version: "2026.12.2"');
+    expect(result['pool.yaml']).toBe('selected_from_catalog: 2026.12.1\n');
+    expect(() => mutateCatalogVersion(workspace(), '2031.1.1', versioned)).toThrow(/not available/);
   });
 });
 
@@ -270,6 +383,12 @@ describe('mutatePoolCutoff', () => {
     expect(compile(result).pool).toMatchObject({ untilChapter: 'chapter_34', untilDate: '2025-01-01' });
   });
 
+  it('rejects a date that is not a real calendar date, keeping the file unchanged', () => {
+    expect(() => mutatePoolCutoff(start, { untilDate: '2025-02-30' }, catalog)).toThrow(MutationError);
+    expect(() => mutatePoolCutoff(start, { untilDate: '01/02/2025' }, catalog)).toThrow(MutationError);
+    expect(() => mutatePoolCutoff(start, { untilChapter: 'chapter_999' }, catalog)).toThrow(MutationError);
+  });
+
   it('clears a cutoff with null and creates pool.yaml when needed', () => {
     expect(mutatePoolCutoff(start, { untilChapter: null }, catalog)['pool.yaml']).not.toContain('until_chapter');
     const created = mutatePoolCutoff(workspace(), { excludeChapters: ['chapter_10'] }, catalog);
@@ -305,6 +424,18 @@ describe('mutateComboRule', () => {
       mutateComboRule(files, { scope: general, role: 'killer', action: 'add', combo: ['eruption', 'deadlock'], ...extra }, catalog);
     expect(mutate({ teamWide: true })).toThrow(MutationError);
     expect(mutate({ combo: ['eruption', 'eruption'] })).toThrow(MutationError);
+    // Survivor perks for a killer combo, and more perks than one build holds.
+    expect(mutate({ combo: ['eruption', 'bond'] })).toThrow(MutationError);
+    expect(mutate({ combo: ['eruption', 'deadlock', 'hex_ruin', 'hex_undying', 'pop_goes_the_weasel'] })).toThrow(/at most 4 perks/);
+  });
+
+  it('writes each perk once and allows larger team-wide combos', () => {
+    const repeated = mutateComboRule(files, { scope: general, role: 'survivor', action: 'add', combo: ['bond', 'kindred', 'bond'] }, catalog);
+    expect(compile(repeated).baseline.survivorCombos.map((c) => c.perks)).toContainEqual(['bond', 'kindred']);
+    expect(repeated['general.yaml']).toContain('[bond, kindred]');
+    const five = ['bond', 'kindred', 'alert', 'lithe', 'balanced_landing'] as const;
+    const team = mutateComboRule(files, { scope: general, role: 'survivor', teamWide: true, action: 'add', combo: five }, catalog);
+    expect(compile(team).baseline.survivorTeamCombos).toHaveLength(1);
   });
 });
 
