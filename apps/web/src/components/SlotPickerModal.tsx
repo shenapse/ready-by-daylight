@@ -240,7 +240,6 @@ function PickerList({
         status: ruleCategory
           ? getEntityRuleStatus(ruleset, ruleCategory, item.slug, ruleKillerSlug).status
           : ('allowed' as const),
-        tags: (item.category === 'perk' && catalog.perks[item.slug]?.tags) || [],
       }));
 
     return sortPickerItems(enriched, query.trim() !== '');
@@ -255,7 +254,6 @@ function PickerList({
     allowedSlugs,
     gameLocale,
     ruleset,
-    catalog.perks,
   ]);
 
   const shownItems = hideBanned
@@ -341,14 +339,6 @@ function PickerList({
               {t(`crafter.rarity.${item.rarity}`)}
             </span>
           )}
-          {item.tags.slice(0, 2).map((tag) => (
-            <span
-              key={tag}
-              className="rounded bg-slate-800/90 px-1.5 text-slate-300"
-            >
-              {t(`crafter.tag.${tag}`)}
-            </span>
-          ))}
         </div>
       </>
     );

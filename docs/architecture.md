@@ -8,7 +8,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
 
 1. **Responsive Desktop & Mobile UX:** Touch-friendly bottom-sheet pickers on mobile (`<768px`) and high-density keyboard-driven command grids on desktop (`>=768px`), with `<1ms` client-side build validation.
 2. **Translator-Friendly Multi-Language Design:**
-   - Game entity catalog (`@rbd/catalog`) ships localized names across official DbD locales (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, etc.).
+   - Game entity catalog (`@rbd/catalog`) ships localized names across official DbD locales (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, etc.). It keeps names and icons only: what a perk, item or add-on does (effects, effect tags, descriptions) is out of scope and is not stored or read from synced asset data.
    - Player & Organizer UI ships English (`en`) and Japanese (`ja`) out of the box with flat, validated JSON locale files so community contributors can add a language in a single PR.
    - Organizer-authored notes and changelogs accept either a plain string or a localized map (`{ en: "...", ja: "..." }`) with deterministic fallback.
 3. **Human-Readable, Git-Native Multi-File YAML Balancing:**
