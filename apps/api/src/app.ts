@@ -43,6 +43,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.use(async (c, next) => {
     c.set('deps', deps);
     await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header('X-Robots-Tag', 'noindex, nofollow, noai, noimageai');
   });
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'));

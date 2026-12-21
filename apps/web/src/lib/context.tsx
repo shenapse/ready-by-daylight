@@ -22,13 +22,18 @@ import {
   verifyHuman,
 } from './api';
 import {
-  applyDemoChanges,
-  createDemoWorkspace,
+  applyDemoChangesAsync,
+  createWorkerDemoCompiler,
+  type DemoCompileRunner,
+  type DemoRestoreIssue,
+  DemoSizeLimitError,
+  type DemoStorageFailureReason,
   type DemoWorkspace,
   demoOverrides,
   demoSandboxState,
   loadSampleLeague,
   readStoredDemoOverrides,
+  restoreDemoWorkspace,
   snapshotDemoBaseline as snapshotDemoWorkspaceBaseline,
   storeDemoOverrides,
 } from './demoSandbox';
@@ -55,6 +60,10 @@ export interface ToastMessage {
   text: string;
 }
 
+export type DemoApplyResult =
+  | { ok: true }
+  | { ok: false; reason: 'timeout' | 'file_too_large' | 'total_too_large' | 'failed'; path?: string };
+
 export interface AppContextValue {
   gameLocale: GameLocaleCode;
   setGameLocale: (next: GameLocaleCode) => void;
@@ -78,10 +87,12 @@ export interface AppContextValue {
   /** Keeps an unapplied edit; content equal to the applied file drops it. */
   setDemoDraft: (path: string, content: string) => void;
   getDemoDraft: (path: string) => string | undefined;
-  /** Validates every draft at once and makes them the workspace. */
-  applyDemoDrafts: () => void;
+  /** Validates every draft at once in a Worker and makes them the workspace. */
+  applyDemoDrafts: () => Promise<DemoApplyResult>;
   resetDemoSandbox: () => void;
   snapshotDemoBaseline: () => void;
+  dismissDemoRestoreIssue: () => void;
+  dismissDemoStorageWarning: () => void;
   publicRulesets: PublicRulesetListItem[];
   publicRulesetsLoading: boolean;
   refreshPublicRulesets: () => Promise<void>;
@@ -107,6 +118,9 @@ export interface DemoSandboxStatus {
   editedPaths: string[];
   /** Files with edits that have not been validated and applied yet. */
   draftPaths: string[];
+  compiling: boolean;
+  restoreIssue: DemoRestoreIssue | null;
+  storageWarning: DemoStorageFailureReason | null;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -186,6 +200,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     error: null,
   });
   const [demoWorkspace, setDemoWorkspace] = useState<DemoWorkspace | null>(null);
+  const [demoCompiling, setDemoCompiling] = useState(false);
+  const [demoRestoreIssue, setDemoRestoreIssue] = useState<DemoRestoreIssue | null>(null);
+  const [demoStorageWarning, setDemoStorageWarning] = useState<DemoStorageFailureReason | null>(
+    null,
+  );
+  const demoCompilerRef = useRef<DemoCompileRunner | null>(null);
   const demoStartRef = useRef<Promise<void> | null>(null);
   const demoWorkspaceRef = useRef<DemoWorkspace | null>(null);
   demoWorkspaceRef.current = demoWorkspace;
@@ -193,6 +213,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   // paths is state.
   const demoDraftsRef = useRef<BalancingFileMap>({});
   const [demoDraftPaths, setDemoDraftPaths] = useState<string[]>([]);
+
+  const getDemoCompiler = useCallback((): DemoCompileRunner => {
+    demoCompilerRef.current ??= createWorkerDemoCompiler();
+    return demoCompilerRef.current;
+  }, []);
 
   const [publicRulesets, setPublicRulesets] = useState<PublicRulesetListItem[]>([]);
   const [publicRulesetsLoading, setPublicRulesetsLoading] = useState(false);
@@ -298,23 +323,32 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const startDemoSandbox = useCallback(async () => {
-    demoStartRef.current ??= loadSampleLeague().then(
-      (sample) => {
-        setDemoWorkspace((prev) => prev ?? createDemoWorkspace(sample, readStoredDemoOverrides()));
-      },
-      (err: unknown) => {
+    demoStartRef.current ??= loadSampleLeague()
+      .then(async (sample) => {
+        if (demoWorkspaceRef.current) return;
+        const { workspace, restoreIssue } = await restoreDemoWorkspace(
+          sample,
+          readStoredDemoOverrides(),
+          getDemoCompiler(),
+        );
+        setDemoWorkspace((prev) => prev ?? workspace);
+        if (restoreIssue) setDemoRestoreIssue(restoreIssue);
+      })
+      .catch((err: unknown) => {
         demoStartRef.current = null;
         throw err;
-      },
-    );
+      });
     await demoStartRef.current;
-  }, []);
+  }, [getDemoCompiler]);
 
   const changeDemoWorkspace = useCallback((change: (workspace: DemoWorkspace) => DemoWorkspace) => {
     setDemoWorkspace((prev) => {
       if (!prev) return prev;
       const next = change(prev);
-      if (next !== prev && next.files !== prev.files) storeDemoOverrides(demoOverrides(next));
+      if (next !== prev && next.files !== prev.files) {
+        const stored = storeDemoOverrides(demoOverrides(next));
+        setDemoStorageWarning(stored.ok ? null : stored.reason);
+      }
       return next;
     });
   }, []);
@@ -342,19 +376,56 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const getDemoDraft = useCallback((path: string) => demoDraftsRef.current[path], []);
 
-  const applyDemoDrafts = useCallback(() => {
-    const changes = demoDraftsRef.current;
-    demoDraftsRef.current = {};
-    syncDemoDraftPaths();
-    changeDemoWorkspace((workspace) => applyDemoChanges(workspace, changes));
-  }, [changeDemoWorkspace, syncDemoDraftPaths]);
+  const applyDemoDrafts = useCallback(async (): Promise<DemoApplyResult> => {
+    const current = demoWorkspaceRef.current;
+    const pending = { ...demoDraftsRef.current };
+    if (!current || Object.keys(pending).length === 0) return { ok: true };
+
+    setDemoCompiling(true);
+    try {
+      const next = await applyDemoChangesAsync(current, pending, getDemoCompiler());
+      // Remove only the drafts we actually applied; keep edits typed while compiling.
+      for (const [path, content] of Object.entries(pending)) {
+        if (demoDraftsRef.current[path] === content) {
+          delete demoDraftsRef.current[path];
+        }
+      }
+      syncDemoDraftPaths();
+      setDemoWorkspace(next);
+      setDemoRestoreIssue(null);
+      if (next.files !== current.files) {
+        const stored = storeDemoOverrides(demoOverrides(next));
+        setDemoStorageWarning(stored.ok ? null : stored.reason);
+      }
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof DemoSizeLimitError) {
+        return { ok: false, reason: error.reason, path: error.path };
+      }
+      if (error instanceof Error && error.name === 'DemoCompileTimeoutError') {
+        return { ok: false, reason: 'timeout' };
+      }
+      return { ok: false, reason: 'failed' };
+    } finally {
+      setDemoCompiling(false);
+    }
+  }, [getDemoCompiler, syncDemoDraftPaths]);
 
   const resetDemoSandbox = useCallback(() => {
-    storeDemoOverrides({});
+    const stored = storeDemoOverrides({});
+    setDemoStorageWarning(stored.ok ? null : stored.reason);
+    setDemoRestoreIssue(null);
     demoDraftsRef.current = {};
     syncDemoDraftPaths();
-    setDemoWorkspace((prev) => (prev ? createDemoWorkspace(prev.sample) : prev));
-  }, [syncDemoDraftPaths]);
+    const current = demoWorkspaceRef.current;
+    if (!current) return;
+    void restoreDemoWorkspace(current.sample, {}, getDemoCompiler())
+      .then(({ workspace }) => setDemoWorkspace(workspace))
+      .catch(() => setDemoWorkspace((prev) => prev));
+  }, [getDemoCompiler, syncDemoDraftPaths]);
+
+  const dismissDemoRestoreIssue = useCallback(() => setDemoRestoreIssue(null), []);
+  const dismissDemoStorageWarning = useCallback(() => setDemoStorageWarning(null), []);
 
   const snapshotDemoBaseline = useCallback(
     () => changeDemoWorkspace(snapshotDemoWorkspaceBaseline),
@@ -373,9 +444,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
             files: demoWorkspace.files,
             editedPaths: Object.keys(demoOverrides(demoWorkspace)),
             draftPaths: demoDraftPaths,
+            compiling: demoCompiling,
+            restoreIssue: demoRestoreIssue,
+            storageWarning: demoStorageWarning,
           }
         : null,
-    [demoWorkspace, demoDraftPaths],
+    [demoWorkspace, demoDraftPaths, demoCompiling, demoRestoreIssue, demoStorageWarning],
   );
 
   // A local sandbox server always wins over the demo.
@@ -505,6 +579,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       applyDemoDrafts,
       resetDemoSandbox,
       snapshotDemoBaseline,
+      dismissDemoRestoreIssue,
+      dismissDemoStorageWarning,
       publicRulesets,
       publicRulesetsLoading,
       refreshPublicRulesets,
@@ -534,6 +610,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       applyDemoDrafts,
       resetDemoSandbox,
       snapshotDemoBaseline,
+      dismissDemoRestoreIssue,
+      dismissDemoStorageWarning,
       publicRulesets,
       publicRulesetsLoading,
       refreshPublicRulesets,

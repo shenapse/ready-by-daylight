@@ -1,11 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyDemoChanges,
+  applyDemoChangesAsync,
   createDemoWorkspace,
+  DEMO_MAX_FILE_BYTES,
+  DemoCompileTimeoutError,
+  DemoSizeLimitError,
   demoOverrides,
   demoSandboxState,
   loadSampleLeague,
+  restoreDemoWorkspace,
   snapshotDemoBaseline,
+  storeDemoOverrides,
   updateDemoFile,
 } from '../src/lib/demoSandbox.js';
 
@@ -69,5 +75,84 @@ describe('demo sandbox', () => {
     });
     expect(Object.keys(demoOverrides(applied)).sort()).toEqual([general, NURSE].sort());
     expect(demoSandboxState(applied).ok).toBe(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('restores stored edits asynchronously and falls back on timeout, error, or oversized input', async () => {
+    const sample = await loadSampleLeague();
+    const edited = `${sample[NURSE]}\n# ok\n`;
+
+    const ok = await restoreDemoWorkspace(sample, { [NURSE]: edited });
+    expect(ok.restoreIssue).toBeNull();
+    expect(ok.workspace.files[NURSE]).toBe(edited);
+
+    let calls = 0;
+    const timeoutRunner = async (files: typeof sample) => {
+      calls += 1;
+      if (calls === 1) return createDemoWorkspace(files).compileResult;
+      throw new DemoCompileTimeoutError(10);
+    };
+    const timedOut = await restoreDemoWorkspace(sample, { [NURSE]: edited }, timeoutRunner, 10);
+    expect(timedOut.restoreIssue).toBe('timeout');
+    expect(timedOut.workspace.files[NURSE]).toBe(sample[NURSE]);
+
+    calls = 0;
+    const failRunner = async (files: typeof sample) => {
+      calls += 1;
+      if (calls === 1) return createDemoWorkspace(files).compileResult;
+      throw new Error('boom');
+    };
+    const failed = await restoreDemoWorkspace(sample, { [NURSE]: edited }, failRunner);
+    expect(failed.restoreIssue).toBe('failed');
+    expect(failed.workspace.files[NURSE]).toBe(sample[NURSE]);
+
+    const oversized = await restoreDemoWorkspace(sample, {
+      [NURSE]: 'x'.repeat(DEMO_MAX_FILE_BYTES + 1),
+    });
+    expect(oversized.restoreIssue).toBe('oversized');
+    expect(oversized.workspace.files[NURSE]).toBe(sample[NURSE]);
+  });
+
+  it('applies changes asynchronously and rejects oversized or timed-out compiles', async () => {
+    const sample = await loadSampleLeague();
+    const workspace = createDemoWorkspace(sample);
+
+    const updated = await applyDemoChangesAsync(workspace, { [NURSE]: `${sample[NURSE]}\n# a\n` });
+    expect(demoOverrides(updated)).toHaveProperty(NURSE);
+
+    await expect(
+      applyDemoChangesAsync(workspace, { [NURSE]: 'x'.repeat(DEMO_MAX_FILE_BYTES + 1) }),
+    ).rejects.toBeInstanceOf(DemoSizeLimitError);
+
+    await expect(
+      applyDemoChangesAsync(
+        workspace,
+        { [NURSE]: `${sample[NURSE]}\n# b\n` },
+        async () => {
+          throw new DemoCompileTimeoutError(10);
+        },
+        10,
+      ),
+    ).rejects.toBeInstanceOf(DemoCompileTimeoutError);
+  });
+
+  it('reports localStorage quota errors instead of swallowing them', () => {
+    const quotaError = Object.assign(new Error('quota exceeded'), { name: 'QuotaExceededError' });
+    vi.stubGlobal('window', {
+      localStorage: {
+        setItem: () => {
+          throw quotaError;
+        },
+        removeItem: () => undefined,
+      },
+    });
+    expect(storeDemoOverrides({ [NURSE]: 'x' })).toEqual({
+      ok: false,
+      reason: 'quota_exceeded',
+    });
+    expect(storeDemoOverrides({})).toEqual({ ok: true });
   });
 });

@@ -430,4 +430,62 @@ describe('diagnostic limits and performance', () => {
     expect(tiersResult.ok).toBe(true);
     expect(performance.now() - startTiers).toBeLessThan(1000);
   });
+
+  it('rejects oversized organizer text and invalid or excessive locale maps', () => {
+    const manifestNameOver = check({
+      'manifest.yaml': `schema_version: 1\nslug: cup\nname: "${'a'.repeat(101)}"\n`,
+    });
+    expect(manifestNameOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'manifest.yaml' }]);
+
+    const descOver = check({
+      'manifest.yaml': `schema_version: 1\nslug: cup\nname: Cup\ndescription: "${'a'.repeat(2_001)}"\n`,
+    });
+    expect(descOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'manifest.yaml' }]);
+
+    const notesOver = check({ 'general.yaml': `notes: "${'a'.repeat(10_001)}"\n` });
+    expect(notesOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
+
+    const tierNameOver = check({
+      'tiers/assignment.yaml': `tiers:\n  - slug: s-tier\n    name: "${'a'.repeat(101)}"\n`,
+    });
+    expect(tierNameOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'tiers/assignment.yaml' }]);
+
+    const titleOver = check({
+      'changelog/v1.md': `---\nversion: "v1"\ntitle: "${'a'.repeat(201)}"\n---\nBody\n`,
+    });
+    expect(titleOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'changelog/v1.md' }]);
+
+    const invalidLocale = check({
+      'general.yaml': 'notes:\n  "not a locale": ok\n',
+    });
+    expect(invalidLocale).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
+
+    const protoLocale = check({
+      'general.yaml': 'notes:\n  "__proto__": ok\n',
+    });
+    expect(protoLocale).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
+
+    const longLocaleKey = 'a'.repeat(3) + '-' + 'b'.repeat(8) + '-' + 'c'.repeat(8) + '-' + 'd'.repeat(8) + '-' + 'e'.repeat(8);
+    const tooLongLocale = check({
+      'general.yaml': `notes:\n  "${longLocaleKey}": ok\n`,
+    });
+    expect(tooLongLocale).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
+
+    const emptyMap = check({ 'general.yaml': 'notes: {}\n' });
+    expect(emptyMap).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
+
+    const tooManyLocales = `notes:\n${Array.from({ length: 21 }, (_, i) => `  a${String.fromCharCode(97 + i)}: ok`).join('\n')}\n`;
+    const excessiveMap = check({ 'general.yaml': tooManyLocales });
+    expect(excessiveMap).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
+
+    expect(validateHotfix({ reason: 'x'.repeat(2_001) }, catalog)).toMatchObject([
+      { severity: 'error', code: 'schema_violation', file: 'hotfix' },
+    ]);
+    expect(validateHotfix({ globalNotesOverride: 'x'.repeat(10_001) }, catalog)).toMatchObject([
+      { severity: 'error', code: 'schema_violation', file: 'hotfix' },
+    ]);
+    expect(validateHotfix({ globalNotesOverride: { 'bad locale': 'x' } }, catalog)).toMatchObject([
+      { severity: 'error', code: 'schema_violation', file: 'hotfix' },
+    ]);
+  });
 });

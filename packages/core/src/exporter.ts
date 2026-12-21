@@ -191,10 +191,11 @@ class RulebookWriter {
 
   write(): string {
     const { ruleset } = this;
-    const title = this.#text(ruleset.name);
-    this.#heading(1, ruleset.version ? `${title} (${ruleset.version})` : title);
+    const title = this.#inline(this.#text(ruleset.name));
+    const version = ruleset.version ? this.#inline(ruleset.version) : undefined;
+    this.#heading(1, version ? `${title} (${version})` : title);
     this.#paragraph(ruleset.description);
-    if (ruleset.hotfix?.reason) this.#bullet(this.#labels.hotfix, ruleset.hotfix.reason);
+    if (ruleset.hotfix?.reason) this.#bullet(this.#labels.hotfix, this.#inline(ruleset.hotfix.reason));
 
     this.#pool();
     if (ruleset.general) {
@@ -233,7 +234,7 @@ class RulebookWriter {
     const labels = this.#labels;
     this.#heading(2, labels.tiers);
     for (const tier of tiers) {
-      this.#heading(3, this.#text(tier.name));
+      this.#heading(3, this.#inline(this.#text(tier.name)));
       this.#paragraph(tier.notes);
       this.#list(labels.tierKillers, this.#nameList('killers', tier.killerSlugs));
       this.#scope({ ...tier, notes: undefined });
@@ -272,7 +273,7 @@ class RulebookWriter {
     this.#paragraph(killer.notes);
 
     const tier = this.ruleset.tiers?.find(({ slug }) => slug === killer.tierSlug);
-    if (tier) this.#bullet(labels.tier, this.#text(tier.name));
+    if (tier) this.#bullet(labels.tier, this.#inline(this.#text(tier.name)));
     if (killer.mapsRestricted) this.#list(labels.maps, this.#nameList('maps', killer.maps.allowed));
     if (killer.antiFacecampPermitted) this.#lines.push(`- ${labels.antiFacecamp}`);
 
@@ -427,8 +428,12 @@ class RulebookWriter {
     }
   }
 
+  #inline(text: string): string {
+    return sanitizeInlineOrganizerText(text, this.markdown);
+  }
+
   #paragraph(text: LocalizedText | undefined): void {
-    const resolved = this.#text(text).trim();
+    const resolved = sanitizeBlockOrganizerText(this.#text(text), this.markdown);
     if (resolved) this.#lines.push(resolved);
   }
 
@@ -443,6 +448,35 @@ class RulebookWriter {
   #list(label: string, values: string[]): void {
     this.#bullet(label, values.join(this.#labels.separator));
   }
+}
+
+/** Neutralizes Discord mentions and formatting in organizer-authored text. */
+function neutralizeMentions(text: string, markdown: boolean): string {
+  const withoutBroadcast = text.replace(/@(everyone|here)/gi, '@\u200B$1');
+  if (markdown) {
+    // Escape backslashes first so an input like `\<@123>` cannot cancel the escape we add.
+    return withoutBroadcast.replace(/\\/g, '\\\\').replace(/<(?=[@#])/g, '\\<');
+  }
+  return withoutBroadcast.replace(/<(?=[@#])/g, '<\u200B');
+}
+
+function escapeMarkdownControl(text: string): string {
+  return text.replace(/([*_~`|[\]])/g, '\\$1');
+}
+
+function sanitizeInlineOrganizerText(text: string, markdown: boolean): string {
+  const singleLine = text.replace(/[\r\n]+/g, ' ').trim();
+  const safe = neutralizeMentions(singleLine, markdown);
+  if (!markdown) return safe;
+  return escapeMarkdownControl(safe).replace(/^([#>\-+])/, '\\$1');
+}
+
+function sanitizeBlockOrganizerText(text: string, markdown: boolean): string {
+  const normalized = text.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return '';
+  const safe = neutralizeMentions(normalized, markdown);
+  if (!markdown) return safe;
+  return escapeMarkdownControl(safe).replace(/^([ \t]*)([#>\-+])/gm, '$1\\$2');
 }
 
 /** The combos of `list` that do not appear in `others`. */

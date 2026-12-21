@@ -21,16 +21,85 @@ const slug = z.string().min(1);
 const slugList = z.array(slug);
 const rarity = z.enum(RARITIES);
 
-export const localizedTextSchema = z.custom<string | Record<string, string>>(
-  (value) =>
-    typeof value === 'string' ||
-    (typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.keys(value).length > 0 &&
-      Object.values(value).every((text) => typeof text === 'string')),
-  'Expected text, or a map of locale code to text such as { en: "...", ja: "..." }',
-);
+export const LOCALE_CODE_REGEX = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+export const MAX_LOCALE_CODE_LENGTH = 35;
+export const MAX_LOCALIZED_TEXT_LOCALES = 20;
+
+export const TEXT_LIMITS = {
+  name: 100,
+  description: 2_000,
+  notes: 10_000,
+  hotfixReason: 2_000,
+  changelogTitle: 200,
+} as const;
+
+export const isValidLocaleCode = (code: string): boolean =>
+  code.length <= MAX_LOCALE_CODE_LENGTH && LOCALE_CODE_REGEX.test(code);
+
+const LOCALIZED_TEXT_ERROR =
+  'Expected text, or a map of locale code to text such as { en: "...", ja: "..." }';
+
+export function createLocalizedTextSchema(maxLength: number): z.ZodType<string | Record<string, string>> {
+  return z.unknown().superRefine((value, ctx) => {
+    if (typeof value === 'string') {
+      if (value.length > maxLength) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.too_big,
+          type: 'string',
+          maximum: maxLength,
+          inclusive: true,
+        });
+      }
+      return;
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: LOCALIZED_TEXT_ERROR });
+      return;
+    }
+    const entries = Object.entries(value);
+    if (entries.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: LOCALIZED_TEXT_ERROR });
+      return;
+    }
+    if (entries.length > MAX_LOCALIZED_TEXT_LOCALES) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Use at most ${MAX_LOCALIZED_TEXT_LOCALES} languages`,
+      });
+      return;
+    }
+    for (const [locale, text] of entries) {
+      if (!isValidLocaleCode(locale)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [locale],
+          message: 'Expected a locale such as "en" or "pt-BR"',
+        });
+      }
+      if (typeof text !== 'string') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [locale],
+          message: LOCALIZED_TEXT_ERROR,
+        });
+      } else if (text.length > maxLength) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.too_big,
+          type: 'string',
+          maximum: maxLength,
+          inclusive: true,
+          path: [locale],
+        });
+      }
+    }
+  }) as z.ZodType<string | Record<string, string>>;
+}
+
+export const localizedNameSchema = createLocalizedTextSchema(TEXT_LIMITS.name);
+export const localizedDescriptionSchema = createLocalizedTextSchema(TEXT_LIMITS.description);
+export const localizedNotesSchema = createLocalizedTextSchema(TEXT_LIMITS.notes);
+export const localizedTitleSchema = createLocalizedTextSchema(TEXT_LIMITS.changelogTitle);
+export const localizedTextSchema = localizedNotesSchema;
 
 const combo = z.array(slug).refine((perks) => new Set(perks).size >= 2, {
   message: 'A combo ban needs at least two different perks',
@@ -82,8 +151,8 @@ export const manifestSchema = z
   .object({
     schema_version: z.literal(1),
     slug: fileSlug,
-    name: localizedTextSchema,
-    description: localizedTextSchema.optional(),
+    name: localizedNameSchema,
+    description: localizedDescriptionSchema.optional(),
     visibility: z
       .object({
         show_general_rules: z.boolean().optional(),
@@ -113,7 +182,7 @@ export const poolSchema = z
 
 export const generalSchema = z
   .object({
-    notes: localizedTextSchema.optional(),
+    notes: localizedNotesSchema.optional(),
     team_constraints: teamConstraints.optional(),
     survivor: survivorRules.optional(),
     /** Power add-ons differ per killer, so only tier and killer files may restrict them. */
@@ -130,7 +199,7 @@ export const assignmentSchema = z
             slug: fileSlug.refine((value) => value !== 'assignment', {
               message: '"assignment" is reserved for tiers/assignment.yaml',
             }),
-            name: localizedTextSchema.optional(),
+            name: localizedNameSchema.optional(),
             color: z
               .string()
               .regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i, 'Expected a hex color such as "#ef4444"')
@@ -146,7 +215,7 @@ export const assignmentSchema = z
 export const tierSchema = z
   .object({
     tier: fileSlug.optional(),
-    notes: localizedTextSchema.optional(),
+    notes: localizedNotesSchema.optional(),
     replace_combo_bans: z.boolean().optional(),
     team_constraints: teamConstraints.optional(),
     survivor: survivorRules.optional(),
@@ -162,7 +231,7 @@ export const killerSchema = z
     killer: z.union([fileSlug, killerBlock]).optional(),
     disabled: z.boolean().optional(),
     anti_facecamp_permitted: z.boolean().optional(),
-    notes: localizedTextSchema.optional(),
+    notes: localizedNotesSchema.optional(),
     maps: slugList.optional(),
     replace_combo_bans: z.boolean().optional(),
     team_constraints: teamConstraints.optional(),
@@ -179,7 +248,7 @@ export const changelogFrontmatterSchema = z
   .object({
     version: z.union([z.string().min(1), z.number().transform(String)]).optional(),
     date: isoDate.optional(),
-    title: localizedTextSchema.optional(),
+    title: localizedTitleSchema.optional(),
   })
   .passthrough();
 
@@ -192,8 +261,8 @@ export const hotfixOverlaySchema = z
     bannedAddons: slugList.optional(),
     bannedOfferings: slugList.optional(),
     bannedMaps: slugList.optional(),
-    globalNotesOverride: localizedTextSchema.optional(),
-    reason: z.string().optional(),
+    globalNotesOverride: localizedNotesSchema.optional(),
+    reason: z.string().max(TEXT_LIMITS.hotfixReason).optional(),
   })
   .strict();
 

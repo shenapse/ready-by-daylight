@@ -8,6 +8,8 @@ import {
   diffCompiledRulesets,
   exportRulesetText,
   type HotfixOverlay,
+  LOCALE_CODE_REGEX,
+  MAX_LOCALE_CODE_LENGTH,
   normalizeFileMap,
   packBundleZip,
   projectPublicRuleset,
@@ -37,13 +39,15 @@ export const versionTagSchema = z
   );
 const localeSchema = z
   .string()
-  .max(35)
-  .regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, 'Expected a locale such as "en" or "pt-BR"');
+  .max(MAX_LOCALE_CODE_LENGTH)
+  .regex(LOCALE_CODE_REGEX, 'Expected a locale such as "en" or "pt-BR"');
 
 const changelogTextSchema = z.string().max(50_000);
 const MAX_CHANGELOG_LOCALES = 20;
 /** Keeps the row, which repeats the default language, below D1's 2 MB limit at 3 bytes a character. */
 const MAX_CHANGELOG_JSON_LENGTH = 300_000;
+const MAX_HOTFIX_JSON_LENGTH = 300_000;
+const MAX_COMPILED_IR_BYTES = 10 * 1024 * 1024;
 
 /** Markdown, or Markdown per locale. Blank languages are dropped. */
 export const changelogSchema = z
@@ -272,9 +276,20 @@ export async function publishVersion(
   const live = liveRow && (await loadCompiled(storage, liveRow));
 
   const next: CompiledRuleset = { ...compiled, version: versionTag };
+  const compiledJson = JSON.stringify(next);
+  if (new TextEncoder().encode(compiledJson).byteLength > MAX_COMPILED_IR_BYTES) {
+    throw new ApiError(
+      400,
+      'compiled_ruleset_too_large',
+      'The compiled ruleset exceeds the maximum allowed size',
+    );
+  }
   const source = packBundleZip(files) as Uint8Array<ArrayBuffer>;
   const sourceHash = await sha256Hex(source);
   const hotfixJson = hotfix ? JSON.stringify(hotfix) : null;
+  if (hotfixJson && hotfixJson.length > MAX_HOTFIX_JSON_LENGTH) {
+    throw new ApiError(400, 'invalid_request', 'hotfix: The hotfix data is too large');
+  }
 
   const rulesetId = existing?.id ?? crypto.randomUUID();
   const versionId = crypto.randomUUID();
@@ -319,7 +334,7 @@ export async function publishVersion(
 
   await Promise.all([
     storage.put(sourceKey, source, { httpMetadata: { contentType: 'application/zip' } }),
-    storage.put(compiledKey, JSON.stringify(next), {
+    storage.put(compiledKey, compiledJson, {
       httpMetadata: { contentType: 'application/json' },
     }),
   ]);
