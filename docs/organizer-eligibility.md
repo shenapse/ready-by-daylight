@@ -109,7 +109,7 @@ stored — only one `discord_guild_verifications` row for the chosen server.
 Callback results are shown via `/organizer?discord=<result>`: `reconfirmed`, `guild_verified`,
 `guild_not_permitted`, `guild_not_found`, `account_mismatch`, `session_mismatch`, `cancelled`.
 
-## Stored data (migration `0002_discord_eligibility.sql`)
+## Stored data (`apps/api/migrations/0001_initial.sql`)
 
 - `users`: `discord_account_created_at`, `discord_email_verified`, `discord_mfa_enabled`,
   `discord_bot_or_system`, `discord_verified_at`. `NULL` means unknown → `discord_reconfirm_required`.
