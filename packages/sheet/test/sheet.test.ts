@@ -797,6 +797,19 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       expect(squad.width).toBe(first.bounds.x + first.bounds.width + 36);
     });
 
+    it('keeps a short figure at the top of the column', () => {
+      const ctx = new MockCanvas2DContext();
+      const short = { width: 484, height: 571 } as unknown as CanvasImageSourceLike;
+      const layout = renderBuildSheetToContext(ctx, SURVIVOR_SQUAD_PAYLOAD, {
+        icons: { 'killers/portrait/the_wraith.webp': short },
+      });
+      const { clip, image } = layout.lore!;
+      const drawn = ctx.drawnImages[0]!;
+      expect(drawn.dh).toBeCloseTo((image.width * 571) / 484);
+      expect(drawn.dy).toBe(image.y);
+      expect(drawn.dy + drawn.dh).toBeLessThan(clip.y + clip.height);
+    });
+
     it('has no portrait on full squad sheets', () => {
       const ctx = new MockCanvas2DContext();
       const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, {
