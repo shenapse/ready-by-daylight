@@ -123,5 +123,6 @@ docker compose up
    - `check_build`: Validate a solo, survivor squad or 4-survivor + killer match loadout against `/workspace`.
    - `mutate_rule`: Comment-preserving YAML CST mutations (e.g., move killer tier, ban/allow perk in general/tier/killer scope, update chapter cutoff, set team item caps).
    - `diff_workspace` & `export_rulebook`: Generate human-readable diffs and Discord Markdown dumps.
-4. **CLI (`rbd`):**
+4. **Browser Demo Sandbox (`/sandbox` without a local server):** The public site runs the same studio in the browser against a bundled copy of `examples/sample-league`, compiled by `@rbd/core` in memory. Anyone can edit its YAML without logging in; edits are validated when the user presses *Validate & Apply* or Ctrl/⌘+S (unapplied drafts stay in memory), applied edits are stored only in `localStorage`, and never published. Exports happen client-side; MCP and the file watcher need the local sandbox. The signed-out `/organizer` page is a guide for prospective organizers that links to it.
+5. **CLI (`rbd`):**
    - `rbd init <dir>` / `rbd validate <dir>` / `rbd explain <dir> --killer <slug>` / `rbd diff <aDir> <bDir>` / `rbd export <dir> --format zip|json|markdown` / `rbd import-bbd <bbd.json> --out <dir>` / `rbd publish <dir>`.

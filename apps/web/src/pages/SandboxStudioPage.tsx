@@ -1,7 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { RULE_CATEGORIES, type RuleCategory, type RuleLayer, type RuleStatus } from '@rbd/core';
-import { useNavigate } from '@tanstack/react-router';
+import {
+  exportRulesetText,
+  packBundleZip,
+  RULE_CATEGORIES,
+  type RuleCategory,
+  type RuleLayer,
+  type RuleStatus,
+} from '@rbd/core';
+import { Link, useNavigate } from '@tanstack/react-router';
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,15 +18,18 @@ import {
   ChevronDown,
   Copy,
   FileCode2,
+  FlaskConical,
   FileText,
   GitCompare,
   Layers,
   Loader2,
   Radio,
   RefreshCw,
+  RotateCcw,
   Terminal,
   Wrench,
 } from 'lucide-react';
+import { DemoFileEditor, type EditorJump } from '../components/DemoFileEditor';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
@@ -30,6 +40,7 @@ import {
   sandboxExportMarkdownUrl,
   sandboxExportZipUrl,
 } from '../lib/api';
+import { downloadBlob, downloadText } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { createSlugFilter } from '../lib/entitySearch';
 
@@ -96,8 +107,58 @@ function CopyCodeBlock({
 export function SandboxStudioPage(): React.JSX.Element {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const { gameLocale, sandbox, refreshSandbox, setCraftTarget, showToast } = useApp();
+  const {
+    gameLocale,
+    sandbox,
+    refreshSandbox,
+    demoSandbox,
+    startDemoSandbox,
+    setDemoDraft,
+    getDemoDraft,
+    applyDemoDrafts,
+    resetDemoSandbox,
+    snapshotDemoBaseline,
+    setCraftTarget,
+    showToast,
+  } = useApp();
   const catalog = getCatalog();
+  const isDemo = sandbox.mode === 'demo';
+  const [editorJump, setEditorJump] = useState<EditorJump | null>(null);
+  const draftCount = demoSandbox?.draftPaths.length ?? 0;
+  const applyShortcut = useMemo(
+    () =>
+      typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+        ? '⌘S'
+        : 'Ctrl+S',
+    [],
+  );
+
+  const handleApplyDrafts = useCallback(() => {
+    if (!demoSandbox?.draftPaths.length) return;
+    applyDemoDrafts();
+    showToast(t('sandbox.demo.applied'), 'success');
+  }, [demoSandbox?.draftPaths.length, applyDemoDrafts, showToast, t]);
+
+  // Ctrl/⌘+S (or Ctrl/⌘+Enter) validates and applies, like saving a file in the local sandbox.
+  useEffect(() => {
+    if (!isDemo) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== 's' && event.key !== 'Enter') return;
+      event.preventDefault();
+      handleApplyDrafts();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDemo, handleApplyDrafts]);
+
+  // Drafts live in memory only: warn before a reload or a closed tab drops them.
+  useEffect(() => {
+    if (!isDemo || draftCount === 0) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDemo, draftCount]);
 
   const [activeTab, setActiveTab] = useState<SandboxTab>('diagnostics');
   const [selectedFile, setSelectedFile] = useState<string>('');
@@ -123,6 +184,12 @@ export function SandboxStudioPage(): React.JSX.Element {
     () => (state?.diagnostics ?? []).filter((d) => d.severity === 'warning').length,
     [state?.diagnostics],
   );
+
+  // Without a local sandbox server, run the in-browser demo instead.
+  useEffect(() => {
+    if (sandbox.loading || sandbox.mode !== null) return;
+    startDemoSandbox().catch(() => showToast(t('sandbox.demo.loadFailed'), 'error'));
+  }, [sandbox.loading, sandbox.mode, startDemoSandbox, showToast, t]);
 
   // Auto-select first YAML file for inspector
   useEffect(() => {
@@ -229,6 +296,11 @@ export function SandboxStudioPage(): React.JSX.Element {
   }, [shownKiller, selectedCategory, provQuery, provStatusFilter, catalog, gameLocale]);
 
   const handleResetBaseline = async () => {
+    if (isDemo) {
+      snapshotDemoBaseline();
+      showToast('Snapshot baseline updated.', 'success');
+      return;
+    }
     setResettingBaseline(true);
     try {
       await resetSandboxSnapshot();
@@ -241,8 +313,43 @@ export function SandboxStudioPage(): React.JSX.Element {
     }
   };
 
+  const openDiagnostic = (file: string, line?: number) => {
+    setSelectedFile(file);
+    if (isDemo && line) setEditorJump({ line, nonce: Date.now() });
+  };
+
+  const handleDemoExportZip = () => {
+    if (!demoSandbox || !ruleset) return;
+    const bytes = packBundleZip(demoSandbox.files);
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
+    downloadBlob(blob, `${ruleset.slug}.zip`);
+  };
+
+  const handleDemoExportMarkdown = () => {
+    if (!state?.ok || !ruleset) return;
+    downloadText(
+      exportRulesetText(ruleset, { locale: gameLocale }),
+      `${ruleset.slug}-rulebook.md`,
+      'text/markdown;charset=utf-8',
+    );
+  };
+
+  const handleResetDemo = () => {
+    if (!window.confirm(t('sandbox.demo.resetConfirm'))) return;
+    resetDemoSandbox();
+    showToast(t('sandbox.demo.resetDone'), 'success');
+  };
+
+  // The demo runs on the public site, where no MCP server listens: point at a local sandbox.
   const sandboxOrigin =
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4321';
+    typeof window !== 'undefined' && !isDemo ? window.location.origin : 'http://localhost:4321';
+  const localSetupCmd = `git clone https://github.com/shenapse/ready-by-daylight.git
+cd ready-by-daylight
+pnpm install
+pnpm dev:sandbox            # http://localhost:4321 (examples/sample-league)
+
+# Or with Docker, against your own balancing folder
+RBD_WORKSPACE_PATH=./my-league docker compose up --build`;
 
   const claudeHttpCmd = `claude mcp add --transport http rbd-sandbox ${sandboxOrigin}/mcp`;
   const claudeStdioCmd = `npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
@@ -287,24 +394,34 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <Terminal className="h-5 w-5 text-emerald-400" />
+              {isDemo ? (
+                <FlaskConical className="h-5 w-5 text-violet-400" />
+              ) : (
+                <Terminal className="h-5 w-5 text-emerald-400" />
+              )}
               <h1 className="text-lg font-bold text-slate-100 sm:text-xl">
-                {t('sandbox.title')}
+                {isDemo ? t('sandbox.demo.title') : t('sandbox.title')}
               </h1>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                  sandbox.active && sandbox.wsConnected
-                    ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
-                    : 'border-amber-500/40 bg-amber-950/40 text-amber-300'
-                }`}
-              >
-                <Radio
-                  className={`h-3 w-3 ${sandbox.wsConnected ? 'animate-pulse text-emerald-400' : ''}`}
-                />
-                {sandbox.active && sandbox.wsConnected
-                  ? t('sandbox.liveConnected')
-                  : t('sandbox.liveDisconnected')}
-              </span>
+              {isDemo ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-950/50 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
+                  {t('sandbox.demo.badge')}
+                </span>
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                    sandbox.active && sandbox.wsConnected
+                      ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+                  }`}
+                >
+                  <Radio
+                    className={`h-3 w-3 ${sandbox.wsConnected ? 'animate-pulse text-emerald-400' : ''}`}
+                  />
+                  {sandbox.active && sandbox.wsConnected
+                    ? t('sandbox.liveConnected')
+                    : t('sandbox.liveDisconnected')}
+                </span>
+              )}
             </div>
             {ruleset && (
               <p className="mt-1 text-xs text-slate-400">
@@ -316,6 +433,48 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isDemo && ruleset && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCraftTarget({ kind: 'sandbox' });
+                    void navigate({ to: '/' });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
+                >
+                  <Wrench className="h-4 w-4" />
+                  <span>{t('explorer.export.craftWithThis')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDemoExportZip}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/50"
+                >
+                  <Archive className="h-4 w-4" />
+                  <span>{t('sandbox.exportZip')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!state?.ok}
+                  title={state?.ok ? undefined : t('sandbox.demo.exportNeedsCompile')}
+                  onClick={handleDemoExportMarkdown}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-50"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>{t('sandbox.exportMarkdown')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!demoSandbox?.editedPaths.length && draftCount === 0}
+                  onClick={handleResetDemo}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-300 hover:border-slate-600 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t('sandbox.demo.reset')}</span>
+                </button>
+              </>
+            )}
             {sandbox.active && ruleset && (
               <>
                 <button
@@ -347,14 +506,16 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                 </a>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => void refreshSandbox()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-300 hover:border-slate-600"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>{t('common.refresh')}</span>
-            </button>
+            {!isDemo && (
+              <button
+                type="button"
+                onClick={() => void refreshSandbox()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-300 hover:border-slate-600"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{t('common.refresh')}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -384,13 +545,41 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
             <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-slate-300">
               {state.files.length} Files
             </span>
+            {draftCount > 0 && (
+              <button
+                type="button"
+                onClick={handleApplyDrafts}
+                title={`${t('sandbox.demo.apply')} (${applyShortcut})`}
+                className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-2.5 py-1 font-semibold text-amber-200 transition hover:bg-amber-900/50"
+              >
+                {t('sandbox.demo.pending', { count: draftCount })}
+              </button>
+            )}
           </div>
         )}
       </section>
 
-      {!sandbox.loading && !sandbox.active && (
-        <div className="rounded-2xl border border-amber-500/35 bg-amber-950/25 p-5 text-sm text-amber-200">
-          <p className="font-medium">{t('sandbox.offlineNotice')}</p>
+      {isDemo && (
+        <section className="rounded-2xl border border-violet-500/35 bg-violet-950/20 p-4 text-sm text-violet-100 sm:p-5">
+          <p className="font-semibold">{t('sandbox.demo.intro')}</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-violet-200/90">
+            <li>{t('sandbox.demo.tryEdit')}</li>
+            <li>{t('sandbox.demo.storage')}</li>
+            <li>{t('sandbox.demo.localDifference')}</li>
+          </ul>
+          <Link
+            to="/organizer"
+            className="mt-3 inline-flex text-xs font-semibold text-violet-300 underline decoration-dotted hover:text-white"
+          >
+            {t('sandbox.demo.guideLink')}
+          </Link>
+        </section>
+      )}
+
+      {!sandbox.loading && !sandbox.active && !isDemo && (
+        <div className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-[#111623] p-5 text-sm text-slate-300">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>{t('sandbox.demo.loading')}</span>
         </div>
       )}
 
@@ -451,7 +640,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px]">
                         <button
                           type="button"
-                          onClick={() => setSelectedFile(diag.file)}
+                          onClick={() => openDiagnostic(diag.file, diag.line)}
                           className="underline decoration-dotted hover:text-white"
                         >
                           {diag.file}
@@ -487,7 +676,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
                 <FileCode2 className="h-4 w-4 text-sky-400" />
-                Workspace File Inspector
+                {isDemo ? t('sandbox.demo.editorHeading') : 'Workspace File Inspector'}
               </h2>
               <select
                 value={selectedFile}
@@ -496,12 +685,55 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
               >
                 {(state?.files ?? []).map((f) => (
                   <option key={f} value={f}>
-                    {f}
+                    {[
+                      demoSandbox?.draftPaths.includes(f) ? '*' : '',
+                      demoSandbox?.editedPaths.includes(f) ? '●' : '',
+                      f,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                   </option>
                 ))}
               </select>
             </div>
-            {fileLoading ? (
+            {isDemo && demoSandbox ? (
+              <>
+                <DemoFileEditor
+                  key={selectedFile}
+                  path={selectedFile}
+                  appliedContent={demoSandbox.files[selectedFile] ?? ''}
+                  initialDraft={getDemoDraft(selectedFile)}
+                  hasDraft={demoSandbox.draftPaths.includes(selectedFile)}
+                  onDraft={setDemoDraft}
+                  jump={editorJump}
+                />
+                <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={draftCount === 0}
+                    onClick={handleApplyDrafts}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>{t('sandbox.demo.apply')}</span>
+                    <kbd className="rounded border border-white/25 px-1 font-mono text-[10px]">
+                      {applyShortcut}
+                    </kbd>
+                  </button>
+                  <span
+                    role="status"
+                    className={`text-xs ${draftCount > 0 ? 'font-semibold text-amber-300' : 'text-slate-500'}`}
+                  >
+                    {draftCount > 0
+                      ? t('sandbox.demo.pending', { count: draftCount })
+                      : t('sandbox.demo.upToDate')}
+                  </span>
+                </div>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  {t('sandbox.demo.editorHint', { shortcut: applyShortcut })}
+                </p>
+              </>
+            ) : fileLoading ? (
               <div className="flex items-center justify-center py-12 text-xs text-slate-400">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 {t('common.loading')}
@@ -628,7 +860,7 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
             </div>
             <button
               type="button"
-              disabled={!sandbox.active || resettingBaseline}
+              disabled={(!sandbox.active && !isDemo) || resettingBaseline}
               onClick={() => void handleResetBaseline()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/40 disabled:opacity-50"
             >
@@ -647,6 +879,18 @@ pnpm rbd publish ./my-balancing --org my-org --ruleset season-1 --version v1.2.0
       {/* LLM & MCP SETUP */}
       {activeTab === 'mcp' && (
         <div className="space-y-4">
+          {isDemo && (
+            <>
+              <p className="rounded-2xl border border-violet-500/35 bg-violet-950/20 p-4 text-sm text-violet-100">
+                {t('sandbox.demo.mcpNotice')}
+              </p>
+              <CopyCodeBlock
+                title={t('sandbox.demo.localSetup')}
+                code={localSetupCmd}
+                onCopied={() => showToast(t('common.copied'), 'success')}
+              />
+            </>
+          )}
           <CopyCodeBlock
             title="Claude Code — Streamable HTTP MCP"
             code={claudeHttpCmd}

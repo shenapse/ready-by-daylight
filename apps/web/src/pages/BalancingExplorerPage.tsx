@@ -77,7 +77,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const catalog = getCatalog();
 
   const [sourceKey, setSourceKey] = useState<string>(() =>
-    sandbox.active ? 'sandbox' : 'demo',
+    sandbox.state?.ruleset ? 'sandbox' : 'demo',
   );
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -214,7 +214,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   const zipDownloadHref = useMemo(() => {
     if (!canDownloadZip) return null;
-    if (sourceKey === 'sandbox') return sandboxExportZipUrl();
+    // The demo sandbox has no server to download from; it exports from the sandbox page itself.
+    if (sourceKey === 'sandbox') return sandbox.active ? sandboxExportZipUrl() : null;
     if (publicDetail) {
       return publicExportUrl(
         publicDetail.org.slug,
@@ -225,7 +226,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       );
     }
     return null;
-  }, [canDownloadZip, sourceKey, publicDetail, gameLocale]);
+  }, [canDownloadZip, sourceKey, sandbox.active, publicDetail, gameLocale]);
 
   const tierNameBySlug = useMemo(() => {
     const map = new Map<string, { name: string; color?: string }>();
@@ -350,9 +351,13 @@ export function BalancingExplorerPage(): React.JSX.Element {
                 onChange={(e) => handleSourceChange(e.target.value)}
                 className="flex-1 rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-rose-500/70 focus:outline-none"
               >
-                {sandbox.active && sandbox.state?.ruleset && (
+                {sandbox.state?.ruleset && (
                   <option value="sandbox">
-                    ⚡ {t('crafter.balancing.sandbox')} ({sandbox.state.ruleset.slug})
+                    ⚡{' '}
+                    {sandbox.mode === 'demo'
+                      ? t('crafter.balancing.demoSandbox')
+                      : t('crafter.balancing.sandbox')}{' '}
+                    ({sandbox.state.ruleset.slug})
                   </option>
                 )}
                 {publicRulesets.map((rs) => (

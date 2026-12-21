@@ -1,0 +1,210 @@
+import React from 'react';
+import { Link } from '@tanstack/react-router';
+import {
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  EyeOff,
+  FileCode2,
+  FlaskConical,
+  History,
+  Image,
+  LogIn,
+  Upload,
+  Wrench,
+} from 'lucide-react';
+import { useI18n } from '../i18n';
+
+const FILE_TREE = `my-league/
+├── manifest.yaml        # name, version, languages
+├── pool.yaml            # chapters & content in play
+├── general.yaml         # rules every killer shares
+├── tiers/
+│   ├── assignment.yaml  # which killer is in which tier
+│   └── s-tier.yaml      # changes for one tier
+├── killers/
+│   └── the_nurse.yaml   # changes for one killer
+└── changelog/v1.1.0.md`;
+
+const KILLER_SAMPLE = `# killers/the_nurse.yaml
+killer: the_nurse
+
+notes:
+  en: "Common add-ons only."
+  ja: "コモンのアドオンのみ使用可能。"
+
+power_addons:
+  mode: whitelist
+  allow: [plaid_flannel, wooden_horse]
+
+team_constraints:
+  item_type_caps:
+    flashlight: 1   # blinds are easy after a fatigue`;
+
+const STEPS = [
+  { key: 'step1', icon: FileCode2 },
+  { key: 'step2', icon: CheckCircle2 },
+  { key: 'step3', icon: Upload },
+  { key: 'step4', icon: History },
+] as const;
+
+const PLAYER_VIEWS = [
+  { key: 'rules', icon: BookOpen },
+  { key: 'crafter', icon: Wrench },
+  { key: 'sheet', icon: Image },
+  { key: 'visibility', icon: EyeOff },
+] as const;
+
+const START_ITEMS = ['discord', 'register', 'invite', 'local'] as const;
+
+function CallToAction(): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <div className="flex flex-wrap justify-center gap-2.5">
+        <Link
+          to="/sandbox"
+          className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-violet-500"
+        >
+          <FlaskConical className="h-4 w-4" />
+          <span>{t('organizerGuide.ctaSandbox')}</span>
+        </Link>
+        <a
+          href="/api/auth/discord"
+          className="inline-flex items-center gap-2 rounded-xl bg-[#5865F2] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#4752C4]"
+        >
+          <LogIn className="h-4 w-4" />
+          <span>{t('organizer.loginDiscord')}</span>
+        </a>
+      </div>
+      <p className="text-xs text-slate-400">{t('organizerGuide.ctaSandboxNote')}</p>
+    </div>
+  );
+}
+
+function SectionHeading({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return <h2 className="mb-3 text-base font-bold text-slate-100 sm:text-lg">{children}</h2>;
+}
+
+/** What prospective organizers see on the organizer page before they sign in. */
+export function OrganizerGuide(): React.JSX.Element {
+  const { t } = useI18n();
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-8">
+      {/* Hero */}
+      <section className="rounded-2xl border border-slate-800 bg-gradient-to-b from-[#161b2b] to-[#111623] px-5 py-8 text-center shadow-xl shadow-black/40 sm:px-10">
+        <p className="text-xs font-bold uppercase tracking-wider text-rose-400">
+          {t('organizerGuide.eyebrow')}
+        </p>
+        <h1 className="mt-2 text-xl font-black text-white sm:text-2xl">{t('organizerGuide.title')}</h1>
+        <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-300">
+          {t('organizerGuide.lead')}
+        </p>
+        <div className="mt-6">
+          <CallToAction />
+        </div>
+      </section>
+
+      {/* Workflow */}
+      <section>
+        <SectionHeading>{t('organizerGuide.flowHeading')}</SectionHeading>
+        <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {STEPS.map(({ key, icon: Icon }, index) => (
+            <li key={key} className="rounded-2xl border border-slate-800 bg-[#111623] p-4">
+              <div className="mb-2 flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-600/25 text-xs font-bold text-rose-300">
+                  {index + 1}
+                </span>
+                <Icon className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              </div>
+              <h3 className="text-sm font-bold text-slate-100">{t(`organizerGuide.${key}.title`)}</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                {t(`organizerGuide.${key}.body`)}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {/* Ruleset files */}
+      <section>
+        <SectionHeading>{t('organizerGuide.yamlHeading')}</SectionHeading>
+        <p className="mb-3 text-sm text-slate-400">{t('organizerGuide.yamlBody')}</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-[#070a10] p-4 font-mono text-xs leading-relaxed text-slate-300">
+            {FILE_TREE}
+          </pre>
+          <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-[#070a10] p-4 font-mono text-xs leading-relaxed text-emerald-200">
+            {KILLER_SAMPLE}
+          </pre>
+        </div>
+        <Link
+          to="/sandbox"
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-violet-300 underline decoration-dotted hover:text-white"
+        >
+          <FlaskConical className="h-3.5 w-3.5" />
+          {t('organizerGuide.yamlTry')}
+        </Link>
+      </section>
+
+      {/* Player-facing result */}
+      <section>
+        <SectionHeading>{t('organizerGuide.playersHeading')}</SectionHeading>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {PLAYER_VIEWS.map(({ key, icon: Icon }) => (
+            <div key={key} className="flex gap-3 rounded-2xl border border-slate-800 bg-[#111623] p-4">
+              <Icon className="mt-0.5 h-5 w-5 shrink-0 text-sky-400" aria-hidden="true" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-100">
+                  {t(`organizerGuide.players.${key}.title`)}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  {t(`organizerGuide.players.${key}.body`)}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-3 text-xs font-semibold">
+          <Link to="/rules" className="text-sky-300 underline decoration-dotted hover:text-white">
+            {t('organizerGuide.players.openRules')}
+          </Link>
+          <Link to="/" className="text-sky-300 underline decoration-dotted hover:text-white">
+            {t('organizerGuide.players.openCrafter')}
+          </Link>
+        </div>
+      </section>
+
+      {/* Requirements + LLM */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <section className="rounded-2xl border border-slate-800 bg-[#111623] p-5">
+          <SectionHeading>{t('organizerGuide.startHeading')}</SectionHeading>
+          <ul className="space-y-2.5">
+            {START_ITEMS.map((key) => (
+              <li key={key} className="flex gap-2 text-sm text-slate-300">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                <span>{t(`organizerGuide.start.${key}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="rounded-2xl border border-slate-800 bg-[#111623] p-5">
+          <SectionHeading>
+            <span className="inline-flex items-center gap-2">
+              <Bot className="h-5 w-5 text-violet-400" aria-hidden="true" />
+              {t('organizerGuide.llmHeading')}
+            </span>
+          </SectionHeading>
+          <p className="text-sm leading-relaxed text-slate-300">{t('organizerGuide.llmBody')}</p>
+        </section>
+      </div>
+
+      {/* Closing CTA */}
+      <section className="rounded-2xl border border-slate-800 bg-[#111623] px-5 py-6 text-center">
+        <h2 className="mb-4 text-base font-bold text-slate-100">{t('organizerGuide.closingTitle')}</h2>
+        <CallToAction />
+      </section>
+    </div>
+  );
+}

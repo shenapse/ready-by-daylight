@@ -31,6 +31,7 @@ import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
+import { OrganizerPromo } from '../components/OrganizerPromo';
 import { getSlotLabel, LoadoutTray } from '../components/LoadoutTray';
 import {
   SlotPickerModal,
@@ -381,7 +382,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         if (!metadata.balancing) {
           setSelection({ kind: 'unrestricted' });
           setPublicDetail(null);
-        } else if (metadata.balancing.orgSlug === 'local-sandbox' && sandbox.active) {
+        } else if (metadata.balancing.orgSlug === 'local-sandbox' && sandbox.state?.ruleset) {
           setSelection({ kind: 'sandbox' });
           setPublicDetail(null);
         } else if (metadata.balancing.orgSlug === 'demo') {
@@ -401,7 +402,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         });
       }
     },
-    [t, sandbox.active, loadPublicRuleset],
+    [t, sandbox.state?.ruleset, loadPublicRuleset],
   );
 
   // Global drag-and-drop listener for PNG Build Sheets
@@ -494,6 +495,8 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   return (
     <div className="space-y-5">
+      <OrganizerPromo />
+
       {/* Drag-and-drop full-screen overlay */}
       {isDraggingFile && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-xs">
@@ -592,9 +595,13 @@ export function BuildCrafterPage(): React.JSX.Element {
                 className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-rose-500/70 focus:outline-none"
               >
                 <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
-                {sandbox.active && sandbox.state?.ruleset && (
+                {sandbox.state?.ruleset && (
                   <option value="sandbox">
-                    ⚡ {t('crafter.balancing.sandbox')} ({sandbox.state.ruleset.slug})
+                    ⚡{' '}
+                    {sandbox.mode === 'demo'
+                      ? t('crafter.balancing.demoSandbox')
+                      : t('crafter.balancing.sandbox')}{' '}
+                    ({sandbox.state.ruleset.slug})
                   </option>
                 )}
                 <option value="demo">✨ {t('crafter.balancing.demo')}</option>
