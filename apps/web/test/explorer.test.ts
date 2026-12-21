@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
+import { getCatalog, ITEM_TYPES, PERK_TAGS } from '@rbd/catalog';
 import type { EffectiveScope, RulesetDiff } from '@rbd/core';
 import { Markdown } from '../src/components/Markdown.js';
 import { getDemoRuleset } from '../src/lib/buildState.js';
@@ -15,8 +15,16 @@ import {
 import { loadDisplayScale, parseDisplayScale } from '../src/lib/displayScale.js';
 import { searchDiff } from '../src/lib/diffSearch.js';
 import { createSlugFilter } from '../src/lib/entitySearch.js';
+import { groupByItemType, ITEM_TYPE_ICON_SLUGS, sortPickerItems } from '../src/lib/entityOrder.js';
 import { formatMessage, UI_LOCALES } from '../src/i18n/index.js';
-import { comboGroups, GENERAL_RULE_CATEGORIES, searchRules } from '../src/lib/ruleCategories.js';
+import {
+  ADDON_ITEM_TYPES,
+  comboGroups,
+  filterAddonSlugsByItemType,
+  GENERAL_RULE_CATEGORIES,
+  groupRuleSlugsByItemType,
+  searchRules,
+} from '../src/lib/ruleCategories.js';
 
 describe('display scale', () => {
   it.each([
@@ -190,6 +198,134 @@ describe('searchRules', () => {
       allowed: { count: 0 },
       outOfPool: ['sprint_burst'],
     });
+  });
+
+  it('groups items and item add-ons by item type and sorts by rarity descending', () => {
+    const equipmentScope: EffectiveScope = {
+      ...base,
+      rules: {
+        ...base.rules,
+        survivor_items: {
+          banned: ['skeleton_key', 'chinese_firecracker'],
+          allowed: ['camping_aid_kit', 'toolbox', 'ranger_med_kit', 'alex_s_toolbox', 'flashlight'],
+          outOfPool: [],
+        },
+        survivor_item_addons: {
+          banned: ['rubber_gloves', 'brand_new_part', 'anti_hemorrhagic_syringe', 'refined_serum'],
+          allowed: ['scraps', 'wire_spool', 'styptic_agent', 'sponge'],
+          outOfPool: [],
+        },
+        survivor_offerings: {
+          banned: [],
+          allowed: ['chalk_pouch', 'escape_cake', 'bloody_party_streamers', 'shroud_of_binding'],
+          outOfPool: [],
+        },
+      },
+    };
+
+    const items = searchRules(equipmentScope, 'survivor_items', '', 'en');
+    expect(groupRuleSlugsByItemType('survivor_items', items.allowed.slugs)).toEqual([
+      { itemType: 'med_kit', items: ['ranger_med_kit', 'camping_aid_kit'] },
+      { itemType: 'toolbox', items: ['alex_s_toolbox', 'toolbox'] },
+      { itemType: 'flashlight', items: ['flashlight'] },
+    ]);
+    expect(groupRuleSlugsByItemType('survivor_items', items.banned.slugs)).toEqual([
+      { itemType: 'key', items: ['skeleton_key'] },
+      { itemType: 'firecracker', items: ['chinese_firecracker'] },
+    ]);
+
+    const addons = searchRules(equipmentScope, 'survivor_item_addons', '', 'en');
+    expect(groupRuleSlugsByItemType('survivor_item_addons', addons.banned.slugs)).toEqual([
+      {
+        itemType: 'med_kit',
+        items: ['anti_hemorrhagic_syringe', 'rubber_gloves', 'refined_serum'],
+      },
+      { itemType: 'toolbox', items: ['brand_new_part'] },
+    ]);
+    expect(groupRuleSlugsByItemType('survivor_item_addons', addons.allowed.slugs)).toEqual([
+      { itemType: 'med_kit', items: ['styptic_agent', 'sponge'] },
+      { itemType: 'toolbox', items: ['wire_spool', 'scraps'] },
+    ]);
+
+    expect(ADDON_ITEM_TYPES).toEqual(['med_kit', 'toolbox', 'flashlight', 'key', 'map']);
+    const toolboxOnly = searchRules(equipmentScope, 'survivor_item_addons', '', 'en', {
+      itemType: 'toolbox',
+    });
+    expect(toolboxOnly.banned.slugs).toEqual(['brand_new_part']);
+    expect(toolboxOnly.allowed.slugs).toEqual(['wire_spool', 'scraps']);
+    expect(
+      filterAddonSlugsByItemType(equipmentScope.rules.survivor_item_addons.banned, 'med_kit'),
+    ).toHaveLength(3);
+
+    const offerings = searchRules(equipmentScope, 'survivor_offerings', '', 'en');
+    expect(groupRuleSlugsByItemType('survivor_offerings', offerings.allowed.slugs)).toBeNull();
+    expect(offerings.allowed.slugs).toEqual([
+      'shroud_of_binding',
+      'bloody_party_streamers',
+      'escape_cake',
+      'chalk_pouch',
+    ]);
+  });
+});
+
+describe('picker ordering and grouping', () => {
+  it('groups items by item type and orders add-ons/items/offerings by rarity descending', () => {
+    const entries = [
+      {
+        slug: 'camping_aid_kit',
+        displayName: 'Camping Aid Kit',
+        score: 100,
+        status: 'allowed' as const,
+        rarity: 'common' as const,
+        itemType: 'med_kit' as const,
+      },
+      {
+        slug: 'alex_s_toolbox',
+        displayName: "Alex's Toolbox",
+        score: 100,
+        status: 'allowed' as const,
+        rarity: 'very_rare' as const,
+        itemType: 'toolbox' as const,
+      },
+      {
+        slug: 'ranger_med_kit',
+        displayName: 'Ranger Med-Kit',
+        score: 100,
+        status: 'allowed' as const,
+        rarity: 'very_rare' as const,
+        itemType: 'med_kit' as const,
+      },
+      {
+        slug: 'skeleton_key',
+        displayName: 'Skeleton Key',
+        score: 100,
+        status: 'banned' as const,
+        rarity: 'ultra_rare' as const,
+        itemType: 'key' as const,
+      },
+      {
+        slug: 'broken_key',
+        displayName: 'Broken Key',
+        score: 100,
+        status: 'allowed' as const,
+        rarity: 'rare' as const,
+        itemType: 'key' as const,
+      },
+    ];
+    const sorted = sortPickerItems(entries, false);
+    expect(groupByItemType(sorted, (e) => e.itemType)).toEqual([
+      { itemType: 'med_kit', items: [entries[2], entries[0]] },
+      { itemType: 'toolbox', items: [entries[1]] },
+      { itemType: 'key', items: [entries[4], entries[3]] },
+    ]);
+  });
+
+  it('maps every item type to a valid representative catalog item icon', () => {
+    const { items } = getCatalog();
+    for (const type of ITEM_TYPES) {
+      const slug = ITEM_TYPE_ICON_SLUGS[type];
+      expect(items[slug]?.itemType).toBe(type);
+    }
   });
 });
 

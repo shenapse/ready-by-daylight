@@ -1,8 +1,9 @@
 import React from 'react';
-import { getCatalog, resolveEntityName } from '@rbd/catalog';
+import { getCatalog, resolveEntityName, type ItemType } from '@rbd/catalog';
 import type { EffectiveTeamConstraints, RuleCategory } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
 import { EntityIcon } from './EntityIcon';
 
 const TEAM_SIZE = 4;
@@ -12,6 +13,8 @@ interface Cap {
   label: string;
   limit: number;
   icon?: React.ReactNode;
+  /** The icon alone says what the cap is about, so the name is only for screen readers. */
+  iconOnly?: boolean;
 }
 
 function CapList({ title, caps }: { title: string; caps: Cap[] }): React.JSX.Element | null {
@@ -21,15 +24,16 @@ function CapList({ title, caps }: { title: string; caps: Cap[] }): React.JSX.Ele
     <div className="min-w-0">
       <h3 className="mb-1.5 text-xs font-bold text-slate-400">{title}</h3>
       <ul className="flex flex-wrap gap-1.5">
-        {caps.map(({ key, label, limit, icon }) => (
+        {caps.map(({ key, label, limit, icon, iconOnly }) => (
           <li
             key={key}
+            title={iconOnly ? label : undefined}
             className={`inline-flex max-w-full items-center gap-2 rounded-lg border px-2.5 py-1 text-sm ${
               limit === 0 ? 'border-rose-900/60 bg-rose-950/30' : 'border-slate-700 bg-slate-800/60'
             }`}
           >
             {icon}
-            <span className="min-w-0 break-words text-slate-200">{label}</span>
+            <span className={iconOnly ? 'sr-only' : 'min-w-0 break-words text-slate-200'}>{label}</span>
             {limit === 0 ? (
               <strong className="inline-flex items-center gap-1 text-rose-300">
                 <Ban className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -114,10 +118,31 @@ export function CategoryConstraints({
       </>
     );
   } else if (category === 'survivor_items' && Object.keys(constraints.itemTypeCaps).length > 0) {
+    const { items } = getCatalog();
     content = (
       <CapList
         title={t('explorer.constraints.itemCaps')}
-        caps={caps(constraints.itemTypeCaps, (type) => t(`explorer.itemType.${type}`))}
+        caps={caps(constraints.itemTypeCaps, (type) => t(`explorer.itemType.${type}`)).map(
+          (cap) => {
+            const itemType = cap.key as ItemType;
+            const slug = ITEM_TYPE_ICON_SLUGS[itemType] ?? cap.key;
+            return {
+              ...cap,
+              iconOnly: true,
+              icon: (
+                <EntityIcon
+                  category="item"
+                  slug={slug}
+                  rarity={items[slug]?.rarity}
+                  itemType={itemType}
+                  label={cap.label}
+                  alt=""
+                  className="h-14 w-14 shrink-0"
+                />
+              ),
+            };
+          },
+        )}
       />
     );
   } else {
