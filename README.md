@@ -10,8 +10,9 @@
 - **Multi-Language UI & Official DbD Locales:** Ships English (`en`) and Japanese (`ja`) UI out of the box with 14 official DbD game-entity locale overlays (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`) and a 1-file PR surface for new translations.
 - **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Solo Killer**, **Solo Survivor**, and **Survivor Squad** builds, embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
 - **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
-- **Sandbox-First Organizer Workflow + LLM / MCP Surface (`@rbd/sandbox`):** Local Docker Sandbox with `chokidar` live file watching, WebSocket reload, Rule Provenance Inspector, Visual Diff viewer, `rbd` CLI, and an **MCP Server (`stdio` & HTTP `/mcp`)** so organizers can edit balancing in natural language with Claude Code, Claude Desktop, Cursor, or Codex. Prospective organizers can try the same studio on the public site as an in-browser demo, with no login or install.
-- **Cloudflare-Native Production Platform (`@rbd/api` + `@rbd/web`):** Cloudflare Workers + Hono + D1 + R2 + Turnstile human-only public gating, Discord OAuth2, Admin/Reviewer org approval workflow, collaborator invite links, server-enforced public visibility projections, emergency hotfixes, and a read-only **GitHub App sync** (branch push or published release → the same validation, review and publication as a Web upload, with human approval for anything newly allowed). There are no machine API keys, and MCP never publishes.
+- **Remote MCP for LLM Editing (`@rbd/mcp` + `@rbd/api`):** The standard way to edit balancing in natural language. claude.ai, Claude Code, Cursor, Codex or any MCP client connects to `https://<site>/api/mcp` (Streamable HTTP) — signing in with OAuth 2.1 (the MCP authorization spec: PKCE, consent on the site) or with a per-ruleset token from the Organizer page — and edits a **persistent server-side draft** with comment-preserving tools. Tokens are draft-only (`read` or `edit`), bound to one ruleset of one organization, expire, and stop working when their owner leaves the organization. MCP never publishes: organizers load the draft into the publish form, review it and publish on the website.
+- **Local CLI & stdio MCP (`@rbd/sandbox`):** For organizers who keep rules in Git: the `rbd` CLI, a local **stdio MCP server** (`rbd mcp <dir>`) with the same tools, and the local browser studio (`rbd serve`) with `chokidar` live file watching, Rule Provenance Inspector and Visual Diff viewer. Prospective organizers can try the studio on the public site as an in-browser demo, with no login or install.
+- **Cloudflare-Native Production Platform (`@rbd/api` + `@rbd/web`):** Cloudflare Workers + Hono + D1 + R2 + Turnstile human-only public gating, Discord OAuth2, Admin/Reviewer org approval workflow, collaborator invite links, server-enforced public visibility projections, emergency hotfixes, and a read-only **GitHub App sync** (branch push or published release → the same validation, review and publication as a Web upload, with human approval for anything newly allowed). There are no machine publishing keys: MCP tokens only reach drafts, and MCP never publishes.
 
 ---
 
@@ -20,6 +21,7 @@
 - [System Architecture](docs/architecture.md)
 - [Balancing Rules for Tournament Organizers](docs/balancing-rules.md)
 - [Multi-File YAML Balancing Schema (`v2`)](docs/balancing-schema.md)
+- [Remote MCP (LLM draft editing)](docs/remote-mcp.md)
 - [Translator & Internationalization (`i18n`) Guide](docs/i18n-guide.md)
 
 ---
@@ -31,15 +33,14 @@ ready-by-daylight/
 ├── packages/
 │   ├── catalog/         # @rbd/catalog — 700+ DbD entities, 14 game locales, fuzzy search, SVG icons
 │   ├── core/            # @rbd/core — Multi-file YAML compiler, CST mutator, validator, diff, BBD importer
+│   ├── mcp/             # @rbd/mcp — MCP tools & JSON-RPC handler shared by Remote MCP and `rbd mcp`
 │   └── sheet/           # @rbd/sheet — PNG iTXt metadata codec & Canvas 2D Build Sheet renderer
 ├── apps/
-│   ├── api/             # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2)
+│   ├── api/             # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Remote MCP)
 │   ├── web/             # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
-│   └── sandbox/         # @rbd/sandbox — Local Docker server, live watcher, `rbd` CLI, MCP server
-├── examples/
-│   └── sample-league/   # Reference multi-file YAML competitive balancing workspace
-├── Dockerfile           # Local Organizer Sandbox container image
-└── docker-compose.yml   # Local Sandbox launcher mounting ./examples/sample-league:/workspace
+│   └── sandbox/         # @rbd/sandbox — `rbd` CLI, local stdio MCP server, local studio server & watcher
+└── examples/
+    └── sample-league/   # Reference multi-file YAML competitive balancing workspace
 ```
 
 ---
@@ -56,39 +57,44 @@ pnpm i18n:check
 pnpm build
 ```
 
-### 2. Run the Local Organizer Sandbox (Node or Docker)
+### 2. Edit Balancing with an LLM Agent (Remote MCP — recommended)
 
-With Node:
+Apps that sign in with OAuth need only the URL `https://<your-site>/api/mcp`: add it as a custom connector in claude.ai / Claude Desktop, or run
+
 ```bash
-pnpm dev:sandbox
-# Open http://localhost:4321
+claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp   # then /mcp to sign in
 ```
 
-With Docker:
+The site asks you to log in and approve the connection, choosing the organization, the ruleset draft and `read` or `edit` access. For clients without OAuth, open **Organizer → Remote MCP**, pick the ruleset, and create a token (`edit` or `read`, up to 90 days). The token is shown once together with the command for your client:
+
 ```bash
-RBD_WORKSPACE_PATH=./examples/sample-league docker compose up --build
-# Open http://localhost:4321
+claude mcp add --transport http rbd-night-league-main https://<your-site>/api/mcp \
+  --header "Authorization: Bearer rbd_mcp_..."
 ```
 
-Both `rbd serve` (`--host 127.0.0.1`) and `docker compose up` (`127.0.0.1:4321`) bind to loopback by default, and non-loopback IP addresses in `Host` are rejected unless listed in `RBD_ALLOWED_HOSTS`. To opt in to LAN access (only on trusted networks, since the sandbox has no authentication and can edit workspace files):
-```bash
-# Docker (or set RBD_BIND_ADDRESS=<lan-ip> to bind only to a specific interface)
-RBD_BIND_ADDRESS=0.0.0.0 RBD_ALLOWED_HOSTS=<lan-ip> docker compose up
+The agent edits a shared, persistent draft of that ruleset on the server (the first edit starts it from the live version). When it looks right, press **Load into publish form** on the same tab, preview the review, and publish. See [Remote MCP](docs/remote-mcp.md).
 
-# Node
+### 3. Work Locally (optional): Studio, stdio MCP and CLI
+
+Run the local studio against a folder (Node.js 22+):
+```bash
+pnpm dev:sandbox                       # examples/sample-league on http://localhost:4321
+pnpm rbd serve ./my-league             # or your own balancing folder
+```
+
+`rbd serve` binds to loopback (`--host 127.0.0.1`) by default, and non-loopback IP addresses in `Host` are rejected unless listed in `RBD_ALLOWED_HOSTS`. To opt in to LAN access (only on trusted networks, since the local studio has no authentication and can edit workspace files):
+```bash
 RBD_ALLOWED_HOSTS=<lan-ip> pnpm rbd serve ./examples/sample-league --host 0.0.0.0
 ```
 
-Connect an LLM agent (such as Claude Code or Cursor) to edit balancing in natural language:
+Connect an LLM agent to a local folder over stdio (no server needed):
 ```bash
-# HTTP MCP (when Docker or `rbd serve` is running on port 4321)
+claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp ./examples/sample-league
+# While `rbd serve` runs, its HTTP endpoint works too:
 claude mcp add --transport http rbd-sandbox http://localhost:4321/mcp
-
-# Or stdio MCP directly against any local balancing directory
-pnpm rbd mcp ./examples/sample-league
 ```
 
-### 3. CLI (`rbd`) Commands
+### 4. CLI (`rbd`) Commands
 
 ```bash
 pnpm rbd init ./my-league --slug my-league --name "My DbD League"
@@ -101,7 +107,7 @@ pnpm rbd export ./examples/sample-league --format markdown --locale ja --out rul
 pnpm rbd import-bbd ./legacy-preset.json --out ./migrated-league
 ```
 
-### 4. Run Cloudflare Production Stack Locally
+### 5. Run Cloudflare Production Stack Locally
 
 ```bash
 cp .env.example apps/api/.dev.vars
@@ -111,7 +117,7 @@ pnpm dev:api
 pnpm dev:web
 ```
 
-### 5. Optional: Sync External WebP Game Iconography
+### 6. Optional: Sync External WebP Game Iconography
 
 To keep the repository MIT-clean, binary game icons are gitignored and procedural DbD SVG emblems are rendered automatically as fallbacks. To use the game's icons instead:
 
@@ -120,7 +126,7 @@ git clone --depth 1 https://github.com/shenapse/dbd-assets.git ../dbd-assets
 pnpm assets:sync --from-dir ../dbd-assets   # add --dry-run to preview
 ```
 
-Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` or a Docker build to include them. Survivors, maps and event-only entities are skipped.
+Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` to include them. Survivors, maps and event-only entities are skipped.
 
 The sync also copies each Killer's full-body portrait to `killers/portrait/`, cropping its transparent margins. Build Sheets show it left of the build: beside a Solo Killer build, or beside a Solo Survivor or Survivor Squad build that names the Killer faced. Without the portrait, the sheet keeps its plain layout.
 

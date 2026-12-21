@@ -1,6 +1,6 @@
 # Ready by Daylight — Multi-File YAML Balancing Schema (`v2`)
 
-This document defines the human-readable, Git-manageable multi-file YAML schema used by organizers, the Local Docker Sandbox, the `rbd` CLI/MCP server, and the Production compiler. [Balancing rules for tournament organizers](balancing-rules.md) explains the rules in plain terms; this document is the file reference.
+This document defines the human-readable, Git-manageable multi-file YAML schema used by organizers, the local sandbox, the `rbd` CLI, the MCP servers (Remote MCP and local stdio), and the Production compiler. [Balancing rules for tournament organizers](balancing-rules.md) explains the rules in plain terms; this document is the file reference.
 
 ---
 

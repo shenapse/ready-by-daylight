@@ -30,7 +30,12 @@ import type {
   GitHubSyncRunDetail,
   GitHubSyncStatus,
   GitHubTrigger,
+  CreatedMcpToken,
+  McpAccess,
+  McpTokenListResponse,
+  OAuthRequestDetails,
   OrgDetailsResponse,
+  RulesetDraftStatus,
   OrgInviteItem,
   OrgRequestItem,
   OrgRequestStatus,
@@ -296,10 +301,13 @@ export function devLogin(
 export function discordAuthUrl(
   purpose: 'login' | 'reconfirm' | 'guild' = 'login',
   guildId?: string,
+  /** For `login`: the same-site page to return to, such as the OAuth consent page. */
+  returnTo?: string,
 ): string {
   const params = new URLSearchParams();
   if (purpose !== 'login') params.set('purpose', purpose);
   if (guildId) params.set('guildId', guildId.trim());
+  if (returnTo) params.set('returnTo', returnTo);
   const query = params.toString();
   return `/api/auth/discord${query ? `?${query}` : ''}`;
 }
@@ -887,4 +895,70 @@ export function getSandboxWsUrl(): string {
   if (typeof window === 'undefined') return 'ws://localhost:4321/ws';
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws`;
+}
+
+// ---------------------------------------------------------------------------
+// Remote MCP tokens and drafts
+// ---------------------------------------------------------------------------
+
+const orgBase = (orgSlug: string) => `/api/orgs/${encodeURIComponent(orgSlug)}`;
+const draftBase = (orgSlug: string, rulesetSlug: string) =>
+  `${orgBase(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/draft`;
+
+export function listMcpTokens(orgSlug: string): Promise<McpTokenListResponse> {
+  return requestJson(`${orgBase(orgSlug)}/mcp-tokens`);
+}
+
+export function createMcpToken(
+  orgSlug: string,
+  payload: { rulesetSlug: string; access: McpAccess; name: string; expiresInDays: number },
+): Promise<CreatedMcpToken> {
+  return requestJson(`${orgBase(orgSlug)}/mcp-tokens`, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function revokeMcpToken(orgSlug: string, tokenId: string): Promise<{ ok: true }> {
+  return requestJson(`${orgBase(orgSlug)}/mcp-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' });
+}
+
+export async function getRulesetDraft(orgSlug: string, rulesetSlug: string): Promise<RulesetDraftStatus | null> {
+  return (await requestJson<{ draft: RulesetDraftStatus | null }>(draftBase(orgSlug, rulesetSlug))).draft;
+}
+
+export function getRulesetDraftFiles(
+  orgSlug: string,
+  rulesetSlug: string,
+): Promise<{ revision: number; files: BalancingFileMap }> {
+  return requestJson(`${draftBase(orgSlug, rulesetSlug)}/files`);
+}
+
+export async function resetRulesetDraft(orgSlug: string, rulesetSlug: string): Promise<RulesetDraftStatus> {
+  return (
+    await requestJson<{ draft: RulesetDraftStatus }>(`${draftBase(orgSlug, rulesetSlug)}/reset`, { method: 'POST' })
+  ).draft;
+}
+
+export function discardRulesetDraft(orgSlug: string, rulesetSlug: string): Promise<{ ok: true }> {
+  return requestJson(draftBase(orgSlug, rulesetSlug), { method: 'DELETE' });
+}
+
+// ---------------------------------------------------------------------------
+// Remote MCP OAuth consent
+// ---------------------------------------------------------------------------
+
+export function getOAuthRequest(request: string): Promise<OAuthRequestDetails> {
+  return requestJson(`/api/oauth/requests?request=${encodeURIComponent(request)}`);
+}
+
+export function approveOAuthRequest(payload: {
+  request: string;
+  orgSlug: string;
+  rulesetSlug: string;
+  access: McpAccess;
+  expiresInDays: number;
+}): Promise<{ redirectTo: string }> {
+  return requestJson('/api/oauth/requests/approve', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function denyOAuthRequest(request: string): Promise<{ redirectTo: string }> {
+  return requestJson('/api/oauth/requests/deny', { method: 'POST', body: JSON.stringify({ request }) });
 }

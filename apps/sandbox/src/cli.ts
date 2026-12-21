@@ -16,16 +16,19 @@ import {
   SAFE_SLUG,
   type ValidationDiagnostic,
 } from '@rbd/core';
-import { CATEGORIES, formatCheck, formatPublicationReview, formatRulesetDiff } from './diff-text.js';
-import { SandboxError } from './errors.js';
-import { runMcpStdioServer } from './mcp.js';
 import {
+  CATEGORIES,
   diagnosticsSummary,
-  explainKiller,
   type ExplainedCategory,
+  explainKiller,
+  formatCheck,
   formatDiagnostic,
+  formatPublicationReview,
+  formatRulesetDiff,
   type KillerExplanation,
-} from './queries.js';
+  SandboxError,
+} from '@rbd/mcp';
+import { runMcpStdioServer } from './mcp.js';
 import { SANDBOX_DEFAULT_PORT, startSandboxServer } from './server.js';
 import { readWorkspaceFromDisk, SandboxWorkspaceManager, writeWorkspaceToDisk } from './workspace.js';
 

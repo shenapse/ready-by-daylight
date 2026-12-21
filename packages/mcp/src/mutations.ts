@@ -16,7 +16,7 @@ import {
 import { z } from 'zod/v4';
 import { parseInput, SandboxError } from './errors.js';
 import { diagnosticsSummary } from './queries.js';
-import type { SandboxWorkspaceManager } from './workspace.js';
+import type { McpWorkspace } from './workspace.js';
 
 const scope = z
   .discriminatedUnion('kind', [
@@ -180,7 +180,7 @@ export const MUTATIONS = {
 
 export type MutationType = keyof typeof MUTATIONS;
 
-export async function runMutation(manager: SandboxWorkspaceManager, type: string, input: unknown) {
+export async function runMutation(manager: McpWorkspace, type: string, input: unknown) {
   if (!Object.hasOwn(MUTATIONS, type)) {
     throw new SandboxError(400, 'invalid_request', `type must be one of: ${Object.keys(MUTATIONS).join(', ')}`);
   }

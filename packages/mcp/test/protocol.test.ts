@@ -1,0 +1,93 @@
+import { type BalancingFileMap, compileRuleset, createStarterWorkspace, normalizeFileMap } from '@rbd/core';
+import { describe, expect, it } from 'vitest';
+import {
+  changedPaths,
+  handleMcpJsonRpc,
+  LOCAL_MCP_PROFILE,
+  type McpServerProfile,
+  type McpWorkspace,
+  type WorkspaceSnapshot,
+} from '../src/index.js';
+
+/** The smallest host: files in memory. Shows that the tools need no file system or network. */
+function memoryWorkspace(initial: BalancingFileMap): McpWorkspace & { files: () => BalancingFileMap } {
+  let files = initial;
+  let revision = 1;
+  const baseline = compileRuleset(initial).ruleset;
+  const snapshot = (): WorkspaceSnapshot => {
+    const compileResult = compileRuleset(files);
+    return {
+      dirPath: 'memory://test',
+      files,
+      compileResult,
+      lastGoodRuleset: compileResult.ruleset,
+      baselineRuleset: baseline,
+      revision,
+      updatedAt: new Date(0).toISOString(),
+    };
+  };
+  return {
+    files: () => files,
+    refresh: async () => snapshot(),
+    applyMutation: async (mutator) => {
+      const next = normalizeFileMap(mutator(files));
+      const changedFiles = changedPaths(files, next);
+      files = next;
+      revision += 1;
+      return { changedFiles, snapshot: snapshot() };
+    },
+  };
+}
+
+const READ_ONLY: McpServerProfile = {
+  serverInfo: { name: 'test', title: 'Test', version: '0' },
+  saves: 'nowhere',
+  baseline: 'the test baseline',
+  allowMutations: false,
+  context: 'Context line for the test.',
+};
+
+async function rpc(workspace: McpWorkspace, method: string, params: unknown, profile?: McpServerProfile) {
+  const response = (await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method, params }, workspace, profile)) as any;
+  return response;
+}
+
+describe('@rbd/mcp', () => {
+  it('edits any workspace implementation with the shared tools', async () => {
+    const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+    const { result } = await rpc(workspace, 'tools/call', {
+      name: 'mutate_entity_rule',
+      arguments: { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: ['dead_hard'] },
+    });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ ok: true, changedFiles: ['general.yaml'], revision: 2 });
+    expect(workspace.files()['general.yaml']).toContain('dead_hard');
+
+    const diff = await rpc(workspace, 'tools/call', { name: 'diff_workspace', arguments: {} });
+    expect(JSON.parse(diff.result.content[0].text).hasChanges).toBe(true);
+
+    const tools = (await rpc(workspace, 'tools/list', {})).result.tools;
+    const diffTool = tools.find((tool: { name: string }) => tool.name === 'diff_workspace');
+    expect(diffTool.description).toContain(LOCAL_MCP_PROFILE.baseline);
+  });
+
+  it('hides and refuses mutations for a read-only profile', async () => {
+    const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+    const init = await rpc(workspace, 'initialize', { protocolVersion: '2025-06-18' }, READ_ONLY);
+    expect(init.result.serverInfo.name).toBe('test');
+    expect(init.result.instructions).toContain('Context line for the test.');
+    expect(init.result.instructions).toMatch(/read-only/);
+
+    const tools = (await rpc(workspace, 'tools/list', {}, READ_ONLY)).result.tools as { name: string; description: string }[];
+    expect(tools.some((tool) => tool.name.startsWith('mutate_'))).toBe(false);
+    expect(tools.find((tool) => tool.name === 'diff_workspace')!.description).toContain('the test baseline');
+
+    const refused = await rpc(
+      workspace,
+      'tools/call',
+      { name: 'mutate_killer_tier', arguments: { killerSlug: 'the_nurse', tierSlug: null } },
+      READ_ONLY,
+    );
+    expect(refused.error.message).toMatch(/read-only/);
+    expect(workspace.files()).toEqual(createStarterWorkspace({ slug: 'memo' }));
+  });
+});

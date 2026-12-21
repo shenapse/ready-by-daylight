@@ -6,6 +6,7 @@
     "paths": {
       "@rbd/catalog": ["../../packages/catalog/src/index.ts"],
       "@rbd/core": ["../../packages/core/src/index.ts"],
+      "@rbd/mcp": ["../../packages/mcp/src/index.ts"],
       // Only @rbd/core depends on `yaml`, so it cannot be resolved from here either.
       "yaml": ["../../packages/core/node_modules/yaml/browser/index.js"]
     }

@@ -12,6 +12,7 @@
   "dependencies": {
     "@rbd/catalog": "workspace:*",
     "@rbd/core": "workspace:*",
+    "@rbd/mcp": "workspace:*",
     "fflate": "^0.8.2",
     "hono": "^4.7.2",
     "zod": "^3.24.2"

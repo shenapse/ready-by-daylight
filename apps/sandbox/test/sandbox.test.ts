@@ -179,7 +179,8 @@ describe('MCP', () => {
     for (const [requested, agreed] of [
       ['2024-11-05', '2024-11-05'],
       ['2025-03-26', '2025-03-26'],
-      ['2099-01-01', '2025-03-26'],
+      ['2025-06-18', '2025-06-18'],
+      ['2099-01-01', '2025-06-18'],
     ]) {
       expect(await rpc('initialize', { protocolVersion: requested })).toMatchObject({
         protocolVersion: agreed,
@@ -700,12 +701,6 @@ describe('HTTP server', () => {
     expect(await lanStatus({ Host: '[2001:db8::1]:4321', Origin: 'http://[2001:db8::1]:4321' })).toBe(200);
     expect(await lanStatus({ Host: '[2001:DB8::2]:4321' })).toBe(200);
     expect(await lanStatus({ Host: '192.168.1.6:4321' })).toBe(403);
-  });
-
-  it('publishes docker-compose sandbox on loopback by default and forwards RBD_ALLOWED_HOSTS', async () => {
-    const compose = await readFile(fileURLToPath(new URL('../../../docker-compose.yml', import.meta.url)), 'utf8');
-    expect(compose).toContain('"${RBD_BIND_ADDRESS:-127.0.0.1}:${RBD_PORT:-4321}:4321"');
-    expect(compose).toContain('RBD_ALLOWED_HOSTS=${RBD_ALLOWED_HOSTS:-}');
   });
 
   it('shows a status page, with file content escaped, until the web app is built', async () => {

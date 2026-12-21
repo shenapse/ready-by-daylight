@@ -1,14 +1,14 @@
 import { chown, lstat, mkdir, readdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import {
-  type BalancingFileMap,
-  type CompiledRuleset,
-  type CompileResult,
-  compileRuleset,
-  normalizeFileMap,
-} from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, normalizeFileMap } from '@rbd/core';
 import { type FSWatcher, watch } from 'chokidar';
-import { SandboxError } from './errors.js';
+import {
+  changedPaths,
+  type McpWorkspace,
+  type MutationOutcome,
+  SandboxError,
+  type WorkspaceSnapshot,
+} from '@rbd/mcp';
 
 const WATCH_DEBOUNCE_MS = 50;
 
@@ -149,7 +149,7 @@ async function resolveInside(root: string, path: string): Promise<string> {
   return target;
 }
 
-/** In Docker the server runs as root; give new files to whoever owns the mounted workspace. */
+/** When the server runs as root (such as under sudo), give new files to whoever owns the workspace. */
 async function ownerAdopter(root: string): Promise<(path: string) => Promise<void>> {
   if (process.getuid?.() !== 0) return async () => {};
   const { uid, gid } = await stat(root);
@@ -159,35 +159,7 @@ async function ownerAdopter(root: string): Promise<(path: string) => Promise<voi
   };
 }
 
-function changedPaths(before: BalancingFileMap, after: BalancingFileMap): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((path) => before[path] !== after[path])
-    .sort();
-}
-
-// ---------------------------------------------------------------------------
-// Live workspace
-// ---------------------------------------------------------------------------
-
-export interface WorkspaceSnapshot {
-  dirPath: string;
-  files: BalancingFileMap;
-  compileResult: CompileResult;
-  /** The newest ruleset that compiled, kept while the files on disk have errors. */
-  lastGoodRuleset: CompiledRuleset | null;
-  /** What diffs compare against: the first ruleset that compiled, or the latest manual snapshot. */
-  baselineRuleset: CompiledRuleset | null;
-  /** Increases with every change. */
-  revision: number;
-  /** ISO 8601. */
-  updatedAt: string;
-}
-
-export interface MutationOutcome {
-  /** Files the mutation created, edited or deleted. */
-  changedFiles: string[];
-  snapshot: WorkspaceSnapshot;
-}
+export type { MutationOutcome, WorkspaceSnapshot };
 
 export type WorkspaceListener = (snapshot: WorkspaceSnapshot) => void;
 
@@ -195,7 +167,7 @@ export type WorkspaceListener = (snapshot: WorkspaceSnapshot) => void;
  * Keeps a compiled view of a workspace directory. Files on disk are the source of truth: mutations
  * start from a fresh read, so they never overwrite an edit the watcher has not delivered yet.
  */
-export class SandboxWorkspaceManager {
+export class SandboxWorkspaceManager implements McpWorkspace {
   #snapshot: WorkspaceSnapshot;
   readonly #listeners = new Set<WorkspaceListener>();
   #watcher: FSWatcher | undefined;

@@ -19,6 +19,7 @@ import {
   Eye,
   FileJson,
   Flame,
+  Bot,
   GitBranch,
   Link2,
   Loader2,
@@ -42,6 +43,7 @@ import {
 import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
 import { GitHubSyncPanel, readGitHubRedirectOrg } from '../components/GitHubSyncPanel';
 import { OrganizerGuide } from '../components/OrganizerGuide';
+import { RemoteMcpPanel } from '../components/RemoteMcpPanel';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
 import { SearchInput } from '../components/SearchInput';
@@ -92,7 +94,7 @@ function fromDateTimeLocalValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-type OrgTab = 'publish' | 'hotfix' | 'visibility' | 'collaborators' | 'github';
+type OrgTab = 'publish' | 'mcp' | 'hotfix' | 'visibility' | 'collaborators' | 'github';
 
 type HotfixField =
   | 'disabledKillers'
@@ -400,6 +402,17 @@ export function OrganizerPage(): React.JSX.Element {
       setStagedFileName('');
       setLocalUnpackError(errorMessage(err, 'Invalid ZIP bundle.'));
     }
+  };
+
+  /** A Remote MCP draft goes through the same preview, review and publication as an uploaded zip. */
+  const handleLoadDraft = (rulesetSlug: string, files: BalancingFileMap, revision: number) => {
+    setLocalUnpackError(null);
+    setPreviewResult(null);
+    setPubRulesetSlug(rulesetSlug);
+    setStagedFiles(files);
+    setStagedFileName(t('organizer.mcp.stagedName', { ruleset: rulesetSlug, revision }));
+    setOrgTab('publish');
+    showToast(t('organizer.mcp.loaded'), 'success');
   };
 
   const handlePreviewBundle = async () => {
@@ -1046,6 +1059,7 @@ export function OrganizerPage(): React.JSX.Element {
                 {(
                   [
                     { id: 'publish', icon: Upload, label: t('organizer.publish.heading') },
+                    { id: 'mcp', icon: Bot, label: t('organizer.mcp.tab') },
                     { id: 'hotfix', icon: Flame, label: t('organizer.hotfix.heading') },
                     { id: 'visibility', icon: Eye, label: t('organizer.visibility.heading') },
                     { id: 'collaborators', icon: Users, label: t('organizer.invites.heading') },
@@ -1860,6 +1874,14 @@ export function OrganizerPage(): React.JSX.Element {
               )}
 
               {/* TAB 5: GITHUB APP READ-ONLY SYNC */}
+              {orgTab === 'mcp' && (
+                <RemoteMcpPanel
+                  orgSlug={orgDetails.org.slug}
+                  rulesetSlugs={orgDetails.rulesets.map((rs) => rs.slug)}
+                  onLoadDraft={handleLoadDraft}
+                />
+              )}
+
               {orgTab === 'github' && (
                 <GitHubSyncPanel
                   orgSlug={orgDetails.org.slug}

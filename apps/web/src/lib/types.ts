@@ -570,3 +570,85 @@ export interface GitHubSyncStatus {
   links: GitHubLink[];
   grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
 }
+
+// ---------------------------------------------------------------------------
+// Remote MCP (draft editing over MCP; never publishes)
+// ---------------------------------------------------------------------------
+
+export type McpAccess = 'read' | 'edit';
+
+export interface McpTokenItem {
+  id: string;
+  name: string;
+  rulesetSlug: string;
+  access: McpAccess;
+  /** `token`: created on this page. `oauth`: a connection approved for an app such as claude.ai. */
+  kind: 'token' | 'oauth';
+  /** The first characters of the token, to tell tokens apart; `null` for OAuth connections. */
+  tokenPrefix: string | null;
+  userId: string;
+  username: string | null;
+  createdAt: number;
+  expiresAt: number;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+}
+
+export interface McpTokenListResponse {
+  /** Where agents connect, such as `https://example.com/api/mcp`. */
+  endpoint: string;
+  /** Apps can connect with OAuth: only the endpoint URL is needed. */
+  oauth: boolean;
+  canManage: boolean;
+  tokens: McpTokenItem[];
+}
+
+/** What the OAuth consent page shows about a pending Remote MCP authorization. */
+export interface OAuthRequestDetails {
+  client: {
+    id: string;
+    name: string;
+    uri: string | null;
+    /** The domain that published the client's metadata document; `null` for self-registered clients. */
+    verifiedDomain: string | null;
+  };
+  redirect: { uri: string; host: string; loopback: boolean };
+  scopes: McpAccess[];
+  resource: string;
+  maxDays: number;
+  suspended: boolean;
+  organizations: Array<{
+    slug: string;
+    name: string;
+    role: OrgRole;
+    suspended: boolean;
+    rulesetSlugs: string[];
+  }>;
+}
+
+export interface CreatedMcpToken {
+  token: string;
+  endpoint: string;
+  mcpToken: McpTokenItem;
+}
+
+export interface RulesetDraftStatus {
+  rulesetSlug: string;
+  revision: number;
+  fileCount: number;
+  createdAt: number;
+  updatedAt: number;
+  updatedVia: 'create' | 'mcp' | 'reset';
+  updatedBy: string | null;
+  baseVersionTag: string | null;
+  liveVersionTag: string | null;
+  /** Another version became live after the draft started from its base. */
+  behindLive: boolean;
+  /** Whether publishing the draft would change anything. */
+  hasChanges: boolean;
+  ok: boolean;
+  errorCount: number;
+  warningCount: number;
+  diagnostics: ValidationDiagnostic[];
+  review: { newlyAllowedCount: number; relaxedComboCount: number; relaxedLimitCount: number } | null;
+}

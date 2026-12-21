@@ -11,22 +11,27 @@ import { bodyLimit } from 'hono/body-limit';
 import { getMimeType } from 'hono/utils/mime';
 import type { WSContext } from 'hono/ws';
 import { z } from 'zod/v4';
-import { parseInput, reportError, SandboxError } from './errors.js';
-import { handleMcpJsonRpc, MCP_PROTOCOL_VERSIONS, MCP_SERVER_INFO, mcpParseError } from './mcp.js';
-import { runMutation } from './mutations.js';
 import {
   checkBuild,
   checkBuildSchema,
   diffFromBaseline,
   diffWorkspace,
-  reviewFromBaseline,
   explainKiller,
   explainSchema,
   exportRulebook,
+  handleMcpJsonRpc,
   isUsingLastGood,
   localeSchema,
+  MCP_PROTOCOL_VERSIONS,
+  MCP_SERVER_INFO,
+  mcpParseError,
+  parseInput,
+  reportError,
   requireCompiled,
-} from './queries.js';
+  reviewFromBaseline,
+  runMutation,
+  SandboxError,
+} from '@rbd/mcp';
 import { renderStatusPage } from './status-page.js';
 import type { SandboxWorkspaceManager, WorkspaceSnapshot } from './workspace.js';
 

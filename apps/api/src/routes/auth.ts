@@ -132,9 +132,13 @@ function factsFrom(profile: DiscordUser, now: number): DiscordFacts {
   };
 }
 
+/** Pages a login may return to: the OAuth consent page (Remote MCP) and the Organizer page. */
+const RETURN_TO = /^\/(oauth\/consent|organizer)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
+
 const startSchema = z.object({
   purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),
   guildId: z.string().optional(),
+  returnTo: z.string().max(3000).regex(RETURN_TO).optional(),
 });
 
 const devLoginSchema = z.object({
@@ -224,7 +228,7 @@ const redirectWith = (c: AppContext, result: string) =>
 
 export const authRoutes = new Hono<AppEnv>()
   .get('/discord', async (c) => {
-    const { purpose, guildId } = parseWith(startSchema, c.req.query());
+    const { purpose, guildId, returnTo } = parseWith(startSchema, c.req.query());
     const { clientId, redirectUri } = discordConfig(c);
     let sub: string | undefined;
     if (purpose !== 'login') {
@@ -239,6 +243,7 @@ export const authRoutes = new Hono<AppEnv>()
       nonce: state,
       purpose,
       ...(purpose === 'guild' && { gid: guildId }),
+      ...(purpose === 'login' && returnTo && { ret: returnTo }),
     });
     const url = new URL('https://discord.com/oauth2/authorize');
     url.search = new URLSearchParams({
@@ -281,7 +286,7 @@ export const authRoutes = new Hono<AppEnv>()
         now,
       );
       await issueCookie(c, 'session', user.id);
-      return c.redirect('/organizer');
+      return c.redirect(claims.ret && RETURN_TO.test(claims.ret) ? claims.ret : '/organizer');
     }
 
     // Re-confirmation: the session must still be the user who started it, and Discord must answer

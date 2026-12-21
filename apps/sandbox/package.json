@@ -16,6 +16,7 @@
     "@hono/node-ws": "^1.1.2",
     "@rbd/catalog": "workspace:*",
     "@rbd/core": "workspace:*",
+    "@rbd/mcp": "workspace:*",
     "chokidar": "^4.0.3",
     "fflate": "^0.8.2",
     "hono": "^4.7.2",

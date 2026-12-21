@@ -28,6 +28,7 @@ import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
 import { OrganizerPage } from './pages/OrganizerPage';
+import { OAuthConsentPage } from './pages/OAuthConsentPage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
 
 const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
@@ -361,6 +362,12 @@ const organizerRoute = createRoute({
   component: OrganizerPage,
 });
 
+const oauthConsentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/oauth/consent',
+  component: OAuthConsentPage,
+});
+
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin',
@@ -375,6 +382,7 @@ const routeTree = rootRoute.addChildren([
   eventCrafterRoute,
   sandboxRoute,
   organizerRoute,
+  oauthConsentRoute,
   adminRoute,
 ]);
 

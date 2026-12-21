@@ -2,7 +2,7 @@ const encoder = new TextEncoder();
 
 export interface TokenClaims {
   /** What the token is for. A human-check token must never be accepted as a login, or vice versa. */
-  typ: 'session' | 'human' | 'oauth' | 'github';
+  typ: 'session' | 'human' | 'oauth' | 'github' | 'mcp_authorize';
   /** User ID for session tokens; for OAuth state, the user that a re-confirmation is bound to. */
   sub?: string;
   /** OAuth state: the random `state` parameter sent to Discord. */
@@ -13,10 +13,25 @@ export interface TokenClaims {
   gid?: string;
   /** GitHub authorization state: the organization (slug) that the repository grant is for. */
   org?: string;
+  /** Discord login state: the same-site path to return to afterwards. */
+  ret?: string;
+  /** A validated MCP authorization request, waiting for the person's consent. */
+  req?: McpAuthorizationRequest;
   /** Epoch seconds. */
   iat: number;
   /** Epoch seconds. */
   exp: number;
+}
+
+export interface McpAuthorizationRequest {
+  clientId: string;
+  redirectUri: string;
+  /** The client's `state`, returned unchanged. */
+  state?: string;
+  codeChallenge: string;
+  /** The access the client asked for; the person may grant less. */
+  scopes: Array<'read' | 'edit'>;
+  resource: string;
 }
 
 const toBase64Url = (bytes: Uint8Array): string =>

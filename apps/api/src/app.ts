@@ -9,6 +9,8 @@ import { authRoutes } from './routes/auth.js';
 import { devRoutes } from './routes/dev.js';
 import { eventRoutes } from './routes/events.js';
 import { githubOrgRoutes, githubRoutes } from './routes/github.js';
+import { mcpOrgRoutes, mcpRoutes } from './routes/mcp.js';
+import { oauthRoutes, wellKnownRoutes } from './routes/oauth.js';
 import { organizerRoutes } from './routes/organizer.js';
 import { publicRoutes } from './routes/public.js';
 import type { AppContext, AppDeps, AppEnv } from './types.js';
@@ -53,6 +55,9 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
     c.header('X-Robots-Tag', 'noindex, nofollow, noai, noimageai');
   });
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'));
+  // OAuth discovery for Remote MCP (RFC 9728, RFC 8414).
+  app.route('/.well-known', wellKnownRoutes);
+  app.all('/.well-known/*', (c) => errorResponse(notFound('Document'), c));
 
   app.use('/api/*', async (c, next) => {
     await next();
@@ -75,6 +80,9 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/api/events', eventRoutes);
   app.route('/api/github', githubRoutes);
   app.route('/api/orgs', githubOrgRoutes);
+  app.route('/api/orgs', mcpOrgRoutes);
+  app.route('/api/mcp', mcpRoutes);
+  app.route('/api/oauth', oauthRoutes);
   app.route('/api', organizerRoutes);
   app.all('/api/*', () => {
     throw notFound('Route');

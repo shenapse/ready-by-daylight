@@ -447,15 +447,17 @@ cd ready-by-daylight
 pnpm install
 pnpm dev:sandbox            # http://localhost:4321 (examples/sample-league)
 
-# Or with Docker, against your own balancing folder
-RBD_WORKSPACE_PATH=./my-league docker compose up --build`;
+# Or against your own balancing folder
+pnpm rbd serve ./my-league`;
 
+  // Local MCP: stdio against a folder (no server needed), or HTTP while `rbd serve` runs.
+  const claudeStdioCmd = `# Run inside the ready-by-daylight checkout
+claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
   const claudeHttpCmd = `claude mcp add --transport http rbd-sandbox ${sandboxOrigin}/mcp`;
-  const claudeStdioCmd = `npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
   const cursorJson = JSON.stringify(
     {
       mcpServers: {
-        'rbd-sandbox': {
+        'rbd-local': {
           command: 'npx',
           args: ['tsx', 'apps/sandbox/src/cli.ts', 'mcp', '/path/to/balancing'],
         },
@@ -1155,31 +1157,40 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
       {/* LLM & MCP SETUP */}
       {activeTab === 'mcp' && (
         <div className="space-y-4">
+          <div className="rounded-2xl border border-sky-500/35 bg-sky-950/20 p-4 text-sm text-sky-100">
+            <p className="font-semibold">{t('sandbox.mcp.remoteTitle')}</p>
+            <p className="mt-1 text-xs leading-relaxed text-sky-100/85">{t('sandbox.mcp.remoteBody')}</p>
+            <button
+              type="button"
+              onClick={() => void navigate({ to: '/organizer' })}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+            >
+              {t('sandbox.mcp.openOrganizer')}
+            </button>
+          </div>
+          <p className="text-xs leading-relaxed text-slate-400">
+            {isDemo ? t('sandbox.demo.mcpNotice') : t('sandbox.mcp.localBody')}
+          </p>
           {isDemo && (
-            <>
-              <p className="rounded-2xl border border-violet-500/35 bg-violet-950/20 p-4 text-sm text-violet-100">
-                {t('sandbox.demo.mcpNotice')}
-              </p>
-              <CopyCodeBlock
-                title={t('sandbox.demo.localSetup')}
-                code={localSetupCmd}
-                onCopied={() => showToast(t('common.copied'), 'success')}
-              />
-            </>
+            <CopyCodeBlock
+              title={t('sandbox.demo.localSetup')}
+              code={localSetupCmd}
+              onCopied={() => showToast(t('common.copied'), 'success')}
+            />
           )}
           <CopyCodeBlock
-            title="Claude Code — Streamable HTTP MCP"
-            code={claudeHttpCmd}
-            onCopied={() => showToast(t('common.copied'), 'success')}
-          />
-          <CopyCodeBlock
-            title="Claude Code / CLI — Stdio MCP Server"
+            title="Claude Code — local stdio MCP (rbd mcp)"
             code={claudeStdioCmd}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           <CopyCodeBlock
-            title="Cursor / Claude Desktop — mcpServers JSON"
+            title="Cursor / Claude Desktop — local stdio mcpServers JSON"
             code={cursorJson}
+            onCopied={() => showToast(t('common.copied'), 'success')}
+          />
+          <CopyCodeBlock
+            title="Claude Code — HTTP MCP of a running rbd serve"
+            code={claudeHttpCmd}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           <CopyCodeBlock

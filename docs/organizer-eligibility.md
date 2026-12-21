@@ -86,11 +86,14 @@ applications, invite creation, invite acceptance (by the invitee's role), GitHub
 linking, resuming, manual sync and approval (owners and managers, as `org_owner`/`org_manager` with
 MFA), **every automatic GitHub publication** (re-checked against the link's responsible owner or
 manager, who must still hold that role; otherwise the link pauses), publish, hotfix, non-remediation
-ruleset settings, promotion to admin, ownership transfer, representative updates.
+ruleset settings, promotion to admin, ownership transfer, representative updates, creating Remote
+MCP `edit` tokens and resetting a draft (by the member's role, without the MFA requirement, since
+drafts are never public).
 
 Always available: login, `/api/auth/me`, reading organizations/rulesets/versions/dumps, previews,
 deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites, pausing
-or unlinking GitHub links, rejecting GitHub changes, removing members, demoting admins to editors.
+or unlinking GitHub links, rejecting GitHub changes, removing members, demoting admins to editors,
+creating read-only Remote MCP tokens, revoking Remote MCP tokens, discarding a draft.
 Removing or demoting the responsible manager pauses their GitHub links until another manager resumes
 them (and becomes responsible).
 

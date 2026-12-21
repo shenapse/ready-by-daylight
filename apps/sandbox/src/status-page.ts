@@ -1,6 +1,6 @@
 import { resolveLocalizedText } from '@rbd/catalog';
 import { html, raw } from 'hono/html';
-import { diagnosticsSummary, isUsingLastGood } from './queries.js';
+import { diagnosticsSummary, isUsingLastGood } from '@rbd/mcp';
 import type { WorkspaceSnapshot } from './workspace.js';
 
 const STYLE = `

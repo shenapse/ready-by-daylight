@@ -14,6 +14,11 @@ export default defineConfig({
         target: process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:8787',
         changeOrigin: true,
       },
+      // OAuth discovery for Remote MCP is served by the Worker.
+      '/.well-known': {
+        target: process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:8787',
+        changeOrigin: true,
+      },
       '/ws': {
         target: process.env.VITE_WS_PROXY_TARGET ?? 'ws://localhost:4321',
         ws: true,

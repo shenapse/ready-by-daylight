@@ -26,6 +26,10 @@ const TOKENS = {
   github: { cookie: GITHUB_STATE_COOKIE, ttlSeconds: 10 * 60 },
 } as const;
 
+/** Where the site is reached: the public site when configured, otherwise this request's origin. */
+export const publicOrigin = (c: AppContext): string =>
+  c.env.PUBLIC_BASE_URL ? new URL(c.env.PUBLIC_BASE_URL).origin : new URL(c.req.url).origin;
+
 export const isDevelopment = (env: Env): boolean => env.APP_ENV === 'development';
 export const isDevAuthEnabled = (env: Env): boolean =>
   isDevelopment(env) && env.DEV_AUTH_BYPASS === 'true';
@@ -36,7 +40,7 @@ export const isDevAuthEnabled = (env: Env): boolean =>
 
 let developmentSecret: string | undefined;
 
-function sessionSecret(env: Env): string {
+export function sessionSecret(env: Env): string {
   if (env.SESSION_SECRET) return env.SESSION_SECRET;
   if (!isDevelopment(env)) {
     throw new ApiError(500, 'misconfigured', 'SESSION_SECRET is not set');
@@ -56,11 +60,13 @@ export const cookieOptions = (c: AppContext, maxAge: number) =>
   }) as const;
 
 /** Sets a signed cookie and returns when it expires, in epoch milliseconds. */
+type CookieType = keyof typeof TOKENS;
+
 export async function issueCookie(
   c: AppContext,
-  typ: TokenClaims['typ'],
+  typ: CookieType,
   sub?: string,
-  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'org'> = {},
+  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'org' | 'ret'> = {},
 ): Promise<number> {
   const { cookie, ttlSeconds } = TOKENS[typ];
   const iat = Math.floor(c.var.deps.now() / 1000);
@@ -70,7 +76,7 @@ export async function issueCookie(
   return exp * 1000;
 }
 
-export async function readCookie(c: AppContext, typ: TokenClaims['typ']): Promise<TokenClaims | null> {
+export async function readCookie(c: AppContext, typ: CookieType): Promise<TokenClaims | null> {
   const token = getCookie(c, TOKENS[typ].cookie);
   return token ? verifyJwt(token, sessionSecret(c.env), typ, c.var.deps.now()) : null;
 }
