@@ -11,6 +11,7 @@ import type {
 export type PlatformRole = 'user' | 'reviewer' | 'admin';
 export type OrgRole = 'owner' | 'admin' | 'editor';
 export type OrgRequestStatus = 'pending' | 'approved' | 'rejected';
+export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
 
 export interface HumanStatusResponse {
   verified: boolean;
@@ -33,6 +34,8 @@ export interface OrgMembership {
   orgSlug: string;
   orgName: string;
   orgAvatarUrl: string | null;
+  suspendedAt?: number | null;
+  suspendedReason?: string | null;
   role: OrgRole;
   joinedAt: number;
 }
@@ -74,6 +77,8 @@ export interface PublicOrgSummary {
   description?: string;
   contactUrl?: string;
   avatarUrl: string | null;
+  suspendedAt?: number | null;
+  suspendedReason?: string | null;
   createdAt?: number;
 }
 
@@ -85,6 +90,9 @@ export interface RulesetSummaryItem {
   isListed: boolean;
   allowDataDownload: boolean;
   visibility: VisibilityPolicy;
+  moderationStatus?: RulesetModerationStatus;
+  moderationReason?: string | null;
+  moderatedAt?: number | null;
   createdAt: number;
   updatedAt: number;
   latestVersionTag: string | null;
@@ -107,6 +115,8 @@ export interface OrgVersionItem extends PublicVersionSummary {
   contentHash: string;
   changelogMd: LocalizedText;
   hotfix: HotfixOverlay | null;
+  hiddenAt?: number | null;
+  hiddenReason?: string | null;
 }
 
 export interface PublicRulesetDetailResponse {
@@ -191,6 +201,28 @@ export interface AdminAuditLogItem {
   targetId: string;
   metadata: unknown;
   createdAt: number;
+}
+
+export interface AdminModerationRulesetItem extends RulesetSummaryItem {
+  moderationStatus: RulesetModerationStatus;
+  moderationReason: string | null;
+  moderatedAt: number | null;
+  versionCount: number;
+  hiddenVersionCount: number;
+}
+
+export interface AdminModerationOrgItem extends PublicOrgSummary {
+  id: string;
+  suspendedAt: number | null;
+  suspendedReason: string | null;
+  owner: {
+    id: string;
+    username: string;
+    displayName: string | null;
+  };
+  memberCount: number;
+  activeApiKeyCount: number;
+  rulesets: AdminModerationRulesetItem[];
 }
 
 export interface SandboxStateResponse {

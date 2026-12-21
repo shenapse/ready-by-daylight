@@ -1,10 +1,20 @@
 import type { D1Result } from '@cloudflare/workers-types';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { auditStatement, isUniqueViolation, orgJson, orgRequestJson, userJson } from '../db.js';
+import {
+  auditStatement,
+  isUniqueViolation,
+  orgAdminJson,
+  orgJson,
+  orgRequestJson,
+  rulesetModerationJson,
+  userJson,
+  versionJson,
+} from '../db.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import { requirePlatformRole } from '../middleware.js';
-import type { AppEnv, OrgRequestRow, OrgRow, UserRow } from '../types.js';
+import { listVersions } from '../rulesets.js';
+import type { AppEnv, OrgRequestRow, OrgRow, RulesetRow, UserRow, VersionRow } from '../types.js';
 
 const reviewSchema = z
   .object({
@@ -17,6 +27,34 @@ const reviewSchema = z
   });
 
 const roleSchema = z.object({ platformRole: z.enum(['user', 'reviewer', 'admin']) });
+
+const suspendOrgSchema = z.object({
+  reason: z.string().trim().min(1).max(2000),
+});
+
+const optionalReasonSchema = z.object({
+  reason: z.string().trim().max(2000).default(''),
+});
+
+const rulesetModerationSchema = z
+  .object({
+    status: z.enum(['active', 'unlisted', 'hidden']),
+    reason: z.string().trim().max(2000).default(''),
+  })
+  .refine(({ status, reason }) => status === 'active' || reason !== '', {
+    path: ['reason'],
+    message: 'Provide a reason when unlisting or hiding a ruleset',
+  });
+
+const versionModerationSchema = z
+  .object({
+    hidden: z.boolean(),
+    reason: z.string().trim().max(2000).default(''),
+  })
+  .refine(({ hidden, reason }) => !hidden || reason !== '', {
+    path: ['reason'],
+    message: 'Provide a reason when hiding a version',
+  });
 
 /** Mounted at `/api/admin`. */
 export const adminRoutes = new Hono<AppEnv>()
@@ -172,6 +210,302 @@ export const adminRoutes = new Hono<AppEnv>()
       now,
     }).run();
     return c.json({ user: userJson(updated) });
+  })
+
+  .get('/organizations', async (c) => {
+    await requirePlatformRole(c, 'admin');
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const [orgsRes, rulesetsRes] = await Promise.all([
+      db
+        .prepare(
+          `SELECT o.*, u.discord_username AS owner_username,
+                  u.discord_display_name AS owner_display_name,
+                  (SELECT COUNT(*) FROM org_members m WHERE m.org_id = o.id) AS member_count,
+                  (SELECT COUNT(*) FROM org_api_keys k
+                   WHERE k.org_id = o.id AND k.revoked_at IS NULL AND k.expires_at > ?1)
+                    AS active_api_key_count
+           FROM organizations o
+           JOIN users u ON u.id = o.owner_user_id
+           ORDER BY o.created_at DESC`,
+        )
+        .bind(now)
+        .all<
+          OrgRow & {
+            owner_username: string;
+            owner_display_name: string | null;
+            member_count: number;
+            active_api_key_count: number;
+          }
+        >(),
+      db
+        .prepare(
+          `SELECT r.*,
+                  (SELECT v.version_tag FROM ruleset_versions v WHERE v.id = r.latest_version_id)
+                    AS latest_version_tag,
+                  (SELECT COUNT(*) FROM ruleset_versions v WHERE v.ruleset_id = r.id)
+                    AS version_count,
+                  (SELECT COUNT(*) FROM ruleset_versions v
+                   WHERE v.ruleset_id = r.id AND v.hidden_at IS NOT NULL)
+                    AS hidden_version_count
+           FROM rulesets r
+           ORDER BY r.updated_at DESC`,
+        )
+        .all<
+          RulesetRow & {
+            latest_version_tag: string | null;
+            version_count: number;
+            hidden_version_count: number;
+          }
+        >(),
+    ]);
+    const rulesetsByOrg = new Map<
+      string,
+      Array<
+        ReturnType<typeof rulesetModerationJson> & {
+          latestVersionTag: string | null;
+          versionCount: number;
+          hiddenVersionCount: number;
+        }
+      >
+    >();
+    for (const row of rulesetsRes.results) {
+      const list = rulesetsByOrg.get(row.org_id) ?? [];
+      list.push({
+        ...rulesetModerationJson(row),
+        latestVersionTag: row.latest_version_tag,
+        versionCount: Number(row.version_count),
+        hiddenVersionCount: Number(row.hidden_version_count),
+      });
+      rulesetsByOrg.set(row.org_id, list);
+    }
+    return c.json({
+      organizations: orgsRes.results.map((row) => ({
+        ...orgAdminJson(row),
+        owner: {
+          id: row.owner_user_id,
+          username: row.owner_username,
+          displayName: row.owner_display_name,
+        },
+        memberCount: Number(row.member_count),
+        activeApiKeyCount: Number(row.active_api_key_count),
+        rulesets: rulesetsByOrg.get(row.id) ?? [],
+      })),
+    });
+  })
+
+  .post('/organizations/:orgId/suspend', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { reason } = await readJson(c, suspendOrgSchema);
+    const db = c.env.DB;
+    const orgId = c.req.param('orgId');
+    const now = c.var.deps.now();
+
+    const results = await db.batch([
+      db
+        .prepare(
+          `UPDATE organizations
+           SET suspended_at = ?1, suspended_reason = ?2, suspended_by_user_id = ?3, updated_at = ?1
+           WHERE id = ?4 AND suspended_at IS NULL
+           RETURNING *`,
+        )
+        .bind(now, reason, admin.id, orgId),
+      db
+        .prepare(
+          `UPDATE org_api_keys SET revoked_at = ?1
+           WHERE org_id = ?2 AND revoked_at IS NULL
+             AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)
+           RETURNING id`,
+        )
+        .bind(now, orgId),
+      db
+        .prepare(
+          `UPDATE org_invites SET revoked_at = ?1
+           WHERE org_id = ?2 AND revoked_at IS NULL
+             AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)
+           RETURNING id`,
+        )
+        .bind(now, orgId),
+    ]);
+    const org = results[0]!.results[0] as OrgRow | undefined;
+    if (!org) {
+      const exists = await db.prepare('SELECT 1 FROM organizations WHERE id = ?').bind(orgId).first();
+      if (!exists) throw notFound('Organization');
+      throw new ApiError(409, 'already_suspended', 'This organization is already suspended');
+    }
+    const revokedApiKeys = results[1]!.results.length;
+    const revokedInvites = results[2]!.results.length;
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: 'org.suspend',
+      targetType: 'organization',
+      targetId: orgId,
+      metadata: { orgSlug: org.slug, reason, revokedApiKeys, revokedInvites },
+      now,
+    }).run();
+    return c.json({ org: orgAdminJson(org), revokedApiKeys, revokedInvites });
+  })
+
+  .post('/organizations/:orgId/restore', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { reason } = await readJson(c, optionalReasonSchema);
+    const db = c.env.DB;
+    const orgId = c.req.param('orgId');
+    const now = c.var.deps.now();
+
+    const org = await db
+      .prepare(
+        `UPDATE organizations
+         SET suspended_at = NULL, suspended_reason = NULL, suspended_by_user_id = NULL, updated_at = ?1
+         WHERE id = ?2 AND suspended_at IS NOT NULL
+         RETURNING *`,
+      )
+      .bind(now, orgId)
+      .first<OrgRow>();
+    if (!org) {
+      const exists = await db.prepare('SELECT 1 FROM organizations WHERE id = ?').bind(orgId).first();
+      if (!exists) throw notFound('Organization');
+      throw new ApiError(409, 'not_suspended', 'This organization is not suspended');
+    }
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: 'org.restore',
+      targetType: 'organization',
+      targetId: orgId,
+      metadata: { orgSlug: org.slug, reason },
+      now,
+    }).run();
+    return c.json({ org: orgAdminJson(org) });
+  })
+
+  .post('/organizations/:orgId/revoke-api-keys', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { reason } = await readJson(c, optionalReasonSchema);
+    const db = c.env.DB;
+    const orgId = c.req.param('orgId');
+    const now = c.var.deps.now();
+
+    const org = await db
+      .prepare('SELECT * FROM organizations WHERE id = ?')
+      .bind(orgId)
+      .first<OrgRow>();
+    if (!org) throw notFound('Organization');
+    const { results } = await db
+      .prepare(
+        'UPDATE org_api_keys SET revoked_at = ?1 WHERE org_id = ?2 AND revoked_at IS NULL RETURNING id',
+      )
+      .bind(now, orgId)
+      .all<{ id: string }>();
+    const revokedCount = results.length;
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: 'org.api_keys.revoke_all',
+      targetType: 'organization',
+      targetId: orgId,
+      metadata: { orgSlug: org.slug, reason, revokedCount },
+      now,
+    }).run();
+    return c.json({ ok: true, revokedCount });
+  })
+
+  .patch('/rulesets/:rulesetId/moderation', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { status, reason } = await readJson(c, rulesetModerationSchema);
+    const db = c.env.DB;
+    const rulesetId = c.req.param('rulesetId');
+    const now = c.var.deps.now();
+
+    const before = await db
+      .prepare(
+        `SELECT r.*, o.slug AS org_slug FROM rulesets r
+         JOIN organizations o ON o.id = r.org_id WHERE r.id = ?`,
+      )
+      .bind(rulesetId)
+      .first<RulesetRow & { org_slug: string }>();
+    if (!before) throw notFound('Ruleset');
+    const updated = await db
+      .prepare(
+        `UPDATE rulesets
+         SET moderation_status = ?1, moderation_reason = ?2, moderated_by_user_id = ?3,
+             moderated_at = ?4, updated_at = ?5
+         WHERE id = ?6
+         RETURNING *`,
+      )
+      .bind(
+        status,
+        status === 'active' ? null : reason,
+        status === 'active' ? null : admin.id,
+        status === 'active' ? null : now,
+        now,
+        rulesetId,
+      )
+      .first<RulesetRow>();
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: 'ruleset.moderation',
+      targetType: 'ruleset',
+      targetId: rulesetId,
+      metadata: {
+        orgSlug: before.org_slug,
+        rulesetSlug: before.slug,
+        from: before.moderation_status,
+        to: status,
+        reason,
+      },
+      now,
+    }).run();
+    return c.json({ ruleset: rulesetModerationJson(updated!) });
+  })
+
+  .get('/rulesets/:rulesetId/versions', async (c) => {
+    await requirePlatformRole(c, 'admin');
+    const db = c.env.DB;
+    const rulesetId = c.req.param('rulesetId');
+    const exists = await db.prepare('SELECT 1 FROM rulesets WHERE id = ?').bind(rulesetId).first();
+    if (!exists) throw notFound('Ruleset');
+    const versions = await listVersions(db, rulesetId);
+    return c.json({ versions: versions.map(versionJson) });
+  })
+
+  .patch('/rulesets/:rulesetId/versions/:versionId/moderation', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { hidden, reason } = await readJson(c, versionModerationSchema);
+    const db = c.env.DB;
+    const { rulesetId, versionId } = c.req.param();
+    const now = c.var.deps.now();
+
+    const meta = await db
+      .prepare(
+        `SELECT r.slug AS ruleset_slug, o.slug AS org_slug
+         FROM rulesets r JOIN organizations o ON o.id = r.org_id WHERE r.id = ?`,
+      )
+      .bind(rulesetId)
+      .first<{ ruleset_slug: string; org_slug: string }>();
+    if (!meta) throw notFound('Ruleset');
+    const updated = await db
+      .prepare(
+        `UPDATE ruleset_versions
+         SET hidden_at = ?1, hidden_reason = ?2, hidden_by_user_id = ?3
+         WHERE id = ?4 AND ruleset_id = ?5
+         RETURNING *`,
+      )
+      .bind(hidden ? now : null, hidden ? reason : null, hidden ? admin.id : null, versionId, rulesetId)
+      .first<VersionRow>();
+    if (!updated) throw notFound('Version');
+    await auditStatement(db, {
+      actorUserId: admin.id,
+      action: hidden ? 'version.hide' : 'version.restore',
+      targetType: 'ruleset_version',
+      targetId: versionId,
+      metadata: {
+        orgSlug: meta.org_slug,
+        rulesetSlug: meta.ruleset_slug,
+        versionTag: updated.version_tag,
+        reason,
+      },
+      now,
+    }).run();
+    return c.json({ version: versionJson(updated) });
   })
 
   .get('/audit-logs', async (c) => {

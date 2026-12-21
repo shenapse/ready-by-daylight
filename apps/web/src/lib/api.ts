@@ -2,6 +2,7 @@ import type { LocalizedText } from '@rbd/catalog';
 import type { BalancingFileMap, HotfixOverlay, ValidationDiagnostic, VisibilityPolicy } from '@rbd/core';
 import type {
   AdminAuditLogItem,
+  AdminModerationOrgItem,
   AdminOrgRequestItem,
   AuthMeResponse,
   AuthUser,
@@ -18,6 +19,7 @@ import type {
   PublicRulesetDetailResponse,
   PublicRulesetListItem,
   PublishBundleResponse,
+  RulesetModerationStatus,
   RulesetSummaryItem,
   SandboxFileResponse,
   SandboxStateResponse,
@@ -373,6 +375,76 @@ export async function getAdminAuditLogs(limit = 100): Promise<AdminAuditLogItem[
     `/api/admin/audit-logs?limit=${encodeURIComponent(String(limit))}`,
   );
   return data.auditLogs;
+}
+
+export async function getAdminOrganizations(): Promise<AdminModerationOrgItem[]> {
+  const data = await requestJson<{ organizations: AdminModerationOrgItem[] }>(
+    '/api/admin/organizations',
+  );
+  return data.organizations;
+}
+
+export function suspendAdminOrganization(
+  orgId: string,
+  reason: string,
+): Promise<{ org: PublicOrgSummary; revokedApiKeys: number; revokedInvites: number }> {
+  return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/suspend`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function restoreAdminOrganization(
+  orgId: string,
+  reason = '',
+): Promise<{ org: PublicOrgSummary }> {
+  return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function revokeAdminOrgApiKeys(
+  orgId: string,
+  reason = '',
+): Promise<{ ok: true; revokedCount: number }> {
+  return requestJson(`/api/admin/organizations/${encodeURIComponent(orgId)}/revoke-api-keys`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function moderateAdminRuleset(
+  rulesetId: string,
+  status: RulesetModerationStatus,
+  reason: string,
+): Promise<{ ruleset: RulesetSummaryItem }> {
+  return requestJson(`/api/admin/rulesets/${encodeURIComponent(rulesetId)}/moderation`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reason }),
+  });
+}
+
+export async function getAdminRulesetVersions(rulesetId: string): Promise<OrgVersionItem[]> {
+  const data = await requestJson<{ versions: OrgVersionItem[] }>(
+    `/api/admin/rulesets/${encodeURIComponent(rulesetId)}/versions`,
+  );
+  return data.versions;
+}
+
+export function moderateAdminVersion(
+  rulesetId: string,
+  versionId: string,
+  hidden: boolean,
+  reason: string,
+): Promise<{ version: OrgVersionItem }> {
+  return requestJson(
+    `/api/admin/rulesets/${encodeURIComponent(rulesetId)}/versions/${encodeURIComponent(versionId)}/moderation`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ hidden, reason }),
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------

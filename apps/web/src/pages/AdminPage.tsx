@@ -1,39 +1,57 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
 import {
+  Ban,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   RefreshCw,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
+  ShieldOff,
   Users,
   XCircle,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import {
   getAdminAuditLogs,
+  getAdminOrganizations,
   getAdminOrgRequests,
+  getAdminRulesetVersions,
   getAdminUsers,
+  moderateAdminRuleset,
+  moderateAdminVersion,
+  restoreAdminOrganization,
   reviewAdminOrgRequest,
+  revokeAdminOrgApiKeys,
+  suspendAdminOrganization,
   updateAdminUserRole,
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import type {
   AdminAuditLogItem,
+  AdminModerationOrgItem,
   AdminOrgRequestItem,
   AuthUser,
   OrgRequestStatus,
+  OrgVersionItem,
   PlatformRole,
+  RulesetModerationStatus,
 } from '../lib/types';
 
-type AdminTab = 'requests' | 'users' | 'audit';
+type AdminTab = 'requests' | 'moderation' | 'users' | 'audit';
 
 export function AdminPage(): React.JSX.Element {
   const { t } = useI18n();
-  const { auth, showToast } = useApp();
+  const { auth, gameLocale, showToast } = useApp();
 
   const role = auth.user?.platformRole;
   const isAuthorized = role === 'admin' || role === 'reviewer';
@@ -42,6 +60,13 @@ export function AdminPage(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<AdminTab>('requests');
   const [statusFilter, setStatusFilter] = useState<'all' | OrgRequestStatus>('pending');
   const [requests, setRequests] = useState<AdminOrgRequestItem[]>([]);
+  const [organizations, setOrganizations] = useState<AdminModerationOrgItem[]>([]);
+  const [moderationQuery, setModerationQuery] = useState('');
+  const [orgReasonById, setOrgReasonById] = useState<Record<string, string>>({});
+  const [rulesetReasonById, setRulesetReasonById] = useState<Record<string, string>>({});
+  const [versionReasonById, setVersionReasonById] = useState<Record<string, string>>({});
+  const [expandedRulesetIds, setExpandedRulesetIds] = useState<Record<string, boolean>>({});
+  const [versionsByRulesetId, setVersionsByRulesetId] = useState<Record<string, OrgVersionItem[]>>({});
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -86,12 +111,158 @@ export function AdminPage(): React.JSX.Element {
     }
   }, [isAuthorized, showToast]);
 
+  const loadOrganizations = useCallback(async () => {
+    if (!isAdmin) return;
+    setLoading(true);
+    try {
+      setOrganizations(await getAdminOrganizations());
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load organizations.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin, showToast]);
+
+  const loadRulesetVersions = useCallback(
+    async (rulesetId: string) => {
+      try {
+        const list = await getAdminRulesetVersions(rulesetId);
+        setVersionsByRulesetId((prev) => ({ ...prev, [rulesetId]: list }));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to load versions.', 'error');
+      }
+    },
+    [showToast],
+  );
+
   useEffect(() => {
     if (!isAuthorized) return;
     if (activeTab === 'requests') void loadRequests();
+    else if (activeTab === 'moderation' && isAdmin) void loadOrganizations();
     else if (activeTab === 'users' && isAdmin) void loadUsers();
     else if (activeTab === 'audit') void loadAuditLogs();
-  }, [activeTab, isAuthorized, isAdmin, loadRequests, loadUsers, loadAuditLogs]);
+  }, [activeTab, isAuthorized, isAdmin, loadRequests, loadOrganizations, loadUsers, loadAuditLogs]);
+
+  const filteredOrganizations = useMemo(() => {
+    const q = moderationQuery.trim().toLowerCase();
+    if (!q) return organizations;
+    return organizations.filter(
+      (org) =>
+        org.name.toLowerCase().includes(q) ||
+        org.slug.toLowerCase().includes(q) ||
+        org.owner.username.toLowerCase().includes(q) ||
+        org.rulesets.some(
+          (rs) =>
+            rs.slug.toLowerCase().includes(q) ||
+            resolveLocalizedText(rs.name, gameLocale).toLowerCase().includes(q),
+        ),
+    );
+  }, [organizations, moderationQuery, gameLocale]);
+
+  const handleSuspendOrg = async (orgId: string) => {
+    const reason = (orgReasonById[orgId] ?? '').trim();
+    if (!reason) {
+      showToast(t('admin.moderation.reasonRequired'), 'error');
+      return;
+    }
+    setBusyId(`org:${orgId}`);
+    try {
+      const res = await suspendAdminOrganization(orgId, reason);
+      showToast(
+        t('admin.moderation.orgSuspended', {
+          keys: res.revokedApiKeys,
+          invites: res.revokedInvites,
+        }),
+        'success',
+      );
+      setOrgReasonById((prev) => ({ ...prev, [orgId]: '' }));
+      await loadOrganizations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Suspend failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRestoreOrg = async (orgId: string) => {
+    const reason = (orgReasonById[orgId] ?? '').trim();
+    setBusyId(`org:${orgId}`);
+    try {
+      await restoreAdminOrganization(orgId, reason);
+      showToast(t('admin.moderation.orgRestored'), 'success');
+      setOrgReasonById((prev) => ({ ...prev, [orgId]: '' }));
+      await loadOrganizations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Restore failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRevokeOrgKeys = async (orgId: string) => {
+    const reason = (orgReasonById[orgId] ?? '').trim();
+    setBusyId(`keys:${orgId}`);
+    try {
+      const res = await revokeAdminOrgApiKeys(orgId, reason);
+      showToast(t('admin.moderation.keysRevoked', { count: res.revokedCount }), 'success');
+      await loadOrganizations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Revoke failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleModerateRuleset = async (rulesetId: string, status: RulesetModerationStatus) => {
+    const reason = (rulesetReasonById[rulesetId] ?? '').trim();
+    if (status !== 'active' && !reason) {
+      showToast(t('admin.moderation.reasonRequired'), 'error');
+      return;
+    }
+    setBusyId(`rs:${rulesetId}`);
+    try {
+      await moderateAdminRuleset(rulesetId, status, reason);
+      showToast(t('admin.moderation.rulesetUpdated', { status }), 'success');
+      setRulesetReasonById((prev) => ({ ...prev, [rulesetId]: '' }));
+      await loadOrganizations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Moderation failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleVersions = (rulesetId: string) => {
+    setExpandedRulesetIds((prev) => {
+      const next = !prev[rulesetId];
+      if (next && !versionsByRulesetId[rulesetId]) {
+        void loadRulesetVersions(rulesetId);
+      }
+      return { ...prev, [rulesetId]: next };
+    });
+  };
+
+  const handleModerateVersion = async (rulesetId: string, versionId: string, hidden: boolean) => {
+    const reason = (versionReasonById[versionId] ?? '').trim();
+    if (hidden && !reason) {
+      showToast(t('admin.moderation.reasonRequired'), 'error');
+      return;
+    }
+    setBusyId(`ver:${versionId}`);
+    try {
+      await moderateAdminVersion(rulesetId, versionId, hidden, reason);
+      showToast(
+        hidden ? t('admin.moderation.versionHidden') : t('admin.moderation.versionRestored'),
+        'success',
+      );
+      setVersionReasonById((prev) => ({ ...prev, [versionId]: '' }));
+      await Promise.all([loadRulesetVersions(rulesetId), loadOrganizations()]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Version moderation failed.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleReview = async (id: string, decision: 'approve' | 'reject') => {
     const feedback = (feedbackById[id] ?? '').trim();
@@ -166,6 +337,7 @@ export function AdminPage(): React.JSX.Element {
           type="button"
           onClick={() => {
             if (activeTab === 'requests') void loadRequests();
+            else if (activeTab === 'moderation') void loadOrganizations();
             else if (activeTab === 'users') void loadUsers();
             else void loadAuditLogs();
           }}
@@ -190,6 +362,21 @@ export function AdminPage(): React.JSX.Element {
           <ClipboardList className="h-4 w-4" />
           {t('admin.requests.heading')}
         </button>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('moderation')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
+              activeTab === 'moderation'
+                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                : 'border-slate-800 bg-[#111623] text-slate-300'
+            }`}
+          >
+            <ShieldOff className="h-4 w-4" />
+            {t('admin.moderation.heading')}
+          </button>
+        )}
 
         {isAdmin && (
           <button
@@ -349,6 +536,312 @@ export function AdminPage(): React.JSX.Element {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MODERATION */}
+      {activeTab === 'moderation' && isAdmin && (
+        <div className="space-y-4">
+          <input
+            type="search"
+            value={moderationQuery}
+            onChange={(e) => setModerationQuery(e.target.value)}
+            placeholder={t('admin.moderation.searchPlaceholder')}
+            className="w-full rounded-xl border border-slate-700 bg-[#111623] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none sm:max-w-md"
+          />
+
+          {loading ? (
+            <div className="flex items-center justify-center py-12 text-slate-400">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              {t('common.loading')}
+            </div>
+          ) : filteredOrganizations.length === 0 ? (
+            <div className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
+              {t('admin.moderation.empty')}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredOrganizations.map((org) => {
+                const isSuspended = org.suspendedAt !== null;
+                return (
+                  <div
+                    key={org.id}
+                    className={`rounded-2xl border bg-[#111623] p-4 sm:p-5 ${
+                      isSuspended ? 'border-rose-500/45' : 'border-slate-800'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-bold text-slate-100">{org.name}</h3>
+                          <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300">
+                            /{org.slug}
+                          </span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase ${
+                              isSuspended
+                                ? 'bg-rose-950/80 text-rose-300'
+                                : 'bg-emerald-950/70 text-emerald-300'
+                            }`}
+                          >
+                            {isSuspended
+                              ? t('admin.moderation.statusSuspended')
+                              : t('admin.moderation.statusActive')}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-400">
+                          {t('admin.moderation.orgMeta', {
+                            owner: org.owner.displayName || org.owner.username,
+                            members: org.memberCount,
+                            keys: org.activeApiKeyCount,
+                          })}
+                        </p>
+                        {isSuspended && org.suspendedReason && (
+                          <p className="mt-1 text-xs text-rose-300">{org.suspendedReason}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="text"
+                        value={orgReasonById[org.id] ?? ''}
+                        onChange={(e) =>
+                          setOrgReasonById((prev) => ({ ...prev, [org.id]: e.target.value }))
+                        }
+                        placeholder={t('admin.moderation.reasonPlaceholder')}
+                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === `keys:${org.id}` || org.activeApiKeyCount === 0}
+                          onClick={() => void handleRevokeOrgKeys(org.id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          {t('admin.moderation.revokeKeys')}
+                        </button>
+                        {isSuspended ? (
+                          <button
+                            type="button"
+                            disabled={busyId === `org:${org.id}`}
+                            onClick={() => void handleRestoreOrg(org.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {t('admin.moderation.restoreOrg')}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId === `org:${org.id}`}
+                            onClick={() => void handleSuspendOrg(org.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                            {t('admin.moderation.suspendOrg')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {org.rulesets.length > 0 && (
+                      <div className="mt-4 space-y-2 border-t border-slate-800/80 pt-4">
+                        {org.rulesets.map((rs) => {
+                          const expanded = Boolean(expandedRulesetIds[rs.id]);
+                          const versions = versionsByRulesetId[rs.id] ?? [];
+                          return (
+                            <div
+                              key={rs.id}
+                              className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleVersions(rs.id)}
+                                    className="inline-flex items-center gap-1 text-left text-xs font-bold text-slate-100 hover:text-amber-300"
+                                  >
+                                    {expanded ? (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{resolveLocalizedText(rs.name, gameLocale) || rs.slug}</span>
+                                  </button>
+                                  <span className="font-mono text-[11px] text-sky-300">
+                                    /{rs.slug}
+                                  </span>
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                      rs.moderationStatus === 'hidden'
+                                        ? 'bg-rose-950/80 text-rose-300'
+                                        : rs.moderationStatus === 'unlisted'
+                                          ? 'bg-amber-950/80 text-amber-300'
+                                          : 'bg-emerald-950/70 text-emerald-300'
+                                    }`}
+                                  >
+                                    {rs.moderationStatus === 'hidden'
+                                      ? t('admin.moderation.rulesetHidden')
+                                      : rs.moderationStatus === 'unlisted'
+                                        ? t('admin.moderation.rulesetUnlisted')
+                                        : t('admin.moderation.statusActive')}
+                                  </span>
+                                  {!rs.isListed && (
+                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                      {t('admin.moderation.orgUnlisted')}
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] text-slate-400">
+                                    {t('admin.moderation.versionsMeta', {
+                                      total: rs.versionCount,
+                                      hidden: rs.hiddenVersionCount,
+                                    })}
+                                  </span>
+                                </div>
+                              </div>
+                              {rs.moderationReason && (
+                                <p className="mt-1 text-[11px] text-amber-200/90">
+                                  {rs.moderationReason}
+                                </p>
+                              )}
+                              <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+                                <input
+                                  type="text"
+                                  value={rulesetReasonById[rs.id] ?? ''}
+                                  onChange={(e) =>
+                                    setRulesetReasonById((prev) => ({
+                                      ...prev,
+                                      [rs.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={t('admin.moderation.reasonPlaceholder')}
+                                  className="flex-1 rounded-lg border border-slate-700 bg-[#111623] px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                                />
+                                <div className="flex flex-wrap gap-1.5">
+                                  {rs.moderationStatus !== 'active' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `rs:${rs.id}`}
+                                      onClick={() => void handleModerateRuleset(rs.id, 'active')}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                                    >
+                                      <Eye className="h-3 w-3" />
+                                      {t('admin.moderation.restoreRuleset')}
+                                    </button>
+                                  )}
+                                  {rs.moderationStatus !== 'unlisted' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `rs:${rs.id}`}
+                                      onClick={() => void handleModerateRuleset(rs.id, 'unlisted')}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
+                                    >
+                                      <EyeOff className="h-3 w-3" />
+                                      {t('admin.moderation.unlistRuleset')}
+                                    </button>
+                                  )}
+                                  {rs.moderationStatus !== 'hidden' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === `rs:${rs.id}`}
+                                      onClick={() => void handleModerateRuleset(rs.id, 'hidden')}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                                    >
+                                      <Ban className="h-3 w-3" />
+                                      {t('admin.moderation.hideRuleset')}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {expanded && (
+                                <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
+                                  {versions.length === 0 ? (
+                                    <p className="text-[11px] text-slate-500">
+                                      {t('common.loading')}
+                                    </p>
+                                  ) : (
+                                    versions.map((ver) => {
+                                      const isHidden = ver.hiddenAt !== null && ver.hiddenAt !== undefined;
+                                      return (
+                                        <div
+                                          key={ver.id}
+                                          className="flex flex-col gap-2 rounded-lg border border-slate-800 bg-[#111623] p-2.5 sm:flex-row sm:items-center"
+                                        >
+                                          <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                              <span className="font-mono font-semibold text-slate-100">
+                                                {ver.versionTag}
+                                              </span>
+                                              <span
+                                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                                  isHidden
+                                                    ? 'bg-rose-950/80 text-rose-300'
+                                                    : 'bg-emerald-950/70 text-emerald-300'
+                                                }`}
+                                              >
+                                                {isHidden
+                                                  ? t('admin.moderation.rulesetHidden')
+                                                  : t('admin.moderation.statusActive')}
+                                              </span>
+                                              <span className="text-[11px] text-slate-500">
+                                                {new Date(ver.createdAt).toLocaleString()}
+                                              </span>
+                                            </div>
+                                            {isHidden && ver.hiddenReason && (
+                                              <p className="mt-0.5 text-[11px] text-rose-300">
+                                                {ver.hiddenReason}
+                                              </p>
+                                            )}
+                                          </div>
+                                          <div className="flex flex-1 gap-1.5 sm:max-w-md">
+                                            <input
+                                              type="text"
+                                              value={versionReasonById[ver.id] ?? ''}
+                                              onChange={(e) =>
+                                                setVersionReasonById((prev) => ({
+                                                  ...prev,
+                                                  [ver.id]: e.target.value,
+                                                }))
+                                              }
+                                              placeholder={t('admin.moderation.reasonPlaceholder')}
+                                              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                                            />
+                                            <button
+                                              type="button"
+                                              disabled={busyId === `ver:${ver.id}`}
+                                              onClick={() =>
+                                                void handleModerateVersion(rs.id, ver.id, !isHidden)
+                                              }
+                                              className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50 ${
+                                                isHidden
+                                                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                                                  : 'bg-rose-600 hover:bg-rose-500'
+                                              }`}
+                                            >
+                                              {isHidden
+                                                ? t('admin.moderation.restoreVersion')
+                                                : t('admin.moderation.hideVersion')}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

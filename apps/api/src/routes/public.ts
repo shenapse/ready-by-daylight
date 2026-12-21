@@ -29,7 +29,14 @@ import type { AppContext, AppEnv, RulesetRow } from '../types.js';
 async function findPublished(c: AppContext, orgSlug: string, rulesetSlug: string) {
   const org = await findOrg(c.env.DB, orgSlug);
   const ruleset = org && (await findRuleset(c.env.DB, org.id, rulesetSlug));
-  if (!org || !ruleset?.latest_version_id) throw notFound('Ruleset');
+  if (
+    !org ||
+    org.suspended_at !== null ||
+    !ruleset?.latest_version_id ||
+    ruleset.moderation_status === 'hidden'
+  ) {
+    throw notFound('Ruleset');
+  }
   return { org, ruleset };
 }
 
@@ -40,21 +47,35 @@ async function rulesetResponse(
   versionTag?: string,
 ) {
   const { org, ruleset } = await findPublished(c, orgSlug, rulesetSlug);
-  const versions = await listVersions(c.env.DB, ruleset.id);
-  const latest = versions.find((version) => version.id === ruleset.latest_version_id);
+  const allVersions = await listVersions(c.env.DB, ruleset.id);
+  const visibleVersions = allVersions.filter((version) => version.hidden_at === null);
+  const latest = visibleVersions[0];
+  if (!latest) throw notFound('Ruleset');
   const version =
     versionTag === undefined
       ? latest
-      : versions.find((candidate) => candidate.version_tag === versionTag);
-  if (!version || !latest) throw notFound('Version');
-  const compiled = await loadCompiled(c.env.STORAGE, version);
+      : visibleVersions.find((candidate) => candidate.version_tag === versionTag);
+  if (!version) throw notFound('Version');
+  const hiddenTags = new Set(
+    allVersions
+      .filter((candidate) => candidate.hidden_at !== null)
+      .map((candidate) => candidate.version_tag),
+  );
+  const loaded = await loadCompiled(c.env.STORAGE, version);
+  const compiled =
+    hiddenTags.size === 0
+      ? loaded
+      : {
+          ...loaded,
+          changelog: loaded.changelog.filter((entry) => !hiddenTags.has(entry.version)),
+        };
   return c.json({
     org: orgJson(org),
     ruleset: rulesetJson(ruleset),
     versionTag: version.version_tag,
     latestVersionTag: latest.version_tag,
     isOutdated: version.id !== latest.id,
-    versions: versions.map(versionSummaryJson),
+    versions: visibleVersions.map(versionSummaryJson),
     ...projectVersion(compiled, version, effectiveVisibility(ruleset)),
   });
 }
@@ -85,8 +106,12 @@ export const publicRoutes = new Hono<AppEnv>()
               v.version_tag
        FROM rulesets r
        JOIN organizations o ON o.id = r.org_id
-       JOIN ruleset_versions v ON v.id = r.latest_version_id
-       WHERE r.is_listed = 1
+       JOIN ruleset_versions v ON v.id = (
+         SELECT rv.id FROM ruleset_versions rv
+         WHERE rv.ruleset_id = r.id AND rv.hidden_at IS NULL
+         ORDER BY rv.version_number DESC LIMIT 1
+       )
+       WHERE r.is_listed = 1 AND r.moderation_status = 'active' AND o.suspended_at IS NULL
        ORDER BY r.updated_at DESC`,
     ).all<
       RulesetRow & {
@@ -132,6 +157,7 @@ export const publicRoutes = new Hono<AppEnv>()
       }
     }
     const version = await getVersion(c.env.DB, ruleset, versionTag);
+    if (version.hidden_at !== null) throw notFound('Version');
     return exportResponse(c, {
       ...query,
       version,

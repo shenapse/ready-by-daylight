@@ -47,6 +47,7 @@ export type PlatformRole = 'user' | 'reviewer' | 'admin';
 export type OrgRole = 'owner' | 'admin' | 'editor';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
 export type PublishedVia = 'web_upload' | 'hotfix' | 'api_key' | 'seed';
+export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
 
 // ---------------------------------------------------------------------------
 // D1 rows
@@ -71,6 +72,9 @@ export interface OrgRow {
   contact_url: string;
   avatar_url: string | null;
   owner_user_id: string;
+  suspended_at: number | null;
+  suspended_reason: string | null;
+  suspended_by_user_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -115,6 +119,10 @@ export interface RulesetRow {
   is_listed: number;
   visibility_config_json: string;
   allow_data_download: number;
+  moderation_status: RulesetModerationStatus;
+  moderation_reason: string | null;
+  moderated_by_user_id: string | null;
+  moderated_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -134,6 +142,9 @@ export interface VersionRow {
   hotfix_json: string | null;
   published_by_user_id: string | null;
   published_via: PublishedVia;
+  hidden_at: number | null;
+  hidden_reason: string | null;
+  hidden_by_user_id: string | null;
   created_at: number;
 }
 
