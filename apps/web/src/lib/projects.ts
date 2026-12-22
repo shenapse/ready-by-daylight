@@ -1,0 +1,83 @@
+import type {
+  AuthMeResponse,
+  AutoPublishDecision,
+  Eligibility,
+  GitHubAutoPublish,
+  GitHubCandidateResponse,
+  GitHubSourceConfirmation,
+  GitHubSyncMode,
+  ProjectSummary,
+} from './types';
+
+export const PROJECT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** A ruleset slug made from a name; empty when the name has no Latin letters or digits. */
+export const slugFromName = (name: string): string =>
+  name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/, '');
+
+/** The requirements the person misses for changing this project, if any. The server decides. */
+export function unmetForProject(
+  project: Pick<ProjectSummary, 'owner' | 'management'>,
+  auth: Pick<AuthMeResponse, 'eligibility'>,
+): Eligibility | null {
+  if (!auth.eligibility) return null;
+  let needed: Eligibility;
+  if (project.owner.kind === 'personal') {
+    needed = project.management === 'github' ? auth.eligibility.personalGithub : auth.eligibility.personalProject;
+  } else {
+    const { role } = project.owner;
+    needed = auth.eligibility[role === 'owner' ? 'orgOwner' : role === 'admin' ? 'orgManager' : 'orgCollaborator'];
+  }
+  return needed.eligible ? null : needed;
+}
+
+/** The same for issuing a preview link, which reaches outsiders: organization editors need MFA too. */
+export function unmetForSharing(
+  project: Pick<ProjectSummary, 'owner' | 'management'>,
+  auth: Pick<AuthMeResponse, 'eligibility'>,
+): Eligibility | null {
+  if (project.owner.kind === 'personal' || project.owner.role !== 'editor') return unmetForProject(project, auth);
+  const needed = auth.eligibility?.orgCollaboratorPublishing;
+  return !needed || needed.eligible ? null : needed;
+}
+
+/**
+ * The confirmation to send for a checked repository version. When the replaced link publishes
+ * automatically, the mode comes only from the separate decision; `null` while that is missing.
+ */
+export function sourceConfirmation(
+  prepared: Pick<GitHubCandidateResponse, 'candidate' | 'autoPublish'>,
+  modes: Pick<GitHubSourceConfirmation, 'syncMode' | 'publishMode'>,
+  decision: AutoPublishDecision | null,
+): GitHubSourceConfirmation | null {
+  const candidateId = prepared.candidate.id;
+  const { autoPublish } = prepared;
+  if (!autoPublish) return { candidateId, ...modes };
+  if (!decision || (decision === 'continue' && !canContinueAutoPublish(autoPublish, modes.syncMode))) return null;
+  return {
+    candidateId,
+    syncMode: modes.syncMode,
+    publishMode: decision === 'continue' ? autoPublish.publishMode : 'manual',
+    autoPublish: { ...autoPublish, decision },
+  };
+}
+
+/** Publishing pushes needs pushes to be synced. */
+export const canContinueAutoPublish = (autoPublish: GitHubAutoPublish, syncMode: GitHubSyncMode): boolean =>
+  autoPublish.publishMode !== 'push' || syncMode === 'push';
+
+export type ProjectState = 'inactive' | 'unreadable' | 'invalid' | 'ready';
+
+/** The most important thing to say about a project's newest files. */
+export function projectState(project: ProjectSummary & { sourceErrorCode?: string | null }): ProjectState {
+  if (project.inactivity?.inactive) return 'inactive';
+  if (project.sourceErrorCode) return 'unreadable';
+  return project.sourceValid ? 'ready' : 'invalid';
+}

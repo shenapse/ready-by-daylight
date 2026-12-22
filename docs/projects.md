@@ -1,0 +1,100 @@
+# Projects
+
+A **project** keeps the files of one ruleset on the server, apart from anything that is published. It is where people upload files, connect an agent or a GitHub repository, preview, compare and publish. Everything is on the **Projects** pages (`/workspace`, `/workspace/<id>`).
+
+| | Personal project | Organization project |
+|---|---|---|
+| Owner | One person; nobody else can open it | The organization; every member can open it |
+| Publishes | Any number of [temporary events](#5-temporary-events) | Exactly one ruleset, the one with the project's slug |
+| Limits | 5 projects, 2 MiB each | Published rulesets plus 10 unpublished projects, 8 MiB each |
+| Unused | Inactive after 180 days, deleted 30 days later | Kept |
+| Requirements | `personal_project`: Discord account of 180 days, verified e-mail, confirmation within six months; MFA for GitHub | Those of the member's role ([eligibility](organizer-eligibility.md)) |
+
+Publishing across owners is refused (`403 cross_owner_publication`). A personal project can be **copied** to an organization where the person may write: only the newest files are copied, never events, history, connections or links.
+
+Published rulesets and events keep their own copy of the files. Editing or deleting a project never changes them, and a project can be used again after its events end.
+
+## 1. Versions
+
+Every write stores an immutable snapshot. A project points to at most four of them; the others are deleted.
+
+| Name | Meaning |
+|---|---|
+| Newest files (`source`) | What was uploaded, edited or synced last. It may have errors. |
+| Newest version without errors (`good`) | What previews and preview links show. |
+| The one before (`previousGood`) | To compare with or go back to. |
+| Baseline (`baseline`) | Optional, chosen by a person: a version without errors, the published version or an event. |
+
+The published version belongs to the ruleset or event, not to the project. The page shows whether the project has unpublished changes, and whether something else was published since the draft started.
+
+Files with errors are stored and shown with their diagnostics, and the last version without errors stays available. Publishing by hand is refused until the **newest** files are valid (`409 source_invalid`); an older version is never published in their place.
+
+The website has no file editor. Any version can be exported as a `.zip`, whoever manages the project and even while it is inactive.
+
+## 2. Who manages the files
+
+A project is managed either by Ready by Daylight (web upload and [Remote MCP](remote-mcp.md)) or by [GitHub](github-app-sync.md).
+
+- **While GitHub manages it, only the repository changes the files.** Uploads and restores are refused (`409 project_github_managed`), and MCP is read-only.
+- **Moving to GitHub** takes two steps. The first reads and checks the branch and shows the differences; a repository version with errors is refused. The second confirms exactly that version. A failure at any point leaves the project as it was.
+- **Returning to Ready by Daylight** is always an explicit step. Pausing, removing or breaking the GitHub link never does it. The files stay as last synced.
+- **A new source ends what was handed out for the old one.** Moving to GitHub, changing the GitHub repository, branch or directory, and returning to Ready by Daylight revoke the preview link and every MCP token, connection and pending code, `read` ones included. Issue a new link and authorize agents again. Ordinary edits, pushes, syncs, pauses and mode changes keep them, and so does connecting the same source again.
+
+Every write is conditional on the `revision` and `management_epoch` that the writer read. A stale upload, or an MCP or sync request that began before a switch, writes nothing (`409 project_changed`). Of two switches at the same time only one happens, and the other changes nothing of its result; a link or token requested just before a switch is not issued after it. MCP edits that lose a race with another edit are applied again on the new revision.
+
+## 3. Reviewing and publishing
+
+1. **Review** (`POST /api/projects/:id/review`) compares the newest snapshot with the chosen target and returns the snapshot ID and the target's version or revision.
+2. **Publish** (`POST /api/projects/:id/publish`) sends both back. If either changed meanwhile, nothing is published and a new review is needed.
+
+Newly allowed content and relaxed restrictions need the usual acknowledgement ([architecture §5.2](architecture.md#52-publication-review)).
+
+If a **hotfix** is live on the target, the publisher must choose (`409 hotfix_override_required` otherwise):
+
+- `keep`: the same bans also apply to the new version;
+- `discard`: the hotfix ends, because the new version includes it or it is no longer needed.
+
+A hotfix only ever changes the published version. Projects and repositories stay as they are, so a lasting ban has to be added there too.
+
+## 4. Preview links
+
+Each project can have one preview link (`/preview/<token>`), for people without an account.
+
+- Issuing or replacing one needs the same requirements as publishing: organization **editors need MFA**. Revoking does not, and neither does an editor's own preview.
+- It works for 7 days and cannot be extended. A new link ends the previous one, and it can be revoked at any time. The address is shown once; only a hash is stored.
+- It follows the newest version without errors, and says that it is an unpublished preview.
+- It contains what players would see under the visibility settings, and no files, downloads, repository, owner, revision or edit history. The usual human check applies.
+- It is not listed or searchable, is marked `noindex`, and is sent with `Referrer-Policy: no-referrer`.
+- It stops working when the project becomes inactive or is deleted, when the project's source changes (§2), when the person who issued it is suspended or removed from the organization (rejoining does not bring it back), and when the organization is suspended.
+
+## 5. Temporary events
+
+- At most 3 at once per person, 14 days by default, 30 at most, then 14 days read-only before deletion; 2 MiB (`EPHEMERAL_*` settings).
+- There is no limit on the number of updates. Formal updates of one event are at least **5 minutes** apart (`429 update_too_soon` with `nextUpdateAt`). The first update after creation does not wait.
+- **Hotfixes** do not wait for that interval. They have their own limit of 20 per hour and person.
+- An event published from a project is updated from that project. An event uploaded directly, or whose project was deleted, can still be updated by upload.
+
+## 6. Inactive personal projects
+
+A project is *used* when its owner opens, previews, exports, edits or publishes it, asks for a sync, or an agent they authorized calls MCP. **Automatic GitHub syncs do not count**, and neither does the status polling of the GitHub tab.
+
+After 180 days without use a project is inactive: writes, MCP, syncs and the preview link stop, while viewing, export and deletion still work. The owner can reactivate it within 30 days. A GitHub link then stays paused until it is resumed, and a new preview link has to be issued. After those 30 days the hourly job deletes the project; its published events stay until their own end.
+
+## 7. API
+
+All under `/api/projects`, for a logged-in person. Projects that the person cannot open answer `404`.
+
+| Request | Purpose |
+|---|---|
+| `GET /`, `POST /` | List; create (starter files, `files` or `zipBase64`; `orgSlug` for an organization) |
+| `GET`, `PATCH`, `DELETE /:id` | Details; rename; delete (organizations: owner or manager) |
+| `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |
+| `GET /:id/export`, `/preview`, `/compare` | ZIP; player view; differences |
+| `PUT`, `DELETE /:id/baseline` | Choose or clear the baseline |
+| `POST /:id/review`, `/publish` | See §3 |
+| `POST /:id/copy` | Copy to an organization |
+| `POST /:id/reactivate` | See §6 |
+| `POST`, `DELETE /:id/share` | Issue or revoke the preview link; read at `GET /api/shared/:token` |
+| `POST /:id/management/rbd` | Return from GitHub; needs `expectedEpoch` |
+| `GET`, `POST /:id/mcp-tokens`, `DELETE /:id/mcp-tokens/:tokenId` | [Remote MCP](remote-mcp.md) |
+| `/:id/github…` | [GitHub](github-app-sync.md) |

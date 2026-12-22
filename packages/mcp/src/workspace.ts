@@ -3,8 +3,8 @@ import type { BalancingFileMap, CompiledRuleset, CompileResult } from '@rbd/core
 /** A compiled view of a ruleset's files, wherever they are stored. */
 export interface WorkspaceSnapshot {
   /**
-   * Where the files live: a local directory for the sandbox, or an `rbd://drafts/...` URI for a
-   * Remote MCP draft.
+   * Where the files live: a local directory for the sandbox, or an `rbd://projects/...` URI for
+   * a project on the server.
    */
   dirPath: string;
   files: BalancingFileMap;
@@ -13,7 +13,7 @@ export interface WorkspaceSnapshot {
   lastGoodRuleset: CompiledRuleset | null;
   /**
    * What diffs compare against: locally the first ruleset that compiled (or the latest manual
-   * snapshot); for a Remote MCP draft, the live published version.
+   * snapshot); for a project on the server, the live published version, or for a personal one its baseline.
    */
   baselineRuleset: CompiledRuleset | null;
   /** Increases with every change. */

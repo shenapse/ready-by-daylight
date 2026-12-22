@@ -692,8 +692,8 @@ export const adminRoutes = new Hono<AppEnv>()
           `SELECT o.*, u.discord_username AS owner_username,
                   u.discord_display_name AS owner_display_name,
                   (SELECT COUNT(*) FROM org_members m WHERE m.org_id = o.id) AS member_count,
-                  (SELECT COUNT(*) FROM github_ruleset_links l
-                   WHERE l.org_id = o.id AND l.enabled = 1 AND l.deleted_at IS NULL)
+                  (SELECT COUNT(*) FROM github_project_links l JOIN projects p ON p.id = l.project_id
+                   WHERE p.org_id = o.id AND l.enabled = 1 AND l.deleted_at IS NULL)
                     AS active_github_link_count
            FROM organizations o
            JOIN users u ON u.id = o.owner_user_id
@@ -798,7 +798,7 @@ export const adminRoutes = new Hono<AppEnv>()
     // Automatic GitHub publications stop; restoring the organization does not resume them.
     const pausedGithubLinks = await pauseLinks(
       c,
-      { sql: 'org_id = ?3', params: [orgId] },
+      { sql: 'project_id IN (SELECT id FROM projects WHERE org_id = ?3)', params: [orgId] },
       'org_suspended',
       admin.id,
     );
@@ -859,7 +859,7 @@ export const adminRoutes = new Hono<AppEnv>()
     if (!org) throw notFound('Organization');
     const pausedCount = await pauseLinks(
       c,
-      { sql: 'org_id = ?3', params: [orgId] },
+      { sql: 'project_id IN (SELECT id FROM projects WHERE org_id = ?3)', params: [orgId] },
       'paused_by_platform_admin',
       admin.id,
     );

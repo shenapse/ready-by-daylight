@@ -4,11 +4,11 @@ import type { Env } from './types.js';
 /**
  * R2 objects that D1 no longer needs, deleted by the hourly cron (`r2_pending_deletions`).
  *
- * D1 triggers list a draft's zip whenever its row is deleted — by discarding the draft or by the
- * cascade of an organization deletion, however that deletion was made — or moves to a newer revision.
+ * D1 triggers list a project snapshot's zip whenever its row is deleted: because newer snapshots
+ * replaced it, or by the cascade of a project, organization or account deletion, however it was made.
  * Writers list a new object before uploading it and take it off in the same transaction that commits
  * the row using it, so an upload whose commit fails, loses a race or never happens is deleted too.
- * Deleting is idempotent, and an object that a draft row still uses is never deleted.
+ * Deleting is idempotent, and an object that a snapshot still uses is never deleted.
  *
  * Times in the table come from D1's clock (the triggers cannot see the app's), so the cron compares
  * them with the real time.
@@ -31,17 +31,17 @@ export const listForDeletion = (db: D1Database, key: string, reason: string, del
     )
     .bind(key, reason, delayMs);
 
-/** Takes `key` off the list once a draft row uses it; part of the transaction that commits that row. */
+/** Takes `key` off the list once a snapshot uses it; part of the transaction that commits that row. */
 export const keepIfCommitted = (db: D1Database, key: string) =>
   db
     .prepare(
       `DELETE FROM r2_pending_deletions
-       WHERE r2_key = ?1 AND EXISTS (SELECT 1 FROM ruleset_drafts WHERE files_r2_key = ?1)`,
+       WHERE r2_key = ?1 AND EXISTS (SELECT 1 FROM project_snapshots WHERE source_r2_key = ?1)`,
     )
     .bind(key);
 
 /** Objects still used by a row, which must never be deleted. */
-const REFERENCED = `EXISTS (SELECT 1 FROM ruleset_drafts d WHERE d.files_r2_key = p.r2_key)`;
+const REFERENCED = `EXISTS (SELECT 1 FROM project_snapshots s WHERE s.source_r2_key = p.r2_key)`;
 
 /**
  * Deletes listed objects now, for prompt cleanup in a request. Failures are left to the cron, so this

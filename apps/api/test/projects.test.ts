@@ -1,0 +1,536 @@
+import { type BalancingFileMap, createStarterWorkspace, packBundleZip } from '@rbd/core';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.js';
+import { purgeInactiveProjects } from '../src/projects.js';
+import type { Env } from '../src/types.js';
+import { createD1, createR2 } from './mocks.js';
+
+// Projects: the working source of personal events and organization rulesets.
+
+type Json = any;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const MIB = 1024 * 1024;
+
+let clock: number;
+let env: Env;
+let app: ReturnType<typeof createApp>;
+let sqlite: ReturnType<typeof createD1>['sqlite'];
+
+beforeEach(() => {
+  clock = Date.UTC(2026, 0, 1);
+  const d1 = createD1();
+  const r2 = createR2();
+  sqlite = d1.sqlite;
+  env = {
+    DB: d1.DB,
+    STORAGE: r2.STORAGE,
+    APP_ENV: 'development',
+    DEV_AUTH_BYPASS: 'true',
+    SESSION_SECRET: 'test-session-secret',
+    TURNSTILE_SITE_KEY: 'site-key',
+  };
+  app = createApp({ now: () => clock, turnstileVerifier: async () => true });
+});
+
+class Client {
+  readonly cookies = new Map<string, string>();
+  userId = '';
+
+  async raw(method: string, path: string, body?: unknown) {
+    const response = await app.fetch(
+      new Request(`http://localhost${path}`, {
+        method,
+        headers: {
+          ...(body !== undefined && { 'Content-Type': 'application/json' }),
+          Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+        },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      }),
+      env,
+    );
+    for (const cookie of response.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie)!;
+      this.cookies.set(name!, value!);
+    }
+    return response;
+  }
+
+  async call(method: string, path: string, body?: unknown, status = 200): Promise<Json> {
+    const response = await this.raw(method, path, body);
+    const text = await response.text();
+    expect(response.status, `${method} ${path}: ${text.slice(0, 500)}`).toBe(status);
+    return JSON.parse(text) as Json;
+  }
+
+  get = (path: string, status?: number) => this.call('GET', path, undefined, status);
+  post = (path: string, body: unknown = {}, status?: number) => this.call('POST', path, body, status);
+  put = (path: string, body: unknown, status?: number) => this.call('PUT', path, body, status);
+  delete = (path: string, status?: number) => this.call('DELETE', path, undefined, status);
+}
+
+async function login(persona: string, username?: string, facts: Record<string, unknown> = {}) {
+  const client = new Client();
+  client.userId = (await client.post('/api/auth/dev-login', { persona, username, ...facts })).user.id;
+  return client;
+}
+const host = (facts?: Record<string, unknown>) => login('applicant', 'host', { mfaEnabled: false, ...facts });
+
+async function visitor() {
+  const client = new Client();
+  await client.post('/api/public/human-verify', { token: 'ok' });
+  return client;
+}
+
+async function createOrg(slug = 'night-league', username?: string) {
+  const owner = await login('applicant', username);
+  const { verification } = await owner.post(
+    '/api/auth/dev-guild-verify',
+    { guildId: slug === 'night-league' ? '123456789012345678' : '223456789012345678', guildName: slug },
+    201,
+  );
+  const { request } = await owner.post(
+    '/api/org-requests',
+    {
+      proposedSlug: slug,
+      proposedName: slug,
+      contactUrl: 'https://discord.gg/night',
+      activityEvidence: 'Weekly scrims since 2024: https://example.com/brackets',
+      representative: { method: 'discord_guild', verificationId: verification.id },
+    },
+    201,
+  );
+  await (await login('reviewer')).post(`/api/admin/org-requests/${request.id}/review`, { decision: 'approve' });
+  return owner;
+}
+
+function files(banned: string[] = ['lithe'], extra: BalancingFileMap = {}): BalancingFileMap {
+  const { 'changelog/v0.1.0.md': _draft, ...starter } = createStarterWorkspace({ slug: 'main', name: 'Friday Cup' });
+  return {
+    ...starter,
+    'general.yaml': `survivor:\n  perks:\n    blacklist: [${banned.join(', ')}]\n`,
+    'changelog/v1.0.0.md': '---\nversion: "v1.0.0"\n---\n\n- First release.\n',
+    ...extra,
+  };
+}
+const BROKEN = files([], { 'general.yaml': 'survivor: [' });
+
+async function personalProject(client: Client, content = files(), name = 'Friday Cup') {
+  const { project } = await client.post('/api/projects', { name, files: content }, 201);
+  return { project, path: `/api/projects/${project.id}` };
+}
+
+/** Reviews the target, then publishes exactly what was reviewed. */
+async function publish(client: Client, path: string, target: Json, options: Json = {}, status = 200) {
+  const review = await client.post(`${path}/review`, { target: { kind: target.kind, eventId: target.eventId }, ...options });
+  return client.post(
+    `${path}/publish`,
+    {
+      snapshotId: review.snapshotId,
+      target: {
+        ...target,
+        ...(target.kind === 'event' && { expectedRevision: review.expectedRevision }),
+        ...(target.kind === 'ruleset' && { expectedVersionId: review.expectedVersionId }),
+      },
+      acknowledgeNewlyAllowed: review.review.acknowledgement.token,
+      ...options,
+    },
+    status,
+  );
+}
+
+describe('personal projects', () => {
+  it('needs an account of 180 days, a verified email and a recent login, but no MFA', async () => {
+    for (const facts of [{ accountAgeDays: 7 }, { accountAgeDays: 179 }, { emailVerified: false }, { verifiedDaysAgo: 200 }]) {
+      const refused = await (await host(facts)).post('/api/projects', { name: 'Cup' }, 403);
+      expect(refused.error, JSON.stringify(facts)).toBe('eligibility_unmet');
+    }
+    const owner = await host({ accountAgeDays: 180 });
+    const { project, path } = await personalProject(owner);
+    expect(project).toMatchObject({ owner: { kind: 'personal' }, management: 'rbd', revision: 1, sourceValid: true });
+
+    // Every way to use the server checks again; looking, exporting and deleting stay possible.
+    const young = await host({ accountAgeDays: 7 });
+    const target = { kind: 'new_event' };
+    await young.post(`${path}/upload`, { files: files(), expectedRevision: 1 }, 403);
+    await young.post(`${path}/restore`, { from: 'good', expectedRevision: 1 }, 403);
+    await young.post(`${path}/review`, { target }, 403);
+    await young.post(`${path}/publish`, { snapshotId: project.source.id, target }, 403);
+    await young.post(`${path}/share`, {}, 403);
+    await young.post(`${path}/mcp-tokens`, { access: 'read', name: 'x' }, 403);
+    await young.post(`${path}/github/prepare`, {}, 403);
+    await young.put(`${path}/baseline`, { from: 'good' }, 403);
+    await young.get(path);
+    await young.get(`${path}/preview`);
+    expect((await young.raw('GET', `${path}/export`)).headers.get('Content-Type')).toBe('application/zip');
+    await young.delete(path);
+  });
+
+  it('allows five projects of 2 MiB each', async () => {
+    const owner = await host();
+    const comment = `# ${'x'.repeat(1000)}\n`.repeat(500);
+    const large = files([], Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`notes-${i}.yaml`, comment])));
+    // The size of the files counts, however well they compress.
+    const zipBase64 = Buffer.from(packBundleZip(large)).toString('base64');
+    expect(zipBase64.length).toBeLessThan(MIB);
+    expect((await owner.post('/api/projects', { name: 'Big', zipBase64 }, 413)).error).toBe('project_too_large');
+    const created = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => owner.post('/api/projects', { name: `Cup ${i}` }, 201)),
+    );
+    expect((await owner.post('/api/projects', { name: 'Sixth' }, 409)).error).toBe('project_limit_reached');
+    await owner.delete(`/api/projects/${created[0].project.id}`);
+    await owner.post('/api/projects', { name: 'Sixth' }, 201);
+    expect((await owner.get('/api/projects')).personal).toMatchObject({ limit: 5, maxBytes: 2 * MIB, projects: { length: 5 } });
+  });
+
+  it('refuses stale writes and keeps the last version without errors', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    await owner.post(`${path}/upload`, { files: files(['lithe', 'dead_hard']), expectedRevision: 1 });
+    expect((await owner.post(`${path}/upload`, { files: files(), expectedRevision: 1 }, 409)).error).toBe('project_changed');
+    await owner.post(`${path}/upload`, { files: files() }, 400);
+    const race = await Promise.all(
+      ['bond', 'kindred'].map((perk) => owner.raw('POST', `${path}/upload`, { files: files([perk]), expectedRevision: 2 })),
+    );
+    expect(race.map((response) => response.status).sort()).toEqual([200, 409]);
+
+    const { project } = await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 3 });
+    expect(project).toMatchObject({
+      sourceValid: false,
+      source: { revision: 4, valid: false },
+      good: { revision: 3, valid: true },
+      previousGood: { revision: 2 },
+    });
+    expect(project.source.diagnostics.length).toBeGreaterThan(0);
+    expect(await owner.get(`${path}/preview`)).toMatchObject({ isLatest: false, snapshot: { revision: 3 } });
+    await owner.get(`${path}/preview?snapshot=source`, 409);
+    // Nothing older is published in its place.
+    expect((await owner.post(`${path}/review`, { target: { kind: 'new_event' } }, 409)).error).toBe('source_invalid');
+    await owner.post(`${path}/publish`, { snapshotId: project.good.id, target: { kind: 'new_event' } }, 409);
+
+    const restored = await owner.post(`${path}/restore`, { from: 'good', expectedRevision: 4 });
+    expect(restored.project).toMatchObject({ sourceValid: true, source: { revision: 5, via: 'restore' } });
+    expect((await owner.get(`${path}/compare?base=previous_good`)).diff).toBeTruthy();
+  });
+
+  it('compares with a chosen baseline, which outlives later versions', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    await owner.get(`${path}/compare?base=baseline`, 404);
+    await owner.put(`${path}/baseline`, { from: 'good' });
+    for (const [i, perk] of ['dead_hard', 'bond', 'kindred'].entries()) {
+      await owner.post(`${path}/upload`, { files: files([perk]), expectedRevision: i + 1 });
+    }
+    const compared = await owner.get(`${path}/compare?base=baseline`);
+    expect(compared.review.newlyAllowed).toMatchObject([{ slug: 'lithe' }]);
+    expect((await owner.get(path)).project.baseline.revision).toBe(1);
+    // Other people see nothing at all.
+    const stranger = await login('applicant', 'stranger');
+    await stranger.get(path, 404);
+    await stranger.put(`${path}/baseline`, { from: 'good' }, 404);
+    await owner.delete(`${path}/baseline`);
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM project_snapshots').get()).toEqual({ n: 2 });
+  });
+
+  it('becomes inactive after 180 days without use and is deleted 30 days later, events excepted', async () => {
+    let owner = await host();
+    const { path, project } = await personalProject(owner);
+    clock += 100 * DAY;
+    owner = await host();
+    await owner.get(path);
+    clock += 170 * DAY;
+    owner = await host();
+    const { event } = await publish(owner, path, { kind: 'new_event', durationDays: 30 });
+    clock += 180 * DAY;
+    owner = await host();
+    const { inactivity } = (await owner.get(path)).project;
+    expect(inactivity).toMatchObject({ inactive: true, deletedAt: clock + 30 * DAY });
+    expect((await owner.post(`${path}/upload`, { files: files(), expectedRevision: 1 }, 409)).error).toBe('project_inactive');
+    await owner.post(`${path}/share`, {}, 409);
+    await (await host({ accountAgeDays: 100 })).post(`${path}/reactivate`, {}, 403);
+    owner = await host();
+    expect((await owner.post(`${path}/reactivate`)).project.inactivity.inactive).toBe(false);
+    await owner.post(`${path}/reactivate`, {}, 409);
+
+    clock += 210 * DAY - 1;
+    expect(await purgeInactiveProjects(env.DB, clock)).toBe(0);
+    clock += 1;
+    expect(await purgeInactiveProjects(env.DB, clock)).toBe(1);
+    await (await host()).get(path, 404);
+    const row = sqlite.prepare('SELECT id, project_id FROM ephemeral_rulesets').get();
+    expect(row).toEqual({ id: event.id, project_id: null });
+    expect(project.id).toBeTruthy();
+  });
+});
+
+describe('publishing events from a project', () => {
+  it('creates several events and updates each explicitly, five minutes apart', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    const first = (await publish(owner, path, { kind: 'new_event' })).event;
+    const second = (await publish(owner, path, { kind: 'new_event', durationDays: 3 })).event;
+    expect(first.endsAt).toBe(clock + 14 * DAY);
+
+    await owner.post(`${path}/upload`, { files: files(['lithe', 'dead_hard']), expectedRevision: 1 });
+    const { project } = await owner.get(path);
+    expect(project.events).toHaveLength(2);
+    expect(project.events.every((event: Json) => event.hasUnpublishedChanges)).toBe(true);
+    // Changing the project changes no event.
+    const player = await visitor();
+    const banned = async (id: string) =>
+      JSON.stringify((await player.get(`/api/public/events/${id}`)).projection).includes('dead_hard');
+    const before = await player.get(`/api/public/events/${first.id}`);
+
+    const updated = await publish(owner, path, { kind: 'event', eventId: first.id });
+    expect(updated.event.revision).toBe(2);
+    expect(updated.project.events.find((event: Json) => event.id === first.id).hasUnpublishedChanges).toBe(false);
+    expect(updated.project.events.find((event: Json) => event.id === second.id).hasUnpublishedChanges).toBe(true);
+    expect((await player.get(`/api/public/events/${first.id}`)).projection).not.toEqual(before.projection);
+    expect(await banned(first.id)).toBe(true);
+
+    expect((await publish(owner, path, { kind: 'event', eventId: first.id }, {}, 429)).error).toBe('update_too_soon');
+    clock += 5 * MINUTE;
+    await publish(owner, path, { kind: 'event', eventId: first.id });
+
+    // Direct uploads cannot go around the project, and another project cannot take the event.
+    expect((await owner.put(`/api/events/${first.id}`, { files: files() }, 409)).error).toBe('event_managed_by_project');
+    const other = await personalProject(owner, files(), 'Other');
+    const taken = await owner.post(`${other.path}/review`, { target: { kind: 'event', eventId: first.id } }, 409);
+    expect(taken.error).toBe('event_managed_by_project');
+
+    // Deleting the project leaves both events as they are.
+    await owner.delete(path);
+    await player.get(`/api/public/events/${first.id}`);
+    await player.get(`/api/public/events/${second.id}`);
+  });
+
+  it('publishes only what was reviewed', async () => {
+    const owner = await host();
+    const { path, project } = await personalProject(owner);
+    const review = await owner.post(`${path}/review`, { target: { kind: 'new_event' } });
+    expect(review).toMatchObject({ snapshotId: project.source.id, diff: null });
+    await owner.post(`${path}/upload`, { files: files(['bond']), expectedRevision: 1 });
+    const stale = await owner.post(`${path}/publish`, { snapshotId: review.snapshotId, target: { kind: 'new_event' } }, 409);
+    expect(stale.error).toBe('project_changed');
+    expect((await owner.get(path)).project.events).toEqual([]);
+
+    const { event } = await publish(owner, path, { kind: 'new_event' });
+    await owner.post(`${path}/upload`, { files: files(['kindred']), expectedRevision: 2 });
+    const update = await owner.post(`${path}/review`, { target: { kind: 'event', eventId: event.id } });
+    // A hotfix after the review changes the public version, so the review no longer holds.
+    await owner.post(`/api/events/${event.id}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } });
+    const late = await owner.post(
+      `${path}/publish`,
+      {
+        snapshotId: update.snapshotId,
+        target: { kind: 'event', eventId: event.id, expectedRevision: update.expectedRevision },
+        acknowledgeNewlyAllowed: update.review.acknowledgement.token,
+      },
+      409,
+    );
+    expect(late.error).toBe('event_conflict');
+  });
+
+  it('applies hotfixes to the public version only and never drops one silently', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    const { event } = await publish(owner, path, { kind: 'new_event' });
+    const HOTFIX = `/api/events/${event.id}/hotfix`;
+    const player = await visitor();
+    const oni = async () => (await player.get(`/api/public/events/${event.id}`)).projection.killers.the_oni.status;
+
+    const fixed = await owner.post(HOTFIX, { hotfix: { disabledKillers: ['the_oni'], reason: 'Bug' } });
+    expect(fixed.event).toMatchObject({ revision: 2, hotfix: { disabledKillers: ['the_oni'] } });
+    expect(await oni()).toBe('banned');
+    // The draft is untouched, and hotfixes do not wait for or delay formal updates.
+    expect((await owner.get(path)).project).toMatchObject({ revision: 1, events: [{ hasUnpublishedChanges: false }] });
+    await owner.post(HOTFIX, { hotfix: { bannedSurvivorPerks: ['bond'] } });
+
+    await owner.post(`${path}/upload`, { files: files(['lithe', 'dead_hard']), expectedRevision: 1 });
+    const target = { kind: 'event', eventId: event.id };
+    expect((await publish(owner, path, target, {}, 409)).error).toBe('hotfix_override_required');
+    const kept = await publish(owner, path, target, { hotfixResolution: 'keep' });
+    expect(kept.event.hotfix).toMatchObject({ disabledKillers: ['the_oni'], bannedSurvivorPerks: ['bond'] });
+    expect(await oni()).toBe('banned');
+    clock += 5 * MINUTE;
+    const dropped = await publish(owner, path, target, { hotfixResolution: 'discard' });
+    expect(dropped.event.hotfix).toBeNull();
+    expect(await oni()).toBe('allowed');
+
+    // Also while GitHub manages the project, with a limit of their own.
+    sqlite.prepare("UPDATE projects SET management = 'github'").run();
+    await owner.post(HOTFIX, { hotfix: { disabledKillers: ['the_oni'] } });
+    const cleared = await owner.post(HOTFIX, { hotfix: null }, 409);
+    expect(cleared.error).toBe('review_acknowledgement_required');
+    await owner.post(HOTFIX, { hotfix: null, acknowledgeNewlyAllowed: cleared.review.acknowledgement.token });
+    let limited = 0;
+    for (let i = 0; i < 20; i += 1) {
+      const { status } = await owner.raw('POST', HOTFIX, { hotfix: { globalNotesOverride: `Note ${i}` } });
+      if (status === 429) limited += 1;
+    }
+    expect(limited).toBeGreaterThan(0);
+  });
+});
+
+describe('organization projects', () => {
+  it('follows the published ruleset and limits unpublished projects to ten', async () => {
+    const owner = await createOrg();
+    const org = { orgSlug: 'night-league' };
+    for (let i = 0; i < 10; i += 1) await owner.post('/api/projects', { ...org, slug: `season-${i}`, name: 'S' }, 201);
+    expect((await owner.post('/api/projects', { ...org, slug: 'extra', name: 'S' }, 409)).error).toBe('project_limit_reached');
+    expect((await owner.post('/api/projects', { ...org, slug: 'season-1', name: 'S' }, 409)).error).toBe('project_exists');
+    const { organizations } = await owner.get('/api/projects');
+    const path = `/api/projects/${organizations[0].projects.find((p: Json) => p.slug === 'season-0').id}`;
+
+    const upload = await owner.post(`${path}/upload`, { files: files(), expectedRevision: 1 });
+    expect(upload.project.source.valid).toBe(true);
+    const { version, project } = await publish(owner, path, { kind: 'ruleset' });
+    expect(version).toMatchObject({ versionTag: 'v1.0.0' });
+    expect(project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
+    // A published ruleset frees its slot.
+    await owner.post('/api/projects', { ...org, slug: 'extra', name: 'S' }, 201);
+    expect((await owner.get('/api/projects')).organizations[0]).toMatchObject({ unpublishedCount: 10, unpublishedLimit: 10 });
+
+    // Deleting the project keeps the ruleset, and a new one starts from the live files.
+    await owner.delete(path);
+    expect((await owner.get('/api/orgs/night-league/rulesets/season-0/versions')).versions).toHaveLength(1);
+    const again = await owner.post('/api/projects', { ...org, slug: 'season-0', name: 'S' }, 201);
+    expect(again.project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
+  });
+
+  it('keeps the seven-day editors, who may draft but need MFA to publish', async () => {
+    const owner = await createOrg();
+    const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);
+    const facts = { accountAgeDays: 8, mfaEnabled: false };
+    const editor = await login('collaborator', 'eddie', facts);
+    await editor.post(`/api/invites/${inviteToken}/accept`);
+    const { project } = await editor.post('/api/projects', { orgSlug: 'night-league', slug: 'main', name: 'M', files: files() }, 201);
+    const path = `/api/projects/${project.id}`;
+    const review = await editor.post(`${path}/review`, { target: { kind: 'ruleset' } });
+    const body = { snapshotId: review.snapshotId, target: { kind: 'ruleset', expectedVersionId: null } };
+    await editor.post(`${path}/publish`, body, 403);
+    await editor.post('/api/projects', { name: 'Personal' }, 403);
+    await editor.delete(path, 403);
+    const withMfa = await login('collaborator', 'eddie', { ...facts, mfaEnabled: true });
+    await withMfa.post(`${path}/publish`, body);
+    // Reviewed against no live version, so publishing twice conflicts.
+    await withMfa.post(`${path}/publish`, body, 409);
+  });
+
+  it('never publishes across owners, and copies the source only', async () => {
+    const owner = await createOrg();
+    const { path, project } = await personalProject(owner);
+    await owner.post(`${path}/share`, {}, 201);
+    for (const target of [{ kind: 'ruleset' }]) {
+      expect((await owner.post(`${path}/review`, { target }, 403)).error).toBe('cross_owner_publication');
+    }
+    const outsider = await host();
+    const theirs = await personalProject(outsider);
+    await outsider.post(`${theirs.path}/copy`, { orgSlug: 'night-league', slug: 'main' }, 403);
+    await owner.post(`${theirs.path}/copy`, { orgSlug: 'night-league', slug: 'main' }, 404);
+
+    const copy = await owner.post(`${path}/copy`, { orgSlug: 'night-league', slug: 'main' }, 201);
+    expect(copy.project).toMatchObject({
+      owner: { kind: 'org', orgSlug: 'night-league' },
+      management: 'rbd',
+      share: null,
+      published: null,
+      source: { via: 'copy', valid: true },
+    });
+    expect(copy.project.id).not.toBe(project.id);
+    const orgPath = `/api/projects/${copy.project.id}`;
+    expect((await owner.post(`${orgPath}/review`, { target: { kind: 'new_event' } }, 403)).error).toBe('cross_owner_publication');
+    await owner.post(`${orgPath}/copy`, { orgSlug: 'night-league', slug: 'two' }, 403);
+    // Suspending the organization stops writing, not exporting.
+    sqlite.prepare('UPDATE organizations SET suspended_at = 1').run();
+    await owner.post(`${orgPath}/upload`, { files: files(), expectedRevision: 1 }, 403);
+    expect((await owner.raw('GET', `${orgPath}/export`)).status).toBe(200);
+  });
+});
+
+describe('preview links', () => {
+  it('shows only the newest working version, for seven days, without a login', async () => {
+    const owner = await host();
+    const { path, project } = await personalProject(owner);
+    const { token, expiresAt } = await owner.post(`${path}/share`, {}, 201);
+    expect(expiresAt).toBe(clock + 7 * DAY);
+    expect(JSON.stringify(sqlite.prepare('SELECT * FROM project_share_links').all())).not.toContain(token);
+    const SHARED = `/api/shared/${token}`;
+
+    await new Client().get(SHARED, 403);
+    const player = await visitor();
+    const response = await player.raw('GET', SHARED);
+    expect(response.headers.get('X-Robots-Tag')).toContain('noindex');
+    const text = await response.text();
+    const shared = JSON.parse(text) as Json;
+    expect(shared).toMatchObject({ preview: true, expiresAt, projection: { killers: expect.any(Object) } });
+    for (const secret of [project.id, project.slug, owner.userId, '"host"', 'general.yaml', 'snapshot', 'revision']) {
+      expect(text, secret).not.toContain(secret);
+    }
+    expect((await player.get('/api/public/rulesets?status=all')).rulesets).toEqual([]);
+    await player.get(`/api/public/events/${token}`, 404);
+
+    // It follows the newest version that works.
+    await owner.post(`${path}/upload`, { files: files(['dead_hard']), expectedRevision: 1 });
+    const followed = await player.get(SHARED);
+    expect(followed.projection).not.toEqual(shared.projection);
+    await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 2 });
+    expect((await player.get(SHARED)).projection).toEqual(followed.projection);
+
+    // One link per project, never extended: a new one replaces it.
+    clock += DAY;
+    const later = await visitor();
+    const second = await owner.post(`${path}/share`, {}, 201);
+    await later.get(SHARED, 404);
+    await later.get(`/api/shared/${second.token}`);
+    await owner.delete(`${path}/share`);
+    await later.get(`/api/shared/${second.token}`, 404);
+
+    const third = await owner.post(`${path}/share`, {}, 201);
+    clock += 7 * DAY;
+    await (await visitor()).get(`/api/shared/${third.token}`, 404);
+  });
+
+  it('needs MFA of organization editors to issue one, but not to look, edit or revoke', async () => {
+    const owner = await createOrg();
+    const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);
+    const facts = { accountAgeDays: 8, mfaEnabled: false };
+    const editor = await login('collaborator', 'eddie', facts);
+    await editor.post(`/api/invites/${inviteToken}/accept`);
+    const { project } = await editor.post('/api/projects', { orgSlug: 'night-league', slug: 'main', name: 'M', files: files() }, 201);
+    const path = `/api/projects/${project.id}`;
+    const refused = await editor.post(`${path}/share`, {}, 403);
+    expect(refused).toMatchObject({ error: 'eligibility_unmet' });
+    expect(JSON.stringify(refused)).toContain('mfa');
+    expect(sqlite.prepare('SELECT * FROM project_share_links').all()).toEqual([]);
+
+    const withMfa = await login('collaborator', 'eddie', { ...facts, mfaEnabled: true });
+    const { token } = await withMfa.post(`${path}/share`, {}, 201);
+    // Without MFA again: no new link in its place, but everything else goes on.
+    const without = await login('collaborator', 'eddie', facts);
+    await without.post(`${path}/share`, {}, 403);
+    const player = await visitor();
+    await player.get(`/api/shared/${token}`);
+    await without.get(`${path}/preview`);
+    await without.post(`${path}/upload`, { files: files(['dead_hard']), expectedRevision: 1 });
+    await without.delete(`${path}/share`);
+    await player.get(`/api/shared/${token}`, 404);
+
+    // A personal project that does not use GitHub needs no MFA.
+    const solo = await host();
+    await solo.post(`${(await personalProject(solo)).path}/share`, {}, 201);
+  });
+
+  it('ends with the project and with the suspension of whoever shared it', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    const { token } = await owner.post(`${path}/share`, {}, 201);
+    const player = await visitor();
+    sqlite.prepare('UPDATE users SET suspended_at = 1 WHERE id = ?').run(owner.userId);
+    await player.get(`/api/shared/${token}`, 404);
+    sqlite.prepare('UPDATE users SET suspended_at = NULL').run();
+    await player.get(`/api/shared/${token}`);
+    await owner.delete(path);
+    await player.get(`/api/shared/${token}`, 404);
+  });
+});

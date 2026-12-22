@@ -7,6 +7,8 @@ import { describeUnmetReason, formatDate, useErrorMessage } from '../lib/eligibi
 import type { Eligibility, EligibilitySummary, GuildVerificationItem } from '../lib/types';
 
 const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
+  'personalProject',
+  'personalGithub',
   'temporaryEvent',
   'orgApplication',
   'orgOwner',
@@ -54,7 +56,7 @@ export function EligibilityReasons({ eligibility }: { eligibility: Eligibility }
   );
 }
 
-function ReconfirmButton(): React.JSX.Element {
+export function ReconfirmButton(): React.JSX.Element {
   const { t } = useI18n();
   return (
     <a

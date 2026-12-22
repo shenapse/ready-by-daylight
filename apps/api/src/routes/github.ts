@@ -1,10 +1,9 @@
-import { SAFE_SLUG } from '@rbd/core';
+import { BundleError, diffCompiledRulesets, reviewPublication, unpackBundleZip } from '@rbd/core';
 import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { randomToken, verifyHmacSha256 } from '../crypto.js';
 import { auditStatement, isUniqueViolation } from '../db.js';
-import { requireOrgWriteEligible } from '../eligibility.js';
 import {
   authorizeUrl,
   exchangeUserCode,
@@ -19,6 +18,7 @@ import {
 import {
   approveRun,
   createRun,
+  directoryTree,
   getLink,
   getRun,
   GRANT_TTL_MS,
@@ -27,53 +27,75 @@ import {
   linkJson,
   MANUAL_SYNC_COOLDOWN_MS,
   normalizeDirectory,
+  openRepository,
+  readBalancingFiles,
   rejectRun,
+  resolveRef,
   runJson,
+  SyncError,
 } from '../github/sync.js';
 import { ApiError, notFound, rateLimited, readJson } from '../http.js';
 import {
-  ANY_MEMBER,
+  accountRateLimit,
   currentUser,
   GITHUB_STATE_COOKIE,
   issueCookie,
   ORG_MANAGERS,
   readCookie,
-  requireOrgRole,
 } from '../middleware.js';
+import {
+  compileProject,
+  compileSnapshot,
+  findSnapshot,
+  loadStoredZip,
+  maxProjectBytes,
+  packProjectFiles,
+  type ProjectAccess,
+  projectConflict,
+  requireAuthoring,
+  requireProject,
+  revokeProjectAccessStatements,
+  stillAccessible,
+  storePendingZip,
+  touchProject,
+  writeSource,
+} from '../projects.js';
 import type {
   AppContext,
   AppEnv,
   GitHubGrantRepository,
   GitHubGrantRow,
+  GitHubLinkCandidateRow,
   GitHubLinkRow,
   GitHubRunRow,
   OrgRow,
+  ProjectRow,
 } from '../types.js';
+import { projectDetailJson } from './projects.js';
 
 const MAX_INSTALLATIONS = 20;
 const MAX_REPOSITORY_PAGES = 5;
 const MAX_GRANT_REPOSITORIES = 500;
 
-function requireActiveOrg(org: OrgRow): void {
-  if (org.suspended_at !== null) {
-    throw new ApiError(403, 'org_suspended', 'This organization is suspended');
-  }
-}
+/** A fetched repository state can be confirmed for this long. */
+const CANDIDATE_TTL_MS = 30 * 60_000;
 
 const redirectUri = (c: AppContext): string =>
   c.env.GITHUB_OAUTH_REDIRECT_URI ||
   new URL('/api/github/callback', c.env.PUBLIC_BASE_URL || c.req.url).href;
 
-const organizerRedirect = (c: AppContext, result: string, orgSlug?: string) =>
+const projectRedirect = (c: AppContext, result: string, projectId?: string) =>
   c.redirect(
-    `/organizer?${new URLSearchParams({ ...(orgSlug && { org: orgSlug }), github: result })}`,
+    `/workspace${projectId ? `/${encodeURIComponent(projectId)}` : ''}?${new URLSearchParams({ github: result })}`,
   );
 
-/** Owners and managers who may link repositories: the same bar as publishing. */
-async function requireLinkManager(c: AppContext, orgSlug: string) {
-  const access = await requireOrgRole(c, orgSlug, ORG_MANAGERS);
-  requireActiveOrg(access.org);
-  await requireOrgWriteEligible(c, access, { publishes: true });
+/**
+ * Who may connect a repository: the owner of a personal project with MFA, or an organization's owner
+ * or manager who may publish.
+ */
+async function requireGitHubAuthoring(c: AppContext, projectId: string): Promise<ProjectAccess> {
+  const access = await requireProject(c, projectId);
+  await requireAuthoring(c, access, { publishes: true, github: true });
   return access;
 }
 
@@ -84,21 +106,21 @@ async function requireLinkManager(c: AppContext, orgSlug: string) {
 export const githubRoutes = new Hono<AppEnv>()
   /**
    * Starts GitHub user authorization (or the App installation with `install=1`). The state is bound
-   * to this session and organization in a signed, short-lived cookie.
+   * to this session and project in a signed, short-lived cookie.
    */
   .get('/connect', async (c) => {
-    const orgSlug = c.req.query('org') ?? '';
+    const projectId = c.req.query('project') ?? '';
     const config = githubConfig(c.env);
-    if (!config) return organizerRedirect(c, 'not_configured', orgSlug);
+    if (!config) return projectRedirect(c, 'not_configured', projectId);
     let userId: string;
     try {
-      ({ user: { id: userId } } = await requireLinkManager(c, orgSlug));
+      ({ user: { id: userId } } = await requireGitHubAuthoring(c, projectId));
     } catch (error) {
-      if (error instanceof ApiError) return organizerRedirect(c, error.code, orgSlug);
+      if (error instanceof ApiError) return projectRedirect(c, error.code, projectId);
       throw error;
     }
     const nonce = randomToken();
-    await issueCookie(c, 'github', userId, { nonce, org: orgSlug });
+    await issueCookie(c, 'github', userId, { nonce, project: projectId });
     const install = c.req.query('install') === '1' ? installUrl(config, nonce) : null;
     return c.redirect(install ?? authorizeUrl(config, redirectUri(c), nonce));
   })
@@ -106,27 +128,27 @@ export const githubRoutes = new Hono<AppEnv>()
   /**
    * GitHub returns here after authorization (and after installation, when the App requests user
    * authorization during installation). Lists what this user can access through the App, stores it
-   * as a 30-minute grant for the organization, then forgets the user's token.
+   * as a 30-minute grant for the project, then forgets the user's token.
    */
   .get('/callback', async (c) => {
     const claims = await readCookie(c, 'github');
     deleteCookie(c, GITHUB_STATE_COOKIE, { path: '/' });
-    const orgSlug = claims?.org;
+    const projectId = claims?.project;
     const config = githubConfig(c.env);
-    if (!config) return organizerRedirect(c, 'not_configured', orgSlug);
+    if (!config) return projectRedirect(c, 'not_configured', projectId);
     const { code, state, error } = c.req.query();
-    if (error || !code) return organizerRedirect(c, 'cancelled', orgSlug);
-    if (!claims?.nonce || !orgSlug || claims.nonce !== state) {
-      return organizerRedirect(c, 'state_mismatch', orgSlug);
+    if (error || !code) return projectRedirect(c, 'cancelled', projectId);
+    if (!claims?.nonce || !projectId || claims.nonce !== state) {
+      return projectRedirect(c, 'state_mismatch', projectId);
     }
     const user = await currentUser(c);
-    if (!user || user.id !== claims.sub) return organizerRedirect(c, 'session_mismatch', orgSlug);
+    if (!user || user.id !== claims.sub) return projectRedirect(c, 'session_mismatch', projectId);
 
-    let org: OrgRow;
+    let project: ProjectRow;
     try {
-      ({ org } = await requireLinkManager(c, orgSlug));
+      ({ project } = await requireGitHubAuthoring(c, projectId));
     } catch (err) {
-      if (err instanceof ApiError) return organizerRedirect(c, err.code, orgSlug);
+      if (err instanceof ApiError) return projectRedirect(c, err.code, projectId);
       throw err;
     }
     const deps = c.var.deps;
@@ -171,13 +193,15 @@ export const githubRoutes = new Hono<AppEnv>()
     } catch (err) {
       if (err instanceof GitHubError) {
         console.error('GitHub authorization failed', err.code, err.status);
-        return organizerRedirect(c, 'failed', orgSlug);
+        return projectRedirect(c, 'failed', projectId);
       }
       throw err;
     }
 
     const db = c.env.DB;
     const now = deps.now();
+    const grantId = crypto.randomUUID();
+    const accessible = stillAccessible({ project, user });
     await db.batch([
       ...installations.map((installation) =>
         db
@@ -198,37 +222,41 @@ export const githubRoutes = new Hono<AppEnv>()
             now,
           ),
       ),
-      db.prepare('DELETE FROM github_access_grants WHERE user_id = ? AND org_id = ?').bind(user.id, org.id),
+      db.prepare('DELETE FROM github_access_grants WHERE user_id = ? AND project_id = ?').bind(user.id, project.id),
       db
         .prepare(
-          `INSERT INTO github_access_grants (id, user_id, org_id, github_user_id, github_login,
-             repositories_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO github_access_grants (id, user_id, project_id, github_user_id, github_login,
+             repositories_json, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${accessible.sql}`,
         )
         .bind(
-          crypto.randomUUID(),
+          grantId,
           user.id,
-          org.id,
+          project.id,
           githubUser!.id,
           githubUser!.login,
           JSON.stringify(repositories),
           now,
           now + GRANT_TTL_MS,
+          ...accessible.params,
         ),
-      auditStatement(db, {
-        actorUserId: user.id,
-        action: 'github.grant',
-        targetType: 'organization',
-        targetId: org.id,
-        metadata: {
-          orgSlug: org.slug,
-          githubLogin: githubUser!.login,
-          installations: installations.length,
-          repositories: repositories.length,
+      auditStatement(
+        db,
+        {
+          actorUserId: user.id,
+          action: 'github.grant',
+          targetType: 'project',
+          targetId: project.id,
+          metadata: {
+            githubLogin: githubUser!.login,
+            installations: installations.length,
+            repositories: repositories.length,
+          },
+          now,
         },
-        now,
-      }),
+        { sql: 'SELECT 1 FROM github_access_grants WHERE id = ?8', params: [grantId] },
+      ),
     ]);
-    return organizerRedirect(c, 'authorized', org.slug);
+    return projectRedirect(c, 'authorized', project.id);
   })
 
   /** GitHub webhooks: verified with `X-Hub-Signature-256` before anything is parsed. */
@@ -257,30 +285,46 @@ export const githubRoutes = new Hono<AppEnv>()
   });
 
 // ---------------------------------------------------------------------------
-// Organization routes (mounted at /api/orgs)
+// Project routes (mounted at /api/projects)
 // ---------------------------------------------------------------------------
 
-const linkSchema = z.object({
-  rulesetSlug: z
-    .string()
-    .max(64)
-    .regex(SAFE_SLUG, 'Use lowercase words joined by "-" as the ruleset slug'),
+const branchSchema = z.string().trim().refine(isValidBranch, 'Not a valid branch name');
+
+const prepareSchema = z.object({
   installationId: z.number().int().positive(),
   repositoryId: z.number().int().positive(),
-  branch: z.string().trim().refine(isValidBranch, 'Not a valid branch name'),
+  branch: branchSchema,
   directory: z.string().max(200).default(''),
-  trigger: z.enum(['push', 'release']),
 });
 
-const linkUpdateSchema = z
-  .object({
-    branch: z.string().trim().refine(isValidBranch, 'Not a valid branch name'),
-    directory: z.string().max(200),
-    trigger: z.enum(['push', 'release']),
-    enabled: z.boolean(),
-  })
-  .partial()
-  .strict();
+const modeFields = {
+  syncMode: z.enum(['push', 'manual']),
+  publishMode: z.enum(['manual', 'push', 'release']),
+};
+
+const confirmSchema = z.object({
+  candidateId: z.string().min(1).max(64),
+  syncMode: modeFields.syncMode.default('push'),
+  publishMode: modeFields.publishMode.default('manual'),
+  /** The person saw that the repository replaces the files and that preview links and MCP access end. */
+  confirm: z.literal(true),
+  /**
+   * Required when the link being replaced publishes automatically: the separate decision whether that
+   * goes on with the new source, and the setting that the person was shown.
+   */
+  autoPublish: z
+    .object({
+      linkId: z.string().min(1).max(64),
+      publishMode: z.enum(['push', 'release']),
+      decision: z.enum(['continue', 'manual']),
+    })
+    .optional(),
+});
+
+const linkUpdateSchema = z.object({ ...modeFields, enabled: z.boolean() }).partial().strict();
+/** A sync only ever updates the draft. Publishing a release is `publish-release`, with a confirmation. */
+const syncSchema = z.object({ target: z.literal('draft').default('draft') });
+const publishReleaseSchema = z.object({ confirm: z.literal(true) });
 
 const approveSchema = z.object({
   acknowledgeNewlyAllowed: z.string().max(64).optional(),
@@ -288,36 +332,141 @@ const approveSchema = z.object({
 });
 const rejectSchema = z.object({ reason: z.string().trim().max(500).optional() });
 
-async function freshGrant(c: AppContext, userId: string, orgId: string): Promise<GitHubGrantRow | null> {
+/** Automatic publication is a choice of organizations only, and pushes must reach the draft for it. */
+function requireValidModes(project: ProjectRow, syncMode: string, publishMode: string): void {
+  if (project.org_id === null && publishMode !== 'manual') {
+    throw new ApiError(400, 'auto_publish_unavailable', 'Personal projects are published by hand');
+  }
+  if (publishMode === 'push' && syncMode !== 'push') {
+    throw new ApiError(400, 'invalid_request', 'publishMode: Publishing pushes needs syncMode "push"');
+  }
+}
+
+async function freshGrant(c: AppContext, userId: string, projectId: string): Promise<GitHubGrantRow | null> {
   return c.env.DB.prepare(
-    `SELECT * FROM github_access_grants WHERE user_id = ? AND org_id = ? AND expires_at > ?
+    `SELECT * FROM github_access_grants WHERE user_id = ? AND project_id = ? AND expires_at > ?
      ORDER BY created_at DESC LIMIT 1`,
   )
-    .bind(userId, orgId, c.var.deps.now())
+    .bind(userId, projectId, c.var.deps.now())
     .first<GitHubGrantRow>();
 }
 
-async function requireLink(c: AppContext, org: OrgRow, linkId: string): Promise<GitHubLinkRow> {
-  const link = await getLink(c, linkId);
-  if (!link || link.org_id !== org.id || link.deleted_at !== null) throw notFound('GitHub link');
+const activeLink = (c: AppContext, projectId: string): Promise<GitHubLinkRow | null> =>
+  c.env.DB.prepare('SELECT * FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL')
+    .bind(projectId)
+    .first<GitHubLinkRow>();
+
+/** The link's automatic publication, as the change of source has to ask about it. */
+const autoPublication = (link: GitHubLinkRow | null) =>
+  link && link.publish_mode !== 'manual' ? { linkId: link.id, publishMode: link.publish_mode } : null;
+
+/**
+ * The publication mode of a link that replaces `previous`. Automatic publication never carries over
+ * silently: the caller must have decided about exactly the setting that is in force.
+ */
+function decidePublishMode(
+  previous: GitHubLinkRow | null,
+  input: Pick<z.infer<typeof confirmSchema>, 'publishMode' | 'autoPublish'>,
+): GitHubLinkRow['publish_mode'] {
+  const current = autoPublication(previous);
+  const decided = input.autoPublish;
+  if (!current) {
+    // The setting that the decision was about is gone.
+    if (decided) throw projectConflict();
+    return input.publishMode;
+  }
+  if (!decided || decided.linkId !== current.linkId || decided.publishMode !== current.publishMode) {
+    throw new ApiError(
+      409,
+      'auto_publish_confirmation_required',
+      'This project publishes automatically: decide separately whether that continues with the new source or returns to publishing by hand',
+      { autoPublish: current },
+    );
+  }
+  const publishMode = decided.decision === 'continue' ? current.publishMode : 'manual';
+  if (input.publishMode !== publishMode) {
+    throw new ApiError(400, 'invalid_request', `publishMode: The decision about automatic publication means "${publishMode}"`);
+  }
+  return publishMode;
+}
+
+/** Whether the files start to come from somewhere else, compared with the project's newest link. */
+async function changesSource(c: AppContext, project: ProjectRow, next: Pick<GitHubLinkRow, 'repository_id' | 'branch' | 'directory'>) {
+  if (project.management !== 'github') return true;
+  // Also a removed one: connecting the same source again changes nothing.
+  const last = await c.env.DB.prepare(
+    'SELECT * FROM github_project_links WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+  )
+    .bind(project.id)
+    .first<GitHubLinkRow>();
+  return (
+    !last ||
+    last.repository_id !== next.repository_id ||
+    last.branch !== next.branch ||
+    last.directory !== next.directory
+  );
+}
+
+/** Queues a run that a person asked for, or returns the one they are already waiting for. */
+async function requestRun(c: AppContext, project: ProjectRow, link: GitHubLinkRow, userId: string, purpose: GitHubRunRow['purpose']) {
+  const db = c.env.DB;
+  const now = c.var.deps.now();
+  // Asking for a sync is use by a person; the sync itself is not.
+  await touchProject(c, project);
+  // An automatic run that is waiting is not an answer to this request: it may do something else.
+  const pending = await db
+    .prepare(
+      `SELECT * FROM github_sync_runs WHERE link_id = ? AND purpose = ? AND source = 'manual'
+         AND status IN ('queued', 'running') ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+    )
+    .bind(link.id, purpose)
+    .first<GitHubRunRow>();
+  if (pending) return { run: runJson(pending), alreadyQueued: true };
+  const lastManual = await db
+    .prepare(
+      `SELECT MAX(created_at) AS at FROM github_sync_runs WHERE link_id = ? AND purpose = ? AND source = 'manual'`,
+    )
+    .bind(link.id, purpose)
+    .first<number | null>('at');
+  if (lastManual !== null && lastManual > now - MANUAL_SYNC_COOLDOWN_MS) {
+    throw rateLimited(Math.ceil((lastManual + MANUAL_SYNC_COOLDOWN_MS - now) / 1000));
+  }
+  await accountRateLimit(c, 'github-sync', userId, 30);
+  const runId = await createRun(c, { link, source: 'manual', purpose, requestedByUserId: userId });
+  await auditStatement(db, {
+    actorUserId: userId,
+    action: purpose === 'draft' ? 'github.sync.request' : 'github.release.publish_request',
+    targetType: 'github_link',
+    targetId: link.id,
+    metadata: { projectId: project.id, runId, target: purpose },
+    now,
+  }).run();
+  return { run: runJson((await getRun(c, runId))!) };
+}
+
+async function requireLink(c: AppContext, project: ProjectRow): Promise<GitHubLinkRow> {
+  const link = await activeLink(c, project.id);
+  if (!link) throw notFound('GitHub link');
   return link;
 }
 
-async function requireRun(c: AppContext, org: OrgRow, runId: string): Promise<GitHubRunRow> {
+/** Runs of earlier links of the project stay readable as history. */
+async function requireRun(c: AppContext, project: ProjectRow, runId: string) {
   const run = await getRun(c, runId);
-  if (!run || run.org_id !== org.id) throw notFound('Sync run');
-  return run;
+  const link = run && (await getLink(c, run.link_id));
+  if (!run || !link || link.project_id !== project.id) throw notFound('Sync run');
+  return { run, link };
 }
 
 /** Checks that the repository is in the caller's fresh grant and that its installation is usable. */
 async function requireGrantedRepository(
   c: AppContext,
   userId: string,
-  org: OrgRow,
+  project: ProjectRow,
   installationId: number,
   repositoryId: number,
 ): Promise<{ repository: GitHubGrantRepository; grant: GitHubGrantRow }> {
-  const grant = await freshGrant(c, userId, org.id);
+  const grant = await freshGrant(c, userId, project.id);
   const repository = grant
     ? (JSON.parse(grant.repositories_json) as GitHubGrantRepository[]).find(
         (r) => r.repositoryId === repositoryId && r.installationId === installationId,
@@ -341,43 +490,60 @@ async function requireGrantedRepository(
   return { repository, grant };
 }
 
-export const githubOrgRoutes = new Hono<AppEnv>()
-  /** Links, their latest runs and, for managers, the caller's current repository grant. */
-  .get('/:orgSlug/github', async (c) => {
-    const { org, user, role } = await requireOrgRole(c, c.req.param('orgSlug'), ANY_MEMBER);
+/** Repository problems found while a person waits, as answers rather than server errors. */
+async function readingRepository<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof SyncError) throw new ApiError(422, error.code, error.message);
+    if (error instanceof BundleError) throw new ApiError(422, error.code, error.message);
+    if (error instanceof GitHubError) {
+      throw new ApiError(502, 'github_unavailable', 'GitHub could not be read; try again', { reason: error.code });
+    }
+    throw error;
+  }
+}
+
+const requireOrgAccess = (access: ProjectAccess): OrgRow => {
+  if (!access.org) throw notFound('Sync run');
+  return access.org;
+};
+
+export const githubProjectRoutes = new Hono<AppEnv>()
+  /** The link, its latest run and, for whoever may change it, the caller's current repository grant. */
+  .get('/:projectId/github', async (c) => {
+    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
     const db = c.env.DB;
     const config = githubConfig(c.env);
-    const { results: links } = await db
-      .prepare(
-        `SELECT l.*, u.discord_username AS responsible_username,
-           (SELECT COUNT(*) FROM github_sync_runs r
-            WHERE r.link_id = l.id AND r.status = 'awaiting_approval') AS pending_approvals
-         FROM github_ruleset_links l LEFT JOIN users u ON u.id = l.responsible_user_id
-         WHERE l.org_id = ? AND l.deleted_at IS NULL ORDER BY l.ruleset_slug`,
-      )
-      .bind(org.id)
-      .all<GitHubLinkRow & { responsible_username: string | null; pending_approvals: number }>();
-    const latestRuns = await Promise.all(
-      links.map((link) =>
+    const link = await activeLink(c, project.id);
+    const [latestRun, pendingApprovals, responsible] = await Promise.all([
+      link &&
         db
           .prepare('SELECT * FROM github_sync_runs WHERE link_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
           .bind(link.id)
           .first<GitHubRunRow>(),
-      ),
-    );
-    const canManage = ORG_MANAGERS.includes(role);
-    const grant = canManage ? await freshGrant(c, user.id, org.id) : null;
+      link &&
+        db
+          .prepare("SELECT COUNT(*) AS n FROM github_sync_runs WHERE link_id = ? AND status = 'awaiting_approval'")
+          .bind(link.id)
+          .first<number>('n'),
+      link?.responsible_user_id
+        ? db
+            .prepare('SELECT discord_username FROM users WHERE id = ?')
+            .bind(link.responsible_user_id)
+            .first<string>('discord_username')
+        : null,
+    ]);
+    const canManage = role === null || ORG_MANAGERS.includes(role);
+    const grant = canManage ? await freshGrant(c, user.id, project.id) : null;
     return c.json({
       configured: config !== null,
       canInstall: config?.appSlug != null,
       canManage,
-      links: links.map((link, i) =>
-        linkJson(link, {
-          responsibleUsername: link.responsible_username,
-          latestRun: latestRuns[i],
-          pendingApprovals: Number(link.pending_approvals),
-        }),
-      ),
+      canAutoPublish: project.org_id !== null,
+      link:
+        link &&
+        linkJson(link, { responsibleUsername: responsible, latestRun, pendingApprovals: pendingApprovals ?? 0 }),
       grant: grant && {
         githubLogin: grant.github_login,
         expiresAt: grant.expires_at,
@@ -386,9 +552,17 @@ export const githubOrgRoutes = new Hono<AppEnv>()
     });
   })
 
-  .post('/:orgSlug/github/links', async (c) => {
-    const { org, user } = await requireLinkManager(c, c.req.param('orgSlug'));
-    const input = await readJson(c, linkSchema);
+  /**
+   * First step of moving to GitHub, or to another repository, branch or folder: reads and checks the
+   * branch now and shows what would change. Nothing about the project changes. A repository state with
+   * errors is refused here, so that a switch never replaces working files with broken ones.
+   */
+  .post('/:projectId/github/prepare', async (c) => {
+    const access = await requireGitHubAuthoring(c, c.req.param('projectId'));
+    const { project, user } = access;
+    const config = githubConfig(c.env);
+    if (!config) throw new ApiError(503, 'not_configured', 'GitHub sync is not configured');
+    const input = await readJson(c, prepareSchema);
     const directory = normalizeDirectory(input.directory);
     if (directory === null) {
       throw new ApiError(400, 'invalid_request', 'directory: Use a relative folder path such as "balancing"');
@@ -396,167 +570,307 @@ export const githubOrgRoutes = new Hono<AppEnv>()
     const { repository, grant } = await requireGrantedRepository(
       c,
       user.id,
-      org,
+      project,
       input.installationId,
       input.repositoryId,
     );
+    await accountRateLimit(c, 'github-prepare', user.id, 20);
+    const { sha, treeSha, files } = await readingRepository(async () => {
+      const reader = await openRepository(c, config, {
+        installation_id: input.installationId,
+        repository_id: input.repositoryId,
+      });
+      const sha = await resolveRef(c, reader, `heads/${input.branch}`);
+      const { treeSha } = await directoryTree(c, reader, sha, directory);
+      return { sha, treeSha, files: await readBalancingFiles(c, reader, treeSha, maxProjectBytes(project)) };
+    });
+    const zip = await readingRepository(async () => packProjectFiles(project, files));
+    const { ruleset, diagnostics } = compileProject(project, files);
+    if (!ruleset) {
+      throw new ApiError(422, 'invalid_ruleset', 'The repository version has errors; the project was not changed', {
+        commitSha: sha,
+        diagnostics: diagnostics.filter((d) => d.severity === 'error').slice(0, 50),
+      });
+    }
+    const good = await findSnapshot(c, project, project.good_snapshot_id);
+    const current = good && (await compileSnapshot(c, project, good)).ruleset;
     const db = c.env.DB;
     const now = c.var.deps.now();
     const id = crypto.randomUUID();
-    let link: GitHubLinkRow;
-    try {
-      const [inserted] = await db.batch<GitHubLinkRow>([
-        db
-          .prepare(
-            `INSERT INTO github_ruleset_links (id, org_id, ruleset_slug, installation_id, repository_id,
-               repository_full_name, branch, directory, trigger_event, responsible_user_id,
-               linked_github_login, created_by_user_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?12, ?12) RETURNING *`,
-          )
-          .bind(
-            id,
-            org.id,
-            input.rulesetSlug,
-            input.installationId,
-            input.repositoryId,
-            repository.fullName,
-            input.branch,
-            directory,
-            input.trigger,
-            user.id,
-            grant.github_login,
-            now,
-          ),
-        auditStatement(db, {
-          actorUserId: user.id,
-          action: 'github.link.create',
-          targetType: 'github_link',
-          targetId: id,
-          metadata: {
-            orgSlug: org.slug,
-            rulesetSlug: input.rulesetSlug,
-            repositoryId: input.repositoryId,
-            repository: repository.fullName,
-            branch: input.branch,
-            directory,
-            trigger: input.trigger,
-            githubLogin: grant.github_login,
-          },
+    const key = await storePendingZip(c, project.id, zip);
+    const accessible = stillAccessible(access);
+    const [, stored] = await db.batch([
+      db.prepare('DELETE FROM github_link_candidates WHERE project_id = ? AND user_id = ?').bind(project.id, user.id),
+      db
+        .prepare(
+          `INSERT INTO github_link_candidates (id, project_id, user_id, installation_id, repository_id,
+             repository_full_name, github_login, branch, directory, commit_sha, tree_sha, source_r2_key,
+             project_revision, management_epoch, created_at, expires_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${accessible.sql} RETURNING id`,
+        )
+        .bind(
+          id,
+          project.id,
+          user.id,
+          input.installationId,
+          input.repositoryId,
+          repository.fullName,
+          grant.github_login,
+          input.branch,
+          directory,
+          sha,
+          treeSha,
+          key,
+          project.revision,
+          project.management_epoch,
           now,
-        }),
-      ]);
-      link = inserted!.results[0]!;
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ApiError(409, 'link_exists', `${input.rulesetSlug} already has a GitHub link`);
-      }
-      throw error;
-    }
-    return c.json({ link: linkJson(link, { responsibleUsername: user.discord_username }) }, 201);
+          now + CANDIDATE_TTL_MS,
+          ...accessible.params,
+        ),
+    ]);
+    if (stored!.results.length === 0) throw projectConflict();
+    const next = { ...ruleset, version: current?.version ?? ruleset.version };
+    return c.json({
+      candidate: {
+        id,
+        repositoryFullName: repository.fullName,
+        branch: input.branch,
+        directory,
+        commitSha: sha,
+        fileCount: Object.keys(files).length,
+        expiresAt: now + CANDIDATE_TTL_MS,
+      },
+      /** Confirming ends the preview link and every MCP connection of the project. */
+      endsAccess: await changesSource(c, project, { repository_id: input.repositoryId, branch: input.branch, directory }),
+      /** Set when the current link publishes automatically: confirming needs a decision about it. */
+      autoPublish: autoPublication(await activeLink(c, project.id)),
+      replacesUnusableDraft: project.good_snapshot_id !== project.source_snapshot_id,
+      diagnostics,
+      diff: current && diffCompiledRulesets(current, next),
+      review: reviewPublication(current, next, { diagnostics }),
+    });
   })
 
   /**
-   * Pausing is remediation and needs only the manager role. Any other change, including resuming,
-   * makes the caller the responsible manager after the full eligibility check.
+   * Second step: GitHub takes over the files, exactly as shown. In one transaction the draft, the
+   * management and the link change, and the preview link and every MCP connection end. Automatic
+   * publication of the replaced link goes on only by a separate decision. If anything about the
+   * project or that link changed since the first step, nothing happens.
    */
-  .patch('/:orgSlug/github/links/:linkId', async (c) => {
-    const orgSlug = c.req.param('orgSlug');
-    const access = await requireOrgRole(c, orgSlug, ORG_MANAGERS);
-    const { org, user } = access;
-    const link = await requireLink(c, org, c.req.param('linkId'));
+  .post('/:projectId/github/confirm', async (c) => {
+    const access = await requireGitHubAuthoring(c, c.req.param('projectId'));
+    const { project, user } = access;
+    const input = await readJson(c, confirmSchema);
+    const previous = await activeLink(c, project.id);
+    const publishMode = decidePublishMode(previous, input);
+    requireValidModes(project, input.syncMode, publishMode);
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const candidate = await db
+      .prepare('SELECT * FROM github_link_candidates WHERE id = ? AND project_id = ? AND user_id = ? AND expires_at > ?')
+      .bind(input.candidateId, project.id, user.id, now)
+      .first<GitHubLinkCandidateRow>();
+    if (!candidate) {
+      throw new ApiError(409, 'candidate_expired', 'Read the repository again: the checked version has expired');
+    }
+    await requireGrantedRepository(c, user.id, project, candidate.installation_id, candidate.repository_id);
+    if (candidate.project_revision !== project.revision || candidate.management_epoch !== project.management_epoch) {
+      throw projectConflict();
+    }
+    const files = unpackBundleZip(await loadStoredZip(c, candidate.source_r2_key));
+    const epoch = project.management_epoch + 1;
+    const endsAccess = await changesSource(c, project, candidate);
+    const linkId = crypto.randomUUID();
+    const updated = await writeSource(c, project, files, {
+      via: 'github',
+      label: candidate.commit_sha,
+      actorUserId: user.id,
+      storedKey: candidate.source_r2_key,
+      switchTo: 'github',
+      // The candidate goes away when the person is removed or somebody else confirms first; the replaced
+      // link must still be the one, with the setting, that was decided about.
+      guard: {
+        sql: `EXISTS (SELECT 1 FROM github_link_candidates WHERE id = ?) AND ${
+          previous
+            ? 'EXISTS (SELECT 1 FROM github_project_links WHERE id = ? AND deleted_at IS NULL AND publish_mode = ?)'
+            : 'NOT EXISTS (SELECT 1 FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL)'
+        }`,
+        params: [candidate.id, ...(previous ? [previous.id, previous.publish_mode] : [project.id])],
+      },
+      also: (committed) => [
+        ...(endsAccess ? revokeProjectAccessStatements(db, project.id, now, user.id, committed) : []),
+        db
+          .prepare(
+            `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed', updated_at = ?1, finished_at = ?1
+             WHERE link_id IN (SELECT id FROM github_project_links WHERE project_id = ?2)
+               AND status IN ('queued', 'running', 'awaiting_approval') AND EXISTS (${committed.sql(3)})`,
+          )
+          .bind(now, project.id, ...committed.params),
+        db
+          .prepare(
+            `UPDATE github_project_links SET deleted_at = ?1, enabled = 0, paused_reason = 'deleted', updated_at = ?1
+             WHERE project_id = ?2 AND deleted_at IS NULL AND EXISTS (${committed.sql(3)})`,
+          )
+          .bind(now, project.id, ...committed.params),
+        db
+          .prepare(
+            `INSERT INTO github_project_links (id, project_id, installation_id, repository_id, repository_full_name,
+               branch, directory, sync_mode, publish_mode, responsible_user_id, linked_github_login, last_synced_sha,
+               last_synced_tree_sha, last_synced_at, last_release_published_at, last_checked_at, created_by_user_id,
+               created_at, updated_at)
+             SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?14, ?10, ?14, ?14 FROM projects
+             WHERE id = ?2 AND EXISTS (${committed.sql(16)})`,
+          )
+          .bind(
+            linkId,
+            project.id,
+            candidate.installation_id,
+            candidate.repository_id,
+            candidate.repository_full_name,
+            candidate.branch,
+            candidate.directory,
+            input.syncMode,
+            publishMode,
+            user.id,
+            candidate.github_login,
+            candidate.commit_sha,
+            candidate.tree_sha,
+            now,
+            // Releases from before are not published when release publishing starts.
+            publishMode === 'release' ? now : null,
+            ...committed.params,
+          ),
+        db
+          .prepare(`DELETE FROM github_link_candidates WHERE project_id = ?1 AND EXISTS (${committed.sql(2)})`)
+          .bind(project.id, ...committed.params),
+        auditStatement(
+          db,
+          {
+            actorUserId: user.id,
+            action: 'project.management.github',
+            targetType: 'project',
+            targetId: project.id,
+            metadata: {
+              slug: project.slug,
+              epoch,
+              linkId,
+              repositoryId: candidate.repository_id,
+              repository: candidate.repository_full_name,
+              branch: candidate.branch,
+              directory: candidate.directory,
+              commitSha: candidate.commit_sha,
+              syncMode: input.syncMode,
+              publishMode,
+              ...(input.autoPublish && { autoPublish: input.autoPublish }),
+              endsAccess,
+              githubLogin: candidate.github_login,
+            },
+            now,
+          },
+          { sql: committed.sql(8), params: committed.params },
+        ),
+      ],
+    });
+    if (!updated) throw projectConflict();
+    return c.json({ project: await projectDetailJson(c, { ...access, project: updated }) });
+  })
+
+  /**
+   * Sync and publication modes, pausing and resuming. Pausing is remediation; any other change makes
+   * the caller the responsible person after the full check, with fresh proof of repository access.
+   */
+  .patch('/:projectId/github', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user, role } = access;
+    if (role && !ORG_MANAGERS.includes(role)) {
+      throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
+    }
+    const link = await requireLink(c, project);
     const input = await readJson(c, linkUpdateSchema);
     const pauseOnly = Object.keys(input).length === 1 && input.enabled === false;
-    if (!pauseOnly) {
-      requireActiveOrg(org);
-      await requireOrgWriteEligible(c, access, { publishes: true });
-    }
-    const directory = input.directory === undefined ? link.directory : normalizeDirectory(input.directory);
-    if (directory === null) {
-      throw new ApiError(400, 'invalid_request', 'directory: Use a relative folder path such as "balancing"');
-    }
-    const accessGrant = pauseOnly ? null : await requireGrantedRepository(
-      c, user.id, org, link.installation_id, link.repository_id,
-    );
+    if (!pauseOnly) await requireAuthoring(c, access, { publishes: true, github: true });
+    const syncMode = input.syncMode ?? link.sync_mode;
+    const publishMode = input.publishMode ?? link.publish_mode;
+    requireValidModes(project, syncMode, publishMode);
+    const accessGrant = pauseOnly
+      ? null
+      : await requireGrantedRepository(c, user.id, project, link.installation_id, link.repository_id);
     const db = c.env.DB;
     const now = c.var.deps.now();
     const enabled = input.enabled ?? link.enabled === 1;
-    const sourceChanged =
-      (input.branch !== undefined && input.branch !== link.branch) ||
-      directory !== link.directory ||
-      (input.trigger !== undefined && input.trigger !== link.trigger_event);
+    const startsReleases = publishMode === 'release' && link.publish_mode !== 'release';
     const [updated] = await db.batch<GitHubLinkRow>([
       db
         .prepare(
-          `UPDATE github_ruleset_links SET branch = ?1, directory = ?2, trigger_event = ?3, enabled = ?4,
-             paused_reason = CASE WHEN ?4 = 1 THEN NULL ELSE COALESCE(?5, paused_reason) END,
-             paused_at = CASE WHEN ?4 = 1 THEN NULL ELSE COALESCE(paused_at, ?6) END,
-             responsible_user_id = CASE WHEN ?7 = 1 THEN responsible_user_id ELSE ?8 END,
-             linked_github_login = COALESCE(?11, linked_github_login),
-             last_synced_sha = CASE WHEN ?9 = 1 THEN NULL ELSE last_synced_sha END,
-             last_release_tag = CASE WHEN ?9 = 1 THEN NULL ELSE last_release_tag END,
-             last_checked_at = CASE WHEN ?9 = 1 THEN NULL ELSE last_checked_at END,
-             last_synced_tree_sha = CASE WHEN ?9 = 1 THEN NULL ELSE last_synced_tree_sha END,
-             last_release_published_at = CASE WHEN ?9 = 1 THEN NULL ELSE last_release_published_at END,
-             last_error_code = CASE WHEN ?4 = 1 THEN NULL ELSE last_error_code END,
-             last_error_message = CASE WHEN ?4 = 1 THEN NULL ELSE last_error_message END,
-             updated_at = ?6
-           WHERE id = ?10 RETURNING *`,
+          `UPDATE github_project_links SET sync_mode = ?1, publish_mode = ?2, enabled = ?3,
+             paused_reason = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(?4, paused_reason) END,
+             paused_at = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(paused_at, ?5) END,
+             responsible_user_id = CASE WHEN ?6 = 1 THEN responsible_user_id ELSE ?7 END,
+             linked_github_login = COALESCE(?8, linked_github_login),
+             last_release_published_at = CASE WHEN ?9 = 1 THEN MAX(COALESCE(last_release_published_at, 0), ?5)
+               ELSE last_release_published_at END,
+             publish_pending = CASE WHEN ?2 = 'push' AND publish_mode = 'push' THEN publish_pending ELSE 0 END,
+             last_checked_at = CASE WHEN ?6 = 1 THEN last_checked_at ELSE NULL END,
+             updated_at = ?5
+           WHERE id = ?10 AND deleted_at IS NULL RETURNING *`,
         )
         .bind(
-          input.branch ?? link.branch,
-          directory,
-          input.trigger ?? link.trigger_event,
+          syncMode,
+          publishMode,
           Number(enabled),
           enabled ? null : 'paused_by_manager',
           now,
           Number(pauseOnly),
           user.id,
-          Number(sourceChanged),
-          link.id,
           accessGrant?.grant.github_login ?? null,
+          Number(startsReleases),
+          link.id,
         ),
-      db.prepare(
-        `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed',
-           updated_at = ?1, finished_at = ?1
-         WHERE link_id = ?2 AND ?3 = 1 AND status IN ('queued', 'running', 'awaiting_approval')`,
-      ).bind(now, link.id, Number(sourceChanged)),
+      // A run or approval of a publication mode that was just turned off must not publish any more.
+      db
+        .prepare(
+          `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed', updated_at = ?1, finished_at = ?1
+           WHERE link_id = ?2 AND ?3 = 1 AND status IN ('queued', 'running', 'awaiting_approval')`,
+        )
+        .bind(now, link.id, Number(publishMode !== link.publish_mode)),
       auditStatement(db, {
         actorUserId: user.id,
         action: pauseOnly ? 'github.link.pause' : input.enabled === true && link.enabled !== 1 ? 'github.link.resume' : 'github.link.update',
         targetType: 'github_link',
         targetId: link.id,
-        metadata: { orgSlug: org.slug, rulesetSlug: link.ruleset_slug, changes: { ...input, directory } },
+        metadata: { projectId: project.id, changes: input },
         now,
       }),
     ]);
-    const row = updated!.results[0]!;
+    const row = updated!.results[0];
+    if (!row) throw notFound('GitHub link');
     return c.json({ link: linkJson(row, { responsibleUsername: pauseOnly ? null : user.discord_username }) });
   })
 
-  /** Removing a link is remediation. Its history stays; waiting approvals are cancelled. */
-  .delete('/:orgSlug/github/links/:linkId', async (c) => {
-    const { org, user } = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
-    const link = await requireLink(c, org, c.req.param('linkId'));
+  /**
+   * Removing the link is remediation. The project stays GitHub-managed, and therefore read-only here,
+   * until somebody connects a repository again or explicitly returns it to Ready by Daylight.
+   */
+  .delete('/:projectId/github', async (c) => {
+    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
+    if (role && !ORG_MANAGERS.includes(role)) {
+      throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
+    }
+    const link = await requireLink(c, project);
     const db = c.env.DB;
     const now = c.var.deps.now();
-    const { results: staged } = await db
-      .prepare(
-        `SELECT staging_r2_key FROM github_sync_runs WHERE link_id = ? AND staging_r2_key IS NOT NULL`,
-      )
-      .bind(link.id)
-      .all<{ staging_r2_key: string }>();
+    // The staged files of cancelled runs are deleted by the hourly recovery.
     await db.batch([
       db
         .prepare(
-          `UPDATE github_ruleset_links SET deleted_at = ?1, enabled = 0, updated_at = ?1,
+          `UPDATE github_project_links SET deleted_at = ?1, enabled = 0, updated_at = ?1,
              paused_reason = 'deleted' WHERE id = ?2`,
         )
         .bind(now, link.id),
       db
         .prepare(
-          `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'link_deleted',
-             staging_r2_key = NULL, updated_at = ?1, finished_at = ?1
-           WHERE link_id = ?2 AND status IN ('queued', 'awaiting_approval')`,
+          `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'link_deleted', updated_at = ?1, finished_at = ?1
+           WHERE link_id = ?2 AND status IN ('queued', 'running', 'awaiting_approval')`,
         )
         .bind(now, link.id),
       auditStatement(db, {
@@ -564,78 +878,69 @@ export const githubOrgRoutes = new Hono<AppEnv>()
         action: 'github.link.delete',
         targetType: 'github_link',
         targetId: link.id,
-        metadata: { orgSlug: org.slug, rulesetSlug: link.ruleset_slug, repository: link.repository_full_name },
+        metadata: { projectId: project.id, repository: link.repository_full_name },
         now,
       }),
     ]);
-    if (staged.length > 0) await c.env.STORAGE.delete(staged.map((r) => r.staging_r2_key));
     return c.json({ ok: true });
   })
 
-  /** Manual sync: the consumer pins the branch head (or the latest release) when it runs. */
-  .post('/:orgSlug/github/links/:linkId/sync', async (c) => {
-    const { org, user } = await requireLinkManager(c, c.req.param('orgSlug'));
-    const link = await requireLink(c, org, c.req.param('linkId'));
+  /** Manual sync: brings the draft to the branch head when the consumer runs. It never publishes. */
+  .post('/:projectId/github/sync', async (c) => {
+    const { project, user } = await requireGitHubAuthoring(c, c.req.param('projectId'));
+    const link = await requireLink(c, project);
     if (link.enabled !== 1) throw new ApiError(409, 'link_paused', 'Resume the link first');
     if (!githubConfig(c.env)) throw new ApiError(503, 'not_configured', 'GitHub sync is not configured');
-    const db = c.env.DB;
-    const now = c.var.deps.now();
-    const pending = await db
-      .prepare(
-        `SELECT * FROM github_sync_runs WHERE link_id = ? AND status IN ('queued', 'running')
-         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      )
-      .bind(link.id)
-      .first<GitHubRunRow>();
-    if (pending) return c.json({ run: runJson(pending), alreadyQueued: true }, 202);
-    const lastManual = await db
-      .prepare(
-        `SELECT MAX(created_at) AS at FROM github_sync_runs WHERE link_id = ? AND source = 'manual'`,
-      )
-      .bind(link.id)
-      .first<number | null>('at');
-    if (lastManual !== null && lastManual > now - MANUAL_SYNC_COOLDOWN_MS) {
-      throw rateLimited(Math.ceil((lastManual + MANUAL_SYNC_COOLDOWN_MS - now) / 1000));
-    }
-    const runId = await createRun(c, { link, source: 'manual', requestedByUserId: user.id });
-    await auditStatement(db, {
-      actorUserId: user.id,
-      action: 'github.sync.request',
-      targetType: 'github_link',
-      targetId: link.id,
-      metadata: { orgSlug: org.slug, rulesetSlug: link.ruleset_slug, runId },
-      now,
-    }).run();
-    return c.json({ run: runJson((await getRun(c, runId))!) }, 202);
+    await readJson(c, syncSchema);
+    return c.json(await requestRun(c, project, link, user.id, 'draft'), 202);
   })
 
-  .get('/:orgSlug/github/links/:linkId/runs', async (c) => {
-    const { org } = await requireOrgRole(c, c.req.param('orgSlug'), ANY_MEMBER);
-    const link = await requireLink(c, org, c.req.param('linkId'));
+  /**
+   * Publishes the repository's latest release, for links that publish releases. This is a publication,
+   * so it is confirmed explicitly; relaxations and a live hotfix still wait for an approval.
+   */
+  .post('/:projectId/github/publish-release', async (c) => {
+    const access = await requireGitHubAuthoring(c, c.req.param('projectId'));
+    const { project, user } = access;
+    const link = await requireLink(c, project);
+    await readJson(c, publishReleaseSchema);
+    if (link.enabled !== 1) throw new ApiError(409, 'link_paused', 'Resume the link first');
+    if (!githubConfig(c.env)) throw new ApiError(503, 'not_configured', 'GitHub sync is not configured');
+    if (link.publish_mode !== 'release') {
+      throw new ApiError(409, 'release_publishing_off', 'This link does not publish releases');
+    }
+    return c.json(await requestRun(c, project, link, user.id, 'release'), 202);
+  })
+
+  .get('/:projectId/github/runs', async (c) => {
+    const { project } = await requireProject(c, c.req.param('projectId'));
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 20, 1), 100);
     const { results } = await c.env.DB.prepare(
-      'SELECT * FROM github_sync_runs WHERE link_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      `SELECT r.* FROM github_sync_runs r JOIN github_project_links l ON l.id = r.link_id
+       WHERE l.project_id = ? ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?`,
     )
-      .bind(link.id, limit)
+      .bind(project.id, limit)
       .all<GitHubRunRow>();
     return c.json({ runs: results.map((run) => runJson(run)) });
   })
 
-  .get('/:orgSlug/github/runs/:runId', async (c) => {
-    const { org } = await requireOrgRole(c, c.req.param('orgSlug'), ANY_MEMBER);
-    const run = await requireRun(c, org, c.req.param('runId'));
+  .get('/:projectId/github/runs/:runId', async (c) => {
+    const { project } = await requireProject(c, c.req.param('projectId'));
+    const { run } = await requireRun(c, project, c.req.param('runId'));
     return c.json({ run: runJson(run, true) });
   })
 
   /** A person approves what automation must not publish alone. */
-  .post('/:orgSlug/github/runs/:runId/approve', async (c) => {
-    const { org, user } = await requireLinkManager(c, c.req.param('orgSlug'));
-    const run = await requireRun(c, org, c.req.param('runId'));
-    const link = await requireLink(c, org, run.link_id);
+  .post('/:projectId/github/runs/:runId/approve', async (c) => {
+    const access = await requireGitHubAuthoring(c, c.req.param('projectId'));
+    const { project, user } = access;
+    const org = requireOrgAccess(access);
+    const { run, link } = await requireRun(c, project, c.req.param('runId'));
     const input = await readJson(c, approveSchema);
     const result = await approveRun(c, {
       run,
       link,
+      project,
       org,
       user,
       acknowledgement: input.acknowledgeNewlyAllowed,
@@ -645,11 +950,15 @@ export const githubOrgRoutes = new Hono<AppEnv>()
   })
 
   /** Rejecting is remediation: any owner or manager may refuse a change. */
-  .post('/:orgSlug/github/runs/:runId/reject', async (c) => {
-    const { org, user } = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
-    const run = await requireRun(c, org, c.req.param('runId'));
-    const link = await requireLink(c, org, run.link_id);
+  .post('/:projectId/github/runs/:runId/reject', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user, role } = access;
+    const org = requireOrgAccess(access);
+    if (!role || !ORG_MANAGERS.includes(role)) {
+      throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
+    }
+    const { run, link } = await requireRun(c, project, c.req.param('runId'));
     const { reason } = await readJson(c, rejectSchema);
-    await rejectRun(c, { run, link, org, user, reason });
+    await rejectRun(c, { run, link, project, org, user, reason });
     return c.json({ run: runJson((await getRun(c, run.id))!) });
   });

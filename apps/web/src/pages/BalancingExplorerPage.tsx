@@ -3,14 +3,16 @@ import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalo
 import {
   type AnyRuleset,
   type CompiledKiller,
+  type PublicRulesetProjection,
   exportRulesetText,
   RULE_CATEGORIES,
   type RuleCategory,
 } from '@rbd/core';
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
   Archive,
+  ArrowLeft,
   Ban,
   BookOpen,
   Building2,
@@ -18,6 +20,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Eye,
   Copy,
   FileText,
   Flag,
@@ -45,10 +48,13 @@ import {
 import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
+import { useErrorMessage } from '../lib/eligibility';
 import {
   ApiClientError,
+  getProjectPreview,
   getPublicEphemeralEvent,
   getPublicRuleset,
+  getSharedPreview,
   publicEventExportUrl,
   publicExportUrl,
 } from '../lib/api';
@@ -78,12 +84,24 @@ import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
   RulesetEffectiveStatus,
+  SnapshotName,
 } from '../lib/types';
+
+/** An unpublished version: a project of the person, or what a preview link shows. */
+interface PreviewDetail {
+  projection: PublicRulesetProjection;
+  updatedAt: number;
+  /** Preview links only. */
+  expiresAt?: number;
+  /** The project's owner only: whether newer files exist. */
+  isLatest?: boolean;
+}
 
 type ExplorerTab = 'killers' | 'general' | 'tiers' | 'changelog';
 
 export function BalancingExplorerPage(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const {
     gameLocale,
@@ -107,6 +125,16 @@ export function BalancingExplorerPage(): React.JSX.Element {
           eventId: decodeURIComponent(eventMatch[1]!),
         };
       }
+      const shared = /^\/preview\/([^/]+)$/.exec(s.location.pathname);
+      if (shared) return { kind: 'shared' as const, token: decodeURIComponent(shared[1]!) };
+      const project = /^\/workspace\/([^/]+)\/preview$/.exec(s.location.pathname);
+      if (project) {
+        return {
+          kind: 'project' as const,
+          projectId: decodeURIComponent(project[1]!),
+          snapshot: (new URLSearchParams(s.location.searchStr).get('snapshot') ?? 'good') as SnapshotName,
+        };
+      }
       const match = /^\/rules\/([^/]+)\/([^/]+)$/.exec(s.location.pathname);
       if (!match) return null;
       const params = new URLSearchParams(s.location.searchStr);
@@ -121,12 +149,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
   });
 
   const [sourceKey, setSourceKey] = useState<string>(() => {
+    if (routeTarget?.kind === 'shared' || routeTarget?.kind === 'project') return 'preview';
     if (routeTarget?.kind === 'event') return `event:${routeTarget.eventId}`;
     if (routeTarget?.kind === 'public') return `public:${routeTarget.orgSlug}/${routeTarget.rulesetSlug}`;
     return sandbox.state?.ruleset ? 'sandbox' : 'demo';
   });
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
+  const [preview, setPreview] = useState<PreviewDetail | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [expiredEventNotice, setExpiredEventNotice] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<RulesetEffectiveStatus>('active');
@@ -227,6 +258,54 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const routeRulesetSlug = routeTarget?.kind === 'public' ? routeTarget.rulesetSlug : undefined;
   const routeVersionTag = routeTarget?.kind === 'public' ? routeTarget.versionTag : undefined;
   const routeEventId = routeTarget?.kind === 'event' ? routeTarget.eventId : undefined;
+  const sharedToken = routeTarget?.kind === 'shared' ? routeTarget.token : undefined;
+  const previewProjectId = routeTarget?.kind === 'project' ? routeTarget.projectId : undefined;
+  const previewSnapshot = routeTarget?.kind === 'project' ? routeTarget.snapshot : undefined;
+  const isPreview = sharedToken !== undefined || previewProjectId !== undefined;
+
+  // Previews are neither listed nor remembered, and the person who opens a link may not be logged in.
+  useEffect(() => {
+    if (!isPreview) {
+      setPreview(null);
+      setPreviewError(null);
+      setSourceKey((key) => (key === 'preview' ? 'demo' : key));
+      return;
+    }
+    setSourceKey('preview');
+    setPublicDetail(null);
+    setEventDetail(null);
+    setPreview(null);
+    setPreviewError(null);
+    if (sharedToken !== undefined && !human.verified) return;
+    let current = true;
+    setLoading(true);
+    const request: Promise<PreviewDetail> =
+      sharedToken !== undefined
+        ? getSharedPreview(sharedToken)
+        : getProjectPreview(previewProjectId!, previewSnapshot).then(({ projection, snapshot, isLatest }) => ({
+            projection,
+            updatedAt: snapshot.createdAt,
+            isLatest,
+          }));
+    request
+      .then((detail) => {
+        if (current) setPreview(detail);
+      })
+      .catch((err: unknown) => {
+        if (!current) return;
+        if (sharedToken !== undefined && err instanceof ApiClientError && err.status === 403) markHumanRequired();
+        else if (sharedToken !== undefined && err instanceof ApiClientError && err.status === 404) {
+          setPreviewError(t('preview.gone'));
+        } else setPreviewError(errorMessage(err, t('workspace.loadFailed')));
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [isPreview, sharedToken, previewProjectId, previewSnapshot, human.verified, markHumanRequired, errorMessage, t]);
+
   useEffect(() => {
     if (routeKind === 'event' && routeEventId) {
       setSourceKey(`event:${routeEventId}`);
@@ -278,7 +357,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   // Auto-select first active published ruleset once available if still on demo and sandbox isn't active
   useEffect(() => {
-    if (routeOrgSlug || routeRulesetSlug || routeEventId) return;
+    if (routeOrgSlug || routeRulesetSlug || routeEventId || isPreview) return;
     if (sourceKey === 'demo' && !sandbox.active && publicRulesets.length > 0) {
       const firstActive =
         publicRulesets.find((rs) => (rs.effectiveStatus ?? 'active') === 'active') ??
@@ -287,15 +366,16 @@ export function BalancingExplorerPage(): React.JSX.Element {
       setSourceKey(nextKey);
       void loadPublic(firstActive.org.slug, firstActive.slug);
     }
-  }, [routeOrgSlug, routeRulesetSlug, routeEventId, publicRulesets, sandbox.active, sourceKey, loadPublic]);
+  }, [routeOrgSlug, routeRulesetSlug, routeEventId, isPreview, publicRulesets, sandbox.active, sourceKey, loadPublic]);
 
   const activeRuleset: AnyRuleset | null = useMemo(() => {
     if (sourceKey === 'sandbox') return sandbox.state?.ruleset ?? null;
+    if (sourceKey === 'preview') return preview?.projection ?? null;
     if (sourceKey === 'demo') return getDemoRuleset();
     if (sourceKey.startsWith('public:')) return publicDetail?.projection ?? null;
     if (sourceKey.startsWith('event:')) return eventDetail?.projection ?? null;
     return null;
-  }, [sourceKey, sandbox.state?.ruleset, publicDetail, eventDetail]);
+  }, [sourceKey, sandbox.state?.ruleset, publicDetail, eventDetail, preview]);
 
   const showGeneral = Boolean(
     activeRuleset && activeRuleset.visibility.showGeneralRules && activeRuleset.general,
@@ -556,12 +636,46 @@ export function BalancingExplorerPage(): React.JSX.Element {
   return (
     <div className="space-y-5">
       {/* Human Gate when public backend requires verification */}
-      {!human.loading && !human.verified && human.backendAvailable && !sandbox.active && (
+      {!human.loading && !human.verified && human.backendAvailable && !sandbox.active && !previewProjectId && (
         <HumanGate />
       )}
 
       {/* Header & Ruleset Picker */}
       <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
+        {isPreview ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Eye className="h-5 w-5 text-amber-300" />
+              <h1 className="text-lg font-bold text-slate-100 sm:text-xl">
+                {(activeRuleset && resolveLocalizedText(activeRuleset.name, gameLocale)) || t('preview.badge')}
+              </h1>
+              <span className="rounded-full border border-amber-500/50 bg-amber-950/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                {t('preview.badge')}
+              </span>
+            </div>
+            <div role="note" className="space-y-1 rounded-xl border border-amber-500/45 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-100">
+              <p className="font-bold">{t('preview.notice')}</p>
+              {preview && (
+                <p>
+                  {t('preview.updatedAt', { date: new Date(preview.updatedAt).toLocaleString(locale) })}
+                  {preview.expiresAt !== undefined &&
+                    ` · ${t('preview.expiresAt', { date: new Date(preview.expiresAt).toLocaleString(locale) })}`}
+                </p>
+              )}
+              {preview?.isLatest === false && <p>{t('preview.notLatest')}</p>}
+            </div>
+            {previewProjectId !== undefined && (
+              <Link
+                to="/workspace/$projectId"
+                params={{ projectId: previewProjectId }}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {t('preview.back')}
+              </Link>
+            )}
+          </div>
+        ) : (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -853,6 +967,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
             )}
           </div>
         </div>
+        )}
 
         {/* Outdated version warning */}
         {publicDetail?.isOutdated && (
@@ -917,6 +1032,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
           <Loader2 className="mr-2 h-5 w-5 animate-spin" />
           <span>{t('common.loading')}</span>
         </div>
+      )}
+
+      {!loading && isPreview && previewError && (
+        <section role="alert" className="rounded-2xl border border-amber-500/40 bg-amber-950/25 p-8 text-center text-sm text-amber-100">
+          {previewError}
+        </section>
       )}
 
       {!loading && expiredEventNotice && (

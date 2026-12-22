@@ -561,6 +561,9 @@ describe('collaborators', () => {
   });
 });
 
+/** Without the source of the project that every published ruleset has. */
+const publishedObjects = () => [...objects.keys()].filter((key) => !key.startsWith('projects/'));
+
 describe('publishing', () => {
   it('previews, publishes and enforces visibility and download settings', async () => {
     const owner = await createOrg();
@@ -581,7 +584,7 @@ describe('publishing', () => {
       diff: null,
       version: { versionTag: 'v1.0.0', versionNumber: 1, publishedVia: 'web_upload' },
     });
-    expect(objects.size).toBe(2);
+    expect(publishedObjects()).toHaveLength(2);
 
     const { rulesets } = await player.get('/api/public/rulesets');
     expect(rulesets).toMatchObject([
@@ -677,7 +680,7 @@ describe('publishing', () => {
 
     await owner.post(`${MAIN}/publish`, { files: bundle() }, 409);
     await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: '../v2' }, 400);
-    expect(objects.size).toBe(2);
+    expect(publishedObjects()).toHaveLength(2);
     expect((await owner.get(`${MAIN}/versions`)).versions).toHaveLength(1);
   });
 
@@ -686,7 +689,7 @@ describe('publishing', () => {
     sqlite.exec(`CREATE TRIGGER fail BEFORE INSERT ON ruleset_versions
                  BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: simulated race'); END`);
     await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' }, 409);
-    expect(objects.size).toBe(2);
+    expect(publishedObjects()).toHaveLength(2);
     expect((await owner.get(`${MAIN}/dump?format=json`)).version).toBe('v1.0.0');
   });
 
@@ -772,11 +775,19 @@ describe('publication review', () => {
     });
     expect(withdrawn.review.acknowledgement.token).not.toBe(token);
     await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v4', acknowledgeNewlyAllowed: token }, 409);
-    await owner.post(`${MAIN}/publish`, {
+    const v4 = {
       files: lifted,
       versionTag: 'v4',
       acknowledgeNewlyAllowed: withdrawn.review.acknowledgement.token,
-    });
+    };
+    // Even then the hotfix never goes silently.
+    expect((await owner.post(`${MAIN}/publish`, v4, 409)).error).toBe('hotfix_override_required');
+    const keeping = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v4', hotfixResolution: 'keep' });
+    expect(keeping.review.newlyAllowed).toEqual([]);
+    const kept = await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v4', hotfixResolution: 'keep' });
+    expect(kept.version.hotfix).toMatchObject({ bannedSurvivorPerks: ['bond'] });
+    const done = await owner.post(`${MAIN}/publish`, { ...v4, versionTag: 'v5', hotfixResolution: 'discard' });
+    expect(done.version.hotfix).toBeNull();
   });
 
   it('reviews only deliberate permissions on a first publication', async () => {
@@ -913,6 +924,27 @@ describe('hotfixes', () => {
     await owner.call('PATCH', `${MAIN}/settings`, { body: { name: 'x'.repeat(101) }, status: 400 });
     await owner.call('PATCH', `${MAIN}/settings`, { body: { description: 'x'.repeat(2_001) }, status: 400 });
     await owner.call('PATCH', `${MAIN}/settings`, { body: { name: { 'not a locale': 'x' } }, status: 400 });
+  });
+
+  it('never replaces a version that was published while the hotfix was being made', async () => {
+    const owner = await createPublishedRuleset();
+    const storage = env.STORAGE as unknown as { get: (key: string) => Promise<unknown> };
+    const get = storage.get;
+    let raced = false;
+    // The live version has been read; its files are about to be.
+    storage.get = async (key) => {
+      if (!raced) {
+        raced = true;
+        await owner.post(`${MAIN}/publish`, { files: { ...bundle(), 'changelog/v9.0.0.md': '---\nversion: "v9.0.0"\n---\n\n- New.\n' } });
+      }
+      return get.call(storage, key);
+    };
+    const hotfix = { hotfix: { bannedSurvivorPerks: ['dead_hard'] } };
+    expect((await owner.post(`${MAIN}/hotfix`, hotfix, 409)).error).toBe('publish_conflict');
+    const tags = async () => (await owner.get(`${MAIN}/versions`)).versions.map((v: { versionTag: string }) => v.versionTag);
+    expect((await tags())[0]).toBe('v9.0.0');
+    // Applied again after a look at the new version, it builds on that one.
+    expect((await owner.post(`${MAIN}/hotfix`, hotfix)).version.versionTag).toBe('v9.0.0-hotfix.1');
   });
 
   it('names and merges hotfixes', () => {
@@ -1267,7 +1299,9 @@ describe('ephemeral temporary events', () => {
     const creatorZip = await creator.raw('GET', `/api/public/events/${eventId}/export?format=zip`);
     expect(creatorZip.status).toBe(200);
 
-    // Overwrite update increments revision and cleans up superseded R2 objects.
+    // Overwrite update increments revision and cleans up superseded R2 objects. Formal updates are
+    // five minutes apart; creating the event does not start that interval.
+    const createdAt = clock;
     const updated = await creator.call('PUT', `/api/events/${eventId}`, {
       body: { files: bundle() },
     });
@@ -1277,7 +1311,11 @@ describe('ephemeral temporary events', () => {
     // An update that allows more than the current revision needs the review acknowledged.
     const lifted = bundle({ 'pool.yaml': 'include_perks: []\n', 'general.yaml': 'survivor:\n  perks:\n    blacklist: []\n' });
     const banning = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n' });
+    const soon = await creator.call('PUT', `/api/events/${eventId}`, { body: { files: banning }, status: 429 });
+    expect(soon).toMatchObject({ error: 'update_too_soon', nextUpdateAt: clock + 5 * 60_000 });
+    clock += 5 * 60_000;
     await creator.call('PUT', `/api/events/${eventId}`, { body: { files: banning } });
+    clock += 5 * 60_000;
     const refused = await creator.call('PUT', `/api/events/${eventId}`, { body: { files: lifted }, status: 409 });
     expect(refused).toMatchObject({ error: 'review_acknowledgement_required', review: { newlyAllowed: [{ slug: 'lithe' }] } });
     const acknowledged = await creator.call('PUT', `/api/events/${eventId}`, {
@@ -1287,10 +1325,10 @@ describe('ephemeral temporary events', () => {
 
     // Extend up to 30 days from creation, rejecting durations past the cap.
     await creator.call('PATCH', `/api/events/${eventId}/settings`, {
-      body: { endsAt: clock + 31 * DAY },
+      body: { endsAt: createdAt + 31 * DAY },
       status: 400,
     });
-    const extendedEndsAt = clock + 30 * DAY;
+    const extendedEndsAt = createdAt + 30 * DAY;
     const extended = await creator.call('PATCH', `/api/events/${eventId}/settings`, {
       body: { endsAt: extendedEndsAt },
     });
@@ -1323,21 +1361,18 @@ describe('ephemeral temporary events', () => {
     await expiredPlayer.get(`/api/public/events/${eventId}`, 404);
   });
 
-  it('enforces per-user quotas, update caps, and user suspension', async () => {
+  it('enforces per-user quotas and user suspension without a cap on updates', async () => {
     env.EPHEMERAL_MAX_ACTIVE_PER_USER = '2';
-    env.EPHEMERAL_MAX_UPDATES = '1';
     const creator = await login('applicant', 'quota-host');
 
     const first = await creator.post('/api/events', { files: bundle() }, 201);
     const second = await creator.post('/api/events', { files: bundle() }, 201);
     await creator.post('/api/events', { files: bundle() }, 409);
 
-    // Update limit (max 1 update -> revision 2 succeeds, revision 3 fails).
-    await creator.call('PUT', `/api/events/${first.event.id}`, { body: { files: bundle() } });
-    await creator.call('PUT', `/api/events/${first.event.id}`, {
-      body: { files: bundle() },
-      status: 409,
-    });
+    for (let i = 0; i < 12; i += 1) {
+      await creator.call('PUT', `/api/events/${first.event.id}`, { body: { files: bundle() } });
+      clock += 5 * 60_000;
+    }
 
     // Deleting frees a slot immediately.
     await creator.call('DELETE', `/api/events/${second.event.id}`);

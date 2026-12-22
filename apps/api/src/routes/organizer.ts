@@ -1,7 +1,6 @@
 import {
   diffCompiledRulesets,
   type HotfixOverlay,
-  hotfixOverlaySchema,
   localizedDescriptionSchema,
   localizedNameSchema,
   reviewPublication,
@@ -13,6 +12,7 @@ import { randomToken, sha256Hex } from '../crypto.js';
 import {
   auditStatement,
   effectiveVisibility,
+  ifAudited,
   inviteJson,
   isUniqueViolation,
   orgAdminJson,
@@ -24,6 +24,7 @@ import {
 } from '../db.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import { pauseLinks } from '../github/sync.js';
+import { publishUpload, revokeMemberAccessStatements } from '../projects.js';
 import {
   capabilityForRole,
   checkEligibility,
@@ -36,6 +37,7 @@ import {
 import {
   ANY_MEMBER,
   ORG_MANAGERS,
+  requireActiveOrg,
   requireOrgRole,
   requireUser,
 } from '../middleware.js';
@@ -43,6 +45,7 @@ import {
   acknowledgementSchema,
   changelogSchema,
   compileFor,
+  effectiveHotfixSchema,
   exportResponse,
   findRuleset,
   getVersion,
@@ -71,12 +74,6 @@ import type {
 } from '../types.js';
 
 const HOUR_MS = 60 * 60_000;
-
-function requireActiveOrg(org: OrgRow): void {
-  if (org.suspended_at !== null) {
-    throw new ApiError(403, 'org_suspended', 'This organization is suspended');
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Organization registration
@@ -333,38 +330,54 @@ const orgRoutes = new Hono<AppEnv>()
   .delete('/:orgSlug/members/:userId', async (c) => {
     const { org, user } = await requireOrgRole(c, c.req.param('orgSlug'), ORG_MANAGERS);
     const userId = c.req.param('userId');
+    const db = c.env.DB;
     const now = c.var.deps.now();
-    const removed = await c.env.DB.prepare(
-      `DELETE FROM org_members WHERE org_id = ? AND user_id = ? AND role != 'owner'
-       RETURNING role`,
-    )
+    const role = await db
+      .prepare('SELECT role FROM org_members WHERE org_id = ? AND user_id = ?')
       .bind(org.id, userId)
       .first<OrgRole>('role');
-    if (!removed) {
-      if (userId === org.owner_user_id) {
-        throw new ApiError(403, 'cannot_remove_owner', 'The owner cannot be removed');
-      }
-      throw notFound('Member');
+    if (role === 'owner' || userId === org.owner_user_id) {
+      throw new ApiError(403, 'cannot_remove_owner', 'The owner cannot be removed');
     }
-    // Invites the former member created would otherwise still let people in.
-    await c.env.DB.batch([
-      c.env.DB.prepare(
-        `UPDATE org_invites SET revoked_at = ?
-         WHERE org_id = ? AND created_by_user_id = ? AND revoked_at IS NULL`,
-      ).bind(now, org.id, userId),
-      auditStatement(c.env.DB, {
-        actorUserId: user.id,
-        action: 'org.member.remove',
-        targetType: 'user',
-        targetId: userId,
-        metadata: { orgSlug: org.slug, role: removed },
-        now,
-      }),
+    if (!role) throw notFound('Member');
+    // The audit entry is written only while the person is a removable member, and everything else only
+    // with that entry, so a second removal, or one after they rejoined, revokes nothing by accident.
+    const auditId = crypto.randomUUID();
+    const removed = ifAudited(auditId);
+    const [, deleted] = await db.batch<{ role: OrgRole }>([
+      auditStatement(
+        db,
+        {
+          id: auditId,
+          actorUserId: user.id,
+          action: 'org.member.remove',
+          targetType: 'user',
+          targetId: userId,
+          metadata: { orgSlug: org.slug, role },
+          now,
+        },
+        { sql: "SELECT 1 FROM org_members WHERE org_id = ?8 AND user_id = ?9 AND role != 'owner'", params: [org.id, userId] },
+      ),
+      db
+        .prepare(
+          `DELETE FROM org_members WHERE org_id = ?1 AND user_id = ?2 AND EXISTS (${removed.sql(3)}) RETURNING role`,
+        )
+        .bind(org.id, userId, ...removed.params),
+      // Invites the former member created would otherwise still let people in.
+      db
+        .prepare(
+          `UPDATE org_invites SET revoked_at = ?3
+           WHERE org_id = ?1 AND created_by_user_id = ?2 AND revoked_at IS NULL AND EXISTS (${removed.sql(4)})`,
+        )
+        .bind(org.id, userId, now, ...removed.params),
+      // Membership is checked on every use anyway; ending these keeps them dead if the person rejoins.
+      ...revokeMemberAccessStatements(db, org.id, userId, now, user.id, removed),
     ]);
+    if (deleted!.results.length === 0) throw notFound('Member');
     // GitHub links this member was responsible for stop until another manager takes them over.
     await pauseLinks(
       c,
-      { sql: 'org_id = ?3 AND responsible_user_id = ?4', params: [org.id, userId] },
+      { sql: 'project_id IN (SELECT id FROM projects WHERE org_id = ?3) AND responsible_user_id = ?4', params: [org.id, userId] },
       'responsible_removed',
       user.id,
     );
@@ -414,7 +427,7 @@ const orgRoutes = new Hono<AppEnv>()
       // Only owners and managers may be responsible for automatic GitHub publications.
       await pauseLinks(
         c,
-        { sql: 'org_id = ?3 AND responsible_user_id = ?4', params: [org.id, userId] },
+        { sql: 'project_id IN (SELECT id FROM projects WHERE org_id = ?3) AND responsible_user_id = ?4', params: [org.id, userId] },
         'responsible_demoted',
         user.id,
       );
@@ -618,11 +631,7 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
 
 const hotfixSchema = z.object({
   versionTag: versionTagSchema.optional(),
-  hotfix: hotfixOverlaySchema.refine(
-    ({ reason, ...rules }) =>
-      Object.values(rules).some((value) => (Array.isArray(value) ? value.length > 0 : value)),
-    'A hotfix must change at least one rule or note',
-  ),
+  hotfix: effectiveHotfixSchema,
   changelogMd: changelogSchema.optional(),
   acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
 });
@@ -667,11 +676,16 @@ const rulesetRoutes = new Hono<AppEnv>()
     const { orgSlug, rulesetSlug } = c.req.param();
     const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
     const upload = await readBundleUpload(c);
-    const { ok, ruleset: compiled, diagnostics } = compileFor(rulesetSlug, upload.files);
-    if (!compiled) return c.json({ ok, diagnostics, summary: null, diff: null, review: null });
-
     const existing = await findRuleset(c.env.DB, org.id, rulesetSlug);
     const liveRow = existing && (await latestVersion(c.env.DB, existing));
+    const hotfix = liveRow?.hotfix_json ? (JSON.parse(liveRow.hotfix_json) as HotfixOverlay) : null;
+    const { ok, ruleset: compiled, diagnostics } = compileFor(
+      rulesetSlug,
+      upload.files,
+      upload.hotfixResolution === 'keep' ? (hotfix ?? undefined) : undefined,
+    );
+    if (!compiled) return c.json({ ok, diagnostics, summary: null, hotfix, diff: null, review: null });
+
     // The stored live version carries its hotfix, so the review compares with what players see.
     const live = liveRow && (await loadCompiled(c.env.STORAGE, liveRow));
     const next = { ...compiled, version: upload.versionTag ?? compiled.version };
@@ -689,6 +703,8 @@ const rulesetRoutes = new Hono<AppEnv>()
         tiers: next.tiers.length,
         changedKillers: diff?.killers.length ?? 0,
       },
+      /** Publishing has to say whether this live hotfix ends or is carried over. */
+      hotfix,
       diff,
       review,
     });
@@ -702,7 +718,7 @@ const rulesetRoutes = new Hono<AppEnv>()
     await requireOrgWriteEligible(c, access, { publishes: true });
     const upload = await readBundleUpload(c);
     return c.json(
-      await publishVersion(c, {
+      await publishUpload(c, {
         ...upload,
         org,
         rulesetSlug,
@@ -737,6 +753,8 @@ const rulesetRoutes = new Hono<AppEnv>()
           ),
         changelogMd: input.changelogMd ?? input.hotfix.reason ?? '',
         acknowledgeNewlyAllowed: input.acknowledgeNewlyAllowed,
+        // A hotfix republishes the files it was read from: a version published meanwhile must win.
+        expectedLiveVersionId: live.id,
         org,
         rulesetSlug,
         actorUserId: user.id,

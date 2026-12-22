@@ -329,8 +329,8 @@ pnpm rbd import-bbd ./DEBUG.json --out ./my-balancing
 pnpm rbd export ./my-balancing --format zip --out ./release.zip
 pnpm rbd export ./my-balancing --format markdown --locale ja
 
-# Publish: upload release.zip on the Organizer page, or link the Git repository under
-# Organizer → GitHub (read-only GitHub App; newly allowed content always waits for approval).`;
+# Publish: upload release.zip on the Organizer page, or connect the Git repository under
+# Projects → GitHub (read-only GitHub App; newly allowed content always waits for approval).`;
 
   const remoteMcpPanel = (
     <div className="rounded-2xl border border-sky-500/35 bg-sky-950/20 p-4 text-sm text-sky-100">
@@ -338,7 +338,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
       <p className="mt-1 text-xs leading-relaxed text-sky-100/85">{t('sandbox.mcp.remoteBody')}</p>
       <button
         type="button"
-        onClick={() => void navigate({ to: '/organizer' })}
+        onClick={() => void navigate({ to: '/workspace' })}
         className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
       >
         {t('sandbox.mcp.openOrganizer')}

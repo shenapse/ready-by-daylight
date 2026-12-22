@@ -53,6 +53,7 @@ export interface OrgMembership {
 // ---------------------------------------------------------------------------
 
 export type EligibilityCapability =
+  | 'personal_project'
   | 'temporary_event'
   | 'org_application'
   | 'org_owner'
@@ -90,6 +91,9 @@ export interface Eligibility {
 }
 
 export interface EligibilitySummary {
+  personalProject: Eligibility;
+  /** The same with MFA, for everything that uses GitHub. */
+  personalGithub: Eligibility;
   temporaryEvent: Eligibility;
   orgApplication: Eligibility;
   orgOwner: Eligibility;
@@ -326,6 +330,8 @@ export interface PreviewBundleResponse {
   diff: RulesetDiff | null;
   /** Compared with the live version, hotfix included. `null` when the bundle does not compile. */
   review: PublicationReview | null;
+  /** The live hotfix, about which the publication has to decide. */
+  hotfix: HotfixOverlay | null;
 }
 
 export interface PublishBundleResponse {
@@ -419,7 +425,8 @@ export interface EphemeralEventLimits {
   defaultDurationDays: number;
   graceDays: number;
   maxBytes: number;
-  maxUpdates: number;
+  /** The shortest time between two formal updates; hotfixes do not wait. */
+  updateIntervalMs: number;
 }
 
 export interface EphemeralEventItem {
@@ -434,6 +441,13 @@ export interface EphemeralEventItem {
   purgeAt: number;
   archivedAt: number | null;
   effectiveStatus: RulesetEffectiveStatus;
+  /** When an emergency hotfix went live on the current revision. */
+  hotfixAt: number | null;
+  /** The project that publishes the event. Only for the event's owner and platform admins. */
+  projectId?: string | null;
+  projectRevision?: number | null;
+  hotfix?: HotfixOverlay | null;
+  lastFormalUpdateAt?: number | null;
   isTemporary: true;
   isVerified: false;
   moderationStatus?: EphemeralModerationStatus;
@@ -481,13 +495,132 @@ export type BalancingSelection =
     };
 
 // ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+
+export type ProjectManagement = 'rbd' | 'github';
+export type HotfixResolution = 'discard' | 'keep';
+export type SnapshotName = 'source' | 'good' | 'previous_good' | 'baseline';
+export type CompareBase = 'previous_good' | 'baseline' | 'published';
+
+export type ProjectOwner =
+  | { kind: 'personal' }
+  | { kind: 'org'; orgSlug: string; orgName: string; role: OrgRole; suspended: boolean };
+
+export interface ProjectSummary {
+  id: string;
+  slug: string;
+  name: string;
+  owner: ProjectOwner;
+  management: ProjectManagement;
+  /** Changes with every switch of the management; sent back to prove what was seen. */
+  managementEpoch: number;
+  revision: number;
+  sourceValid: boolean;
+  maxBytes: number;
+  /** Personal projects only: they become inactive, then are deleted, when nobody uses them. */
+  inactivity: { inactive: boolean; inactiveAt: number; deletedAt: number } | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectSnapshot {
+  id: string;
+  revision: number;
+  valid: boolean;
+  errorCount: number;
+  warningCount: number;
+  fileCount: number;
+  diagnostics: ValidationDiagnostic[];
+  via: 'create' | 'upload' | 'mcp' | 'github' | 'restore' | 'copy' | 'baseline' | 'publish';
+  /** The commit, version or event the files came from, if any. */
+  label: string | null;
+  createdAt: number;
+}
+
+export interface ProjectEvent extends EphemeralEventItem {
+  nextUpdateAt: number | null;
+  hasUnpublishedChanges: boolean;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  source: ProjectSnapshot | null;
+  good: ProjectSnapshot | null;
+  previousGood: ProjectSnapshot | null;
+  baseline: ProjectSnapshot | null;
+  /** Why the newest repository state could not be read, while GitHub manages the project. */
+  sourceErrorCode: string | null;
+  share: { createdAt: number; expiresAt: number } | null;
+  published: { version: OrgVersionItem; hasUnpublishedChanges: boolean; behindLive: boolean } | null;
+  events: ProjectEvent[];
+}
+
+export interface ProjectListResponse {
+  personal: { limit: number; maxBytes: number; projects: ProjectSummary[] };
+  organizations: Array<{
+    slug: string;
+    name: string;
+    role: OrgRole;
+    suspended: boolean;
+    unpublishedLimit: number;
+    unpublishedCount: number;
+    maxBytes: number;
+    projects: Array<ProjectSummary & { isPublished: boolean }>;
+  }>;
+}
+
+export interface ProjectPreviewResponse {
+  snapshot: ProjectSnapshot;
+  isLatest: boolean;
+  projection: PublicRulesetProjection;
+}
+
+export interface SharedPreviewResponse {
+  preview: true;
+  expiresAt: number;
+  updatedAt: number;
+  projection: PublicRulesetProjection;
+}
+
+export interface ProjectComparison {
+  snapshot: ProjectSnapshot;
+  diff: RulesetDiff;
+  review: PublicationReview;
+}
+
+export type PublishTarget =
+  | { kind: 'ruleset' }
+  | { kind: 'new_event' }
+  | { kind: 'event'; eventId: string };
+
+/** What was compared. Publishing sends the pinned ids back, so that nothing unseen goes live. */
+export interface ProjectReview {
+  snapshotId: string;
+  revision: number;
+  expectedVersionId?: string | null;
+  expectedRevision?: number | null;
+  liveVersionTag?: string | null;
+  suggestedVersionTag?: string | null;
+  nextUpdateAt?: number | null;
+  /** The live hotfix, about which the publication has to decide. */
+  hotfix: HotfixOverlay | null;
+  diagnostics: ValidationDiagnostic[];
+  diff: RulesetDiff | null;
+  review: PublicationReview;
+}
+
+// ---------------------------------------------------------------------------
 // GitHub App sync
 // ---------------------------------------------------------------------------
 
-export type GitHubTrigger = 'push' | 'release';
+export type GitHubSyncMode = 'push' | 'manual';
+export type GitHubPublishMode = 'manual' | 'push' | 'release';
+/** `draft` updates the project; `release` publishes a pinned release without touching the draft. */
+export type GitHubRunPurpose = 'draft' | 'release';
 export type GitHubRunStatus =
   | 'queued'
   | 'running'
+  | 'drafted'
   | 'published'
   | 'unchanged'
   | 'awaiting_approval'
@@ -500,6 +633,7 @@ export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
 export interface GitHubSyncRun {
   id: string;
   linkId: string;
+  purpose: GitHubRunPurpose;
   source: 'push' | 'release' | 'manual' | 'recovery';
   status: GitHubRunStatus;
   eventSha: string | null;
@@ -529,13 +663,14 @@ export interface GitHubSyncRunDetail extends GitHubSyncRun {
 
 export interface GitHubLink {
   id: string;
-  rulesetSlug: string;
+  projectId: string;
   installationId: number;
   repositoryId: number;
   repositoryFullName: string;
   branch: string;
   directory: string;
-  trigger: GitHubTrigger;
+  syncMode: GitHubSyncMode;
+  publishMode: GitHubPublishMode;
   enabled: boolean;
   pausedReason: string | null;
   pausedAt: number | null;
@@ -544,6 +679,8 @@ export interface GitHubLink {
   linkedGithubLogin: string;
   lastSyncedSha: string | null;
   lastSyncedAt: number | null;
+  /** Why the newest repository state is unusable; manual publication waits until it is fixed. */
+  sourceErrorCode: string | null;
   lastVersionId: string | null;
   lastReleaseTag: string | null;
   lastCheckedAt: number | null;
@@ -567,12 +704,50 @@ export interface GitHubSyncStatus {
   configured: boolean;
   canInstall: boolean;
   canManage: boolean;
-  links: GitHubLink[];
+  /** Organizations may publish pushes or releases automatically; personal projects never do. */
+  canAutoPublish: boolean;
+  link: GitHubLink | null;
   grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
 }
 
+/** A checked repository state. Nothing changes until it is confirmed. */
+export interface GitHubAutoPublish {
+  linkId: string;
+  publishMode: Exclude<GitHubPublishMode, 'manual'>;
+}
+
+export type AutoPublishDecision = 'continue' | 'manual';
+
+/** What the person confirmed about a new source. */
+export interface GitHubSourceConfirmation {
+  candidateId: string;
+  syncMode: GitHubSyncMode;
+  publishMode: GitHubPublishMode;
+  autoPublish?: GitHubAutoPublish & { decision: AutoPublishDecision };
+}
+
+export interface GitHubCandidateResponse {
+  candidate: {
+    id: string;
+    repositoryFullName: string;
+    branch: string;
+    directory: string;
+    commitSha: string;
+    fileCount: number;
+    expiresAt: number;
+  };
+  /** Confirming ends the preview link and every MCP connection of the project. */
+  endsAccess: boolean;
+  /** The replaced link publishes automatically: confirming needs a separate decision about it. */
+  autoPublish: GitHubAutoPublish | null;
+  replacesUnusableDraft: boolean;
+  diagnostics: ValidationDiagnostic[];
+  diff: RulesetDiff | null;
+  review: PublicationReview;
+}
+
 // ---------------------------------------------------------------------------
-// Remote MCP (draft editing over MCP; never publishes)
+// Remote MCP (project editing over MCP; never publishes)
 // ---------------------------------------------------------------------------
 
 export type McpAccess = 'read' | 'edit';
@@ -580,7 +755,7 @@ export type McpAccess = 'read' | 'edit';
 export interface McpTokenItem {
   id: string;
   name: string;
-  rulesetSlug: string;
+  projectId: string;
   access: McpAccess;
   /** `token`: created on this page. `oauth`: a connection approved for an app such as claude.ai. */
   kind: 'token' | 'oauth';
@@ -617,39 +792,11 @@ export interface OAuthRequestDetails {
   resource: string;
   maxDays: number;
   suspended: boolean;
-  organizations: Array<{
-    slug: string;
-    name: string;
-    role: OrgRole;
-    suspended: boolean;
-    rulesetSlugs: string[];
-  }>;
+  projects: Array<Pick<ProjectSummary, 'id' | 'slug' | 'name' | 'management' | 'owner'>>;
 }
 
 export interface CreatedMcpToken {
   token: string;
   endpoint: string;
   mcpToken: McpTokenItem;
-}
-
-export interface RulesetDraftStatus {
-  rulesetSlug: string;
-  revision: number;
-  fileCount: number;
-  createdAt: number;
-  updatedAt: number;
-  expiresAt: number;
-  updatedVia: 'create' | 'mcp' | 'reset';
-  updatedBy: string | null;
-  baseVersionTag: string | null;
-  liveVersionTag: string | null;
-  /** Another version became live after the draft started from its base. */
-  behindLive: boolean;
-  /** Whether publishing the draft would change anything. */
-  hasChanges: boolean;
-  ok: boolean;
-  errorCount: number;
-  warningCount: number;
-  diagnostics: ValidationDiagnostic[];
-  review: { newlyAllowedCount: number; relaxedComboCount: number; relaxedLimitCount: number } | null;
 }

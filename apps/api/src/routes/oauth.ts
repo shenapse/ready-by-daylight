@@ -3,18 +3,8 @@ import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { randomToken, sha256Hex, signJwt, verifyJwt, type McpAuthorizationRequest } from '../crypto.js';
 import { auditStatement } from '../db.js';
-import { DRAFT_TTL_MS, requireDraftSlug } from '../drafts.js';
-import { requireOrgWriteEligible } from '../eligibility.js';
 import { ApiError, readJson } from '../http.js';
-import {
-  ANY_MEMBER,
-  membershipRole,
-  publicOrigin,
-  rateLimit,
-  requireOrgRole,
-  requireUser,
-  sessionSecret,
-} from '../middleware.js';
+import { publicOrigin, rateLimit, requireUser, sessionSecret } from '../middleware.js';
 import {
   AUTHORIZATION_CODE_TTL_MS,
   AUTHORIZATION_REQUEST_TTL_SECONDS,
@@ -38,8 +28,14 @@ import {
   scopeString,
   verifyPkce,
 } from '../oauth.js';
-import type { AppContext, AppEnv, OrgRole, UserRow } from '../types.js';
-import { MAX_ACTIVE_TOKENS_PER_USER, MCP_TOKEN_MAX_DAYS, type McpTokenRow, requireActiveOrg } from './mcp.js';
+import { findProject, projectAccess, projectConflict, requireProject, stillAccessible } from '../projects.js';
+import type { AppContext, AppEnv, OrgRole, ProjectRow, UserRow } from '../types.js';
+import {
+  MAX_ACTIVE_TOKENS_PER_USER,
+  MCP_TOKEN_MAX_DAYS,
+  type McpTokenRow,
+  requireMcpGrant,
+} from './mcp.js';
 
 /** Metadata and the endpoints that clients call directly: readable from any origin, without cookies. */
 const publicCors = cors({
@@ -99,20 +95,22 @@ async function readRequest(c: AppContext, token: string): Promise<McpAuthorizati
 
 const requestSchema = z.object({ request: z.string().min(1).max(8000) });
 const approveSchema = requestSchema.extend({
-  orgSlug: z.string().min(1).max(64),
-  rulesetSlug: z.string().min(1).max(64),
+  projectId: z.string().min(1).max(64),
   access: z.enum(['read', 'edit']),
   expiresInDays: z.number().int().min(1).max(MCP_TOKEN_MAX_DAYS).default(30),
 });
 
-/** The person must still be able to use the grant: not suspended, still a member. */
-async function grantHolderActive(c: AppContext, userId: string, orgId: string): Promise<boolean> {
+/**
+ * The person must still be able to open the project. Their eligibility is checked on every MCP request
+ * instead, where the reason can be reported without ending the connection.
+ */
+async function grantHolderActive(c: AppContext, userId: string, projectId: string): Promise<boolean> {
   const db = c.env.DB;
-  const [user, role] = await Promise.all([
+  const [user, project] = await Promise.all([
     db.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>(),
-    membershipRole(db, orgId, userId),
+    findProject(db, projectId),
   ]);
-  return user !== null && user.suspended_at === null && role !== null && ANY_MEMBER.includes(role);
+  return user !== null && user.suspended_at === null && (await projectAccess(c, project, user)) !== null;
 }
 
 const formSchema = z.record(z.string());
@@ -181,7 +179,7 @@ export const oauthRoutes = new Hono<AppEnv>()
   /**
    * The authorization endpoint. Checks the client and the redirect URI before anything is sent
    * there, then hands a signed copy of the request to the consent page, which needs a logged-in
-   * person to choose an organization, a ruleset and the access to grant.
+   * person to choose a project and the access to grant.
    */
   .get('/authorize', rateLimit('oauth-authorize', 60), async (c) => {
     const query = c.req.query();
@@ -245,22 +243,16 @@ export const oauthRoutes = new Hono<AppEnv>()
       throw new ApiError(400, 'invalid_client', 'The client is no longer registered');
     });
     const db = c.env.DB;
-    const { results: orgs } = await db
+    const { results: projects } = await db
       .prepare(
-        `SELECT o.id, o.slug, o.name, o.suspended_at, m.role FROM org_members m
-         JOIN organizations o ON o.id = m.org_id WHERE m.user_id = ? ORDER BY o.name`,
+        `SELECT p.*, o.slug AS org_slug, o.name AS org_name, o.suspended_at AS org_suspended_at, m.role AS member_role
+         FROM projects p LEFT JOIN organizations o ON o.id = p.org_id
+         LEFT JOIN org_members m ON m.org_id = p.org_id AND m.user_id = ?1
+         WHERE p.owner_user_id = ?1 OR m.user_id = ?1
+         ORDER BY o.name IS NOT NULL, o.name, p.name`,
       )
       .bind(user.id)
-      .all<{ id: string; slug: string; name: string; suspended_at: number | null; role: OrgRole }>();
-    const { results: slugs } = await db
-      .prepare(
-        `SELECT org_id, slug FROM rulesets WHERE org_id IN (SELECT org_id FROM org_members WHERE user_id = ?1)
-         UNION SELECT org_id, ruleset_slug FROM ruleset_drafts WHERE org_id IN (SELECT org_id FROM org_members WHERE user_id = ?1)
-           AND updated_at > ?2
-         ORDER BY 2`,
-      )
-      .bind(user.id, c.var.deps.now() - DRAFT_TTL_MS)
-      .all<{ org_id: string; slug: string }>();
+      .all<ProjectRow & { org_slug: string | null; org_name: string | null; org_suspended_at: number | null; member_role: OrgRole | null }>();
     const redirect = new URL(request.redirectUri);
     return c.json({
       client: {
@@ -279,12 +271,21 @@ export const oauthRoutes = new Hono<AppEnv>()
       resource: request.resource,
       maxDays: MCP_TOKEN_MAX_DAYS,
       suspended: user.suspended_at !== null,
-      organizations: orgs.map((org) => ({
-        slug: org.slug,
-        name: org.name,
-        role: org.role,
-        suspended: org.suspended_at !== null,
-        rulesetSlugs: slugs.filter((row) => row.org_id === org.id).map((row) => row.slug),
+      projects: projects.map((project) => ({
+        id: project.id,
+        slug: project.slug,
+        name: project.name,
+        management: project.management,
+        owner:
+          project.org_slug === null
+            ? { kind: 'personal' as const }
+            : {
+                kind: 'org' as const,
+                orgSlug: project.org_slug,
+                orgName: project.org_name!,
+                role: project.member_role!,
+                suspended: project.org_suspended_at !== null,
+              },
       })),
     });
   })
@@ -292,48 +293,44 @@ export const oauthRoutes = new Hono<AppEnv>()
   .post('/requests/approve', async (c) => {
     const input = await readJson(c, approveSchema);
     const request = await readRequest(c, input.request);
-    const access = await requireOrgRole(c, input.orgSlug, ANY_MEMBER);
-    const { user, org } = access;
-    if (user.suspended_at !== null) throw new ApiError(403, 'account_suspended', 'This account is suspended');
+    const access = await requireProject(c, input.projectId);
+    const { user, project } = access;
     if (!request.scopes.includes(input.access)) {
       throw new ApiError(400, 'access_not_requested', 'The app did not ask for this access');
     }
-    requireDraftSlug(input.rulesetSlug);
-    if (input.access === 'edit') {
-      requireActiveOrg(org);
-      await requireOrgWriteEligible(c, access);
-    }
+    await requireMcpGrant(c, access, input.access);
     const client = await resolveClient(c, request.clientId).catch(() => {
       throw new ApiError(400, 'invalid_client', 'The client is no longer registered');
     });
     const db = c.env.DB;
     const now = c.var.deps.now();
-    // A new grant replaces this client's previous one for the same draft, so it does not count.
+    // A new grant replaces this client's previous one for the same project, so it does not count.
     const active = await db
       .prepare(
         `SELECT COUNT(*) AS n FROM mcp_tokens
-         WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
-           AND NOT (client_id IS ? AND ruleset_slug = ?)`,
+         WHERE project_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
+           AND client_id IS NOT ?`,
       )
-      .bind(org.id, user.id, now, client.id, input.rulesetSlug)
+      .bind(project.id, user.id, now, client.id)
       .first<number>('n');
     if ((active ?? 0) >= MAX_ACTIVE_TOKENS_PER_USER) {
-      throw new ApiError(409, 'too_many_tokens', `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active MCP connections here; revoke one first`);
+      throw new ApiError(409, 'too_many_tokens', `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active MCP connections for this project; revoke one first`);
     }
     const code = randomToken();
-    await db.batch([
+    const codeHash = await sha256Hex(code);
+    const accessible = stillAccessible(access);
+    const [inserted] = await db.batch([
       db
         .prepare(
-          `INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, org_id, ruleset_slug, access,
+          `INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, project_id, access,
              grant_days, redirect_uri, code_challenge, resource, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${accessible.sql} RETURNING code_hash`,
         )
         .bind(
-          await sha256Hex(code),
+          codeHash,
           client.id,
           user.id,
-          org.id,
-          input.rulesetSlug,
+          project.id,
           input.access,
           input.expiresInDays,
           request.redirectUri,
@@ -341,22 +338,27 @@ export const oauthRoutes = new Hono<AppEnv>()
           request.resource,
           now + AUTHORIZATION_CODE_TTL_MS,
           now,
+          ...accessible.params,
         ),
-      auditStatement(db, {
-        actorUserId: user.id,
-        action: 'org.mcp_oauth.authorize',
-        targetType: 'organization',
-        targetId: org.id,
-        metadata: {
-          clientId: client.id,
-          clientName: client.client_name,
-          rulesetSlug: input.rulesetSlug,
-          access: input.access,
-          expiresInDays: input.expiresInDays,
+      auditStatement(
+        db,
+        {
+          actorUserId: user.id,
+          action: 'project.mcp_oauth.authorize',
+          targetType: 'project',
+          targetId: project.id,
+          metadata: {
+            clientId: client.id,
+            clientName: client.client_name,
+            access: input.access,
+            expiresInDays: input.expiresInDays,
+          },
+          now,
         },
-        now,
-      }),
+        { sql: 'SELECT 1 FROM oauth_authorization_codes WHERE code_hash = ?8', params: [codeHash] },
+      ),
     ]);
+    if (inserted!.results.length === 0) throw projectConflict();
     return c.json({ redirectTo: clientRedirect(c, request.redirectUri, { code }, request.state) });
   })
 
@@ -408,9 +410,9 @@ export const oauthRoutes = new Hono<AppEnv>()
           ...revokeGrantStatements(db, grant.id, now, null),
           auditStatement(db, {
             actorUserId: null,
-            action: 'org.mcp_oauth.client_revoke',
-            targetType: 'organization',
-            targetId: grant.org_id,
+            action: 'project.mcp_oauth.client_revoke',
+            targetType: 'project',
+            targetId: grant.project_id,
             metadata: { tokenId: grant.id, clientId: grant.client_id, ownerUserId: grant.user_id },
             now,
           }),
@@ -430,8 +432,7 @@ interface CodeRow {
   code_hash: string;
   client_id: string;
   user_id: string;
-  org_id: string;
-  ruleset_slug: string;
+  project_id: string;
   access: McpScope;
   grant_days: number;
   redirect_uri: string;
@@ -472,8 +473,8 @@ async function exchangeCode(c: AppContext, form: Record<string, string>) {
   if (form.resource !== undefined && !sameResource(form.resource, row.resource)) {
     throw new OAuthError(400, 'invalid_target', 'resource does not match the authorization request');
   }
-  if (!(await grantHolderActive(c, row.user_id, row.org_id))) {
-    throw invalidGrant('The person who approved this is no longer a member of the organization');
+  if (!(await grantHolderActive(c, row.user_id, row.project_id))) {
+    throw invalidGrant('The person who approved this can no longer open the project');
   }
   const client = await db.prepare('SELECT client_name FROM oauth_clients WHERE id = ?').bind(row.client_id).first<string>('client_name');
   if (client === null) throw new OAuthError(401, 'invalid_client', 'Unknown client');
@@ -483,31 +484,40 @@ async function exchangeCode(c: AppContext, form: Record<string, string>) {
     access: row.access,
     expires_at: now + grantDays(row.grant_days),
   };
-  const sameDraft = `client_id = ? AND user_id = ? AND org_id = ? AND ruleset_slug = ? AND revoked_at IS NULL`;
-  const sameDraftArgs = [row.client_id, row.user_id, row.org_id, row.ruleset_slug] as const;
+  const sameProject = `client_id = ? AND user_id = ? AND project_id = ? AND revoked_at IS NULL`;
+  const sameProjectArgs = [row.client_id, row.user_id, row.project_id] as const;
   const tokens = await issueTokens(db, grant, now);
+  try {
   await db.batch([
-    // The client's previous grant for this draft is replaced.
-    db.prepare(`DELETE FROM mcp_oauth_tokens WHERE grant_id IN (SELECT id FROM mcp_tokens WHERE ${sameDraft})`).bind(...sameDraftArgs),
-    db.prepare(`UPDATE mcp_tokens SET revoked_at = ?, revoked_by_user_id = ? WHERE ${sameDraft}`).bind(now, row.user_id, ...sameDraftArgs),
+    // The client's previous grant for this project is replaced.
+    db.prepare(`DELETE FROM mcp_oauth_tokens WHERE grant_id IN (SELECT id FROM mcp_tokens WHERE ${sameProject})`).bind(...sameProjectArgs),
+    db.prepare(`UPDATE mcp_tokens SET revoked_at = ?, revoked_by_user_id = ? WHERE ${sameProject}`).bind(now, row.user_id, ...sameProjectArgs),
     db
       .prepare(
-        `INSERT INTO mcp_tokens (id, org_id, ruleset_slug, user_id, name, access, client_id, expires_at, last_used_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO mcp_tokens (id, project_id, user_id, name, access, client_id, expires_at, last_used_at, created_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM oauth_authorization_codes WHERE code_hash = ?)`,
       )
-      .bind(grant.id, row.org_id, row.ruleset_slug, row.user_id, client, row.access, row.client_id, grant.expires_at, now, now),
+      .bind(grant.id, row.project_id, row.user_id, client, row.access, row.client_id, grant.expires_at, now, now, codeHash),
     db.prepare('UPDATE oauth_authorization_codes SET grant_id = ? WHERE code_hash = ?').bind(grant.id, codeHash),
     db.prepare('UPDATE oauth_clients SET last_used_at = ? WHERE id = ?').bind(now, row.client_id),
     ...tokens.statements,
     auditStatement(db, {
       actorUserId: row.user_id,
-      action: 'org.mcp_oauth.grant',
-      targetType: 'organization',
-      targetId: row.org_id,
-      metadata: { tokenId: grant.id, clientId: row.client_id, rulesetSlug: row.ruleset_slug, access: row.access },
+      action: 'project.mcp_oauth.grant',
+      targetType: 'project',
+      targetId: row.project_id,
+      metadata: { tokenId: grant.id, clientId: row.client_id, access: row.access },
       now,
     }),
   ]);
+  } catch (error) {
+    // The code was revoked meanwhile (the project's source changed, or the person was removed): the
+    // grant was not stored, so its tokens cannot be either, and nothing of the batch happens.
+    if (error instanceof Error && /FOREIGN KEY constraint failed/i.test(error.message)) {
+      throw invalidGrant('The authorization was revoked; authorize again');
+    }
+    throw error;
+  }
   return tokens.response;
 }
 
@@ -542,8 +552,8 @@ async function refresh(c: AppContext, form: Record<string, string>) {
   if (form.resource !== undefined && !sameResource(form.resource, urls(c).resource)) {
     throw new OAuthError(400, 'invalid_target', `This server issues tokens only for ${urls(c).resource}`);
   }
-  if (!(await grantHolderActive(c, stored.user_id, stored.org_id))) {
-    throw invalidGrant('The person who approved this is no longer a member of the organization');
+  if (!(await grantHolderActive(c, stored.user_id, stored.project_id))) {
+    throw invalidGrant('The person who approved this can no longer open the project');
   }
   const consumed = await db
     .prepare('UPDATE mcp_oauth_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL RETURNING token_hash')

@@ -26,7 +26,6 @@ export interface Env {
   EPHEMERAL_DEFAULT_DURATION_DAYS?: string;
   EPHEMERAL_GRACE_DAYS?: string;
   EPHEMERAL_MAX_BYTES?: string;
-  EPHEMERAL_MAX_UPDATES?: string;
   /** GitHub App read-only sync. Without these the feature reports itself as not configured. */
   GITHUB_APP_ID?: string;
   /** The App's URL name, for `https://github.com/apps/<slug>/installations/new`. */
@@ -223,6 +222,8 @@ export interface VersionRow {
   version_tag: string;
   version_number: number;
   content_hash: string;
+  /** SHA-256 of the source ZIP alone, without the hotfix. */
+  source_hash: string;
   /** JSON-encoded `LocalizedText`: either a plain Markdown string or a `{ locale: Markdown }` map. */
   changelog_json: string;
   source_bundle_r2_key: string;
@@ -241,8 +242,15 @@ export interface EphemeralRulesetRow {
   owner_user_id: string;
   name_json: string;
   description_json: string;
+  /** The project it was last published from, while that project exists. */
+  project_id: string | null;
+  project_revision: number | null;
   revision: number;
   content_hash: string;
+  source_hash: string;
+  hotfix_json: string | null;
+  hotfix_at: number | null;
+  last_formal_update_at: number | null;
   source_bundle_r2_key: string;
   compiled_ir_r2_key: string;
   visibility_config_json: string;
@@ -274,11 +282,72 @@ export interface AbuseReportRow {
   resolved_at: number | null;
 }
 
-export type GitHubTrigger = 'push' | 'release';
+export type ProjectManagement = 'rbd' | 'github';
+export type SnapshotVia =
+  | 'create'
+  | 'upload'
+  | 'mcp'
+  | 'github'
+  | 'restore'
+  | 'copy'
+  | 'publish'
+  | 'baseline';
+
+/** Exactly one of `owner_user_id` and `org_id` is set. */
+export interface ProjectRow {
+  id: string;
+  owner_user_id: string | null;
+  org_id: string | null;
+  slug: string;
+  name: string;
+  management: ProjectManagement;
+  management_epoch: number;
+  revision: number;
+  source_snapshot_id: string;
+  good_snapshot_id: string | null;
+  previous_good_snapshot_id: string | null;
+  baseline_snapshot_id: string | null;
+  base_version_id: string | null;
+  last_used_at: number;
+  created_by_user_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface SnapshotRow {
+  id: string;
+  project_id: string;
+  revision: number;
+  content_hash: string;
+  source_r2_key: string;
+  valid: number;
+  error_count: number;
+  warning_count: number;
+  file_count: number;
+  diagnostics_json: string;
+  via: SnapshotVia;
+  label: string | null;
+  created_by_user_id: string | null;
+  created_at: number;
+}
+
+export interface ShareLinkRow {
+  project_id: string;
+  token_hash: string;
+  created_by_user_id: string;
+  created_at: number;
+  expires_at: number;
+}
+
+export type GitHubSyncMode = 'push' | 'manual';
+export type GitHubPublishMode = 'manual' | 'push' | 'release';
+export type GitHubRunPurpose = 'draft' | 'release';
 export type GitHubRunSource = 'push' | 'release' | 'manual' | 'recovery';
 export type GitHubRunStatus =
   | 'queued'
   | 'running'
+  /** The project's draft was updated; nothing was published. */
+  | 'drafted'
   | 'published'
   | 'unchanged'
   | 'awaiting_approval'
@@ -311,7 +380,7 @@ export interface GitHubGrantRepository {
 export interface GitHubGrantRow {
   id: string;
   user_id: string;
-  org_id: string;
+  project_id: string;
   github_user_id: number;
   github_login: string;
   repositories_json: string;
@@ -319,16 +388,35 @@ export interface GitHubGrantRow {
   expires_at: number;
 }
 
+export interface GitHubLinkCandidateRow {
+  id: string;
+  project_id: string;
+  user_id: string;
+  installation_id: number;
+  repository_id: number;
+  repository_full_name: string;
+  github_login: string;
+  branch: string;
+  directory: string;
+  commit_sha: string;
+  tree_sha: string;
+  source_r2_key: string;
+  project_revision: number;
+  management_epoch: number;
+  created_at: number;
+  expires_at: number;
+}
+
 export interface GitHubLinkRow {
   id: string;
-  org_id: string;
-  ruleset_slug: string;
+  project_id: string;
   installation_id: number;
   repository_id: number;
   repository_full_name: string;
   branch: string;
   directory: string;
-  trigger_event: GitHubTrigger;
+  sync_mode: GitHubSyncMode;
+  publish_mode: GitHubPublishMode;
   enabled: number;
   paused_reason: string | null;
   paused_at: number | null;
@@ -337,6 +425,9 @@ export interface GitHubLinkRow {
   last_synced_sha: string | null;
   last_synced_tree_sha: string | null;
   last_synced_at: number | null;
+  source_error_code: string | null;
+  /** A manual sync drafted a commit that automatic publication has not handled yet. */
+  publish_pending: number;
   last_version_id: string | null;
   last_release_tag: string | null;
   last_release_published_at: number | null;
@@ -354,7 +445,7 @@ export interface GitHubLinkRow {
 export interface GitHubRunRow {
   id: string;
   link_id: string;
-  org_id: string;
+  purpose: GitHubRunPurpose;
   source: GitHubRunSource;
   delivery_id: string | null;
   event_sha: string | null;
@@ -364,6 +455,7 @@ export interface GitHubRunRow {
   release_published_at: number | null;
   status: GitHubRunStatus;
   attempts: number;
+  started_at: number | null;
   error_code: string | null;
   error_message: string | null;
   diagnostics_json: string | null;

@@ -278,8 +278,10 @@ describe('@rbd/web static security headers', () => {
   it('defines CSP, nosniff, referrer-policy and robots headers in public/_headers', () => {
     const content = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
     expect(content).toMatch(/^\/\*$/m);
+    // The rules of `/*` come first, up to the first rule for a narrower path.
+    const [site, preview] = content.split(/^\/preview\/\*$/m);
     const headers = Object.fromEntries(
-      content
+      site!
         .split('\n')
         .filter((line) => line.startsWith('  ') && line.includes(':'))
         .map((line) => {
@@ -290,6 +292,8 @@ describe('@rbd/web static security headers', () => {
     expect(headers['X-Content-Type-Options']).toBe('nosniff');
     expect(headers['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
     expect(headers['X-Robots-Tag']).toBe('noindex, nofollow, noai, noimageai');
+    // A preview link must not leak through `Referer`; the site's own value is removed first.
+    expect(preview).toContain('  ! Referrer-Policy\n  Referrer-Policy: no-referrer\n');
     const csp = headers['Content-Security-Policy']!;
     for (const directive of [
       "default-src 'self'",

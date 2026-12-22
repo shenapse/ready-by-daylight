@@ -9,13 +9,25 @@ import {
   type ValidationDiagnostic,
   type VisibilityPolicy,
   type BalancingFileMap,
+  type HotfixOverlay,
+  unpackBundleZip,
 } from '@rbd/core';
+import type { LocalizedText } from '@rbd/catalog';
 import { randomToken, sha256Hex } from './crypto.js';
-import { auditStatement, effectiveVisibility } from './db.js';
-import { ApiError } from './http.js';
-import type { AppContext, Env, EphemeralRulesetRow } from './types.js';
+import { auditStatement, effectiveVisibility, ephemeralEffectiveStatus } from './db.js';
+import { ApiError, notFound } from './http.js';
+import {
+  type HotfixResolution,
+  hotfixOverrideRequired,
+  mergeHotfixes,
+  requireReviewAcknowledged,
+} from './rulesets.js';
+import type { AppContext, Env, EphemeralRulesetRow, ServiceContext, UserRow } from './types.js';
 
 export const DAY_MS = 24 * 60 * 60_000;
+/** Formal updates of one event are at least this far apart; hotfixes are not limited by it. */
+export const UPDATE_INTERVAL_MS = 5 * 60_000;
+const MAX_HOTFIX_JSON_LENGTH = 300_000;
 /** Compiled IR expands every killer against the full catalog (~3-5 MB even for starter bundles). */
 const MAX_COMPILED_IR_BYTES = 10 * 1024 * 1024;
 
@@ -25,7 +37,8 @@ export interface EphemeralLimits {
   defaultDurationDays: number;
   graceDays: number;
   maxBytes: number;
-  maxUpdates: number;
+  /** Formal updates are at least this far apart. Hotfixes have their own, separate limit. */
+  updateIntervalMs: number;
 }
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {
@@ -46,7 +59,7 @@ export function ephemeralLimits(env: Env): EphemeralLimits {
     defaultDurationDays,
     graceDays: parsePositiveInt(env.EPHEMERAL_GRACE_DAYS, 14),
     maxBytes: parsePositiveInt(env.EPHEMERAL_MAX_BYTES, 2 * 1024 * 1024),
-    maxUpdates: parsePositiveInt(env.EPHEMERAL_MAX_UPDATES, 10),
+    updateIntervalMs: UPDATE_INTERVAL_MS,
   };
 }
 
@@ -95,14 +108,17 @@ export async function compileAndPackEphemeral(
   eventId: string,
   revision: number,
   maxBytes: number,
+  hotfix?: HotfixOverlay,
 ): Promise<{
   compiled: CompiledRuleset;
   compiledJson: string;
   source: Uint8Array<ArrayBuffer>;
   contentHash: string;
+  sourceHash: string;
+  hotfixJson: string | null;
   diagnostics: ValidationDiagnostic[];
 }> {
-  const { ruleset: compiled, diagnostics } = compileRuleset(files);
+  const { ruleset: compiled, diagnostics } = compileRuleset(files, { hotfix });
   if (!compiled) {
     throw new ApiError(400, 'invalid_ruleset', 'The ruleset has errors', {
       ok: false,
@@ -127,8 +143,401 @@ export async function compileAndPackEphemeral(
       'The compiled event ruleset exceeds the maximum allowed size',
     );
   }
-  const contentHash = await sha256Hex(source);
-  return { compiled: next, compiledJson, source, contentHash, diagnostics };
+  const hotfixJson = hotfix ? JSON.stringify(hotfix) : null;
+  if (hotfixJson && hotfixJson.length > MAX_HOTFIX_JSON_LENGTH) {
+    throw new ApiError(400, 'invalid_request', 'hotfix: The hotfix data is too large');
+  }
+  const sourceHash = await sha256Hex(source);
+  const contentHash = hotfixJson ? await sha256Hex(`${sourceHash}:${hotfixJson}`) : sourceHash;
+  return { compiled: next, compiledJson, source, contentHash, sourceHash, hotfixJson, diagnostics };
+}
+
+// ---------------------------------------------------------------------------
+// Publishing: creation, formal updates and hotfixes
+// ---------------------------------------------------------------------------
+
+type PackedEvent = Awaited<ReturnType<typeof compileAndPackEphemeral>>;
+
+/** The project state that an event is published from, pinned by its snapshot. */
+export interface EventProjectSource {
+  id: string;
+  revision: number;
+  snapshotId: string;
+}
+
+/** True while the project still has exactly the reviewed files, and they compile. Two parameters. */
+const PROJECT_UNCHANGED = `EXISTS (SELECT 1 FROM projects WHERE id = ? AND source_snapshot_id = ?
+  AND good_snapshot_id = source_snapshot_id)`;
+
+const projectChanged = () =>
+  new ApiError(409, 'project_changed', 'The project changed meanwhile; review it again and retry');
+
+export function resolveEndsAt(
+  now: number,
+  createdAt: number,
+  maxDurationDays: number,
+  requested: { endsAt?: number; durationDays?: number; defaultDays?: number },
+): number {
+  const maxEndsAt = createdAt + maxDurationDays * DAY_MS;
+  let endsAt: number;
+  if (requested.endsAt !== undefined) {
+    endsAt = requested.endsAt;
+  } else if (requested.durationDays !== undefined) {
+    endsAt = now + Math.round(requested.durationDays * DAY_MS);
+  } else {
+    endsAt = now + (requested.defaultDays ?? maxDurationDays) * DAY_MS;
+  }
+  if (endsAt <= now) {
+    throw new ApiError(400, 'invalid_ends_at', 'Event end time must be in the future');
+  }
+  if (endsAt > maxEndsAt) {
+    throw new ApiError(
+      400,
+      'duration_exceeds_limit',
+      `Temporary events cannot run for more than ${maxDurationDays} days from creation`,
+    );
+  }
+  return endsAt;
+}
+
+/** Uploads one revision's objects, runs `commit`, and removes the objects when it does not commit. */
+async function storeEventRevision(
+  c: ServiceContext,
+  eventId: string,
+  revision: number,
+  packed: PackedEvent,
+  commit: (sourceKey: string, compiledKey: string) => Promise<EphemeralRulesetRow | null>,
+): Promise<EphemeralRulesetRow | null> {
+  const prefix = `ephemeral/${eventId}/rev-${revision}/${crypto.randomUUID()}`;
+  const sourceKey = `${prefix}/source.zip`;
+  const compiledKey = `${prefix}/compiled.json`;
+  await Promise.all([
+    c.env.STORAGE.put(sourceKey, packed.source, { httpMetadata: { contentType: 'application/zip' } }),
+    c.env.STORAGE.put(compiledKey, packed.compiledJson, {
+      httpMetadata: { contentType: 'application/json' },
+    }),
+  ]);
+  let row: EphemeralRulesetRow | null = null;
+  try {
+    row = await commit(sourceKey, compiledKey);
+    return row;
+  } finally {
+    if (!row) await c.env.STORAGE.delete([sourceKey, compiledKey]).catch(() => undefined);
+  }
+}
+
+export interface CreateEventInput {
+  files: BalancingFileMap;
+  project?: EventProjectSource;
+  acknowledgement?: string;
+  durationDays?: number;
+  endsAt?: number;
+  visibility?: Partial<VisibilityPolicy>;
+  allowDataDownload?: boolean;
+  name?: LocalizedText;
+  description?: LocalizedText;
+}
+
+const quotaExceeded = (max: number) =>
+  new ApiError(
+    409,
+    'event_quota_exceeded',
+    `You can keep at most ${max} temporary events at a time. Delete an existing one to create another.`,
+  );
+
+/** Publishes a new temporary event with its own copy of the files. The caller checks eligibility. */
+export async function createEvent(c: ServiceContext, user: UserRow, input: CreateEventInput) {
+  const db = c.env.DB;
+  const now = c.var.deps.now();
+  const limits = ephemeralLimits(c.env);
+  const active = 'SELECT COUNT(*) AS cnt FROM ephemeral_rulesets WHERE owner_user_id = ? AND purge_at > ?';
+  const activeCount = (await db.prepare(active).bind(user.id, now).first<number>('cnt')) ?? 0;
+  if (activeCount >= limits.maxActivePerUser) throw quotaExceeded(limits.maxActivePerUser);
+
+  const endsAt = resolveEndsAt(now, now, limits.maxDurationDays, {
+    endsAt: input.endsAt,
+    durationDays: input.durationDays,
+    defaultDays: limits.defaultDurationDays,
+  });
+  const purgeAt = endsAt + limits.graceDays * DAY_MS;
+  const eventId = generateEventId();
+  const packed = await compileAndPackEphemeral(input.files, eventId, 1, limits.maxBytes);
+  const { compiled, diagnostics } = packed;
+  const review = requireReviewAcknowledged(null, compiled, diagnostics, input.acknowledgement);
+  const visibility = defaultEphemeralVisibility(compiled, input.visibility, input.allowDataDownload);
+  const { project } = input;
+
+  const event = await storeEventRevision(c, eventId, 1, packed, async (sourceKey, compiledKey) => {
+    const [inserted] = await db.batch<EphemeralRulesetRow>([
+      db
+        .prepare(
+          `INSERT INTO ephemeral_rulesets (
+             id, owner_user_id, name_json, description_json, project_id, project_revision, revision,
+             content_hash, source_hash, source_bundle_r2_key, compiled_ir_r2_key,
+             visibility_config_json, allow_data_download, ends_at, purge_at, created_at, updated_at
+           ) SELECT ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE (${active}) < ?${project ? ` AND ${PROJECT_UNCHANGED}` : ''} RETURNING *`,
+        )
+        .bind(
+          eventId,
+          user.id,
+          JSON.stringify(input.name ?? compiled.name),
+          JSON.stringify(input.description ?? compiled.description ?? ''),
+          project?.id ?? null,
+          project?.revision ?? null,
+          packed.contentHash,
+          packed.sourceHash,
+          sourceKey,
+          compiledKey,
+          JSON.stringify(visibility),
+          Number(visibility.allowDataDownload),
+          endsAt,
+          purgeAt,
+          now,
+          now,
+          user.id,
+          now,
+          limits.maxActivePerUser,
+          ...(project ? [project.id, project.snapshotId] : []),
+        ),
+      auditStatement(
+        db,
+        {
+          actorUserId: user.id,
+          action: 'ephemeral_event.create',
+          targetType: 'ephemeral_ruleset',
+          targetId: eventId,
+          metadata: { endsAt, purgeAt, ...(project && { projectId: project.id, projectRevision: project.revision }) },
+          now,
+        },
+        { sql: 'SELECT 1 FROM ephemeral_rulesets WHERE id = ?8', params: [eventId] },
+      ),
+    ]);
+    return inserted!.results[0] ?? null;
+  });
+  if (!event) {
+    // Either the project moved on or another request took the last slot.
+    const count = (await db.prepare(active).bind(user.id, now).first<number>('cnt')) ?? 0;
+    throw count >= limits.maxActivePerUser ? quotaExceeded(limits.maxActivePerUser) : projectChanged();
+  }
+  return { event, diagnostics, review };
+}
+
+/** The caller's event when it can still be changed: neither hidden, ended nor archived. */
+export async function requireWritableEvent(
+  c: ServiceContext,
+  user: UserRow,
+  eventId: string,
+): Promise<EphemeralRulesetRow> {
+  const now = c.var.deps.now();
+  const event = await findEphemeralEvent(c.env.DB, eventId);
+  if (!event || event.owner_user_id !== user.id || now >= event.purge_at) throw notFound('Event');
+  if (event.moderation_status === 'hidden') {
+    throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
+  }
+  if (ephemeralEffectiveStatus(event, now) !== 'active') {
+    throw new ApiError(
+      409,
+      'event_archived',
+      'Archived or ended events are read-only and cannot be updated',
+    );
+  }
+  return event;
+}
+
+export const eventConflict = (event?: EphemeralRulesetRow | null) =>
+  new ApiError(409, 'event_conflict', 'The event changed meanwhile; review the changes again and retry', {
+    ...(event && { revision: event.revision }),
+  });
+
+const nextUpdateAt = (event: EphemeralRulesetRow): number =>
+  event.last_formal_update_at === null ? 0 : event.last_formal_update_at + UPDATE_INTERVAL_MS;
+
+const updateTooSoon = (event: EphemeralRulesetRow, now: number) => {
+  const seconds = Math.max(1, Math.ceil((nextUpdateAt(event) - now) / 1000));
+  return new ApiError(
+    429,
+    'update_too_soon',
+    `Formal updates are at least five minutes apart; retry in ${seconds} seconds`,
+    { retryAfterSeconds: seconds, nextUpdateAt: nextUpdateAt(event) },
+    { 'Retry-After': String(seconds) },
+  );
+};
+
+type EventWrite = {
+  acknowledgement?: string;
+  /** The revision the caller reviewed; any other one is a conflict. Defaults to the one read now. */
+  expectedRevision?: number;
+};
+
+/** Replaces an event's public revision, unless it changed since `event` was read. */
+async function writeEventRevision(
+  c: ServiceContext,
+  user: UserRow,
+  event: EphemeralRulesetRow,
+  packed: PackedEvent,
+  change:
+    | { kind: 'update'; project: EventProjectSource | undefined; keepsHotfix: boolean }
+    | { kind: 'hotfix'; cleared: boolean },
+): Promise<EphemeralRulesetRow> {
+  const db = c.env.DB;
+  const now = c.var.deps.now();
+  const revision = event.revision + 1;
+  const formal = change.kind === 'update';
+  const project = formal ? change.project : undefined;
+  const updated = await storeEventRevision(c, event.id, revision, packed, async (sourceKey, compiledKey) => {
+    const [result] = await db.batch<EphemeralRulesetRow>([
+      db
+        .prepare(
+          `UPDATE ephemeral_rulesets
+           SET name_json = COALESCE(?, name_json), description_json = COALESCE(?, description_json),
+               revision = ?, content_hash = ?, source_hash = ?, hotfix_json = ?, hotfix_at = ?,
+               last_formal_update_at = ?, project_id = ?, project_revision = ?,
+               source_bundle_r2_key = ?, compiled_ir_r2_key = ?, updated_at = ?
+           WHERE id = ? AND owner_user_id = ? AND revision = ? AND moderation_status = 'active'
+             AND archived_at IS NULL AND ends_at > ?
+             ${formal ? `AND COALESCE(last_formal_update_at, 0) <= ${Math.trunc(now - UPDATE_INTERVAL_MS)}` : ''}
+             ${project ? `AND ${PROJECT_UNCHANGED}` : ''} RETURNING *`,
+        )
+        .bind(
+          formal ? JSON.stringify(packed.compiled.name) : null,
+          formal ? JSON.stringify(packed.compiled.description ?? '') : null,
+          revision,
+          packed.contentHash,
+          packed.sourceHash,
+          packed.hotfixJson,
+          packed.hotfixJson === null ? null : formal ? event.hotfix_at : now,
+          formal ? now : event.last_formal_update_at,
+          formal ? (project?.id ?? null) : event.project_id,
+          formal ? (project?.revision ?? null) : event.project_revision,
+          sourceKey,
+          compiledKey,
+          now,
+          event.id,
+          user.id,
+          event.revision,
+          now,
+          ...(project ? [project.id, project.snapshotId] : []),
+        ),
+      auditStatement(
+        db,
+        {
+          actorUserId: user.id,
+          action: formal
+            ? 'ephemeral_event.update'
+            : change.cleared
+              ? 'ephemeral_event.hotfix_clear'
+              : 'ephemeral_event.hotfix',
+          targetType: 'ephemeral_ruleset',
+          targetId: event.id,
+          metadata: {
+            revision,
+            ...(project && { projectId: project.id, projectRevision: project.revision }),
+            ...(formal && event.hotfix_json && { hotfix: change.keepsHotfix ? 'keep' : 'discard' }),
+          },
+          now,
+        },
+        {
+          sql: 'SELECT 1 FROM ephemeral_rulesets WHERE id = ?8 AND compiled_ir_r2_key = ?9',
+          params: [event.id, compiledKey],
+        },
+      ),
+    ]);
+    return result!.results[0] ?? null;
+  });
+  if (!updated) {
+    const current = await requireWritableEvent(c, user, event.id);
+    if (current.revision !== event.revision) throw eventConflict(current);
+    if (formal && nextUpdateAt(current) > now) throw updateTooSoon(current, now);
+    throw project ? projectChanged() : eventConflict(current);
+  }
+  // Best-effort cleanup of superseded revision objects to keep the R2 footprint bounded.
+  await c.env.STORAGE.delete([event.source_bundle_r2_key, event.compiled_ir_r2_key]).catch(
+    () => undefined,
+  );
+  return updated;
+}
+
+/**
+ * A formal update: new files, at least five minutes after the last one. A live hotfix is never
+ * dropped silently: the caller says whether it is kept on top of the new files.
+ */
+export async function updateEvent(
+  c: ServiceContext,
+  user: UserRow,
+  event: EphemeralRulesetRow,
+  input: EventWrite & {
+    files: BalancingFileMap;
+    project?: EventProjectSource;
+    hotfixResolution?: HotfixResolution;
+  },
+) {
+  const now = c.var.deps.now();
+  if (input.expectedRevision !== undefined && input.expectedRevision !== event.revision) {
+    throw eventConflict(event);
+  }
+  if (nextUpdateAt(event) > now) throw updateTooSoon(event, now);
+  if (event.hotfix_json && !input.hotfixResolution) throw hotfixOverrideRequired(event.hotfix_json);
+  const keepsHotfix = event.hotfix_json !== null && input.hotfixResolution === 'keep';
+  const packed = await compileAndPackEphemeral(
+    input.files,
+    event.id,
+    event.revision + 1,
+    ephemeralLimits(c.env).maxBytes,
+    keepsHotfix ? (JSON.parse(event.hotfix_json!) as HotfixOverlay) : undefined,
+  );
+  const review = requireReviewAcknowledged(
+    await loadEphemeralCompiled(c.env.STORAGE, event),
+    packed.compiled,
+    packed.diagnostics,
+    input.acknowledgement,
+  );
+  const updated = await writeEventRevision(c, user, event, packed, {
+    kind: 'update',
+    project: input.project,
+    keepsHotfix,
+  });
+  return { event: updated, diagnostics: packed.diagnostics, review };
+}
+
+/**
+ * Adds an emergency overlay to the published files (or withdraws it, with `null`). Neither the
+ * project's draft nor its GitHub repository changes.
+ */
+export async function hotfixEvent(
+  c: ServiceContext,
+  user: UserRow,
+  event: EphemeralRulesetRow,
+  input: EventWrite & { hotfix: HotfixOverlay | null },
+) {
+  if (input.expectedRevision !== undefined && input.expectedRevision !== event.revision) {
+    throw eventConflict(event);
+  }
+  if (input.hotfix === null && event.hotfix_json === null) {
+    throw new ApiError(409, 'no_hotfix', 'This event has no hotfix');
+  }
+  const overlay =
+    input.hotfix && event.hotfix_json
+      ? mergeHotfixes(JSON.parse(event.hotfix_json) as HotfixOverlay, input.hotfix)
+      : (input.hotfix ?? undefined);
+  const packed = await compileAndPackEphemeral(
+    unpackBundleZip(await loadEphemeralSourceZip(c.env.STORAGE, event)),
+    event.id,
+    event.revision + 1,
+    ephemeralLimits(c.env).maxBytes,
+    overlay,
+  );
+  const review = requireReviewAcknowledged(
+    await loadEphemeralCompiled(c.env.STORAGE, event),
+    packed.compiled,
+    packed.diagnostics,
+    input.acknowledgement,
+  );
+  const updated = await writeEventRevision(c, user, event, packed, {
+    kind: 'hotfix',
+    cleared: input.hotfix === null,
+  });
+  return { event: updated, diagnostics: packed.diagnostics, review };
 }
 
 export async function deleteEphemeralEvent(

@@ -10,6 +10,7 @@ import type {
   OrgRole,
   OrgRow,
   PlatformRole,
+  ServiceContext,
   TurnstileVerifier,
   UserRow,
 } from './types.js';
@@ -66,7 +67,7 @@ export async function issueCookie(
   c: AppContext,
   typ: CookieType,
   sub?: string,
-  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'org' | 'ret'> = {},
+  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'project' | 'ret'> = {},
 ): Promise<number> {
   const { cookie, ttlSeconds } = TOKENS[typ];
   const iat = Math.floor(c.var.deps.now() / 1000);
@@ -128,35 +129,58 @@ export const clientIp = (c: AppContext): string | undefined => c.req.header('CF-
  */
 export const rateLimit = (name: string, limit: number, windowMs = 60_000) =>
   createMiddleware<AppEnv>(async (c, next) => {
-    const now = c.var.deps.now();
-    const windowStart = now - (now % windowMs);
     // Keyed with the secret so that the stored hash cannot be reversed by trying every IP address.
     const ipHash = await sha256Hex(`${sessionSecret(c.env)}:${clientIp(c) ?? 'unknown'}`);
-    const bucket = (start: number) => `${name}:${ipHash}:${start}`;
+    await consumeRateLimit(c, `${name}:${ipHash}`, limit, windowMs);
+    await next();
+  });
 
-    const { request_count: current } = (await c.env.DB.prepare(
+/** The same counter per account, for costly work that must not scale with the number of addresses. */
+export const accountRateLimit = (
+  c: ServiceContext,
+  name: string,
+  userId: string,
+  limit: number,
+  windowMs = 60 * 60_000,
+): Promise<void> => consumeRateLimit(c, `${name}:user:${userId}`, limit, windowMs);
+
+async function consumeRateLimit(
+  c: ServiceContext,
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<void> {
+  const db = c.env.DB;
+  const now = c.var.deps.now();
+  const windowStart = now - (now % windowMs);
+  const bucket = (start: number) => `${key}:${start}`;
+
+  const { request_count: current } = (await db
+    .prepare(
       `INSERT INTO rate_limits (bucket_key, window_start, request_count) VALUES (?, ?, 1)
        ON CONFLICT (bucket_key) DO UPDATE SET request_count = request_count + 1
        RETURNING request_count`,
     )
-      .bind(bucket(windowStart), windowStart)
-      .first<{ request_count: number }>())!;
-    const previous =
-      (await c.env.DB.prepare('SELECT request_count FROM rate_limits WHERE bucket_key = ?')
-        .bind(bucket(windowStart - windowMs))
-        .first<number>('request_count')) ?? 0;
+    .bind(bucket(windowStart), windowStart)
+    .first<{ request_count: number }>())!;
+  const previous =
+    (await db
+      .prepare('SELECT request_count FROM rate_limits WHERE bucket_key = ?')
+      .bind(bucket(windowStart - windowMs))
+      .first<number>('request_count')) ?? 0;
 
-    if (current === 1) {
-      await c.env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?')
-        .bind(now - 60 * 60_000)
-        .run();
-    }
-    const remainingMs = windowStart + windowMs - now;
-    if (current + previous * (remainingMs / windowMs) > limit) {
-      throw rateLimited(Math.ceil(remainingMs / 1000));
-    }
-    await next();
-  });
+  if (current === 1) {
+    // Two hours: the previous window of an hourly limit is still needed.
+    await db
+      .prepare('DELETE FROM rate_limits WHERE window_start < ?')
+      .bind(now - 2 * 60 * 60_000)
+      .run();
+  }
+  const remainingMs = windowStart + windowMs - now;
+  if (current + previous * (remainingMs / windowMs) > limit) {
+    throw rateLimited(Math.ceil(remainingMs / 1000));
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Authentication and authorization
@@ -193,6 +217,12 @@ export interface OrgAccess {
   user: UserRow;
   org: OrgRow;
   role: OrgRole;
+}
+
+export function requireActiveOrg(org: OrgRow): void {
+  if (org.suspended_at !== null) {
+    throw new ApiError(403, 'org_suspended', 'This organization is suspended');
+  }
 }
 
 export const findOrg = (db: D1Database, slug: string): Promise<OrgRow | null> =>

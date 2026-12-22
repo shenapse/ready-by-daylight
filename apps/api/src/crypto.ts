@@ -11,8 +11,8 @@ export interface TokenClaims {
   purpose?: 'login' | 'reconfirm' | 'guild';
   /** OAuth state: the Discord server to check, for `purpose: 'guild'`. */
   gid?: string;
-  /** GitHub authorization state: the organization (slug) that the repository grant is for. */
-  org?: string;
+  /** GitHub authorization state: the project (ID) that the repository grant is for. */
+  project?: string;
   /** Discord login state: the same-site path to return to afterwards. */
   ret?: string;
   /** A validated MCP authorization request, waiting for the person's consent. */

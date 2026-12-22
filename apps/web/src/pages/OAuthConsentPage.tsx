@@ -1,12 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Bot, Check, ExternalLink, Loader2, LogIn, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Bot, Check, ExternalLink, Loader2, ShieldCheck, X } from 'lucide-react';
+import { LoginPrompt } from '../components/LoginPrompt';
 import { useI18n } from '../i18n';
 import {
   approveOAuthRequest,
   ApiClientError,
   denyOAuthRequest,
-  devLogin,
-  discordAuthUrl,
   getOAuthRequest,
 } from '../lib/api';
 import { useApp } from '../lib/context';
@@ -19,6 +18,10 @@ const ERROR_KEYS: Record<string, string> = {
   authorization_request_expired: 'oauth.error.expired',
 };
 
+/** Projects of suspended organizations cannot be connected. */
+const usable = (project: OAuthRequestDetails['projects'][number]): boolean =>
+  project.owner.kind === 'personal' || !project.owner.suspended;
+
 function readSearch(): { request: string | null; error: string | null } {
   const params = new URLSearchParams(window.location.search);
   return { request: params.get('request'), error: params.get('error') };
@@ -26,21 +29,20 @@ function readSearch(): { request: string | null; error: string | null } {
 
 /**
  * Remote MCP consent: an app (claude.ai, Claude Code, Cursor…) asks to connect. The logged-in person
- * chooses the organization, the ruleset draft and the access to grant, sees where the browser goes
+ * chooses one project and the access to grant, sees where the browser goes
  * back to, and approves or declines. Nothing here can publish.
  */
 export function OAuthConsentPage(): React.JSX.Element {
   const { t } = useI18n();
-  const { auth, refreshAuth } = useApp();
+  const { auth } = useApp();
   const errorMessage = useErrorMessage();
   const [{ request, error: urlError }] = useState(readSearch);
   const [details, setDetails] = useState<OAuthRequestDetails | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [orgSlug, setOrgSlug] = useState('');
-  const [rulesetSlug, setRulesetSlug] = useState('');
-  const [access, setAccess] = useState<McpAccess>('edit');
+  const [projectId, setProjectId] = useState('');
+  const [chosenAccess, setAccess] = useState<McpAccess>('edit');
   const [expiresInDays, setExpiresInDays] = useState(30);
-  const [busy, setBusy] = useState<'approve' | 'deny' | 'login' | null>(null);
+  const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // Never usable inside a frame; `_headers` also forbids framing.
   const framed = typeof window !== 'undefined' && window.top !== window.self;
@@ -51,11 +53,7 @@ export function OAuthConsentPage(): React.JSX.Element {
     getOAuthRequest(request)
       .then((loaded) => {
         setDetails(loaded);
-        const first = loaded.organizations.find((org) => !org.suspended) ?? loaded.organizations[0];
-        if (first) {
-          setOrgSlug(first.slug);
-          setRulesetSlug(first.rulesetSlugs[0] ?? '');
-        }
+        setProjectId(loaded.projects.find(usable)?.id ?? '');
         setAccess(loaded.scopes.includes('edit') ? 'edit' : 'read');
       })
       .catch((err: unknown) => {
@@ -64,8 +62,10 @@ export function OAuthConsentPage(): React.JSX.Element {
       });
   }, [request, auth.authenticated, t, errorMessage]);
 
-  const org = useMemo(() => details?.organizations.find((item) => item.slug === orgSlug), [details, orgSlug]);
-  const returnTo = `${window.location.pathname}${window.location.search}`;
+  const project = details?.projects.find((item) => item.id === projectId);
+  // GitHub-managed projects can only be read over MCP.
+  const canEdit = details !== null && details.scopes.includes('edit') && project?.management !== 'github';
+  const access: McpAccess = canEdit ? chosenAccess : 'read';
 
   const finish = async (kind: 'approve' | 'deny') => {
     if (!request) return;
@@ -74,7 +74,7 @@ export function OAuthConsentPage(): React.JSX.Element {
     try {
       const { redirectTo } =
         kind === 'approve'
-          ? await approveOAuthRequest({ request, orgSlug, rulesetSlug: rulesetSlug.trim(), access, expiresInDays })
+          ? await approveOAuthRequest({ request, projectId, access, expiresInDays })
           : await denyOAuthRequest(request);
       window.location.assign(redirectTo);
     } catch (err) {
@@ -107,39 +107,7 @@ export function OAuthConsentPage(): React.JSX.Element {
   }
   if (!auth.authenticated) {
     return card(
-      <div className="space-y-3">
-        <p className="text-sm text-slate-300">{t('oauth.loginFirst')}</p>
-        <a
-          href={discordAuthUrl('login', undefined, returnTo)}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-        >
-          <LogIn className="h-4 w-4" />
-          {t('oauth.loginDiscord')}
-        </a>
-        {auth.devAuthEnabled && (
-          <div className="rounded-xl border border-amber-500/35 p-3">
-            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">{t('organizer.devLoginHeading')}</p>
-            <div className="flex flex-wrap gap-2">
-              {(['organizer', 'collaborator'] as const).map((persona) => (
-                <button
-                  key={persona}
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setBusy('login');
-                    void devLogin(persona)
-                      .then(refreshAuth)
-                      .finally(() => setBusy(null));
-                  }}
-                  className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs font-semibold capitalize text-slate-200 hover:border-amber-500/70 disabled:opacity-50"
-                >
-                  {persona}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>,
+      <LoginPrompt message={t('oauth.loginFirst')} />,
     );
   }
   if (loadError) return card(<p className="text-sm text-rose-300">{loadError}</p>);
@@ -151,9 +119,6 @@ export function OAuthConsentPage(): React.JSX.Element {
       </p>,
     );
   }
-
-  const canEdit = details.scopes.includes('edit');
-  const slugValid = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rulesetSlug.trim());
 
   return card(
     <div className="space-y-4 text-sm">
@@ -189,43 +154,25 @@ export function OAuthConsentPage(): React.JSX.Element {
 
       {details.suspended ? (
         <p className="text-rose-300">{t('oauth.error.suspended')}</p>
-      ) : details.organizations.length === 0 ? (
-        <p className="text-rose-300">{t('oauth.noOrganizations')}</p>
+      ) : details.projects.length === 0 ? (
+        <p className="text-rose-300">{t('oauth.noProjects')}</p>
       ) : (
         <div className="space-y-3">
           <label className="block text-xs font-semibold text-slate-400">
-            {t('oauth.organization')}
+            {t('oauth.project')}
             <select
-              value={orgSlug}
-              onChange={(e) => {
-                setOrgSlug(e.target.value);
-                const next = details.organizations.find((item) => item.slug === e.target.value);
-                setRulesetSlug(next?.rulesetSlugs[0] ?? '');
-              }}
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100"
             >
-              {details.organizations.map((item) => (
-                <option key={item.slug} value={item.slug}>
-                  {item.name} ({item.slug}){item.suspended ? ` — ${t('oauth.suspendedOrg')}` : ''}
+              {details.projects.map((item) => (
+                <option key={item.id} value={item.id} disabled={!usable(item)}>
+                  {item.owner.kind === 'org' ? item.owner.orgName : t('workspace.personal')} — {item.name} ({item.slug})
+                  {usable(item) ? '' : ` — ${t('oauth.suspendedOrg')}`}
                 </option>
               ))}
             </select>
-          </label>
-          <label className="block text-xs font-semibold text-slate-400">
-            {t('oauth.ruleset')}
-            <input
-              type="text"
-              value={rulesetSlug}
-              list="oauth-rulesets"
-              onChange={(e) => setRulesetSlug(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-sm text-slate-100"
-            />
-            <datalist id="oauth-rulesets">
-              {(org?.rulesetSlugs ?? []).map((slug) => (
-                <option key={slug} value={slug} />
-              ))}
-            </datalist>
-            <span className="mt-1 block font-normal text-slate-500">{t('oauth.rulesetHint')}</span>
+            <span className="mt-1 block font-normal text-slate-500">{t('oauth.projectHint')}</span>
           </label>
           <fieldset className="space-y-1.5">
             <legend className="text-xs font-semibold text-slate-400">{t('organizer.mcp.access')}</legend>
@@ -242,7 +189,12 @@ export function OAuthConsentPage(): React.JSX.Element {
                 />
                 <span className="text-slate-200">
                   {value === 'edit' ? t('oauth.accessEdit') : t('oauth.accessRead')}
-                  {value === 'edit' && !canEdit && <span className="text-slate-500"> — {t('oauth.notRequested')}</span>}
+                  {value === 'edit' && !canEdit && (
+                    <span className="text-slate-500">
+                      {' '}
+                      — {t(project?.management === 'github' ? 'oauth.githubReadOnly' : 'oauth.notRequested')}
+                    </span>
+                  )}
                 </span>
               </label>
             ))}
@@ -272,7 +224,7 @@ export function OAuthConsentPage(): React.JSX.Element {
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          disabled={busy !== null || details.suspended || !org || !slugValid}
+          disabled={busy !== null || details.suspended || !project || !usable(project)}
           onClick={() => void finish('approve')}
           className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
         >

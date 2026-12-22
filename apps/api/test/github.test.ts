@@ -11,6 +11,7 @@ import {
   isValidBranch,
   normalizeDirectory,
   recoverGitHubSync,
+  RUN_ACTIVE,
   serviceContext,
 } from '../src/github/sync.js';
 import { ApiError } from '../src/http.js';
@@ -27,7 +28,8 @@ const INSTALLATION = 77;
 const REPO_ID = 555;
 const OTHER_REPO_ID = 556;
 const MAIN = '/api/orgs/night-league/rulesets/main';
-const GITHUB = '/api/orgs/night-league/github';
+/** The GitHub routes of the project under test. */
+let GITHUB = '';
 
 // GitHub hands out PKCS#1 keys; the Worker must accept them as they are.
 const { privateKey: PRIVATE_KEY, publicKey: PUBLIC_KEY } = generateKeyPairSync('rsa', {
@@ -387,11 +389,13 @@ const repository = (files: BalancingFileMap, extra: Record<string, string> = {})
   ...extra,
 });
 
-async function authorize(client: Client, org = 'night-league'): Promise<string> {
-  const start = await client.raw('GET', `/api/github/connect?org=${org}`);
+const projectId = () => GITHUB.split('/')[3]!;
+
+async function authorize(client: Client, project = projectId()): Promise<string> {
+  const start = await client.raw('GET', `/api/github/connect?project=${project}`);
   expect(start.status).toBe(302);
   const location = new URL(start.headers.get('Location')!, 'http://localhost');
-  if (location.pathname === '/organizer') return location.search;
+  if (location.pathname.startsWith('/workspace')) return location.search;
   expect(location.origin + location.pathname).toBe('https://github.com/login/oauth/authorize');
   expect(location.searchParams.get('client_id')).toBe(CLIENT_ID);
   const state = location.searchParams.get('state')!;
@@ -400,21 +404,23 @@ async function authorize(client: Client, org = 'night-league'): Promise<string> 
   return new URL(done.headers.get('Location')!, 'http://localhost').search;
 }
 
-async function linkMain(client: Client, overrides: Record<string, unknown> = {}) {
-  const { link } = await client.post(
-    `${GITHUB}/links`,
-    {
-      rulesetSlug: 'main',
-      installationId: INSTALLATION,
-      repositoryId: REPO_ID,
-      branch: 'main',
-      directory: 'balancing',
-      trigger: 'push',
-      ...overrides,
-    },
-    201,
-  );
-  return link;
+const SOURCE = { installationId: INSTALLATION, repositoryId: REPO_ID, branch: 'main', directory: 'balancing' };
+
+async function createProject(client: Client, input: Record<string, unknown> = {}) {
+  const { project } = await client.post('/api/projects', { orgSlug: 'night-league', slug: 'main', name: 'Main Rules', ...input }, 201);
+  GITHUB = `/api/projects/${project.id}/github`;
+  return project;
+}
+
+/** Reads the repository, then hands the project over to it. */
+async function linkMain(client: Client, modes: Record<string, unknown> = {}, source: Record<string, unknown> = {}) {
+  const { candidate, autoPublish } = await client.post(`${GITHUB}/prepare`, { ...SOURCE, ...source });
+  const input = { candidateId: candidate.id, publishMode: 'push', confirm: true, ...modes };
+  await client.post(`${GITHUB}/confirm`, {
+    ...input,
+    ...(autoPublish && { autoPublish: { ...autoPublish, decision: input.publishMode === 'manual' ? 'manual' : 'continue' } }),
+  });
+  return (await client.get(GITHUB)).link;
 }
 
 function signedRequest(event: string, payload: unknown, deliveryId: string = randomUUID(), secret = WEBHOOK_SECRET) {
@@ -476,15 +482,16 @@ const runs = () =>
   sqlite.prepare('SELECT * FROM github_sync_runs ORDER BY created_at, rowid').all() as Json[];
 const versions = () =>
   sqlite.prepare('SELECT version_tag, published_via, published_by_user_id FROM ruleset_versions ORDER BY version_number').all() as Json[];
-const linkRow = () => sqlite.prepare('SELECT * FROM github_ruleset_links').get() as Json;
+const linkRow = () => sqlite.prepare('SELECT * FROM github_project_links WHERE deleted_at IS NULL').get() as Json;
 
-/** Owner with an organization, an authorized grant and a push link on `main`, published once. */
+/** Owner with an organization, an authorized grant and a link on `main` that publishes pushes, published once. */
 async function linkedOrg() {
   const owner = await createOrg();
-  github.commit(repository(bundle('v1.0.0')));
+  await createProject(owner);
+  const sha = github.commit(repository(bundle('v1.0.0')));
   expect(await authorize(owner)).toContain('github=authorized');
   const link = await linkMain(owner);
-  await owner.post(`${GITHUB}/links/${link.id}/sync`, undefined, 202);
+  await deliver('push', push(sha));
   await drain();
   return { owner, link };
 }
@@ -497,7 +504,8 @@ describe('GitHub App configuration', () => {
   it('reports itself as unconfigured and refuses webhooks without its secrets', async () => {
     delete env.GITHUB_WEBHOOK_SECRET;
     const owner = await createOrg();
-    expect(await owner.get(GITHUB)).toMatchObject({ configured: false, links: [] });
+    await createProject(owner);
+    expect(await owner.get(GITHUB)).toMatchObject({ configured: false, link: null });
     expect(await authorize(owner)).toContain('github=not_configured');
     expect((await signedRequest('push', push('a'.repeat(40)))).status).toBe(503);
   });
@@ -528,10 +536,12 @@ describe('connecting repositories', () => {
   it('binds only repositories the manager proved access to, and never stores GitHub tokens', async () => {
     const owner = await createOrg();
     const editor = await joinAs(owner, 'editor', 'eddie');
+    const project = await createProject(owner);
+    github.commit(repository(bundle('v1.0.0')));
 
     // Editors cannot start the authorization; a forged state is refused.
     expect(await authorize(editor)).toContain('github=forbidden');
-    const start = await owner.raw('GET', '/api/github/connect?org=night-league');
+    const start = await owner.raw('GET', `/api/github/connect?project=${project.id}`);
     expect((await owner.raw('GET', '/api/github/callback?code=good-code&state=forged')).headers.get('Location')).toContain(
       'github=state_mismatch',
     );
@@ -540,27 +550,20 @@ describe('connecting repositories', () => {
     expect((await owner.raw('GET', `/api/github/callback?code=good-code&state=${state}`)).headers.get('Location')).toContain(
       'github=state_mismatch',
     );
-    const install = await owner.raw('GET', '/api/github/connect?org=night-league&install=1');
+    const install = await owner.raw('GET', `/api/github/connect?project=${project.id}&install=1`);
     expect(install.headers.get('Location')).toMatch(/^https:\/\/github\.com\/apps\/rbd-sync\/installations\/new\?state=/);
 
-    // Linking needs a fresh grant first.
-    const linkBody = {
-      rulesetSlug: 'main',
-      installationId: INSTALLATION,
-      repositoryId: REPO_ID,
-      branch: 'main',
-      directory: 'balancing',
-      trigger: 'push',
-    };
-    expect((await owner.post(`${GITHUB}/links`, linkBody, 403)).error).toBe('github_access_unproven');
+    // Reading a repository needs a fresh grant first.
+    expect((await owner.post(`${GITHUB}/prepare`, SOURCE, 403)).error).toBe('github_access_unproven');
 
-    expect(await authorize(owner)).toBe('?org=night-league&github=authorized');
+    expect(await authorize(owner)).toBe('?github=authorized');
     expect(github.revokedUserTokens).toEqual(['user-token']);
     const status = await owner.get(GITHUB);
     expect(status).toMatchObject({
       configured: true,
       canInstall: true,
       canManage: true,
+      canAutoPublish: true,
       grant: {
         githubLogin: 'octo',
         repositories: [
@@ -573,36 +576,145 @@ describe('connecting repositories', () => {
     expect(sqlite.prepare('SELECT installation_id FROM github_installations').all()).toEqual([
       { installation_id: INSTALLATION },
     ]);
+    // The grant belongs to this project only.
+    const first = GITHUB;
+    await createProject(owner, { slug: 'second' });
+    await owner.post(`${GITHUB}/prepare`, SOURCE, 403);
+    GITHUB = first;
 
-    await owner.post(`${GITHUB}/links`, { ...linkBody, repositoryId: 999 }, 403);
-    await owner.post(`${GITHUB}/links`, { ...linkBody, branch: '../main' }, 400);
-    await owner.post(`${GITHUB}/links`, { ...linkBody, directory: '../secrets' }, 400);
-    await owner.post(`${GITHUB}/links`, { ...linkBody, rulesetSlug: 'Bad Slug' }, 400);
-    await editor.post(`${GITHUB}/links`, linkBody, 403);
-    const link = await linkMain(owner);
+    await owner.post(`${GITHUB}/prepare`, { ...SOURCE, repositoryId: 999 }, 403);
+    await owner.post(`${GITHUB}/prepare`, { ...SOURCE, branch: '../main' }, 400);
+    await owner.post(`${GITHUB}/prepare`, { ...SOURCE, directory: '../secrets' }, 400);
+    await editor.post(`${GITHUB}/prepare`, SOURCE, 403);
+    const link = await linkMain(owner, { publishMode: 'manual' });
     expect(link).toMatchObject({
-      rulesetSlug: 'main',
+      projectId: project.id,
       repositoryFullName: 'night/rules',
+      syncMode: 'push',
+      publishMode: 'manual',
       enabled: true,
       responsibleUserId: owner.userId,
       linkedGithubLogin: 'octo',
     });
-    expect((await owner.post(`${GITHUB}/links`, linkBody, 409)).error).toBe('link_exists');
 
     // Editors see the status but no grant.
     const seenByEditor = await editor.get(GITHUB);
-    expect(seenByEditor).toMatchObject({ canManage: false, grant: null, links: [{ id: link.id }] });
+    expect(seenByEditor).toMatchObject({ canManage: false, grant: null, link: { id: link.id } });
 
     // The grant expires after 30 minutes.
     clock += 31 * MINUTE;
-    await owner.post(`${GITHUB}/links`, { ...linkBody, rulesetSlug: 'second' }, 403);
+    await owner.post(`${GITHUB}/prepare`, SOURCE, 403);
 
     const dump = JSON.stringify(sqlite.prepare('SELECT * FROM github_access_grants').all()) +
-      JSON.stringify(sqlite.prepare('SELECT * FROM github_ruleset_links').all()) +
+      JSON.stringify(sqlite.prepare('SELECT * FROM github_project_links').all()) +
       JSON.stringify(sqlite.prepare('SELECT * FROM audit_logs').all());
     expect(dump).not.toMatch(/user-token|inst-token|client-secret|BEGIN RSA/);
     const actions = (sqlite.prepare('SELECT action FROM audit_logs').all() as Json[]).map((r) => r.action);
-    expect(actions).toEqual(expect.arrayContaining(['github.grant', 'github.link.create']));
+    expect(actions).toEqual(expect.arrayContaining(['github.grant', 'project.management.github']));
+  });
+
+  it('shows the difference first, and keeps the project as it is when anything goes wrong', async () => {
+    const owner = await createOrg();
+    const project = await createProject(owner, { files: bundle('v1.0.0') });
+    const PROJECT = `/api/projects/${project.id}`;
+    await authorize(owner);
+
+    // Errors in the repository never replace working files.
+    github.commit(repository({ ...bundle('v1.0.0'), 'general.yaml': 'survivor: [' }));
+    const invalid = await owner.post(`${GITHUB}/prepare`, SOURCE, 422);
+    expect(invalid.error).toBe('invalid_ruleset');
+    expect(invalid.diagnostics.length).toBeGreaterThan(0);
+    expect((await owner.post(`${GITHUB}/prepare`, { ...SOURCE, branch: 'missing' }, 422)).error).toBe('ref_not_found');
+    expect((await owner.post(`${GITHUB}/prepare`, { ...SOURCE, directory: 'nothing' }, 422)).error).toBe('directory_not_found');
+    github.failNext(/git\/trees/, 502);
+    expect((await owner.post(`${GITHUB}/prepare`, SOURCE, 502)).error).toBe('github_unavailable');
+    expect((await owner.get(PROJECT)).project).toMatchObject({ management: 'rbd', revision: 1, sourceValid: true });
+
+    const sha = github.commit(repository(bundle('v1.0.0', { banned: ['dead_hard'] })));
+    const prepared = await owner.post(`${GITHUB}/prepare`, SOURCE);
+    expect(prepared.candidate).toMatchObject({ commitSha: sha, repositoryFullName: 'night/rules' });
+    expect(prepared.review.newlyAllowed).toMatchObject([{ slug: 'lithe' }]);
+    expect((await owner.get(PROJECT)).project.management).toBe('rbd');
+
+    // An edit after the check makes it stale; so does time.
+    await owner.post(`${PROJECT}/upload`, { files: bundle('v1.1.0'), expectedRevision: 1 });
+    const confirm = { candidateId: prepared.candidate.id, confirm: true };
+    expect((await owner.post(`${GITHUB}/confirm`, confirm, 409)).error).toBe('project_changed');
+    await owner.post(`${GITHUB}/confirm`, { candidateId: prepared.candidate.id }, 400);
+    const late = await owner.post(`${GITHUB}/prepare`, SOURCE);
+    clock += 31 * MINUTE;
+    expect((await owner.post(`${GITHUB}/confirm`, { ...confirm, candidateId: late.candidate.id }, 409)).error).toBe('candidate_expired');
+    expect((await owner.get(PROJECT)).project).toMatchObject({ management: 'rbd', revision: 2 });
+
+    // What was shown is what is taken over, even if the branch moved on. Nothing is published.
+    await authorize(owner);
+    const { candidate } = await owner.post(`${GITHUB}/prepare`, SOURCE);
+    github.commit(repository(bundle('v1.2.0')));
+    const { project: moved } = await owner.post(`${GITHUB}/confirm`, { ...confirm, candidateId: candidate.id });
+    expect(moved).toMatchObject({ management: 'github', managementEpoch: 2, source: { via: 'github', label: sha, valid: true } });
+    expect(versions()).toEqual([]);
+    expect((await owner.get(GITHUB)).link).toMatchObject({ syncMode: 'push', publishMode: 'manual' });
+    // Confirming twice does nothing.
+    await owner.post(`${GITHUB}/confirm`, { ...confirm, candidateId: candidate.id }, 409);
+  });
+
+  it('lets only GitHub write until the project is explicitly returned', async () => {
+    const { owner } = await linkedOrg();
+    const PROJECT = `/api/projects/${projectId()}`;
+    const { project } = await owner.get(PROJECT);
+    const upload = { files: bundle('v1.1.0'), expectedRevision: project.revision };
+    const refused = async () => {
+      for (const [path, body] of [
+        [`${PROJECT}/upload`, upload],
+        [`${PROJECT}/restore`, { from: 'good', expectedRevision: project.revision }],
+        [`${MAIN}/publish`, { files: bundle('v1.1.0') }],
+      ] as const) {
+        expect((await owner.post(path, body, 409)).error, path).toBe('project_github_managed');
+      }
+    };
+    await refused();
+    // Pausing and even removing the link do not hand the files back.
+    await owner.patch(GITHUB, { enabled: false });
+    await refused();
+    await owner.call('DELETE', GITHUB);
+    await refused();
+    expect((await owner.raw('GET', `${PROJECT}/export`)).status).toBe(200);
+
+    await owner.post(`${PROJECT}/management/rbd`, { expectedEpoch: project.managementEpoch + 1 }, 409);
+    const returned = await owner.post(`${PROJECT}/management/rbd`, { expectedEpoch: project.managementEpoch });
+    expect(returned.project).toMatchObject({ management: 'rbd', managementEpoch: project.managementEpoch + 1 });
+    await owner.post(`${PROJECT}/upload`, upload);
+    // The published version never changed.
+    expect(versions()).toHaveLength(1);
+  });
+
+  it('opens GitHub to personal projects with MFA, for drafts only', async () => {
+    const player = await login('organizer', 'solo', { mfaEnabled: true });
+    await createProject(player, { orgSlug: undefined, slug: 'solo' });
+    github.commit(repository(bundle('v1.0.0')));
+    const withoutMfa = await login('organizer', 'solo', { mfaEnabled: false });
+    expect(await authorize(withoutMfa)).toContain('github=eligibility_unmet');
+    const again = await login('organizer', 'solo', { mfaEnabled: true });
+    await authorize(again);
+    const { candidate } = await again.post(`${GITHUB}/prepare`, SOURCE);
+    for (const publishMode of ['push', 'release']) {
+      const refused = await again.post(`${GITHUB}/confirm`, { candidateId: candidate.id, publishMode, confirm: true }, 400);
+      expect(refused.error).toBe('auto_publish_unavailable');
+    }
+    await again.post(`${GITHUB}/confirm`, { candidateId: candidate.id, confirm: true });
+    const sha = github.commit(repository(bundle('v1.1.0', { banned: [] })));
+    await deliver('push', push(sha));
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'drafted', purpose: 'draft', commit_sha: sha });
+    expect((await again.get(`/api/projects/${projectId()}`)).project).toMatchObject({ source: { label: sha }, events: [] });
+
+    // Syncs do not keep a project alive, and an inactive one stops syncing.
+    const used = (sqlite.prepare('SELECT last_used_at AS at FROM projects').get() as Json).at;
+    clock += 181 * 24 * HOUR;
+    await deliver('push', push(github.commit(repository(bundle('v1.2.0')))));
+    await drain();
+    expect((sqlite.prepare('SELECT last_used_at AS at FROM projects').get() as Json).at).toBe(used);
+    expect(linkRow().enabled).toBe(0);
   });
 });
 
@@ -639,7 +751,7 @@ describe('webhooks', () => {
 
     await drain();
     expect(versions().map((v) => v.version_tag)).toEqual(['v1.0.0', 'v1.1.0']);
-    expect((await owner.get(GITHUB)).links[0].latestRun).toMatchObject({ status: 'published', versionTag: 'v1.1.0' });
+    expect((await owner.get(GITHUB)).link.latestRun).toMatchObject({ status: 'published', versionTag: 'v1.1.0' });
   });
 });
 
@@ -648,14 +760,15 @@ describe('sync processing', () => {
     const { owner, link } = await linkedOrg();
     expect(versions()).toEqual([{ version_tag: 'v1.0.0', published_via: 'github', published_by_user_id: owner.userId }]);
     const [run] = runs();
-    expect(run).toMatchObject({ source: 'manual', status: 'published', version_tag: 'v1.0.0', attempts: 1 });
+    expect(run).toMatchObject({ source: 'push', status: 'published', version_tag: 'v1.0.0', attempts: 1 });
     expect(run.commit_sha).toBe(github.branches.get('main'));
     expect(run.commit_message).toBe('Update rules');
 
     // Only the balancing files were downloaded: no README, workflow, hidden or text files.
+    // The check before the switch read them; the sync of the same tree did not read them again.
     const blobPaths = github.calls(/git\/blobs/).length;
     expect(blobPaths).toBe(Object.keys(bundle('v1.0.0')).length);
-    expect(github.calls(/access_tokens/)).toHaveLength(1);
+    expect(github.calls(/access_tokens/)).toHaveLength(2);
 
     const detail = await owner.get(`/api/orgs/night-league/rulesets/main/versions`);
     expect(detail.versions[0]).toMatchObject({ versionTag: 'v1.0.0', publishedVia: 'github' });
@@ -667,17 +780,16 @@ describe('sync processing', () => {
     expect(linkRow()).toMatchObject({ last_synced_sha: run.commit_sha, last_version_id: expect.any(String) });
 
     // A manual sync without changes finishes as unchanged, and is rate limited.
-    await owner.post(`${GITHUB}/links/${link.id}/sync`, undefined, 429);
-    clock += 2 * MINUTE;
-    await owner.post(`${GITHUB}/links/${link.id}/sync`, undefined, 202);
+    await owner.post(`${GITHUB}/sync`, {}, 202);
     await drain();
-    expect(runs().at(-1)).toMatchObject({ status: 'unchanged' });
+    await owner.post(`${GITHUB}/sync`, {}, 429);
+    expect(runs().at(-1)).toMatchObject({ source: 'manual', status: 'unchanged' });
     expect(versions()).toHaveLength(1);
 
     // A commit that only touches files outside the bundle changes nothing either.
     clock += 2 * MINUTE;
     github.commit(repository(bundle('v1.0.0'), { 'README.md': '# Updated\n' }));
-    await owner.post(`${GITHUB}/links/${link.id}/sync`, undefined, 202);
+    await owner.post(`${GITHUB}/sync`, {}, 202);
     await drain();
     expect(runs().at(-1)).toMatchObject({ status: 'unchanged' });
     expect(versions()).toHaveLength(1);
@@ -713,8 +825,8 @@ describe('sync processing', () => {
     const run = runs().at(-1);
     expect(run).toMatchObject({ status: 'awaiting_approval', version_tag: 'v1.1.0' });
 
-    const { links } = await owner.get(GITHUB);
-    expect(links[0]).toMatchObject({ pendingApprovals: 1, latestRun: { status: 'awaiting_approval', approvalReasons: ['review_acknowledgement'] } });
+    const status = await owner.get(GITHUB);
+    expect(status.link).toMatchObject({ pendingApprovals: 1, latestRun: { status: 'awaiting_approval', approvalReasons: ['review_acknowledgement'] } });
     const { run: detail } = await editor.get(`${GITHUB}/runs/${run.id}`);
     expect(detail.review.newlyAllowed).toMatchObject([{ slug: 'lithe' }]);
     expect(detail.diff).not.toBeNull();
@@ -741,8 +853,8 @@ describe('sync processing', () => {
     await drain();
     const run = runs().at(-1);
 
-    // Someone publishes from the web meanwhile.
-    await owner.post(`${MAIN}/publish`, { files: bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] }), versionTag: 'web-1' });
+    // Someone publishes a hotfix meanwhile.
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } });
     const { run: detail } = await owner.get(`${GITHUB}/runs/${run.id}`);
     const changed = await owner.post(
       `${GITHUB}/runs/${run.id}/approve`,
@@ -750,7 +862,8 @@ describe('sync processing', () => {
       409,
     );
     expect(changed.error).toBe('review_changed');
-    expect(changed.review.newlyAllowed.map((e: Json) => e.slug).sort()).toEqual(['dead_hard', 'lithe']);
+    expect(changed.approvalReasons).toContain('hotfix_conflict');
+    expect(changed.review.newlyAllowed.map((e: Json) => e.slug)).toEqual(expect.arrayContaining(['lithe', 'the_oni']));
 
     await owner.post(`${GITHUB}/runs/${run.id}/reject`, { reason: 'Not this season' });
     expect(runs().at(-1)).toMatchObject({ status: 'rejected', decided_by_user_id: owner.userId, staging_r2_key: null });
@@ -798,10 +911,9 @@ describe('sync processing', () => {
     expect(linkRow()).toMatchObject({ enabled: 1, last_error_code: 'invalid_ruleset' });
 
     // Rate limits wait as long as GitHub asks.
-    github.commit(repository(bundle('v1.2.0', { banned: ['lithe', 'dead_hard', 'sprint_burst'] })));
+    const next = github.commit(repository(bundle('v1.2.0', { banned: ['lithe', 'dead_hard', 'sprint_burst'] })));
     github.failNext(/access_tokens/, 429, 1);
-    clock += 2 * MINUTE;
-    await owner.post(`${GITHUB}/links/${link.id}/sync`, undefined, 202);
+    await deliver('push', push(next));
     const limited = await drain();
     expect(limited[0]).toMatchObject({ result: 'retry', delaySeconds: 60 });
     expect(runs().at(-1)).toMatchObject({ status: 'published', version_tag: 'v1.2.0' });
@@ -818,26 +930,25 @@ describe('sync processing', () => {
     expect(linkRow()).toMatchObject({ enabled: 0, paused_reason: 'responsible_ineligible' });
     // Webhooks for paused links make no runs; pausing needs no eligibility, resuming does.
     expect((await deliver('push', push(sha))).runs).toEqual([]);
-    await owner.patch(`${GITHUB}/links/${link.id}`, { enabled: true }, 403);
+    await owner.patch(GITHUB, { enabled: true }, 403);
     const fresh = await login('applicant');
-    const resumed = await fresh.patch(`${GITHUB}/links/${link.id}`, { enabled: true });
+    const resumed = await fresh.patch(GITHUB, { enabled: true });
     expect(resumed.link).toMatchObject({ enabled: true, pausedReason: null, responsibleUserId: fresh.userId });
-    clock += 2 * MINUTE;
-    await fresh.post(`${GITHUB}/links/${link.id}/sync`, undefined, 202);
+    await deliver('push', push(sha));
     await drain();
     expect(versions().map((v) => v.version_tag)).toEqual(['v1.0.0', 'v1.1.0']);
 
     // A manager who is demoted stops being responsible.
     const admin = await joinAs(fresh, 'admin', 'ada');
-    await admin.patch(`${GITHUB}/links/${link.id}`, { branch: 'main' }, 403);
+    await admin.patch(GITHUB, { syncMode: 'push' }, 403);
     await authorize(admin);
-    await admin.patch(`${GITHUB}/links/${link.id}`, { branch: 'main' });
+    await admin.patch(GITHUB, { syncMode: 'push' });
     expect(linkRow().responsible_user_id).toBe(admin.userId);
     await fresh.patch(`/api/orgs/night-league/members/${admin.userId}/role`, { role: 'editor' });
     expect(linkRow()).toMatchObject({ enabled: 0, paused_reason: 'responsible_demoted' });
 
     // Suspending the organization pauses links and cancels queued runs.
-    await fresh.patch(`${GITHUB}/links/${link.id}`, { enabled: true });
+    await fresh.patch(GITHUB, { enabled: true });
     const next = github.commit(repository(bundle('v1.2.0', { banned: ['lithe', 'dead_hard', 'sprint_burst'] })));
     await deliver('push', push(next));
     const platformAdmin = await login('admin');
@@ -857,35 +968,42 @@ describe('sync processing', () => {
       repositories_removed: [{ id: REPO_ID }],
     });
     expect(linkRow()).toMatchObject({ enabled: 0, paused_reason: 'repository_removed' });
-    await owner.patch(`${GITHUB}/links/${link.id}`, { enabled: true });
+    await owner.patch(GITHUB, { enabled: true });
     await deliver('installation', { action: 'suspend', installation: { id: INSTALLATION, account: { login: 'night' } } });
     expect(linkRow()).toMatchObject({ enabled: 0, paused_reason: 'installation_suspended' });
-    expect((await owner.patch(`${GITHUB}/links/${link.id}`, { enabled: true }, 409)).error).toBe('installation_unavailable');
+    expect((await owner.patch(GITHUB, { enabled: true }, 409)).error).toBe('installation_unavailable');
     await deliver('installation', { action: 'unsuspend', installation: { id: INSTALLATION, account: { login: 'night' } } });
-    await owner.patch(`${GITHUB}/links/${link.id}`, { enabled: true });
+    await owner.patch(GITHUB, { enabled: true });
 
     // Removing a link keeps its history.
-    await owner.call('DELETE', `${GITHUB}/links/${link.id}`);
-    expect((await owner.get(GITHUB)).links).toEqual([]);
+    await owner.call('DELETE', GITHUB);
+    expect((await owner.get(GITHUB)).link).toBeNull();
+    expect((await owner.get(`${GITHUB}/runs`)).runs.length).toBeGreaterThan(0);
     expect(runs().length).toBeGreaterThan(0);
-    await owner.call('DELETE', `${GITHUB}/links/${link.id}`, undefined, 404);
+    await owner.call('DELETE', GITHUB, undefined, 404);
   });
 
   it('filters other branches on manual release sync and recovery too', async () => {
     const owner = await createOrg();
     const sha = github.commit(repository(bundle('v1.0.0')));
+    await createProject(owner);
     await authorize(owner);
-    const link = await linkMain(owner, { trigger: 'release' });
+    const link = await linkMain(owner, { publishMode: 'release' });
+    clock += HOUR;
     github.release('other', sha, { target_commitish: 'dev' });
     expect(await recoverGitHubSync(serviceContext(env, deps))).toMatchObject({ checked: 1, created: 0 });
-    await owner.post(`${GITHUB}/links/${link.id}/sync`, undefined, 202);
+    // Asking for a sync never publishes, and publishing a release has to be confirmed.
+    await owner.post(`${GITHUB}/sync`, { target: 'release' }, 400);
+    await owner.post(`${GITHUB}/publish-release`, {}, 400);
+    expect(runs()).toEqual([]);
+    await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 202);
     await drain();
     expect(runs().at(-1)).toMatchObject({ error_code: 'release_branch_mismatch' });
     expect(versions()).toHaveLength(0);
   });
 
   it('invalidates old approvals on a revert and cancels stale runs on a source change', async () => {
-    const { owner, link } = await linkedOrg();
+    const { owner } = await linkedOrg();
     const relaxed = github.commit(repository(bundle('v1.1.0', { general: LIFT_LITHE })));
     await deliver('push', push(relaxed));
     await drain();
@@ -896,20 +1014,26 @@ describe('sync processing', () => {
     await deliver('push', push(github.commit(repository(bundle('v1.2.0', { general: LIFT_LITHE })))));
     await drain();
     await deliver('push', push(relaxed));
-    await owner.patch(`${GITHUB}/links/${link.id}`, { branch: 'new' });
+    const moved = github.commit(repository(bundle('v1.0.0')), 'New branch', 'new');
+    await linkMain(owner, {}, { branch: 'new' });
     await drain();
     expect(runs().slice(-2).map(r => r.status)).toEqual(['cancelled', 'cancelled']);
-    expect(linkRow().last_synced_sha).toBeNull();
+    expect(linkRow()).toMatchObject({ branch: 'new', last_synced_sha: moved });
     expect(versions()).toHaveLength(1);
   });
 
   it('follows published releases only', async () => {
     const owner = await createOrg();
     const first = github.commit(repository(bundle('v1.0.0')));
+    await createProject(owner);
     await authorize(owner);
-    const link = await linkMain(owner, { trigger: 'release' });
-    expect((await deliver('push', push(first))).runs).toEqual([]);
+    const link = await linkMain(owner, { publishMode: 'release' });
+    // Pushes only update the draft.
+    await deliver('push', push(first));
+    await drain();
+    expect(versions()).toEqual([]);
 
+    clock += HOUR;
     const release = github.release('season-1', first);
     const payload = (r: Json, action = 'published') => ({
       action,
@@ -936,7 +1060,654 @@ describe('sync processing', () => {
     await drain();
     expect(runs().at(-1)).toMatchObject({ status: 'superseded', error_code: 'older_release' });
     expect(versions().map((v) => v.version_tag)).toEqual(['season-1', 'season-2']);
-    expect(link.trigger).toBe('release');
+    expect(link).toMatchObject({ syncMode: 'push', publishMode: 'release' });
+  });
+
+  it('publishes a release from its own commit without touching a newer draft', async () => {
+    const owner = await createOrg();
+    await createProject(owner);
+    const released = github.commit(repository(bundle('v1.0.0')));
+    // From before release publishing: only a person can ask for it.
+    github.release('season-0', released);
+    await authorize(owner);
+    await linkMain(owner, { publishMode: 'release' });
+    expect(await recoverGitHubSync(serviceContext(env, deps))).toMatchObject({ created: 0 });
+    clock += HOUR;
+    const release = github.release('season-1', released);
+    const newer = github.commit(repository({ ...bundle('v1.1.0'), 'general.yaml': 'survivor: [' }));
+    await deliver('push', push(newer));
+    await deliver('release', {
+      action: 'published', release, repository: { id: REPO_ID }, installation: { id: INSTALLATION },
+    });
+    await drain();
+    expect(versions().map((v) => v.version_tag)).toEqual(['season-1']);
+    expect(runs().map((r) => [r.purpose, r.status])).toEqual([['draft', 'failed'], ['release', 'published']]);
+    const { project } = await owner.get(`/api/projects/${projectId()}`);
+    expect(project).toMatchObject({
+      sourceValid: false,
+      source: { label: newer, valid: false },
+      good: { label: released, valid: true },
+      published: { hasUnpublishedChanges: true },
+    });
+    // The previous state still previews, but is never published in place of the broken one.
+    await owner.get(`/api/projects/${projectId()}/preview`);
+    const review = await owner.post(`/api/projects/${projectId()}/review`, { target: { kind: 'ruleset' } }, 409);
+    expect(review.error).toBe('source_invalid');
+  });
+
+  it('syncs only by hand when chosen, and drafts wait for a manual publication', async () => {
+    const owner = await createOrg();
+    await createProject(owner);
+    github.commit(repository(bundle('v1.0.0')));
+    await authorize(owner);
+    await linkMain(owner, { syncMode: 'manual', publishMode: 'manual' });
+    await owner.patch(GITHUB, { publishMode: 'push' }, 400);
+    const sha = github.commit(repository(bundle('v1.1.0')));
+    expect((await deliver('push', push(sha))).runs).toEqual([]);
+    clock += HOUR;
+    expect(await recoverGitHubSync(serviceContext(env, deps))).toMatchObject({ checked: 0 });
+    expect((await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 409)).error).toBe('release_publishing_off');
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'drafted', commit_sha: sha });
+    expect(versions()).toEqual([]);
+
+    const PROJECT = `/api/projects/${projectId()}`;
+    const review = await owner.post(`${PROJECT}/review`, { target: { kind: 'ruleset' } });
+    const publish = {
+      snapshotId: review.snapshotId,
+      target: { kind: 'ruleset', expectedVersionId: review.expectedVersionId },
+    };
+    // A sync after the review: what was looked at is no longer what would be published.
+    clock += 2 * MINUTE;
+    github.commit(repository(bundle('v1.2.0')));
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect((await owner.post(`${PROJECT}/publish`, publish, 409)).error).toBe('project_changed');
+    const fresh = await owner.post(`${PROJECT}/review`, { target: { kind: 'ruleset' } });
+    const done = await owner.post(`${PROJECT}/publish`, { ...publish, snapshotId: fresh.snapshotId });
+    expect(done).toMatchObject({ version: { versionTag: 'v1.2.0', publishedVia: 'github' }, project: { published: { hasUnpublishedChanges: false } } });
+  });
+
+  it('limits the syncs of one account without losing any', async () => {
+    await linkedOrg();
+    const link = linkRow();
+    const insert = sqlite.prepare(
+      `INSERT INTO github_sync_runs (id, link_id, purpose, source, status, started_at, created_at, updated_at, finished_at)
+       VALUES (?, ?, 'draft', 'push', 'unchanged', ?, ?, ?, ?)`,
+    );
+    for (let i = 0; i < 60; i++) insert.run(`busy-${i}`, link.id, clock, clock, clock, clock);
+    await deliver('push', push(github.commit(repository(bundle('v1.1.0')))));
+    const [outcome] = await drain(1);
+    expect(outcome).toMatchObject({ result: 'retry' });
+    expect(runs().at(-1)).toMatchObject({ status: 'queued', attempts: 0 });
+    clock += HOUR + 1;
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'published' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Changing the source: races, revocation and automatic publication
+// ---------------------------------------------------------------------------
+
+/** Runs `action` once, right before the first D1 batch that contains `pattern`: a request that wins the race. */
+function beforeBatch(pattern: RegExp, action: () => Promise<unknown>) {
+  const db = env.DB as unknown as { batch: (statements: Array<{ sql: string }>) => Promise<unknown> };
+  const batch = db.batch;
+  let armed = true;
+  db.batch = async (statements) => {
+    if (armed && statements.some((statement) => pattern.test(statement.sql))) {
+      armed = false;
+      await action();
+    }
+    return batch.call(db, statements);
+  };
+  return () => expect(armed, `no batch matched ${pattern}`).toBe(false);
+}
+
+/** Everything that can be handed out for a project: a preview link, a token, an OAuth grant and a code. */
+async function handOut(client: Client, id = projectId()) {
+  await client.post(`/api/projects/${id}/share`, {}, 201);
+  const { mcpToken } = await client.post(`/api/projects/${id}/mcp-tokens`, { access: 'read', name: 'agent' }, 201);
+  insertOAuth(client.userId, id);
+  return mcpToken.id as string;
+}
+
+function insertOAuth(userId: string, id: string) {
+  const key = randomUUID();
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO oauth_clients (id, kind, client_name, redirect_uris_json, created_at) VALUES ('app', 'dcr', 'App', '[]', 1)`,
+    )
+    .run();
+  sqlite
+    .prepare(
+      `INSERT INTO mcp_tokens (id, project_id, user_id, name, access, client_id, expires_at, created_at) VALUES (?, ?, ?, 'App', 'read', 'app', ?, ?)`,
+    )
+    .run(key, id, userId, clock + 24 * HOUR, clock);
+  sqlite
+    .prepare(`INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at, created_at) VALUES (?, ?, 'refresh', ?, ?)`)
+    .run(`refresh-${key}`, key, clock + 24 * HOUR, clock);
+  sqlite
+    .prepare(
+      `INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, project_id, access, grant_days, redirect_uri,
+         code_challenge, resource, expires_at, created_at) VALUES (?, 'app', ?, ?, 'read', 30, 'http://localhost/cb', 'x', 'x', ?, ?)`,
+    )
+    .run(`code-${key}`, userId, id, clock + 24 * HOUR, clock);
+}
+
+/** What still works of it, optionally of one person. */
+function handedOut(id = projectId(), userId?: string) {
+  const count = (sql: string, column: string) =>
+    (sqlite
+      .prepare(`SELECT COUNT(*) AS n FROM ${sql} AND (?2 IS NULL OR ${column} = ?2)`)
+      .get(id, userId ?? null) as Json).n as number;
+  return {
+    shares: count('project_share_links WHERE project_id = ?1', 'created_by_user_id'),
+    connections: count('mcp_tokens WHERE project_id = ?1 AND revoked_at IS NULL', 'user_id'),
+    oauthTokens: count('mcp_oauth_tokens t JOIN mcp_tokens g ON g.id = t.grant_id WHERE g.project_id = ?1', 'g.user_id'),
+    codes: count('oauth_authorization_codes WHERE project_id = ?1', 'user_id'),
+  };
+}
+const ALL = { shares: 1, connections: 2, oauthTokens: 1, codes: 1 };
+const NONE = { shares: 0, connections: 0, oauthTokens: 0, codes: 0 };
+
+const audits = (action: string) =>
+  (sqlite.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE action = ?').get(action) as Json).n as number;
+
+describe('racing changes of the source', () => {
+  it('leaves everything of the confirmation that won alone', async () => {
+    const owner = await createOrg();
+    await createProject(owner);
+    const admin = await joinAs(owner, 'admin', 'ada');
+    github.commit(repository(bundle('v1.0.0')));
+    const winner = github.commit(repository(bundle('v1.1.0')), 'Other branch', 'next');
+    await authorize(owner);
+    await authorize(admin);
+    const mine = await owner.post(`${GITHUB}/prepare`, SOURCE);
+    const theirs = await admin.post(`${GITHUB}/prepare`, { ...SOURCE, branch: 'next' });
+
+    // Both start from epoch 1; the other one reaches epoch 2 first, and people go on from there.
+    const raced = beforeBatch(/INSERT INTO github_project_links/, async () => {
+      await admin.post(`${GITHUB}/confirm`, { candidateId: theirs.candidate.id, confirm: true });
+      await handOut(admin);
+      await admin.post(`${GITHUB}/sync`, {}, 202);
+      await admin.post(`${GITHUB}/prepare`, SOURCE);
+    });
+    const lost = await owner.post(`${GITHUB}/confirm`, { candidateId: mine.candidate.id, confirm: true }, 409);
+    raced();
+    expect(lost.error).toBe('project_changed');
+    expect(sqlite.prepare('SELECT branch, responsible_user_id AS by, deleted_at FROM github_project_links').all()).toEqual([
+      { branch: 'next', by: admin.userId, deleted_at: null },
+    ]);
+    expect((await owner.get(`/api/projects/${projectId()}`)).project).toMatchObject({ managementEpoch: 2, source: { label: winner } });
+    expect(handedOut()).toEqual(ALL);
+    expect(runs()).toMatchObject([{ status: 'queued' }]);
+    expect(sqlite.prepare('SELECT user_id FROM github_link_candidates').all()).toEqual([{ user_id: admin.userId }]);
+    expect(audits('project.management.github')).toBe(1);
+  });
+
+  it('leaves everything of the return to Ready by Daylight that won alone', async () => {
+    const { owner } = await linkedOrg();
+    const path = `/api/projects/${projectId()}`;
+    const { managementEpoch: expectedEpoch } = (await owner.get(path)).project;
+    const raced = beforeBatch(/management = 'rbd'/, async () => {
+      await owner.post(`${path}/management/rbd`, { expectedEpoch });
+      await handOut(owner);
+    });
+    expect((await owner.post(`${path}/management/rbd`, { expectedEpoch }, 409)).error).toBe('project_changed');
+    raced();
+    expect(handedOut()).toEqual(ALL);
+    expect(audits('project.management.rbd')).toBe(1);
+    expect((await owner.get(path)).project).toMatchObject({ management: 'rbd', managementEpoch: expectedEpoch + 1 });
+  });
+});
+
+describe('preview links and MCP access of a changed source', () => {
+  it('end with every change of the source, reading included, and survive syncs', async () => {
+    const owner = await createOrg();
+    await createProject(owner);
+    const sha = github.commit(repository(bundle('v1.0.0')));
+    github.commit(repository(bundle('v1.0.0')), 'Next', 'next');
+    github.commit({ ...repository(bundle('v1.0.0')), ...Object.fromEntries(Object.entries(bundle('v1.0.0')).map(([k, v]) => [`other/${k}`, v])) }, 'Folder', 'next');
+    await authorize(owner);
+    const path = `/api/projects/${projectId()}`;
+
+    await handOut(owner);
+    expect(handedOut()).toEqual(ALL);
+    expect((await owner.post(`${GITHUB}/prepare`, SOURCE)).endsAccess).toBe(true);
+    expect(handedOut()).toEqual(ALL); // Looking changes nothing.
+    await linkMain(owner, { publishMode: 'manual' });
+    expect(handedOut()).toEqual(NONE);
+
+    // A new authorization works, and pushes, manual syncs, pauses and mode changes keep it.
+    await handOut(owner);
+    await deliver('push', push(github.commit(repository(bundle('v1.1.0')))));
+    await drain();
+    github.commit(repository(bundle('v1.2.0')));
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    await owner.patch(GITHUB, { enabled: false });
+    await owner.patch(GITHUB, { enabled: true });
+    expect(handedOut()).toEqual(ALL);
+
+    // Another branch, another folder; the same source again is no change.
+    await linkMain(owner, { publishMode: 'manual' }, { branch: 'next' });
+    expect(handedOut()).toEqual(NONE);
+    await handOut(owner);
+    await linkMain(owner, { publishMode: 'manual' }, { branch: 'next', directory: 'other' });
+    expect(handedOut()).toEqual(NONE);
+    await handOut(owner);
+    await owner.call('DELETE', GITHUB);
+    expect((await owner.post(`${GITHUB}/prepare`, { ...SOURCE, branch: 'next', directory: 'other' })).endsAccess).toBe(false);
+    await linkMain(owner, { publishMode: 'manual' }, { branch: 'next', directory: 'other' });
+    expect(handedOut()).toEqual(ALL);
+    // Another repository counts too, even with the same branch and folder.
+    sqlite.prepare('UPDATE github_project_links SET repository_id = ? WHERE deleted_at IS NULL').run(OTHER_REPO_ID);
+    await linkMain(owner, { publishMode: 'manual' }, { branch: 'next', directory: 'other' });
+    expect(handedOut()).toEqual(NONE);
+
+    // Back to Ready by Daylight.
+    await handOut(owner);
+    const { project } = await owner.get(path);
+    await owner.post(`${path}/management/rbd`, { expectedEpoch: project.managementEpoch });
+    expect(handedOut()).toEqual(NONE);
+    expect(sha).toBeTruthy();
+  });
+
+  it('cannot be issued by a request that began before the change', async () => {
+    const { owner } = await linkedOrg();
+    const path = `/api/projects/${projectId()}`;
+    const back = async () => {
+      const { project } = await owner.get(path);
+      await owner.post(`${path}/management/rbd`, { expectedEpoch: project.managementEpoch });
+    };
+    const sharing = beforeBatch(/INSERT INTO project_share_links/, back);
+    expect((await owner.post(`${path}/share`, {}, 409)).error).toBe('project_changed');
+    sharing();
+    const connecting = beforeBatch(/INSERT INTO mcp_tokens/, () => linkMain(owner, { publishMode: 'manual' }));
+    expect((await owner.post(`${path}/mcp-tokens`, { access: 'read', name: 'late' }, 409)).error).toBe('project_changed');
+    connecting();
+    expect(handedOut()).toEqual(NONE);
+    expect(audits('project.share.create') + audits('project.mcp_token.create')).toBe(0);
+  });
+});
+
+describe('automatic publication when the source changes', () => {
+  async function prepared(mode: 'push' | 'release' = 'push') {
+    const owner = await createOrg();
+    await createProject(owner);
+    github.commit(repository(bundle('v1.0.0')));
+    github.commit(repository(bundle('v1.1.0')), 'Next', 'next');
+    await authorize(owner);
+    const first = await owner.post(`${GITHUB}/prepare`, SOURCE);
+    expect(first.autoPublish).toBeNull();
+    await owner.post(`${GITHUB}/confirm`, { candidateId: first.candidate.id, confirm: true, publishMode: mode });
+    const { candidate, autoPublish } = await owner.post(`${GITHUB}/prepare`, { ...SOURCE, branch: 'next' });
+    expect(autoPublish).toEqual({ linkId: linkRow().id, publishMode: mode });
+    return { owner, autoPublish, body: { candidateId: candidate.id, confirm: true } };
+  }
+
+  it('never goes on without its own decision, and changes nothing until then', async () => {
+    const { owner, autoPublish, body } = await prepared();
+    const before = linkRow();
+    for (const attempt of [{}, { publishMode: 'push' }, { publishMode: 'manual' }]) {
+      const refused = await owner.post(`${GITHUB}/confirm`, { ...body, ...attempt }, 409);
+      expect(refused).toMatchObject({ error: 'auto_publish_confirmation_required', autoPublish });
+    }
+    // A decision that contradicts the mode, or about a setting that is not in force, is refused too.
+    await owner.post(`${GITHUB}/confirm`, { ...body, publishMode: 'push', autoPublish: { ...autoPublish, decision: 'manual' } }, 400);
+    await owner.post(`${GITHUB}/confirm`, { ...body, autoPublish: { ...autoPublish, decision: 'continue' } }, 400);
+    for (const stale of [{ linkId: 'other' }, { publishMode: 'release' }]) {
+      const refused = await owner.post(
+        `${GITHUB}/confirm`,
+        { ...body, publishMode: 'push', autoPublish: { ...autoPublish, decision: 'continue', ...stale } },
+        409,
+      );
+      expect(refused.error).toBe('auto_publish_confirmation_required');
+    }
+    expect(linkRow()).toEqual(before);
+
+    await owner.post(`${GITHUB}/confirm`, { ...body, publishMode: 'push', autoPublish: { ...autoPublish, decision: 'continue' } });
+    expect(linkRow()).toMatchObject({ branch: 'next', publish_mode: 'push' });
+  });
+
+  it('can return to publishing by hand, which then holds', async () => {
+    const { owner, autoPublish, body } = await prepared('release');
+    await owner.post(`${GITHUB}/confirm`, { ...body, autoPublish: { ...autoPublish, decision: 'manual' } });
+    expect(linkRow()).toMatchObject({ branch: 'next', publish_mode: 'manual' });
+    await deliver('push', push(github.commit(repository(bundle('v1.2.0')), 'Rules', 'next'), undefined, 'next'));
+    await drain();
+    expect(versions()).toEqual([]);
+  });
+
+  it('is asked about again when the setting changes at the last moment', async () => {
+    const { owner, autoPublish, body } = await prepared();
+    const raced = beforeBatch(/INSERT INTO github_project_links/, () => owner.patch(GITHUB, { publishMode: 'manual' }));
+    const confirm = { ...body, publishMode: 'push', autoPublish: { ...autoPublish, decision: 'continue' } };
+    expect((await owner.post(`${GITHUB}/confirm`, confirm, 409)).error).toBe('project_changed');
+    raced();
+    expect(linkRow()).toMatchObject({ branch: 'main', publish_mode: 'manual' });
+    // Nothing to continue any more: the old decision does not turn it on again.
+    await owner.post(`${GITHUB}/confirm`, confirm, 409);
+    expect(linkRow()).toMatchObject({ branch: 'main', publish_mode: 'manual' });
+  });
+
+  it('is off for a new connection, also after the old one was removed', async () => {
+    const { owner, body } = await prepared();
+    await owner.call('DELETE', GITHUB);
+    const { project } = await owner.post(`${GITHUB}/confirm`, body);
+    expect(project.management).toBe('github');
+    expect(linkRow()).toMatchObject({ branch: 'next', publish_mode: 'manual' });
+  });
+});
+
+describe('syncing by hand', () => {
+  it('only updates the draft, and leaves publishing to the automation that was chosen', async () => {
+    const { owner } = await linkedOrg();
+    const ctx = serviceContext(env, deps);
+    const sha = github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })));
+    clock += 2 * MINUTE;
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ source: 'manual', status: 'drafted', commit_sha: sha });
+    expect(versions()).toHaveLength(1);
+    expect((await owner.get(`/api/projects/${projectId()}`)).project.published.hasUnpublishedChanges).toBe(true);
+    // Again without changes: still nothing.
+    clock += 2 * MINUTE;
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ source: 'manual', status: 'unchanged' });
+    expect(versions()).toHaveLength(1);
+
+    // The push whose webhook was lost is published by the recovery, once.
+    clock += HOUR;
+    expect(await recoverGitHubSync(ctx)).toMatchObject({ created: 1 });
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ source: 'recovery', status: 'published' });
+    expect(versions().map((v) => v.version_tag)).toEqual(['v1.0.0', 'v1.1.0']);
+    clock += HOUR;
+    expect(await recoverGitHubSync(ctx)).toMatchObject({ created: 0 });
+  });
+
+  it('is never merged with an automatic run, whichever comes first', async () => {
+    const { owner } = await linkedOrg();
+    const first = github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })));
+    // The webhook waits in the queue; the request neither takes its place nor is answered by it.
+    await deliver('push', push(first));
+    const asked = await owner.post(`${GITHUB}/sync`, {}, 202);
+    expect(asked.alreadyQueued).toBeUndefined();
+    expect((await owner.post(`${GITHUB}/sync`, {}, 202)).alreadyQueued).toBe(true);
+    queued.reverse(); // The manual run is processed first.
+    await drain();
+    expect(runs().slice(-2)).toMatchObject([
+      { source: 'push', status: 'published' },
+      { source: 'manual', status: 'drafted' },
+    ]);
+    expect(versions()).toHaveLength(2);
+    expect(linkRow().publish_pending).toBe(0);
+  });
+
+  it('does not publish the state that was only connected, nor after publishing pushes was turned off', async () => {
+    const owner = await createOrg();
+    await createProject(owner);
+    github.commit(repository(bundle('v1.0.0')));
+    await authorize(owner);
+    await linkMain(owner);
+    const recover = async () => {
+      clock += HOUR;
+      await recoverGitHubSync(serviceContext(env, deps));
+      await drain();
+    };
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    await recover();
+    expect(versions()).toEqual([]);
+
+    github.commit(repository(bundle('v1.1.0')));
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect(linkRow().publish_pending).toBe(1);
+    await authorize(owner);
+    await owner.patch(GITHUB, { publishMode: 'manual' });
+    await recover();
+    await authorize(owner);
+    await owner.patch(GITHUB, { publishMode: 'push' });
+    await recover();
+    expect(versions()).toEqual([]);
+  });
+
+  it('publishes the latest release only on a confirmed request, with the usual approvals', async () => {
+    const owner = await createOrg();
+    await createProject(owner);
+    const old = github.commit(repository(bundle('v1.0.0')));
+    github.release('season-0', old);
+    await authorize(owner);
+    await linkMain(owner, { publishMode: 'release' });
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect(versions()).toEqual([]);
+    await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 202);
+    await drain();
+    expect(versions().map((v) => v.version_tag)).toEqual(['season-0']);
+    // A live hotfix still waits for a person.
+    await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } });
+    clock += 2 * MINUTE;
+    github.release('season-1', github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] }))));
+    await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 202);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ purpose: 'release', source: 'manual', status: 'awaiting_approval' });
+    expect(versions()).toHaveLength(2);
+  });
+});
+
+describe('approvals of outdated drafts', () => {
+  /** A pushed relaxation that waits for a person, and the body that approves it. */
+  async function waiting() {
+    const { owner } = await linkedOrg();
+    const sha = github.commit(repository(bundle('v1.1.0', { general: LIFT_LITHE })));
+    await deliver('push', push(sha));
+    await drain();
+    const run = runs().at(-1);
+    expect(run.status).toBe('awaiting_approval');
+    const { run: detail } = await owner.get(`${GITHUB}/runs/${run.id}`);
+    const row = () => runs().find((r) => r.id === run.id);
+    const approve = (status?: number) =>
+      owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: detail.review.acknowledgement.token }, status);
+    return { owner, sha, row, approve };
+  }
+  const BROKEN = repository({ ...bundle('v1.2.0'), 'general.yaml': 'survivor: [' });
+  const NO_MANIFEST = { 'README.md': 'x', 'balancing/general.yaml': 'survivor: {}\n' };
+
+  it.each([
+    ['does not compile', 'push', BROKEN],
+    ['has no manifest', 'push', NO_MANIFEST],
+    ['has no folder', 'push', { 'README.md': 'x' }],
+    ['does not compile', 'manual', BROKEN],
+    ['has no manifest', 'manual', NO_MANIFEST],
+    ['does not compile', 'recovery', BROKEN],
+    ['has no folder', 'recovery', { 'README.md': 'x' }],
+    ['is fine', 'manual', repository(bundle('v1.2.0'))],
+  ])('end when a newer state %s (%s)', async (_name, source, files) => {
+    const { owner, row, approve } = await waiting();
+    const newer = github.commit(files);
+    if (source === 'push') await deliver('push', push(newer));
+    else if (source === 'manual') await owner.post(`${GITHUB}/sync`, {}, 202);
+    else {
+      clock += HOUR;
+      await recoverGitHubSync(serviceContext(env, deps));
+    }
+    await drain();
+    expect(runs().at(-1).source).toBe(source);
+    expect(row()).toMatchObject({ status: 'superseded', superseded_by_run_id: runs().at(-1).id });
+    expect((await approve(409)).error).toBe('run_not_awaiting_approval');
+    expect(versions()).toHaveLength(1);
+  });
+
+  it('end when the recovery finds the branch gone, and are asked for anew when it returns', async () => {
+    const { sha, row } = await waiting();
+    github.branches.delete('main');
+    clock += HOUR;
+    const ctx = serviceContext(env, deps);
+    await recoverGitHubSync(ctx);
+    expect(row().status).toBe('superseded');
+    expect(linkRow().source_error_code).toBe('ref_not_found');
+    github.branches.set('main', sha);
+    clock += HOUR;
+    await recoverGitHubSync(ctx);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ source: 'recovery', commit_sha: sha, status: 'awaiting_approval' });
+    expect(linkRow().source_error_code).toBeNull();
+  });
+
+  it('stay when a manual sync finds the same draft, and can then be given', async () => {
+    const { owner, row, approve } = await waiting();
+    await owner.post(`${GITHUB}/sync`, {}, 202);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ source: 'manual', status: 'unchanged' });
+    expect(row().status).toBe('awaiting_approval');
+    await approve();
+    expect(versions().map((v) => v.version_tag)).toEqual(['v1.0.0', 'v1.1.0']);
+  });
+
+  it('are checked against the draft when they are given', async () => {
+    const { row, approve } = await waiting();
+    // As if a sync had stored a newer draft, or found the source unusable, without ending the approval.
+    sqlite.prepare("UPDATE github_project_links SET source_error_code = 'missing_manifest'").run();
+    expect((await approve(409)).error).toBe('approval_outdated');
+    expect(row().status).toBe('superseded');
+    expect(versions()).toHaveLength(1);
+  });
+
+  it('do not publish an old version when a newer draft arrives at that very moment', async () => {
+    const { row, approve } = await waiting();
+    const raced = beforeBatch(/INSERT INTO ruleset_versions/, async () => {
+      await deliver('push', push(github.commit(BROKEN)));
+      await drain();
+      expect(row().status).toBe('running');
+    });
+    expect((await approve(409)).error).toBe('approval_outdated');
+    raced();
+    expect(row()).toMatchObject({ status: 'superseded', finished_at: clock });
+    expect(versions()).toHaveLength(1);
+  });
+
+  it('of releases do not depend on the draft', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: bundle('v1.0.0') });
+    const { organizations } = await owner.get('/api/projects');
+    GITHUB = `/api/projects/${organizations[0].projects[0].id}/github`;
+    github.commit(repository(bundle('v1.0.0')));
+    await authorize(owner);
+    await linkMain(owner, { publishMode: 'release' });
+    clock += HOUR;
+    github.release('season-1', github.commit(repository(bundle('v1.1.0', { general: LIFT_LITHE }))));
+    await recoverGitHubSync(serviceContext(env, deps));
+    await drain();
+    const run = runs().find((r) => r.purpose === 'release');
+    expect(run.status).toBe('awaiting_approval');
+    for (const files of [BROKEN, NO_MANIFEST]) {
+      await deliver('push', push(github.commit(files)));
+      await drain();
+    }
+    const { run: detail } = await owner.get(`${GITHUB}/runs/${run.id}`);
+    expect(detail.status).toBe('awaiting_approval');
+    await owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: detail.review.acknowledgement.token });
+    expect(versions().at(-1)).toMatchObject({ version_tag: 'season-1' });
+  });
+});
+
+describe('removing a member', () => {
+  const remove = (owner: Client, member: Client, status?: number) =>
+    owner.call('DELETE', `/api/orgs/night-league/members/${member.userId}`, undefined, status);
+
+  it('ends what they hold and handed out in this organization, for good, and nothing else', async () => {
+    const { owner } = await linkedOrg();
+    const id = projectId();
+    await createProject(owner, { slug: 'second' });
+    const second = projectId();
+    GITHUB = `/api/projects/${id}/github`;
+    let admin = await joinAs(owner, 'admin', 'ada');
+    // Also eligible for a personal project.
+    admin = await login('collaborator', 'ada', { accountAgeDays: 400, mfaEnabled: true });
+    const { project: personal } = await admin.post('/api/projects', { name: 'Mine' }, 201);
+    await handOut(admin, personal.id);
+    // The other organization's rows are written directly: only their owner matters here.
+    sqlite.exec(`
+      INSERT INTO organizations (id, slug, name, owner_user_id, created_at, updated_at) VALUES ('o2', 'other', 'Other', '${owner.userId}', 1, 1);
+      INSERT INTO org_members (org_id, user_id, role, joined_at) VALUES ('o2', '${admin.userId}', 'admin', 1);
+      INSERT INTO projects (id, org_id, slug, name, source_snapshot_id, last_used_at, created_at, updated_at)
+        VALUES ('p2', 'o2', 'main', 'Main', 's', 1, 1, 1);
+      INSERT INTO project_share_links (project_id, token_hash, created_by_user_id, created_at, expires_at) VALUES ('p2', 'h', '${admin.userId}', 1, 9e15);
+    `);
+    insertOAuth(admin.userId, 'p2');
+    const elsewhere = { shares: 1, connections: 1, oauthTokens: 1, codes: 1 };
+
+    const adminToken = await handOut(admin, id);
+    await handOut(owner, second);
+    await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'read', name: 'mine' }, 201);
+    await authorize(owner);
+    await authorize(admin);
+    await admin.post(`${GITHUB}/prepare`, SOURCE);
+    await owner.post(`${GITHUB}/prepare`, SOURCE);
+    await admin.patch(GITHUB, { syncMode: 'push' });
+    await admin.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);
+    expect(handedOut(id, admin.userId)).toEqual(ALL);
+
+    await remove(owner, admin);
+    expect(handedOut(id, admin.userId)).toEqual(NONE);
+    const holders = (table: string) => (sqlite.prepare(`SELECT user_id FROM ${table}`).all() as Json[]).map((r) => r.user_id);
+    expect(holders('github_access_grants')).toEqual([owner.userId]);
+    expect(holders('github_link_candidates')).toEqual([owner.userId]);
+    expect(linkRow()).toMatchObject({ enabled: 0, paused_reason: 'responsible_removed' });
+    expect(
+      sqlite.prepare('SELECT COUNT(*) AS n FROM org_invites WHERE created_by_user_id = ? AND revoked_at IS NULL').get(admin.userId),
+    ).toEqual({ n: 0 });
+    // Other people, the personal project and the other organization keep theirs.
+    expect(handedOut(id, owner.userId).connections).toBe(1);
+    expect(handedOut(second)).toEqual(ALL);
+    expect(handedOut(personal.id)).toEqual(ALL);
+    expect(handedOut('p2')).toEqual(elsewhere);
+
+    // Rejoining brings nothing back, and a second removal of a former member finds nobody.
+    await joinAs(owner, 'admin', 'ada');
+    expect(handedOut(id, admin.userId)).toEqual(NONE);
+    expect(sqlite.prepare('SELECT revoked_at FROM mcp_tokens WHERE id = ?').get(adminToken)).toEqual({ revoked_at: clock });
+    const again = await login('collaborator', 'ada', { accountAgeDays: 400, mfaEnabled: true });
+    await again.post(`${GITHUB}/prepare`, SOURCE, 403);
+    await remove(owner, admin);
+    await remove(owner, admin, 404);
+    expect(audits('org.member.remove')).toBe(2);
+    expect((await admin.call('DELETE', `/api/orgs/night-league/members/${owner.userId}`, undefined, 403)).error).toBeTruthy();
+    expect((await owner.call('DELETE', `/api/orgs/night-league/members/${owner.userId}`, undefined, 403)).error).toBe('cannot_remove_owner');
+  });
+
+  it('also stops requests of theirs that are already running', async () => {
+    const { owner } = await linkedOrg();
+    const id = projectId();
+    const attempt = async (pattern: RegExp, request: (member: Client) => Promise<unknown>) => {
+      const admin = await joinAs(owner, 'admin', 'ada');
+      await authorize(admin);
+      const raced = beforeBatch(pattern, () => remove(owner, admin));
+      await request(admin);
+      raced();
+      expect(handedOut(id, admin.userId)).toEqual(NONE);
+      for (const table of ['github_access_grants', 'github_link_candidates']) {
+        expect(sqlite.prepare(`SELECT 1 FROM ${table} WHERE user_id = ?`).all(admin.userId), table).toEqual([]);
+      }
+    };
+    await attempt(/INSERT INTO project_share_links/, (m) => m.post(`/api/projects/${id}/share`, {}, 409));
+    await attempt(/INSERT INTO mcp_tokens/, (m) => m.post(`/api/projects/${id}/mcp-tokens`, { access: 'read', name: 'x' }, 409));
+    await attempt(/INSERT INTO github_link_candidates/, (m) => m.post(`${GITHUB}/prepare`, SOURCE, 409));
+    await attempt(/INSERT INTO github_access_grants/, (m) => authorize(m));
+    const before = linkRow();
+    await attempt(/INSERT INTO github_project_links/, async (m) => {
+      const { candidate, autoPublish } = await m.post(`${GITHUB}/prepare`, SOURCE);
+      const body = { candidateId: candidate.id, confirm: true, autoPublish: { ...autoPublish, decision: 'manual' } };
+      await m.post(`${GITHUB}/confirm`, body, 409);
+    });
+    expect(linkRow().id).toBe(before.id);
   });
 });
 
@@ -944,12 +1715,12 @@ describe('hourly recovery', () => {
   it('cleans only the selected batch of finished staging files', async () => {
     const { link } = await linkedOrg();
     const insert = sqlite.prepare(
-      `INSERT INTO github_sync_runs (id, link_id, org_id, source, status, staging_r2_key, created_at, updated_at, finished_at)
-       VALUES (?, ?, ?, 'push', ?, ?, ?, ?, ?)`,
+      `INSERT INTO github_sync_runs (id, link_id, purpose, source, status, staging_r2_key, created_at, updated_at, finished_at)
+       VALUES (?, ?, 'draft', 'push', ?, ?, ?, ?, ?)`,
     );
     for (let i = 0; i < 102; i++) {
       const done = i < 101;
-      insert.run('test-' + i, link.id, linkRow().org_id, done ? 'cancelled' : 'running',
+      insert.run('test-' + i, link.id, done ? 'cancelled' : 'running',
         'staging-' + i, clock, clock, done ? clock : null);
     }
     const ctx = serviceContext(env, deps);
@@ -997,11 +1768,12 @@ describe('publication conflicts', () => {
     const { owner, link } = await linkedOrg();
     const run = runs()[0];
     sqlite.prepare("UPDATE github_sync_runs SET status = 'running' WHERE id = ?").run(run.id);
-    await owner.patch(`${GITHUB}/links/${link.id}`, { enabled: false });
+    await owner.patch(GITHUB, { enabled: false });
     const org = sqlite.prepare('SELECT * FROM organizations').get() as unknown as OrgRow;
     await expect(publishVersion(serviceContext(env, deps), {
       files: bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] }),
-      org, rulesetSlug: 'main', actorUserId: owner.userId, via: 'github', githubRunId: run.id,
+      org, rulesetSlug: 'main', actorUserId: owner.userId, via: 'github',
+      guard: { sql: RUN_ACTIVE, params: [run.id] },
     })).rejects.toMatchObject({ code: 'publish_conflict' });
     expect(versions()).toHaveLength(1);
   });
@@ -1034,16 +1806,16 @@ describe('initial publication schema', () => {
       INSERT INTO organizations (id, slug, name, owner_user_id, created_at, updated_at) VALUES ('o1', 'league', 'League', 'u1', 1, 1);
       INSERT INTO rulesets (id, org_id, slug, name_json, visibility_config_json, latest_version_id, created_at, updated_at)
         VALUES ('r1', 'o1', 'main', '"Main"', '{}', 'v2', 1, 1);
-      INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash, source_bundle_r2_key,
+      INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash, source_hash, source_bundle_r2_key,
         compiled_ir_r2_key, published_by_user_id, published_via, created_at)
-        VALUES ('v1', 'r1', 'v1.0.0', 1, 'h1', 's1', 'c1', 'u1', 'web_upload', 1),
-               ('v2', 'r1', 'v1.1.0', 2, 'h2', 's2', 'c2', 'u1', 'github', 2);
+        VALUES ('v1', 'r1', 'v1.0.0', 1, 'h1', 'f1', 's1', 'c1', 'u1', 'web_upload', 1),
+               ('v2', 'r1', 'v1.1.0', 2, 'h2', 'f2', 's2', 'c2', 'u1', 'github', 2);
     `);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(() =>
-      db.exec(`INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
+      db.exec(`INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash, source_hash,
         source_bundle_r2_key, compiled_ir_r2_key, published_via, created_at)
-        VALUES ('v4', 'r1', 'v1.3.0', 4, 'h4', 's4', 'c4', 'api_key', 4)`),
+        VALUES ('v4', 'r1', 'v1.3.0', 4, 'h4', 'f4', 's4', 'c4', 'api_key', 4)`),
     ).toThrow(/CHECK/);
     db.exec("DELETE FROM rulesets WHERE id = 'r1'");
     expect(db.prepare('SELECT COUNT(*) AS n FROM ruleset_versions').get()).toEqual({ n: 0 });

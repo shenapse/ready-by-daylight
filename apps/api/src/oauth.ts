@@ -10,8 +10,8 @@ import type { Env, ServiceContext } from './types.js';
  * for public clients, authorization codes with PKCE S256 only, resource indicators (RFC 8707),
  * `iss` in authorization responses (RFC 9207), refresh-token rotation, and revocation (RFC 7009).
  *
- * A grant is an `mcp_tokens` row with `client_id` set: one organization, one ruleset draft, `read` or
- * `edit`, an expiry chosen at consent, revocable on the Organizer page like a token. Access tokens
+ * A grant is an `mcp_tokens` row with `client_id` set: one project, `read` or `edit`, an
+ * expiry chosen at consent, revocable on the project page like a token. Access tokens
  * live an hour and are accepted only at `/api/mcp`; refresh tokens are single-use.
  */
 
