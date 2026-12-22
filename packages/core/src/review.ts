@@ -1,6 +1,7 @@
 import { type GameCatalog, getCatalog, resolveEntityName } from '@rbd/catalog';
 import { describeCheck } from './compiler.js';
 import { type GroupChange, type ValueChange, diffCompiledRulesets } from './diff.js';
+import { type AuthoredRestriction, listExceptions } from './authored.js';
 import { groupPath } from './paths.js';
 import {
   type ComboBan,
@@ -15,13 +16,12 @@ import {
   type PoolCategory,
   RULE_CATEGORIES,
   type RuleCategory,
-  type RuleException,
   type RuleProvenance,
   type RuleStatus,
   type ScopeRules,
   type ValidationDiagnostic,
 } from './types.js';
-import { compareStrings, coversMatchup, lookup } from './util.js';
+import { compareStrings, coversMatchup, lookup, statusIndex } from './util.js';
 
 /*
  * What an organizer checks before publishing: the rulings that change, starting with content that
@@ -335,10 +335,10 @@ const LIMIT_MAPS = [
   ['itemTypeCaps', 'item_type_cap', 'item_type_caps'],
 ] as const;
 
-type LimitValue = { limit: ReviewLimitKind; key?: string; value: number | null; path: string };
+export type LimitValue = { limit: ReviewLimitKind; key?: string; value: number | null; path: string };
 
 /** Every effective team limit of a matchup, per-perk caps included, keyed for comparison. */
-function limitValues(constraints: EffectiveTeamConstraints, perks: Iterable<string>): Map<string, LimitValue> {
+export function limitValues(constraints: EffectiveTeamConstraints, perks: Iterable<string>): Map<string, LimitValue> {
   const values = new Map<string, LimitValue>();
   values.set('max_perk_repetition', { limit: 'max_perk_repetition', value: constraints.maxPerkRepetition, path: 'max_perk_repetition' });
   for (const perk of perks) {
@@ -612,14 +612,6 @@ function killerRules(slug: string, killer: CompiledKiller | undefined): Effectiv
   };
 }
 
-const statusIndex = (rules: EffectiveRules | undefined): Map<string, RuleStatus> => {
-  const index = new Map<string, RuleStatus>();
-  for (const slug of rules?.allowed ?? []) index.set(slug, 'allowed');
-  for (const slug of rules?.banned ?? []) index.set(slug, 'banned');
-  for (const slug of rules?.outOfPool ?? []) index.set(slug, 'out_of_pool');
-  return index;
-};
-
 function poolCategoryOf(category: ReviewCategory): PoolCategory | undefined {
   if (category === 'killers' || category === 'maps') return category;
   if (category.endsWith('perks')) return 'perks';
@@ -676,33 +668,26 @@ function bannedCauses(provenance: RuleProvenance | undefined): Cause[] {
 
 /** Every exception authored in the general, group and killer rules of a compiled ruleset. */
 export function collectExceptions(ruleset: CompiledRuleset): ReviewException[] {
-  const result: ReviewException[] = [];
-  const scope = (file: string, rules: ScopeRules | undefined) => {
-    if (!rules) return;
-    const push = (restriction: string, exceptions: readonly RuleException[], slug?: string) => {
-      for (const exception of exceptions) {
-        result.push({
-          file,
-          restriction,
-          ...((exception.slug ?? slug) !== undefined && { slug: exception.slug ?? slug }),
-          ...(exception.killer !== undefined && { killer: exception.killer }),
-          ...(exception.group !== undefined && { group: exception.group }),
-        });
-      }
-    };
-    for (const [category, block] of Object.entries(rules.rules)) {
-      for (const entry of block.blacklist) push(`${category} blacklist ${entry.slug}`, entry.except, entry.slug);
-      push(`${category} whitelist`, block.whitelistExceptions);
-      for (const ban of block.banRarities) push(`${category} rarity ${ban.rarity}`, ban.except);
-    }
-    for (const kind of ['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const) {
-      for (const combo of rules[kind]) push(`${kind} ${[...combo.perks].sort(compareStrings).join('+')}`, combo.except);
-    }
-  };
-  scope('general.yaml', ruleset.general);
-  for (const group of ruleset.groups) scope(groupPath(group.slug), group);
-  for (const killer of Object.values(ruleset.killers)) scope(`killers/${killer.killerSlug}.yaml`, killer.overrides);
-  return result;
+  return listExceptions(ruleset).map(({ file, restriction, slug, killer, group }) => ({
+    file,
+    restriction: restrictionText(restriction),
+    ...(slug !== undefined && { slug }),
+    ...(killer !== undefined && { killer }),
+    ...(group !== undefined && { group }),
+  }));
+}
+
+function restrictionText(restriction: AuthoredRestriction): string {
+  switch (restriction.kind) {
+    case 'blacklist':
+      return `${restriction.category} blacklist ${restriction.slug}`;
+    case 'whitelist':
+      return `${restriction.category} whitelist`;
+    case 'rarity':
+      return `${restriction.category} rarity ${restriction.rarity}`;
+    case 'combo':
+      return `${restriction.comboKind} ${[...restriction.perks].sort(compareStrings).join('+')}`;
+  }
 }
 
 function withdrawnHotfixBans(before: HotfixOverlay | undefined, after: HotfixOverlay | undefined): string[] {

@@ -1,4 +1,4 @@
-import type { ExceptionTarget } from './types.js';
+import type { EffectiveRules, ExceptionTarget, RuleStatus } from './types.js';
 
 /** Own-property lookup, so slugs such as `constructor` never resolve to prototype members. */
 export function lookup<T>(record: Record<string, T> | undefined, key: string): T | undefined {
@@ -16,6 +16,22 @@ export function sortedRecord<T>(record: Record<string, T>): Record<string, T> {
 /** Order-insensitive identity for a perk combination. */
 export function comboKey(perks: readonly string[]): string {
   return [...new Set(perks)].sort(compareStrings).join('+');
+}
+
+const statusIndexes = new WeakMap<EffectiveRules, Map<string, RuleStatus>>();
+
+/** Slug -> ruling. Kept per object: comparisons ask for the same rules again and again. */
+export function statusIndex(rules: EffectiveRules | undefined): ReadonlyMap<string, RuleStatus> {
+  if (!rules) return new Map();
+  let index = statusIndexes.get(rules);
+  if (!index) {
+    index = new Map<string, RuleStatus>();
+    for (const slug of rules.allowed) index.set(slug, 'allowed');
+    for (const slug of rules.banned) index.set(slug, 'banned');
+    for (const slug of rules.outOfPool) index.set(slug, 'out_of_pool');
+    statusIndexes.set(rules, index);
+  }
+  return index;
 }
 
 /** The matchup a restriction is judged for: a killer with all of its groups, or neither. */

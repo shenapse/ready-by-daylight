@@ -12,6 +12,7 @@ import {
   type CompiledRuleset,
   type CompiledGroup,
   type CompileResult,
+  type DiagnosticSubject,
   type EffectiveRules,
   type EffectiveScope,
   type EffectiveTeamConstraints,
@@ -65,7 +66,6 @@ export function compileRuleset(
   return { ok: true, ruleset, diagnostics: [...diagnostics, ...compiler.analyze(ruleset)] };
 }
 
-
 const HOTFIX_BANS: Record<RuleCategory, keyof HotfixOverlay> = {
   survivor_perks: 'bannedSurvivorPerks',
   killer_perks: 'bannedKillerPerks',
@@ -98,7 +98,8 @@ const CATEGORY_LABELS: Record<RuleCategory, string> = {
 /** Analysis warnings are capped so that a large ruleset cannot flood the list. */
 const MAX_ANALYSIS_WARNINGS = 100;
 
-class Compiler {
+/** Resolves the rules of one workspace. {@link compileRuleset} is the way in; group-stack.ts reuses the resolution. */
+export class Compiler {
   /** Exceptions (by `file#path`) that lifted a restriction somewhere. */
   readonly #usedExceptions = new Set<string>();
   /** Authored team limits a stricter limit elsewhere overrules, with the killers concerned. */
@@ -115,6 +116,7 @@ class Compiler {
     const groups = this.#groups();
     const groupsOf = groupMemberships(groups);
     const visibility = manifest.visibility ?? {};
+    const exclusiveGroups = workspace.assignment?.data.exclusive;
 
     return {
       kind: 'compiled',
@@ -138,6 +140,7 @@ class Compiler {
       },
       baseline: this.#effectiveScope([general], { groups: [] }),
       groups,
+      ...(exclusiveGroups?.length && { exclusiveGroups }),
       killers: Object.fromEntries(
         Object.keys(catalog.killers)
           .sort(compareStrings)
@@ -146,6 +149,12 @@ class Compiler {
       changelog: workspace.changelog,
       hotfix,
     };
+  }
+
+  /** What a killer that belongs to exactly these groups, and has no file of its own, would face. */
+  groupStack(general: AuthoredScope, groupSlugs: string[]): EffectiveScope & { maps: EffectiveRules } {
+    const groups = groupSlugs.map((group) => this.workspace.groups.get(group)).filter((scope) => scope !== undefined);
+    return { ...this.#effectiveScope([general, ...groups], { groups: groupSlugs }), maps: this.#maps() };
   }
 
   #groups(): CompiledGroup[] {
@@ -202,8 +211,8 @@ class Compiler {
     return checks.length > 0 ? verdict(checks) : catalogDefault();
   }
 
-  #maps(killerSlug: string): EffectiveRules {
-    const doc = this.workspace.killers.get(killerSlug)?.doc;
+  #maps(killerSlug?: string): EffectiveRules {
+    const doc = killerSlug === undefined ? undefined : this.workspace.killers.get(killerSlug)?.doc;
     const listed = doc?.data.maps ?? [];
     const listedIndex = new Map<string, number>();
     listed.forEach((slug, i) => {
@@ -464,6 +473,7 @@ class Compiler {
       file: string;
       path: YamlPath;
       slug: string;
+      category: RuleCategory;
       killers: Set<string>;
       remaining: Set<string>;
     }
@@ -475,13 +485,14 @@ class Compiler {
       file: string,
       path: YamlPath,
       slug: string,
+      category: RuleCategory,
       killer: string,
       remaining: RestrictionCheck[],
     ) => {
       const key = `${file}#${path.join('.')}#${slug}`;
       let finding = findings.get(key);
       if (!finding) {
-        finding = { file, path, slug, killers: new Set(), remaining: new Set() };
+        finding = { file, path, slug, category, killers: new Set(), remaining: new Set() };
         findings.set(key, finding);
       }
       finding.killers.add(killer);
@@ -497,9 +508,9 @@ class Compiler {
           const banning = checks.filter((check) => check.outcome === 'banned');
           for (const check of checks) {
             if (check.outcome === 'exempt' && check.exception) {
-              note(ineffective, check.file, check.exception.path, slug, killer.killerSlug, banning);
+              note(ineffective, check.file, check.exception.path, slug, category, killer.killerSlug, banning);
             } else if (check.outcome === 'listed' && check.path) {
-              note(overruled, check.file, check.path, slug, killer.killerSlug, banning);
+              note(overruled, check.file, check.path, slug, category, killer.killerSlug, banning);
             }
           }
         }
@@ -508,26 +519,37 @@ class Compiler {
     }
 
     const diagnostics: ValidationDiagnostic[] = [];
-    const push = (file: string, path: YamlPath, code: ValidationDiagnostic['code'], message: string) => {
+    const push = (file: string, path: YamlPath, code: ValidationDiagnostic['code'], message: string, affected: DiagnosticSubject) => {
       if (diagnostics.length >= MAX_ANALYSIS_WARNINGS) return;
       const source = sources.get(file);
-      diagnostics.push({ severity: 'warning', code, file, ...source?.locate(path), message });
+      diagnostics.push({ severity: 'warning', code, file, ...source?.locate(path), message, affected });
     };
+    const sorted = (values: Iterable<string>) => [...values].sort(compareStrings);
+    const subject = ({ slug, category, killers, remaining }: Finding): DiagnosticSubject => ({
+      killers: sorted(killers),
+      entities: [slug],
+      category,
+      blockedBy: [...remaining],
+    });
     const killerNames = (killers: Set<string>) => {
       const names = [...killers].sort(compareStrings);
       return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
     };
     for (const finding of ineffective.values()) {
-      push(finding.file, finding.path, 'ineffective_exception', `This exception lifts one ban on "${finding.slug}", but it stays prohibited for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Review the other restrictions.`);
+      push(finding.file, finding.path, 'ineffective_exception', `This exception lifts one ban on "${finding.slug}", but it stays prohibited for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Review the other restrictions.`, subject(finding));
     }
     for (const finding of overruled.values()) {
-      push(finding.file, finding.path, 'whitelist_entry_banned', `"${finding.slug}" is on this whitelist, but stays banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Check whether an exception was intended.`);
+      push(finding.file, finding.path, 'whitelist_entry_banned', `"${finding.slug}" is on this whitelist, but stays banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Check whether an exception was intended.`, subject(finding));
     }
 
     // Whitelists of several scopes intersect, so together they can leave nothing to choose from.
     for (const { category, checks, killers } of emptied.values()) {
       const { file, path } = checks.at(-1)!;
-      push(file, path!, 'category_fully_banned', `No ${CATEGORY_LABELS[category]} are left for ${killerNames(killers)}: ${[...new Set(checks.map(describeCheck))].join('; ')} together prohibit every one, although no single file does. Check how these rules overlap.`);
+      push(file, path!, 'category_fully_banned', `No ${CATEGORY_LABELS[category]} are left for ${killerNames(killers)}: ${[...new Set(checks.map(describeCheck))].join('; ')} together prohibit every one, although no single file does. Check how these rules overlap.`, {
+        killers: sorted(killers),
+        category,
+        blockedBy: [...new Set(checks.map(describeCheck))],
+      });
     }
 
     // Team limits only tighten: a looser value than another applicable scope's has no effect there.
@@ -537,6 +559,11 @@ class Compiler {
         limit.path,
         'overruled_team_limit',
         `This team limit (${limit.value}) is looser than ${limit.by} (${limit.effective})${limit.killers.size > 0 ? ` for ${killerNames(limit.killers)}` : ''}; the stricter limit applies. Team limits can only tighten.`,
+        {
+          killers: sorted(limit.killers),
+          ...(limit.path[1] === 'perk_repetition_overrides' && { entities: [String(limit.path[2])], category: 'survivor_perks' as const }),
+          blockedBy: [limit.by],
+        },
       );
     }
 
@@ -547,7 +574,11 @@ class Compiler {
       return [...(membersOf.get(a) ?? [])].some((killer) => others?.has(killer));
     };
     for (const scope of scopes) {
-      const unused = (exception: RuleException, path: YamlPath, hint?: string) => {
+      const unused = (
+        exception: RuleException,
+        path: YamlPath,
+        { hint, category, entities = exception.slug === undefined ? [] : [exception.slug] }: { hint?: string; category?: RuleCategory; entities?: string[] } = {},
+      ) => {
         if (this.#usedExceptions.has(`${scope.file}#${path.join('.')}`)) return;
         let why = hint ?? 'nothing it covers is prohibited by this rule';
         if (scope.group !== undefined) {
@@ -557,39 +588,44 @@ class Compiler {
             why = `no killer belongs to both "${scope.group}" and "${exception.group}"`;
           }
         }
-        push(scope.file, path, 'unused_exception', `This exception has no effect: ${why}.`);
+        push(scope.file, path, 'unused_exception', `This exception has no effect: ${why}.`, {
+          killers: exception.killer !== undefined ? [exception.killer] : exception.group !== undefined ? sorted(membersOf.get(exception.group) ?? []) : [],
+          entities,
+          category,
+        });
       };
       for (const [category, blockPath] of Object.entries(scope.blockPaths) as [RuleCategory, YamlPath][]) {
         const block = scope.rules.rules[category]!;
         block.blacklist.forEach((entry, i) =>
           entry.except.forEach((exception, j) =>
-            unused(exception, [...blockPath, 'blacklist', i, 'except', j], `"${entry.slug}" is not banned here for that matchup (out of pool, or not covered)`),
+            unused(exception, [...blockPath, 'blacklist', i, 'except', j], {
+              hint: `"${entry.slug}" is not banned here for that matchup (out of pool, or not covered)`,
+              category,
+              entities: [entry.slug],
+            }),
           ),
         );
         block.whitelistExceptions.forEach((exception, j) =>
-          unused(
-            exception,
-            [...blockPath, 'except', j],
-            block.whitelist.includes(exception.slug!)
-              ? `"${exception.slug}" is already on the whitelist`
-              : undefined,
-          ),
+          unused(exception, [...blockPath, 'except', j], {
+            hint: block.whitelist.includes(exception.slug!) ? `"${exception.slug}" is already on the whitelist` : undefined,
+            category,
+          }),
         );
         block.banRarities.forEach((ban, i) =>
           ban.except.forEach((exception, j) =>
-            unused(
-              exception,
-              [...blockPath, 'ban_rarities', i, 'except', j],
-              exception.slug !== undefined && this.#rarityOf(exception.slug) !== ban.rarity
-                ? `"${exception.slug}" is not of rarity ${ban.rarity}`
-                : undefined,
-            ),
+            unused(exception, [...blockPath, 'ban_rarities', i, 'except', j], {
+              hint:
+                exception.slug !== undefined && this.#rarityOf(exception.slug) !== ban.rarity
+                  ? `"${exception.slug}" is not of rarity ${ban.rarity}`
+                  : undefined,
+              category,
+            }),
           ),
         );
       }
       for (const kind of ['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const) {
         scope.rules[kind].forEach((combo, i) =>
-          combo.except.forEach((exception, j) => unused(exception, [...scope.comboPaths[kind], i, 'except', j])),
+          combo.except.forEach((exception, j) => unused(exception, [...scope.comboPaths[kind], i, 'except', j], { entities: combo.perks })),
         );
       }
     }

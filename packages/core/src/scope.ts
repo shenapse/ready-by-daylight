@@ -18,7 +18,8 @@ export interface SourceDoc<T> {
   source: YamlSource;
 }
 
-export type ComboKind = 'survivorCombos' | 'survivorTeamCombos' | 'killerCombos';
+export const COMBO_KINDS = ['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const;
+export type ComboKind = (typeof COMBO_KINDS)[number];
 
 /** The balance rules of one file, with enough context to trace each rule back to its source. */
 export interface AuthoredScope {
@@ -31,6 +32,23 @@ export interface AuthoredScope {
   blockPaths: Partial<Record<RuleCategory, YamlPath>>;
   comboPaths: Record<ComboKind, YamlPath>;
 }
+
+/** Where the rule blocks are in `general.yaml` and in group files. */
+export const SHARED_BLOCK_PATHS: Record<RuleCategory, YamlPath> = {
+  survivor_perks: ['survivor', 'perks'],
+  survivor_items: ['survivor', 'items'],
+  survivor_item_addons: ['survivor', 'item_addons'],
+  survivor_offerings: ['survivor', 'offerings'],
+  killer_perks: ['killer', 'perks'],
+  killer_power_addons: ['killer', 'power_addons'],
+  killer_offerings: ['killer', 'offerings'],
+};
+
+export const SHARED_COMBO_PATHS: Record<ComboKind, YamlPath> = {
+  survivorCombos: ['survivor', 'combo_perks_ban'],
+  survivorTeamCombos: ['survivor', 'team_combo_perks_ban'],
+  killerCombos: ['killer', 'combo_perks_ban'],
+};
 
 function toBlock(doc: RuleBlockDoc): RuleBlock {
   return {
@@ -78,10 +96,10 @@ function buildScope(
   },
 ): AuthoredScope {
   const located: Record<RuleCategory, LocatedBlock> = {
-    survivor_perks: { doc: survivor.perks, path: ['survivor', 'perks'] },
-    survivor_items: { doc: survivor.items, path: ['survivor', 'items'] },
-    survivor_item_addons: { doc: survivor.item_addons, path: ['survivor', 'item_addons'] },
-    survivor_offerings: { doc: survivor.offerings, path: ['survivor', 'offerings'] },
+    survivor_perks: { doc: survivor.perks, path: SHARED_BLOCK_PATHS.survivor_perks },
+    survivor_items: { doc: survivor.items, path: SHARED_BLOCK_PATHS.survivor_items },
+    survivor_item_addons: { doc: survivor.item_addons, path: SHARED_BLOCK_PATHS.survivor_item_addons },
+    survivor_offerings: { doc: survivor.offerings, path: SHARED_BLOCK_PATHS.survivor_offerings },
     killer_perks: killer.perks,
     killer_power_addons: killer.powerAddons,
     killer_offerings: killer.offerings,
@@ -107,8 +125,7 @@ function buildScope(
     },
     blockPaths,
     comboPaths: {
-      survivorCombos: ['survivor', 'combo_perks_ban'],
-      survivorTeamCombos: ['survivor', 'team_combo_perks_ban'],
+      ...SHARED_COMBO_PATHS,
       killerCombos: killer.combosPath,
     },
   };
@@ -122,11 +139,11 @@ export function sharedScope(
   const { data } = source;
   const killer: KillerRulesDoc = data.killer ?? {};
   const scope = buildScope(layer, source, data, data.survivor ?? {}, {
-    perks: { doc: killer.perks, path: ['killer', 'perks'] },
-    powerAddons: { doc: killer.power_addons, path: ['killer', 'power_addons'] },
-    offerings: { doc: killer.offerings, path: ['killer', 'offerings'] },
+    perks: { doc: killer.perks, path: SHARED_BLOCK_PATHS.killer_perks },
+    powerAddons: { doc: killer.power_addons, path: SHARED_BLOCK_PATHS.killer_power_addons },
+    offerings: { doc: killer.offerings, path: SHARED_BLOCK_PATHS.killer_offerings },
     combos: killer.combo_perks_ban,
-    combosPath: ['killer', 'combo_perks_ban'],
+    combosPath: SHARED_COMBO_PATHS.killerCombos,
   });
   return group === undefined ? scope : { ...scope, group };
 }

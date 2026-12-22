@@ -1,4 +1,4 @@
-import type { GameCatalog } from '@rbd/catalog';
+import { type GameCatalog, resolveEntityName } from '@rbd/catalog';
 import type { PoolCategory, RuleCategory } from './types.js';
 import {
   lookup,
@@ -43,6 +43,12 @@ const KINDS: Record<EntityKind, KindSpec> = {
 
 export const entityLabel = (kind: EntityKind): string => KINDS[kind].label;
 export const entityPool = (kind: EntityKind): PoolCategory | undefined => KINDS[kind].pool;
+
+/** The display name of an entity, or its slug when the catalog does not know it. */
+export function entityName(catalog: GameCatalog, kind: EntityKind, slug: string, locale = 'en'): string {
+  const entity = KINDS[kind].records(catalog).map((record) => lookup(record, slug)).find(Boolean);
+  return entity ? resolveEntityName(entity, locale) : slug;
+}
 
 function usableBy(entity: CatalogEntity, role: 'survivor' | 'killer' | undefined): boolean {
   const entityRole = (entity as { role?: string }).role;

@@ -48,8 +48,10 @@ import { type YamlPath, YamlSource } from './source.js';
 import {
   type BalancingFileMap,
   type ChangelogEntry,
+  type DiagnosticSubject,
   type HotfixOverlay,
   POOL_CATEGORIES,
+  RULE_CATEGORIES,
   type RuleCategory,
   type RuleException,
   type ValidationDiagnostic,
@@ -510,6 +512,7 @@ class WorkspaceParser {
     position: { line: number; column: number },
     message: string,
     suggestions: string[] = [],
+    affected?: DiagnosticSubject,
   ): boolean {
     return this.#diagnostics.add({
       severity,
@@ -518,6 +521,7 @@ class WorkspaceParser {
       ...position,
       message: message + didYouMean(suggestions),
       ...(suggestions.length > 0 && { suggestions }),
+      ...(affected && { affected }),
     });
   }
 
@@ -1168,11 +1172,17 @@ class WorkspaceParser {
       const effect = onWhitelist
         ? 'it remains out of pool. Review the pool selection'
         : 'so this entry has no effect';
-      this.#report('warning', 'out_of_pool_reference', source, locate(), `${label[0]!.toUpperCase()}${label.slice(1)} "${slug}" is out of the pool${onWhitelist ? ';' : ','} ${effect} (${removed.reason}).`);
+      this.#report('warning', 'out_of_pool_reference', source, locate(), `${label[0]!.toUpperCase()}${label.slice(1)} "${slug}" is out of the pool${onWhitelist ? ';' : ','} ${effect} (${removed.reason}).`, [], subjectOf(kind, slug));
     }
     return false;
   }
 }
+
+/** What a reference names, for diagnostics about it. */
+const subjectOf = (kind: EntityKind, slug: string): DiagnosticSubject =>
+  kind === 'killer'
+    ? { killers: [slug] }
+    : { entities: [slug], ...((RULE_CATEGORIES as readonly string[]).includes(kind) && { category: kind as RuleCategory }) };
 
 /** `key:` with nothing after it means "not set", so empty lists can be left blank while editing. */
 function dropNullValues(value: unknown): unknown {
