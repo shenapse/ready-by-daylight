@@ -1,7 +1,8 @@
-import { type BalancingFileMap, compileRuleset, createStarterWorkspace, normalizeFileMap } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, createStarterWorkspace, diffCompiledRulesets, normalizeFileMap } from '@rbd/core';
 import { describe, expect, it } from 'vitest';
 import {
   changedPaths,
+  formatRulesetDiff,
   handleMcpJsonRpc,
   LOCAL_MCP_PROFILE,
   type McpServerProfile,
@@ -89,5 +90,24 @@ describe('@rbd/mcp', () => {
     );
     expect(refused.error.message).toMatch(/read-only/);
     expect(workspace.files()).toEqual(createStarterWorkspace({ slug: 'memo' }));
+  });
+});
+
+describe('formatRulesetDiff', () => {
+  it('shows the limit a perk falls back to, and "no limit" only for item caps', () => {
+    const compiled = (limits: string) =>
+      compileRuleset({
+        ...createStarterWorkspace({ slug: 'memo' }),
+        'general.yaml': `team_constraints: { max_perk_repetition: 1, ${limits} }\n`,
+      }).ruleset!;
+    const text = formatRulesetDiff(
+      diffCompiledRulesets(
+        compiled('perk_repetition_overrides: { borrowed_time: 2 }, item_type_caps: { med_kit: 1 }'),
+        compiled('item_type_caps: { toolbox: 1 }'),
+      ),
+    );
+    expect(text).toContain('perk_repetition_overrides.borrowed_time: 2 -> 1');
+    expect(text).toContain('item_type_caps.med_kit: 1 -> no limit');
+    expect(text).toContain('item_type_caps.toolbox: no limit -> 1');
   });
 });

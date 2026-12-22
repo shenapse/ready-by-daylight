@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type BalancingFileMap,
   compileRuleset,
+  diffCompiledRulesets,
   mutateKillerGroups,
   packBundleZip,
   unpackBundleZip,
@@ -30,6 +31,13 @@ describe('examples/sample-league', () => {
       expect(Object.keys(title!)).toEqual(['en', 'ja']);
       expect(Object.keys(body)).toEqual(['en', 'ja']);
     }
+  });
+
+  it('reports the stricter Borrowed Time limit when The Huntress moves to C Tier', () => {
+    const moved = mutateKillerGroups(files, 'the_huntress', { add: ['c-tier'] }, catalog);
+    const { killers } = diffCompiledRulesets(compile(files), compile(moved), catalog);
+    expect(killers.map(({ killerSlug }) => killerSlug)).toEqual(['the_huntress']);
+    expect(killers[0]!.constraints).toContainEqual({ key: 'perk_repetition_overrides.borrowed_time', before: 2, after: 1 });
   });
 
   it('resolves every layer as its comments describe', () => {

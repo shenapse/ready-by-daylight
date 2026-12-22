@@ -48,7 +48,10 @@ export interface ScopeDiff {
   survivorCombos?: ComboChange;
   survivorTeamCombos?: ComboChange;
   killerCombos?: ComboChange;
-  /** `undefined` on either side means "no limit". */
+  /**
+   * `undefined` on either side means "no limit". A perk without an override of its own reports the
+   * `max_perk_repetition` it follows.
+   */
   constraints: ConstraintChange[];
 }
 
@@ -220,18 +223,23 @@ function diffCombos(before: ComboRule[] = [], after: ComboRule[] = []): ComboCha
   return isEmpty(change) ? undefined : change;
 }
 
-function flattenConstraints(constraints: TeamConstraintValues | undefined): Map<string, number> {
+/** Every limit in effect by YAML path, with the effective repetition limit of each of `perks`. */
+function flattenConstraints(
+  constraints: TeamConstraintValues | undefined,
+  perks: Iterable<string>,
+): Map<string, number> {
   const flat = new Map<string, number>();
   if (!constraints) return flat;
   if (constraints.maxPerkRepetition !== undefined) {
     flat.set('max_perk_repetition', constraints.maxPerkRepetition);
   }
-  const groups = {
-    perk_repetition_overrides: constraints.perkRepetitionOverrides,
-    item_type_caps: constraints.itemTypeCaps,
-  };
-  for (const [group, values] of Object.entries(groups)) {
-    for (const [name, limit] of Object.entries(values)) flat.set(`${group}.${name}`, limit);
+  for (const perk of perks) {
+    // The compiler drops overrides equal to the maximum, so a missing one is not a missing limit.
+    const limit = lookup(constraints.perkRepetitionOverrides, perk) ?? constraints.maxPerkRepetition;
+    if (limit !== undefined) flat.set(`perk_repetition_overrides.${perk}`, limit);
+  }
+  for (const [type, limit] of Object.entries(constraints.itemTypeCaps)) {
+    flat.set(`item_type_caps.${type}`, limit);
   }
   return flat;
 }
@@ -240,8 +248,12 @@ function diffConstraints(
   before: TeamConstraintValues | undefined,
   after: TeamConstraintValues | undefined,
 ): ConstraintChange[] {
-  const left = flattenConstraints(before);
-  const right = flattenConstraints(after);
+  const perks = new Set([
+    ...Object.keys(before?.perkRepetitionOverrides ?? {}),
+    ...Object.keys(after?.perkRepetitionOverrides ?? {}),
+  ]);
+  const left = flattenConstraints(before, perks);
+  const right = flattenConstraints(after, perks);
   return [...new Set([...left.keys(), ...right.keys()])]
     .filter((key) => left.get(key) !== right.get(key))
     .sort(compareStrings)
