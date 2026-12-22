@@ -1683,6 +1683,22 @@ describe('removing a member', () => {
     expect((await owner.call('DELETE', `/api/orgs/night-league/members/${owner.userId}`, undefined, 403)).error).toBe('cannot_remove_owner');
   });
 
+  it('pauses the links of a manager who deletes their account, without keeping their GitHub name', async () => {
+    const { owner } = await linkedOrg();
+    const manager = await joinAs(owner, 'admin', 'leaving-manager');
+    sqlite.prepare('UPDATE github_project_links SET responsible_user_id = ?').run(manager.userId);
+    expect(linkRow().linked_github_login).not.toBe('');
+
+    await manager.call('DELETE', '/api/auth/me', { username: 'leaving-manager' });
+    expect(linkRow()).toMatchObject({
+      enabled: 0,
+      paused_reason: 'responsible_removed',
+      responsible_user_id: null,
+      linked_github_login: '',
+    });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'github.link.pause'").get()).toEqual({ n: 1 });
+  });
+
   it('also stops requests of theirs that are already running', async () => {
     const { owner } = await linkedOrg();
     const id = projectId();

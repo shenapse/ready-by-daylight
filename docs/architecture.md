@@ -133,9 +133,11 @@ MCP tokens and OAuth grants are the only machine credentials, and they cannot pu
 ### 5.5 Discord Organizer Eligibility
 Protected writes (personal projects and their MCP access, temporary events, organization applications, invites and their acceptance, publishing, GitHub links and approvals — and every GitHub sync, re-checked against the link's responsible person — hotfixes, role promotion, ownership transfer) are checked server-side against Discord facts: account age from the Snowflake ID (personal projects and temporary events 180 days, organization applicants/owners 360, managers 90, collaborators 7), verified e-mail, MFA (owners, managers, collaborators who publish, and GitHub on personal projects), no bot/system account, no local suspension, and a Discord re-confirmation every six calendar months. Organizations need a verified representative (Discord server owner/Administrator/Manage Server, or manually reviewed evidence), re-checked every six months: only a fresh check of the reviewer-approved server by the current owner renews automatically, anything else needs a reviewer, and an ownership transfer requires the new owner to verify again. Login, reading and remediation (delete, archive, unlist, revoke, remove, demote) always stay available. See [`organizer-eligibility.md`](./organizer-eligibility.md).
 
-### 5.6 Suspension
+### 5.6 Suspension and Account Deletion
 
 - A suspended reviewer or admin keeps their role but loses every `/api/admin` route (`403 account_suspended`), so they cannot lift their own suspension. Suspended admins do not count as the last remaining admin.
+- `DELETE /api/auth/me` (`{ "username": "..." }` as confirmation) deletes the caller's account in one transaction: profile, server checks, personal projects, temporary events, tokens, grants, invites and memberships. Files are listed in `r2_pending_deletions`. Content of organizations stays without the person's name, their GitHub links there pause (`responsible_removed`), and usernames are removed from the metadata of `audit_logs`.
+- It is refused for organization owners (`owns_organization`), the last active admin (`last_admin`) and suspended accounts (`account_suspended`), which could otherwise return unsuspended.
 
 ### 5.7 Request Size
 

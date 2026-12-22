@@ -1261,5 +1261,19 @@
   "human.retry": "Try again",
   "human.problem.blocked": "The check could not be loaded. An ad blocker, a privacy extension or your network may be blocking challenges.cloudflare.com. Allow it, then try again.",
   "human.problem.rejected": "The check did not succeed. Please try again.",
-  "human.problem.unavailable": "The check is not available right now. Please try again later."
+  "human.problem.unavailable": "The check is not available right now. Please try again later.",
+  "account.title": "Account and data",
+  "account.description": "Delete your account and the data that belongs to you.",
+  "account.delete": "Delete account…",
+  "account.deleteForever": "Delete permanently",
+  "account.warningTitle": "This cannot be undone",
+  "account.warning": "Your profile, personal projects, temporary events, MCP connections and organization memberships are deleted. Rulesets published for an organization stay, without your name.",
+  "account.confirmLabel": "Type your username ({{username}}) to confirm",
+  "account.deleted": "Your account was deleted.",
+  "account.ownsOrganizations": "You own {{names}}. Transfer the ownership to another member before you delete your account. If nobody can take it over, contact the operator.",
+  "error.account_suspended": "This account is suspended. Contact the operator about the suspension or to have the account deleted.",
+  "error.account_changed": "Your account changed meanwhile. Reload the page and try again.",
+  "error.confirmation_mismatch": "The username does not match.",
+  "error.last_admin": "The last active admin must stay. Appoint another admin first.",
+  "error.owns_organization": "You still own an organization. Transfer its ownership first."
 }

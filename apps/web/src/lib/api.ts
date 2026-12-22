@@ -417,6 +417,11 @@ export function logout(): Promise<{ ok: true }> {
   return requestJson('/api/auth/logout', { method: 'POST' });
 }
 
+/** Deletes the logged-in person's account; `username` confirms it. */
+export function deleteAccount(username: string): Promise<{ ok: true }> {
+  return requestJson('/api/auth/me', { method: 'DELETE', body: JSON.stringify({ username }) });
+}
+
 export function seedDevSample(): Promise<{
   seeded: boolean;
   orgSlug: string;
