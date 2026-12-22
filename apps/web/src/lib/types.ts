@@ -572,7 +572,16 @@ export interface ProjectListResponse {
 export interface ProjectPreviewResponse {
   snapshot: ProjectSnapshot;
   isLatest: boolean;
+  /** What players would see. */
   projection: PublicRulesetProjection;
+  /** Everything, hidden groups and reasons included. For the project's own people only. */
+  ruleset: CompiledRuleset;
+  /** Of the displayed version, warnings included. */
+  diagnostics: ValidationDiagnostic[];
+  /** The newest files, when another version is displayed. */
+  sourceSnapshot: ProjectSnapshot | null;
+  sourceDiagnostics: ValidationDiagnostic[];
+  availableCompareBases: CompareBase[];
 }
 
 export interface SharedPreviewResponse {
@@ -586,6 +595,8 @@ export interface ProjectComparison {
   snapshot: ProjectSnapshot;
   diff: RulesetDiff;
   review: PublicationReview;
+  /** The reference itself, without the reasons behind its rulings. */
+  before: CompiledRuleset;
 }
 
 export type PublishTarget =

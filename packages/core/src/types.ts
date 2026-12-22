@@ -56,6 +56,18 @@ export interface ValidationDiagnostic {
   message: string;
   /** Likely intended values, best match first. */
   suggestions?: string[];
+  /** What the diagnostic concerns, where the compiler knows. */
+  affected?: DiagnosticSubject;
+}
+
+/** Complete, unlike `message`, which names only the first few killers. */
+export interface DiagnosticSubject {
+  killers?: string[];
+  /** Slugs of the perks, items, add-ons, offerings or maps. */
+  entities?: string[];
+  category?: RuleCategory;
+  /** The rules that keep it from having an effect, e.g. `general.yaml survivor.perks.blacklist`. */
+  blockedBy?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -328,6 +340,11 @@ export interface CompiledRuleset {
   /** Pool + general + hotfix, for builds that are not tied to a specific killer. */
   baseline: EffectiveScope;
   groups: CompiledGroup[];
+  /**
+   * Sets of groups of which a killer may hold only one, as `groups/assignment.yaml` declares them.
+   * Authors only: never part of a public projection.
+   */
+  exclusiveGroups?: string[][];
   killers: Record<string, CompiledKiller>;
   /** Newest first. */
   changelog: ChangelogEntry[];
@@ -346,7 +363,7 @@ export interface CompileResult {
 // ---------------------------------------------------------------------------
 
 export interface PublicRulesetProjection
-  extends Omit<CompiledRuleset, 'kind' | 'general' | 'baseline' | 'groups' | 'hotfix'> {
+  extends Omit<CompiledRuleset, 'kind' | 'general' | 'baseline' | 'groups' | 'exclusiveGroups' | 'hotfix'> {
   kind: 'public';
   /** Present only when `showGeneralRules` is on. */
   general?: ScopeRules;

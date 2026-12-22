@@ -9,6 +9,7 @@ import {
   unpackBundleZip,
   type ValidationDiagnostic,
   type VisibilityPolicy,
+  withoutProvenance,
 } from '@rbd/core';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -372,6 +373,8 @@ const PREVIEW_SNAPSHOTS = {
   previous_good: 'previous_good_snapshot_id',
   baseline: 'baseline_snapshot_id',
 } as const;
+const COMPARE_BASES = ['previous_good', 'baseline', 'published'] as const;
+type CompareBase = (typeof COMPARE_BASES)[number];
 const snapshotNameSchema = z.enum(['source', 'good', 'previous_good', 'baseline']);
 
 async function requireSnapshot(c: ServiceContext, project: ProjectRow, name: keyof typeof PREVIEW_SNAPSHOTS) {
@@ -586,29 +589,52 @@ export const projectRoutes = new Hono<AppEnv>()
 
   // --- Previews and differences ----------------------------------------------
 
-  /** The ruleset as players would see it. */
+  /**
+   * The ruleset as players would see it (`projection`), and for the project's own people everything
+   * behind it. `ruleset` and the diagnostics hold hidden groups and file contents: they belong to this
+   * route, never to a preview link.
+   */
   .get('/:projectId/preview', async (c) => {
-    const { project } = await requireProject(c, c.req.param('projectId'));
+    const { project, org } = await requireProject(c, c.req.param('projectId'));
     await touchProject(c, project);
     const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('good') }), c.req.query());
     const snapshot = await requireSnapshot(c, project, name);
-    const { ruleset } = await compileSnapshot(c, project, snapshot);
+    const { ruleset, diagnostics } = await compileSnapshot(c, project, snapshot);
     if (!ruleset) throw new ApiError(409, 'source_invalid', 'This version has errors and cannot be previewed');
+    const isLatest = snapshot.id === project.source_snapshot_id;
+    const [source, published] = await Promise.all([
+      isLatest ? null : findSnapshot(c, project, project.source_snapshot_id),
+      org ? publishedVersion(c, org, project.slug) : null,
+    ]);
+    const bases: Record<CompareBase, boolean> = {
+      previous_good: project.previous_good_snapshot_id !== null,
+      baseline: project.baseline_snapshot_id !== null,
+      published: published !== null,
+    };
     return c.json({
       snapshot: snapshotJson(snapshot),
-      isLatest: snapshot.id === project.source_snapshot_id,
+      isLatest,
       projection: projectPublicRuleset(ruleset, await previewVisibility(c, project, ruleset.visibility)),
+      ruleset,
+      diagnostics,
+      /** The newest files, when the displayed version is an older one. */
+      sourceSnapshot: snapshotJson(source),
+      sourceDiagnostics: source ? (JSON.parse(source.diagnostics_json) as ValidationDiagnostic[]) : [],
+      availableCompareBases: COMPARE_BASES.filter((base) => bases[base] && base !== name),
     });
   })
 
-  /** What changed in the newest version without errors, compared with one of the project's references. */
+  /** What changed in a version (the newest without errors), compared with one of the project's references. */
   .get('/:projectId/compare', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project } = access;
     await touchProject(c, project);
-    const { base } = parseWith(z.object({ base: z.enum(['previous_good', 'baseline', 'published']) }), c.req.query());
-    const good = await requireSnapshot(c, project, 'good');
-    const { ruleset: next, diagnostics } = await compileSnapshot(c, project, good);
+    const { base, snapshot: name } = parseWith(
+      z.object({ base: z.enum(COMPARE_BASES), snapshot: snapshotNameSchema.default('good') }),
+      c.req.query(),
+    );
+    const snapshot = await requireSnapshot(c, project, name);
+    const { ruleset: next, diagnostics } = await compileSnapshot(c, project, snapshot);
     let before;
     if (base === 'published') {
       before = project.org_id === null ? null : (await liveState(c, project.org_id, project.slug)).compiled;
@@ -617,9 +643,11 @@ export const projectRoutes = new Hono<AppEnv>()
     }
     if (!next || !before) throw notFound('Comparison');
     return c.json({
-      snapshot: snapshotJson(good),
+      snapshot: snapshotJson(snapshot),
       diff: diffCompiledRulesets(before, { ...next, version: before.version }),
       review: reviewPublication(before, next, { diagnostics }),
+      /** The reference itself, for checking builds against it. */
+      before: withoutProvenance(before),
     });
   })
 

@@ -175,6 +175,9 @@ const JA: Labels = {
 
 const LABELS: Record<string, Labels> = { en: EN, ja: JA };
 
+/** The wording of the rulebook in a language, English when there is none. */
+export const rulebookLabels = (locale: string): Labels => lookup(LABELS, locale) ?? lookup(LABELS, locale.split('-')[0]!) ?? EN;
+
 type NameType = PoolCategory | 'chapters';
 
 class RulebookWriter {
@@ -187,7 +190,7 @@ class RulebookWriter {
     private readonly locale: string,
     private readonly markdown: boolean,
   ) {
-    this.#labels = lookup(LABELS, locale) ?? lookup(LABELS, locale.split('-')[0]!) ?? EN;
+    this.#labels = rulebookLabels(locale);
   }
 
   write(): string {

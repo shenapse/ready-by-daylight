@@ -263,6 +263,85 @@ describe('personal projects', () => {
   });
 });
 
+describe('the preview for project members', () => {
+  const GROUPED = (banned: string[] = ['lithe']) => {
+    const { 'groups/s-tier.yaml': _starter, ...own } = files(banned, {
+      'groups/assignment.yaml': `groups:
+  - { slug: secret-tier, name: Secret Tier }
+  - { slug: other-tier, name: Other Tier }
+exclusive: [[secret-tier, other-tier]]
+assignments:
+  secret-tier: [the_nurse]
+`,
+      // Never lifts anything: a warning.
+      'groups/secret-tier.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: bond, except: [{ group: other-tier }] } # hush\n',
+    });
+    return own;
+  };
+
+  it('adds the full ruleset and its diagnostics to what players would see', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner, GROUPED());
+    const preview = await owner.get(`${path}/preview`);
+    expect(preview).toMatchObject({
+      isLatest: true,
+      sourceSnapshot: null,
+      sourceDiagnostics: [],
+      availableCompareBases: [],
+      ruleset: { kind: 'compiled', exclusiveGroups: [['secret-tier', 'other-tier']], killers: { the_nurse: { groupSlugs: ['secret-tier'] } } },
+      projection: { kind: 'public' },
+    });
+    expect(preview.ruleset.killers.the_nurse.rules.survivor_perks.provenance.bond).toMatchObject({ status: 'banned', reason: 'hush' });
+    expect(preview.diagnostics).toEqual([expect.objectContaining({ code: 'unused_exception', file: 'groups/secret-tier.yaml', line: 4 })]);
+    // The projection is still exactly the public one.
+    expect(JSON.stringify(preview.projection)).not.toMatch(/secret|hush|exclusiveGroups/);
+
+    await (await login('applicant', 'stranger')).get(`${path}/preview`, 404);
+    await new Client().get(`${path}/preview`, 401);
+  });
+
+  it('tells the displayed version from newer files with errors', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner, GROUPED());
+    await owner.post(`${path}/upload`, { files: GROUPED(['dead_hard']), expectedRevision: 1 });
+    await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 2 });
+    const preview = await owner.get(`${path}/preview`);
+    expect(preview).toMatchObject({ isLatest: false, snapshot: { revision: 2, valid: true }, sourceSnapshot: { revision: 3, valid: false } });
+    expect(preview.sourceDiagnostics[0]).toMatchObject({ severity: 'error', file: 'general.yaml' });
+    expect(preview.diagnostics.every(({ severity }: Json) => severity === 'warning')).toBe(true);
+    expect(preview.availableCompareBases).toEqual(['previous_good']);
+    await owner.put(`${path}/baseline`, { from: 'good' });
+    expect((await owner.get(`${path}/preview`)).availableCompareBases).toEqual(['previous_good', 'baseline']);
+    expect((await owner.get(`${path}/preview?snapshot=previous_good`)).availableCompareBases).toEqual(['baseline']);
+  });
+
+  it('compares any version and returns the reference without reasons', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner, GROUPED());
+    await owner.post(`${path}/upload`, { files: GROUPED(['dead_hard']), expectedRevision: 1 });
+    await owner.put(`${path}/baseline`, { from: 'good' });
+    const compared = await owner.get(`${path}/compare?base=previous_good`);
+    expect(compared.before).toMatchObject({ kind: 'compiled', baseline: { rules: { survivor_perks: { banned: ['lithe'] } } } });
+    expect(JSON.stringify(compared.before)).not.toContain('"provenance"');
+    const older = await owner.get(`${path}/compare?base=baseline&snapshot=previous_good`);
+    expect(older).toMatchObject({ snapshot: { revision: 1 }, review: { newlyAllowed: [{ slug: 'dead_hard' }] } });
+    await owner.get(`${path}/compare?base=published`, 404);
+  });
+
+  it('keeps all of it out of the preview link', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner, GROUPED());
+    const { token } = await owner.post(`${path}/share`, {}, 201);
+    await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 1 });
+    const response = await (await visitor()).raw('GET', `/api/shared/${token}`);
+    const text = await response.text();
+    expect(Object.keys(JSON.parse(text)).sort()).toEqual(['expiresAt', 'preview', 'projection', 'updatedAt']);
+    for (const secret of ['ruleset"', 'diagnostics', 'exclusiveGroups', 'sourceSnapshot', 'availableCompareBases', 'secret-tier', 'Secret Tier', 'other-tier', 'hush', 'groupSlugs', '.yaml']) {
+      expect(text, secret).not.toContain(secret);
+    }
+  });
+});
+
 describe('publishing events from a project', () => {
   it('creates several events and updates each explicitly, five minutes apart', async () => {
     const owner = await host();
@@ -387,6 +466,7 @@ describe('organization projects', () => {
     const { version, project } = await publish(owner, path, { kind: 'ruleset' });
     expect(version).toMatchObject({ versionTag: 'v1.0.0' });
     expect(project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
+    expect((await owner.get(`${path}/preview`)).availableCompareBases).toContain('published');
     // A published ruleset frees its slot.
     await owner.post('/api/projects', { ...org, slug: 'extra', name: 'S' }, 201);
     expect((await owner.get('/api/projects')).organizations[0]).toMatchObject({ unpublishedCount: 10, unpublishedLimit: 10 });
