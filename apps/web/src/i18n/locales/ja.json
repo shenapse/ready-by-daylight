@@ -1257,5 +1257,9 @@
   "error.github_unavailable": "GitHub から取得できませんでした。時間をおいてお試しください。",
   "error.cross_owner_publication": "このプロジェクトからそこへは公開できません。先に公開先の所有者のプロジェクトへファイルを複製してください。",
   "error.too_many_tokens": "このプロジェクトの有効なトークンが多すぎます。先に 1 つ取り消してください。",
-  "error.rate_limited": "操作の回数が多すぎます。少し待ってからお試しください。"
+  "error.rate_limited": "操作の回数が多すぎます。少し待ってからお試しください。",
+  "human.retry": "もう一度試す",
+  "human.problem.blocked": "確認画面を読み込めませんでした。広告ブロッカーやプライバシー拡張機能、ネットワークが challenges.cloudflare.com を遮断している可能性があります。許可してから、もう一度お試しください。",
+  "human.problem.rejected": "確認に失敗しました。もう一度お試しください。",
+  "human.problem.unavailable": "現在、確認機能を利用できません。しばらくしてからもう一度お試しください。"
 }

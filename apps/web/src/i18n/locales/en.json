@@ -1257,5 +1257,9 @@
   "error.github_unavailable": "GitHub could not be read. Try again later.",
   "error.cross_owner_publication": "This project cannot publish there. Copy its files to the other owner's project first.",
   "error.too_many_tokens": "You have too many active tokens for this project. Revoke one first.",
-  "error.rate_limited": "Too many requests. Wait a moment and try again."
+  "error.rate_limited": "Too many requests. Wait a moment and try again.",
+  "human.retry": "Try again",
+  "human.problem.blocked": "The check could not be loaded. An ad blocker, a privacy extension or your network may be blocking challenges.cloudflare.com. Allow it, then try again.",
+  "human.problem.rejected": "The check did not succeed. Please try again.",
+  "human.problem.unavailable": "The check is not available right now. Please try again later."
 }
