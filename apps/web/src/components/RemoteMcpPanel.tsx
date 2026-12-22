@@ -180,6 +180,7 @@ export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcp
                 base: draft.baseVersionTag ?? t('organizer.mcp.unpublished'),
               })}
             </p>
+            <p>{t('organizer.mcp.draftExpiry', { at: formatTime(draft.expiresAt) })}</p>
             <p className={draft.ok ? 'text-emerald-300' : 'text-rose-300'}>
               {t('organizer.mcp.draftDiagnostics', {
                 errors: String(draft.errorCount),

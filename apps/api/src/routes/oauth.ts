@@ -3,7 +3,7 @@ import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { randomToken, sha256Hex, signJwt, verifyJwt, type McpAuthorizationRequest } from '../crypto.js';
 import { auditStatement } from '../db.js';
-import { requireDraftSlug } from '../drafts.js';
+import { DRAFT_TTL_MS, requireDraftSlug } from '../drafts.js';
 import { requireOrgWriteEligible } from '../eligibility.js';
 import { ApiError, readJson } from '../http.js';
 import {
@@ -256,9 +256,10 @@ export const oauthRoutes = new Hono<AppEnv>()
       .prepare(
         `SELECT org_id, slug FROM rulesets WHERE org_id IN (SELECT org_id FROM org_members WHERE user_id = ?1)
          UNION SELECT org_id, ruleset_slug FROM ruleset_drafts WHERE org_id IN (SELECT org_id FROM org_members WHERE user_id = ?1)
+           AND updated_at > ?2
          ORDER BY 2`,
       )
-      .bind(user.id)
+      .bind(user.id, c.var.deps.now() - DRAFT_TTL_MS)
       .all<{ org_id: string; slug: string }>();
     const redirect = new URL(request.redirectUri);
     return c.json({

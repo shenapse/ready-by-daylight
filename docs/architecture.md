@@ -16,7 +16,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - Canonical human-readable slugs (`dead_hard`, `the_nurse`, `med_kit`) instead of opaque integer IDs.
    - Comment-preserving YAML CST mutations (`yaml` package) so LLM/MCP tools never strip human rationale comments.
 4. **Sandbox-First Authoring, Deliberate Production Publishing:**
-   - **Remote MCP (standard LLM path, `@rbd/mcp` on `@rbd/api`):** LLM agents (Claude Code, Cursor, Codex, …) connect to `POST /api/mcp` on the production Worker — signing in with OAuth 2.1 or using a draft-only token — and edit a persistent server-side draft of one ruleset. Organizers review and publish the draft on the website; MCP never publishes. See [`remote-mcp.md`](./remote-mcp.md).
+   - **Remote MCP (standard LLM path, `@rbd/mcp` on `@rbd/api`):** LLM agents (Claude Code, Cursor, Codex, …) connect to `POST /api/mcp` on the production Worker — signing in with OAuth 2.1 or using a draft-only token — and edit a shared server-side draft of one ruleset. Organizers review and publish the draft on the website; MCP never publishes. See [`remote-mcp.md`](./remote-mcp.md).
    - **Local Tools (`@rbd/sandbox`, optional):** Organizers who keep rules in Git use the `rbd` CLI, the local stdio MCP server (`rbd mcp`, same tools as Remote MCP), and the review-only local studio (`rbd serve`), which serves HTTP MCP for editing next to live file watching, rule-provenance inspection, visual diffs and build testing. The Docker image was retired; the local tools run on Node.js 22+.
    - **Production Platform (`@rbd/api` + `@rbd/web`):** Organizers authenticate via Discord OAuth2, register organizations (subject to Admin/Reviewer approval), invite collaborators, upload tested balancing bundles (or link a GitHub repository through the read-only GitHub App), preview structural diffs, manage update history, control public visibility projections, and apply emergency quick hotfixes.
 5. **Human-Only Public Surface & Server-Enforced Visibility:**
@@ -38,7 +38,7 @@ ready-by-daylight/
 │   ├── architecture.md          # System architecture & deployment specification
 │   ├── balancing-schema.md      # Multi-file YAML balancing format & resolution semantics
 │   ├── organizer-eligibility.md # Discord-based organizer eligibility policy
-│   ├── remote-mcp.md            # Remote MCP: OAuth, draft-only tokens, persistent drafts, protocol
+│   ├── remote-mcp.md            # Remote MCP: OAuth, draft-only tokens, shared drafts, protocol
 │   └── i18n-guide.md            # Guide for translators adding or updating UI/catalog locales
 ├── packages/
 │   ├── catalog/                 # @rbd/catalog — DbD game entities, chapters, multi-lang names, SVG icons, sync script
@@ -64,7 +64,7 @@ ready-by-daylight/
 | **Object & Asset Storage** | **Cloudflare R2** | Private YAML `.zip` source bundles, immutable pre-compiled JSON projections per version, and synced WebP game iconography (`icons/...`). |
 | **Human Gate** | **Cloudflare Turnstile** | `POST /api/public/human-verify` validates Turnstile token and issues a signed `HttpOnly` cookie (`rbd_human`, 4h TTL). Automatic Turnstile test keys in local dev. |
 | **Abuse & API Throttling** | **Workers Rate Limiting + D1 Timestamps** | Edge rate limits on public endpoints and `/api/mcp`; one manual GitHub sync per link per minute. |
-| **Remote MCP** | **Workers + D1 + R2** | `POST /api/mcp` (MCP Streamable HTTP, stateless JSON). OAuth 2.1 authorization server for MCP clients (`/.well-known/*`, `/api/oauth/*`: metadata documents or dynamic registration, PKCE, consent, rotating refresh tokens) and draft-only bearer tokens, all hashed in D1; one persistent draft per ruleset, its files as a zip per revision in R2 with optimistic concurrency in D1. Unneeded draft zips — including those of a deleted organization — are listed by D1 triggers and deleted by the hourly cron. See [`remote-mcp.md`](./remote-mcp.md). |
+| **Remote MCP** | **Workers + D1 + R2** | `POST /api/mcp` (MCP Streamable HTTP, stateless JSON). OAuth 2.1 authorization server for MCP clients (`/.well-known/*`, `/api/oauth/*`: metadata documents or dynamic registration, PKCE, consent, rotating refresh tokens) and draft-only bearer tokens, all hashed in D1; one shared draft per ruleset, its files as a zip per revision in R2 with optimistic concurrency in D1. Unneeded draft zips — including those of a deleted organization — are listed by D1 triggers and deleted by the hourly cron. See [`remote-mcp.md`](./remote-mcp.md). |
 | **Background Sync** | **Cloudflare Queues + Cron Trigger** | Signed GitHub webhooks enqueue sync runs (`rbd-github-sync`, dead-letter `rbd-github-sync-dlq`); the hourly cron recovers missed webhooks and stuck runs. See [`github-app-sync.md`](./github-app-sync.md). |
 
 ---
@@ -131,7 +131,7 @@ Protected writes (temporary events, organization applications, invites and their
 
 The MCP tools, their queries and mutations, and the JSON-RPC handler live in `@rbd/mcp`, which does no I/O: each host supplies a workspace (`refresh()` and `applyMutation()`) and a server profile (what edits save to, what `diff_workspace` compares against, and whether `mutate_*` tools are offered).
 
-- **Remote MCP (standard):** `POST /api/mcp` on the production Worker, backed by a persistent draft per ruleset in D1 + R2, authenticated by draft-only tokens. See [`remote-mcp.md`](./remote-mcp.md).
+- **Remote MCP (standard):** `POST /api/mcp` on the production Worker, backed by a shared draft per ruleset in D1 + R2, authenticated by draft-only tokens. See [`remote-mcp.md`](./remote-mcp.md).
 - **Local stdio MCP:** `rbd mcp <dir>`, backed by a folder on the organizer's machine.
 - **Local studio:** `rbd serve <dir>` (or `pnpm dev:sandbox`) serves an HTTP `/mcp` for editing a folder and the studio below for reviewing it:
 

@@ -21,7 +21,7 @@ import type { AppContext, AppEnv, OrgRole, OrgRow, UserRow } from '../types.js';
 /**
  * Remote MCP: the standard way to let an LLM agent edit a ruleset. `POST /api/mcp` speaks MCP's
  * Streamable HTTP transport (stateless, JSON responses) with the same tools as the local `rbd mcp`,
- * against a persistent draft stored on the server. A bearer token decides which draft and whether it
+ * against a shared draft stored on the server. A bearer token decides which draft and whether it
  * may be edited; no token can publish, change settings or call any other route. The bearer is either
  * a token created on the Organizer page or an OAuth access token (see `../oauth.ts`); both resolve to
  * an `mcp_tokens` row, and both are checked the same way on every request.

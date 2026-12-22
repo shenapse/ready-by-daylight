@@ -638,6 +638,7 @@ export interface RulesetDraftStatus {
   fileCount: number;
   createdAt: number;
   updatedAt: number;
+  expiresAt: number;
   updatedVia: 'create' | 'mcp' | 'reset';
   updatedBy: string | null;
   baseVersionTag: string | null;

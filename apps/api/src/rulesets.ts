@@ -459,6 +459,14 @@ export async function publishVersion(
         },
         { sql: 'SELECT 1 FROM ruleset_versions WHERE id = ?8', params: [versionId] },
       ),
+      // Compare the deterministic source ZIP inside the publication transaction.
+      // A hotfix reuses the old source and does not publish the draft.
+      ...(!hotfix ? [
+        db.prepare(
+          `DELETE FROM ruleset_drafts WHERE org_id = ? AND ruleset_slug = ? AND content_hash = ?
+           AND EXISTS (SELECT 1 FROM ruleset_versions WHERE id = ?)`,
+        ).bind(org.id, rulesetSlug, sourceHash, versionId),
+      ] : []),
     ]);
     const row = inserted!.results[0];
     if (!row) throw publishConflict();
