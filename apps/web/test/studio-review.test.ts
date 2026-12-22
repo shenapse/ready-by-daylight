@@ -94,6 +94,23 @@ describe('rule views', () => {
     }
   });
 
+  it('shows the limit a perk falls back to, and "unlimited" only for item caps', () => {
+    const withLimits = (limits: Partial<typeof ruleset.baseline.teamConstraints>) => ({
+      ...ruleset,
+      baseline: {
+        ...ruleset.baseline,
+        teamConstraints: { maxPerkRepetition: 1, perkRepetitionOverrides: {}, itemTypeCaps: {}, ...limits },
+      },
+    });
+    const diff = diffCompiledRulesets(
+      withLimits({ perkRepetitionOverrides: { borrowed_time: 2 }, itemTypeCaps: { med_kit: 1 } }),
+      withLimits({}),
+    );
+    const text = render(createElement(RulesetDiffView, { diff, locale: 'en' })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toContain('perk_repetition_overrides.borrowed_time: 2 1');
+    expect(text).toContain('item_type_caps.med_kit: 1 unlimited');
+  });
+
   it('shows entity restrictions without editing controls', () => {
     const html = render(createElement(RuleReview, { ruleset, locale: 'en' }));
     expect(html).toContain('general.yaml');

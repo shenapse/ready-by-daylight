@@ -43,6 +43,50 @@ describe('diffCompiledRulesets', () => {
     });
   });
 
+  describe('perk repetition overrides', () => {
+    const limits = (max: number | undefined, lithe?: number) => ({
+      'general.yaml': `team_constraints: { ${[
+        ...(max === undefined ? [] : [`max_perk_repetition: ${max}`]),
+        ...(lithe === undefined ? [] : [`perk_repetition_overrides: { lithe: ${lithe} }`]),
+      ].join(', ')} }`,
+    });
+    const max = (before: number, after: number) => ({ key: 'max_perk_repetition', before, after });
+    const lithe = (before: number, after: number) => ({ key: 'perk_repetition_overrides.lithe', before, after });
+
+    it.each([
+      ['is removed below a stricter maximum', limits(1, 2), limits(1), [lithe(2, 1)]],
+      ['is removed below a looser maximum', limits(2, 1), limits(2), [lithe(1, 2)]],
+      ['is added below the maximum', limits(2), limits(2, 1), [lithe(2, 1)]],
+      ['is added above the maximum', limits(1), limits(1, 2), [lithe(1, 2)]],
+      ['is absorbed by a maximum tightened past it', limits(3, 2), limits(1), [max(3, 1), lithe(2, 1)]],
+      ['is absorbed by a maximum loosened past it', limits(2, 1), limits(3), [max(2, 3), lithe(1, 3)]],
+      ['is absorbed by a maximum tightened to the same value', limits(2, 1), limits(1, 1), [max(2, 1)]],
+      ['is absorbed by a maximum loosened to the same value', limits(1, 2), limits(2, 2), [max(1, 2)]],
+      ['keeps the previous value when the maximum changes', limits(1), limits(2, 1), [max(1, 2)]],
+      ['is removed without any maximum', limits(undefined, 2), limits(undefined), [lithe(2, 4)]],
+    ])('reports effective limits when an override %s', (_, before, after, expected) => {
+      expect(diff(before, after).general.constraints).toEqual(expected);
+    });
+
+    it('reports a group override that cancels the general one', () => {
+      const files = {
+        ...limits(1, 2),
+        'groups/a-tier.yaml': 'team_constraints: { perk_repetition_overrides: { lithe: 1 } }',
+      };
+      const moved = GROUPS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
+      const result = diff({ ...files, 'groups/assignment.yaml': GROUPS }, { ...files, 'groups/assignment.yaml': moved });
+      expect(result.general.constraints).toEqual([]);
+      expect(result.killers).toMatchObject([{ killerSlug: 'the_nurse', constraints: [lithe(2, 1)] }]);
+    });
+  });
+
+  it('reports added and removed item caps as unlimited on the other side', () => {
+    const none = { 'general.yaml': 'team_constraints: { max_perk_repetition: 1 }' };
+    const capped = { 'general.yaml': 'team_constraints: { max_perk_repetition: 1, item_type_caps: { med_kit: 2 } }' };
+    expect(diff(none, capped).general.constraints).toEqual([{ key: 'item_type_caps.med_kit', before: undefined, after: 2 }]);
+    expect(diff(capped, none).general.constraints).toEqual([{ key: 'item_type_caps.med_kit', before: 2, after: undefined }]);
+  });
+
   it('reports group moves with their effect on the killer', () => {
     const groupRules = { 'groups/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }' };
     const moved = GROUPS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
