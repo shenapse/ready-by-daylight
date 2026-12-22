@@ -29,6 +29,7 @@ import {
   GENERAL_ONLY,
   indexChanges,
   isExistingStack,
+  loadSameVersion,
   membershipMap,
   parsePreviewSearch,
   pickCompareBase,
@@ -85,6 +86,28 @@ describe('the address of the preview', () => {
     expect(pickCompareBase('baseline', ['published', 'previous_good'])).toBe('published');
     expect(pickCompareBase(undefined, ['previous_good'])).toBe('previous_good');
     expect(pickCompareBase('baseline', [])).toBeNull();
+  });
+});
+
+describe('loading the preview and its comparison', () => {
+  const version = (id: string) => ({ snapshot: { id } });
+
+  it('loads again when the files changed between the two requests', async () => {
+    const versions = ['s42', 's43'];
+    const loadPreview = vi.fn(async () => ({ preview: version(versions.shift()!) }));
+    const result = await loadSameVersion(loadPreview, async () => ({ data: version('s43') }));
+    expect(loadPreview).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ loaded: { preview: version('s43') }, comparison: { data: version('s43') } });
+  });
+
+  it('gives up rather than show two versions as one', async () => {
+    expect(await loadSameVersion(async () => ({ preview: version('s1') }), async () => ({ data: version('s2') }))).toBeNull();
+  });
+
+  it('accepts a preview without a comparison, and none at all', async () => {
+    const failed = { data: null, error: 'x' };
+    expect(await loadSameVersion(async () => ({ preview: version('s1') }), async () => failed)).toMatchObject({ comparison: failed });
+    expect(await loadSameVersion(async () => ({ preview: null }), async () => null)).toEqual({ loaded: { preview: null }, comparison: null });
   });
 });
 

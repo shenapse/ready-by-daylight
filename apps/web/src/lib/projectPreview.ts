@@ -64,6 +64,30 @@ export function pickCompareBase(chosen: CompareBase | undefined, available: read
   if (chosen && available.includes(chosen)) return chosen;
   return (['published', 'baseline', 'previous_good'] as const).find((base) => available.includes(base)) ?? null;
 }
+/**
+ * Loads the preview together with its comparison, both of the same version. They are two requests, and
+ * files may be synchronized in between: then the preview is loaded again. `null` when they never agree.
+ */
+export async function loadSameVersion<P extends { preview: Versioned | null }, C extends { data: Versioned | null }>(
+  loadPreview: () => Promise<P>,
+  loadComparison: (loaded: P) => Promise<C | null>,
+  attempts = 3,
+): Promise<{ loaded: P; comparison: C | null } | null> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const loaded = await loadPreview();
+    const comparison = await loadComparison(loaded);
+    if (isSameVersion(loaded.preview, comparison?.data)) return { loaded, comparison };
+  }
+  return null;
+}
+
+interface Versioned {
+  snapshot: { id: string };
+}
+
+/** Whether a comparison is about the displayed version. Without one of them there is nothing to mix up. */
+export const isSameVersion = (preview: Versioned | null | undefined, comparison: Versioned | null | undefined): boolean =>
+  !preview || !comparison || preview.snapshot.id === comparison.snapshot.id;
 
 // --- Membership --------------------------------------------------------------
 

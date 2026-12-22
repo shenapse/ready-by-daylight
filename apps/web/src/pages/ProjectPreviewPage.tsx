@@ -39,6 +39,8 @@ import {
   COMPARE_BASES,
   type CompareSelection,
   GENERAL_ONLY,
+  isSameVersion,
+  loadSameVersion,
   parsePreviewSearch,
   pickCompareBase,
   PREVIEW_TABS,
@@ -116,23 +118,31 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
     const own = ++sequence.current;
     setLoading(true);
     try {
-      let previewError: string | null = null;
-      const [project, preview] = await Promise.all([
-        getProject(projectId),
-        getProjectPreview(projectId, snapshot).catch((err: unknown) => {
-          previewError = errorMessage(err, t('workspace.loadFailed'));
-          return null;
-        }),
-      ]);
-      // A failed refresh keeps what is on display; without anything to keep, it says why.
-      if (!preview && shown.current && previewError && project.good && snapshot === 'good') throw new Error(previewError);
-      const base = preview && pickCompareBase(latestBase.current, preview.availableCompareBases);
-      const nextComparison = base ? await fetchComparison(base) : null;
+      const next = await loadSameVersion(
+        async (): Promise<Loaded> => {
+          let previewError: string | null = null;
+          const [project, preview] = await Promise.all([
+            getProject(projectId),
+            getProjectPreview(projectId, snapshot).catch((err: unknown) => {
+              previewError = errorMessage(err, t('workspace.loadFailed'));
+              return null;
+            }),
+          ]);
+          // A failed refresh keeps what is on display; without anything to keep, it says why.
+          if (!preview && shown.current && previewError && project.good && snapshot === 'good') throw new Error(previewError);
+          return { project, preview, previewError };
+        },
+        async ({ preview }) => {
+          const base = preview && pickCompareBase(latestBase.current, preview.availableCompareBases);
+          return base ? fetchComparison(base) : null;
+        },
+      );
       if (own !== sequence.current) return;
+      if (!next) throw new Error(t('workspace.loadFailed'));
       if (shown.current) scrollTo.current = window.scrollY;
-      shown.current = preview !== null;
-      setLoaded({ project, preview, previewError });
-      setComparison(nextComparison);
+      shown.current = next.loaded.preview !== null;
+      setLoaded(next.loaded);
+      setComparison(next.comparison);
       setFailure(null);
     } catch (err) {
       if (own !== sequence.current) return;
@@ -165,12 +175,17 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
     if (!base || loading || loadedBase === base) return;
     let current = true;
     void fetchComparison(base).then((next) => {
-      if (current) setComparison(next);
+      if (!current) return;
+      if (isSameVersion(preview, next.data)) return setComparison(next);
+      // The files changed since the page was loaded: show the new version rather than mix the two.
+      // Should that fail, this is what stays, until the next refresh.
+      setComparison({ base, data: null, error: t('workspace.loadFailed') });
+      void load();
     });
     return () => {
       current = false;
     };
-  }, [base, loading, loadedBase, fetchComparison]);
+  }, [base, loading, loadedBase, fetchComparison, preview, load, t]);
 
   const go: PreviewNavigation = useMemo(() => {
     const update = (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean }) =>
@@ -236,7 +251,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
         search,
         base,
         comparison: comparison?.base === base ? comparison.data : null,
-        comparisonError: comparison?.base === base ? comparison.error : null,
+        comparisonError: comparison?.base === base && !loading ? comparison.error : null,
         gameLocale,
         go,
       }}
