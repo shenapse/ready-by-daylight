@@ -945,7 +945,6 @@
   "preview.notice": "This is an unpublished preview. The rules can still change and are not official.",
   "preview.updatedAt": "Version of {{date}}",
   "preview.expiresAt": "link expires {{date}}",
-  "preview.notLatest": "This is not the newest version of the files.",
   "preview.gone": "This preview link has expired or was revoked. Ask the organizer for a new one.",
   "preview.back": "Back to the project",
   "studio.mode.label": "View",

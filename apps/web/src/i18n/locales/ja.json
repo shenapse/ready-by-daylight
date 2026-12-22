@@ -945,7 +945,6 @@
   "preview.notice": "これは未公開のプレビューです。ルールは今後変わる可能性があり、正式なものではありません。",
   "preview.updatedAt": "{{date}} 時点の版",
   "preview.expiresAt": "リンクの有効期限 {{date}}",
-  "preview.notLatest": "これはファイルの最新版ではありません。",
   "preview.gone": "このプレビューリンクは期限切れか、無効化されています。主催者に新しいリンクを依頼してください。",
   "preview.back": "プロジェクトに戻る",
   "studio.mode.label": "表示する視点",
