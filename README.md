@@ -147,6 +147,8 @@ pnpm run deploy:production
 
 This builds the web app, checks that the build includes the game icons and that `apps/api/wrangler.jsonc` names a real D1 database, and only then runs `wrangler deploy`. `pnpm --filter @rbd/api run deploy` does the same. Do not run `wrangler deploy` alone: it uploads whatever is in `apps/web/dist`.
 
+GitHub Actions runs the type check, i18n check, tests, build and a deployment dry run for every pull request and push to `main`. It does not deploy.
+
 The terms and the privacy policy are `apps/web/src/legal/<document>.<locale>.md`. Update them when the data the site stores changes. The contact address is in `apps/web/src/lib/site.ts`.
 
 ---
