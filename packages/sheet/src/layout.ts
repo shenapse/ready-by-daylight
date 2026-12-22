@@ -531,8 +531,8 @@ function buildRow(
   ];
   for (const target of named) {
     addLabel(target, target.displayName, {
-      // Names line up, whatever the size of the icons above them.
-      top: Math.max(perkDiagonal, OFFERING_SIZE) / 2 + LABEL_GAP,
+      // Right below its own icon: the tip of a perk's diamond, otherwise the bottom edge.
+      top: (target.shape === 'diamond' ? perkDiagonal : target.size) / 2 + LABEL_GAP,
       fontSize: display.nameFontSize,
       maxWidth: (target.kind === 'perk' ? PERK_COLUMN_WIDTH : EQUIPMENT_COLUMN_WIDTH) - 8,
       maxLines: LABEL_MAX_LINES,
