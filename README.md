@@ -139,6 +139,14 @@ The sync also copies each Killer's full-body portrait to `killers/portrait/`, cr
 
 ---
 
+### 7. Terms and Privacy Policy
+
+The terms and the privacy policy are `apps/web/src/legal/<document>.<locale>.md`. Update them when the data the site stores changes. The contact address is in `apps/web/src/lib/site.ts`.
+
+---
+
 ## License
 
 [MIT](LICENSE)
+
+Ready by Daylight is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Behaviour Interactive Inc. *Dead by Daylight*, its names and its images belong to Behaviour Interactive Inc. and their respective owners, and the MIT license does not cover them.
