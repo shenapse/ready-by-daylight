@@ -44,8 +44,8 @@ export interface SlotPickerConfig {
   clearLabel?: string;
   /** Offers only these entities instead of the whole catalog category. */
   allowedSlugs?: ReadonlySet<string>;
-  /** Extra badge shown on an option, such as a killer's tier. */
-  getBadge?: (slug: string) => ColorBadgeProps | undefined;
+  /** Extra badges shown on an option, such as a killer's groups. */
+  getBadges?: (slug: string) => (ColorBadgeProps & { key: string })[];
   /** Single choice: the picked entity or null when cleared. With a tray: the clicked entity. */
   onSelect: (slug: string | null) => void;
 
@@ -272,7 +272,7 @@ function PickerList({
     const isOwn = ownSlugs.has(item.slug);
     const isRestricted = item.status !== 'allowed';
     const teammates = getTeammates?.(item.slug);
-    const badge = config.getBadge?.(item.slug);
+    const badges = config.getBadges?.(item.slug) ?? [];
     const box = `rounded-xl border outline-offset-4 transition-colors ${
       isRestricted
         ? 'border-rose-900/70 bg-rose-950/25 hover:border-rose-500/60'
@@ -331,7 +331,9 @@ function PickerList({
               {t('crafter.picker.badgeOutOfPool')}
             </span>
           )}
-          {badge && <ColorBadge {...badge} />}
+          {badges.map(({ key, ...badge }) => (
+            <ColorBadge key={key} {...badge} />
+          ))}
           {item.rarity && (
             <span
               className={`rounded border px-1.5 font-medium ${rarityBadgeClass(item.rarity)}`}

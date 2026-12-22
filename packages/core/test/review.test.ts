@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { type BalancingFileMap, compileRuleset, type HotfixOverlay, reviewPublication } from '../src/index.js';
-import { catalog, compile, TIERS, workspace } from './fixture.js';
+import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 const GENERAL = 'survivor:\n  perks:\n    blacklist:\n      - adrenaline\n      - unbreakable\n';
 
 const review = (before: BalancingFileMap | null, after: BalancingFileMap, hotfix?: HotfixOverlay) => {
-  const next = compileRuleset(workspace({ 'tiers/assignment.yaml': TIERS, ...after }), { catalog });
+  const next = compileRuleset(workspace({ 'groups/assignment.yaml': GROUPS, ...after }), { catalog });
   return reviewPublication(
-    before && compile(workspace({ 'tiers/assignment.yaml': TIERS, ...before }), { hotfix }),
+    before && compile(workspace({ 'groups/assignment.yaml': GROUPS, ...before }), { hotfix }),
     next.ruleset!,
     { catalog, diagnostics: next.diagnostics },
   );
@@ -63,19 +63,19 @@ describe('reviewPublication', () => {
     ]);
   });
 
-  it('reports pool inclusions and tier moves', () => {
-    const moved = TIERS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
+  it('reports pool inclusions and group moves', () => {
+    const moved = GROUPS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
     const result = review(
-      { 'pool.yaml': 'until_chapter: chapter_34\n', 'tiers/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }' },
+      { 'pool.yaml': 'until_chapter: chapter_34\n', 'groups/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }' },
       {
         'pool.yaml': 'until_chapter: chapter_34\ninclude_perks: [wicked]\n',
-        'tiers/assignment.yaml': moved,
-        'tiers/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }',
+        'groups/assignment.yaml': moved,
+        'groups/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }',
       },
     );
     expect(result.poolInclusions.added).toEqual([{ category: 'perks', slug: 'wicked' }]);
-    expect(result.tierMoves).toEqual([
-      { killerSlug: 'the_nurse', fromTier: 's-tier', toTier: 'a-tier', newlyAllowed: 2, newlyProhibited: 0, relaxedRestrictions: 0 },
+    expect(result.groupChanges).toEqual([
+      { killerSlug: 'the_nurse', added: ['a-tier'], removed: ['s-tier'], newlyAllowed: 2, newlyProhibited: 0, relaxedRestrictions: 0 },
     ]);
     expect(result.newlyAllowed.map((entry) => [entry.slug, entry.from])).toEqual([
       ['eruption', 'banned'],
@@ -83,10 +83,23 @@ describe('reviewPublication', () => {
     ]);
   });
 
+  it('requires an acknowledgement when joining a second group allows something', () => {
+    const general = 'survivor:\n  perks:\n    blacklist:\n      - slug: unbreakable\n        except: [{ group: a-tier }]\n';
+    const joined = GROUPS.replace('- the_trapper', '- the_trapper\n    - the_nurse');
+    const result = review({ 'general.yaml': general }, { 'general.yaml': general, 'groups/assignment.yaml': joined });
+    expect(result.groupChanges).toEqual([
+      { killerSlug: 'the_nurse', added: ['a-tier'], removed: [], newlyAllowed: 1, newlyProhibited: 0, relaxedRestrictions: 0 },
+    ]);
+    expect(result.newlyAllowed).toMatchObject([
+      { slug: 'unbreakable', killers: ['the_nurse'], details: [{ kind: 'exception', group: 'a-tier' }, { kind: 'was_banned' }] },
+    ]);
+    expect(result.acknowledgement.required).toBe(true);
+  });
+
   it('reviews only deliberate permissions on a first publication', () => {
     const result = review(null, {
       'pool.yaml': 'until_chapter: chapter_34\ninclude_perks: [wicked]\n',
-      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - slug: unbreakable\n        except: [{ tier: s-tier }]\n',
+      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - slug: unbreakable\n        except: [{ group: s-tier }]\n',
     });
     expect(result.firstPublication).toBe(true);
     expect(result.newlyAllowed.map((entry) => [entry.slug, entry.from, entry.killers])).toEqual([
@@ -145,31 +158,31 @@ killer:
 
     it('does not report a combination that an identical ban elsewhere still prohibits', () => {
       const result = review(
-        { 'general.yaml': COMBOS, 'tiers/s-tier.yaml': 'survivor:\n  combo_perks_ban: [[balanced_landing, lithe]]\n' },
+        { 'general.yaml': COMBOS, 'groups/s-tier.yaml': 'survivor:\n  combo_perks_ban: [[balanced_landing, lithe]]\n' },
         {
           'general.yaml': COMBOS.replace('    - [lithe, balanced_landing]\n  team', '    - perks: [lithe, balanced_landing]\n      except: [{ killer: the_nurse }, { killer: the_trapper }]\n  team'),
-          'tiers/s-tier.yaml': 'survivor:\n  combo_perks_ban: [[balanced_landing, lithe]]\n',
+          'groups/s-tier.yaml': 'survivor:\n  combo_perks_ban: [[balanced_landing, lithe]]\n',
         },
       );
       // The Nurse is in S Tier, which bans the same combination again.
       expect(result.relaxedCombos.map((combo) => [combo.kind, combo.killers])).toEqual([['survivor', ['the_trapper']]]);
     });
 
-    it('reports a tier move into a tier that is exempt from a combination ban', () => {
-      const moved = TIERS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
-      const general = COMBOS.replace('    - [eruption, deadlock]', '    - perks: [eruption, deadlock]\n      except: [{ tier: a-tier }]');
-      const result = review({ 'general.yaml': general }, { 'general.yaml': general, 'tiers/assignment.yaml': moved });
+    it('reports a group move into a group that is exempt from a combination ban', () => {
+      const moved = GROUPS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
+      const general = COMBOS.replace('    - [eruption, deadlock]', '    - perks: [eruption, deadlock]\n      except: [{ group: a-tier }]');
+      const result = review({ 'general.yaml': general }, { 'general.yaml': general, 'groups/assignment.yaml': moved });
       expect(result.relaxedCombos).toMatchObject([
-        { kind: 'killer', perks: ['deadlock', 'eruption'], killers: ['the_nurse'], details: [{ kind: 'exception', tier: 'a-tier' }, { kind: 'was_banned' }] },
+        { kind: 'killer', perks: ['deadlock', 'eruption'], killers: ['the_nurse'], details: [{ kind: 'exception', group: 'a-tier' }, { kind: 'was_banned' }] },
       ]);
-      expect(result.tierMoves).toMatchObject([{ killerSlug: 'the_nurse', relaxedRestrictions: 1 }]);
+      expect(result.groupChanges).toMatchObject([{ killerSlug: 'the_nurse', relaxedRestrictions: 1 }]);
       expect(result.acknowledgement.required).toBe(true);
     });
 
     it('lists newly banned combinations without requiring an acknowledgement', () => {
       const result = review(
         { 'general.yaml': COMBOS },
-        { 'general.yaml': COMBOS, 'tiers/s-tier.yaml': 'survivor:\n  team_combo_perks_ban: [[bond, kindred], [lithe, balanced_landing]]\n' },
+        { 'general.yaml': COMBOS, 'groups/s-tier.yaml': 'survivor:\n  team_combo_perks_ban: [[bond, kindred], [lithe, balanced_landing]]\n' },
       );
       // The second entry repeats a General ban: nothing changes for it.
       expect(result.newlyBannedCombos).toEqual([
@@ -179,8 +192,8 @@ killer:
           names: ['Bond', 'Kindred'],
           killers: ['the_nurse'],
           baseline: false,
-          causes: ['Banned by tiers/s-tier.yaml survivor.team_combo_perks_ban'],
-          details: [{ kind: 'banned', where: 'tiers/s-tier.yaml survivor.team_combo_perks_ban' }],
+          causes: ['Banned by groups/s-tier.yaml survivor.team_combo_perks_ban'],
+          details: [{ kind: 'banned', where: 'groups/s-tier.yaml survivor.team_combo_perks_ban' }],
         },
       ]);
       expect(result.relaxedCombos).toEqual([]);
@@ -190,7 +203,7 @@ killer:
 
     it('lists only combinations an exception lifts on a first publication', () => {
       const result = review(null, {
-        'general.yaml': COMBOS.replace('    - [eruption, deadlock]', '    - perks: [eruption, deadlock]\n      except: [{ tier: s-tier }]'),
+        'general.yaml': COMBOS.replace('    - [eruption, deadlock]', '    - perks: [eruption, deadlock]\n      except: [{ group: s-tier }]'),
       });
       expect(result.relaxedCombos.map((combo) => [combo.kind, combo.perks, combo.killers, combo.details[0]?.kind])).toEqual([
         ['killer', ['deadlock', 'eruption'], ['the_nurse'], 'exception'],
@@ -245,18 +258,18 @@ killer:
       expect(tightened.acknowledgement.required).toBe(false);
       const overruled = review(
         { 'general.yaml': LIMITS },
-        { 'general.yaml': LIMITS, 'tiers/s-tier.yaml': 'team_constraints:\n  item_type_caps: { med_kit: 3 }\n' },
+        { 'general.yaml': LIMITS, 'groups/s-tier.yaml': 'team_constraints:\n  item_type_caps: { med_kit: 3 }\n' },
       );
       expect(overruled.relaxedLimits).toEqual([]);
       expect(overruled.warnings.map((warning) => warning.code)).toEqual(['overruled_team_limit']);
     });
 
-    it('reports a tier move out of a stricter tier', () => {
-      const moved = TIERS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
-      const files = { 'general.yaml': LIMITS, 'tiers/s-tier.yaml': 'team_constraints:\n  item_type_caps: { med_kit: 0 }\n' };
-      const result = review(files, { ...files, 'tiers/assignment.yaml': moved });
+    it('reports a group move out of a stricter group', () => {
+      const moved = GROUPS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
+      const files = { 'general.yaml': LIMITS, 'groups/s-tier.yaml': 'team_constraints:\n  item_type_caps: { med_kit: 0 }\n' };
+      const result = review(files, { ...files, 'groups/assignment.yaml': moved });
       expect(result.relaxedLimits).toMatchObject([{ limit: 'item_type_cap', key: 'med_kit', from: 0, to: 1, killers: ['the_nurse'], baseline: false }]);
-      expect(result.tierMoves).toMatchObject([{ killerSlug: 'the_nurse', relaxedRestrictions: 1 }]);
+      expect(result.groupChanges).toMatchObject([{ killerSlug: 'the_nurse', relaxedRestrictions: 1 }]);
     });
 
     it('lists only per-perk caps above the maximum on a first publication', () => {

@@ -52,7 +52,7 @@ const LAYER_BADGE: Record<RuleLayer, string> = {
   catalog: 'border-slate-700 bg-slate-800/80 text-slate-300',
   pool: 'border-sky-500/40 bg-sky-950/50 text-sky-300',
   general: 'border-violet-500/40 bg-violet-950/50 text-violet-300',
-  tier: 'border-amber-500/40 bg-amber-950/50 text-amber-300',
+  group: 'border-amber-500/40 bg-amber-950/50 text-amber-300',
   killer: 'border-rose-500/40 bg-rose-950/50 text-rose-300',
   hotfix: 'border-fuchsia-500/40 bg-fuchsia-950/50 text-fuchsia-300',
 };
@@ -782,7 +782,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                               </span>{' '}
                               {check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check)}
                               {check.exception &&
-                                ` (${check.exception.killer ?? (check.exception.tier ? t('review.target.tier', { tier: check.exception.tier }) : t('review.target.everyone'))})`}
+                                ` (${check.exception.killer ?? (check.exception.group ? t('review.target.group', { group: check.exception.group }) : t('review.target.everyone'))})`}
                             </li>
                           ))}
                         </ul>

@@ -1,4 +1,4 @@
-# Ready by Daylight — Multi-File YAML Balancing Schema (`v2`)
+# Ready by Daylight — Multi-File YAML Balancing Schema (`v3`)
 
 This document defines the human-readable, Git-manageable multi-file YAML schema used by organizers, the local sandbox, the `rbd` CLI, the MCP servers (Remote MCP and local stdio), and the Production compiler. [Balancing rules for tournament organizers](balancing-rules.md) explains the rules in plain terms; this document is the file reference.
 
@@ -6,12 +6,12 @@ This document defines the human-readable, Git-manageable multi-file YAML schema 
 
 ## 1. Design Principles
 
-1. **One File = One Semantic Scope:** The locked catalog version, the pool, general rules, tier assignments, individual tier definitions, per-killer rules, and changelog entries live in separate, small, diff-friendly files.
+1. **One File = One Semantic Scope:** The locked catalog version, the pool, general rules, group assignments, individual group rules, per-killer rules, and changelog entries live in separate, small, diff-friendly files.
 2. **Human-Readable Canonical Slugs:** Entities are referenced by stable snake_case slugs (`dead_hard`, `sprint_burst`, `scourge_hook_pain_resonance`, `the_nurse`, `med_kit`, `gel_dressings`), never opaque numeric IDs. The compiler also provides fuzzy "did you mean" diagnostics if an organizer writes a display name or typo.
 3. **Comment-Preserving Edits:** Organizers document *why* a rule or an exception exists with standard `# YAML comments`. Programmatic mutations via MCP use the YAML CST (`yaml.parseDocument`), so comments remain intact.
 4. **Every Applicable Restriction Must Pass:**
    ```text
-   locked catalog -> pool.yaml -> general.yaml -> tiers/<tier>.yaml -> killers/<killer>.yaml -> (optional production hotfix)
+   locked catalog -> pool.yaml -> general.yaml -> every groups/<group>.yaml of the killer -> killers/<killer>.yaml -> (optional production hotfix)
    ```
    An entity is usable in a matchup only if it is in the locked catalog and in the pool, and **every** applicable scope allows it. One active ban is enough to prohibit it. A later scope never lifts an earlier ban: a ban is lifted only by an **exception recorded on that ban**.
 5. **Optional Localization for Free Text:** Any note or text field (`LocalizedText`) accepts either a plain string (`"No facecamping."`) or a locale map (`{ en: "No facecamping.", ja: "フェイスキャンプ禁止。" }`).
@@ -25,8 +25,8 @@ my-balancing/
 ├── manifest.yaml                # Required: identity, locked catalog version, visibility defaults
 ├── pool.yaml                    # Optional: content the event has adopted
 ├── general.yaml                 # Required: team limits and restrictions for every match
-├── tiers/
-│   ├── assignment.yaml          # Optional: tier order, labels, killer -> tier assignments
+├── groups/
+│   ├── assignment.yaml          # Optional: group labels, exclusive sets, group -> killers
 │   ├── s-tier.yaml              # Optional: extra restrictions for killers in 's-tier'
 │   └── ...
 ├── killers/
@@ -38,7 +38,7 @@ my-balancing/
     └── v1.1.0.ja.md
 ```
 
-Only `manifest.yaml` and `general.yaml` are strictly required; every other file is optional so a small tournament can start with 2 files while a major league can split every tier and killer cleanly.
+Only `manifest.yaml` and `general.yaml` are strictly required; every other file is optional so a small tournament can start with 2 files while a major league can split every group and killer cleanly.
 
 ---
 
@@ -47,7 +47,7 @@ Only `manifest.yaml` and `general.yaml` are strictly required; every other file 
 ### 3.1 `manifest.yaml`
 
 ```yaml
-schema_version: 2
+schema_version: 3
 slug: dbdl-season-12
 name:
   en: "DBDLeague Season 12"
@@ -59,13 +59,13 @@ description:
 # Default public presentation policy (can also be toggled in Production UI)
 visibility:
   show_general_rules: true
-  show_tiers: false              # If false, players only see flattened per-killer effective rules
-  show_tier_assignments: false
+  show_groups: false             # If false, players only see flattened per-killer effective rules
   show_killer_overrides: true
   allow_data_download: false     # Whether visitors can download the raw YAML (with its comments) and IR
 ```
 
-- `schema_version` must be `2`. Files in the v1 format (`mode`, `ban`, `allow`, `replace_combo_bans`) are rejected with a hint to the v2 key.
+- `schema_version` must be `3`. Keys of older formats (v2: `tiers/`, `tier`, `tiers`, `show_tiers`, `show_tier_assignments`; v1: `mode`, `ban`, `allow`, `replace_combo_bans`) are rejected with a hint to the current key.
+- With `show_groups: false`, group names and slugs are also blanked out in public notes and changelogs. The names are matched as words, so a group named with an everyday term hides that term there too.
 - `catalog_version` locks the ruleset to one version of the game catalog: the compiler ignores catalog entries added after it, so a later catalog release cannot change an existing ruleset. An unknown version is an `unknown_catalog_version` error; a newer available version is reported as `catalog_update_available` (a warning).
 
 ---
@@ -111,7 +111,7 @@ include_maps: []
 
 ### 3.3 Restriction blocks
 
-`general.yaml`, tier files and killer files restrict a category with a **block**. A block holds at most one list, plus optional rarity bans:
+`general.yaml`, group files and killer files restrict a category with a **block**. A block holds at most one list, plus optional rarity bans:
 
 ```yaml
 perks:
@@ -119,7 +119,7 @@ perks:
     - adrenaline                 # Decides endgames on its own
     - slug: unbreakable          # An entry with exceptions
       except:
-        - tier: s-tier           # Counterplay to slugging by highly mobile killers
+        - group: s-tier           # Counterplay to slugging by highly mobile killers
         - killer: the_spirit
 ```
 
@@ -130,7 +130,7 @@ items:
     - flashlight
   except:                        # Unlisted entries this whitelist permits for some matchups
     - slug: emergency_med_kit
-      tier: s-tier
+      group: s-tier
 ```
 
 ```yaml
@@ -152,7 +152,9 @@ power_addons:
 
 - A block with both `blacklist` and `whitelist` is a `conflicting_rule` error. An empty `whitelist` bans the whole category (warning `empty_whitelist`).
 - `except` outside a whitelist block is an `invalid_exception` error.
-- **Exception targets** depend on the file: a restriction in `general.yaml` may name a `killer` or a `tier`; a restriction in a tier file may name a `killer` (an exception for a killer outside the tier never applies and is reported as `unused_exception`); restrictions in killer files take no exceptions (edit the killer's own rule instead). A rarity exception names the exempt `slug`, optionally with a target.
+- **Exception targets** depend on the file: a restriction in `general.yaml` may name a `killer` or a `group`; a restriction in a group file may name a `killer` or **another** `group`, which spares the killers both groups share (its own group is an `invalid_exception` error, and an exception that no member of the group can use is reported as `unused_exception`); restrictions in killer files take no exceptions (edit the killer's own rule instead). A rarity exception names the exempt `slug`, optionally with a target.
+- A `group` exception covers every member of the group, whatever other groups the killer is in.
+- When lists of several files together ban every entry of a category for a killer, although none does alone, a `category_fully_banned` warning names them.
 - A whitelist entry that another scope bans, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
 
 **Combination bans** accumulate across every applicable scope. Each entry is a list of perks, or a map with exceptions:
@@ -162,7 +164,7 @@ combo_perks_ban:
   - [for_the_people, buckle_up]          # Instant pick-up with Endurance
   - perks: [pop_goes_the_weasel, eruption]
     except:
-      - tier: c-tier
+      - group: c-tier
 ```
 
 ---
@@ -207,47 +209,60 @@ killer:
       - hex_no_one_escapes_death
       - slug: corrupt_intervention
         except:
-          - tier: c-tier
+          - group: c-tier
   combo_perks_ban:
     - [scourge_hook_pain_resonance, grim_embrace]
   offerings:
     whitelist: [sacrificial_ward]
 ```
 
-`killer.power_addons` is not allowed here. Power add-ons belong to individual killers, so only tier files (§3.6) and killer files (§3.7) can restrict them; in `general.yaml` the key is a `misplaced_key` error.
+`killer.power_addons` is not allowed here. Power add-ons belong to individual killers, so only group files (§3.6) and killer files (§3.7) can restrict them; in `general.yaml` the key is a `misplaced_key` error.
 
 ---
 
-### 3.5 `tiers/assignment.yaml` (Killer-to-Tier Mapping)
+### 3.5 `groups/assignment.yaml` (Killer Groups)
 
 ```yaml
-tiers:
+groups:
   - slug: s-tier
     name: { en: "S Tier", ja: "Sティア" }
     color: "#ef4444"
   - slug: c-tier
     name: { en: "C Tier", ja: "Cティア" }
     color: "#22c55e"
+  - slug: high-mobility
+    name: { en: "High Mobility", ja: "高機動" }
 
-# Every killer can be assigned to at most one tier. Killers without a tier skip the tier check.
+# Optional: a killer can be in at most one group of each set.
+exclusive:
+  - [s-tier, c-tier]
+
+# A killer may be listed in several groups. Killers without a group skip the group check.
 assignments:
   s-tier:
     - the_nurse
     - the_blight
   c-tier:
-    - the_trapper
+    - the_wraith
+  high-mobility:
+    - the_nurse
+    - the_wraith
 ```
 
-A tier exception (`tier: s-tier` on a General restriction) follows the tier's membership: moving a killer to another tier changes which exceptions apply to it. The publication review lists tier moves with the number of entries each one newly allows or prohibits.
+- A killer follows the rules of **every** group it is in. The order of `groups` is only for display: no group overrides or includes another.
+- `exclusive` holds sets of two or more declared groups. A killer in two groups of one set is an `exclusive_group_conflict` error. This catches a killer added to its new tier but not removed from the old one.
+- Listing a killer twice in one group is a `duplicate_group_assignment` error. A killer can be in at most 20 groups (`too_many_groups`).
+
+A group exception (`group: s-tier`) follows the group's membership: adding a killer to a group or removing it changes which exceptions apply to it, so joining a group can also allow something. The publication review lists the groups each killer joined and left, with the number of entries its changes newly allow or prohibit.
 
 ---
 
-### 3.6 `tiers/<tier-slug>.yaml` (Per-Tier Restrictions)
+### 3.6 `groups/<group-slug>.yaml` (Per-Group Restrictions)
 
-Adds restrictions for every killer assigned to `<tier-slug>`. It cannot lift a General ban; record that as an exception on the General restriction.
+Adds restrictions for every killer in `<group-slug>`. It cannot lift a ban of `general.yaml` or of another group; record that as an exception on the restriction itself.
 
 ```yaml
-tier: s-tier
+group: s-tier
 notes:
   en: "Strictest killer slowdown restrictions."
 
@@ -261,7 +276,8 @@ killer:
       - grim_embrace
       - slug: pop_goes_the_weasel
         except:
-          - killer: the_blight   # Exceptions here name killers of this tier, never a tier
+          - killer: the_blight   # One killer of this group...
+          - group: high-mobility # ...or every killer it shares with another group
   power_addons:
     ban_rarities: [very_rare, ultra_rare]
 ```
@@ -332,17 +348,17 @@ title: "ミッドシーズン：ナースおよびSティア調整"
 
 ## 4. Rule Resolution
 
-For every killer $K$ (with tier $T$, if any) and every category:
+For every killer $K$ (with groups $G_1 … G_n$, if any) and every category:
 
 1. **Locked catalog.** Only entities of the catalog version named by `catalog_version` exist. A reference to anything else is an error.
 2. **Pool.** Entities outside the pool are `out_of_pool`. No restriction, exception or whitelist entry can change that; referencing one is an `out_of_pool_reference` warning.
 3. **Restrictions.** The entity must pass every applicable check, in any order:
-   - each list (`blacklist` or `whitelist`) and each `ban_rarities` entry in `general.yaml`, in `tiers/<T>.yaml` and in `killers/<K>.yaml`;
+   - each list (`blacklist` or `whitelist`) and each `ban_rarities` entry in `general.yaml`, in `groups/<G>.yaml` for every group $G$ of the killer, and in `killers/<K>.yaml`;
    - the emergency hotfix, if one is active. Exceptions never lift a hotfix ban.
 
-   A check is skipped when an exception recorded on it covers the matchup (`killer: K`, or `tier: T`). A scope without a rule for the category adds no check, and a missing rule never clears an earlier ban.
+   A check is skipped when an exception recorded on it covers the matchup (`killer: K`, or `group: G` for any group of the killer). A scope without a rule for the category adds no check, and a missing rule never clears an earlier ban.
 4. **Combination bans** accumulate from every applicable scope, minus those whose exceptions cover the matchup.
-5. **Team constraints** can only tighten. Each scope first resolves its own per-perk caps: its `perk_repetition_overrides` entry for the perk, otherwise its own `max_perk_repetition`. Across General, Tier and Killer, the **strictest** value of every key then holds: `max_perk_repetition`, each per-perk cap and each `item_type_caps` entry. A scope that leaves a key out adds no limit for it. So an override can loosen its own scope's maximum (General `max_perk_repetition: 1` with `borrowed_time: 2`), but never a stricter limit set by another scope: a tier with `max_perk_repetition: 1` and no override caps Borrowed Time at 1 for its killers. A value looser than a parent scope's has no effect and is reported as `overruled_team_limit`.
+5. **Team constraints** can only tighten. Each scope first resolves its own per-perk caps: its `perk_repetition_overrides` entry for the perk, otherwise its own `max_perk_repetition`. Across General, every Group and Killer, the **strictest** value of every key then holds: `max_perk_repetition`, each per-perk cap and each `item_type_caps` entry. A scope that leaves a key out adds no limit for it. So an override can loosen its own scope's maximum (General `max_perk_repetition: 1` with `borrowed_time: 2`), but never a stricter limit set by another scope: a group with `max_perk_repetition: 1` and no override caps Borrowed Time at 1 for its killers. A value looser than a broader scope's (General for groups; General and groups for a killer) has no effect and is reported as `overruled_team_limit`. Groups are not compared with each other.
 6. **Survivor equipment** is judged by the killer the survivors face; **killer equipment** by the killer being played. Builds without a chosen opponent use the General rules only.
 
 ### Provenance
@@ -357,7 +373,7 @@ Before a version goes live, the server compares it with the live version **inclu
 
 - content that becomes allowed, per matchup, with the exceptions, pool inclusions or withdrawn hotfix bans that allow it;
 - **restrictions relaxed**, listed apart from individual unlocks: combination bans no longer in force for some matchups (individual survivor, survivor team and killer combinations are kept apart; a combination still banned by an identical entry in another scope is not listed), and team limits that become looser (`max_perk_repetition`, per-perk caps, item and tag caps). A lifted combination ban relaxes only that restriction: each perk still follows its own rules;
-- content that becomes prohibited, combination bans newly in force, exceptions added and removed, pool inclusions, tier moves and catalog changes;
+- content that becomes prohibited, combination bans newly in force, exceptions added and removed, pool inclusions, group changes and catalog changes;
 - warnings that call for review.
 
 A first publication lists only what exceptions and pool inclusions allow, combination bans that exceptions lift, and per-perk caps set above the maximum. Whenever something becomes newly allowed or a restriction is relaxed, publishing requires **one acknowledgement of both lists**: every publishing path (web upload, hotfix, temporary events) refuses with `409 review_acknowledgement_required`, and GitHub sync holds the change as *awaiting approval*, and the review until the request carries `acknowledgeNewlyAllowed` set to the review's token. The token identifies the reviewed lists, so any change to them requires a new acknowledgement. `rbd review <liveDir> <dir>` prints the same review locally.

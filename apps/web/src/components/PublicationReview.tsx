@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { getCatalog, resolveEntityName } from '@rbd/catalog';
-import type { PublicationReview, ReviewCause, ReviewComboRelaxation, ReviewEntry, ReviewLimitRelaxation } from '@rbd/core';
+import { groupChangeLabel, type PublicationReview, type ReviewCause, type ReviewComboRelaxation, type ReviewEntry, type ReviewLimitRelaxation } from '@rbd/core';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useDialog } from '../lib/useDialog';
@@ -38,8 +38,8 @@ function useCauseText(locale: string) {
       case 'exception': {
         const target = cause.killer
           ? killerLabel(cause.killer, locale)
-          : cause.tier
-            ? t('review.target.tier', { tier: cause.tier })
+          : cause.group
+            ? t('review.target.group', { group: cause.group })
             : t('review.target.everyone');
         return t('review.cause.exception', { target, where: cause.where });
       }
@@ -256,7 +256,7 @@ export function PublicationReviewPanel({
 }: PublicationReviewPanelProps): React.JSX.Element {
   const { t } = useI18n();
   const exception = (e: PublicationReview['exceptions']['added'][number]) =>
-    `${e.file} ${e.restriction}${e.killer ? ` → ${killerLabel(e.killer, locale)}` : ''}${e.tier ? ` → ${t('review.target.tier', { tier: e.tier })}` : ''}`;
+    `${e.file} ${e.restriction}${e.killer ? ` → ${killerLabel(e.killer, locale)}` : ''}${e.group ? ` → ${t('review.target.group', { group: e.group })}` : ''}`;
   const lists: [string, string[]][] = [
     [t('review.exceptionsAdded', { count: review.exceptions.added.length }), review.exceptions.added.map(exception)],
     [t('review.exceptionsRemoved', { count: review.exceptions.removed.length }), review.exceptions.removed.map(exception)],
@@ -269,12 +269,11 @@ export function PublicationReviewPanel({
       review.poolInclusions.removed.map(({ category, slug }) => `${category}: ${slug}`),
     ],
     [
-      t('review.tierMoves'),
-      review.tierMoves.map((move) =>
-        t('review.tierMove', {
+      t('review.groupChanges'),
+      review.groupChanges.map((move) =>
+        t('review.groupChange', {
           killer: killerLabel(move.killerSlug, locale),
-          from: move.fromTier ?? t('review.noTier'),
-          to: move.toTier ?? t('review.noTier'),
+          groups: groupChangeLabel(move),
           allowed: move.newlyAllowed,
           prohibited: move.newlyProhibited,
           relaxed: move.relaxedRestrictions ?? 0,

@@ -15,6 +15,7 @@ export * from './paths.js';
 export * from './scaffold.js';
 export * from './schema.js';
 export * from './types.js';
+export { coversMatchup, type Matchup } from './util.js';
 export * from './validator.js';
 export * from './visibility.js';
 export * from './catalog-lock.js';

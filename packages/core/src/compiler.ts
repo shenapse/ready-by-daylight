@@ -10,7 +10,7 @@ import {
   type ComboRule,
   type CompiledKiller,
   type CompiledRuleset,
-  type CompiledTier,
+  type CompiledGroup,
   type CompileResult,
   type EffectiveRules,
   type EffectiveScope,
@@ -24,18 +24,17 @@ import {
   type ValidationDiagnostic,
   type VisibilityPolicy,
 } from './types.js';
-import { comboKey, compareStrings, lookup, sortedRecord } from './util.js';
+import { comboKey, compareStrings, coversMatchup, groupMemberships, lookup, type Matchup, sortedRecord } from './util.js';
 
 export interface CompileOptions {
   catalog?: GameCatalog;
   hotfix?: HotfixOverlay;
 }
 
-/** Applied when `manifest.yaml` omits a flag: hide tier structure and raw data unless opted in. */
+/** Applied when `manifest.yaml` omits a flag: hide groups and raw data unless opted in. */
 export const DEFAULT_VISIBILITY: VisibilityPolicy = {
   showGeneralRules: true,
-  showTiers: false,
-  showTierAssignments: false,
+  showGroups: false,
   showKillerOverrides: true,
   allowDataDownload: false,
 };
@@ -47,9 +46,9 @@ export const UNRESTRICTED_PERK_REPETITION = 4;
  * Compiles a workspace into its effective per-killer rules.
  *
  * An entity is allowed in a matchup when it is in the locked catalog and the pool and passes every
- * restriction that applies: `general.yaml`, the killer's tier file, the killer file and the hotfix.
- * A single active ban prohibits it. An exception lifts only the restriction it is recorded on, and
- * nothing lifts a hotfix ban.
+ * restriction that applies: `general.yaml`, the file of every group the killer belongs to, the
+ * killer file and the hotfix. The order of groups never matters. A single active ban prohibits it.
+ * An exception lifts only the restriction it is recorded on, and nothing lifts a hotfix ban.
  */
 export function compileRuleset(
   files: BalancingFileMap,
@@ -79,14 +78,22 @@ const HOTFIX_BANS: Record<RuleCategory, keyof HotfixOverlay> = {
 
 type Manifest = NonNullable<ParsedWorkspace['manifest']>['data'];
 
-/** The matchup being decided: exceptions name a killer or a tier. */
-interface Matchup {
-  killer?: string;
-  tier?: string;
+interface EmptiedCategory {
+  category: RuleCategory;
+  /** One ban of every file involved, General first and the killer file last. */
+  checks: RestrictionCheck[];
+  killers: Set<string>;
 }
 
-const covers = ({ killer, tier }: RuleException, matchup: Matchup): boolean =>
-  killer !== undefined ? killer === matchup.killer : tier !== undefined ? tier === matchup.tier : true;
+const CATEGORY_LABELS: Record<RuleCategory, string> = {
+  survivor_perks: 'survivor perks',
+  killer_perks: 'killer perks',
+  survivor_items: 'items',
+  survivor_item_addons: 'item add-ons',
+  killer_power_addons: 'power add-ons',
+  survivor_offerings: 'survivor offerings',
+  killer_offerings: 'killer offerings',
+};
 
 /** Analysis warnings are capped so that a large ruleset cannot flood the list. */
 const MAX_ANALYSIS_WARNINGS = 100;
@@ -105,13 +112,13 @@ class Compiler {
 
   compile(manifest: Manifest, general: AuthoredScope): CompiledRuleset {
     const { workspace, catalog, hotfix } = this;
-    const tiers = this.#tiers();
-    const tierOf = new Map(tiers.flatMap((tier) => tier.killerSlugs.map((k) => [k, tier.slug])));
+    const groups = this.#groups();
+    const groupsOf = groupMemberships(groups);
     const visibility = manifest.visibility ?? {};
 
     return {
       kind: 'compiled',
-      schemaVersion: 2,
+      schemaVersion: 3,
       catalogVersion: catalog.version,
       slug: manifest.slug,
       name: manifest.name,
@@ -119,9 +126,7 @@ class Compiler {
       version: workspace.changelog[0]?.version,
       visibility: {
         showGeneralRules: visibility.show_general_rules ?? DEFAULT_VISIBILITY.showGeneralRules,
-        showTiers: visibility.show_tiers ?? DEFAULT_VISIBILITY.showTiers,
-        showTierAssignments:
-          visibility.show_tier_assignments ?? DEFAULT_VISIBILITY.showTierAssignments,
+        showGroups: visibility.show_groups ?? DEFAULT_VISIBILITY.showGroups,
         showKillerOverrides:
           visibility.show_killer_overrides ?? DEFAULT_VISIBILITY.showKillerOverrides,
         allowDataDownload: visibility.allow_data_download ?? DEFAULT_VISIBILITY.allowDataDownload,
@@ -131,22 +136,22 @@ class Compiler {
         ...general.rules,
         notes: hotfix?.globalNotesOverride ?? general.rules.notes,
       },
-      baseline: this.#effectiveScope([general], {}),
-      tiers,
+      baseline: this.#effectiveScope([general], { groups: [] }),
+      groups,
       killers: Object.fromEntries(
         Object.keys(catalog.killers)
           .sort(compareStrings)
-          .map((slug) => [slug, this.#killer(slug, general, tierOf.get(slug))]),
+          .map((slug) => [slug, this.#killer(slug, general, groupsOf.get(slug) ?? [])]),
       ),
       changelog: workspace.changelog,
       hotfix,
     };
   }
 
-  #tiers(): CompiledTier[] {
+  #groups(): CompiledGroup[] {
     const assignment = this.workspace.assignment?.data;
-    return (assignment?.tiers ?? []).map(({ slug, name, color }) => ({
-      ...(this.workspace.tiers.get(slug)?.rules ?? {
+    return (assignment?.groups ?? []).map(({ slug, name, color }) => ({
+      ...(this.workspace.groups.get(slug)?.rules ?? {
         rules: {},
         survivorCombos: [],
         survivorTeamCombos: [],
@@ -159,22 +164,22 @@ class Compiler {
     }));
   }
 
-  #killer(slug: string, general: AuthoredScope, tierSlug: string | undefined): CompiledKiller {
-    const tier = tierSlug === undefined ? undefined : this.workspace.tiers.get(tierSlug);
+  #killer(slug: string, general: AuthoredScope, groupSlugs: string[]): CompiledKiller {
+    const groups = groupSlugs.map((group) => this.workspace.groups.get(group));
     const killer = this.workspace.killers.get(slug);
-    const layers = [general, tier, killer?.scope].filter((layer) => layer !== undefined);
+    const layers = [general, ...groups, killer?.scope].filter((layer) => layer !== undefined);
     const provenance = this.#killerProvenance(slug);
     return {
       killerSlug: slug,
       status: provenance.status,
       provenance,
-      tierSlug,
+      groupSlugs,
       antiFacecampPermitted: killer?.doc.data.anti_facecamp_permitted ?? false,
       notes: killer?.doc.data.notes,
       mapsRestricted: (killer?.doc.data.maps?.length ?? 0) > 0,
       maps: this.#maps(slug),
       overrides: killer?.scope.rules,
-      ...this.#effectiveScope(layers, { killer: slug, tier: tierSlug }),
+      ...this.#effectiveScope(layers, { killer: slug, groups: groupSlugs }),
     };
   }
 
@@ -253,15 +258,15 @@ class Compiler {
   ): EffectiveRules {
     const layers = allLayers.filter((layer) => layer.rules.rules[category]);
     const owner = category === 'killer_power_addons' ? matchup.killer : undefined;
-    // Only exceptions that name this killer or its tier make its result differ from its tier's.
+    // Only exceptions that name this killer or one of its groups can make killers with the same files differ.
     const applying = layers.flatMap((layer) => {
       const block = layer.rules.rules[category]!;
       const targeted = [
         ...block.blacklist.flatMap((entry) => entry.except),
         ...block.whitelistExceptions,
         ...block.banRarities.flatMap((ban) => ban.except),
-      ].filter((exception) => (exception.killer ?? exception.tier) !== undefined);
-      return targeted.filter((exception) => covers(exception, matchup)).map((exception) => `${layer.file}:${exception.killer ?? ''}:${exception.tier ?? ''}`);
+      ].filter((exception) => (exception.killer ?? exception.group) !== undefined);
+      return targeted.filter((exception) => coversMatchup(exception, matchup)).map((exception) => `${layer.file}:${exception.killer ?? ''}:${exception.group ?? ''}`);
     });
     const key = [category, owner, ...layers.map((layer) => layer.file), ...new Set(applying)].join('|');
     let rules = this.#resolved.get(key);
@@ -297,12 +302,12 @@ class Compiler {
       exceptPath: YamlPath,
       applies: (exception: RuleException) => boolean,
     ): AppliedException | undefined => {
-      const index = exceptions.findIndex((exception) => applies(exception) && covers(exception, matchup));
+      const index = exceptions.findIndex((exception) => applies(exception) && coversMatchup(exception, matchup));
       if (index < 0) return undefined;
       const exception = exceptions[index]!;
       const at = [...exceptPath, index];
       this.#usedExceptions.add(`${file}#${at.join('.')}`);
-      const key = exception.killer !== undefined ? 'killer' : exception.tier !== undefined ? 'tier' : 'slug';
+      const key = exception.killer !== undefined ? 'killer' : exception.group !== undefined ? 'group' : 'slug';
       return {
         ...exception,
         path: at,
@@ -421,7 +426,7 @@ class Compiler {
     for (const layer of layers) {
       const path: YamlPath = layer.comboPaths[kind];
       layer.rules[kind].forEach((combo, index) => {
-        const exception = combo.except.findIndex((candidate) => covers(candidate, matchup));
+        const exception = combo.except.findIndex((candidate) => coversMatchup(candidate, matchup));
         if (exception >= 0) {
           this.#usedExceptions.add(`${layer.file}#${[...path, index, 'except', exception].join('.')}`);
           return;
@@ -450,7 +455,7 @@ class Compiler {
     const sources = new Map<string, YamlSource>();
     const scopes = [
       this.workspace.general,
-      ...this.workspace.tiers.values(),
+      ...this.workspace.groups.values(),
       ...[...this.workspace.killers.values()].map(({ scope }) => scope),
     ].filter((scope) => scope !== undefined);
     for (const scope of scopes) sources.set(scope.file, scope.source);
@@ -464,6 +469,7 @@ class Compiler {
     }
     const ineffective = new Map<string, Finding>();
     const overruled = new Map<string, Finding>();
+    const emptied = new Map<string, EmptiedCategory>();
     const note = (
       findings: Map<string, Finding>,
       file: string,
@@ -482,7 +488,6 @@ class Compiler {
       for (const check of remaining) finding.remaining.add(describeCheck(check));
     };
 
-    const seen = new Set<EffectiveRules>();
     for (const killer of Object.values(ruleset.killers)) {
       if (killer.status === 'out_of_pool') continue;
       for (const category of RULE_CATEGORIES) {
@@ -498,7 +503,7 @@ class Compiler {
             }
           }
         }
-        seen.add(rules);
+        this.#noteFullyBanned(emptied, category, rules, killer.killerSlug);
       }
     }
 
@@ -519,6 +524,12 @@ class Compiler {
       push(finding.file, finding.path, 'whitelist_entry_banned', `"${finding.slug}" is on this whitelist, but stays banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Check whether an exception was intended.`);
     }
 
+    // Whitelists of several scopes intersect, so together they can leave nothing to choose from.
+    for (const { category, checks, killers } of emptied.values()) {
+      const { file, path } = checks.at(-1)!;
+      push(file, path!, 'category_fully_banned', `No ${CATEGORY_LABELS[category]} are left for ${killerNames(killers)}: ${[...new Set(checks.map(describeCheck))].join('; ')} together prohibit every one, although no single file does. Check how these rules overlap.`);
+    }
+
     // Team limits only tighten: a looser value than another applicable scope's has no effect there.
     for (const limit of this.#overruledLimits.values()) {
       push(
@@ -530,13 +541,21 @@ class Compiler {
     }
 
     // Exceptions that never lift anything.
-    const assigned = new Map(ruleset.tiers.flatMap((tier) => tier.killerSlugs.map((k) => [k, tier.slug])));
+    const membersOf = new Map(ruleset.groups.map((group) => [group.slug, new Set(group.killerSlugs)]));
+    const overlaps = (a: string, b: string) => {
+      const others = membersOf.get(b);
+      return [...(membersOf.get(a) ?? [])].some((killer) => others?.has(killer));
+    };
     for (const scope of scopes) {
       const unused = (exception: RuleException, path: YamlPath, hint?: string) => {
         if (this.#usedExceptions.has(`${scope.file}#${path.join('.')}`)) return;
         let why = hint ?? 'nothing it covers is prohibited by this rule';
-        if (scope.layer === 'tier' && exception.killer && assigned.get(exception.killer) !== scope.file.replace(/^tiers\/|\.yaml$/g, '')) {
-          why = `${exception.killer} is not assigned to this tier`;
+        if (scope.group !== undefined) {
+          if (exception.killer !== undefined && !membersOf.get(scope.group)?.has(exception.killer)) {
+            why = `${exception.killer} is not assigned to this group`;
+          } else if (exception.group !== undefined && !overlaps(scope.group, exception.group)) {
+            why = `no killer belongs to both "${scope.group}" and "${exception.group}"`;
+          }
         }
         push(scope.file, path, 'unused_exception', `This exception has no effect: ${why}.`);
       };
@@ -578,6 +597,37 @@ class Compiler {
       (a, b) => compareStrings(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0),
     );
   }
+
+  /** Records a category whose every entry is banned by several files, none of which bans them all. */
+  #noteFullyBanned(
+    emptied: Map<string, EmptiedCategory>,
+    category: RuleCategory,
+    rules: EffectiveRules,
+    killer: string,
+  ): void {
+    if (rules.allowed.length > 0 || rules.banned.length === 0) return;
+    /** File -> how many entries it bans, and one of the bans. */
+    const files = new Map<string, { count: number; check: RestrictionCheck }>();
+    for (const slug of rules.banned) {
+      const banning = (rules.provenance?.[slug]?.checks ?? []).filter((check) => check.outcome === 'banned');
+      for (const file of new Set(banning.map((check) => check.file))) {
+        const entry = files.get(file) ?? { count: 0, check: banning.find((check) => check.file === file)! };
+        entry.count++;
+        files.set(file, entry);
+      }
+    }
+    if ([...files.values()].some(({ count }) => count === rules.banned.length)) return;
+    // A hotfix is deliberate and temporary; it is no reason to change the files.
+    if (files.has(HOTFIX_FILE)) return;
+    const rank = ({ layer }: RestrictionCheck) => ['general', 'group', 'killer'].indexOf(layer);
+    const checks = [...files.values()]
+      .map(({ check }) => check)
+      .sort((a, b) => rank(a) - rank(b) || compareStrings(a.file, b.file));
+    const key = [category, ...checks.map((check) => check.file)].join('|');
+    const found = emptied.get(key);
+    if (found) found.killers.add(killer);
+    else emptied.set(key, { category, checks, killers: new Set([killer]) });
+  }
 }
 
 const catalogDefault = (): RuleProvenance => ({
@@ -593,8 +643,8 @@ function verdict(checks: RestrictionCheck[]): RuleProvenance {
   if (ban) return { status: 'banned', layer: ban.layer, file: ban.file, reason: ban.reason, checks };
   const exempt = checks.findLast((check) => check.outcome === 'exempt');
   if (exempt) {
-    const { killer, tier, slug } = exempt.exception ?? {};
-    const who = killer ?? (tier ? `tier ${tier}` : slug ? `"${slug}"` : 'this matchup');
+    const { killer, group, slug } = exempt.exception ?? {};
+    const who = killer ?? (group ? `group ${group}` : slug ? `"${slug}"` : 'this matchup');
     return {
       status: 'allowed',
       layer: exempt.layer,
@@ -647,7 +697,7 @@ interface OverruledLimit {
 /**
  * Team limits can only tighten. Each scope first resolves its own per-perk caps (its override for
  * the perk, otherwise its own `max_perk_repetition`); across scopes the strictest value of every
- * key holds, so no tier or killer file can loosen a General limit, and no override can bypass a
+ * key holds, so no group or killer file can loosen a General limit, and no override can bypass a
  * stricter `max_perk_repetition` set by another scope.
  */
 function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: OverruledLimit) => void): EffectiveTeamConstraints {
@@ -658,13 +708,15 @@ function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: Overruled
     for (const candidate of candidates) if (!best || candidate.value < best.value) best = candidate;
     return best;
   };
-  const report = (candidates: Binding[], best: Binding | undefined, at: (binding: Binding) => string[]) => {
-    if (!overruled || !best) return;
-    const order = (binding: Binding) => layers.indexOf(binding.layer);
-    for (const candidate of candidates) {
-      // A more specific scope tightening a parent limit is the normal case; only report the reverse.
-      if (candidate.value > best.value && order(candidate) > order(best)) {
-        overruled({ file: candidate.layer.file, path: ['team_constraints', ...at(candidate)], value: candidate.value, effective: best.value, by: `${best.layer.file} team_constraints.${best.path.join('.')}` });
+  // A more specific scope tightening a broader limit is the normal case, and groups are independent
+  // of each other: only a limit looser than one of a broader scope is reported.
+  const rank = ({ layer }: Binding) => ({ general: 0, group: 1, killer: 2 })[layer.layer];
+  const report = (authoredLimits: Binding[], all: Binding[] = authoredLimits) => {
+    if (!overruled) return;
+    for (const limit of authoredLimits) {
+      const broader = strictest(all.filter((other) => rank(other) < rank(limit)));
+      if (broader && limit.value > broader.value) {
+        overruled({ file: limit.layer.file, path: ['team_constraints', ...limit.path], value: limit.value, effective: broader.value, by: `${broader.layer.file} team_constraints.${broader.path.join('.')}` });
       }
     }
   };
@@ -683,7 +735,7 @@ function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: Overruled
     return value === undefined ? [] : [{ value, layer, path: ['max_perk_repetition'] }];
   });
   const max = strictest(maxima);
-  report(maxima, max, (binding) => binding.path);
+  report(maxima);
   if (max) trace(['max_perk_repetition'], max);
   const maxPerkRepetition = max?.value ?? UNRESTRICTED_PERK_REPETITION;
 
@@ -699,11 +751,7 @@ function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: Overruled
     });
     const cap = strictest(caps)!;
     // Only overrides are reported here: a looser max_perk_repetition is reported once, above.
-    report(
-      caps.filter((binding) => binding.path[0] === 'perk_repetition_overrides'),
-      cap,
-      (binding) => binding.path,
-    );
+    report(caps.filter((binding) => binding.path[0] === 'perk_repetition_overrides'), caps);
     if (cap.value !== maxPerkRepetition) {
       perkRepetitionOverrides[perk] = cap.value;
       trace(['perk_repetition_overrides', perk], cap);
@@ -724,7 +772,7 @@ function mergeConstraints(layers: AuthoredScope[], overruled?: (limit: Overruled
         return value === undefined ? [] : [{ value, layer, path: [key, name] }];
       });
       const best = strictest(candidates)!;
-      report(candidates, best, (binding) => binding.path);
+      report(candidates);
       capped[field][name] = best.value;
       trace([key, name], best);
     }

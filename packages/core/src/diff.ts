@@ -3,7 +3,7 @@ import {
   type ComboRule,
   type CompiledKiller,
   type CompiledRuleset,
-  type CompiledTier,
+  type CompiledGroup,
   type EffectiveRules,
   type EffectiveScope,
   POOL_CATEGORIES,
@@ -60,10 +60,9 @@ export interface PoolDiff {
   outOfPool: Partial<Record<PoolCategory, ListChange>>;
 }
 
-export interface TierChange {
+/** Groups a killer joined (`added`) and left (`removed`). */
+export interface GroupChange extends ListChange {
   killerSlug: string;
-  fromTier: string | null;
-  toTier: string | null;
 }
 
 export interface AvailabilityChange {
@@ -72,7 +71,7 @@ export interface AvailabilityChange {
   to: RuleStatus;
 }
 
-export interface TierDefinitionChange {
+export interface GroupDefinitionChange {
   slug: string;
   name?: ValueChange<LocalizedText>;
   color?: ValueChange<string>;
@@ -82,7 +81,7 @@ export interface TierDefinitionChange {
 export interface KillerDiff extends ScopeDiff {
   killerSlug: string;
   killerName: string;
-  tier?: Omit<TierChange, 'killerSlug'>;
+  groups?: ListChange;
   availability?: Omit<AvailabilityChange, 'killerSlug'>;
   antiFacecampPermitted?: ValueChange<boolean>;
   notes?: ValueChange<LocalizedText>;
@@ -100,8 +99,8 @@ export interface RulesetDiff {
   pool: PoolDiff;
   /** Changes to the pool + general baseline that every killer inherits. */
   general: ScopeDiff & { notes?: ValueChange<LocalizedText> };
-  tiers: { added: string[]; removed: string[]; changed: TierDefinitionChange[] };
-  tierChanges: TierChange[];
+  groups: { added: string[]; removed: string[]; changed: GroupDefinitionChange[] };
+  groupChanges: GroupChange[];
   availabilityChanges: AvailabilityChange[];
   /** Killers whose effective rules changed in any way. */
   killers: KillerDiff[];
@@ -132,8 +131,8 @@ export function diffCompiledRulesets(
       ...defined({ notes: changed(before.general.notes, after.general.notes) }),
       ...diffScope(before.baseline, after.baseline),
     },
-    tiers: diffTiers(before.tiers, after.tiers),
-    tierChanges: killers.flatMap(({ killerSlug, tier }) => (tier ? [{ killerSlug, ...tier }] : [])),
+    groups: diffGroups(before.groups, after.groups),
+    groupChanges: killers.flatMap(({ killerSlug, groups }) => (groups ? [{ killerSlug, ...groups }] : [])),
     availabilityChanges: killers.flatMap(({ killerSlug, availability }) =>
       availability ? [{ killerSlug, ...availability }] : [],
     ),
@@ -141,6 +140,10 @@ export function diffCompiledRulesets(
   };
   return { hasChanges: !isEmpty(diff), ...diff };
 }
+
+/** "-s-tier, +a-tier": the groups a killer left and joined. */
+export const groupChangeLabel = ({ added, removed }: ListChange): string =>
+  [...removed.map((slug) => `-${slug}`), ...added.map((slug) => `+${slug}`)].join(', ');
 
 function diffKiller(
   killerSlug: string,
@@ -153,10 +156,7 @@ function diffKiller(
   const to = after?.status ?? 'out_of_pool';
   const changes = {
     ...defined({
-      tier:
-        before?.tierSlug !== after?.tierSlug
-          ? { fromTier: before?.tierSlug ?? null, toTier: after?.tierSlug ?? null }
-          : undefined,
+      groups: diffLists(before?.groupSlugs ?? [], after?.groupSlugs ?? []),
       availability: from !== to ? { from, to } : undefined,
       antiFacecampPermitted: changed(before?.antiFacecampPermitted, after?.antiFacecampPermitted),
       notes: changed(before?.notes, after?.notes),
@@ -272,20 +272,20 @@ function diffPool({ pool: before }: CompiledRuleset, { pool: after }: CompiledRu
   };
 }
 
-function diffTiers(before: CompiledTier[], after: CompiledTier[]): RulesetDiff['tiers'] {
-  const slugs = (tiers: CompiledTier[]) => tiers.map((tier) => tier.slug);
+function diffGroups(before: CompiledGroup[], after: CompiledGroup[]): RulesetDiff['groups'] {
+  const slugs = (groups: CompiledGroup[]) => groups.map((group) => group.slug);
   return {
     added: slugs(after).filter((slug) => !slugs(before).includes(slug)),
     removed: slugs(before).filter((slug) => !slugs(after).includes(slug)),
-    changed: after.flatMap((tier) => {
-      const previous = before.find(({ slug }) => slug === tier.slug);
+    changed: after.flatMap((group) => {
+      const previous = before.find(({ slug }) => slug === group.slug);
       if (!previous) return [];
       const change = defined({
-        name: changed(previous.name, tier.name),
-        color: changed(previous.color, tier.color),
-        notes: changed(previous.notes, tier.notes),
+        name: changed(previous.name, group.name),
+        color: changed(previous.color, group.color),
+        notes: changed(previous.notes, group.notes),
       });
-      return isEmpty(change) ? [] : [{ slug: tier.slug, ...change }];
+      return isEmpty(change) ? [] : [{ slug: group.slug, ...change }];
     }),
   };
 }

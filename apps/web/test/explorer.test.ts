@@ -343,8 +343,8 @@ describe('searchDiff', () => {
         { key: 'item_type_caps.key', before: 1, after: 0 },
       ],
     },
-    tiers: { added: [], removed: [], changed: [] },
-    tierChanges: [{ killerSlug: 'the_nurse', fromTier: 'a', toTier: 's' }],
+    groups: { added: [], removed: [], changed: [] },
+    groupChanges: [{ killerSlug: 'the_nurse', added: ['s'], removed: ['a'] }],
     availabilityChanges: [],
     killers: [
       {
@@ -369,7 +369,7 @@ describe('searchDiff', () => {
   it('keeps everything about a matching killer', () => {
     const result = searchDiff(diff, 'nurse', 'en');
     expect(result.killers).toEqual([diff.killers[0]]);
-    expect(result.tierChanges).toHaveLength(1);
+    expect(result.groupChanges).toHaveLength(1);
     expect(result.general).toMatchObject(empty);
   });
 

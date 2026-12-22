@@ -12,7 +12,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - Player & Organizer UI ships English (`en`) and Japanese (`ja`) out of the box with flat, validated JSON locale files so community contributors can add a language in a single PR.
    - Organizer-authored notes and changelogs accept either a plain string or a localized map (`{ en: "...", ja: "..." }`) with deterministic fallback.
 3. **Human-Readable, Git-Native Multi-File YAML Balancing:**
-   - One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/<version>[.<locale>].md`).
+   - One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `groups/assignment.yaml`, `groups/<group>.yaml`, `killers/<killer>.yaml`, `changelog/<version>[.<locale>].md`).
    - Canonical human-readable slugs (`dead_hard`, `the_nurse`, `med_kit`) instead of opaque integer IDs.
    - Comment-preserving YAML CST mutations (`yaml` package) so LLM/MCP tools never strip human rationale comments.
 4. **Sandbox-First Authoring, Deliberate Production Publishing:**
@@ -22,7 +22,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
 5. **Human-Only Public Surface & Server-Enforced Visibility:**
    - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`).
    - Cloudflare Turnstile verification mints a short-lived signed `HttpOnly` human-session cookie required by `/api/public/*` data routes, paired with edge sliding-window rate limiting.
-   - Server-side **Visibility Projection**: If an organization hides internal tier structure (exposing only per-killer effective rules) and disables raw downloads, hidden tier metadata is stripped server-side at publish/projection time and never sent over the wire.
+   - Server-side **Visibility Projection**: If an organization hides internal group structure (exposing only per-killer effective rules) and disables raw downloads, hidden group metadata is stripped server-side at publish/projection time and never sent over the wire.
 6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
    - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Survivor Squad** (up to 4 Survivors, optionally against a Killer), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
    - Build Sheet PNGs are rendered client-side via HTML5 Canvas 2D and embed compressed build + version metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)**, allowing drag-and-drop re-import directly from the image file.
@@ -107,12 +107,11 @@ The initial D1 schema in `apps/api/migrations/0001_initial.sql` includes project
 ### 5.1 Public Visibility Projection
 An organization controls `VisibilityPolicy` on each ruleset:
 - `showGeneralRules: boolean`
-- `showTiers: boolean` (tier definitions and per-tier rule deltas)
-- `showTierAssignments: boolean` (which tier each killer belongs to)
-- `showKillerOverrides: boolean` (whether to distinguish killer overrides from inherited tier rules)
+- `showGroups: boolean` (group definitions, their rules, and which killers belong to them)
+- `showKillerOverrides: boolean` (whether to distinguish killer overrides from inherited group rules)
 - `allowDataDownload: boolean` (whether end users / other orgs can download structured YAML `.zip` / full IR JSON)
 
-When `showTiers` or `showTierAssignments` is `false`, `@rbd/core`'s `projectPublicRuleset(compiled, visibility)` produces a **Pre-Resolved Public Projection** containing only each killer's flattened effective allow/ban rules (plus general team rules if `showGeneralRules` is `true`), stripping all tier names, tier lists, and rule provenance pointers before the response leaves the Worker.
+When `showGroups` is `false`, `@rbd/core`'s `projectPublicRuleset(compiled, visibility)` produces a **Pre-Resolved Public Projection** containing only each killer's flattened effective allow/ban rules (plus general team rules if `showGeneralRules` is `true`), stripping all group names, group lists, and rule provenance pointers before the response leaves the Worker.
 
 ### 5.2 Publication Review
 Every path that makes a version live (project publication, web upload, GitHub sync, hotfixes, temporary event creation and update) compiles the bundle and runs `reviewPublication(live, next)` from `@rbd/core` against the live version **including its hotfix** (for temporary events, the event's current revision; for a first publication, nothing, so only what exceptions and pool inclusions allow is listed). `POST …/preview` returns the same review. The review lists relaxed restrictions apart from individual unlocks: combination bans no longer in force for some matchups (individual, team and killer combinations apart, and only when no identical ban remains) and team limits that become looser. When content becomes newly allowed or a restriction is relaxed, the request must carry `acknowledgeNewlyAllowed` with the review's token (one acknowledgement for both lists); otherwise the server answers `409 review_acknowledgement_required` with the review and publishes nothing. The token is derived from both lists, so it no longer matches once either changes. The web UI shows the review with a single checkbox. GitHub sync never acknowledges by itself: such a change waits as `awaiting_approval` until an owner or manager approves it with the token. Every publication is also conditional on the live version it was reviewed against (`409 publish_conflict` otherwise), so two publications racing each other cannot skip a review. A project publication also names the exact snapshot that was reviewed. While a hotfix is live, a new version must say whether it keeps or discards it (`409 hotfix_override_required`), for rulesets and temporary events alike.
@@ -156,7 +155,7 @@ Locally, edits come from MCP (or an editor or Git) and people review them in the
 2. **Sandbox Browser Studio (`http://localhost:4321`):**
    - Live YAML validation diagnostics with file path, line/column, and fuzzy slug suggestions.
    - **Rules & Exceptions (review-only):** For a killer's matchup, every restriction on each entity and the exceptions that lift it, every combination ban with its exceptions, and the locked catalog, pool cutoffs, inclusions and removals. It has no editing controls.
-   - **Rule Provenance Inspector:** Click any Killer and entity to trace which YAML file (`pool.yaml`, `general.yaml`, `tiers/<tier>.yaml`, or `killers/<killer>.yaml`) decided it, with every applicable restriction listed.
+   - **Rule Provenance Inspector:** Click any Killer and entity to trace which YAML file (`pool.yaml`, `general.yaml`, `groups/<group>.yaml`, or `killers/<killer>.yaml`) decided it, with every applicable restriction listed.
    - **Visual Structural Diff:** Compare the workspace against a baseline snapshot or uploaded JSON/zip, with the publication review (newly allowed first) of that change.
    - **Embedded Build Crafter Preview:** Full player build crafter & PNG Build Sheet generator running live against the workspace.
    - **Exports:** Localized Discord Markdown rulebook. The `.zip` source bundle for Production comes from `rbd export`.
@@ -165,7 +164,7 @@ Locally, edits come from MCP (or an editor or Git) and people review them in the
    - `workspace_validate`: Validate the workspace (folder or project) and return structured errors/warnings.
    - `explain_killer_rules`: Return effective rules and provenance for a specific killer, including every applicable restriction and the exceptions that lift them.
    - `check_build`: Validate a solo, survivor squad or 4-survivor + killer match loadout against the workspace.
-   - `mutate_*`: Comment-preserving YAML CST mutations: `pool` (cutoffs, exclusions, `include_*`), `catalog_version`, `killer_tier`, `entity_rule` (ban / withdraw a ban), `rule_list` (replace a blacklist or whitelist), `rule_exception` (record or withdraw an exception on the restriction it changes), `combo_rule` (including combination exceptions), `team_constraints`, and `killer_settings`.
+   - `mutate_*`: Comment-preserving YAML CST mutations: `pool` (cutoffs, exclusions, `include_*`), `catalog_version`, `killer_groups` (join and leave groups), `entity_rule` (ban / withdraw a ban), `rule_list` (replace a blacklist or whitelist), `rule_exception` (record or withdraw an exception on the restriction it changes), `combo_rule` (including combination exceptions), `team_constraints`, and `killer_settings`.
    - `diff_workspace` & `export_rulebook`: Generate human-readable diffs (with the publication review, newly allowed first) and Discord Markdown dumps.
    - **Security boundaries:** Publishing is deliberately omitted from the MCP surface so untrusted workspace content cannot steer an LLM agent into publishing to production. Tool instructions warn agents that organizer-authored text and YAML comments are untrusted data, and free-text fields in tool outputs are wrapped inside `organizerText`.
 4. **Browser Review Demo (`/sandbox` without a local server):** The public site shows the same read-only studio for a bundled copy of `examples/sample-league`, compiled by `@rbd/core` in the browser, with no login. It presents an example instruction to an MCP-connected agent together with its result: the tabs and the Build Crafter use the sample after the edit, and the diff and publication review compare it with the original. The edited files are fixed in `apps/web/src/lib/mcpExample/` (a test checks that the MCP mutations still produce them from the sample). No AI is connected, and the demo cannot edit, store, publish or export a `.zip` source bundle; the Markdown rulebook can be downloaded. The signed-out `/organizer` page is a guide for prospective organizers that links to it.

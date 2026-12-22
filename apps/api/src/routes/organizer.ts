@@ -641,8 +641,7 @@ const settingsSchema = z
     visibility: z
       .object({
         showGeneralRules: z.boolean(),
-        showTiers: z.boolean(),
-        showTierAssignments: z.boolean(),
+        showGroups: z.boolean(),
         showKillerOverrides: z.boolean(),
         allowDataDownload: z.boolean(),
       })
@@ -700,7 +699,7 @@ const rulesetRoutes = new Hono<AppEnv>()
         liveVersionTag: liveRow?.version_tag ?? null,
         isNewRuleset: !existing,
         availableKillers: Object.values(next.killers).filter((k) => k.status === 'allowed').length,
-        tiers: next.tiers.length,
+        groups: next.groups.length,
         changedKillers: diff?.killers.length ?? 0,
       },
       /** Publishing has to say whether this live hotfix ends or is carried over. */

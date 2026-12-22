@@ -2,7 +2,7 @@ import type { ItemType, LocalizedText, Rarity } from '@rbd/catalog';
 
 /**
  * In-memory representation of a multi-file balancing workspace.
- * Keys are normalized relative POSIX paths (`manifest.yaml`, `tiers/s-tier.yaml`).
+ * Keys are normalized relative POSIX paths (`manifest.yaml`, `groups/s-tier.yaml`).
  */
 export type BalancingFileMap = Record<string, string>;
 
@@ -33,12 +33,15 @@ export type DiagnosticCode =
   | 'whitelist_entry_banned'
   | 'ineffective_exception'
   | 'unused_exception'
+  | 'category_fully_banned'
   | 'overruled_team_limit'
   | 'unknown_catalog_version'
   | 'catalog_update_available'
-  | 'duplicate_tier'
-  | 'duplicate_tier_assignment'
-  | 'undeclared_tier'
+  | 'duplicate_group'
+  | 'duplicate_group_assignment'
+  | 'undeclared_group'
+  | 'exclusive_group_conflict'
+  | 'too_many_groups'
   | 'diagnostics_truncated';
 
 export interface ValidationDiagnostic {
@@ -60,7 +63,7 @@ export interface ValidationDiagnostic {
 // ---------------------------------------------------------------------------
 
 export type RuleStatus = 'allowed' | 'banned' | 'out_of_pool';
-export type RuleLayer = 'catalog' | 'pool' | 'general' | 'tier' | 'killer' | 'hotfix';
+export type RuleLayer = 'catalog' | 'pool' | 'general' | 'group' | 'killer' | 'hotfix';
 
 /** The kinds of restriction that can prohibit an entity. */
 export type RestrictionKind =
@@ -73,10 +76,10 @@ export type RestrictionKind =
   | 'hotfix'
   | 'pool';
 
-/** Who an exception is recorded for: one killer, or every killer of a tier. */
+/** Who an exception is recorded for: one killer, or every killer of a group. */
 export interface ExceptionTarget {
   killer?: string;
-  tier?: string;
+  group?: string;
 }
 
 /** The exception that lifts a restriction for one matchup. */
@@ -130,8 +133,8 @@ export type ConstraintProvenance = Omit<RuleProvenance, 'status'>;
 
 export interface VisibilityPolicy {
   showGeneralRules: boolean;
-  showTiers: boolean;
-  showTierAssignments: boolean;
+  /** Group definitions, their rules and which killers belong to them. */
+  showGroups: boolean;
   showKillerOverrides: boolean;
   allowDataDownload: boolean;
 }
@@ -150,7 +153,7 @@ export const RULE_CATEGORIES = [
 export type RuleCategory = (typeof RULE_CATEGORIES)[number];
 
 /**
- * An exception recorded on a restriction. It names a killer or a tier (`target`), an entity (`slug`),
+ * An exception recorded on a restriction. It names a killer or a group (`target`), an entity (`slug`),
  * or both:
  * - on a blacklist entry: the target only; the entry is the entity;
  * - on a whitelist: an unlisted entity and the target;
@@ -179,7 +182,7 @@ export interface RuleBlock {
   blacklist: BlacklistEntry[];
   /** Whitelisted slugs; empty for blacklists. */
   whitelist: string[];
-  /** Whitelist exceptions: unlisted entities permitted for a killer or tier. */
+  /** Whitelist exceptions: unlisted entities permitted for a killer or group. */
   whitelistExceptions: RuleException[];
   banRarities: RarityBan[];
 }
@@ -242,7 +245,8 @@ export interface CompiledKiller extends EffectiveScope {
   /** `banned` = disabled by a killer file or hotfix; `out_of_pool` = removed by `pool.yaml`. */
   status: RuleStatus;
   provenance?: RuleProvenance;
-  tierSlug?: string;
+  /** The groups the killer belongs to, in the order `groups/assignment.yaml` declares them. */
+  groupSlugs?: string[];
   antiFacecampPermitted: boolean;
   notes?: LocalizedText;
   /** True when the killer file restricts play to a specific map list. */
@@ -252,7 +256,8 @@ export interface CompiledKiller extends EffectiveScope {
   overrides?: ScopeRules;
 }
 
-export interface CompiledTier extends ScopeRules {
+/** A group of killers. A killer may belong to several; the order of groups carries no meaning. */
+export interface CompiledGroup extends ScopeRules {
   slug: string;
   name: LocalizedText;
   color?: string;
@@ -309,7 +314,7 @@ export interface HotfixOverlay {
 
 export interface CompiledRuleset {
   kind: 'compiled';
-  schemaVersion: 2;
+  schemaVersion: 3;
   /** The locked catalog version (`catalog_version` in `manifest.yaml`). */
   catalogVersion: string;
   slug: string;
@@ -322,7 +327,7 @@ export interface CompiledRuleset {
   general: ScopeRules;
   /** Pool + general + hotfix, for builds that are not tied to a specific killer. */
   baseline: EffectiveScope;
-  tiers: CompiledTier[];
+  groups: CompiledGroup[];
   killers: Record<string, CompiledKiller>;
   /** Newest first. */
   changelog: ChangelogEntry[];
@@ -341,14 +346,14 @@ export interface CompileResult {
 // ---------------------------------------------------------------------------
 
 export interface PublicRulesetProjection
-  extends Omit<CompiledRuleset, 'kind' | 'general' | 'baseline' | 'tiers' | 'hotfix'> {
+  extends Omit<CompiledRuleset, 'kind' | 'general' | 'baseline' | 'groups' | 'hotfix'> {
   kind: 'public';
   /** Present only when `showGeneralRules` is on. */
   general?: ScopeRules;
   /** Present only when `showGeneralRules` is on. */
   baseline?: EffectiveScope;
-  /** Present only when `showTiers` and `showTierAssignments` are both on. */
-  tiers?: CompiledTier[];
+  /** Present only when `showGroups` is on. */
+  groups?: CompiledGroup[];
   hotfix?: { reason?: string; notes?: LocalizedText };
 }
 

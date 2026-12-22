@@ -9,7 +9,7 @@
 - **Desktop & Mobile Comfort:** Responsive high-density desktop grids paired with thumb-friendly mobile bottom-sheet slot pickers and `<1ms` live build validation.
 - **Multi-Language UI & Official DbD Locales:** Ships English (`en`) and Japanese (`ja`) UI out of the box with 14 official DbD game-entity locale overlays (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`) and a 1-file PR surface for new translations.
 - **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Solo Killer**, **Solo Survivor**, and **Survivor Squad** builds, embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
-- **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
+- **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope, with killer groups that may overlap (`manifest.yaml`, `pool.yaml`, `general.yaml`, `groups/assignment.yaml`, `groups/<group>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
 - **Remote MCP for LLM Editing (`@rbd/mcp` + `@rbd/api`):** The standard way to edit balancing in natural language. claude.ai, Claude Code, Cursor, Codex or any MCP client connects to `https://<site>/api/mcp` (Streamable HTTP) — signing in with OAuth 2.1 (the MCP authorization spec: PKCE, consent on the site) or with a token from the project page — and edits one **project** on the server with comment-preserving tools. Tokens (`read` or `edit`) are bound to one project, expire, and stop working when their owner loses access. MCP never publishes: a person reviews the project and publishes it on the website.
 - **Projects:** Personal and organization workspaces that keep a ruleset's files apart from what is published. Upload, connect an agent or GitHub, preview, compare, share a seven-day preview link, and publish temporary events (personal) or the organization's ruleset. See [Projects](docs/projects.md).
 - **Local CLI & stdio MCP (`@rbd/sandbox`):** For organizers who keep rules in Git: the `rbd` CLI, a local **stdio MCP server** (`rbd mcp <dir>`) with the same tools, and the local browser studio (`rbd serve`): edit through its HTTP MCP endpoint (or any editor), and review effective rules, provenance and exceptions, diagnostics, visual diffs and test builds in the browser, kept current by `chokidar` live file watching. The studio is review-only. The public site shows the same review of a sample league, before and after an example MCP edit, with no login or install.
@@ -21,7 +21,7 @@
 
 - [System Architecture](docs/architecture.md)
 - [Balancing Rules for Tournament Organizers](docs/balancing-rules.md)
-- [Multi-File YAML Balancing Schema (`v2`)](docs/balancing-schema.md)
+- [Multi-File YAML Balancing Schema (`v3`)](docs/balancing-schema.md)
 - [Projects: files, previews, publishing](docs/projects.md)
 - [Remote MCP (LLM editing)](docs/remote-mcp.md)
 - [GitHub App Sync](docs/github-app-sync.md)

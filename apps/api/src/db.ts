@@ -278,7 +278,7 @@ export const rulesetModerationJson = (ruleset: RulesetRow, now = Date.now()) => 
   moderatedAt: ruleset.moderated_at,
 });
 
-/** Safe for the public: changelogs are left out because they may mention hidden tiers. */
+/** Safe for the public: changelogs are left out because they may mention hidden groups. */
 export const versionSummaryJson = (version: VersionRow) => ({
   versionTag: version.version_tag,
   versionNumber: version.version_number,

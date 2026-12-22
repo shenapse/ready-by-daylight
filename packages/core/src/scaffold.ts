@@ -1,5 +1,5 @@
 import { getCatalog } from '@rbd/catalog';
-import { GENERAL_PATH, MANIFEST_PATH, ASSIGNMENT_PATH, POOL_PATH, SAFE_SLUG, tierPath } from './paths.js';
+import { GENERAL_PATH, MANIFEST_PATH, ASSIGNMENT_PATH, POOL_PATH, SAFE_SLUG, groupPath } from './paths.js';
 import type { BalancingFileMap } from './types.js';
 
 export interface StarterWorkspaceOptions {
@@ -22,7 +22,7 @@ export function createStarterWorkspace({
     throw new Error(`Invalid ruleset slug ${JSON.stringify(slug)}; use lowercase words joined by "-".`);
   }
   return {
-    [MANIFEST_PATH]: `schema_version: 2
+    [MANIFEST_PATH]: `schema_version: 3
 slug: ${JSON.stringify(slug)}
 name: ${JSON.stringify(name)}          # or a map per language: { en: "...", ja: "..." }
 catalog_version: ${JSON.stringify(catalogVersion)}   # The game data this event is locked to
@@ -30,8 +30,7 @@ catalog_version: ${JSON.stringify(catalogVersion)}   # The game data this event 
 # What visitors can see on the public page
 visibility:
   show_general_rules: true
-  show_tiers: false              # Tier rules and which killers they apply to...
-  show_tier_assignments: false   # ...are shown only when both of these are true
+  show_groups: false             # Groups, their rules and which killers they apply to
   show_killer_overrides: true
   allow_data_download: false
 `,
@@ -50,7 +49,7 @@ disabled_maps: []
 # Pool exceptions: content adopted despite the cutoffs above, e.g. - some_newer_perk
 include_perks: []
 `,
-    [GENERAL_PATH]: `# Restrictions for every match. Tier and killer files add their own; a single ban prohibits.
+    [GENERAL_PATH]: `# Restrictions for every match. Group and killer files add their own; a single ban prohibits.
 notes: "No perk may be used by more than one Survivor."
 
 team_constraints:
@@ -63,7 +62,7 @@ survivor:
   perks:
     blacklist: []                # Banned here; or "whitelist:" to approve entries one by one
     # e.g. - dead_hard
-    #      - slug: unbreakable   # An exception lifts this ban for one killer or tier
+    #      - slug: unbreakable   # An exception lifts this ban for one killer or group
     #        except:
     #          - killer: the_nurse
   combo_perks_ban: []            # e.g. - [lithe, balanced_landing]
@@ -71,9 +70,11 @@ survivor:
 killer:
   perks:
     blacklist: []
-  # Power add-on rules are not allowed here: put them in tiers/<tier>.yaml or killers/<killer>.yaml
+  # Power add-on rules are not allowed here: put them in groups/<group>.yaml or killers/<killer>.yaml
 `,
-    [ASSIGNMENT_PATH]: `tiers:
+    [ASSIGNMENT_PATH]: `# Groups of killers that share extra restrictions: tiers, play styles, anything. Their order is only
+# for display.
+groups:
   - slug: s-tier
     name: "S Tier"
     color: "#ef4444"
@@ -84,17 +85,21 @@ killer:
     name: "B Tier"
     color: "#eab308"
 
-# A killer can be in at most one tier. Killers without a tier use only the general rules.
+# A killer may be in several groups and then follows the rules of all of them, except that it can
+# hold only one group of each exclusive set. Killers without a group use only the general rules.
+exclusive:
+  - [s-tier, a-tier, b-tier]
+
 assignments:
   s-tier: []                     # e.g. - the_nurse
   a-tier: []
   b-tier: []
 `,
-    [tierPath('s-tier')]: `tier: s-tier
+    [groupPath('s-tier')]: `group: s-tier
 notes: "Stricter add-on rules for the strongest killers."
 
 killer:
-  power_addons:                  # Only tier and killer files can restrict power add-ons
+  power_addons:                  # Only group and killer files can restrict power add-ons
     ban_rarities: [very_rare, ultra_rare]
 `,
     // Other languages go next to it, e.g. changelog/v0.1.0.ja.md

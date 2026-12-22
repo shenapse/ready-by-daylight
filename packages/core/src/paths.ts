@@ -4,7 +4,7 @@ import type { BalancingFileMap } from './types.js';
 export const MANIFEST_PATH = 'manifest.yaml';
 export const POOL_PATH = 'pool.yaml';
 export const GENERAL_PATH = 'general.yaml';
-export const ASSIGNMENT_PATH = 'tiers/assignment.yaml';
+export const ASSIGNMENT_PATH = 'groups/assignment.yaml';
 export const CATALOG_FILE = '@rbd/catalog';
 export const HOTFIX_FILE = 'hotfix';
 export const WORKSPACE_FILE = 'workspace';
@@ -12,7 +12,7 @@ export const WORKSPACE_FILE = 'workspace';
 /** Slugs that may safely be used as a file name. */
 export const SAFE_SLUG = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 
-export const tierPath = (tierSlug: string): string => `tiers/${tierSlug}.yaml`;
+export const groupPath = (groupSlug: string): string => `groups/${groupSlug}.yaml`;
 export const killerPath = (killerSlug: string): string => `killers/${killerSlug}.yaml`;
 
 /**
@@ -30,7 +30,7 @@ export function normalizeWorkspacePath(path: string): string | null {
 
 export type WorkspaceFileKind =
   | { kind: 'manifest' | 'pool' | 'general' | 'assignment' | 'changelog' }
-  | { kind: 'tier' | 'killer'; slug: string }
+  | { kind: 'group' | 'killer'; slug: string }
   | { kind: 'other' };
 
 export function classifyPath(path: string): WorkspaceFileKind {
@@ -38,8 +38,8 @@ export function classifyPath(path: string): WorkspaceFileKind {
   if (path === POOL_PATH) return { kind: 'pool' };
   if (path === GENERAL_PATH) return { kind: 'general' };
   if (path === ASSIGNMENT_PATH) return { kind: 'assignment' };
-  const match = /^(tiers|killers)\/([^/]+)\.yaml$/.exec(path);
-  if (match) return { kind: match[1] === 'tiers' ? 'tier' : 'killer', slug: match[2]! };
+  const match = /^(groups|killers)\/([^/]+)\.yaml$/.exec(path);
+  if (match) return { kind: match[1] === 'groups' ? 'group' : 'killer', slug: match[2]! };
   if (/^changelog\/[^/]+\.md$/.test(path)) return { kind: 'changelog' };
   return { kind: 'other' };
 }

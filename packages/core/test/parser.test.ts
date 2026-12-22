@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   compileRuleset,
   DIAGNOSTIC_LIMITS,
+  MAX_GROUPS_PER_KILLER,
   parseWorkspace,
   validateHotfix,
   validateWorkspace,
 } from '../src/index.js';
-import { catalog, MANIFEST, TIERS, workspace } from './fixture.js';
+import { catalog, MANIFEST, GROUPS, workspace } from './fixture.js';
 
 const check = (files: Record<string, string>) => validateWorkspace(workspace(files), catalog);
 
@@ -23,7 +24,7 @@ describe('workspace structure', () => {
   });
 
   it('normalizes ./ and backslash paths and rejects paths outside the workspace', () => {
-    const files = { './manifest.yaml': MANIFEST, 'general.yaml': '', 'tiers\\assignment.yaml': TIERS };
+    const files = { './manifest.yaml': MANIFEST, 'general.yaml': '', 'groups\\assignment.yaml': GROUPS };
     expect(validateWorkspace(files, catalog)).toEqual([]);
     expect(check({ '../evil.yaml': '' })[0]).toMatchObject({ code: 'invalid_path', severity: 'error' });
   });
@@ -95,11 +96,11 @@ describe('diagnostics', () => {
   it.each([
     ['killer:\n  perks: {}\n  power_addons:\n    ban_rarities: [ultra_rare]\n', 3, 3],
     ['power_addons: { blacklist: [matchbox] }\n', 1, 1],
-  ])('sends power add-on rules in general.yaml to tier and killer files', (yaml, line, column) => {
+  ])('sends power add-on rules in general.yaml to group and killer files', (yaml, line, column) => {
     const [diagnostic, ...others] = check({ 'general.yaml': yaml });
     expect(others).toEqual([]);
     expect(diagnostic).toMatchObject({ severity: 'error', code: 'misplaced_key', file: 'general.yaml', line, column });
-    expect(diagnostic!.message).toMatch(/tiers\/<tier>\.yaml or killers\/<killer>\.yaml/);
+    expect(diagnostic!.message).toMatch(/groups\/<group>\.yaml or killers\/<killer>\.yaml/);
   });
 
   it('finds unknown keys inside the killer block', () => {
@@ -167,22 +168,75 @@ describe('diagnostics', () => {
   });
 });
 
-describe('tiers', () => {
-  it('rejects killers assigned to more than one tier', () => {
-    const files = { 'tiers/assignment.yaml': TIERS.replace('- the_trapper', '- the_trapper\n    - the_nurse') };
-    expect(check(files)).toMatchObject([
-      { severity: 'error', code: 'duplicate_tier_assignment', line: 11, column: 7 },
+describe('groups', () => {
+  const both = GROUPS.replace('- the_trapper', '- the_trapper\n    - the_nurse');
+
+  it('accepts killers in several groups, but not twice in one', () => {
+    expect(check({ 'groups/assignment.yaml': both })).toEqual([]);
+    const twice = GROUPS.replace('- the_trapper', '- the_trapper\n    - the_trapper');
+    expect(check({ 'groups/assignment.yaml': twice })).toMatchObject([
+      { severity: 'error', code: 'duplicate_group_assignment', line: 11, column: 7 },
     ]);
   });
 
-  it('rejects assignments and tier files for undeclared tiers', () => {
+  it('allows only one group of each exclusive set', () => {
+    const exclusive = 'exclusive:\n  - [s-tier, a-tier]\n';
+    expect(check({ 'groups/assignment.yaml': GROUPS + exclusive })).toEqual([]);
+    expect(check({ 'groups/assignment.yaml': both + exclusive })).toMatchObject([
+      { severity: 'error', code: 'exclusive_group_conflict', line: 11, column: 7, message: expect.stringContaining('already in group "s-tier"') },
+    ]);
+    expect(check({ 'groups/assignment.yaml': `${GROUPS}exclusive:\n  - [s-tier, b-tier]\n` })).toMatchObject([
+      { code: 'undeclared_group', line: 12, column: 14 },
+    ]);
+    expect(check({ 'groups/assignment.yaml': `${GROUPS}exclusive:\n  - [s-tier, s-tier]\n` })).toMatchObject([
+      { code: 'schema_violation', message: expect.stringContaining('two different groups') },
+    ]);
+  });
+
+  it('limits how many groups one killer may be in', () => {
+    const slugs = Array.from({ length: MAX_GROUPS_PER_KILLER + 5 }, (_, i) => `g${i}`);
+    const yaml = (count: number) =>
+      `groups:\n${slugs.map((slug) => `  - slug: ${slug}\n`).join('')}assignments:\n${slugs.slice(0, count).map((slug) => `  ${slug}: [the_nurse]\n`).join('')}`;
+    expect(check({ 'groups/assignment.yaml': yaml(MAX_GROUPS_PER_KILLER) })).toEqual([]);
+    expect(check({ 'groups/assignment.yaml': yaml(slugs.length) })).toMatchObject([{ severity: 'error', code: 'too_many_groups' }]);
+  });
+
+  it('lets a group rule exempt another group, but not its own', () => {
+    const rule = (group: string) => ({
+      'groups/assignment.yaml': both,
+      'groups/s-tier.yaml': `survivor:\n  perks:\n    blacklist:\n      - { slug: bond, except: [{ group: ${group} }] }\n`,
+    });
+    expect(check(rule('a-tier'))).toEqual([]);
+    expect(check(rule('s-tier'))).toMatchObject([{ severity: 'error', code: 'invalid_exception' }]);
+    expect(check(rule('z-tier'))).toMatchObject([{ severity: 'error', code: 'undeclared_group' }]);
+  });
+
+  it('explains how to move a schema 2 ruleset to groups', () => {
+    const messages = check({
+      'manifest.yaml': MANIFEST.replace('3', '2'),
+      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: bond, except: [{ tier: s-tier }] }\n',
+      'tiers/s-tier.yaml': 'tier: s-tier\n',
+      'groups/assignment.yaml': 'tiers: []\n',
+    });
+    expect(messages.every((d) => d.severity === 'error')).toBe(true);
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ file: 'manifest.yaml', message: expect.stringContaining('Expected 3') }),
+        expect.objectContaining({ file: 'general.yaml', message: expect.stringContaining('Use "group"') }),
+        expect.objectContaining({ file: 'tiers/s-tier.yaml', suggestions: ['groups/s-tier.yaml'] }),
+        expect.objectContaining({ file: 'groups/assignment.yaml', message: expect.stringContaining('Use "groups"') }),
+      ]),
+    );
+  });
+
+  it('rejects assignments and group files for undeclared groups', () => {
     const diagnostics = check({
-      'tiers/assignment.yaml': `${TIERS}  b-tier: []\n`,
-      'tiers/s-teir.yaml': 'tier: s-teir\n',
+      'groups/assignment.yaml': `${GROUPS}  b-tier: []\n`,
+      'groups/s-teir.yaml': 'group: s-teir\n',
     });
     expect(diagnostics).toMatchObject([
-      { code: 'undeclared_tier', file: 'tiers/assignment.yaml', line: 11, column: 3 },
-      { code: 'undeclared_tier', file: 'tiers/s-teir.yaml', suggestions: ['s-tier'] },
+      { code: 'undeclared_group', file: 'groups/assignment.yaml', line: 11, column: 3 },
+      { code: 'undeclared_group', file: 'groups/s-teir.yaml', suggestions: ['s-tier'] },
     ]);
   });
 
@@ -315,7 +369,7 @@ describe('diagnostic limits and performance', () => {
   it('bounds total diagnostics across a 500-file hostile bundle', () => {
     const body = `survivor:\n  perks:\n    blacklist:\n${Array.from({ length: 200 }, (_, i) => `      - u${i}`).join('\n')}\n`;
     const extra: Record<string, string> = {};
-    for (let i = 0; i < 498; i++) extra[`tiers/t${i}.yaml`] = body;
+    for (let i = 0; i < 498; i++) extra[`groups/t${i}.yaml`] = body;
 
     const start = performance.now();
     const result = compileRuleset(workspace(extra), { catalog });
@@ -435,31 +489,31 @@ describe('diagnostic limits and performance', () => {
     expect(conflictResult.ok).toBe(true);
     expect(performance.now() - startConflicts).toBeLessThan(1000);
 
-    const tiers = `tiers:\n${Array.from({ length: 10_000 }, (_, i) => `  - slug: t${i}`).join('\n')}\n`;
-    const startTiers = performance.now();
-    const tiersResult = compileRuleset(workspace({ 'tiers/assignment.yaml': tiers }), { catalog });
-    expect(tiersResult.ok).toBe(true);
-    expect(performance.now() - startTiers).toBeLessThan(1000);
+    const groups = `groups:\n${Array.from({ length: 10_000 }, (_, i) => `  - slug: t${i}`).join('\n')}\n`;
+    const startGroups = performance.now();
+    const groupsResult = compileRuleset(workspace({ 'groups/assignment.yaml': groups }), { catalog });
+    expect(groupsResult.ok).toBe(true);
+    expect(performance.now() - startGroups).toBeLessThan(1000);
   });
 
   it('rejects oversized organizer text and invalid or excessive locale maps', () => {
     const manifestNameOver = check({
-      'manifest.yaml': `schema_version: 2\nslug: cup\nname: "${'a'.repeat(101)}"\ncatalog_version: "2026.12.1"\n`,
+      'manifest.yaml': `schema_version: 3\nslug: cup\nname: "${'a'.repeat(101)}"\ncatalog_version: "2026.12.1"\n`,
     });
     expect(manifestNameOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'manifest.yaml' }]);
 
     const descOver = check({
-      'manifest.yaml': `schema_version: 2\nslug: cup\nname: Cup\ncatalog_version: "2026.12.1"\ndescription: "${'a'.repeat(2_001)}"\n`,
+      'manifest.yaml': `schema_version: 3\nslug: cup\nname: Cup\ncatalog_version: "2026.12.1"\ndescription: "${'a'.repeat(2_001)}"\n`,
     });
     expect(descOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'manifest.yaml' }]);
 
     const notesOver = check({ 'general.yaml': `notes: "${'a'.repeat(10_001)}"\n` });
     expect(notesOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'general.yaml' }]);
 
-    const tierNameOver = check({
-      'tiers/assignment.yaml': `tiers:\n  - slug: s-tier\n    name: "${'a'.repeat(101)}"\n`,
+    const groupNameOver = check({
+      'groups/assignment.yaml': `groups:\n  - slug: s-tier\n    name: "${'a'.repeat(101)}"\n`,
     });
-    expect(tierNameOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'tiers/assignment.yaml' }]);
+    expect(groupNameOver).toMatchObject([{ severity: 'error', code: 'schema_violation', file: 'groups/assignment.yaml' }]);
 
     const titleOver = check({
       'changelog/v1.md': `---\nversion: "v1"\ntitle: "${'a'.repeat(201)}"\n---\nBody\n`,

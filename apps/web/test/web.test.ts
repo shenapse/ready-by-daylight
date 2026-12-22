@@ -149,8 +149,8 @@ describe('@rbd/web build state helpers', () => {
     const demo = getDemoRuleset();
     const ruleset = {
       ...demo,
-      tiers: [{ ...demo.tiers[0]!, slug: 's', name: { en: 'S Tier', ja: 'Sティア' } }],
-      killers: { ...demo.killers, the_nurse: { ...demo.killers.the_nurse!, tierSlug: 's' } },
+      groups: [{ ...demo.groups[0]!, slug: 's', name: { en: 'S Tier', ja: 'Sティア' } }],
+      killers: { ...demo.killers, the_nurse: { ...demo.killers.the_nurse!, groupSlugs: ['s'] } },
     };
     const source = (layer?: RuleLayer, locale = 'en') => {
       const violation: BuildViolation = {
@@ -161,7 +161,7 @@ describe('@rbd/web build state helpers', () => {
         i18nParams: {},
         message: '',
         ...(layer && {
-          provenance: { status: 'banned' as const, layer, file: 'general.yaml', reason: 'Private' },
+          provenance: { status: 'banned' as const, layer, file: layer === 'group' ? 'groups/s.yaml' : 'general.yaml', reason: 'Private' },
         }),
       };
       return describeViolationSource(
@@ -173,8 +173,8 @@ describe('@rbd/web build state helpers', () => {
       );
     };
     expect(source('general')).toBe('General Rules');
-    expect(source('tier')).toBe('Tier Rules (S Tier)');
-    expect(source('tier', 'ja')).toBe('ティア別ルール（Sティア）');
+    expect(source('group')).toBe('Group Rules (S Tier)');
+    expect(source('group', 'ja')).toBe('グループ別ルール（Sティア）');
     expect(source('killer')).toBe('Per-Killer Rules (The Nurse)');
     expect(source()).toBeNull();
   });

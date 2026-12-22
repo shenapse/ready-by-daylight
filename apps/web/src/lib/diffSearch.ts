@@ -96,7 +96,7 @@ function applyFilter(diff: RulesetDiff, matches: SlugFilter): RulesetDiff {
     outOfPool: filterEntries(outOfPool, (change: ListChange) => filterList(change, matches)),
   };
   const general = filterScope(diff.general, matches);
-  const tierChanges = diff.tierChanges.filter((change) => matches(change.killerSlug));
+  const groupChanges = diff.groupChanges.filter((change) => matches(change.killerSlug));
   const availabilityChanges = diff.availabilityChanges.filter((c) => matches(c.killerSlug));
   const killers = diff.killers.flatMap((killer): KillerDiff[] => {
     // Someone looking up a killer wants everything that changed for that killer.
@@ -113,10 +113,10 @@ function applyFilter(diff: RulesetDiff, matches: SlugFilter): RulesetDiff {
       Boolean(pool.excludeChapters) ||
       Object.keys(pool.outOfPool).length > 0 ||
       scopeHasChanges(general) ||
-      tierChanges.length + availabilityChanges.length + killers.length > 0,
+      groupChanges.length + availabilityChanges.length + killers.length > 0,
     pool,
     general,
-    tierChanges,
+    groupChanges,
     availabilityChanges,
     killers,
   };

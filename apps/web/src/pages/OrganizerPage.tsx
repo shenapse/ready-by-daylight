@@ -169,8 +169,7 @@ export function OrganizerPage(): React.JSX.Element {
   const [visRulesetSlug, setVisRulesetSlug] = useState('');
   const [visPolicy, setVisPolicy] = useState<VisibilityPolicy>({
     showGeneralRules: true,
-    showTiers: false,
-    showTierAssignments: false,
+    showGroups: false,
     showKillerOverrides: true,
     allowDataDownload: false,
   });
@@ -1355,8 +1354,7 @@ export function OrganizerPage(): React.JSX.Element {
                       {(
                         [
                           ['showGeneralRules', t('organizer.visibility.showGeneral')],
-                          ['showTiers', t('organizer.visibility.showTiers')],
-                          ['showTierAssignments', t('organizer.visibility.showTierAssignments')],
+                          ['showGroups', t('organizer.visibility.showGroups')],
                           ['showKillerOverrides', t('organizer.visibility.showKillerOverrides')],
                           ['allowDataDownload', t('organizer.visibility.allowDownload')],
                         ] as const

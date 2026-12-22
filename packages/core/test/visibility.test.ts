@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { exportRulesetText, projectPublicRuleset, validateBuild } from '../src/index.js';
-import { catalog, compile, TIERS, workspace } from './fixture.js';
+import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 const ALL = {
   showGeneralRules: true,
-  showTiers: true,
-  showTierAssignments: true,
+  showGroups: true,
   showKillerOverrides: true,
   allowDataDownload: true,
 };
@@ -19,11 +18,11 @@ survivor:
   perks:
     blacklist:
       - adrenaline # Private rationale
-      - { slug: lithe, except: [{ tier: s-tier }] } # S Tier needs it
+      - { slug: lithe, except: [{ group: s-tier }] } # S Tier needs it
   combo_perks_ban: [[lithe, balanced_landing]]
 `,
-  'tiers/assignment.yaml': TIERS,
-  'tiers/s-tier.yaml': 'notes: secret tier note\nsurvivor:\n  perks: { blacklist: [bond] }\n  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1 } }\n',
+  'groups/assignment.yaml': GROUPS,
+  'groups/s-tier.yaml': 'notes: secret group note\nsurvivor:\n  perks: { blacklist: [bond] }\n  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1 } }\n',
   'killers/the_nurse.yaml': 'notes: { en: "Our only s tier killer", ja: "Sティアのキラー" }\nkiller_perks: { blacklist: [eruption] }\n',
   'changelog/v1.md': '---\nversion: v1\ntitle: "S Tier update"\n---\nMoved Nurse to **S-Tier**, not frostiers.\n',
   'changelog/v2.en.md': 'S Tier is stricter',
@@ -32,28 +31,27 @@ survivor:
 const compiled = compile(files, { hotfix: { bannedItems: ['flashlight'], reason: 'S Tier exploit' } });
 
 describe('projectPublicRuleset', () => {
-  it('uses safe defaults: tiers hidden, no downloads', () => {
+  it('uses safe defaults: groups hidden, no downloads', () => {
     expect(projectPublicRuleset(compiled).visibility).toEqual({
       ...ALL,
-      showTiers: false,
-      showTierAssignments: false,
+      showGroups: false,
       allowDataDownload: false,
     });
   });
 
-  it.each([{ showTiers: false }, { showTierAssignments: false }])('removes every trace of tiers with %o', (flag) => {
-    const projection = projectPublicRuleset(compiled, { ...ALL, ...flag });
+  it('removes every trace of hidden groups', () => {
+    const projection = projectPublicRuleset(compiled, { ...ALL, showGroups: false });
     const { visibility: _, ...payload } = projection;
     const json = JSON.stringify(payload);
     expect(json).not.toMatch(/s[\s_-]?tier\b/i);
     expect(json).not.toMatch(/ティア/);
-    expect(json).not.toMatch(/tierSlug|tiers\/|"tier"|"killer"\s*,"file"|secret tier note|overrides/);
-    expect(projection.tiers).toBeUndefined();
+    expect(json).not.toMatch(/groupSlug|groups\/|"group"|"killer"\s*,"file"|secret group note|overrides/);
+    expect(projection.groups).toBeUndefined();
     expect(json).toContain('not frostiers');
   });
 
   it('redacts every language of a changelog', () => {
-    const { changelog } = projectPublicRuleset(compiled, { showTiers: false });
+    const { changelog } = projectPublicRuleset(compiled, { showGroups: false });
     expect(changelog.map((entry) => entry.body)).toEqual([
       { en: '[hidden] is stricter', ja: '[hidden]を厳格化 ([hidden])' },
       'Moved Nurse to **[hidden]**, not frostiers.',
@@ -62,14 +60,14 @@ describe('projectPublicRuleset', () => {
   });
 
   it('keeps the effective rules players need', () => {
-    const { killers } = projectPublicRuleset(compiled, { showTiers: false });
+    const { killers } = projectPublicRuleset(compiled, { showGroups: false });
     const { the_nurse: source } = compiled.killers;
     expect(killers.the_nurse!.rules.survivor_perks.banned).toEqual(source!.rules.survivor_perks.banned);
     expect(killers.the_nurse!.teamConstraints).toMatchObject({ maxPerkRepetition: 1, itemTypeCaps: { med_kit: 1 } });
   });
 
   it('only names pool and hotfix layers while any layer is hidden', () => {
-    for (const hidden of ['showTiers', 'showGeneralRules', 'showKillerOverrides'] as const) {
+    for (const hidden of ['showGroups', 'showGeneralRules', 'showKillerOverrides'] as const) {
       const { killers } = projectPublicRuleset(compiled, { ...ALL, [hidden]: false });
       const entries = Object.values(killers).flatMap((killer) =>
         Object.values(killer.rules).flatMap((rules) => Object.values(rules.provenance!)),
@@ -80,7 +78,7 @@ describe('projectPublicRuleset', () => {
   });
 
   it('does not reveal layers through combo order', () => {
-    const { killers } = projectPublicRuleset(compiled, { showTiers: false });
+    const { killers } = projectPublicRuleset(compiled, { showGroups: false });
     expect(killers.the_nurse!.survivorCombos).toEqual([
       { perks: ['alert', 'kindred'] },
       { perks: ['balanced_landing', 'lithe'] },
@@ -95,9 +93,9 @@ describe('projectPublicRuleset', () => {
 
   it('shows everything when fully public', () => {
     const projection = projectPublicRuleset(compiled, ALL);
-    expect(projection.tiers!.map((tier) => tier.slug)).toEqual(['s-tier', 'a-tier']);
+    expect(projection.groups!.map((group) => group.slug)).toEqual(['s-tier', 'a-tier']);
     expect(projection.killers.the_nurse).toMatchObject({
-      tierSlug: 's-tier',
+      groupSlugs: ['s-tier'],
       overrides: { rules: { killer_perks: { blacklist: [{ slug: 'eruption', except: [] }] } } },
     });
     expect(projection.killers.the_nurse!.rules.survivor_perks.provenance!.adrenaline!.reason).toBe('Private rationale');
@@ -115,7 +113,7 @@ describe('projectPublicRuleset', () => {
       ],
     });
     const lithe = projection.killers.the_nurse!.rules.survivor_perks.provenance!.lithe!;
-    expect(lithe.checks).toMatchObject([{ outcome: 'exempt', exception: { tier: 's-tier' } }]);
+    expect(lithe.checks).toMatchObject([{ outcome: 'exempt', exception: { group: 's-tier' } }]);
     expect(JSON.stringify(lithe)).not.toContain('S Tier needs it');
   });
 
@@ -138,6 +136,6 @@ describe('projectPublicRuleset', () => {
       ['item_banned', 'hotfix'],
     ]);
     expect(against(null).map((v) => v.code)).toEqual(['perk_out_of_pool']);
-    expect(exportRulesetText(projection, { catalog })).not.toMatch(/tier/i);
+    expect(exportRulesetText(projection, { catalog })).not.toMatch(/group/i);
   });
 });

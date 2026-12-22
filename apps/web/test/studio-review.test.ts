@@ -75,7 +75,7 @@ describe('Studio page', () => {
 
 describe('rule views', () => {
   const killer = Object.values(ruleset.killers).find((entry) => entry.status === 'allowed')!;
-  const names = { killerName: (slug: string) => slug, tierName: (slug: string) => slug };
+  const names = { killerName: (slug: string) => slug, groupName: (slug: string) => slug };
 
   it('shows entity restrictions without editing controls', () => {
     const html = render(createElement(RuleReview, { ruleset, locale: 'en' }));
@@ -103,6 +103,6 @@ describe('rule views', () => {
     expect(team).toMatchObject({ file: 'general.yaml', perks: ['prove_thyself', 'hyperfocus'] });
     expect(team.exemptBy).toBeUndefined();
     const trapper = comboEntries(ruleset, ruleset.killers.the_trapper!);
-    expect(trapper.find((entry) => entry.exemptBy)).toMatchObject({ kind: 'killer', exemptBy: { tier: 'c-tier' } });
+    expect(trapper.find((entry) => entry.exemptBy)).toMatchObject({ kind: 'killer', exemptBy: { group: 'c-tier' } });
   });
 });

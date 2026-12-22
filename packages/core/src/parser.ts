@@ -33,8 +33,8 @@ import {
   manifestSchema,
   type PoolDoc,
   poolSchema,
-  type TierDoc,
-  tierSchema,
+  type GroupDoc,
+  groupSchema,
 } from './schema.js';
 import {
   type AuthoredScope,
@@ -248,8 +248,8 @@ export interface ParsedWorkspace {
   pool?: SourceDoc<PoolDoc>;
   assignment?: SourceDoc<AssignmentDoc>;
   general?: AuthoredScope;
-  /** Keyed by tier slug. */
-  tiers: Map<string, AuthoredScope>;
+  /** Keyed by group slug. */
+  groups: Map<string, AuthoredScope>;
   /** Keyed by killer slug. */
   killers: Map<string, { doc: SourceDoc<KillerDoc>; scope: AuthoredScope }>;
   /** Newest first. */
@@ -351,14 +351,21 @@ const COMBO_KINDS: [ComboKind, EntityKind][] = [
   ['killerCombos', 'killer_perks'],
 ];
 
-const MAX_TIER_SUGGESTION_CANDIDATES = 500;
+const MAX_GROUP_SUGGESTION_CANDIDATES = 500;
 
-/** Keys of schema version 1, which let later rules override earlier bans. */
+/** The most groups one killer may belong to: every group adds a layer of rules to its matchup. */
+export const MAX_GROUPS_PER_KILLER = 20;
+
+/** Keys of schema versions 1 (later rules could override earlier bans) and 2 (one tier per killer). */
 const LEGACY_KEYS: Record<string, string> = {
-  mode: 'schema 2 replaces "mode" with a "blacklist" or a "whitelist" list.',
-  ban: 'schema 2 lists bans under "blacklist".',
+  tier: 'schema 3 replaces tiers with groups. Use "group".',
+  tiers: 'schema 3 replaces tiers with groups. Use "groups", and list tiers a killer may hold only one of under "exclusive".',
+  show_tiers: 'schema 3 replaces it with "show_groups".',
+  show_tier_assignments: 'schema 3 has a single "show_groups" setting for groups and their members.',
+  mode: 'use a "blacklist" or a "whitelist" list instead of "mode".',
+  ban: 'bans are listed under "blacklist".',
   allow:
-    'schema 2 has no "allow" list. A rule can no longer lift another scope\'s ban: record an exception on that ban ("except"), or use a "whitelist".',
+    'there is no "allow" list. A rule can no longer lift another scope\'s ban: record an exception on that ban ("except"), or use a "whitelist".',
   replace_combo_bans:
     'combination bans now always accumulate. Record an exception on the combination ban instead ("except").',
 };
@@ -366,7 +373,7 @@ const LEGACY_KEYS: Record<string, string> = {
 class WorkspaceParser {
   readonly #diagnostics = new DiagnosticCollector();
   #pool: ResolvedPool;
-  #declaredTiers: ReadonlySet<string> | undefined;
+  #declaredGroups: ReadonlySet<string> | undefined;
 
   constructor(private catalog: GameCatalog) {
     this.#pool = resolvePool(catalog);
@@ -395,9 +402,9 @@ class WorkspaceParser {
     let pool: SourceDoc<PoolDoc> | undefined;
     let general: AuthoredScope | undefined;
     let assignment: SourceDoc<AssignmentDoc> | undefined;
-    let declaredTiers: string[] = [];
-    let declaredTierSet = new Set<string>();
-    const tiers: ParsedWorkspace['tiers'] = new Map();
+    let declaredGroups: string[] = [];
+    let declaredGroupSet = new Set<string>();
+    const groups: ParsedWorkspace['groups'] = new Map();
     const killers: ParsedWorkspace['killers'] = new Map();
     const changelogFiles: ChangelogFile[] = [];
 
@@ -421,11 +428,11 @@ class WorkspaceParser {
     }
     if (checkBudget()) {
       assignment = read(ASSIGNMENT_PATH, assignmentSchema);
-      declaredTiers = (assignment?.data.tiers ?? []).map((tier) => tier.slug);
-      declaredTierSet = new Set(declaredTiers);
-      if (assignment) this.#checkAssignment(assignment, declaredTiers, declaredTierSet);
+      declaredGroups = (assignment?.data.groups ?? []).map((group) => group.slug);
+      declaredGroupSet = new Set(declaredGroups);
+      if (assignment) this.#checkAssignment(assignment, declaredGroups, declaredGroupSet);
       // A broken assignment file already has its own errors; don't blame every exception too.
-      this.#declaredTiers = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredTierSet;
+      this.#declaredGroups = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredGroupSet;
     }
     if (checkBudget()) {
       const generalDoc = read(GENERAL_PATH, generalSchema);
@@ -445,11 +452,11 @@ class WorkspaceParser {
       }
       if (!checkBudget()) break;
       remainingFiles.delete(path);
-      if (type.kind === 'tier') {
-        // A broken assignment file already has its own errors; don't blame every tier file too.
-        const knownTiers = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredTierSet;
-        const scope = this.#readTier(path, text, type.slug, knownTiers);
-        if (scope) tiers.set(type.slug, scope);
+      if (type.kind === 'group') {
+        // A broken assignment file already has its own errors; don't blame every group file too.
+        const knownGroups = files.has(ASSIGNMENT_PATH) && !assignment ? undefined : declaredGroupSet;
+        const scope = this.#readGroup(path, text, type.slug, knownGroups);
+        if (scope) groups.set(type.slug, scope);
       } else if (type.kind === 'killer') {
         const killer = this.#readKiller(path, text, type.slug);
         if (killer) killers.set(type.slug, killer);
@@ -469,7 +476,7 @@ class WorkspaceParser {
         pool,
         assignment,
         general,
-        tiers,
+        groups,
         killers,
         changelog,
         resolvedPool: this.#pool,
@@ -584,7 +591,7 @@ class WorkspaceParser {
             'misplaced_key',
             source,
             source.locateKey(path, key),
-            `Power add-on rules cannot be set in ${GENERAL_PATH}; move "${key}" to tiers/<tier>.yaml or killers/<killer>.yaml.`,
+            `Power add-on rules cannot be set in ${GENERAL_PATH}; move "${key}" to groups/<group>.yaml or killers/<killer>.yaml.`,
           );
           continue;
         }
@@ -627,33 +634,33 @@ class WorkspaceParser {
     );
   }
 
-  #readTier(
+  #readGroup(
     path: string,
     text: string,
     slug: string,
-    declaredTiers: ReadonlySet<string> | undefined,
+    declaredGroups: ReadonlySet<string> | undefined,
   ): AuthoredScope | undefined {
-    const doc = this.#readYaml<TierDoc>(path, text, tierSchema);
+    const doc = this.#readYaml<GroupDoc>(path, text, groupSchema);
     if (!doc) return undefined;
-    const declared = doc.data.tier ?? slug;
+    const declared = doc.data.group ?? slug;
     if (declared !== slug) {
-      this.#report('error', 'file_name_mismatch', doc.source, doc.source.locate(['tier']), `File ${path} declares tier "${declared}"; rename the file to tiers/${declared}.yaml or fix the key.`);
+      this.#report('error', 'file_name_mismatch', doc.source, doc.source.locate(['group']), `File ${path} declares group "${declared}"; rename the file to groups/${declared}.yaml or fix the key.`);
     }
-    if (declaredTiers && !declaredTiers.has(slug)) {
+    if (declaredGroups && !declaredGroups.has(slug)) {
       const suggestions =
-        declaredTiers.size <= MAX_TIER_SUGGESTION_CANDIDATES && this.#diagnostics.consumeSuggestion(doc.source.file)
-          ? suggestSlugs(slug, [...declaredTiers].map((tier) => ({ slug: tier })))
+        declaredGroups.size <= MAX_GROUP_SUGGESTION_CANDIDATES && this.#diagnostics.consumeSuggestion(doc.source.file)
+          ? suggestSlugs(slug, [...declaredGroups].map((group) => ({ slug: group })))
           : [];
       this.#report(
         'error',
-        'undeclared_tier',
+        'undeclared_group',
         doc.source,
-        doc.source.locate(['tier']),
-        `Tier "${slug}" is not declared under "tiers" in ${ASSIGNMENT_PATH}.`,
+        doc.source.locate(['group']),
+        `Group "${slug}" is not declared under "groups" in ${ASSIGNMENT_PATH}.`,
         suggestions,
       );
     }
-    const scope = sharedScope('tier', doc);
+    const scope = sharedScope('group', doc, slug);
     this.#checkScope(scope);
     return scope;
   }
@@ -755,6 +762,18 @@ class WorkspaceParser {
       this.#diagnostics.recordOmittedWarnings(path, 1);
       return;
     }
+    if (path.startsWith('tiers/')) {
+      // Ignoring these would silently drop the restrictions of a schema 2 ruleset.
+      const moved = path.replace(/\.yml$/, '.yaml').replace(/^tiers\//, 'groups/');
+      this.#diagnostics.add({
+        severity: 'error',
+        code: 'unknown_file',
+        file: path,
+        message: `Schema 3 replaces tiers with groups: move this file to ${moved}.`,
+        suggestions: [moved],
+      });
+      return;
+    }
     const asYaml = path.replace(/\.yml$/, '.yaml');
     const suggestions =
       classifyPath(asYaml).kind !== 'other'
@@ -839,65 +858,107 @@ class WorkspaceParser {
 
   #checkAssignment(
     { data, source }: SourceDoc<AssignmentDoc>,
-    declaredTiers: string[],
-    declaredTierSet: ReadonlySet<string>,
+    declaredGroups: string[],
+    declaredGroupSet: ReadonlySet<string>,
   ): void {
-    const seenTiers = new Set<string>();
-    for (let index = 0; index < declaredTiers.length; index++) {
-      const slug = declaredTiers[index]!;
-      if (seenTiers.has(slug)) {
+    const seenGroups = new Set<string>();
+    for (let index = 0; index < declaredGroups.length; index++) {
+      const slug = declaredGroups[index]!;
+      if (seenGroups.has(slug)) {
         if (!this.#diagnostics.canEmitError(source.file)) {
           this.#diagnostics.recordOmittedErrors(source.file, 1, true);
           return;
         }
-        this.#report('error', 'duplicate_tier', source, source.locate(['tiers', index, 'slug']), `Tier "${slug}" is declared more than once.`);
+        this.#report('error', 'duplicate_group', source, source.locate(['groups', index, 'slug']), `Group "${slug}" is declared more than once.`);
       } else {
-        seenTiers.add(slug);
+        seenGroups.add(slug);
       }
     }
 
-    let tierCandidates: PreparedCandidate[] | undefined;
-    const suggestTier = (tierSlug: string): string[] => {
-      if (declaredTierSet.size > MAX_TIER_SUGGESTION_CANDIDATES || !this.#diagnostics.consumeSuggestion(source.file)) {
+    let groupCandidates: PreparedCandidate[] | undefined;
+    const suggestGroup = (groupSlug: string): string[] => {
+      if (declaredGroupSet.size > MAX_GROUP_SUGGESTION_CANDIDATES || !this.#diagnostics.consumeSuggestion(source.file)) {
         return [];
       }
-      tierCandidates ??= prepareSuggestionCandidates([...declaredTierSet].map((slug) => ({ slug })));
-      return suggestFromPrepared(tierSlug, tierCandidates);
+      groupCandidates ??= prepareSuggestionCandidates([...declaredGroupSet].map((slug) => ({ slug })));
+      return suggestFromPrepared(groupSlug, groupCandidates);
     };
 
-    const assignedTo = new Map<string, string>();
-    for (const [tierSlug, killers] of Object.entries(data.assignments ?? {})) {
-      if (!declaredTierSet.has(tierSlug)) {
+    const exclusiveSetsOf = new Map<string, number[]>();
+    const exclusive = data.exclusive ?? [];
+    for (let set = 0; set < exclusive.length; set++) {
+      for (let index = 0; index < exclusive[set]!.length; index++) {
+        const groupSlug = exclusive[set]![index]!;
+        const sets = exclusiveSetsOf.get(groupSlug);
+        if (sets) sets.push(set);
+        else exclusiveSetsOf.set(groupSlug, [set]);
+        if (declaredGroupSet.has(groupSlug)) continue;
         if (!this.#diagnostics.canEmitError(source.file)) {
           this.#diagnostics.recordOmittedErrors(source.file, 1, true);
           return;
         }
         this.#report(
           'error',
-          'undeclared_tier',
+          'undeclared_group',
           source,
-          source.locateKey(['assignments'], tierSlug),
-          `Tier "${tierSlug}" is not declared under "tiers".`,
-          suggestTier(tierSlug),
+          source.locate(['exclusive', set, index]),
+          `Group "${groupSlug}" is not declared under "groups".`,
+          suggestGroup(groupSlug),
         );
       }
+    }
+
+    interface Membership {
+      groups: Set<string>;
+      /** Exclusive set -> the group that already takes it. */
+      taken: Map<number, string>;
+    }
+    const memberships = new Map<string, Membership>();
+    for (const [groupSlug, killers] of Object.entries(data.assignments ?? {})) {
+      if (!declaredGroupSet.has(groupSlug)) {
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+          return;
+        }
+        this.#report(
+          'error',
+          'undeclared_group',
+          source,
+          source.locateKey(['assignments'], groupSlug),
+          `Group "${groupSlug}" is not declared under "groups".`,
+          suggestGroup(groupSlug),
+        );
+      }
+      const sets = exclusiveSetsOf.get(groupSlug) ?? [];
       for (let index = 0; index < killers.length; index++) {
         const killerSlug = killers[index]!;
-        const path = ['assignments', tierSlug, index];
+        const path = ['assignments', groupSlug, index];
         if (this.#checkReference(source, path, 'killer', killerSlug)) return;
-        const previous = assignedTo.get(killerSlug);
-        if (previous !== undefined) {
+        let membership = memberships.get(killerSlug);
+        if (!membership) memberships.set(killerSlug, (membership = { groups: new Set(), taken: new Map() }));
+        const { groups, taken } = membership;
+
+        let problem: [ValidationDiagnostic['code'], string] | undefined;
+        const conflict = sets.map((set) => taken.get(set)).find((other) => other !== undefined && other !== groupSlug);
+        if (groups.has(groupSlug)) {
+          problem = ['duplicate_group_assignment', `Killer "${killerSlug}" is listed twice in group "${groupSlug}".`];
+        } else if (conflict !== undefined) {
+          problem = [
+            'exclusive_group_conflict',
+            `Killer "${killerSlug}" is already in group "${conflict}", which is exclusive with "${groupSlug}"; keep only one.`,
+          ];
+        } else if (groups.size === MAX_GROUPS_PER_KILLER) {
+          problem = ['too_many_groups', `Killer "${killerSlug}" is in more than ${MAX_GROUPS_PER_KILLER} groups.`];
+        }
+        if (problem) {
           if (!this.#diagnostics.canEmitError(source.file)) {
             this.#diagnostics.recordOmittedErrors(source.file, 1, true);
             return;
           }
-          const message =
-            previous === tierSlug
-              ? `Killer "${killerSlug}" is listed twice in tier "${tierSlug}".`
-              : `Killer "${killerSlug}" is already assigned to tier "${previous}"; a killer can belong to only one tier.`;
-          this.#report('error', 'duplicate_tier_assignment', source, source.locate(path), message);
+          this.#report('error', problem[0], source, source.locate(path), problem[1]);
         }
-        assignedTo.set(killerSlug, previous ?? tierSlug);
+        groups.add(groupSlug);
+        for (const set of sets) if (!taken.has(set)) taken.set(set, groupSlug);
       }
     }
   }
@@ -955,36 +1016,36 @@ class WorkspaceParser {
 
   /** Checks who exceptions are recorded for. Returns `true` when the file's error cap was exceeded. */
   #checkTargets(
-    { layer, source }: AuthoredScope,
+    { layer, source, group: own }: AuthoredScope,
     exceptions: readonly RuleException[],
     path: YamlPath,
     firstIndex = 0,
   ): boolean {
     for (let offset = 0; offset < exceptions.length; offset++) {
       const index = firstIndex + offset;
-      const { killer, tier } = exceptions[offset]!;
-      if (killer === undefined && tier === undefined) continue;
+      const { killer, group } = exceptions[offset]!;
+      if (killer === undefined && group === undefined) continue;
       if (!this.#diagnostics.canEmitError(source.file)) {
         this.#diagnostics.recordOmittedErrors(source.file, 1, true);
         return true;
       }
       const at = source.locate([...path, index]);
       if (layer === 'killer') {
-        this.#report('error', 'invalid_exception', source, at, 'A killer file applies to one killer only, so it cannot record exceptions for killers or tiers. Change the rule itself instead.');
+        this.#report('error', 'invalid_exception', source, at, 'A killer file applies to one killer only, so it cannot record exceptions for killers or groups. Change the rule itself instead.');
         continue;
       }
-      if (tier !== undefined) {
-        if (layer === 'tier') {
-          this.#report('error', 'invalid_exception', source, at, `A tier rule cannot record an exception for a tier. Name a killer of this tier, or record the tier exception on the general rule.`);
+      if (group !== undefined) {
+        if (group === own) {
+          this.#report('error', 'invalid_exception', source, at, `This rule applies only to killers of group "${group}", so an exception for the whole group would cancel it. Remove the rule, or name a killer or another group.`);
           continue;
         }
-        const declared = this.#declaredTiers;
-        if (declared && !declared.has(tier)) {
+        const declared = this.#declaredGroups;
+        if (declared && !declared.has(group)) {
           const suggestions =
-            declared.size <= MAX_TIER_SUGGESTION_CANDIDATES && this.#diagnostics.consumeSuggestion(source.file)
-              ? suggestSlugs(tier, [...declared].map((slug) => ({ slug })))
+            declared.size <= MAX_GROUP_SUGGESTION_CANDIDATES && this.#diagnostics.consumeSuggestion(source.file)
+              ? suggestSlugs(group, [...declared].map((slug) => ({ slug })))
               : [];
-          this.#report('error', 'undeclared_tier', source, source.locate([...path, index, 'tier']), `Tier "${tier}" is not declared under "tiers" in ${ASSIGNMENT_PATH}.`, suggestions);
+          this.#report('error', 'undeclared_group', source, source.locate([...path, index, 'group']), `Group "${group}" is not declared under "groups" in ${ASSIGNMENT_PATH}.`, suggestions);
         }
         continue;
       }

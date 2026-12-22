@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameCatalog } from '@rbd/catalog';
 import { compileRuleset } from '../src/index.js';
-import { catalog, compile, MANIFEST, TIERS, workspace } from './fixture.js';
+import { catalog, compile, MANIFEST, GROUPS, workspace } from './fixture.js';
 
 describe('pool', () => {
   it('cuts off by chapter order, inclusively', () => {
@@ -116,9 +116,9 @@ killer:
   perks:
     blacklist: [deadlock]
 `,
-    'tiers/assignment.yaml': TIERS,
-    'tiers/s-tier.yaml': `
-tier: s-tier
+    'groups/assignment.yaml': GROUPS,
+    'groups/s-tier.yaml': `
+group: s-tier
 survivor:
   perks:
     whitelist: [adrenaline, unbreakable, bond, kindred]
@@ -151,7 +151,7 @@ killer_perks:
       reason: 'Too strong',
       checks: [
         { kind: 'blacklist', outcome: 'banned', file: 'general.yaml', path: ['survivor', 'perks', 'blacklist', 0] },
-        { kind: 'whitelist', outcome: 'listed', file: 'tiers/s-tier.yaml' },
+        { kind: 'whitelist', outcome: 'listed', file: 'groups/s-tier.yaml' },
       ],
     });
     expect(rules.survivor_perks.provenance!.unbreakable!.checks).toMatchObject([
@@ -163,21 +163,21 @@ killer_perks:
       { kind: 'whitelist', outcome: 'listed' },
     ]);
     expect(rules.survivor_perks.provenance!.bond).toMatchObject({ layer: 'killer', reason: 'Listed in survivor.perks.blacklist' });
-    expect(rules.survivor_perks.provenance!.lithe).toMatchObject({ layer: 'tier', reason: 'Not on the survivor.perks whitelist' });
+    expect(rules.survivor_perks.provenance!.lithe).toMatchObject({ layer: 'group', reason: 'Not on the survivor.perks whitelist' });
   });
 
   it('keeps an exception to its matchup, and never lets a lower scope lift a ban', () => {
     const ruleset = compile(layered);
-    // Another killer of the S tier: the general ban on Unbreakable stays in force.
+    // Another killer of S Tier: the general ban on Unbreakable stays in force.
     expect(ruleset.killers.the_blight!.rules.survivor_perks.banned).toEqual(['adrenaline', 'unbreakable']);
-    // Dropping Unbreakable from the tier whitelist prohibits it against The Nurse too.
+    // Dropping Unbreakable from the group whitelist prohibits it against The Nurse too.
     const withoutIt = compile({
       ...layered,
-      'tiers/s-tier.yaml': 'survivor:\n  perks:\n    whitelist: [adrenaline, bond, kindred]\n',
+      'groups/s-tier.yaml': 'survivor:\n  perks:\n    whitelist: [adrenaline, bond, kindred]\n',
     });
     expect(withoutIt.killers.the_nurse!.rules.survivor_perks.provenance!.unbreakable).toMatchObject({
       status: 'banned',
-      layer: 'tier',
+      layer: 'group',
     });
   });
 
@@ -217,16 +217,16 @@ killer_perks:
     expect(block).toEqual(shorthand);
   });
 
-  it('records tier exceptions by membership and lifts only the restriction they are on', () => {
-    const files = (tierRule: string) =>
+  it('records group exceptions by membership and lifts only the restriction they are on', () => {
+    const files = (groupRule: string) =>
       compile(
         workspace({
-          'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - slug: dead_hard\n        except: [{ tier: s-tier }]\n',
-          'tiers/assignment.yaml': TIERS,
-          'tiers/s-tier.yaml': `survivor:\n  perks:\n    blacklist:\n      - ${tierRule}\n`,
+          'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - slug: dead_hard\n        except: [{ group: s-tier }]\n',
+          'groups/assignment.yaml': GROUPS,
+          'groups/s-tier.yaml': `survivor:\n  perks:\n    blacklist:\n      - ${groupRule}\n`,
         }),
       ).killers;
-    // The tier's own ban still prohibits it for The Nurse, an S tier killer.
+    // The group's own ban still prohibits it for The Nurse, an S Tier killer.
     const banned = files('dead_hard');
     expect(banned.the_nurse!.rules.survivor_perks.banned).toEqual(['dead_hard']);
     expect(banned.the_trapper!.rules.survivor_perks.banned).toEqual(['dead_hard']);
@@ -263,8 +263,8 @@ survivor:
       - rarity: ultra_rare
         except: [{ slug: gel_dressings }]
 `,
-    'tiers/assignment.yaml': TIERS,
-    'tiers/a-tier.yaml': `
+    'groups/assignment.yaml': GROUPS,
+    'groups/a-tier.yaml': `
 killer:
   power_addons:
     ban_rarities:
@@ -272,7 +272,7 @@ killer:
       - rarity: ultra_rare
         except: [{ slug: bloody_coil, killer: the_trapper }]
 `,
-    'tiers/s-tier.yaml': 'killer:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
+    'groups/s-tier.yaml': 'killer:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
     'killers/the_nurse.yaml': 'power_addons: { whitelist: [matchbox, plaid_flannel] }\n',
   });
 
@@ -288,7 +288,7 @@ killer:
   it('keeps an inherited rarity ban in force despite a killer whitelist', () => {
     const rules = compile(files).killers.the_nurse!.rules.killer_power_addons;
     expect(rules.allowed).toEqual(['plaid_flannel']);
-    expect(rules.provenance!.matchbox).toMatchObject({ status: 'banned', layer: 'tier', checks: [{ kind: 'rarity' }, { kind: 'whitelist', outcome: 'listed' }] });
+    expect(rules.provenance!.matchbox).toMatchObject({ status: 'banned', layer: 'group', checks: [{ kind: 'rarity' }, { kind: 'whitelist', outcome: 'listed' }] });
   });
 
   it('limits power add-ons to the killer they belong to', () => {
@@ -309,23 +309,23 @@ survivor:
 killer:
   combo_perks_ban:
     - perks: [eruption, deadlock]
-      except: [{ tier: a-tier }]
+      except: [{ group: a-tier }]
 `,
-    'tiers/assignment.yaml': TIERS,
-    'tiers/s-tier.yaml': `
+    'groups/assignment.yaml': GROUPS,
+    'groups/s-tier.yaml': `
 team_constraints:
   item_type_caps:
     med_kit: 0 # No healing
 survivor:
   combo_perks_ban: [[balanced_landing, lithe], [bond, kindred]]
 `,
-    'tiers/a-tier.yaml': 'killer:\n  combo_perks_ban: [[hex_ruin, hex_undying]]\n',
+    'groups/a-tier.yaml': 'killer:\n  combo_perks_ban: [[hex_ruin, hex_undying]]\n',
   });
 
   it('accumulates combos without duplicates', () => {
     expect(compile(files).killers.the_nurse!.survivorCombos).toMatchObject([
       { perks: ['lithe', 'balanced_landing'], provenance: { layer: 'general', reason: 'Double exhaustion' } },
-      { perks: ['bond', 'kindred'], provenance: { layer: 'tier' } },
+      { perks: ['bond', 'kindred'], provenance: { layer: 'group' } },
     ]);
   });
 
@@ -340,7 +340,7 @@ survivor:
     const { teamConstraints } = compile(files).killers.the_nurse!;
     expect(teamConstraints).toMatchObject({ maxPerkRepetition: 1, itemTypeCaps: { med_kit: 0, toolbox: 1 } });
     expect(teamConstraints.provenance).toMatchObject({
-      'item_type_caps.med_kit': { layer: 'tier', file: 'tiers/s-tier.yaml', reason: 'No healing' },
+      'item_type_caps.med_kit': { layer: 'group', file: 'groups/s-tier.yaml', reason: 'No healing' },
       'item_type_caps.toolbox': { layer: 'general' },
     });
   });
@@ -352,8 +352,8 @@ survivor:
   perk_repetition_overrides: { borrowed_time: 3 } # Safe unhooks
   item_type_caps: { med_kit: 2, toolbox: 1, flashlight: 2 }
 `,
-      'tiers/assignment.yaml': TIERS,
-      'tiers/s-tier.yaml': `team_constraints:
+      'groups/assignment.yaml': GROUPS,
+      'groups/s-tier.yaml': `team_constraints:
   max_perk_repetition: 1 # Variety against the strongest killers
   perk_repetition_overrides: { lithe: 4 }
   item_type_caps: { med_kit: 3, toolbox: 0 }
@@ -374,10 +374,10 @@ team_constraints:
       itemTypeCaps: { med_kit: 2, toolbox: 0, flashlight: 1 },
     });
     expect(nurse.provenance).toMatchObject({
-      max_perk_repetition: { file: 'tiers/s-tier.yaml', reason: 'Variety against the strongest killers' },
+      max_perk_repetition: { file: 'groups/s-tier.yaml', reason: 'Variety against the strongest killers' },
       'perk_repetition_overrides.lithe': { file: 'general.yaml', reason: 'Set by team_constraints.max_perk_repetition' },
       'item_type_caps.med_kit': { file: 'general.yaml' },
-      'item_type_caps.toolbox': { file: 'tiers/s-tier.yaml' },
+      'item_type_caps.toolbox': { file: 'groups/s-tier.yaml' },
       'item_type_caps.flashlight': { file: 'killers/the_nurse.yaml' },
     });
     expect(nurse.perkRepetitionOverrides.borrowed_time).toBeUndefined();
@@ -385,9 +385,9 @@ team_constraints:
     const trapper = result.ruleset!.killers.the_trapper!.teamConstraints;
     expect(trapper).toMatchObject({ maxPerkRepetition: 2, perkRepetitionOverrides: { borrowed_time: 3 } });
     expect(result.diagnostics.filter((d) => d.code === 'overruled_team_limit')).toMatchObject([
-      { file: 'killers/the_nurse.yaml', message: expect.stringContaining('looser than tiers/s-tier.yaml team_constraints.max_perk_repetition (1)') },
-      { file: 'tiers/s-tier.yaml', message: expect.stringContaining('looser than general.yaml team_constraints.max_perk_repetition (2)') },
-      { file: 'tiers/s-tier.yaml', message: expect.stringContaining('looser than general.yaml team_constraints.item_type_caps.med_kit (2)') },
+      { file: 'groups/s-tier.yaml', message: expect.stringContaining('looser than general.yaml team_constraints.max_perk_repetition (2)') },
+      { file: 'groups/s-tier.yaml', message: expect.stringContaining('looser than general.yaml team_constraints.item_type_caps.med_kit (2)') },
+      { file: 'killers/the_nurse.yaml', message: expect.stringContaining('looser than groups/s-tier.yaml team_constraints.max_perk_repetition (1)') },
     ]);
   });
 
@@ -495,16 +495,109 @@ describe('review warnings', () => {
   it('reports exceptions that never apply', () => {
     expect(
       warnings({
-        'tiers/assignment.yaml': TIERS,
-        'tiers/s-tier.yaml': 'survivor:\n  perks:\n    blacklist:\n      - slug: lithe\n        except: [{ killer: the_trapper }]\n',
+        'groups/assignment.yaml': GROUPS,
+        'groups/s-tier.yaml': 'survivor:\n  perks:\n    blacklist:\n      - slug: lithe\n        except: [{ killer: the_trapper }]\n',
       }),
-    ).toMatchObject([{ code: 'unused_exception', message: expect.stringContaining('not assigned to this tier') }]);
+    ).toMatchObject([{ code: 'unused_exception', message: expect.stringContaining('not assigned to this group') }]);
   });
 });
 
 it('produces JSON-safe output that is identical for identical input', () => {
-  const files = workspace({ 'tiers/assignment.yaml': TIERS });
+  const files = workspace({ 'groups/assignment.yaml': GROUPS });
   const json = JSON.stringify(compile(files));
   expect(JSON.stringify(compile(files))).toBe(json);
   expect(JSON.parse(json)).toEqual(JSON.parse(JSON.stringify(compile(files))));
+});
+
+describe('several groups per killer', () => {
+  const BOTH = `groups:
+  - slug: s-tier
+  - slug: mobile
+  - slug: trappers
+assignments:
+  s-tier: [the_nurse, the_blight]
+  mobile: [the_nurse, the_trapper]
+  trappers: [the_trapper]
+`;
+  const reversed = BOTH.replace('  - slug: s-tier\n  - slug: mobile\n', '  - slug: mobile\n  - slug: s-tier\n');
+  const perks = (list: string) => `survivor:\n  perks:\n    ${list}\n`;
+
+  it('applies the restrictions of every group, whatever their order', () => {
+    const files = workspace({
+      'groups/assignment.yaml': BOTH,
+      'groups/s-tier.yaml': `${perks('blacklist: [bond]')}  combo_perks_ban: [[lithe, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 2, toolbox: 1 } }\n`,
+      'groups/mobile.yaml': `${perks('blacklist: [lithe]')}  combo_perks_ban: [[alert, kindred]]\nteam_constraints: { item_type_caps: { med_kit: 1, toolbox: 2 } }\n`,
+    });
+    const result = compileRuleset(files, { catalog });
+    expect(result.diagnostics).toEqual([]);
+    const { the_nurse: nurse, the_blight: blight, the_trapper: trapper, the_oni: oni } = result.ruleset!.killers;
+    expect(nurse!.groupSlugs).toEqual(['s-tier', 'mobile']);
+    expect(nurse!.rules.survivor_perks.banned).toEqual(['bond', 'lithe']);
+    expect(nurse!.survivorCombos).toHaveLength(2);
+    expect(nurse!.teamConstraints.itemTypeCaps).toEqual({ med_kit: 1, toolbox: 1 });
+    expect(blight!.rules.survivor_perks.banned).toEqual(['bond']);
+    expect(trapper!.rules.survivor_perks.banned).toEqual(['lithe']);
+    expect(oni!.groupSlugs).toEqual([]);
+
+    const swapped = compile({ ...files, 'groups/assignment.yaml': reversed }).killers.the_nurse!;
+    expect(swapped.groupSlugs).toEqual(['mobile', 's-tier']);
+    expect(swapped.rules.survivor_perks.banned).toEqual(nurse!.rules.survivor_perks.banned);
+    expect(swapped.teamConstraints.itemTypeCaps).toEqual(nurse!.teamConstraints.itemTypeCaps);
+  });
+
+  it('lifts a ban when any one group is exempt, but only that ban', () => {
+    const files = workspace({
+      'general.yaml': perks('blacklist: [{ slug: bond, except: [{ group: mobile }] }, { slug: lithe, except: [{ group: mobile }] }]'),
+      'groups/assignment.yaml': BOTH,
+      'groups/s-tier.yaml': perks('blacklist: [lithe]'),
+    });
+    const { killers } = compile(files);
+    expect(killers.the_nurse!.rules.survivor_perks.banned).toEqual(['lithe']);
+    expect(killers.the_trapper!.rules.survivor_perks.banned).toEqual([]);
+    expect(killers.the_blight!.rules.survivor_perks.banned).toEqual(['bond', 'lithe']);
+  });
+
+  it('lets a group exempt the members it shares with another group', () => {
+    const rule = (group: string) =>
+      workspace({
+        'groups/assignment.yaml': BOTH,
+        'groups/s-tier.yaml': `${perks(`blacklist: [{ slug: bond, except: [{ group: ${group} }] }]`)}  combo_perks_ban: [{ perks: [lithe, kindred], except: [{ group: ${group} }] }]\n`,
+      });
+    const { killers } = compile(rule('mobile'));
+    expect(killers.the_nurse!.rules.survivor_perks.banned).toEqual([]);
+    expect(killers.the_nurse!.survivorCombos).toEqual([]);
+    expect(killers.the_blight!.rules.survivor_perks.banned).toEqual(['bond']);
+    expect(killers.the_blight!.survivorCombos).toHaveLength(1);
+    expect(compileRuleset(rule('trappers'), { catalog }).diagnostics).toMatchObject([
+      { code: 'unused_exception', message: expect.stringContaining('no killer belongs to both "s-tier" and "trappers"') },
+      { code: 'unused_exception' },
+    ]);
+  });
+
+  it('warns when whitelists of several groups leave nothing to choose from', () => {
+    const items = (list: string) => `survivor:\n  items: { whitelist: [${list}] }\n`;
+    const files = (mobile: string) =>
+      workspace({ 'groups/assignment.yaml': BOTH, 'groups/s-tier.yaml': items('flashlight'), 'groups/mobile.yaml': items(mobile) });
+    const codes = (mobile: string) => compileRuleset(files(mobile), { catalog }).diagnostics.filter((d) => d.code === 'category_fully_banned');
+    expect(codes('camping_aid_kit')).toMatchObject([
+      { severity: 'warning', message: expect.stringMatching(/No items are left for the_nurse: groups\/mobile\.yaml .*groups\/s-tier\.yaml/) },
+    ]);
+    expect(codes('camping_aid_kit, flashlight')).toEqual([]);
+    // One list that bans everything on its own is reported as an empty whitelist instead.
+    expect(codes('')).toEqual([]);
+  });
+
+  it('compares team limits with broader scopes only, not with other groups', () => {
+    const limit = (value: number) => `team_constraints: { item_type_caps: { med_kit: ${value} } }\n`;
+    const files = workspace({
+      'general.yaml': limit(2),
+      'groups/assignment.yaml': BOTH,
+      'groups/s-tier.yaml': limit(0),
+      'groups/mobile.yaml': limit(1),
+      'groups/trappers.yaml': limit(3),
+    });
+    expect(compileRuleset(files, { catalog }).diagnostics).toMatchObject([
+      { code: 'overruled_team_limit', file: 'groups/trappers.yaml', message: expect.stringContaining('looser than general.yaml') },
+    ]);
+  });
 });
