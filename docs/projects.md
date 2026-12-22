@@ -56,7 +56,16 @@ If a **hotfix** is live on the target, the publisher must choose (`409 hotfix_ov
 
 A hotfix only ever changes the published version. Projects and repositories stay as they are, so a lasting ban has to be added there too.
 
-## 4. Preview links
+## 4. Previews
+
+**Preview** on the project page (`/workspace/<project>/preview`) shows the newest version without errors, and says so when newer files have errors.
+
+- **Author view** is for everyone who may see the project. *Overview* and *Health* show what needs attention; *Groups*, *Killers* and *Equipment* show each ruling with the rule behind it, hidden groups included; *Compare* sets killers or group combinations of this version side by side; *Changes* compares it with the previous version without errors, the baseline or the published version.
+- **Player view** is what the published page would show, under the same visibility settings.
+- Group combinations no killer has are marked *hypothetical*. Exceptions that name a killer are not applied to a combination.
+- The open tab, killer, group and equipment are part of the address. Refreshing loads newer files and keeps them.
+
+### Preview links
 
 Each project can have one preview link (`/preview/<token>`), for people without an account.
 
@@ -89,7 +98,7 @@ All under `/api/projects`, for a logged-in person. Projects that the person cann
 | `GET /`, `POST /` | List; create (starter files, `files` or `zipBase64`; `orgSlug` for an organization) |
 | `GET`, `PATCH`, `DELETE /:id` | Details; rename; delete (organizations: owner or manager) |
 | `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |
-| `GET /:id/export`, `/preview`, `/compare` | ZIP; player view; differences |
+| `GET /:id/export`, `/preview`, `/compare` | ZIP; author and player view; differences from a reference. Members only |
 | `PUT`, `DELETE /:id/baseline` | Choose or clear the baseline |
 | `POST /:id/review`, `/publish` | See §3 |
 | `POST /:id/copy` | Copy to an organization |
