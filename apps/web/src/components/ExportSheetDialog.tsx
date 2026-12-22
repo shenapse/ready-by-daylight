@@ -45,6 +45,13 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
 
   useDialog(panelRef, true, onClose);
 
+  const { build } = sheet;
+  const hasNickname = [
+    ...('killer' in build ? [build.killer] : []),
+    ...('survivor' in build ? [build.survivor] : []),
+    ...('survivors' in build ? build.survivors : []),
+  ].some((player) => player.playerLabel?.trim());
+
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
@@ -167,15 +174,19 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
                 onChange={(nameFontSize) => change({ nameFontSize })}
               />
             )}
-            {renderToggle('showNicknames', t('crafter.export.nicknames'))}
-            {display.showNicknames && (
-              <RangeSlider
-                label={t('crafter.export.nicknameFontSize')}
-                value={display.nicknameFontSize}
-                range={SHEET_DISPLAY_RANGES.nicknameFontSize}
-                unit="px"
-                onChange={(nicknameFontSize) => change({ nicknameFontSize })}
-              />
+            {hasNickname && (
+              <>
+                {renderToggle('showNicknames', t('crafter.export.nicknames'))}
+                {display.showNicknames && (
+                  <RangeSlider
+                    label={t('crafter.export.nicknameFontSize')}
+                    value={display.nicknameFontSize}
+                    range={SHEET_DISPLAY_RANGES.nicknameFontSize}
+                    unit="px"
+                    onChange={(nicknameFontSize) => change({ nicknameFontSize })}
+                  />
+                )}
+              </>
             )}
             {renderToggle('showImportHint', t('crafter.export.importHint'))}
           </div>
