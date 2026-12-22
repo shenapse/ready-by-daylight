@@ -31,8 +31,7 @@ const HOUR_MS = 60 * 60_000;
 export const visibilityPatchSchema = z
   .object({
     showGeneralRules: z.boolean(),
-    showTiers: z.boolean(),
-    showTierAssignments: z.boolean(),
+    showGroups: z.boolean(),
     showKillerOverrides: z.boolean(),
     allowDataDownload: z.boolean(),
   })

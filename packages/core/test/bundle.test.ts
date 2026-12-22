@@ -17,7 +17,7 @@ function codeOf(action: () => unknown): string | undefined {
 }
 
 describe('ZIP bundles', () => {
-  const files = workspace({ 'tiers/assignment.yaml': 'tiers: [] # コメント\n', 'changelog/v1.md': '# 変更' });
+  const files = workspace({ 'groups/assignment.yaml': 'groups: [] # コメント\n', 'changelog/v1.md': '# 変更' });
 
   it('round-trips files and is deterministic', () => {
     const bytes = packBundleZip(files);
@@ -37,13 +37,13 @@ describe('ZIP bundles', () => {
 
   it.each([
     '../evil.yaml',
-    'tiers/../../evil.yaml',
+    'groups/../../evil.yaml',
     '..\\evil.yaml',
     '/etc/passwd',
     'C:\\evil.yaml',
     '\\\\server\\share',
     'a\u0000.yaml',
-    'tiers/__proto__',
+    'groups/__proto__',
   ])('rejects the unsafe path %j', (path) => {
     expect(codeOf(() => unpackBundleZip(zip({ 'manifest.yaml': MANIFEST, [path]: 'x' })))).toBe('unsafe_path');
     expect(codeOf(() => packBundleZip({ 'manifest.yaml': MANIFEST, [path]: 'x' }))).toBe('unsafe_path');
@@ -80,7 +80,7 @@ describe('createStarterWorkspace', () => {
   it('compiles without diagnostics', () => {
     const ruleset = compile(createStarterWorkspace({ slug: 'cup-2026', name: 'The "Big" Cup: 2026' }));
     expect(ruleset).toMatchObject({ slug: 'cup-2026', name: 'The "Big" Cup: 2026', version: 'v0.1.0' });
-    expect(ruleset.tiers).toHaveLength(3);
+    expect(ruleset.groups).toHaveLength(3);
   });
 
   it('rejects slugs that are not file-safe', () => {

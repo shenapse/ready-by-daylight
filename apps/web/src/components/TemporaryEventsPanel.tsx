@@ -48,7 +48,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   const [stagedFileName, setStagedFileName] = useState('');
   const [unpackError, setUnpackError] = useState<string | null>(null);
   const [durationDays, setDurationDays] = useState(14);
-  const [hideTiers, setHideTiers] = useState(true);
+  const [hideGroups, setHideGroups] = useState(true);
   const [allowDownload, setAllowDownload] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -105,9 +105,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       const res = await createEphemeralEvent({
         files,
         durationDays,
-        visibility: hideTiers
-          ? { showTiers: false, showTierAssignments: false }
-          : { showTiers: true, showTierAssignments: true },
+        visibility: { showGroups: !hideGroups },
         allowDataDownload: allowDownload,
         ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
       });
@@ -284,11 +282,11 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-200">
             <input
               type="checkbox"
-              checked={hideTiers}
-              onChange={(e) => setHideTiers(e.target.checked)}
+              checked={hideGroups}
+              onChange={(e) => setHideGroups(e.target.checked)}
               className="h-4 w-4 rounded accent-violet-500"
             />
-            <span>{t('events.manager.hideTiers')}</span>
+            <span>{t('events.manager.hideGroups')}</span>
           </label>
 
           <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-200">

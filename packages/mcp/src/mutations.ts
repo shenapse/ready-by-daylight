@@ -5,8 +5,9 @@ import {
   mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
+  mutateGroup,
+  mutateKillerGroups,
   mutateKillerSettings,
-  mutateKillerTierAssignment,
   mutatePoolCutoff,
   mutateRuleException,
   mutateRuleList,
@@ -21,18 +22,19 @@ import type { McpWorkspace } from './workspace.js';
 const scope = z
   .discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('general') }),
-    z.strictObject({ kind: z.literal('tier'), tierSlug: z.string() }),
+    z.strictObject({ kind: z.literal('group'), groupSlug: z.string() }),
     z.strictObject({ kind: z.literal('killer'), killerSlug: z.string() }),
   ])
   .describe(
-    'Which file to edit: general.yaml, one tier, or one killer. Every scope that applies to a matchup must allow an entity; one ban is enough to prohibit it. Only exceptions recorded on a restriction lift it.',
+    'Which file to edit: general.yaml, one group, or one killer. Every scope that applies to a matchup must allow an entity; one ban is enough to prohibit it. Only exceptions recorded on a restriction lift it.',
   );
 const target = z
-  .union([z.strictObject({ killer: z.string() }), z.strictObject({ tier: z.string() })])
+  .union([z.strictObject({ killer: z.string() }), z.strictObject({ group: z.string() })])
   .describe(
-    'Whom the exception spares: one killer, or (on a general restriction) every killer of one tier. Restrictions in killer files take no exceptions.',
+    'Whom the exception spares: one killer, or every killer of one group, whatever other groups they are in. A group restriction may name another group, not its own. Restrictions in killer files take no exceptions.',
   );
 const slugs = z.array(z.string());
+const localizedText = z.union([z.string(), z.record(z.string(), z.string())]);
 const replacedList = slugs.optional().describe('Replaces the whole current list.');
 const limit = (min: number, max: number) => z.number().int().min(min).max(max).nullable();
 
@@ -72,10 +74,40 @@ export const MUTATIONS = {
     }),
     apply: (files, patch) => mutatePoolCutoff(files, patch),
   }),
-  killer_tier: define({
-    description: 'Move a killer to a tier declared in tiers/assignment.yaml, or remove it from its tier with null.',
-    schema: z.strictObject({ killerSlug: z.string(), tierSlug: z.string().nullable() }),
-    apply: (files, { killerSlug, tierSlug }) => mutateKillerTierAssignment(files, killerSlug, tierSlug),
+  group: define({
+    description:
+      'Create a killer group in groups/assignment.yaml, or change the name, color, notes or exclusive groups of an existing one. A new group restricts nothing yet: add killers here or with mutate_killer_groups, then set its rules with the other mutate_* tools and the scope {"kind": "group", "groupSlug": ...}. Read the existing groups from workspace_status first. Only the fields you pass change; null removes a field.',
+    schema: z.strictObject({
+      action: z.enum(['create', 'update']),
+      groupSlug: z.string().describe('Lowercase words joined by "-", such as "high-mobility". Cannot be changed later.'),
+      name: localizedText.nullable().optional().describe('Display name: text, or a map per language such as {"en": "...", "ja": "..."}.'),
+      color: z
+        .string()
+        .regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i)
+        .nullable()
+        .optional()
+        .describe('Hex color such as "#38bdf8".'),
+      notes: localizedText.nullable().optional().describe('Explanation shown to players, in the same form as name.'),
+      exclusiveWith: slugs
+        .optional()
+        .describe(
+          'Groups a killer cannot combine with this one. Replaces the whole current list; [] allows every combination. For a new tier, name all the other tiers. For a group that cuts across tiers, leave it out.',
+        ),
+      addKillers: slugs
+        .optional()
+        .describe('Killer slugs to add. They keep their other groups, except those exclusive with this one.'),
+    }),
+    apply: (files, mutation) => mutateGroup(files, mutation),
+  }),
+  killer_groups: define({
+    description:
+      'Add a killer to existing groups, or remove it from groups. A killer may belong to several groups and follows the restrictions of all of them, so this changes both which bans and which group exceptions apply. Groups you do not name stay, except that joining a group leaves the groups listed as "exclusive" with it: to move a killer between exclusive groups such as tiers, only add the new one.',
+    schema: z.strictObject({
+      killerSlug: z.string(),
+      add: slugs.optional().describe('Group slugs to join.'),
+      remove: slugs.optional().describe('Group slugs to leave.'),
+    }),
+    apply: (files, { killerSlug, ...patch }) => mutateKillerGroups(files, killerSlug, patch),
   }),
   catalog_version: define({
     description:
@@ -85,7 +117,7 @@ export const MUTATIONS = {
   }),
   entity_rule: define({
     description:
-      'Ban entries in one scope, or withdraw this scope\'s ban. "ban" adds to the blacklist (or drops from the whitelist); "unban" removes from the blacklist (or adds to the whitelist). Bans in other scopes stay in force: to spare one killer or tier from a General or Tier ban, record an exception with mutate_rule_exception instead. Power add-ons (killer_power_addons) can only be restricted in a tier or killer scope. YAML comments are kept.',
+      'Ban entries in one scope, or withdraw this scope\'s ban. "ban" adds to the blacklist (or drops from the whitelist); "unban" removes from the blacklist (or adds to the whitelist). Bans in other scopes stay in force: to spare one killer or group from a General or Group ban, record an exception with mutate_rule_exception instead. Power add-ons (killer_power_addons) can only be restricted in a group or killer scope. YAML comments are kept.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
@@ -107,7 +139,7 @@ export const MUTATIONS = {
   }),
   rule_exception: define({
     description:
-      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General restrictions take killer or tier targets, tier restrictions killer targets of that tier. Emergency hotfix bans cannot be lifted.',
+      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General and group restrictions take killer or group targets; a group restriction cannot exempt its own group. Emergency hotfix bans cannot be lifted.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
@@ -123,7 +155,7 @@ export const MUTATIONS = {
   }),
   combo_rule: define({
     description:
-      'Ban a combination of perks, lift such a ban, or record/withdraw an exception on it for one killer or tier. Combination bans of every scope accumulate. Perk order does not matter.',
+      'Ban a combination of perks, lift such a ban, or record/withdraw an exception on it for one killer or group. Combination bans of every scope accumulate. Perk order does not matter.',
     schema: z.strictObject({
       scope,
       role: z.enum(['survivor', 'killer']),
@@ -140,7 +172,7 @@ export const MUTATIONS = {
   }),
   team_constraints: define({
     description:
-      'Set limits for the Survivor team. Only the limits you pass change; null removes a limit from this scope. Limits only tighten: the strictest value of the General, Tier and Killer scopes applies, so a looser tier or killer value has no effect (warning overruled_team_limit). Within one scope, a per-perk override may exceed that scope\'s own maxPerkRepetition.',
+      'Set limits for the Survivor team. Only the limits you pass change; null removes a limit from this scope. Limits only tighten: the strictest value of the General scope, every group of the killer and the Killer scope applies, so a looser group or killer value has no effect (warning overruled_team_limit). Within one scope, a per-perk override may exceed that scope\'s own maxPerkRepetition.',
     schema: z.strictObject({
       scope,
       maxPerkRepetition: limit(1, 4).optional().describe('Copies of one perk across the team; 4 means no limit.'),
@@ -162,8 +194,7 @@ export const MUTATIONS = {
       killerSlug: z.string(),
       disabled: z.boolean().nullable().optional().describe('true forbids playing this killer.'),
       maps: slugs.nullable().optional().describe('The only maps allowed. Empty or null allows every map.'),
-      notes: z
-        .union([z.string(), z.record(z.string(), z.string())])
+      notes: localizedText
         .nullable()
         .optional()
         .describe('Text, or a map per language such as {"en": "...", "ja": "..."}.'),
@@ -172,7 +203,7 @@ export const MUTATIONS = {
         .array(z.enum(RARITIES))
         .nullable()
         .optional()
-        .describe("Rarities of this killer's power add-ons to ban, on top of what the tier bans."),
+        .describe("Rarities of this killer's power add-ons to ban, on top of what its groups ban."),
     }),
     apply: (files, { killerSlug, ...patch }) => mutateKillerSettings(files, killerSlug, patch),
   }),

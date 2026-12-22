@@ -8,7 +8,7 @@ maps:
   - blood_lodge
   - wretched_shop
 
-power_addons:                    # Very Rare and Ultra Rare are already banned by the tier
+power_addons:                    # Very Rare and Ultra Rare are already banned by S Tier
   blacklist:
     - adrenaline_vial            # Rush speed is hard to react to
     - blighted_crow

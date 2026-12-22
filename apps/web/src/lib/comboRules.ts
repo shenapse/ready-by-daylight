@@ -1,4 +1,12 @@
-import type { ComboBan, CompiledKiller, CompiledRuleset, RuleException, ScopeRules } from '@rbd/core';
+import {
+  type ComboBan,
+  type CompiledKiller,
+  type CompiledRuleset,
+  coversMatchup,
+  groupPath,
+  type RuleException,
+  type ScopeRules,
+} from '@rbd/core';
 
 export type ComboKind = 'survivor' | 'survivor_team' | 'killer';
 
@@ -20,17 +28,15 @@ export interface ComboEntry {
   exemptBy?: RuleException;
 }
 
-const coversMatchup = (exception: RuleException, killer: string, tier: string | undefined): boolean =>
-  exception.killer !== undefined ? exception.killer === killer : exception.tier !== undefined && exception.tier === tier;
-
-/** Every combination ban of the General, Tier and Killer rules that concerns the killer's matchup. */
+/** Every combination ban of the General rules, the killer's groups and the killer file that concerns the killer's matchup. */
 export function comboEntries(ruleset: CompiledRuleset, killer: CompiledKiller): ComboEntry[] {
-  const { killerSlug, tierSlug } = killer;
+  const { killerSlug, groupSlugs = [] } = killer;
   const scopes: [string, ScopeRules | undefined][] = [
     ['general.yaml', ruleset.general],
-    ...(tierSlug
-      ? [[`tiers/${tierSlug}.yaml`, ruleset.tiers.find((tier) => tier.slug === tierSlug)] as [string, ScopeRules | undefined]]
-      : []),
+    ...groupSlugs.map((slug): [string, ScopeRules | undefined] => [
+      groupPath(slug),
+      ruleset.groups.find((group) => group.slug === slug),
+    ]),
     [`killers/${killerSlug}.yaml`, killer.overrides],
   ];
   return COMBO_KINDS.flatMap((kind) =>
@@ -38,7 +44,7 @@ export function comboEntries(ruleset: CompiledRuleset, killer: CompiledKiller): 
       ((rules?.[COMBO_FIELDS[kind]] ?? []) as ComboBan[])
         .filter((combo) => combo.perks.length >= 2)
         .map((combo) => {
-          const exemptBy = combo.except.find((exception) => coversMatchup(exception, killerSlug, tierSlug));
+          const exemptBy = combo.except.find((exception) => coversMatchup(exception, { killer: killerSlug, groups: groupSlugs }));
           return {
             kind,
             file,

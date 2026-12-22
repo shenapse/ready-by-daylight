@@ -60,7 +60,7 @@ export function ProjectPublishPanel({
   const [changelog, setChangelog] = useState<Record<string, string>>({});
   const [eventName, setEventName] = useState('');
   const [durationDays, setDurationDays] = useState(14);
-  const [hideTiers, setHideTiers] = useState(true);
+  const [hideGroups, setHideGroups] = useState(true);
   const [allowDownload, setAllowDownload] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -121,7 +121,7 @@ export function ProjectPublishPanel({
                 : {
                     kind: 'new_event',
                     durationDays,
-                    visibility: { showTiers: !hideTiers, showTierAssignments: !hideTiers },
+                    visibility: { showGroups: !hideGroups },
                     allowDataDownload: allowDownload,
                     ...(eventName.trim() && { name: eventName.trim() }),
                   },
@@ -262,8 +262,8 @@ export function ProjectPublishPanel({
                 />
               </label>
               <label className="flex items-center gap-2">
-                <input type="checkbox" checked={hideTiers} onChange={(e) => setHideTiers(e.target.checked)} className="accent-violet-500" />
-                {t('events.manager.hideTiers')}
+                <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} className="accent-violet-500" />
+                {t('events.manager.hideGroups')}
               </label>
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} className="accent-violet-500" />

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type BalancingFileMap,
   compileRuleset,
-  mutateKillerTierAssignment,
+  mutateKillerGroups,
   packBundleZip,
   unpackBundleZip,
   validateBuild,
@@ -22,7 +22,7 @@ describe('examples/sample-league', () => {
   it('compiles without errors or warnings', () => {
     const result = compileRuleset(files, { catalog });
     expect(result.diagnostics).toEqual([]);
-    expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.2.0' });
+    expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.3.0' });
   });
 
   it('has its changelog in two languages', () => {
@@ -40,7 +40,7 @@ describe('examples/sample-league', () => {
       unbreakable: {
         status: 'allowed',
         layer: 'general',
-        checks: [{ outcome: 'exempt', exception: { tier: 's-tier' } }],
+        checks: [{ outcome: 'exempt', exception: { group: 's-tier' } }],
       },
       deliverance: {
         status: 'allowed',
@@ -56,6 +56,13 @@ describe('examples/sample-league', () => {
     expect(killers.the_trapper!.rules.killer_power_addons.banned).toEqual(['iridescent_stone']);
     expect(killers.the_blight!.rules.killer_power_addons.allowed).toEqual(['foxglove']);
     expect(killers.the_skull_merchant!.status).toBe('out_of_pool');
+    // Both groups of The Wraith apply, and one of them is exempt from the other's ban.
+    expect(killers.the_wraith!.groupSlugs).toEqual(['c-tier', 'high-mobility']);
+    expect(killers.the_wraith!.rules.killer_perks.provenance!.hex_ruin).toMatchObject({
+      status: 'allowed',
+      checks: [{ outcome: 'exempt', file: 'groups/high-mobility.yaml', exception: { group: 'c-tier' } }],
+    });
+    expect(killers.the_blight!.rules.killer_perks.banned).toEqual(expect.arrayContaining(['grim_embrace', 'hex_ruin']));
   });
 
   it('accepts a legal match and rejects an illegal one', () => {
@@ -69,12 +76,12 @@ describe('examples/sample-league', () => {
     ]);
   });
 
-  it('survives a ZIP round trip and a tier move without losing a comment', () => {
+  it('survives a ZIP round trip and a group move without losing a comment', () => {
     expect(unpackBundleZip(packBundleZip(files))).toEqual(files);
-    const moved = mutateKillerTierAssignment(files, 'the_hillbilly', 'b-tier', catalog);
+    const moved = mutateKillerGroups(files, 'the_hillbilly', { add: ['b-tier'] }, catalog);
     const comments = (text: string) => text.match(/#(?![0-9a-f]{6}").*/g);
-    const path = 'tiers/assignment.yaml';
+    const path = 'groups/assignment.yaml';
     expect(comments(moved[path]!)?.sort()).toEqual(comments(files[path]!)?.sort());
-    expect(compile(moved).killers.the_hillbilly!.tierSlug).toBe('b-tier');
+    expect(compile(moved).killers.the_hillbilly!.groupSlugs).toEqual(['b-tier', 'high-mobility']);
   });
 });

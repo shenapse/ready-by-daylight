@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
 
 /**
- * Zod schemas for the authored YAML (`schema_version: 2`). Keys are snake_case, exactly as written.
+ * Zod schemas for the authored YAML (`schema_version: 3`). Keys are snake_case, exactly as written.
  * Entity slugs are only checked for shape here; the parser checks them against the catalog.
  */
 
@@ -102,26 +102,26 @@ export const localizedNotesSchema = createLocalizedTextSchema(TEXT_LIMITS.notes)
 export const localizedTitleSchema = createLocalizedTextSchema(TEXT_LIMITS.changelogTitle);
 export const localizedTextSchema = localizedNotesSchema;
 
-const target = { killer: slug.optional(), tier: slug.optional() };
-const oneTarget = (value: { killer?: string; tier?: string }) =>
-  (value.killer === undefined) !== (value.tier === undefined);
-const ONE_TARGET = 'Name exactly one of "killer" or "tier"';
+const target = { killer: slug.optional(), group: slug.optional() };
+const oneTarget = (value: { killer?: string; group?: string }) =>
+  (value.killer === undefined) !== (value.group === undefined);
+const ONE_TARGET = 'Name exactly one of "killer" or "group"';
 
-/** An exception on a blacklist entry or a combination ban: one killer or one tier. */
+/** An exception on a blacklist entry or a combination ban: one killer or one group. */
 const targetException = z.object(target).strict().refine(oneTarget, ONE_TARGET);
-/** An exception on a whitelist: an unlisted entry permitted for one killer or one tier. */
+/** An exception on a whitelist: an unlisted entry permitted for one killer or one group. */
 const whitelistException = z
   .object({ slug, ...target })
   .strict()
   .refine(oneTarget, ONE_TARGET);
-/** An exception on a rarity ban: an entry, a killer or tier, or an entry for a killer or tier. */
+/** An exception on a rarity ban: an entry, a killer or group, or an entry for a killer or group. */
 const rarityException = z
   .object({ slug: slug.optional(), ...target })
   .strict()
-  .refine((value) => value.killer === undefined || value.tier === undefined, 'Name at most one of "killer" or "tier"')
+  .refine((value) => value.killer === undefined || value.group === undefined, 'Name at most one of "killer" or "group"')
   .refine(
-    (value) => value.slug !== undefined || value.killer !== undefined || value.tier !== undefined,
-    'Name the exempt entry ("slug"), a "killer" or a "tier"',
+    (value) => value.slug !== undefined || value.killer !== undefined || value.group !== undefined,
+    'Name the exempt entry ("slug"), a "killer" or a "group"',
   );
 
 const blacklistEntry = z.union([
@@ -182,8 +182,8 @@ const killerRules = z
 
 export const manifestSchema = z
   .object({
-    schema_version: z.literal(2, {
-      errorMap: () => ({ message: 'Expected 2; see docs/balancing-schema.md for the current format' }),
+    schema_version: z.literal(3, {
+      errorMap: () => ({ message: 'Expected 3; see docs/balancing-schema.md for the current format' }),
     }),
     slug: fileSlug,
     /** The catalog version (game data) the event is locked to. */
@@ -193,8 +193,7 @@ export const manifestSchema = z
     visibility: z
       .object({
         show_general_rules: z.boolean().optional(),
-        show_tiers: z.boolean().optional(),
-        show_tier_assignments: z.boolean().optional(),
+        show_groups: z.boolean().optional(),
         show_killer_overrides: z.boolean().optional(),
         allow_data_download: z.boolean().optional(),
       })
@@ -230,19 +229,25 @@ export const generalSchema = z
     notes: localizedNotesSchema.optional(),
     team_constraints: teamConstraints.optional(),
     survivor: survivorRules.optional(),
-    /** Power add-ons differ per killer, so only tier and killer files may restrict them. */
+    /** Power add-ons differ per killer, so only group and killer files may restrict them. */
     killer: killerRules.omit({ power_addons: true }).strict().optional(),
   })
   .strict();
 
+export const MAX_EXCLUSIVE_SETS = 50;
+
+const exclusiveSet = slugList.refine((groups) => groups.length >= 2 && new Set(groups).size === groups.length, {
+  message: 'An exclusive set needs at least two different groups',
+});
+
 export const assignmentSchema = z
   .object({
-    tiers: z
+    groups: z
       .array(
         z
           .object({
             slug: fileSlug.refine((value) => value !== 'assignment', {
-              message: '"assignment" is reserved for tiers/assignment.yaml',
+              message: '"assignment" is reserved for groups/assignment.yaml',
             }),
             name: localizedNameSchema.optional(),
             color: z
@@ -253,13 +258,16 @@ export const assignmentSchema = z
           .strict(),
       )
       .optional(),
+    /** Sets of groups a killer may belong to at most one of, such as the steps of a tier list. */
+    exclusive: z.array(exclusiveSet).max(MAX_EXCLUSIVE_SETS).optional(),
+    /** Group -> killers. A killer may be listed in several groups. */
     assignments: z.record(slugList).optional(),
   })
   .strict();
 
-export const tierSchema = z
+export const groupSchema = z
   .object({
-    tier: fileSlug.optional(),
+    group: fileSlug.optional(),
     notes: localizedNotesSchema.optional(),
     team_constraints: teamConstraints.optional(),
     survivor: survivorRules.optional(),
@@ -313,7 +321,7 @@ export type ManifestDoc = z.infer<typeof manifestSchema>;
 export type PoolDoc = z.infer<typeof poolSchema>;
 export type GeneralDoc = z.infer<typeof generalSchema>;
 export type AssignmentDoc = z.infer<typeof assignmentSchema>;
-export type TierDoc = z.infer<typeof tierSchema>;
+export type GroupDoc = z.infer<typeof groupSchema>;
 export type KillerDoc = z.infer<typeof killerSchema>;
 export type TeamConstraintsDoc = z.infer<typeof teamConstraints>;
 export type SurvivorRulesDoc = z.infer<typeof survivorRules>;

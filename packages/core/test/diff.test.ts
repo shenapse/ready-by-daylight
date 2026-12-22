@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type BalancingFileMap, diffCompiledRulesets } from '../src/index.js';
-import { catalog, compile, TIERS, workspace } from './fixture.js';
+import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 const diff = (before: BalancingFileMap, after: BalancingFileMap) =>
   diffCompiledRulesets(compile(workspace(before)), compile(workspace(after)), catalog);
@@ -43,31 +43,31 @@ describe('diffCompiledRulesets', () => {
     });
   });
 
-  it('reports tier moves with their effect on the killer', () => {
-    const tierRules = { 'tiers/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }' };
-    const moved = TIERS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
-    const result = diff({ 'tiers/assignment.yaml': TIERS, ...tierRules }, { 'tiers/assignment.yaml': moved, ...tierRules });
-    expect(result.tierChanges).toEqual([{ killerSlug: 'the_nurse', fromTier: 's-tier', toTier: 'a-tier' }]);
+  it('reports group moves with their effect on the killer', () => {
+    const groupRules = { 'groups/s-tier.yaml': 'killer: { perks: { blacklist: [eruption] } }' };
+    const moved = GROUPS.replace('    - the_nurse\n', '').replace('- the_trapper', '- the_trapper\n    - the_nurse').replace('s-tier:\n', 's-tier: []\n');
+    const result = diff({ 'groups/assignment.yaml': GROUPS, ...groupRules }, { 'groups/assignment.yaml': moved, ...groupRules });
+    expect(result.groupChanges).toEqual([{ killerSlug: 'the_nurse', added: ['a-tier'], removed: ['s-tier'] }]);
     expect(result.killers).toEqual([
       {
         killerSlug: 'the_nurse',
         killerName: 'The Nurse',
-        tier: { fromTier: 's-tier', toTier: 'a-tier' },
+        groups: { added: ['a-tier'], removed: ['s-tier'] },
         rules: { killer_perks: { nowAllowed: ['eruption'], nowBanned: [], nowOutOfPool: [] } },
         constraints: [],
       },
     ]);
   });
 
-  it('reports killer settings and tier definition changes', () => {
+  it('reports killer settings and group definition changes', () => {
     const result = diff(
-      { 'tiers/assignment.yaml': TIERS },
+      { 'groups/assignment.yaml': GROUPS },
       {
-        'tiers/assignment.yaml': TIERS.replace('"S Tier"', '"Top Tier"'),
+        'groups/assignment.yaml': GROUPS.replace('"S Tier"', '"Top Group"'),
         'killers/the_nurse.yaml': 'disabled: true\nmaps: [coal_tower]\nanti_facecamp_permitted: true\n',
       },
     );
-    expect(result.tiers).toMatchObject({ added: [], removed: [], changed: [{ slug: 's-tier', name: { after: { en: 'Top Tier' } } }] });
+    expect(result.groups).toMatchObject({ added: [], removed: [], changed: [{ slug: 's-tier', name: { after: { en: 'Top Group' } } }] });
     expect(result.killers).toMatchObject([
       {
         killerSlug: 'the_nurse',

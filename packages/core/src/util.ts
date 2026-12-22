@@ -1,3 +1,5 @@
+import type { ExceptionTarget } from './types.js';
+
 /** Own-property lookup, so slugs such as `constructor` never resolve to prototype members. */
 export function lookup<T>(record: Record<string, T> | undefined, key: string): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
@@ -14,6 +16,36 @@ export function sortedRecord<T>(record: Record<string, T>): Record<string, T> {
 /** Order-insensitive identity for a perk combination. */
 export function comboKey(perks: readonly string[]): string {
   return [...new Set(perks)].sort(compareStrings).join('+');
+}
+
+/** The matchup a restriction is judged for: a killer with all of its groups, or neither. */
+export interface Matchup {
+  killer?: string;
+  groups: readonly string[];
+}
+
+/**
+ * Whether an exception applies to a matchup. A group exception covers every member of the group,
+ * whatever other groups the killer belongs to. An exception without a target covers everyone.
+ */
+export function coversMatchup({ killer, group }: ExceptionTarget, matchup: Matchup): boolean {
+  if (killer !== undefined) return killer === matchup.killer;
+  return group === undefined || matchup.groups.includes(group);
+}
+
+/** Killer -> its groups, in the order the groups are given. The only place membership is resolved. */
+export function groupMemberships(
+  groups: readonly { slug: string; killerSlugs: readonly string[] }[],
+): Map<string, string[]> {
+  const memberships = new Map<string, string[]>();
+  for (const { slug, killerSlugs } of groups) {
+    for (const killer of new Set(killerSlugs)) {
+      const own = memberships.get(killer);
+      if (own) own.push(slug);
+      else memberships.set(killer, [slug]);
+    }
+  }
+  return memberships;
 }
 
 export function levenshtein(a: string, b: string): number {

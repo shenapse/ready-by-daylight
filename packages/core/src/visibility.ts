@@ -19,9 +19,8 @@ const REDACTED = '[hidden]';
 /**
  * Builds the only ruleset payload that may leave the server for public visitors.
  *
- * Tier data is included only when both `showTiers` and `showTierAssignments` are on. Otherwise every
- * trace of it is removed: tier lists and slugs, provenance of organizer rules, per-file overrides,
- * authoring order, and mentions of tier names in notes and changelogs. What remains is each killer's
+ * Group data is included only when `showGroups` is on. Otherwise every trace of it is removed: group lists and slugs, provenance of organizer rules, per-file overrides,
+ * authoring order, and mentions of group names in notes and changelogs. What remains is each killer's
  * flattened effective rules, which players need in order to check a build.
  */
 export function projectPublicRuleset(
@@ -29,13 +28,13 @@ export function projectPublicRuleset(
   policyOverride: Partial<VisibilityPolicy> = {},
 ): PublicRulesetProjection {
   const visibility: VisibilityPolicy = { ...compiled.visibility, ...policyOverride };
-  const showTiers = visibility.showTiers && visibility.showTierAssignments;
+  const { showGroups } = visibility;
   const showAllLayers =
-    showTiers && visibility.showGeneralRules && visibility.showKillerOverrides;
+    showGroups && visibility.showGeneralRules && visibility.showKillerOverrides;
 
-  const text = showTiers ? <T>(value: T): T => value : createTierRedactor(compiled);
+  const text = showGroups ? <T>(value: T): T => value : createGroupRedactor(compiled);
 
-  // Pool and hotfix verdicts are the same for every killer, so they reveal nothing about tiers.
+  // Pool and hotfix verdicts are the same for every killer, so they reveal nothing about groups.
   // Any other layer is only named when no layer is hidden: a gap would itself identify the layer.
   // Reasons may quote private YAML comments, which belong to the raw source data.
   const check = (entry: RestrictionCheck): RestrictionCheck => {
@@ -56,11 +55,11 @@ export function projectPublicRuleset(
     return visibility.allowDataDownload ? { ...rest, reason, ...visibleChecks } : { ...rest, ...visibleChecks };
   };
 
-  // Exceptions recorded for a tier would name it.
-  const withoutTierExceptions = (rules: ScopeRules): ScopeRules => {
-    if (showTiers) return rules;
+  // Exceptions recorded for a group would name it.
+  const withoutGroupExceptions = (rules: ScopeRules): ScopeRules => {
+    if (showGroups) return rules;
     const combos = (list: ComboBan[]) =>
-      list.map((combo) => ({ ...combo, except: combo.except.filter((e) => e.tier === undefined) }));
+      list.map((combo) => ({ ...combo, except: combo.except.filter((e) => e.group === undefined) }));
     return {
       ...rules,
       rules: Object.fromEntries(
@@ -70,12 +69,12 @@ export function projectPublicRuleset(
             ...block,
             blacklist: block.blacklist.map((entry) => ({
               ...entry,
-              except: entry.except.filter((e) => e.tier === undefined),
+              except: entry.except.filter((e) => e.group === undefined),
             })),
-            whitelistExceptions: block.whitelistExceptions.filter((e) => e.tier === undefined),
+            whitelistExceptions: block.whitelistExceptions.filter((e) => e.group === undefined),
             banRarities: block.banRarities.map((ban) => ({
               ...ban,
-              except: ban.except.filter((e) => e.tier === undefined),
+              except: ban.except.filter((e) => e.group === undefined),
             })),
           },
         ]),
@@ -138,8 +137,8 @@ export function projectPublicRuleset(
     notes: text(source.notes),
     mapsRestricted: source.mapsRestricted,
     maps: effectiveRules(source.maps),
-    ...(showTiers && { tierSlug: source.tierSlug }),
-    ...(showTiers && visibility.showKillerOverrides && { overrides: source.overrides }),
+    ...(showGroups && { groupSlugs: source.groupSlugs }),
+    ...(showGroups && visibility.showKillerOverrides && { overrides: source.overrides }),
   });
 
   return {
@@ -153,10 +152,10 @@ export function projectPublicRuleset(
     visibility,
     pool: compiled.pool,
     ...(visibility.showGeneralRules && {
-      general: { ...withoutTierExceptions(compiled.general), notes: text(compiled.general.notes) },
+      general: { ...withoutGroupExceptions(compiled.general), notes: text(compiled.general.notes) },
       baseline: scope(compiled.baseline),
     }),
-    ...(showTiers && { tiers: compiled.tiers }),
+    ...(showGroups && { groups: compiled.groups }),
     killers: Object.fromEntries(
       Object.entries(compiled.killers)
         .sort(([a], [b]) => compareStrings(a, b))
@@ -176,11 +175,11 @@ export function projectPublicRuleset(
   };
 }
 
-/** Replaces tier slugs and names (in every locale) inside organizer-written text. */
-function createTierRedactor(
+/** Replaces group slugs and names (in every locale) inside organizer-written text. */
+function createGroupRedactor(
   compiled: CompiledRuleset,
 ): <T extends LocalizedText | undefined>(text: T) => T {
-  const labels = compiled.tiers.flatMap(({ slug, name }) => [
+  const labels = compiled.groups.flatMap(({ slug, name }) => [
     slug,
     ...(typeof name === 'string' ? [name] : Object.values(name)),
   ]);

@@ -1,6 +1,7 @@
 import { type GameCatalog, getCatalog, resolveEntityName } from '@rbd/catalog';
 import { describeCheck } from './compiler.js';
-import { type ValueChange, diffCompiledRulesets } from './diff.js';
+import { type GroupChange, type ValueChange, diffCompiledRulesets } from './diff.js';
+import { groupPath } from './paths.js';
 import {
   type ComboBan,
   type ComboRule,
@@ -20,7 +21,7 @@ import {
   type ScopeRules,
   type ValidationDiagnostic,
 } from './types.js';
-import { compareStrings, lookup } from './util.js';
+import { compareStrings, coversMatchup, lookup } from './util.js';
 
 /*
  * What an organizer checks before publishing: the rulings that change, starting with content that
@@ -50,7 +51,7 @@ export interface ReviewEntry {
 
 /** One cause of a ruling change. `where` is the rule's file and dotted path, e.g. `general.yaml survivor.perks.blacklist`. */
 export type ReviewCause =
-  | { kind: 'exception'; where: string; killer?: string; tier?: string; slug?: string }
+  | { kind: 'exception'; where: string; killer?: string; group?: string; slug?: string }
   | { kind: 'pool_inclusion' }
   | { kind: 'was_banned'; where: string }
   | { kind: 'hotfix_withdrawn' }
@@ -109,13 +110,11 @@ export interface ReviewException {
   restriction: string;
   slug?: string;
   killer?: string;
-  tier?: string;
+  group?: string;
 }
 
-export interface ReviewTierMove {
-  killerSlug: string;
-  fromTier: string | null;
-  toTier: string | null;
+/** A killer whose groups changed. The counts cover all of its changes, whatever their cause. */
+export interface ReviewGroupChange extends GroupChange {
   /** Entities that become allowed / prohibited for this killer, across categories. */
   newlyAllowed: number;
   newlyProhibited: number;
@@ -145,7 +144,7 @@ export interface PublicationReview {
   /** On a first publication, every exception counts as added. */
   exceptions: { added: ReviewException[]; removed: ReviewException[] };
   poolInclusions: { added: { category: PoolCategory; slug: string }[]; removed: { category: PoolCategory; slug: string }[] };
-  tierMoves: ReviewTierMove[];
+  groupChanges: ReviewGroupChange[];
   /** Hotfix bans the proposed version no longer carries. */
   withdrawnHotfixBans: string[];
   /** Warnings that call for review: ineffective exceptions, overruled whitelists, and so on. */
@@ -164,6 +163,7 @@ const REVIEW_WARNING_CODES = new Set<ValidationDiagnostic['code']>([
   'unused_exception',
   'overruled_team_limit',
   'empty_whitelist',
+  'category_fully_banned',
   'out_of_pool_reference',
   'catalog_update_available',
 ]);
@@ -252,15 +252,15 @@ export function reviewPublication(
     if (after.status !== 'allowed') continue;
     for (const category of RULE_CATEGORIES) compare(category, before?.rules[category], after.rules[category], slug);
     compare('maps', before?.maps, after.maps, slug);
-    relaxed.compare(before, after, slug, after.tierSlug);
-    tightened.compare(before, after, slug, after.tierSlug);
+    relaxed.compare(before, after, slug, after.groupSlugs);
+    tightened.compare(before, after, slug, after.groupSlugs);
     limits.compare(before?.teamConstraints, after.teamConstraints, slug);
   }
   for (const category of RULE_CATEGORIES) {
     compare(category, live?.baseline.rules[category], next.baseline.rules[category], undefined);
   }
-  relaxed.compare(live?.baseline, next.baseline, undefined, undefined);
-  tightened.compare(live?.baseline, next.baseline, undefined, undefined);
+  relaxed.compare(live?.baseline, next.baseline, undefined);
+  tightened.compare(live?.baseline, next.baseline, undefined);
   limits.compare(live?.baseline.teamConstraints, next.baseline.teamConstraints, undefined);
   const relaxedCombos = relaxed.entries();
   const relaxedLimits = limits.entries();
@@ -269,7 +269,7 @@ export function reviewPublication(
   const newlyAllowed = allowed.entries();
   const exceptionsBefore = live ? collectExceptions(live) : [];
   const exceptionsAfter = collectExceptions(next);
-  const keyOf = (e: ReviewException) => JSON.stringify([e.file, e.restriction, e.slug, e.killer, e.tier]);
+  const keyOf = (e: ReviewException) => JSON.stringify([e.file, e.restriction, e.slug, e.killer, e.group]);
   const missingFrom = (list: ReviewException[]) => {
     const keys = new Set(list.map(keyOf));
     return (e: ReviewException) => !keys.has(keyOf(e));
@@ -300,7 +300,7 @@ export function reviewPublication(
       added: inclusions(includedBefore, next.pool.included),
       removed: live ? inclusions(next.pool.included, includedBefore) : [],
     },
-    tierMoves: (diff?.tierChanges ?? []).map((move) => ({
+    groupChanges: (diff?.groupChanges ?? []).map((move) => ({
       ...move,
       newlyAllowed: perKiller.get(move.killerSlug)?.allowed ?? 0,
       newlyProhibited: perKiller.get(move.killerSlug)?.prohibited ?? 0,
@@ -461,7 +461,7 @@ class ComboGrouper {
   ) {}
 
   /** `killer` undefined compares the baseline. */
-  compare(before: EffectiveScope | undefined, after: EffectiveScope, killer: string | undefined, tier: string | undefined): void {
+  compare(before: EffectiveScope | undefined, after: EffectiveScope, killer: string | undefined, groups: readonly string[] = []): void {
     if (this.direction === 'banned') {
       this.#compareBanned(before, after, killer);
       return;
@@ -469,7 +469,7 @@ class ComboGrouper {
     for (const [field, kind, path] of COMBO_KINDS) {
       // A combination still banned by an identical entry elsewhere stays banned: compare by key.
       const remaining = new Set(after[field].map((combo) => comboKeyOf(combo.perks)));
-      const exempted = this.#exempted(field, path, killer, tier);
+      const exempted = this.#exempted(field, path, killer, groups);
       const candidates: { perks: string[]; previous?: ComboRule }[] = this.live
         ? (before?.[field] ?? []).map((combo) => ({ perks: combo.perks, previous: combo }))
         : // The first publication has no previous rulings: only deliberate exceptions need review.
@@ -511,19 +511,17 @@ class ComboGrouper {
     field: (typeof COMBO_KINDS)[number][0],
     path: string,
     killer: string | undefined,
-    tier: string | undefined,
+    groups: readonly string[],
   ): Map<string, { perks: string[]; causes: Cause[] }> {
     const result = new Map<string, { perks: string[]; causes: Cause[] }>();
     if (killer === undefined) return result;
     const scopes: [string, ScopeRules | undefined][] = [
       ['general.yaml', this.next.general],
-      ...(tier === undefined ? [] : [[`tiers/${tier}.yaml`, this.next.tiers.find((t) => t.slug === tier)] as [string, ScopeRules | undefined]]),
+      ...groups.map((slug): [string, ScopeRules | undefined] => [groupPath(slug), this.next.groups.find((group) => group.slug === slug)]),
     ];
     for (const [file, rules] of scopes) {
       for (const combo of (rules?.[field] ?? []) as ComboBan[]) {
-        const exception = combo.except.find((e) =>
-          e.killer !== undefined ? e.killer === killer : e.tier !== undefined ? e.tier === tier : false,
-        );
+        const exception = combo.except.find((e) => coversMatchup(e, { killer, groups }));
         if (!exception) continue;
         const key = comboKeyOf(combo.perks);
         const entry = result.get(key) ?? { perks: [...new Set(combo.perks)], causes: [] };
@@ -534,7 +532,7 @@ class ComboGrouper {
             kind: 'exception',
             where,
             ...(exception.killer !== undefined && { killer: exception.killer }),
-            ...(exception.tier !== undefined && { tier: exception.tier }),
+            ...(exception.group !== undefined && { group: exception.group }),
           },
         });
         result.set(key, entry);
@@ -630,18 +628,18 @@ function poolCategoryOf(category: ReviewCategory): PoolCategory | undefined {
   return 'items';
 }
 
-const target = ({ killer, tier }: { killer?: string; tier?: string }): string =>
-  killer ?? (tier ? `tier ${tier}` : 'every matchup');
+const target = ({ killer, group }: { killer?: string; group?: string }): string =>
+  killer ?? (group ? `group ${group}` : 'every matchup');
 
 function allowedCauses(provenance: RuleProvenance | undefined, includedInPool: boolean): Cause[] {
   const causes: Cause[] = (provenance?.checks ?? [])
     .filter((check) => check.outcome === 'exempt')
     .map((check) => {
-      const { killer, tier, slug } = check.exception ?? {};
+      const { killer, group, slug } = check.exception ?? {};
       const where = describeCheck(check);
       return {
-        text: `Exception for ${target({ killer, tier })}${slug ? ` (${slug})` : ''} on ${where}`,
-        detail: { kind: 'exception', where, ...(killer && { killer }), ...(tier && { tier }), ...(slug && { slug }) },
+        text: `Exception for ${target({ killer, group })}${slug ? ` (${slug})` : ''} on ${where}`,
+        detail: { kind: 'exception', where, ...(killer && { killer }), ...(group && { group }), ...(slug && { slug }) },
       };
     });
   if (includedInPool) causes.push({ text: 'Included in the pool (pool exception)', detail: { kind: 'pool_inclusion' } });
@@ -676,7 +674,7 @@ function bannedCauses(provenance: RuleProvenance | undefined): Cause[] {
     );
 }
 
-/** Every exception authored in the general, tier and killer rules of a compiled ruleset. */
+/** Every exception authored in the general, group and killer rules of a compiled ruleset. */
 export function collectExceptions(ruleset: CompiledRuleset): ReviewException[] {
   const result: ReviewException[] = [];
   const scope = (file: string, rules: ScopeRules | undefined) => {
@@ -688,7 +686,7 @@ export function collectExceptions(ruleset: CompiledRuleset): ReviewException[] {
           restriction,
           ...((exception.slug ?? slug) !== undefined && { slug: exception.slug ?? slug }),
           ...(exception.killer !== undefined && { killer: exception.killer }),
-          ...(exception.tier !== undefined && { tier: exception.tier }),
+          ...(exception.group !== undefined && { group: exception.group }),
         });
       }
     };
@@ -702,7 +700,7 @@ export function collectExceptions(ruleset: CompiledRuleset): ReviewException[] {
     }
   };
   scope('general.yaml', ruleset.general);
-  for (const tier of ruleset.tiers) scope(`tiers/${tier.slug}.yaml`, tier);
+  for (const group of ruleset.groups) scope(groupPath(group.slug), group);
   for (const killer of Object.values(ruleset.killers)) scope(`killers/${killer.killerSlug}.yaml`, killer.overrides);
   return result;
 }

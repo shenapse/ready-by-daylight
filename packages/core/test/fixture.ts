@@ -96,7 +96,7 @@ export const catalog: GameCatalog = {
     killer('the_trapper', { ja: 'トラッパー' }),
     killer('the_wraith'),
     killer('the_skull_merchant'),
-    // Only in the sample league, as killers without a tier.
+    // Only in the sample league, as killers without a group.
     ...[
       'the_cannibal',
       'the_cenobite',
@@ -242,7 +242,7 @@ export const catalog: GameCatalog = {
 };
 
 export const MANIFEST =
-  'schema_version: 2\nslug: test-league\nname: Test League\ncatalog_version: "2026.12.1"\n';
+  'schema_version: 3\nslug: test-league\nname: Test League\ncatalog_version: "2026.12.1"\n';
 
 /** A workspace with the two required files; `overrides` adds or replaces files. */
 export const workspace = (overrides: BalancingFileMap = {}): BalancingFileMap => ({
@@ -251,7 +251,7 @@ export const workspace = (overrides: BalancingFileMap = {}): BalancingFileMap =>
   ...overrides,
 });
 
-export const TIERS = `tiers:
+export const GROUPS = `groups:
   - slug: s-tier
     name: { en: "S Tier", ja: "Sティア" }
   - slug: a-tier

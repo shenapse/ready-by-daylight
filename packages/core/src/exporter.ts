@@ -27,7 +27,7 @@ export interface ExportTextOptions {
 
 /**
  * Renders a readable rulebook. A public projection yields a document that reveals exactly what the
- * projection contains, so hidden tiers never show up in it.
+ * projection contains, so hidden groups never show up in it.
  */
 export function exportRulesetText(
   ruleset: AnyRuleset,
@@ -45,9 +45,8 @@ interface Labels {
   excludedChapters: string;
   unavailable: string;
   generalRules: string;
-  tierKillers: string;
-  tiers: string;
-  tier: string;
+  groupKillers: string;
+  groups: string;
   killers: string;
   disabledKillers: string;
   maps: string;
@@ -82,9 +81,8 @@ const EN: Labels = {
   excludedChapters: 'Excluded chapters',
   unavailable: 'Switched off',
   generalRules: 'General rules',
-  tierKillers: 'Killers',
-  tiers: 'Tiers',
-  tier: 'Tier',
+  groupKillers: 'Killers',
+  groups: 'Groups',
   killers: 'Killers',
   disabledKillers: 'Not playable',
   maps: 'Maps',
@@ -127,9 +125,8 @@ const JA: Labels = {
   excludedChapters: '除外チャプター',
   unavailable: '使用停止',
   generalRules: '共通ルール',
-  tierKillers: 'キラー',
-  tiers: 'ティア',
-  tier: 'ティア',
+  groupKillers: 'キラー',
+  groups: 'グループ',
   killers: 'キラー別ルール',
   disabledKillers: '使用不可キラー',
   maps: 'マップ',
@@ -206,7 +203,7 @@ class RulebookWriter {
       this.#heading(2, this.#labels.generalRules);
       this.#scope(ruleset.general);
     }
-    if (ruleset.tiers?.length) this.#tiers(ruleset.tiers);
+    if (ruleset.groups?.length) this.#groups(ruleset.groups);
     this.#killers();
     return `${this.#lines.join('\n').trim()}\n`;
   }
@@ -243,14 +240,14 @@ class RulebookWriter {
     if (this.#lines.length === headingEnd) this.#lines.length = start;
   }
 
-  #tiers(tiers: NonNullable<AnyRuleset['tiers']>): void {
+  #groups(groups: NonNullable<AnyRuleset['groups']>): void {
     const labels = this.#labels;
-    this.#heading(2, labels.tiers);
-    for (const tier of tiers) {
-      this.#heading(3, this.#inline(this.#text(tier.name)));
-      this.#paragraph(tier.notes);
-      this.#list(labels.tierKillers, this.#nameList('killers', tier.killerSlugs));
-      this.#scope({ ...tier, notes: undefined });
+    this.#heading(2, labels.groups);
+    for (const group of groups) {
+      this.#heading(3, this.#inline(this.#text(group.name)));
+      this.#paragraph(group.notes);
+      this.#list(labels.groupKillers, this.#nameList('killers', group.killerSlugs));
+      this.#scope({ ...group, notes: undefined });
     }
   }
 
@@ -273,8 +270,10 @@ class RulebookWriter {
     const start = this.#lines.length;
     this.#paragraph(killer.notes);
 
-    const tier = this.ruleset.tiers?.find(({ slug }) => slug === killer.tierSlug);
-    if (tier) this.#bullet(labels.tier, this.#inline(this.#text(tier.name)));
+    const groups = this.ruleset.groups?.filter(({ slug }) => killer.groupSlugs?.includes(slug)) ?? [];
+    if (groups.length > 0) {
+      this.#bullet(labels.groups, groups.map((group) => this.#inline(this.#text(group.name))).join(', '));
+    }
     if (killer.mapsRestricted) this.#list(labels.maps, this.#nameList('maps', killer.maps.allowed));
     if (killer.antiFacecampPermitted) this.#lines.push(`- ${labels.antiFacecamp}`);
 
@@ -346,11 +345,11 @@ class RulebookWriter {
   /** " (except against The Nurse, against S Tier)" */
   #except(exceptions: readonly RuleException[], category?: RuleCategory): string {
     if (exceptions.length === 0) return '';
-    const who = exceptions.map(({ killer, tier, slug }) => {
+    const who = exceptions.map(({ killer, group, slug }) => {
       const target = killer
         ? this.#names('killers', [killer])
-        : tier
-          ? this.#inline(this.#text(this.ruleset.tiers?.find((entry) => entry.slug === tier)?.name ?? tier))
+        : group
+          ? this.#inline(this.#text(this.ruleset.groups?.find((entry) => entry.slug === group)?.name ?? group))
           : '';
       const entity = slug && category ? this.#entityNames(category, [slug]) : '';
       return [entity, target && this.#labels.against(target)].filter(Boolean).join(' ');

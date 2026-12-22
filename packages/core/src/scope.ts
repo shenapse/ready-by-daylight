@@ -6,7 +6,7 @@ import type {
   RuleBlockDoc,
   SurvivorRulesDoc,
   TeamConstraintsDoc,
-  TierDoc,
+  GroupDoc,
 } from './schema.js';
 import type { YamlPath, YamlSource } from './source.js';
 import type { ComboBan, RuleBlock, RuleCategory, ScopeRules, TeamConstraintValues } from './types.js';
@@ -22,7 +22,9 @@ export type ComboKind = 'survivorCombos' | 'survivorTeamCombos' | 'killerCombos'
 
 /** The balance rules of one file, with enough context to trace each rule back to its source. */
 export interface AuthoredScope {
-  layer: 'general' | 'tier' | 'killer';
+  layer: 'general' | 'group' | 'killer';
+  /** The group a group file belongs to. */
+  group?: string;
   file: string;
   source: YamlSource;
   rules: ScopeRules;
@@ -65,7 +67,7 @@ interface LocatedBlock {
 function buildScope(
   layer: AuthoredScope['layer'],
   { file, source }: SourceDoc<unknown>,
-  shared: Pick<TierDoc, 'notes' | 'team_constraints'>,
+  shared: Pick<GroupDoc, 'notes' | 'team_constraints'>,
   survivor: SurvivorRulesDoc,
   killer: {
     perks: LocatedBlock;
@@ -113,18 +115,20 @@ function buildScope(
 }
 
 export function sharedScope(
-  layer: 'general' | 'tier',
-  source: SourceDoc<GeneralDoc | TierDoc>,
+  layer: 'general' | 'group',
+  source: SourceDoc<GeneralDoc | GroupDoc>,
+  group?: string,
 ): AuthoredScope {
   const { data } = source;
   const killer: KillerRulesDoc = data.killer ?? {};
-  return buildScope(layer, source, data, data.survivor ?? {}, {
+  const scope = buildScope(layer, source, data, data.survivor ?? {}, {
     perks: { doc: killer.perks, path: ['killer', 'perks'] },
     powerAddons: { doc: killer.power_addons, path: ['killer', 'power_addons'] },
     offerings: { doc: killer.offerings, path: ['killer', 'offerings'] },
     combos: killer.combo_perks_ban,
     combosPath: ['killer', 'combo_perks_ban'],
   });
+  return group === undefined ? scope : { ...scope, group };
 }
 
 /** Top-level shorthand in a killer file -> the equivalent key of its `killer:` block. */

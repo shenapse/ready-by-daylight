@@ -320,16 +320,20 @@ function printDiagnostics(diagnostics: ValidationDiagnostic[], io: CliIo): void 
 }
 
 function formatExplanation(explanation: KillerExplanation): string {
-  const { name, killerSlug, status, provenance, tier, maps, teamConstraints, comboBans } = explanation;
+  const { name, killerSlug, status, provenance, groups, maps, teamConstraints, comboBans } = explanation;
   const source = (entry: { file: string; reason?: string } | undefined): string =>
     entry ? `${entry.file}${entry.reason ? ` (${entry.reason})` : ''}` : 'unknown';
   const lines = [
     `${name} [${killerSlug}]`,
     `Status: ${status} - ${source(provenance)}`,
-    `Tier: ${tier ? `${tier.name ?? tier.slug} [${tier.slug}]` : 'none'}`,
+    `Groups: ${groups.map((group) => `${group.name ?? group.slug} [${group.slug}]`).join(', ') || 'none'}`,
     `Maps: ${maps.restricted ? maps.allowed.map((map) => map.name).join(', ') : 'any'}`,
     `Anti-facecamp permitted: ${explanation.antiFacecampPermitted ? 'yes' : 'no'}`,
-    ...Object.entries(explanation.notes).flatMap(([scope, text]) => (text ? [`Notes (${scope}): ${text}`] : [])),
+    ...[
+      ['general', explanation.notes.general],
+      ...groups.map((group) => [group.slug, group.notes]),
+      ['killer', explanation.notes.killer],
+    ].flatMap(([scope, text]) => (text ? [`Notes (${scope}): ${text}`] : [])),
   ];
 
   const limits = Object.entries(teamConstraints.provenance ?? {}).map(([key, entry]) => {

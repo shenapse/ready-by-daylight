@@ -12,7 +12,7 @@ import type {
   StatusChange,
   ValueChange,
 } from '@rbd/core';
-import { describeCheck } from '@rbd/core';
+import { describeCheck, groupChangeLabel } from '@rbd/core';
 import { type CatalogSection, entityName } from './names.js';
 
 export const CATEGORIES: Record<RuleCategory | 'maps', { label: string; section: CatalogSection }> = {
@@ -75,16 +75,14 @@ export function formatRulesetDiff(diff: RulesetDiff, locale = 'en'): string {
     ),
   ];
 
-  const { metadata, pool, general, tiers } = diff;
+  const { metadata, pool, general, groups } = diff;
   const generalLines = scope(general);
   const inherited = new Set(generalLines);
 
   const killersByLines = new Map<string, string[]>();
   for (const killer of diff.killers) {
     const lines = [
-      ...(killer.tier
-        ? [`Tier: ${killer.tier.fromTier ?? '(none)'} -> ${killer.tier.toTier ?? '(none)'}`]
-        : []),
+      ...(killer.groups ? [`Groups: ${groupChangeLabel(killer.groups)}`] : []),
       ...(killer.availability ? [`Status: ${killer.availability.from} -> ${killer.availability.to}`] : []),
       ...arrow('Anti-facecamp permitted', killer.antiFacecampPermitted, plain),
       ...arrow('Notes', killer.notes, text),
@@ -122,14 +120,14 @@ export function formatRulesetDiff(diff: RulesetDiff, locale = 'en'): string {
     ],
     ['General', [...arrow('Notes', general.notes, text), ...generalLines]],
     [
-      'Tiers',
+      'Groups',
       [
-        ...listed('Added', tiers.added.join(', ')),
-        ...listed('Removed', tiers.removed.join(', ')),
-        ...tiers.changed.flatMap((tier) => [
-          ...arrow(`${tier.slug} name`, tier.name, text),
-          ...arrow(`${tier.slug} color`, tier.color, plain),
-          ...arrow(`${tier.slug} notes`, tier.notes, text),
+        ...listed('Added', groups.added.join(', ')),
+        ...listed('Removed', groups.removed.join(', ')),
+        ...groups.changed.flatMap((group) => [
+          ...arrow(`${group.slug} name`, group.name, text),
+          ...arrow(`${group.slug} color`, group.color, plain),
+          ...arrow(`${group.slug} notes`, group.notes, text),
         ]),
       ],
     ],
@@ -144,10 +142,10 @@ export function formatRulesetDiff(diff: RulesetDiff, locale = 'en'): string {
     .join('\n\n');
 }
 
-/** One line per restriction that applies to an entity, e.g. `exempt: general.yaml survivor.perks.blacklist (tier s-tier)`. */
+/** One line per restriction that applies to an entity, e.g. `exempt: general.yaml survivor.perks.blacklist (group s-tier)`. */
 export function formatCheck(check: RestrictionCheck): string {
   const target = check.exception
-    ? ` (exception for ${check.exception.killer ? `killer ${check.exception.killer}` : check.exception.tier ? `tier ${check.exception.tier}` : 'everyone'}${check.exception.reason ? `: ${check.exception.reason}` : ''})`
+    ? ` (exception for ${check.exception.killer ? `killer ${check.exception.killer}` : check.exception.group ? `group ${check.exception.group}` : 'everyone'}${check.exception.reason ? `: ${check.exception.reason}` : ''})`
     : '';
   const reason = check.reason && check.outcome !== 'exempt' ? ` - ${check.reason}` : '';
   return `${check.outcome}: ${describeCheck(check)}${check.rarity ? ` [${check.rarity}]` : ''}${target}${reason}`;
@@ -221,16 +219,16 @@ export function formatPublicationReview(review: PublicationReview, locale = 'en'
   );
   block(`Newly prohibited (${review.newlyProhibited.length})`, review.newlyProhibited.flatMap(entry));
   const exception = (e: PublicationReview['exceptions']['added'][number]) =>
-    `${e.file} ${e.restriction}${e.slug && !e.restriction.endsWith(e.slug) ? ` ${e.slug}` : ''}${e.killer ? ` for killer ${e.killer}` : ''}${e.tier ? ` for tier ${e.tier}` : ''}`;
+    `${e.file} ${e.restriction}${e.slug && !e.restriction.endsWith(e.slug) ? ` ${e.slug}` : ''}${e.killer ? ` for killer ${e.killer}` : ''}${e.group ? ` for group ${e.group}` : ''}`;
   block('Exceptions added', review.exceptions.added.map(exception));
   block('Exceptions removed', review.exceptions.removed.map(exception));
   block('Pool inclusions added', review.poolInclusions.added.map(({ category, slug }) => `${category}: ${slug}`));
   block('Pool inclusions removed', review.poolInclusions.removed.map(({ category, slug }) => `${category}: ${slug}`));
   block(
-    'Tier moves',
-    review.tierMoves.map(
+    'Group changes',
+    review.groupChanges.map(
       (move) =>
-        `${entityName(move.killerSlug, locale, 'killers')}: ${move.fromTier ?? '(none)'} -> ${move.toTier ?? '(none)'} (${move.newlyAllowed} newly allowed, ${move.newlyProhibited} newly prohibited${move.relaxedRestrictions > 0 ? `, ${move.relaxedRestrictions} restrictions relaxed` : ''})`,
+        `${entityName(move.killerSlug, locale, 'killers')}: ${groupChangeLabel(move)} (${move.newlyAllowed} newly allowed, ${move.newlyProhibited} newly prohibited${move.relaxedRestrictions > 0 ? `, ${move.relaxedRestrictions} restrictions relaxed` : ''})`,
     ),
   );
   block('Hotfix bans withdrawn', review.withdrawnHotfixBans);

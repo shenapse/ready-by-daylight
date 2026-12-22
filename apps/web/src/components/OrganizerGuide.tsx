@@ -19,9 +19,9 @@ const FILE_TREE = `my-league/
 ├── manifest.yaml        # name, version, languages
 ├── pool.yaml            # chapters & content in play
 ├── general.yaml         # rules every killer shares
-├── tiers/
-│   ├── assignment.yaml  # which killer is in which tier
-│   └── s-tier.yaml      # extra rules for one tier
+├── groups/
+│   ├── assignment.yaml  # which killer is in which group
+│   └── s-tier.yaml      # extra rules for one group
 ├── killers/
 │   └── the_nurse.yaml   # extra rules for one killer
 └── changelog/v1.1.0.md`;

@@ -10,6 +10,7 @@ import {
   type Pair,
   parseDocument,
   type Scalar,
+  stringify,
   type ToStringOptions,
   YAMLMap,
   YAMLSeq,
@@ -24,7 +25,7 @@ import {
   normalizeFileMap,
   POOL_PATH,
   SAFE_SLUG,
-  tierPath,
+  groupPath,
 } from './paths.js';
 import type { BalancingFileMap, ExceptionTarget, RuleCategory, RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
@@ -44,7 +45,7 @@ export type MutationErrorCode =
   | 'invalid_yaml'
   | 'invalid_slug'
   | 'unknown_slug'
-  | 'undeclared_tier'
+  | 'undeclared_group'
   | 'invalid_argument';
 
 /** Perks in one survivor's or the killer's build. */
@@ -64,7 +65,7 @@ export class MutationError extends Error {
 
 export type MutationScope =
   | { kind: 'general' }
-  | { kind: 'tier'; tierSlug: string }
+  | { kind: 'group'; groupSlug: string }
   | { kind: 'killer'; killerSlug: string };
 
 /** Lists replace the current list; `null` clears a cutoff. Omitted keys are left alone. */
@@ -124,50 +125,134 @@ export function mutatePoolCutoff(
   });
 }
 
-/** Moves a killer to a declared tier, or removes it from every tier when the target is `null`. */
-export function mutateKillerTierAssignment(
+export interface GroupMutation {
+  groupSlug: string;
+  /** `create` refuses a declared slug and `update` an undeclared one, so a typo never adds a group. */
+  action: 'create' | 'update';
+  /** `null` removes a field; omitted fields stay as they are. */
+  name?: LocalizedText | null;
+  /** Hex color such as `#38bdf8`. */
+  color?: string | null;
+  /** Written to the group's own file. */
+  notes?: LocalizedText | null;
+  /** The complete list of groups that cannot be combined with this one; empty allows every combination. */
+  exclusiveWith?: readonly string[];
+  /** Killers to add, as {@link mutateKillerGroups} does. */
+  addKillers?: readonly string[];
+}
+
+/** Declares a group in `groups/assignment.yaml`, or changes how a declared one is described. */
+export function mutateGroup(
   files: BalancingFileMap,
-  killerSlug: string,
-  targetTierSlug: string | null,
+  { groupSlug, action, name, color, notes, exclusiveWith, addKillers = [] }: GroupMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
-  if (targetTierSlug !== null) requireEntities(catalog, 'killer', [killerSlug]);
+  if (!SAFE_SLUG.test(groupSlug) || groupPath(groupSlug) === ASSIGNMENT_PATH) {
+    throw new MutationError('invalid_slug', `${JSON.stringify(groupSlug)} is not a valid group slug; use lowercase words joined by "-".`);
+  }
+  if (exclusiveWith?.includes(groupSlug)) {
+    throw new MutationError('invalid_argument', `Group "${groupSlug}" cannot be exclusive with itself.`);
+  }
+  let result = editFile(files, ASSIGNMENT_PATH, '', (editor) => {
+    const { groups: declared } = declaredGroups(editor.doc.toJS());
+    if (action === 'update') requireDeclaredGroup(groupSlug, declared);
+    else if (declared.includes(groupSlug)) {
+      throw new MutationError('invalid_argument', `Group "${groupSlug}" already exists; update it instead.`);
+    }
+    for (const slug of exclusiveWith ?? []) requireDeclaredGroup(slug, declared);
+
+    const groups = editor.seq(editor.root, 'groups', true)!;
+    if (action === 'create') editor.append(groups, { slug: groupSlug });
+    const entry = groups.items.find((item) => isMap(item) && item.get('slug') === groupSlug) as YAMLMap;
+    editor.setText(entry, 'name', name);
+    editor.set(entry, 'color', color);
+    if (exclusiveWith) editor.setExclusive(groupSlug, exclusiveWith);
+  });
+  for (const killer of addKillers) result = mutateKillerGroups(result, killer, { add: [groupSlug] }, catalog);
+  if (notes === undefined || (notes === null && !Object.hasOwn(result, groupPath(groupSlug)))) return result;
+  return editScope(result, { kind: 'group', groupSlug }, catalog, (editor) => editor.setText(editor.root, 'notes', notes));
+}
+
+export interface KillerGroupsPatch {
+  /** Groups to join. Joining a group leaves the groups that are exclusive with it. */
+  add?: readonly string[];
+  /** Groups to leave. */
+  remove?: readonly string[];
+}
+
+/** What `groups/assignment.yaml` declares, read leniently: it may be missing or half-written. */
+function declaredGroups(assignment: unknown): { groups: string[]; exclusive: string[][] } {
+  const { groups, exclusive } = (assignment ?? {}) as { groups?: { slug?: string }[]; exclusive?: string[][] };
+  return {
+    groups: (Array.isArray(groups) ? groups : []).flatMap((group) => group?.slug ?? []),
+    exclusive: (Array.isArray(exclusive) ? exclusive : []).filter((set) => Array.isArray(set)),
+  };
+}
+
+function requireDeclaredGroup(slug: string, declared: readonly string[]): void {
+  if (declared.includes(slug)) return;
+  throw new MutationError(
+    'undeclared_group',
+    `Group "${slug}" is not declared in ${ASSIGNMENT_PATH}.`,
+    suggestSlugs(slug, declared.map((candidate) => ({ slug: candidate }))),
+  );
+}
+
+/**
+ * Adds a killer to groups and removes it from others. Other memberships stay as they are, except
+ * that joining a group leaves every group exclusive with it: adding `a-tier` moves a killer out of
+ * `s-tier` when the two are exclusive.
+ */
+export function mutateKillerGroups(
+  files: BalancingFileMap,
+  killerSlug: string,
+  { add = [], remove = [] }: KillerGroupsPatch,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  if (add.length + remove.length === 0) {
+    throw new MutationError('invalid_argument', 'Name at least one group to add or remove.');
+  }
+  if (add.length > 0) requireEntities(catalog, 'killer', [killerSlug]);
+  const contradictory = add.find((slug) => remove.includes(slug));
+  if (contradictory !== undefined) {
+    throw new MutationError('invalid_argument', `Group "${contradictory}" is both added and removed; keep only one.`);
+  }
   return editFile(files, ASSIGNMENT_PATH, '', (editor) => {
-    if (targetTierSlug !== null) {
-      const { tiers } = editor.doc.toJS() as { tiers?: { slug?: string }[] };
-      const declared = (Array.isArray(tiers) ? tiers : []).flatMap((tier) => tier?.slug ?? []);
-      if (!declared.includes(targetTierSlug)) {
-        throw new MutationError(
-          'undeclared_tier',
-          `Tier "${targetTierSlug}" is not declared in ${ASSIGNMENT_PATH}.`,
-          suggestSlugs(targetTierSlug, declared.map((slug) => ({ slug }))),
-        );
+    const { groups: declared, exclusive } = declaredGroups(editor.doc.toJS());
+    for (const slug of add) requireDeclaredGroup(slug, declared);
+    const exclusiveWith = (slug: string) =>
+      new Set(exclusive.filter((set) => set.includes(slug)).flat().filter((other) => other !== slug));
+    const leave = new Set(remove);
+    for (const slug of add) {
+      for (const other of exclusiveWith(slug)) {
+        if (add.includes(other)) {
+          throw new MutationError('invalid_argument', `Groups "${slug}" and "${other}" are exclusive; a killer can join only one of them.`);
+        }
+        leave.add(other);
       }
     }
 
-    const assignments = editor.map(editor.root, 'assignments', targetTierSlug !== null);
+    const assignments = editor.map(editor.root, 'assignments', add.length > 0);
+    const assigned = (assignments?.items ?? []).map((pair) => String(isScalar(pair.key) ? pair.key.value : pair.key));
+    for (const slug of remove) if (!assigned.includes(slug)) requireDeclaredGroup(slug, declared);
     if (!assignments) return;
-    const target =
-      targetTierSlug === null ? undefined : editor.seq(assignments, targetTierSlug, true)!;
-    let entry: Node | undefined;
-    for (const pair of assignments.items) {
-      const tierSlug = String(isScalar(pair.key) ? pair.key.value : pair.key);
-      const killers = editor.seq(assignments, tierSlug, false);
+
+    /** Entries taken out, kept so that a trailing comment moves along with the killer. */
+    const taken: Node[] = [];
+    for (const slug of assigned) {
+      if (!leave.has(slug)) continue;
+      const killers = editor.seq(assignments, slug, false);
       if (!killers) continue;
-      let keep = killers === target;
-      for (let i = 0; i < killers.items.length; i++) {
+      for (let i = killers.items.length - 1; i >= 0; i--) {
         if (valueOf(killers.items[i]) !== killerSlug) continue;
-        if (keep) {
-          keep = false;
-          entry = undefined;
-          continue;
-        }
-        // Carry the node over so that its trailing comment moves with it.
-        entry ??= editor.removeAt(killers, i--);
+        const entry = editor.removeAt(killers, i);
+        if (entry) taken.push(entry);
       }
     }
-    if (target && !target.items.some((item) => valueOf(item) === killerSlug)) {
-      editor.append(target, entry ?? killerSlug);
+    for (const slug of new Set(add)) {
+      const killers = editor.seq(assignments, slug, true)!;
+      if (killers.items.some((item) => valueOf(item) === killerSlug)) continue;
+      editor.append(killers, taken.shift() ?? killerSlug);
     }
   });
 }
@@ -214,7 +299,7 @@ export interface EntityRuleMutation {
 
 /**
  * Edits one scope's list for a category. A new block starts as a blacklist. Removing a blacklist
- * entry also removes the exceptions recorded on it. Power add-on rules need a tier or killer scope.
+ * entry also removes the exceptions recorded on it. Power add-on rules need a group or killer scope.
  */
 export function mutateEntityRule(
   files: BalancingFileMap,
@@ -308,14 +393,15 @@ export interface ExceptionMutation {
   scope: MutationScope;
   category: RuleCategory;
   restriction: RestrictionRef;
-  /** One killer or one tier. Required except for rarity exceptions that name an entity. */
+  /** One killer or one group. Required except for rarity exceptions that name an entity. */
   target?: ExceptionTarget;
   action: 'add' | 'remove';
 }
 
 /**
  * Records an exception on the restriction it changes, or withdraws it. A General restriction can
- * name a killer or a tier, a Tier restriction a killer of that tier; killer files have no exceptions.
+ * name a killer or a group, a Group restriction a killer of that group or another group it overlaps
+ * with; killer files have no exceptions.
  */
 export function mutateRuleException(
   files: BalancingFileMap,
@@ -363,7 +449,7 @@ function requireRuleScope(scope: MutationScope, category: RuleCategory): void {
   if (scope.kind === 'general' && category === 'killer_power_addons') {
     throw new MutationError(
       'invalid_argument',
-      `Power add-on rules cannot be set in ${GENERAL_PATH}; use a tier or killer scope instead.`,
+      `Power add-on rules cannot be set in ${GENERAL_PATH}; use a group or killer scope instead.`,
     );
   }
 }
@@ -375,33 +461,24 @@ function requireTarget(
   optional: boolean,
   catalog: GameCatalog,
 ): void {
-  const named = target && [target.killer, target.tier].filter((value) => value !== undefined);
+  const named = target && [target.killer, target.group].filter((value) => value !== undefined);
   if (!target || named!.length === 0) {
     if (optional) return;
-    throw new MutationError('invalid_argument', 'Name the killer or tier the exception is for.');
+    throw new MutationError('invalid_argument', 'Name the killer or group the exception is for.');
   }
-  if (named!.length > 1) throw new MutationError('invalid_argument', 'Name either a killer or a tier, not both.');
+  if (named!.length > 1) throw new MutationError('invalid_argument', 'Name either a killer or a group, not both.');
   if (scope.kind === 'killer') {
     throw new MutationError(
       'invalid_argument',
       'A killer file applies to one killer only; change its rule instead of recording an exception.',
     );
   }
-  if (target.tier !== undefined) {
-    if (scope.kind === 'tier') {
-      throw new MutationError('invalid_argument', 'A tier rule can only record exceptions for killers; record tier exceptions on the general rule.');
+  if (target.group !== undefined) {
+    if (scope.kind === 'group' && scope.groupSlug === target.group) {
+      throw new MutationError('invalid_argument', `The rule applies only to group "${target.group}"; remove it instead of exempting the whole group.`);
     }
-    const assignment = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '').toJS() as
-      | { tiers?: { slug?: string }[] }
-      | null;
-    const declared = (Array.isArray(assignment?.tiers) ? assignment.tiers : []).flatMap((tier) => tier?.slug ?? []);
-    if (!declared.includes(target.tier)) {
-      throw new MutationError(
-        'undeclared_tier',
-        `Tier "${target.tier}" is not declared in ${ASSIGNMENT_PATH}.`,
-        suggestSlugs(target.tier, declared.map((slug) => ({ slug }))),
-      );
-    }
+    const assignment: unknown = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '').toJS();
+    requireDeclaredGroup(target.group, declaredGroups(assignment).groups);
     return;
   }
   requireEntities(catalog, 'killer', [target.killer!]);
@@ -410,10 +487,10 @@ function requireTarget(
 const targetOf = (exception: unknown): ExceptionTarget => {
   if (!isMap(exception)) return {};
   const killer = exception.get('killer');
-  const tier = exception.get('tier');
+  const group = exception.get('group');
   return {
     ...(killer != null && { killer: String(killer) }),
-    ...(tier != null && { tier: String(tier) }),
+    ...(group != null && { group: String(group) }),
   };
 };
 
@@ -599,11 +676,11 @@ function editScope(
   edit: (editor: YamlEditor) => void,
 ): BalancingFileMap {
   if (scope.kind === 'general') return editFile(files, GENERAL_PATH, '', edit);
-  const slug = scope.kind === 'tier' ? scope.tierSlug : scope.killerSlug;
+  const slug = scope.kind === 'group' ? scope.groupSlug : scope.killerSlug;
   if (!SAFE_SLUG.test(slug)) {
     throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ${scope.kind} slug.`);
   }
-  if (scope.kind === 'tier') return editFile(files, tierPath(slug), `tier: ${slug}\n`, edit);
+  if (scope.kind === 'group') return editFile(files, groupPath(slug), stringify({ group: slug }), edit);
   requireEntities(catalog, 'killer', [slug]);
   return editFile(files, killerPath(slug), `killer: ${slug}\n`, edit);
 }
@@ -679,7 +756,7 @@ function entryKey(node: unknown): string {
 
 /** Identity of an exception: the entity and target it names. */
 const exceptionKey = (value: Record<string, unknown>): string =>
-  ['slug', 'killer', 'tier'].map((key) => (value[key] == null ? '' : String(value[key]))).join('|');
+  ['slug', 'killer', 'group'].map((key) => (value[key] == null ? '' : String(value[key]))).join('|');
 
 function valueKey(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -823,6 +900,43 @@ class YamlEditor {
     if (String(valueOf(only!.key)) !== keyName) return;
     const index = seq.items.indexOf(entry);
     if (index >= 0 && isNode(only!.value)) seq.items[index] = only!.value;
+  }
+
+  /**
+   * Makes a group exclusive with exactly `others`. It joins the sets whose members are all wanted, so
+   * that a new tier extends the tier set; the rest become pairs, which never relate `others` to
+   * each other.
+   */
+  setExclusive(group: string, others: readonly string[]): void {
+    const wanted = new Set(others);
+    const sets = this.seq(this.root, 'exclusive', wanted.size > 0);
+    if (!sets) return;
+    const membersOf = (set: YAMLSeq) => set.items.map((item) => String(valueOf(item)));
+    const lists = () => sets.items.filter((item) => isSeq(item));
+
+    const current = new Set(lists().map(membersOf).filter((members) => members.includes(group)).flat());
+    current.delete(group);
+    if (current.size === wanted.size && [...current].every((slug) => wanted.has(slug))) return;
+
+    for (const set of lists()) {
+      const members = membersOf(set);
+      if (!members.includes(group) || members.every((slug) => slug === group || wanted.has(slug))) continue;
+      this.removeAt(set, members.indexOf(group));
+      if (set.items.length < 2) this.removeAt(sets, sets.items.indexOf(set));
+    }
+    const missing = new Set(wanted);
+    for (const set of lists()) {
+      const members = membersOf(set);
+      if (!members.every((slug) => slug === group || wanted.has(slug))) continue;
+      if (!members.includes(group)) this.append(set, group);
+      for (const slug of members) missing.delete(slug);
+    }
+    for (const slug of missing) {
+      const pair = this.doc.createNode([slug, group]) as YAMLSeq;
+      pair.flow = true;
+      this.append(sets, pair);
+    }
+    if (sets.items.length === 0) this.#deleteKey(this.root, 'exclusive');
   }
 
   #plain(value: Record<string, string | undefined>): Node {

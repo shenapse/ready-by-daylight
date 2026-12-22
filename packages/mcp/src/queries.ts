@@ -159,14 +159,14 @@ export function workspaceStatus(snapshot: WorkspaceSnapshot) {
           POOL_CATEGORIES.map((category) => [category, ruleset.pool.outOfPool[category].length]),
         ),
       },
-      tiers: ruleset.tiers.map(({ slug, name, killerSlugs }) => ({ slug, name, killers: killerSlugs })),
+      groups: ruleset.groups.map(({ slug, name, killerSlugs }) => ({ slug, name, killers: killerSlugs })),
       killers: {
         total: killers.length,
         playable: withStatus('allowed').length,
         disabled: withStatus('banned'),
         outOfPool: withStatus('out_of_pool'),
-        playableWithoutTier: killers
-          .filter(({ status, tierSlug }) => status === 'allowed' && !tierSlug)
+        playableWithoutGroup: killers
+          .filter(({ status, groupSlugs }) => status === 'allowed' && !groupSlugs?.length)
           .map(({ killerSlug }) => killerSlug),
       },
     },
@@ -219,7 +219,7 @@ export function explainKiller(
   const ruleset = effectiveRuleset(snapshot);
   requireKillerSlug(killerSlug);
   const killer = ruleset.killers[killerSlug]!;
-  const tier = ruleset.tiers.find(({ slug }) => slug === killer.tierSlug);
+  const groups = ruleset.groups.filter(({ slug }) => killer.groupSlugs?.includes(slug));
   const wanted = entitySlugs?.length ? new Set(entitySlugs) : undefined;
   const oneByOne = layout === 'entities' || category !== undefined || wanted !== undefined;
   const text = (value: Parameters<typeof resolveLocalizedText>[0]) =>
@@ -254,9 +254,9 @@ export function explainKiller(
     usingLastGood: isUsingLastGood(snapshot),
     status: killer.status,
     provenance: killer.provenance,
-    tier: tier ? { slug: tier.slug, name: text(tier.name) } : null,
+    groups: groups.map((group) => ({ slug: group.slug, name: text(group.name), notes: text(group.notes) })),
     antiFacecampPermitted: killer.antiFacecampPermitted,
-    notes: { general: text(ruleset.general.notes), tier: text(tier?.notes), killer: text(killer.notes) },
+    notes: { general: text(ruleset.general.notes), killer: text(killer.notes) },
     maps: {
       restricted: killer.mapsRestricted,
       allowed: killer.maps.allowed.map((slug) => ({ slug, name: entityName(slug, locale, 'maps') })),

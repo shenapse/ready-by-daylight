@@ -15,6 +15,7 @@ import {
   type RuleProvenance,
   type RuleStatus,
   type SurvivorBuildSlot,
+  groupPath,
 } from '@rbd/core';
 import type { BuildSheetBalancingContext } from '@rbd/sheet';
 import type { BalancingSelection } from './types';
@@ -325,12 +326,12 @@ export function describeViolationSource(
     case 'general':
     case 'hotfix':
       return t(`crafter.violationSource.${layer}`);
-    case 'tier': {
-      const tierSlug = killerSlug && ruleset?.killers[killerSlug]?.tierSlug;
-      const tier = ruleset?.tiers?.find(({ slug }) => slug === tierSlug);
-      if (!tier) return null;
-      return t('crafter.violationSource.tier', {
-        tier: resolveLocalizedText(tier.name, gameLocale) || tier.slug,
+    case 'group': {
+      // A killer may be in several groups: the file says whose rule it is.
+      const group = ruleset?.groups?.find(({ slug }) => groupPath(slug) === violation.provenance?.file);
+      if (!group) return null;
+      return t('crafter.violationSource.group', {
+        group: resolveLocalizedText(group.name, gameLocale) || group.slug,
       });
     }
     case 'killer': {

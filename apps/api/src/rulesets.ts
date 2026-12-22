@@ -400,7 +400,7 @@ export async function publishVersion(
   const compiledKey = `${prefix}/compiled.json`;
 
   // Once a ruleset exists, its D1 settings decide what is public: re-uploading an old manifest must
-  // not reveal tiers again. The name and description follow the manifest when it changes them.
+  // not reveal groups again. The name and description follow the manifest when it changes them.
   const nameChanged = !live || !sameJson(live.name, next.name);
   const descriptionChanged = !live || !sameJson(live.description, next.description);
   // Checked by both the metadata and the version write: what the caller relied on may have changed

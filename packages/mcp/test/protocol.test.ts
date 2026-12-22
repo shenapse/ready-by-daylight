@@ -84,7 +84,7 @@ describe('@rbd/mcp', () => {
     const refused = await rpc(
       workspace,
       'tools/call',
-      { name: 'mutate_killer_tier', arguments: { killerSlug: 'the_nurse', tierSlug: null } },
+      { name: 'mutate_killer_groups', arguments: { killerSlug: 'the_nurse', remove: ['s-tier'] } },
       READ_ONLY,
     );
     expect(refused.error.message).toMatch(/read-only/);

@@ -319,7 +319,7 @@ export interface PreviewBundleSummary {
   liveVersionTag: string | null;
   isNewRuleset: boolean;
   availableKillers: number;
-  tiers: number;
+  groups: number;
   changedKillers: number;
 }
 

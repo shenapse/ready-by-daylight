@@ -1,6 +1,6 @@
-# Restrictions for every match. Tier and killer files add their own, and a single ban is enough to
+# Restrictions for every match. Group and killer files add their own, and a single ban is enough to
 # prohibit something. To lift a ban below for some killers, record an exception on the ban itself.
-# Power add-ons are the exception: only tier and killer files can restrict them.
+# Power add-ons are the exception: only group and killer files can restrict them.
 
 notes:
   en: "Both teams submit builds 10 minutes before the match. Perks may not repeat within the Survivor team unless an exception is listed."
@@ -27,13 +27,13 @@ survivor:
           - killer: the_nurse
       - slug: unbreakable
         except:
-          - tier: s-tier         # Counterplay to slugging by highly mobile killers
+          - group: s-tier         # Counterplay to slugging by highly mobile killers
       - slug: deliverance
         except:
           - killer: the_nurse    # Compensates for early double downs
       - slug: off_the_record
         except:
-          - tier: s-tier
+          - group: s-tier
           - killer: the_spirit   # A fair answer to phasing
       # Tempo
       - streetwise
@@ -51,7 +51,7 @@ survivor:
       - flashlight
     except:
       - slug: emergency_med_kit  # Extra healing against the strongest killers
-        tier: s-tier
+        group: s-tier
   item_addons:
     ban_rarities: [very_rare, ultra_rare]
     blacklist:
@@ -72,19 +72,19 @@ killer:
       - hex_no_one_escapes_death
       - slug: corrupt_intervention   # Three-generator setups from the first minute
         except:
-          - tier: c-tier
+          - group: c-tier
       - slug: deadlock
         except:
-          - tier: b-tier
-          - tier: c-tier
+          - group: b-tier
+          - group: c-tier
   # Weaker killers may pair their regression perks.
   combo_perks_ban:
     - perks: [scourge_hook_pain_resonance, grim_embrace]
       except:
-        - tier: c-tier
+        - group: c-tier
     - perks: [pop_goes_the_weasel, eruption]
       except:
-        - tier: c-tier
+        - group: c-tier
   offerings:
     whitelist:
       - sacrificial_ward

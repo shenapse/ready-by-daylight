@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { importLegacyBbdJson } from '../src/index.js';
+import { importLegacyBbdJson, MAX_GROUPS_PER_KILLER } from '../src/index.js';
 import { catalog, compile } from './fixture.js';
 
 const killer = (Name: string, extra: object = {}) => ({
@@ -60,19 +60,19 @@ describe('importLegacyBbdJson', () => {
   it('splits the preset into one file per scope', () => {
     expect(Object.keys(files).sort()).toEqual([
       'general.yaml',
+      'groups/assignment.yaml',
+      'groups/gold.yaml',
+      'groups/iridescent.yaml',
       'killers/the_nurse.yaml',
       'killers/the_oni.yaml',
       'killers/the_trapper.yaml',
       'killers/the_wraith.yaml',
       'manifest.yaml',
-      'tiers/assignment.yaml',
-      'tiers/gold.yaml',
-      'tiers/iridescent.yaml',
     ]);
     expect(ruleset).toMatchObject({ slug: 'old-league-season-9', name: 'Old League: Season 9', general: { notes: 'Be nice: always' } });
-    expect(ruleset.tiers.map(({ slug, killerSlugs }) => [slug, killerSlugs])).toEqual([
+    expect(ruleset.groups.map(({ slug, killerSlugs }) => [slug, killerSlugs])).toEqual([
       ['iridescent', ['the_nurse', 'the_wraith']],
-      ['gold', ['the_trapper']],
+      ['gold', ['the_trapper', 'the_wraith']],
     ]);
   });
 
@@ -104,7 +104,7 @@ survivor:
     expect(nurse!.rules.killer_perks.banned).toEqual(['corrupt_intervention', 'scourge_hook_pain_resonance']);
     expect(nurse!.rules.survivor_item_addons.allowed).toEqual(['bandages', 'battery']);
     expect(trapper).toMatchObject({
-      tierSlug: 'gold',
+      groupSlugs: ['gold'],
       antiFacecampPermitted: true,
       killerCombos: [],
       survivorCombos: [{ perks: ['dead_hard', 'sprint_burst'] }],
@@ -120,11 +120,44 @@ survivor:
     expect(ruleset.baseline.rules.killer_offerings.allowed).toEqual(['cut_coin']);
   });
 
-  it('flattens different killer and survivor tiers into the killer file, with a warning', () => {
-    const { rules, tierSlug } = ruleset.killers.the_wraith!;
-    expect(tierSlug).toBe('iridescent');
+  it('keeps a killer in every tier it uses, on either side', () => {
+    const { rules, groupSlugs } = ruleset.killers.the_wraith!;
+    expect(groupSlugs).toEqual(['iridescent', 'gold']);
     expect(rules.survivor_perks.banned).toEqual(['adrenaline', 'lithe', 'unbreakable']);
-    expect(warnings).toContainEqual(expect.stringContaining('The Wraith uses a tier combination'));
+    expect(rules.killer_perks.banned).toEqual(['corrupt_intervention', 'scourge_hook_pain_resonance']);
+    // Neither tier has rules for the side it was not used on.
+    expect(warnings).not.toContainEqual(expect.stringContaining('The Wraith'));
+  });
+
+  it('counts distinct non-general tiers across both sides before writing a workspace', () => {
+    const indexes = Array.from({ length: MAX_GROUPS_PER_KILLER + 1 }, (_, i) => i);
+    const convert = (extra: number[]) => importLegacyBbdJson({
+      ...preset,
+      Tiers: [{ Name: 'General' }, ...indexes.map((i) => ({ Name: `Tier ${i}` }))],
+      KillerOverride: [killer('The Nurse', { BalanceTiers: indexes, SurvivorBalanceTiers: [0, 1, ...extra] })],
+    }, catalog);
+    expect(compile(convert([]).files).killers.the_nurse!.groupSlugs).toHaveLength(MAX_GROUPS_PER_KILLER);
+    expect(() => convert([MAX_GROUPS_PER_KILLER + 1])).toThrow(
+      new RegExp(`The Nurse.*${MAX_GROUPS_PER_KILLER + 1}.*${MAX_GROUPS_PER_KILLER}`),
+    );
+  });
+
+  it('exempts a killer from the side of a tier it did not use, with a warning', () => {
+    const result = importLegacyBbdJson(
+      {
+        ...preset,
+        Tiers: [preset.Tiers[0], { ...preset.Tiers[1], SurvivorIndvPerkBans: ['6'], SurvivorComboPerkBans: [['3', '6']] }, preset.Tiers[2]],
+        KillerOverride: [killer('The Nurse'), killer('The Wraith', { SurvivorBalanceTiers: [0, 2] })],
+      },
+      catalog,
+    );
+    const { killers } = compile(result.files);
+    const perks = (slug: string) => killers[slug]!.rules.survivor_perks.banned;
+    expect(perks('the_nurse')).toHaveLength(3);
+    expect(perks('the_wraith')).toEqual(['adrenaline', 'lithe', 'unbreakable']);
+    expect(killers.the_nurse!.survivorCombos).toHaveLength(2);
+    expect(killers.the_wraith!.survivorCombos).toHaveLength(1);
+    expect(result.warnings).toContainEqual(expect.stringMatching(/The Wraith uses "Iridescent" for one side only/));
   });
 
   it('warns about killers the preset does not cover', () => {

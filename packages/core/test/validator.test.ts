@@ -6,7 +6,7 @@ import {
   type SurvivorBuildSlot,
   validateBuild,
 } from '../src/index.js';
-import { catalog, compile, TIERS, workspace } from './fixture.js';
+import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 const survivor = (slot: Partial<SurvivorBuildSlot> = {}): SurvivorBuildSlot => ({ perks: [], addons: [], ...slot });
 const killer = (slot: Partial<KillerBuildSlot> = {}): KillerBuildSlot => ({
@@ -110,7 +110,7 @@ describe('entity rules', () => {
 survivor:
   perks:
     blacklist:
-      - { slug: adrenaline, except: [{ tier: s-tier }] } # Too strong
+      - { slug: adrenaline, except: [{ group: s-tier }] } # Too strong
   items: { blacklist: [flashlight] }
   item_addons: { blacklist: [gauze_roll] }
   offerings: { blacklist: [vigo_s_shroud] }
@@ -118,8 +118,8 @@ killer:
   perks: { blacklist: [deadlock] }
   offerings: { blacklist: [cut_coin] }
 `,
-      'tiers/assignment.yaml': TIERS,
-      'tiers/s-tier.yaml': 'survivor:\n  perks: { blacklist: [bond] }\nkiller:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
+      'groups/assignment.yaml': GROUPS,
+      'groups/s-tier.yaml': 'survivor:\n  perks: { blacklist: [bond] }\nkiller:\n  power_addons: { ban_rarities: [ultra_rare] }\n',
       'killers/the_blight.yaml': 'disabled: true # Broken\n',
       'changelog/v2.md': 'x',
     }),
@@ -131,9 +131,9 @@ killer:
     for (const against of [undefined, null]) {
       expect(violations(survivorSquad(team, against), ruleset)).toMatchObject([{ code: 'perk_banned', ...atSurvivor(1) }]);
     }
-    // General rules spare S tier from the Adrenaline ban; S tier bans Bond.
+    // General rules spare S group from the Adrenaline ban; S group bans Bond.
     expect(violations(survivorSquad(team, 'the_nurse'), ruleset)).toMatchObject([
-      { code: 'perk_banned', ...atSurvivor(3), provenance: { file: 'tiers/s-tier.yaml' } },
+      { code: 'perk_banned', ...atSurvivor(3), provenance: { file: 'groups/s-tier.yaml' } },
     ]);
     expect(violations(survivorSquad([{}], 'the_blight'), ruleset)).toMatchObject([
       { code: 'killer_disabled', slotRef: { role: 'killer', slotType: 'character' } },

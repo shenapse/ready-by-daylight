@@ -16,8 +16,7 @@ function makeRuleset(overrides: Partial<PublicRulesetListItem> = {}): PublicRule
     allowDataDownload: false,
     visibility: {
       showGeneralRules: true,
-      showTiers: true,
-      showTierAssignments: true,
+      showGroups: true,
       showKillerOverrides: true,
       allowDataDownload: false,
     },

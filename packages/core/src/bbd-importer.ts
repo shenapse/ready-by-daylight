@@ -10,13 +10,14 @@ import { Document, isPair, isScalar, isSeq, visit } from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_VISIBILITY } from './compiler.js';
 import { type EntityKind, entitiesOf, entityLabel } from './entities.js';
+import { MAX_GROUPS_PER_KILLER } from './parser.js';
 import {
   ASSIGNMENT_PATH,
   GENERAL_PATH,
   killerPath,
   MANIFEST_PATH,
   SAFE_SLUG,
-  tierPath,
+  groupPath,
 } from './paths.js';
 import type { BalancingFileMap } from './types.js';
 import { comboKey, compareStrings, slugify } from './util.js';
@@ -80,11 +81,12 @@ export interface BbdImportResult {
  * Converts a Balanced by Daylight preset (the `DEBUG.json` format) into a multi-file workspace.
  *
  * Legacy presets repeat item, add-on and offering whitelists for every killer and let a killer use
- * any number of tiers. Here the most common whitelist moves to `general.yaml`, each killer gets one
- * tier, and killer files record only additional restrictions. Where a killer was spared an inherited
- * ban, the ban gets an exception for that killer, so the effective rules stay the same.
+ * any number of tiers. Here the most common whitelist moves to `general.yaml`, each tier becomes a
+ * group that keeps all of its killers, and killer files record only additional restrictions. Where a
+ * killer was spared an inherited ban, the ban gets an exception for that killer, so the effective
+ * rules stay the same.
  *
- * Throws if `rawBbdPreset` is not a preset at all. Unknown IDs are skipped with a warning.
+ * Throws for invalid presets or too many groups per killer. Unknown IDs are skipped with a warning.
  */
 export function importLegacyBbdJson(
   rawBbdPreset: unknown,
@@ -139,7 +141,8 @@ type WhitelistKey = `${(typeof WHITELISTS)[number][0]}.${(typeof WHITELISTS)[num
 interface ResolvedKiller extends TierRules {
   slug: string;
   legacy: LegacyKiller;
-  tier: ResolvedTier | undefined;
+  /** Every tier applied to either side, except the one that became `general.yaml`. */
+  tiers: ResolvedTier[];
   /** Sorted slugs; absent when the preset does not define the list. */
   whitelists: Partial<Record<WhitelistKey, string[]>>;
 }
@@ -168,7 +171,7 @@ class BbdImporter {
     const files: BalancingFileMap = {
       [MANIFEST_PATH]: toYaml(
         {
-          schema_version: 2,
+          schema_version: 3,
           slug: fileSlug(name) ?? 'imported-balancing',
           name,
           catalog_version: this.catalog.version,
@@ -176,8 +179,7 @@ class BbdImporter {
         {
           visibility: {
             show_general_rules: DEFAULT_VISIBILITY.showGeneralRules,
-            show_tiers: DEFAULT_VISIBILITY.showTiers,
-            show_tier_assignments: DEFAULT_VISIBILITY.showTierAssignments,
+            show_groups: DEFAULT_VISIBILITY.showGroups,
             show_killer_overrides: DEFAULT_VISIBILITY.showKillerOverrides,
             allow_data_download: DEFAULT_VISIBILITY.allowDataDownload,
           },
@@ -188,19 +190,19 @@ class BbdImporter {
 
     if (ranked.length > 0) {
       files[ASSIGNMENT_PATH] = toYaml(
-        { tiers: ranked.map(({ slug, name }) => ({ slug, name })) },
+        { groups: ranked.map(({ slug, name }) => ({ slug, name })) },
         {
           assignments: Object.fromEntries(
             ranked.map((tier) => [
               tier.slug,
-              killers.filter((killer) => killer.tier === tier).map((killer) => killer.slug),
+              killers.filter((killer) => killer.tiers.includes(tier)).map((killer) => killer.slug),
             ]),
           ),
         },
       );
     }
     for (const tier of ranked) {
-      files[tierPath(tier.slug)] = tierYaml(tier, general, lifts.tiers.get(tier.slug) ?? emptyLifts());
+      files[groupPath(tier.slug)] = groupYaml(tier, general, lifts.tiers.get(tier.slug) ?? emptyLifts());
     }
     for (const killer of killers) {
       const yaml = this.#killerYaml(killer, general, shared);
@@ -279,22 +281,32 @@ class BbdImporter {
       }
       const pick = (indexes: number[]) => tiers.filter((tier) => indexes.includes(tier.index));
       const applied = { survivor: pick(legacy.SurvivorBalanceTiers), killer: pick(legacy.BalanceTiers) };
-      const tier = [...applied.killer, ...applied.survivor].find((entry) => entry !== general);
-      const expected = tiers.filter((entry) => entry === general || entry === tier);
-      if (![applied.survivor, applied.killer].every((list) => sameMembers(list, expected))) {
+      // A tier may apply to one side only, while a group always applies to both. That only matters
+      // when it has rules for the other side: those become exceptions for this killer.
+      const own = tiers.filter((entry) => entry !== general && (applied.survivor.includes(entry) || applied.killer.includes(entry)));
+      if (own.length > MAX_GROUPS_PER_KILLER) {
+        throw new Error(
+          `Cannot import "${name}" with ${own.length} groups. Reduce the number of distinct non-general tiers across both sides to ${MAX_GROUPS_PER_KILLER} or fewer.`,
+        );
+      }
+      const hasRules = (entry: TierRules, role: Role) => entry.bans[role].size > 0 || entry.combos[role].size > 0;
+      const oneSided = (['survivor', 'killer'] as const).flatMap((role) =>
+        [...(general ? [general] : []), ...own].filter((entry) => !applied[role].includes(entry) && hasRules(entry, role)).map((entry) => `"${entry.name}"`),
+      );
+      if (oneSided.length > 0) {
         this.#warnings.add(
-          `${name} uses a tier combination that has no direct equivalent; it was placed in ${tier ? `"${tier.name}"` : 'no tier'} and the differences were written to ${killerPath(slug)}.`,
+          `${name} uses ${[...new Set(oneSided)].join(', ')} for one side only, which has no direct equivalent; the rules it was spared are recorded as exceptions for it.`,
         );
       }
 
       const where = `killer "${name}"`;
-      const effective = (role: Role, own: LegacyId[], allow: LegacyId[], ownCombos: LegacyId[][], allowCombos: LegacyId[][]) => {
+      const effective = (role: Role, extra: LegacyId[], allow: LegacyId[], ownCombos: LegacyId[][], allowCombos: LegacyId[][]) => {
         const kind = `${role}_perks` as const;
         const allowed = new Set(this.#resolveAll(kind, allow, where));
         const bans = new Set(
           applied[role].flatMap((entry) => [...entry.bans[role]]).filter((perk) => !allowed.has(perk)),
         );
-        for (const perk of this.#resolveAll(kind, own, where)) bans.add(perk);
+        for (const perk of this.#resolveAll(kind, extra, where)) bans.add(perk);
         const combos: Combos = new Map(applied[role].flatMap((entry) => [...entry.combos[role]]));
         for (const key of this.#combos(kind, allowCombos, where).keys()) combos.delete(key);
         for (const [key, perks] of this.#combos(kind, ownCombos, where)) combos.set(key, perks);
@@ -306,7 +318,7 @@ class BbdImporter {
       resolved.set(slug, {
         slug,
         legacy,
-        tier,
+        tiers: own,
         bans: { survivor: survivor.bans, killer: killer.bans },
         combos: { survivor: survivor.combos, killer: killer.combos },
         whitelists: {
@@ -430,22 +442,25 @@ class BbdImporter {
   ): Lifts & { tiers: Map<string, Lifts>; whitelists: Partial<Record<WhitelistKey, Exemptions>> } {
     const result = { ...emptyLifts(), tiers: new Map<string, Lifts>(), whitelists: {} as Partial<Record<WhitelistKey, Exemptions>> };
     for (const killer of killers) {
-      const tierLifts = killer.tier ? (result.tiers.get(killer.tier.slug) ?? emptyLifts()) : undefined;
-      if (killer.tier && tierLifts) result.tiers.set(killer.tier.slug, tierLifts);
+      const lifted: [ResolvedTier, Lifts][] = killer.tiers.map((tier) => {
+        const lifts = result.tiers.get(tier.slug) ?? emptyLifts();
+        result.tiers.set(tier.slug, lifts);
+        return [tier, lifts];
+      });
       for (const role of ['survivor', 'killer'] as const) {
         for (const perk of general?.bans[role] ?? []) {
           if (!killer.bans[role].has(perk)) exempt(result.perks[role], perk, killer.slug);
         }
-        for (const perk of killer.tier?.bans[role] ?? []) {
-          if (general?.bans[role].has(perk)) continue;
-          if (!killer.bans[role].has(perk)) exempt(tierLifts!.perks[role], perk, killer.slug);
-        }
         for (const key of general?.combos[role].keys() ?? []) {
           if (!killer.combos[role].has(key)) exempt(result.combos[role], key, killer.slug);
         }
-        for (const key of killer.tier?.combos[role].keys() ?? []) {
-          if (general?.combos[role].has(key)) continue;
-          if (!killer.combos[role].has(key)) exempt(tierLifts!.combos[role], key, killer.slug);
+        for (const [tier, lifts] of lifted) {
+          for (const perk of tier.bans[role]) {
+            if (!general?.bans[role].has(perk) && !killer.bans[role].has(perk)) exempt(lifts.perks[role], perk, killer.slug);
+          }
+          for (const key of tier.combos[role].keys()) {
+            if (!general?.combos[role].has(key) && !killer.combos[role].has(key)) exempt(lifts.combos[role], key, killer.slug);
+          }
         }
       }
       for (const [key, list] of Object.entries(shared) as [WhitelistKey, string[]][]) {
@@ -496,9 +511,9 @@ class BbdImporter {
     general: ResolvedTier | undefined,
     shared: Partial<Record<WhitelistKey, string[]>>,
   ): string | undefined {
-    const { legacy, slug, tier } = killer;
+    const { legacy, slug, tiers } = killer;
     const where = `killer "${legacy.Name.trim()}"`;
-    const inherited = [general, tier].filter((entry) => entry !== undefined);
+    const inherited = [...(general ? [general] : []), ...tiers];
 
     // Inherited bans the killer was spared are exceptions on those bans; only extra bans go here.
     const perks = (role: Role) => {
@@ -576,7 +591,7 @@ const CATALOG_CATEGORY: Partial<Record<EntityKind, EntityCategory>> = {
   killer_offerings: 'offering',
 };
 
-function tierYaml(tier: ResolvedTier, general: ResolvedTier | undefined, lifts: Lifts): string {
+function groupYaml(tier: ResolvedTier, general: ResolvedTier | undefined, lifts: Lifts): string {
   const rules = (role: Role) => ({
     perks: blacklistBlock(
       [...tier.bans[role]].filter((perk) => !general?.bans[role].has(perk)),
@@ -587,7 +602,7 @@ function tierYaml(tier: ResolvedTier, general: ResolvedTier | undefined, lifts: 
       lifts.combos[role],
     ),
   });
-  return toYaml({ tier: tier.slug }, { survivor: rules('survivor') }, { killer: rules('killer') });
+  return toYaml({ group: tier.slug }, { survivor: rules('survivor') }, { killer: rules('killer') });
 }
 
 const exceptList = (killers: Set<string> | undefined) =>
@@ -619,9 +634,6 @@ const comboList = (combos: Combos | undefined, exemptions?: Exemptions) =>
         return except ? { perks, except } : perks;
       })
     : undefined;
-
-const sameMembers = <T>(a: T[], b: T[]): boolean =>
-  a.length === b.length && a.every((value) => b.includes(value));
 
 function fileSlug(name: string): string | undefined {
   const slug = slugify(name).replaceAll('_', '-');

@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import {
   MutationError,
   mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
   mutateKillerSettings,
-  mutateKillerTierAssignment,
+  mutateGroup,
+  mutateKillerGroups,
   mutatePoolCutoff,
   mutateRuleException,
   mutateRuleList,
   mutateTeamConstraints,
 } from '../src/index.js';
-import { catalog, compile, TIERS, workspace } from './fixture.js';
+import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 /** Deliberately irregular formatting that a YAML serializer would normalize. */
 const GENERAL = `# Header comment
@@ -153,19 +155,19 @@ describe('mutateEntityRule', () => {
     expect(back['general.yaml']).toBe('survivor:\n  items:\n    whitelist: [camping_aid_kit, flashlight]\n');
   });
 
-  it('creates tier and killer files on demand', () => {
-    const start = workspace({ 'tiers/assignment.yaml': TIERS });
-    const withTier = mutateEntityRule(
+  it('creates group and killer files on demand', () => {
+    const start = workspace({ 'groups/assignment.yaml': GROUPS });
+    const withGroup = mutateEntityRule(
       start,
-      { scope: { kind: 'tier', tierSlug: 's-tier' }, category: 'killer_perks', action: 'ban', slugs: ['eruption'] },
+      { scope: { kind: 'group', groupSlug: 's-tier' }, category: 'killer_perks', action: 'ban', slugs: ['eruption'] },
       catalog,
     );
     const withKiller = mutateRuleList(
-      withTier,
+      withGroup,
       { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'killer_perks', list: 'whitelist', slugs: ['agitation'] },
       catalog,
     );
-    expect(withKiller['tiers/s-tier.yaml']).toBe('tier: s-tier\n\nkiller:\n  perks:\n    blacklist:\n      - eruption\n');
+    expect(withKiller['groups/s-tier.yaml']).toBe('group: s-tier\n\nkiller:\n  perks:\n    blacklist:\n      - eruption\n');
     expect(withKiller['killers/the_nurse.yaml']).toBe('killer: the_nurse\n\nkiller_perks:\n  whitelist:\n    - agitation\n');
     expect(compile(withKiller).killers.the_nurse!.rules.killer_perks.allowed).toEqual(['agitation']);
   });
@@ -198,11 +200,11 @@ describe('mutateEntityRule', () => {
       survivor_offerings: 'vigo_s_shroud',
       killer_offerings: 'cut_coin',
     }[category];
-    const start = workspace({ 'tiers/assignment.yaml': TIERS });
+    const start = workspace({ 'groups/assignment.yaml': GROUPS });
     for (const [scope, layer] of [
       // Power add-ons cannot be restricted in general.yaml.
       ...(category === 'killer_power_addons' ? [] : ([[general, 'general']] as const)),
-      [{ kind: 'tier', tierSlug: 's-tier' }, 'tier'],
+      [{ kind: 'group', groupSlug: 's-tier' }, 'group'],
       [{ kind: 'killer', killerSlug: 'the_nurse' }, 'killer'],
     ] as const) {
       const banned = mutateEntityRule(start, { scope, category, action: 'ban', slugs: [slug] }, catalog);
@@ -216,7 +218,7 @@ describe('mutateEntityRule', () => {
   it('refuses power add-on rules in the general scope', () => {
     for (const action of ['ban', 'unban'] as const) {
       expect(() => editGeneral({ category: 'killer_power_addons', action, slugs: ['matchbox'] })).toThrow(
-        /general\.yaml; use a tier or killer scope/,
+        /general\.yaml; use a group or killer scope/,
       );
     }
   });
@@ -230,7 +232,7 @@ describe('mutateEntityRule', () => {
   });
 
   it('rejects slugs that would escape the workspace', () => {
-    const scope = { kind: 'tier', tierSlug: '../../etc' } as const;
+    const scope = { kind: 'group', groupSlug: '../../etc' } as const;
     expect(() =>
       mutateEntityRule(files, { scope, category: 'survivor_perks', action: 'ban', slugs: ['bond'] }, catalog),
     ).toThrow(MutationError);
@@ -238,7 +240,7 @@ describe('mutateEntityRule', () => {
 });
 
 describe('mutateRuleException', () => {
-  const start = workspace({ 'general.yaml': GENERAL, 'tiers/assignment.yaml': TIERS });
+  const start = workspace({ 'general.yaml': GENERAL, 'groups/assignment.yaml': GROUPS });
   const exception = (
     mutation: Partial<Parameters<typeof mutateRuleException>[1]>,
     from = start,
@@ -267,9 +269,9 @@ describe('mutateRuleException', () => {
     const ruleset = compile(added);
     expect(ruleset.killers.the_nurse!.rules.survivor_perks.allowed).toContain('unbreakable');
     expect(ruleset.killers.the_blight!.rules.survivor_perks.banned).toContain('unbreakable');
-    const tier = exception({ target: { tier: 's-tier' } }, added);
-    expect(compile(tier).general.rules.survivor_perks!.blacklist[1]!.except).toEqual([{ killer: 'the_nurse' }, { tier: 's-tier' }]);
-    const withdrawn = exception({ action: 'remove' }, exception({ action: 'remove', target: { tier: 's-tier' } }, tier));
+    const group = exception({ target: { group: 's-tier' } }, added);
+    expect(compile(group).general.rules.survivor_perks!.blacklist[1]!.except).toEqual([{ killer: 'the_nurse' }, { group: 's-tier' }]);
+    const withdrawn = exception({ action: 'remove' }, exception({ action: 'remove', target: { group: 's-tier' } }, group));
     expect(withdrawn['general.yaml']).toBe(GENERAL);
   });
 
@@ -293,10 +295,10 @@ describe('mutateRuleException', () => {
   });
 
   it('only accepts exceptions a scope may record', () => {
-    expect(() => exception({ target: { tier: 'z-tier' } })).toThrow(/not declared/);
-    expect(() => exception({ target: undefined })).toThrow(/Name the killer or tier/);
+    expect(() => exception({ target: { group: 'z-tier' } })).toThrow(/not declared/);
+    expect(() => exception({ target: undefined })).toThrow(/Name the killer or group/);
     expect(() => exception({ scope: { kind: 'killer', killerSlug: 'the_nurse' } })).toThrow(/change its rule/);
-    expect(() => exception({ scope: { kind: 'tier', tierSlug: 's-tier' }, target: { tier: 's-tier' } })).toThrow(/general rule/);
+    expect(() => exception({ scope: { kind: 'group', groupSlug: 's-tier' }, target: { group: 's-tier' } })).toThrow(/whole group/);
     expect(() => exception({ restriction: { kind: 'blacklist', slug: 'bond' } })).toThrow(/not listed/);
   });
 
@@ -340,29 +342,115 @@ describe('mutateCatalogVersion', () => {
   });
 });
 
-describe('mutateKillerTierAssignment', () => {
-  const tiers = TIERS.replace('- the_nurse', '- the_nurse   # Blinks');
-  const start = workspace({ 'tiers/assignment.yaml': tiers });
+describe('mutateGroup', () => {
+  const start = workspace({
+    'groups/assignment.yaml': `# Our tiers\n${GROUPS}\nexclusive:\n  - [s-tier, a-tier] # One tier each\n`,
+  });
+  const path = 'groups/assignment.yaml';
+  const edit = (mutation: Omit<Parameters<typeof mutateGroup>[1], 'action'>, from = start, action: 'create' | 'update' = 'create') =>
+    mutateGroup(from, { action, ...mutation }, catalog);
 
-  it('moves the entry together with its comment', () => {
-    const yaml = mutateKillerTierAssignment(start, 'the_nurse', 'a-tier', catalog)['tiers/assignment.yaml']!;
+  it('declares a group without touching the rest of the file', () => {
+    const files = edit({ groupSlug: 'stealth', name: { en: 'Stealth', ja: 'ステルス' }, color: '#a78bfa', notes: 'Hard to see', addKillers: ['the_nurse', 'the_wraith'] });
+    const [before, after] = [start[path]!, files[path]!];
+    const declaration = '  - slug: stealth\n    name:\n      en: Stealth\n      ja: ステルス\n    color: "#a78bfa"\n';
+    expect(after).toContain(declaration);
+    expect(after).toContain('  stealth:\n    - the_nurse\n    - the_wraith\n');
+    expect(after.replace(declaration, '').replace('  stealth:\n    - the_nurse\n    - the_wraith\n', '')).toBe(before);
+    expect(files['groups/stealth.yaml']).toBe('group: stealth\nnotes: Hard to see\n');
+    const { killers, groups } = compile(files);
+    expect(groups.at(-1)).toMatchObject({ slug: 'stealth', name: { en: 'Stealth', ja: 'ステルス' }, color: '#a78bfa', notes: 'Hard to see' });
+    expect(killers.the_nurse!.groupSlugs).toEqual(['s-tier', 'stealth']);
+  });
+
+  it('starts from a workspace without groups', () => {
+    const files = edit({ groupSlug: 'stealth', addKillers: ['the_wraith'] }, workspace());
+    expect(files[path]).toBe('groups:\n  - slug: stealth\n\nassignments:\n  stealth:\n    - the_wraith\n');
+    expect(compile(files).killers.the_wraith!.groupSlugs).toEqual(['stealth']);
+  });
+
+  it('treats constructor as a group with no members until a killer joins', () => {
+    const files = edit({ groupSlug: 'constructor' });
+    expect(compile(files).groups.at(-1)?.killerSlugs).toEqual([]);
+    const joined = mutateKillerGroups(files, 'the_nurse', { add: ['constructor'] }, catalog);
+    expect(compile(joined).killers.the_nurse!.groupSlugs).toEqual(['s-tier', 'constructor']);
+  });
+
+  it.each(['2026', 'true', 'null', '1e3'])('writes %s as a string in a new group file', (groupSlug) => {
+    const files = edit({ groupSlug, notes: 'Test', addKillers: ['the_wraith'] });
+    expect(parse(files[`groups/${groupSlug}.yaml`]!).group).toBe(groupSlug);
+    expect(compile(files).groups.at(-1)).toMatchObject({ slug: groupSlug, notes: 'Test', killerSlugs: ['the_wraith'] });
+  });
+
+  it('extends the exclusive set of a new tier, and moves its killers there', () => {
+    const files = edit({ groupSlug: 'b-tier', exclusiveWith: ['s-tier', 'a-tier'], addKillers: ['the_nurse'] });
+    expect(files[path]).toContain('- [s-tier, a-tier, b-tier] # One tier each\n');
+    expect(compile(files).killers.the_nurse!.groupSlugs).toEqual(['b-tier']);
+  });
+
+  it('keeps other groups combinable when only some are exclusive', () => {
+    const loose = edit({ groupSlug: 'x' }, edit({ groupSlug: 'stealth', exclusiveWith: ['a-tier'] }));
+    expect(loose[path]).toContain('  - [s-tier, a-tier] # One tier each\n  - [a-tier, stealth]\n');
+    const replaced = edit({ groupSlug: 'stealth', exclusiveWith: ['x', 's-tier'] }, loose, 'update');
+    expect(replaced[path]).toContain('  - [s-tier, a-tier] # One tier each\n  - [x, stealth]\n  - [s-tier, stealth]\n');
+    const cleared = edit({ groupSlug: 'stealth', exclusiveWith: [] }, replaced, 'update');
+    expect(cleared[path]).toBe(edit({ groupSlug: 'x' }, edit({ groupSlug: 'stealth' }))[path]);
+    expect(edit({ groupSlug: 's-tier', exclusiveWith: ['a-tier'] }, start, 'update')).toEqual(start);
+  });
+
+  it('updates only what is passed', () => {
+    const files = edit({ groupSlug: 's-tier', color: '#ef4444', notes: null }, start, 'update');
+    expect(changedLines(start[path]!, files[path]!)).toEqual(['+ color: "#ef4444"']);
+    expect(files).not.toHaveProperty(['groups/s-tier.yaml']);
+    expect(edit({ groupSlug: 's-tier', color: null }, files, 'update')).toEqual(start);
+  });
+
+  it('refuses duplicates, typos and unusable slugs', () => {
+    expect(() => edit({ groupSlug: 's-tier' })).toThrow(/already exists/);
+    expect(() => edit({ groupSlug: 's-teir' }, start, 'update')).toThrow('Did you mean "s-tier"');
+    expect(() => edit({ groupSlug: 'stealth', exclusiveWith: ['s-teir'] })).toThrow('Did you mean "s-tier"');
+    expect(() => edit({ groupSlug: 'stealth', exclusiveWith: ['stealth'] })).toThrow(/exclusive with itself/);
+    expect(() => edit({ groupSlug: 'stealth', addKillers: ['the_wrath'] })).toThrow('Did you mean "the_wraith"');
+    for (const groupSlug of ['assignment', '../evil', 'High Mobility']) {
+      expect(() => edit({ groupSlug })).toThrow(/not a valid group slug/);
+    }
+  });
+});
+
+describe('mutateKillerGroups', () => {
+  const groups = GROUPS.replace('- the_nurse', '- the_nurse   # Blinks');
+  const start = workspace({ 'groups/assignment.yaml': groups });
+  const exclusive = workspace({ 'groups/assignment.yaml': `${groups}exclusive:\n  - [s-tier, a-tier]\n` });
+
+  it('joins groups without leaving the others', () => {
+    const files = mutateKillerGroups(start, 'the_nurse', { add: ['a-tier'] }, catalog);
+    expect(files['groups/assignment.yaml']).toContain('s-tier:\n    - the_nurse   # Blinks\n');
+    expect(compile(files).killers.the_nurse!.groupSlugs).toEqual(['s-tier', 'a-tier']);
+  });
+
+  it('moves the entry, with its comment, between exclusive groups', () => {
+    const yaml = mutateKillerGroups(exclusive, 'the_nurse', { add: ['a-tier'] }, catalog)['groups/assignment.yaml']!;
     expect(yaml).toContain('a-tier:\n    - the_trapper\n    - the_nurse # Blinks\n');
     expect(yaml).toContain('name: { en: "S Tier", ja: "Sティア" }');
-    const { tiers: compiled } = compile({ ...start, 'tiers/assignment.yaml': yaml });
-    expect(compiled.map((tier) => tier.killerSlugs)).toEqual([[], ['the_trapper', 'the_nurse']]);
+    const { groups: compiled } = compile({ ...exclusive, 'groups/assignment.yaml': yaml });
+    expect(compiled.map((group) => group.killerSlugs)).toEqual([[], ['the_trapper', 'the_nurse']]);
+    expect(() => mutateKillerGroups(exclusive, 'the_oni', { add: ['s-tier', 'a-tier'] }, catalog)).toThrow(/are exclusive/);
   });
 
-  it('assigns new killers, unassigns with null, and leaves a correct assignment alone', () => {
-    const added = mutateKillerTierAssignment(start, 'the_oni', 's-tier', catalog);
-    expect(compile(added).killers.the_oni!.tierSlug).toBe('s-tier');
-    const removed = mutateKillerTierAssignment(added, 'the_oni', null, catalog);
-    expect(removed['tiers/assignment.yaml']).toBe(tiers);
-    expect(mutateKillerTierAssignment(start, 'the_nurse', 's-tier', catalog)).toEqual(start);
+  it('assigns new killers, leaves groups, and leaves a correct assignment alone', () => {
+    const added = mutateKillerGroups(start, 'the_oni', { add: ['s-tier'] }, catalog);
+    expect(compile(added).killers.the_oni!.groupSlugs).toEqual(['s-tier']);
+    const removed = mutateKillerGroups(added, 'the_oni', { remove: ['s-tier'] }, catalog);
+    expect(removed['groups/assignment.yaml']).toBe(groups);
+    expect(mutateKillerGroups(start, 'the_nurse', { add: ['s-tier'] }, catalog)).toEqual(start);
   });
 
-  it('rejects undeclared tiers', () => {
-    expect(() => mutateKillerTierAssignment(start, 'the_oni', 'stier', catalog)).toThrow('Did you mean "s-tier"');
-    expect(() => mutateKillerTierAssignment(workspace(), 'the_oni', 's-tier', catalog)).toThrow(/not declared/);
+  it('rejects undeclared groups and contradictory or empty changes', () => {
+    expect(() => mutateKillerGroups(start, 'the_oni', { add: ['stier'] }, catalog)).toThrow('Did you mean "s-tier"');
+    expect(() => mutateKillerGroups(start, 'the_oni', { remove: ['stier'] }, catalog)).toThrow('Did you mean "s-tier"');
+    expect(() => mutateKillerGroups(workspace(), 'the_oni', { add: ['s-tier'] }, catalog)).toThrow(/not declared/);
+    expect(() => mutateKillerGroups(start, 'the_oni', { add: ['s-tier'], remove: ['s-tier'] }, catalog)).toThrow(/both added and removed/);
+    expect(() => mutateKillerGroups(start, 'the_oni', {}, catalog)).toThrow(/at least one group/);
   });
 });
 

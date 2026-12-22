@@ -64,9 +64,9 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
     const entity = catalog.killers[slug];
     return entity ? resolveEntityName(entity, locale) : slug;
   };
-  const tierName = (slug: string) => {
-    const tier = ruleset.tiers.find((candidate) => candidate.slug === slug);
-    return tier?.name ? resolveLocalizedText(tier.name, locale) || slug : slug;
+  const groupName = (slug: string) => {
+    const group = ruleset.groups.find((candidate) => candidate.slug === slug);
+    return group?.name ? resolveLocalizedText(group.name, locale) || slug : slug;
   };
   const entityName = (slug: string) => {
     const entity = resolveRuleEntity(category, slug);
@@ -106,11 +106,11 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
     const where = check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check);
     const rarity = check.rarity ? ` [${check.rarity}]` : '';
     if (check.outcome !== 'exempt' || !check.exception) return `${where}${rarity}`;
-    const { killer: exceptKiller, tier: exceptTier } = check.exception;
+    const { killer: exceptKiller, group: exceptGroup } = check.exception;
     const target = exceptKiller
       ? killerName(exceptKiller)
-      : exceptTier
-        ? t('review.target.tier', { tier: tierName(exceptTier) })
+      : exceptGroup
+        ? t('review.target.group', { group: groupName(exceptGroup) })
         : t('review.target.everyone');
     return `${where}${rarity} — ${t('manage.exceptionFor', { target })}`;
   };
@@ -148,7 +148,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
               {killers.map(({ killer: option, name }) => (
                 <option key={option.killerSlug} value={option.killerSlug}>
                   {name}
-                  {option.tierSlug ? ` (${tierName(option.tierSlug)})` : ''}
+                  {option.groupSlugs?.length ? ` (${option.groupSlugs.map(groupName).join(', ')})` : ''}
                   {option.status === 'banned' ? ` — ${statusLabel('banned')}` : ''}
                 </option>
               ))}
@@ -193,7 +193,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
       )}
 
       {section === 'combos' && (
-        <ComboSection ruleset={ruleset} killer={killer} locale={locale} killerName={killerName} tierName={tierName} />
+        <ComboSection ruleset={ruleset} killer={killer} locale={locale} killerName={killerName} groupName={groupName} />
       )}
       {section === 'pool' && <PoolSection ruleset={ruleset} locale={locale} />}
 

@@ -15,7 +15,7 @@ Ready by Daylight separates localization into three clean, contributor-friendly 
    - Official *Dead by Daylight* names for Killers, Survivors, Perks, Items, Item Add-ons, Power Add-ons, Offerings, Maps, and Chapters, keyed by canonical entity slug (`dead_hard`, `the_nurse`, etc.).
    - Pre-populated across official DbD languages (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`), with automatic fallback to `en` if a newly released chapter lacks a translation.
 3. **Organizer-Authored Content (`LocalizedText` in YAML & Changelogs):**
-   - Organizers can write notes, ruleset names, tier titles, and changelogs as either a single string:
+   - Organizers can write notes, ruleset names, group titles, and changelogs as either a single string:
      ```yaml
      notes: "Only brown add-ons permitted."
      ```

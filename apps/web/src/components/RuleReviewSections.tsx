@@ -15,20 +15,20 @@ export function ComboSection({
   killer,
   locale,
   killerName,
-  tierName,
+  groupName,
 }: {
   ruleset: CompiledRuleset;
   killer: CompiledKiller;
   locale: string;
   killerName: (slug: string) => string;
-  tierName: (slug: string) => string;
+  groupName: (slug: string) => string;
 }): React.JSX.Element {
   const { t } = useI18n();
   const entries = useMemo(() => comboEntries(ruleset, killer), [ruleset, killer]);
   const separator = t('common.listSeparator');
   const comboName = (perks: string[]) => perks.map((perk) => perkName(perk, locale)).join(' + ');
-  const target = ({ killer: exceptKiller, tier }: { killer?: string; tier?: string }) =>
-    exceptKiller ? killerName(exceptKiller) : tier ? t('review.target.tier', { tier: tierName(tier) }) : t('review.target.everyone');
+  const target = ({ killer: exceptKiller, group }: { killer?: string; group?: string }) =>
+    exceptKiller ? killerName(exceptKiller) : group ? t('review.target.group', { group: groupName(group) }) : t('review.target.everyone');
 
   return (
     <div className="space-y-3">

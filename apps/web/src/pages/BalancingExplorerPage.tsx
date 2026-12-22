@@ -97,7 +97,7 @@ interface PreviewDetail {
   isLatest?: boolean;
 }
 
-type ExplorerTab = 'killers' | 'general' | 'tiers' | 'changelog';
+type ExplorerTab = 'killers' | 'general' | 'groups' | 'changelog';
 
 export function BalancingExplorerPage(): React.JSX.Element {
   const { t, locale } = useI18n();
@@ -177,7 +177,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   );
   const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
   const [ruleQuery, setRuleQuery] = useState('');
-  const [tierQuery, setTierQuery] = useState('');
+  const [groupQuery, setGroupQuery] = useState('');
   const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
   const [entityView, setEntityView] = useEntityView('explorer');
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
@@ -380,19 +380,18 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const showGeneral = Boolean(
     activeRuleset && activeRuleset.visibility.showGeneralRules && activeRuleset.general,
   );
-  const showTiers = Boolean(
+  const showGroups = Boolean(
     activeRuleset &&
-      activeRuleset.visibility.showTiers &&
-      activeRuleset.visibility.showTierAssignments &&
-      activeRuleset.tiers,
+      activeRuleset.visibility.showGroups &&
+      activeRuleset.groups,
   );
   const canDownloadZip = Boolean(activeRuleset?.visibility.allowDataDownload);
 
   // Guard activeTab if visibility changes
   useEffect(() => {
     if (activeTab === 'general' && !showGeneral) setActiveTab('killers');
-    if (activeTab === 'tiers' && !showTiers) setActiveTab('killers');
-  }, [activeTab, showGeneral, showTiers]);
+    if (activeTab === 'groups' && !showGroups) setActiveTab('killers');
+  }, [activeTab, showGeneral, showGroups]);
 
   const selectedKiller: CompiledKiller | null = useMemo(() => {
     if (!activeRuleset) return null;
@@ -535,13 +534,13 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return null;
   }, [canDownloadZip, sourceKey, eventDetail, publicDetail, gameLocale]);
 
-  const tierNameBySlug = useMemo(() => {
+  const groupNameBySlug = useMemo(() => {
     const map = new Map<string, { name: string; color?: string }>();
-    if (activeRuleset?.tiers) {
-      for (const tier of activeRuleset.tiers) {
-        map.set(tier.slug, {
-          name: resolveLocalizedText(tier.name, gameLocale) || tier.slug,
-          color: tier.color,
+    if (activeRuleset?.groups) {
+      for (const group of activeRuleset.groups) {
+        map.set(group.slug, {
+          name: resolveLocalizedText(group.name, gameLocale) || group.slug,
+          color: group.color,
         });
       }
     }
@@ -554,15 +553,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
     ? resolveEntityName(killerEntity, gameLocale)
     : (shownKillerSlug ?? '');
 
-  const getTierBadge = useCallback(
-    (killerSlug: string) => {
-      const tierSlug = activeRuleset?.killers[killerSlug]?.tierSlug;
-      const tier = showTiers && tierSlug ? tierNameBySlug.get(tierSlug) : undefined;
-      return tier && { label: tier.name, color: tier.color };
-    },
-    [activeRuleset, showTiers, tierNameBySlug],
+  const getGroupBadges = useCallback(
+    (killerSlug: string) =>
+      (showGroups ? (activeRuleset?.killers[killerSlug]?.groupSlugs ?? []) : []).flatMap((slug) => {
+        const group = groupNameBySlug.get(slug);
+        return group ? [{ key: slug, label: group.name, color: group.color }] : [];
+      }),
+    [activeRuleset, showGroups, groupNameBySlug],
   );
-  const selectedTierBadge = shownKillerSlug ? getTierBadge(shownKillerSlug) : undefined;
+  const selectedGroupBadges = shownKillerSlug ? getGroupBadges(shownKillerSlug) : [];
 
   const killerPickerConfig: SlotPickerConfig | null = useMemo(() => {
     if (!killerPickerOpen || !activeRuleset) return null;
@@ -574,12 +573,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
       selectedSlug: shownKillerSlug,
       allowClear: false,
       allowedSlugs: new Set(Object.keys(activeRuleset.killers)),
-      getBadge: getTierBadge,
+      getBadges: getGroupBadges,
       onSelect: (slug) => {
         if (slug) setSelectedKillerSlug(slug);
       },
     };
-  }, [killerPickerOpen, activeRuleset, shownKillerSlug, getTierBadge, t]);
+  }, [killerPickerOpen, activeRuleset, shownKillerSlug, getGroupBadges, t]);
   const closeKillerPicker = useCallback(() => setKillerPickerOpen(false), []);
 
   const changelog = useMemo(
@@ -592,20 +591,20 @@ export function BalancingExplorerPage(): React.JSX.Element {
     [activeRuleset, publicDetail],
   );
 
-  /** Tiers with their matching killers. A search drops the tiers without any. */
-  const shownTiers = useMemo(() => {
-    const tiers = activeRuleset?.tiers ?? [];
+  /** Groups with their matching killers. A search drops the groups without any. */
+  const shownGroups = useMemo(() => {
+    const groups = activeRuleset?.groups ?? [];
     const matches = createSlugFilter(
-      tierQuery,
+      groupQuery,
       'killer',
-      tiers.flatMap((tier) => tier.killerSlugs),
+      groups.flatMap((group) => group.killerSlugs),
       gameLocale,
     );
-    if (!matches) return tiers;
-    return tiers
-      .map((tier) => ({ ...tier, killerSlugs: tier.killerSlugs.filter(matches) }))
-      .filter((tier) => tier.killerSlugs.length > 0);
-  }, [activeRuleset, tierQuery, gameLocale]);
+    if (!matches) return groups;
+    return groups
+      .map((group) => ({ ...group, killerSlugs: group.killerSlugs.filter(matches) }))
+      .filter((group) => group.killerSlugs.length > 0);
+  }, [activeRuleset, groupQuery, gameLocale]);
 
   // Shared by the Per-Killer and General tabs, so that switching tabs keeps the view.
   const rulePanelProps: Omit<RuleCategoryPanelProps, 'scope' | 'categories'> = {
@@ -1082,18 +1081,18 @@ export function BalancingExplorerPage(): React.JSX.Element {
               </button>
             )}
 
-            {showTiers && (
+            {showGroups && (
               <button
                 type="button"
-                onClick={() => setActiveTab('tiers')}
+                onClick={() => setActiveTab('groups')}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-                  activeTab === 'tiers'
+                  activeTab === 'groups'
                     ? 'border-rose-500 bg-rose-600 text-white'
                     : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
                 }`}
               >
                 <Layers className="h-4 w-4" />
-                {t('explorer.tab.tiers')}
+                {t('explorer.tab.groups')}
               </button>
             )}
 
@@ -1146,7 +1145,9 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     </button>
                   </h2>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    {selectedTierBadge && <ColorBadge {...selectedTierBadge} />}
+                    {selectedGroupBadges.map(({ key, ...badge }) => (
+                      <ColorBadge key={key} {...badge} />
+                    ))}
                     <span
                       className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
                         selectedKiller.status === 'allowed'
@@ -1251,52 +1252,52 @@ export function BalancingExplorerPage(): React.JSX.Element {
             </div>
           )}
 
-          {/* TIERS TAB */}
-          {activeTab === 'tiers' && showTiers && activeRuleset.tiers && (
+          {/* GROUPS TAB */}
+          {activeTab === 'groups' && showGroups && activeRuleset.groups && (
             <div className="space-y-4">
               <SearchInput
-                value={tierQuery}
-                onChange={setTierQuery}
-                placeholder={t('explorer.tiers.search')}
+                value={groupQuery}
+                onChange={setGroupQuery}
+                placeholder={t('explorer.groups.search')}
                 className="sm:max-w-sm"
               />
-              {shownTiers.length === 0 && (
+              {shownGroups.length === 0 && (
                 <p role="status" className="py-6 text-center text-sm text-slate-400">
-                  {tierQuery.trim()
-                    ? t('explorer.tiers.noMatches', { query: tierQuery.trim() })
+                  {groupQuery.trim()
+                    ? t('explorer.groups.noMatches', { query: groupQuery.trim() })
                     : t('common.none')}
                 </p>
               )}
               <div className="grid gap-4 md:grid-cols-2">
-                {shownTiers.map((tier) => (
+                {shownGroups.map((group) => (
                   <div
-                    key={tier.slug}
+                    key={group.slug}
                     className="rounded-2xl border border-slate-800 bg-[#111623] p-4"
                   >
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span
                           className="h-3 w-3 rounded-full"
-                          style={{ backgroundColor: tier.color ?? '#94a3b8' }}
+                          style={{ backgroundColor: group.color ?? '#94a3b8' }}
                         />
                         <h3 className="text-base font-bold text-slate-100">
-                          {resolveLocalizedText(tier.name, gameLocale) || tier.slug}
+                          {resolveLocalizedText(group.name, gameLocale) || group.slug}
                         </h3>
                       </div>
                       <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
-                        {t('explorer.tiers.killerCount', { count: tier.killerSlugs.length })}
+                        {t('explorer.groups.killerCount', { count: group.killerSlugs.length })}
                       </span>
                     </div>
-                    {tier.notes && (
+                    {group.notes && (
                       <p className="mb-3 text-xs text-slate-400">
-                        {resolveLocalizedText(tier.notes, gameLocale)}
+                        {resolveLocalizedText(group.notes, gameLocale)}
                       </p>
                     )}
                     <div className="flex flex-wrap gap-1.5">
-                      {tier.killerSlugs.length === 0 ? (
+                      {group.killerSlugs.length === 0 ? (
                         <span className="text-xs text-slate-500">{t('common.none')}</span>
                       ) : (
-                        tier.killerSlugs.map((slug) => (
+                        group.killerSlugs.map((slug) => (
                           <button
                             key={slug}
                             type="button"

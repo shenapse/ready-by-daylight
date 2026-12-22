@@ -201,15 +201,15 @@ function EventSettings({
   const { t } = useI18n();
   const { busy, run } = useAction();
   const initialEnd = toLocalInput(event.endsAt);
-  const initialHide = !event.visibility.showTiers;
+  const initialHide = !event.visibility.showGroups;
   const [endsAt, setEndsAt] = useState(initialEnd);
-  const [hideTiers, setHideTiers] = useState(initialHide);
+  const [hideGroups, setHideGroups] = useState(initialHide);
   const [allowDownload, setAllowDownload] = useState(event.allowDataDownload);
 
   // Only what changed is sent: withdrawing something works even without the publishing requirements.
   const patch = {
     ...(endsAt !== initialEnd && { endsAt: new Date(endsAt).getTime() }),
-    ...(hideTiers !== initialHide && { visibility: { showTiers: !hideTiers, showTierAssignments: !hideTiers } }),
+    ...(hideGroups !== initialHide && { visibility: { showGroups: !hideGroups } }),
     ...(allowDownload !== event.allowDataDownload && { allowDataDownload: allowDownload }),
   };
   return (
@@ -239,8 +239,8 @@ function EventSettings({
         />
       </label>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={hideTiers} onChange={(e) => setHideTiers(e.target.checked)} className="accent-violet-500" />
-        {t('events.manager.hideTiers')}
+        <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} className="accent-violet-500" />
+        {t('events.manager.hideGroups')}
       </label>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} className="accent-violet-500" />

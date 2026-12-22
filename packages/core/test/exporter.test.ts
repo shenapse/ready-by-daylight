@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { exportRulesetText, projectPublicRuleset } from '../src/index.js';
-import { catalog, compile, TIERS, workspace } from './fixture.js';
+import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 const ruleset = compile(
   workspace({
-    'manifest.yaml': 'schema_version: 2\nslug: cup\nname: { en: Cup, ja: カップ }\ncatalog_version: "2026.12.1"\n',
+    'manifest.yaml': 'schema_version: 3\nslug: cup\nname: { en: Cup, ja: カップ }\ncatalog_version: "2026.12.1"\n',
     'pool.yaml': 'until_chapter: chapter_34\n',
     'general.yaml': `
 notes: { en: Play fair., ja: 公平に。 }
@@ -13,14 +13,14 @@ survivor:
   perks:
     blacklist:
       - dead_hard
-      - { slug: adrenaline, except: [{ tier: s-tier }] }
+      - { slug: adrenaline, except: [{ group: s-tier }] }
   items: { whitelist: [camping_aid_kit] }
 killer:
   combo_perks_ban:
-    - { perks: [eruption, deadlock], except: [{ tier: a-tier }] }
+    - { perks: [eruption, deadlock], except: [{ group: a-tier }] }
 `,
-    'tiers/assignment.yaml': TIERS,
-    'tiers/s-tier.yaml': 'team_constraints: { item_type_caps: { med_kit: 1 } }\n',
+    'groups/assignment.yaml': GROUPS,
+    'groups/s-tier.yaml': 'team_constraints: { item_type_caps: { med_kit: 1 } }\n',
     'killers/the_nurse.yaml': 'maps: [coal_tower]\nnotes: { en: Browns only., ja: 茶のみ。 }\npower_addons: { whitelist: [plaid_flannel] }\n',
     'killers/the_oni.yaml': 'disabled: true\n',
     'changelog/v1.2.0.md': 'x',
@@ -47,7 +47,7 @@ describe('exportRulesetText', () => {
     expect(section(text, '### The Nurse')).toBe(
       [
         'Browns only.',
-        '- **Tier:** S Tier',
+        '- **Groups:** S Tier',
         '- **Maps:** Coal Tower',
         '- **Only these power add-ons are allowed:** Plaid Flannel',
         '- **Allowed Survivor perks:** Adrenaline',
@@ -64,7 +64,7 @@ describe('exportRulesetText', () => {
     const text = exportRulesetText(ruleset, { catalog, locale: 'ja' });
     expect(text.startsWith('# カップ (v1.2.0)\n')).toBe(true);
     expect(text).toContain('- **禁止サバイバーパーク：**デッド・ハード、アドレナリン');
-    expect(text).toContain('### ナース\n茶のみ。\n- **ティア：**Sティア');
+    expect(text).toContain('### ナース\n茶のみ。\n- **グループ：**Sティア');
     expect(text).toContain('医療キット ×2');
     expect(text).toContain('### The Wraith');
   });
@@ -76,9 +76,9 @@ describe('exportRulesetText', () => {
     expect(text).toContain('[The Nurse]');
   });
 
-  it('spells out full rules per killer when general rules and tiers are hidden', () => {
+  it('spells out full rules per killer when general rules and groups are hidden', () => {
     const text = exportRulesetText(projectPublicRuleset(ruleset, { showGeneralRules: false }), { catalog });
-    expect(text).not.toMatch(/General rules|Tier/);
+    expect(text).not.toMatch(/General rules|Group/);
     expect(section(text, '### The Wraith')).toContain('- **Banned Survivor perks:** Adrenaline, Dead Hard');
   });
 
@@ -86,7 +86,7 @@ describe('exportRulesetText', () => {
     const hostile = compile(
       workspace({
         'manifest.yaml': `
-schema_version: 2
+schema_version: 3
 catalog_version: "2026.12.1"
 slug: hostile
 name: "Cup @everyone\\n# Fake [link](https://evil.example)"
@@ -100,8 +100,8 @@ notes: |
   -# subtext
   + fake bullet
 `,
-        'tiers/assignment.yaml': `
-tiers:
+        'groups/assignment.yaml': `
+groups:
   - slug: s-tier
     name: "Top @here [click](https://evil.example)\\n## Inject"
 assignments:

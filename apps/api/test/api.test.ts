@@ -128,8 +128,8 @@ async function visitor(): Promise<Client> {
   return client;
 }
 
-// The tier has a distinctive name, so a leak shows up in a plain text search of the response.
-const TIER_LEAK = /titan|s-tier/i;
+// The group has a distinctive name, so a leak shows up in a plain text search of the response.
+const GROUP_LEAK = /titan|s-tier/i;
 
 function bundle(overrides: BalancingFileMap = {}): BalancingFileMap {
   const { 'changelog/v0.1.0.md': _draft, ...files } = createStarterWorkspace({
@@ -138,7 +138,7 @@ function bundle(overrides: BalancingFileMap = {}): BalancingFileMap {
   });
   return {
     ...files,
-    'tiers/assignment.yaml': `tiers:
+    'groups/assignment.yaml': `groups:
   - slug: s-tier
     name: Titan Bracket
 assignments:
@@ -574,7 +574,7 @@ describe('publishing', () => {
     expect(preview).toMatchObject({
       ok: true,
       diff: null,
-      summary: { isNewRuleset: true, versionTag: 'v1.0.0', tiers: 1 },
+      summary: { isNewRuleset: true, versionTag: 'v1.0.0', groups: 1 },
     });
     await player.get(PUBLIC_MAIN, 404);
 
@@ -593,19 +593,19 @@ describe('publishing', () => {
         name: 'Main Rules',
         latestVersionTag: 'v1.0.0',
         allowDataDownload: false,
-        visibility: { showTiers: false },
+        visibility: { showGroups: false },
         org: { slug: 'night-league', name: 'Night League' },
       },
     ]);
 
-    // Hidden tiers leave no trace in any public response.
+    // Hidden groups leave no trace in any public response.
     const hidden = await (await player.raw('GET', PUBLIC_MAIN)).text();
-    expect(hidden).not.toMatch(TIER_LEAK);
+    expect(hidden).not.toMatch(GROUP_LEAK);
     const { projection, ...meta } = JSON.parse(hidden) as Json;
     expect(meta).toMatchObject({ versionTag: 'v1.0.0', latestVersionTag: 'v1.0.0' });
     expect(projection.kind).toBe('public');
-    expect(projection).not.toHaveProperty('tiers');
-    expect(projection.killers.the_nurse).not.toHaveProperty('tierSlug');
+    expect(projection).not.toHaveProperty('groups');
+    expect(projection.killers.the_nurse).not.toHaveProperty('groupSlugs');
     expect(projection.killers.the_nurse.rules.killer_power_addons.banned.length).toBeGreaterThan(
       projection.killers.the_trapper.rules.killer_power_addons.banned.length,
     );
@@ -614,7 +614,7 @@ describe('publishing', () => {
     for (const format of ['markdown', 'text']) {
       const response = await player.raw('GET', `${exportPath}?format=${format}&locale=ja`);
       expect(response.status).toBe(200);
-      expect(await response.text()).not.toMatch(TIER_LEAK);
+      expect(await response.text()).not.toMatch(GROUP_LEAK);
     }
     await player.get(`${exportPath}?format=zip`, 403);
     await player.get(`${exportPath}?format=json`, 403);
@@ -628,7 +628,7 @@ describe('publishing', () => {
     const updated = await editor.call('PATCH', `${MAIN}/settings`, settings);
     expect(updated.ruleset).toMatchObject({
       allowDataDownload: true,
-      visibility: { allowDataDownload: true, showTiers: false },
+      visibility: { allowDataDownload: true, showGroups: false },
     });
     const zip = await player.raw('GET', `${exportPath}?format=zip`);
     expect(zip.status).toBe(200);
@@ -638,10 +638,10 @@ describe('publishing', () => {
     expect(json).toMatchObject({ kind: 'compiled', slug: 'main', version: 'v1.0.0' });
 
     await editor.call('PATCH', `${MAIN}/settings`, {
-      body: { visibility: { showTiers: true, showTierAssignments: true }, isListed: false },
+      body: { visibility: { showGroups: true }, isListed: false },
     });
     const shown = (await player.get(PUBLIC_MAIN)).projection as PublicRulesetProjection;
-    expect(shown.tiers).toMatchObject([{ slug: 's-tier', killerSlugs: ['the_nurse'] }]);
+    expect(shown.groups).toMatchObject([{ slug: 's-tier', killerSlugs: ['the_nurse'] }]);
     expect((await player.get('/api/public/rulesets')).rulesets).toEqual([]);
     await editor.call('PATCH', `${MAIN}/settings`, { body: { typo: 1 }, status: 400 });
   });
@@ -696,8 +696,7 @@ describe('publishing', () => {
   it('keeps visibility settings when a later manifest differs', async () => {
     const owner = await createPublishedRuleset();
     const manifest = bundle()['manifest.yaml']!
-      .replace('show_tiers: false', 'show_tiers: true')
-      .replace('show_tier_assignments: false', 'show_tier_assignments: true')
+      .replace('show_groups: false', 'show_groups: true')
       .replace('"Main Rules"', '"Renamed"');
     await owner.post(`${MAIN}/publish`, {
       files: bundle({ 'manifest.yaml': manifest }),
@@ -705,7 +704,7 @@ describe('publishing', () => {
     });
     const response = await (await visitor()).get(PUBLIC_MAIN);
     expect(response.ruleset.name).toBe('Renamed');
-    expect(response.projection).not.toHaveProperty('tiers');
+    expect(response.projection).not.toHaveProperty('groups');
   });
 
   it('serves old versions and dumps everything to members', async () => {
@@ -721,7 +720,7 @@ describe('publishing', () => {
     expect(old).toMatchObject({ versionTag: 'v1.0.0', latestVersionTag: 'v2', isOutdated: true });
     expect(old.changelogMd).toBe('- The Nurse joins the [hidden].');
     expect(old.versions.map((v: Json) => v.versionTag)).toEqual(['v2', 'v1.0.0']);
-    expect(JSON.stringify(old)).not.toMatch(TIER_LEAK);
+    expect(JSON.stringify(old)).not.toMatch(GROUP_LEAK);
     expect(old.projection.baseline.rules.survivor_perks.banned).toEqual([]);
     expect((await player.get(`${PUBLIC_MAIN}/versions/v2`)).isOutdated).toBe(false);
     await player.get(`${PUBLIC_MAIN}/versions/v9`, 404);
@@ -841,7 +840,7 @@ describe('localized changelogs', () => {
 
     const live = await (await visitor()).get(PUBLIC_MAIN);
     expect(live.changelogMd).toEqual(redacted);
-    expect(JSON.stringify(live)).not.toMatch(TIER_LEAK);
+    expect(JSON.stringify(live)).not.toMatch(GROUP_LEAK);
   });
 
   it('falls back to the language files of the workspace', async () => {
@@ -1263,12 +1262,12 @@ describe('ephemeral temporary events', () => {
     // Unauthenticated users cannot create temporary events.
     await new Client().post('/api/events', { files: bundle() }, 401);
 
-    // Create an unreviewed temporary event with default duration (14d) and hidden tiers.
+    // Create an unreviewed temporary event with default duration (14d) and hidden groups.
     const created = await creator.post(
       '/api/events',
       {
         files: bundle(),
-        visibility: { showTiers: false, showTierAssignments: false },
+        visibility: { showGroups: false },
       },
       201,
     );
@@ -1290,7 +1289,7 @@ describe('ephemeral temporary events', () => {
     // Visitors with HumanGate can view via direct link, respecting visibility projection.
     const pub = await player.get(`/api/public/events/${eventId}`);
     expect(pub.event).toMatchObject({ id: eventId, isTemporary: true, isVerified: false });
-    expect(pub.projection.tiers).toBeUndefined();
+    expect(pub.projection.groups).toBeUndefined();
 
     // Raw download is blocked for visitors when disabled, but allowed for creator.
     await player.get(`/api/public/events/${eventId}/export?format=zip`, 403);

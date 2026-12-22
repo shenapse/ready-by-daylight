@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import type { RuleCategory, RulesetDiff, ScopeDiff, StatusChange } from '@rbd/core';
+import { getCatalog, type LocalizedText, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
+import { groupChangeLabel, type RuleCategory, type RulesetDiff, type ScopeDiff, type StatusChange } from '@rbd/core';
 import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { searchDiff } from '../lib/diffSearch';
@@ -159,6 +159,60 @@ function ComboChangeBlock({
   );
 }
 
+/** Show every edited translation, including changes outside the selected game language. */
+function translationsByLocale(text: LocalizedText | undefined): Map<string, string> {
+  if (typeof text === 'string') return new Map([['', text]]);
+  return new Map(Object.entries(text ?? {}));
+}
+
+function GroupDefinitions({ groups }: { groups: RulesetDiff['groups'] }): React.JSX.Element | null {
+  const { t } = useI18n();
+  if (!groups.added.length && !groups.removed.length && !groups.changed.length) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-slate-800 bg-[#111623] p-4 text-xs">
+      <h4 className="font-bold uppercase tracking-wider text-amber-400">{t('diff.groups')}</h4>
+      {(['added', 'removed'] as const).map((kind) =>
+        groups[kind].length > 0 && (
+          <div key={kind} className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-400">{t(`diff.${kind}`)}</span>
+            {groups[kind].map((slug) => (
+              <code key={slug} className={kind === 'added' ? 'text-emerald-300' : 'text-rose-300'}>
+                {slug}
+              </code>
+            ))}
+          </div>
+        ),
+      )}
+      {groups.changed.map((group) => (
+        <div key={group.slug} className="space-y-1 rounded-lg bg-[#0c101a] p-2.5">
+          <code className="text-amber-300">{group.slug}</code>
+          {(['name', 'color', 'notes'] as const).map((field) => {
+            const change = group[field];
+            if (!change) return null;
+            const before = translationsByLocale(change.before);
+            const after = translationsByLocale(change.after);
+            return [...new Set([...before.keys(), ...after.keys()])].map((language) => {
+              const from = before.get(language);
+              const to = after.get(language);
+              if (from === to) return null;
+              return (
+                <div key={`${field}-${language}`} className="flex flex-wrap items-center gap-2 whitespace-pre-wrap wrap-anywhere">
+                  <span className="text-slate-400">
+                    {t(`diff.${field}`)}{language && ` (${language})`}
+                  </span>
+                  <del className="min-w-0 text-rose-300">{from || t('common.none')}</del>
+                  <ArrowRight className="h-3 w-3 text-slate-500" />
+                  <ins className="min-w-0 text-emerald-300 no-underline">{to || t('common.none')}</ins>
+                </div>
+              );
+            });
+          })}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function RulesetDiffView({
   diff: fullDiff,
   locale,
@@ -264,25 +318,34 @@ export function RulesetDiffView({
         </div>
       )}
 
-      {/* Tier moves & Killer availability */}
-      {(diff.tierChanges.length > 0 || diff.availabilityChanges.length > 0) && (
+      <GroupDefinitions groups={diff.groups} />
+
+      {/* Group membership & Killer availability */}
+      {(diff.groupChanges.length > 0 || diff.availabilityChanges.length > 0) && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
           <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
-            Tier &amp; Availability Shifts
+            Group &amp; Availability Shifts
           </h4>
           <div className="grid gap-2 sm:grid-cols-2">
-            {diff.tierChanges.map((tc) => (
+            {diff.groupChanges.map((tc) => (
               <div
-                key={`tier-${tc.killerSlug}`}
+                key={`group-${tc.killerSlug}`}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0c101a] px-3 py-2 text-xs"
               >
                 <span className="font-medium text-slate-200">
                   {resolveSlugLabel(tc.killerSlug, locale)}
                 </span>
-                <span className="flex items-center gap-1.5 font-mono">
-                  <span className="text-slate-400">{tc.fromTier ?? 'unassigned'}</span>
-                  <ArrowRight className="h-3 w-3 text-amber-400" />
-                  <span className="text-amber-300">{tc.toTier ?? 'unassigned'}</span>
+                <span className="flex flex-wrap items-center justify-end gap-1.5 font-mono">
+                  {tc.removed.map((slug) => (
+                    <span key={`left-${slug}`} className="text-slate-400">
+                      −{slug}
+                    </span>
+                  ))}
+                  {tc.added.map((slug) => (
+                    <span key={`joined-${slug}`} className="text-amber-300">
+                      +{slug}
+                    </span>
+                  ))}
                 </span>
               </div>
             ))}
@@ -340,9 +403,9 @@ export function RulesetDiffView({
                     {resolveSlugLabel(k.killerSlug, locale)}
                   </span>
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
-                    {k.tier && (
+                    {k.groups && (
                       <span className="rounded bg-amber-950/60 px-2 py-0.5 font-mono text-amber-300">
-                        {k.tier.fromTier ?? 'none'} → {k.tier.toTier ?? 'none'}
+                        {groupChangeLabel(k.groups)}
                       </span>
                     )}
                     {k.availability && (

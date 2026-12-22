@@ -47,7 +47,7 @@ async function breakGeneral(): Promise<string> {
 describe('workspace files', () => {
   it('reads YAML and Markdown only, without following links out of the workspace', async () => {
     const expected = await readWorkspaceFromDisk(dir);
-    expect(Object.keys(expected)).toContain('tiers/s-tier.yaml');
+    expect(Object.keys(expected)).toContain('groups/s-tier.yaml');
 
     await writeFile(join(temp, 'secret.yaml'), 'secret: true');
     await mkdir(join(dir, '.git'));
@@ -154,7 +154,7 @@ describe('SandboxWorkspaceManager', () => {
     await writeFile(join(dir, 'changelog/v1.3.0.md'), '---\nversion: "v1.3.0"\n---\nNew');
     await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.3.0'), 3000);
     await rm(join(dir, 'changelog/v1.3.0.md'));
-    await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.2.0'), 3000);
+    await vi.waitFor(() => expect(manager.snapshot.lastGoodRuleset?.version).toBe('v1.3.0'), 3000);
   });
 });
 
@@ -220,7 +220,8 @@ describe('MCP', () => {
       'explain_killer_rules',
       'check_build',
       'mutate_pool',
-      'mutate_killer_tier',
+      'mutate_group',
+      'mutate_killer_groups',
       'mutate_catalog_version',
       'mutate_entity_rule',
       'mutate_rule_list',
@@ -266,17 +267,18 @@ describe('MCP', () => {
       ruleset: {
         slug: 'sample-league',
         pool: { untilChapter: 'chapter_34', disabled: { killers: ['the_skull_merchant'] } },
-        tiers: [
+        groups: [
           { slug: 's-tier', name: { en: { organizerText: 'S Tier' } }, killers: ['the_nurse', 'the_blight'] },
           {},
           {},
           {},
+          { slug: 'high-mobility' },
         ],
       },
     });
-    expect(await call('read_workspace_file', { path: 'tiers/s-tier.yaml' })).toEqual({
-      path: 'tiers/s-tier.yaml',
-      organizerText: await onDisk('tiers/s-tier.yaml'),
+    expect(await call('read_workspace_file', { path: 'groups/s-tier.yaml' })).toEqual({
+      path: 'groups/s-tier.yaml',
+      organizerText: await onDisk('groups/s-tier.yaml'),
     });
     expect(await callRaw('read_workspace_file', { path: '../secret.yaml' })).toMatchObject({ isError: true });
 
@@ -300,13 +302,13 @@ describe('MCP', () => {
     });
     expect(nurse).toMatchObject({
       status: 'allowed',
-      tier: { slug: 's-tier', name: { organizerText: 'S Tier' } },
+      groups: [{ slug: 's-tier', name: { organizerText: 'S Tier' } }, { slug: 'high-mobility' }],
     });
     const perks = Object.fromEntries(nurse.rules.survivor_perks.entities.map((e: any) => [e.slug, e]));
     // Allowed through exceptions recorded on the General bans.
     expect(perks.unbreakable).toMatchObject({
       status: 'allowed',
-      provenance: { file: 'general.yaml', checks: [{ outcome: 'exempt', exception: { tier: 's-tier' } }] },
+      provenance: { file: 'general.yaml', checks: [{ outcome: 'exempt', exception: { group: 's-tier' } }] },
     });
     expect(perks.deliverance).toMatchObject({
       status: 'allowed',
@@ -384,11 +386,11 @@ describe('MCP', () => {
   it('runs the other mutations', async () => {
     const edits: [string, object, string, RegExp][] = [
       ['mutate_pool', { untilChapter: null, untilDate: '2025-01-01' }, 'pool.yaml', /until_date: "?2025-01-01/],
-      ['mutate_killer_tier', { killerSlug: 'the_oni', tierSlug: 'a-tier' }, 'tiers/assignment.yaml', /the_oni/],
+      ['mutate_killer_groups', { killerSlug: 'the_oni', add: ['a-tier'] }, 'groups/assignment.yaml', /the_oni/],
       [
         'mutate_combo_rule',
-        { scope: { kind: 'tier', tierSlug: 'a-tier' }, role: 'survivor', teamWide: true, action: 'add', combo: ['kindred', 'bond'] },
-        'tiers/a-tier.yaml',
+        { scope: { kind: 'group', groupSlug: 'a-tier' }, role: 'survivor', teamWide: true, action: 'add', combo: ['kindred', 'bond'] },
+        'groups/a-tier.yaml',
         /\[ ?kindred, bond ?\]/,
       ],
       [
@@ -408,7 +410,19 @@ describe('MCP', () => {
       expect(await call(tool, args), tool).toMatchObject({ ok: true, changedFiles: [file] });
       expect(await onDisk(file)).toMatch(text);
     }
-    expect(manager.snapshot.compileResult.ruleset?.killers.the_oni?.tierSlug).toBe('a-tier');
+    expect(manager.snapshot.compileResult.ruleset?.killers.the_oni?.groupSlugs).toEqual(['a-tier']);
+  });
+
+  it('creates a group with killers and then gives it rules', async () => {
+    const group = { groupSlug: 'stealth', name: { en: 'Stealth', ja: 'ステルス' }, color: '#a78bfa', addKillers: ['the_wraith', 'the_ghost_face'] };
+    expect(await call('mutate_group', { action: 'create', ...group })).toMatchObject({ ok: true, errorCount: 0, changedFiles: ['groups/assignment.yaml'] });
+    const rule = { scope: { kind: 'group', groupSlug: 'stealth' }, category: 'killer_perks', action: 'ban', slugs: ['nowhere_to_hide'] };
+    expect(await call('mutate_entity_rule', rule)).toMatchObject({ ok: true, changedFiles: ['groups/stealth.yaml'] });
+    const wraith = manager.snapshot.compileResult.ruleset!.killers.the_wraith!;
+    expect(wraith.groupSlugs).toEqual(['c-tier', 'high-mobility', 'stealth']);
+    expect(wraith.rules.killer_perks.banned).toContain('nowhere_to_hide');
+    expect((await callRaw('mutate_group', { action: 'create', groupSlug: 'stealth' })).isError).toBe(true);
+    expect((await callRaw('mutate_group', { action: 'update', groupSlug: 'stealth', color: 'purple' })).isError).toBe(true);
   });
 
   it('records an exception on the restriction it lifts and reviews what becomes allowed', async () => {
@@ -456,7 +470,7 @@ describe('MCP', () => {
     const general = { scope: { kind: 'general' }, category: 'killer_power_addons', action: 'ban', slugs: ['matchbox'] };
     const misplaced = await callRaw('mutate_entity_rule', general);
     expect(misplaced.isError).toBe(true);
-    expect(misplaced.content[0].text).toMatch(/use a tier or killer scope/);
+    expect(misplaced.content[0].text).toMatch(/use a group or killer scope/);
     const invalid = await callRaw('mutate_team_constraints', { scope: { kind: 'general' }, itemTypeCaps: { medkit: 1 } });
     expect(invalid.isError).toBe(true);
     expect(await readWorkspaceFromDisk(dir)).toEqual(before);
@@ -591,15 +605,15 @@ describe('HTTP server', () => {
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'mutate_killer_tier', arguments: { killerSlug: 'the_oni', tierSlug: 's-tier' } },
+      params: { name: 'mutate_killer_groups', arguments: { killerSlug: 'the_oni', add: ['s-tier'] } },
     };
     const edited = (await (await app.request('/mcp', post(edit))).json()) as any;
-    expect(JSON.parse(edited.result.content[0].text)).toMatchObject({ ok: true, changedFiles: ['tiers/assignment.yaml'] });
-    expect(await onDisk('tiers/assignment.yaml')).not.toBe(original['tiers/assignment.yaml']);
-    const tierChanges = [{ killerSlug: 'the_oni', fromTier: 'b-tier', toTier: 's-tier' }];
-    expect(await diff({ method: 'POST' })).toMatchObject({ against: 'baseline', diff: { tierChanges } });
-    expect(await diff(post({ files: original }))).toMatchObject({ against: 'upload', diff: { tierChanges } });
-    expect(await diff(post({ zipBase64: zip.toString('base64') }))).toMatchObject({ against: 'upload', diff: { tierChanges } });
+    expect(JSON.parse(edited.result.content[0].text)).toMatchObject({ ok: true, changedFiles: ['groups/assignment.yaml'] });
+    expect(await onDisk('groups/assignment.yaml')).not.toBe(original['groups/assignment.yaml']);
+    const groupChanges = [{ killerSlug: 'the_oni', added: ['s-tier'], removed: ['b-tier'] }];
+    expect(await diff({ method: 'POST' })).toMatchObject({ against: 'baseline', diff: { groupChanges } });
+    expect(await diff(post({ files: original }))).toMatchObject({ against: 'upload', diff: { groupChanges } });
+    expect(await diff(post({ zipBase64: zip.toString('base64') }))).toMatchObject({ against: 'upload', diff: { groupChanges } });
 
     expect((await app.request('/api/sandbox/snapshot', { method: 'POST' })).status).toBe(200);
     expect(await diff({ method: 'POST' })).toMatchObject({ hasChanges: false });
@@ -611,7 +625,7 @@ describe('HTTP server', () => {
   it('has no Studio endpoint that writes workspace files', async () => {
     const { app } = await openApp();
     const original = await readWorkspaceFromDisk(dir);
-    const mutation = { type: 'killer_tier', killerSlug: 'the_oni', tierSlug: 's-tier' };
+    const mutation = { type: 'killer_groups', killerSlug: 'the_oni', add: ['s-tier'] };
     expect((await app.request('/api/sandbox/mutate', post(mutation))).status).toBe(404);
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       const request = { ...post({ path: 'pool.yaml', content: '' }), method };
@@ -823,9 +837,9 @@ describe('rbd CLI', () => {
   it('explain shows the deciding file', async () => {
     const { code, stdout } = await rbd('explain', dir, '--killer', 'the_nurse', '--entity', 'unbreakable');
     expect(code).toBe(0);
-    expect(stdout).toContain('Tier: S Tier [s-tier]');
+    expect(stdout).toContain('Groups: S Tier [s-tier], High Mobility [high-mobility]');
     expect(stdout).toContain('allowed - Unbreakable [unbreakable] - general.yaml');
-    expect(stdout).toContain('exempt: general.yaml survivor.perks.blacklist (exception for tier s-tier: Counterplay to slugging');
+    expect(stdout).toContain('exempt: general.yaml survivor.perks.blacklist (exception for group s-tier: Counterplay to slugging');
     expect(await rbd('explain', dir, '--killer', 'nurse')).toMatchObject({ code: 1, stderr: expect.stringContaining('the_nurse') });
   });
 
@@ -833,11 +847,11 @@ describe('rbd CLI', () => {
     expect(await rbd('diff', SAMPLE, dir)).toMatchObject({ code: 0, stdout: 'No changes.\n' });
     const manager = await openManager();
     await handleMcpJsonRpc(
-      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mutate_killer_tier', arguments: { killerSlug: 'the_oni', tierSlug: 'c-tier' } } },
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mutate_killer_groups', arguments: { killerSlug: 'the_oni', add: ['c-tier'] } } },
       manager,
     );
-    expect((await rbd('diff', SAMPLE, dir)).stdout).toContain('Tier: b-tier -> c-tier');
-    expect(JSON.parse((await rbd('diff', SAMPLE, dir, '--json')).stdout).tierChanges).toHaveLength(1);
+    expect((await rbd('diff', SAMPLE, dir)).stdout).toContain('Groups: -b-tier, +c-tier');
+    expect(JSON.parse((await rbd('diff', SAMPLE, dir, '--json')).stdout).groupChanges).toHaveLength(1);
   });
 
   it('review lists newly allowed content first and gives the acknowledgement token', async () => {
@@ -893,13 +907,13 @@ describe('rbd CLI', () => {
         method: 'tools/call',
         params: {
           name: 'mutate_combo_rule',
-          arguments: { scope: { kind: 'tier', tierSlug: 'c-tier' }, role: 'killer', action: 'add', combo: ['deadlock', 'eruption'] },
+          arguments: { scope: { kind: 'group', groupSlug: 'c-tier' }, role: 'killer', action: 'add', combo: ['deadlock', 'eruption'] },
         },
       },
       manager,
     );
     expect((await rbd('review', SAMPLE, dir)).stdout).toMatch(
-      /Combination bans added \(1\)\n  - Killer combination: .*\[deadlock\+eruption\] banned \(against The Trapper, The Wraith\)\n    Banned by tiers\/c-tier.yaml killer.combo_perks_ban/,
+      /Combination bans added \(1\)\n  - Killer combination: .*\[deadlock\+eruption\] banned \(against The Trapper, The Wraith\)\n    Banned by groups\/c-tier.yaml killer.combo_perks_ban/,
     );
     expect((await rbd('review', SAMPLE, dir)).stdout).toMatch(
       /Restrictions relaxed: team limits loosened \(1\)\n  - Items per team of type med_kit: 2 -> 3 \(against .*without an opponent\)\n    Now set by general.yaml team_constraints.item_type_caps.med_kit/,
