@@ -535,8 +535,11 @@ export const projectExportUrl = (projectId: string, snapshot: SnapshotName = 'so
 export const getProjectPreview = (projectId: string, snapshot: SnapshotName = 'good'): Promise<ProjectPreviewResponse> =>
   requestJson(`${projectBase(projectId)}/preview?snapshot=${snapshot}`);
 
-export const compareProject = (projectId: string, base: CompareBase): Promise<ProjectComparison> =>
-  requestJson(`${projectBase(projectId)}/compare?base=${base}`);
+export const compareProject = (
+  projectId: string,
+  base: CompareBase,
+  snapshot: SnapshotName = 'good',
+): Promise<ProjectComparison> => requestJson(`${projectBase(projectId)}/compare?base=${base}&snapshot=${snapshot}`);
 
 export const setProjectBaseline = (
   projectId: string,

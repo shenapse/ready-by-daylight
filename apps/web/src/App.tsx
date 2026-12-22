@@ -25,13 +25,14 @@ import {
 import { HumanGate } from './components/HumanGate';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
-import type { SnapshotName } from './lib/types';
+import { parsePreviewSearch } from './lib/projectPreview';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
 import { OrganizerPage } from './pages/OrganizerPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
 import { ProjectPage } from './pages/ProjectPage';
+import { ProjectPreviewPage } from './pages/ProjectPreviewPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
 
@@ -381,15 +382,11 @@ const projectRoute = createRoute({
   component: ProjectPage,
 });
 
-const SNAPSHOT_NAMES: readonly unknown[] = ['source', 'good', 'previous_good', 'baseline'] satisfies SnapshotName[];
-
 const projectPreviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/workspace/$projectId/preview',
-  validateSearch: (search: Record<string, unknown>): { snapshot?: SnapshotName } => ({
-    snapshot: SNAPSHOT_NAMES.includes(search.snapshot) ? (search.snapshot as SnapshotName) : undefined,
-  }),
-  component: BalancingExplorerPage,
+  validateSearch: parsePreviewSearch,
+  component: ProjectPreviewPage,
 });
 
 /** A preview link: needs no login, and is not part of the public list. */

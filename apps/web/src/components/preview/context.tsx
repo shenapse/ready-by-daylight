@@ -1,0 +1,84 @@
+import { createContext, useContext, useMemo } from 'react';
+import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import {
+  buildHealthReport,
+  type CompareTarget,
+  type CompiledRuleset,
+  entityName,
+  type HealthReport,
+  type RuledCategory,
+} from '@rbd/core';
+import { type ChangeIndex, indexChanges, type MembershipMap, membershipMap, type PreviewSearch, type PreviewTab } from '../../lib/projectPreview';
+import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
+
+/** Moves around the preview. Each leads to a tab and leaves the other selections alone. */
+export interface PreviewNavigation {
+  tab: (tab: PreviewTab) => void;
+  killer: (slug: string) => void;
+  group: (slug: string) => void;
+  entity: (category: RuledCategory, slug: string) => void;
+  /** Opens the Compare tab with this as the base. */
+  compareFrom: (target: CompareTarget) => void;
+  /** Changes a selection inside the open tab: no new history entry, and the page does not scroll. */
+  select: (next: Partial<PreviewSearch>) => void;
+}
+
+export interface PreviewContextValue {
+  project: ProjectDetail;
+  preview: ProjectPreviewResponse;
+  ruleset: CompiledRuleset;
+  search: PreviewSearch;
+  health: HealthReport;
+  /** What is wrong with the newest files, when the displayed version is an older one. */
+  sourceHealth: HealthReport | null;
+  membership: MembershipMap;
+  base: CompareBase | null;
+  /** `null` while it loads, when it failed, and when there is nothing to compare with. */
+  comparison: ProjectComparison | null;
+  comparisonError: string | null;
+  changes: ChangeIndex;
+  gameLocale: string;
+  go: PreviewNavigation;
+  killerName: (slug: string) => string;
+  groupName: (slug: string) => string;
+  groupColor: (slug: string) => string | undefined;
+  nameOf: (category: RuledCategory, slug: string) => string;
+}
+
+export type PreviewInput = Pick<
+  PreviewContextValue,
+  'project' | 'preview' | 'search' | 'base' | 'comparison' | 'comparisonError' | 'gameLocale' | 'go'
+>;
+
+/** Derives everything the tabs share. */
+export function usePreviewModel(input: PreviewInput): PreviewContextValue {
+  const { preview, comparison, gameLocale } = input;
+  const { ruleset, diagnostics, sourceSnapshot, sourceDiagnostics } = preview;
+  const health = useMemo(() => buildHealthReport(ruleset, diagnostics), [ruleset, diagnostics]);
+  const sourceHealth = useMemo(
+    () => (sourceSnapshot && !sourceSnapshot.valid ? buildHealthReport(null, sourceDiagnostics) : null),
+    [sourceSnapshot, sourceDiagnostics],
+  );
+  const membership = useMemo(() => membershipMap(ruleset), [ruleset]);
+  const changes = useMemo(() => indexChanges(comparison?.diff), [comparison]);
+  const names = useMemo(() => {
+    const catalog = getCatalog();
+    const groups = new Map(ruleset.groups.map((group) => [group.slug, group]));
+    return {
+      killerName: (slug: string) => entityName(catalog, 'killer', slug, gameLocale),
+      groupName: (slug: string) => resolveLocalizedText(groups.get(slug)?.name, gameLocale) || slug,
+      groupColor: (slug: string) => groups.get(slug)?.color,
+      nameOf: (category: RuledCategory, slug: string) =>
+        entityName(catalog, category === 'maps' ? 'map' : category, slug, gameLocale),
+    };
+  }, [ruleset, gameLocale]);
+  return { ...input, ruleset, health, sourceHealth, membership, changes, ...names };
+}
+
+export const PreviewContext = createContext<PreviewContextValue | null>(null);
+
+export function usePreview(): PreviewContextValue {
+  const value = useContext(PreviewContext);
+  if (!value) throw new Error('usePreview needs a PreviewContext');
+  return value;
+}

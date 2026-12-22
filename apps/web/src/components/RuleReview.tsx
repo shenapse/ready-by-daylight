@@ -1,34 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import {
-  type CompiledRuleset,
-  describeCheck,
-  RULE_CATEGORIES,
-  type RestrictionCheck,
-  type RuleCategory,
-  type RuleStatus,
-} from '@rbd/core';
+import { type CompiledRuleset, RULE_CATEGORIES, type RuleCategory, type RuleStatus } from '@rbd/core';
 import { useI18n } from '../i18n';
 import { createSlugFilter } from '../lib/entitySearch';
 import { resolveRuleEntity } from '../lib/ruleCategories';
+import { RuleChecks, StatusBadge } from './RuleChecks';
 import { ComboSection, PoolSection } from './RuleReviewSections';
 import { SearchInput } from './SearchInput';
 
 type StatusFilter = 'restricted' | 'all' | RuleStatus;
 type Section = 'entities' | 'combos' | 'pool';
 const SECTIONS: Section[] = ['entities', 'combos', 'pool'];
-
-const OUTCOME_BADGE: Record<RestrictionCheck['outcome'], string> = {
-  banned: 'border-rose-500/40 bg-rose-950/50 text-rose-300',
-  exempt: 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300',
-  listed: 'border-sky-500/40 bg-sky-950/50 text-sky-300',
-};
-
-const STATUS_BADGE: Record<RuleStatus, string> = {
-  banned: 'bg-rose-950/70 text-rose-300',
-  out_of_pool: 'bg-slate-800 text-slate-300',
-  allowed: 'bg-emerald-950/60 text-emerald-300',
-};
 
 export interface RuleReviewProps {
   ruleset: CompiledRuleset;
@@ -101,19 +83,6 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
   if (!killer) {
     return <p className="text-sm text-slate-400">{t('common.none')}</p>;
   }
-
-  const checkText = (check: RestrictionCheck) => {
-    const where = check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check);
-    const rarity = check.rarity ? ` [${check.rarity}]` : '';
-    if (check.outcome !== 'exempt' || !check.exception) return `${where}${rarity}`;
-    const { killer: exceptKiller, group: exceptGroup } = check.exception;
-    const target = exceptKiller
-      ? killerName(exceptKiller)
-      : exceptGroup
-        ? t('review.target.group', { group: groupName(exceptGroup) })
-        : t('review.target.everyone');
-    return `${where}${rarity} — ${t('manage.exceptionFor', { target })}`;
-  };
 
   return (
     <div className="space-y-4">
@@ -211,7 +180,6 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
               <tbody className="divide-y divide-slate-800/70">
                 {rows.map(({ slug, status }) => {
                   const provenance = killer.rules[category].provenance?.[slug];
-                  const checks = provenance?.checks ?? [];
                   return (
                     <tr key={slug} className="align-top hover:bg-slate-900/50">
                       <td className="px-3 py-2">
@@ -219,33 +187,10 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
                         <div className="font-mono text-[10px] text-slate-500">{slug}</div>
                       </td>
                       <td className="px-3 py-2">
-                        <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${STATUS_BADGE[status]}`}>
-                          {statusLabel(status)}
-                        </span>
+                        <StatusBadge status={status} />
                       </td>
                       <td className="px-3 py-2">
-                        {status === 'out_of_pool' ? (
-                          <span className="text-slate-400">{provenance?.reason ?? t('review.cause.out_of_pool')}</span>
-                        ) : checks.length === 0 ? (
-                          <span className="text-slate-500">{t('manage.noRestrictions')}</span>
-                        ) : (
-                          <ul className="space-y-1">
-                            {checks.map((check, index) => (
-                              <li key={index} className="flex flex-wrap items-center gap-1.5">
-                                <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${OUTCOME_BADGE[check.outcome]}`}>
-                                  {t(`manage.outcome.${check.outcome}`)}
-                                </span>
-                                <span className="font-mono text-[11px] text-slate-300">{checkText(check)}</span>
-                                {check.reason && check.kind !== 'pool' && (
-                                  <span className="text-[11px] text-slate-500">— {check.reason}</span>
-                                )}
-                                {check.kind === 'hotfix' && (
-                                  <span className="text-[11px] text-fuchsia-300">{t('manage.hotfixFixed')}</span>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                        <RuleChecks status={status} provenance={provenance} killerName={killerName} groupName={groupName} />
                       </td>
                     </tr>
                   );

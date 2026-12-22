@@ -1,57 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import {
-  type AnyRuleset,
-  type CompiledKiller,
-  type PublicRulesetProjection,
-  exportRulesetText,
-  RULE_CATEGORIES,
-  type RuleCategory,
-} from '@rbd/core';
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import { type AnyRuleset, type PublicRulesetProjection, exportRulesetText } from '@rbd/core';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
   Archive,
-  ArrowLeft,
-  Ban,
   BookOpen,
   Building2,
   CalendarClock,
   Check,
-  CheckCircle2,
-  ChevronDown,
   Eye,
   Copy,
   FileText,
   Flag,
-  History,
-  Layers,
   Link2,
   Loader2,
   Lock,
-  MapPin,
-  Shield,
-  Skull,
   Wrench,
 } from 'lucide-react';
-import { ChangelogCard } from '../components/ChangelogCard';
-import { CollapsibleNotes } from '../components/CollapsibleNotes';
-import { ColorBadge } from '../components/ColorBadge';
-import { EntityIcon } from '../components/EntityIcon';
 import { HumanGate } from '../components/HumanGate';
 import { ReportModal } from '../components/ReportModal';
-import {
-  RuleCategoryPanel,
-  type RuleCategoryPanelProps,
-  type RuleListMode,
-} from '../components/RuleCategoryPanel';
+import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
 import { SearchInput } from '../components/SearchInput';
-import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import { useErrorMessage } from '../lib/eligibility';
 import {
   ApiClientError,
-  getProjectPreview,
   getPublicEphemeralEvent,
   getPublicRuleset,
   getSharedPreview,
@@ -61,14 +35,6 @@ import {
 import { downloadText, getDemoRuleset } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
-import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
-import { createSlugFilter } from '../lib/entitySearch';
-import { useEntityView } from '../lib/entityView';
-import {
-  ADDON_ITEM_TYPES,
-  GENERAL_RULE_CATEGORIES,
-  type AddonItemTypeFilter,
-} from '../lib/ruleCategories';
 import {
   loadRecentEvents,
   loadRecentRulesets,
@@ -84,20 +50,14 @@ import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
   RulesetEffectiveStatus,
-  SnapshotName,
 } from '../lib/types';
 
-/** An unpublished version: a project of the person, or what a preview link shows. */
+/** The unpublished version a preview link shows. */
 interface PreviewDetail {
   projection: PublicRulesetProjection;
   updatedAt: number;
-  /** Preview links only. */
-  expiresAt?: number;
-  /** The project's owner only: whether newer files exist. */
-  isLatest?: boolean;
+  expiresAt: number;
 }
-
-type ExplorerTab = 'killers' | 'general' | 'groups' | 'changelog';
 
 export function BalancingExplorerPage(): React.JSX.Element {
   const { t, locale } = useI18n();
@@ -127,14 +87,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
       }
       const shared = /^\/preview\/([^/]+)$/.exec(s.location.pathname);
       if (shared) return { kind: 'shared' as const, token: decodeURIComponent(shared[1]!) };
-      const project = /^\/workspace\/([^/]+)\/preview$/.exec(s.location.pathname);
-      if (project) {
-        return {
-          kind: 'project' as const,
-          projectId: decodeURIComponent(project[1]!),
-          snapshot: (new URLSearchParams(s.location.searchStr).get('snapshot') ?? 'good') as SnapshotName,
-        };
-      }
       const match = /^\/rules\/([^/]+)\/([^/]+)$/.exec(s.location.pathname);
       if (!match) return null;
       const params = new URLSearchParams(s.location.searchStr);
@@ -149,7 +101,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   });
 
   const [sourceKey, setSourceKey] = useState<string>(() => {
-    if (routeTarget?.kind === 'shared' || routeTarget?.kind === 'project') return 'preview';
+    if (routeTarget?.kind === 'shared') return 'preview';
     if (routeTarget?.kind === 'event') return `event:${routeTarget.eventId}`;
     if (routeTarget?.kind === 'public') return `public:${routeTarget.orgSlug}/${routeTarget.rulesetSlug}`;
     return sandbox.state?.ruleset ? 'sandbox' : 'demo';
@@ -169,19 +121,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [recentEvents, setRecentEvents] = useState<RecentEventEntry[]>(() => loadRecentEvents());
   const [copiedLink, setCopiedLink] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<ExplorerTab>('killers');
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
-  const [selectedCategory, setSelectedCategory] = useState<RuleCategory>('survivor_perks');
-  const [addonItemType, setAddonItemType] = useState<AddonItemTypeFilter>(
-    ADDON_ITEM_TYPES[0] ?? 'med_kit',
-  );
-  const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
-  const [ruleQuery, setRuleQuery] = useState('');
-  const [groupQuery, setGroupQuery] = useState('');
-  const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
-  const [entityView, setEntityView] = useEntityView('explorer');
-  const [killerPickerOpen, setKillerPickerOpen] = useState(false);
-  const [hideBannedKillers, setHideBannedKillers] = useState(false);
+  const explorer = useExplorerState();
   const [copiedMd, setCopiedMd] = useState(false);
 
   const loadPublic = useCallback(
@@ -259,13 +199,11 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const routeVersionTag = routeTarget?.kind === 'public' ? routeTarget.versionTag : undefined;
   const routeEventId = routeTarget?.kind === 'event' ? routeTarget.eventId : undefined;
   const sharedToken = routeTarget?.kind === 'shared' ? routeTarget.token : undefined;
-  const previewProjectId = routeTarget?.kind === 'project' ? routeTarget.projectId : undefined;
-  const previewSnapshot = routeTarget?.kind === 'project' ? routeTarget.snapshot : undefined;
-  const isPreview = sharedToken !== undefined || previewProjectId !== undefined;
+  const isPreview = sharedToken !== undefined;
 
   // Previews are neither listed nor remembered, and the person who opens a link may not be logged in.
   useEffect(() => {
-    if (!isPreview) {
+    if (sharedToken === undefined) {
       setPreview(null);
       setPreviewError(null);
       setSourceKey((key) => (key === 'preview' ? 'demo' : key));
@@ -276,25 +214,17 @@ export function BalancingExplorerPage(): React.JSX.Element {
     setEventDetail(null);
     setPreview(null);
     setPreviewError(null);
-    if (sharedToken !== undefined && !human.verified) return;
+    if (!human.verified) return;
     let current = true;
     setLoading(true);
-    const request: Promise<PreviewDetail> =
-      sharedToken !== undefined
-        ? getSharedPreview(sharedToken)
-        : getProjectPreview(previewProjectId!, previewSnapshot).then(({ projection, snapshot, isLatest }) => ({
-            projection,
-            updatedAt: snapshot.createdAt,
-            isLatest,
-          }));
-    request
+    getSharedPreview(sharedToken)
       .then((detail) => {
         if (current) setPreview(detail);
       })
       .catch((err: unknown) => {
         if (!current) return;
-        if (sharedToken !== undefined && err instanceof ApiClientError && err.status === 403) markHumanRequired();
-        else if (sharedToken !== undefined && err instanceof ApiClientError && err.status === 404) {
+        if (err instanceof ApiClientError && err.status === 403) markHumanRequired();
+        else if (err instanceof ApiClientError && err.status === 404) {
           setPreviewError(t('preview.gone'));
         } else setPreviewError(errorMessage(err, t('workspace.loadFailed')));
       })
@@ -304,7 +234,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return () => {
       current = false;
     };
-  }, [isPreview, sharedToken, previewProjectId, previewSnapshot, human.verified, markHumanRequired, errorMessage, t]);
+  }, [sharedToken, human.verified, markHumanRequired, errorMessage, t]);
 
   useEffect(() => {
     if (routeKind === 'event' && routeEventId) {
@@ -377,30 +307,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return null;
   }, [sourceKey, sandbox.state?.ruleset, publicDetail, eventDetail, preview]);
 
-  const showGeneral = Boolean(
-    activeRuleset && activeRuleset.visibility.showGeneralRules && activeRuleset.general,
-  );
-  const showGroups = Boolean(
-    activeRuleset &&
-      activeRuleset.visibility.showGroups &&
-      activeRuleset.groups,
-  );
   const canDownloadZip = Boolean(activeRuleset?.visibility.allowDataDownload);
-
-  // Guard activeTab if visibility changes
-  useEffect(() => {
-    if (activeTab === 'general' && !showGeneral) setActiveTab('killers');
-    if (activeTab === 'groups' && !showGroups) setActiveTab('killers');
-  }, [activeTab, showGeneral, showGroups]);
-
-  const selectedKiller: CompiledKiller | null = useMemo(() => {
-    if (!activeRuleset) return null;
-    return (
-      activeRuleset.killers[selectedKillerSlug] ??
-      Object.values(activeRuleset.killers)[0] ??
-      null
-    );
-  }, [activeRuleset, selectedKillerSlug]);
 
   const handleSourceChange = (val: string) => {
     setSourceKey(val);
@@ -534,53 +441,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return null;
   }, [canDownloadZip, sourceKey, eventDetail, publicDetail, gameLocale]);
 
-  const groupNameBySlug = useMemo(() => {
-    const map = new Map<string, { name: string; color?: string }>();
-    if (activeRuleset?.groups) {
-      for (const group of activeRuleset.groups) {
-        map.set(group.slug, {
-          name: resolveLocalizedText(group.name, gameLocale) || group.slug,
-          color: group.color,
-        });
-      }
-    }
-    return map;
-  }, [activeRuleset, gameLocale]);
-
-  const shownKillerSlug = selectedKiller?.killerSlug ?? null;
-  const killerEntity = shownKillerSlug ? catalog.killers[shownKillerSlug] : undefined;
-  const killerName = killerEntity
-    ? resolveEntityName(killerEntity, gameLocale)
-    : (shownKillerSlug ?? '');
-
-  const getGroupBadges = useCallback(
-    (killerSlug: string) =>
-      (showGroups ? (activeRuleset?.killers[killerSlug]?.groupSlugs ?? []) : []).flatMap((slug) => {
-        const group = groupNameBySlug.get(slug);
-        return group ? [{ key: slug, label: group.name, color: group.color }] : [];
-      }),
-    [activeRuleset, showGroups, groupNameBySlug],
-  );
-  const selectedGroupBadges = shownKillerSlug ? getGroupBadges(shownKillerSlug) : [];
-
-  const killerPickerConfig: SlotPickerConfig | null = useMemo(() => {
-    if (!killerPickerOpen || !activeRuleset) return null;
-    return {
-      title: t('crafter.killer.selectKiller'),
-      category: 'killer',
-      role: 'killer',
-      ruleCategory: 'killers',
-      selectedSlug: shownKillerSlug,
-      allowClear: false,
-      allowedSlugs: new Set(Object.keys(activeRuleset.killers)),
-      getBadges: getGroupBadges,
-      onSelect: (slug) => {
-        if (slug) setSelectedKillerSlug(slug);
-      },
-    };
-  }, [killerPickerOpen, activeRuleset, shownKillerSlug, getGroupBadges, t]);
-  const closeKillerPicker = useCallback(() => setKillerPickerOpen(false), []);
-
   const changelog = useMemo(
     () =>
       mergeChangelog(
@@ -591,51 +451,10 @@ export function BalancingExplorerPage(): React.JSX.Element {
     [activeRuleset, publicDetail],
   );
 
-  /** Groups with their matching killers. A search drops the groups without any. */
-  const shownGroups = useMemo(() => {
-    const groups = activeRuleset?.groups ?? [];
-    const matches = createSlugFilter(
-      groupQuery,
-      'killer',
-      groups.flatMap((group) => group.killerSlugs),
-      gameLocale,
-    );
-    if (!matches) return groups;
-    return groups
-      .map((group) => ({ ...group, killerSlugs: group.killerSlugs.filter(matches) }))
-      .filter((group) => group.killerSlugs.length > 0);
-  }, [activeRuleset, groupQuery, gameLocale]);
-
-  // Shared by the Per-Killer and General tabs, so that switching tabs keeps the view.
-  const rulePanelProps: Omit<RuleCategoryPanelProps, 'scope' | 'categories'> = {
-    category: selectedCategory,
-    onCategoryChange: (next) => {
-      setSelectedCategory(next);
-      setRuleQuery('');
-    },
-    mode: showListMode,
-    onModeChange: setShowListMode,
-    query: ruleQuery,
-    onQueryChange: setRuleQuery,
-    scale: displayScale,
-    onScaleChange: (next) => {
-      setDisplayScale(next);
-      saveDisplayScale('explorer', next);
-    },
-    view: entityView,
-    onViewChange: setEntityView,
-    addonItemType,
-    onAddonItemTypeChange: (next) => {
-      setAddonItemType(next);
-      setRuleQuery('');
-    },
-    gameLocale,
-  };
-
   return (
     <div className="space-y-5">
       {/* Human Gate when public backend requires verification */}
-      {!human.loading && !human.verified && human.backendAvailable && !sandbox.active && !previewProjectId && (
+      {!human.loading && !human.verified && human.backendAvailable && !sandbox.active && (
         <HumanGate />
       )}
 
@@ -657,22 +476,10 @@ export function BalancingExplorerPage(): React.JSX.Element {
               {preview && (
                 <p>
                   {t('preview.updatedAt', { date: new Date(preview.updatedAt).toLocaleString(locale) })}
-                  {preview.expiresAt !== undefined &&
-                    ` · ${t('preview.expiresAt', { date: new Date(preview.expiresAt).toLocaleString(locale) })}`}
+                  {` · ${t('preview.expiresAt', { date: new Date(preview.expiresAt).toLocaleString(locale) })}`}
                 </p>
               )}
-              {preview?.isLatest === false && <p>{t('preview.notLatest')}</p>}
             </div>
-            {previewProjectId !== undefined && (
-              <Link
-                to="/workspace/$projectId"
-                params={{ projectId: previewProjectId }}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                {t('preview.back')}
-              </Link>
-            )}
           </div>
         ) : (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -1050,305 +857,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
       )}
 
       {!loading && activeRuleset && (
-        <>
-          {/* Section Tabs (strictly respecting VisibilityPolicy) */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('killers')}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-                activeTab === 'killers'
-                  ? 'border-rose-500 bg-rose-600 text-white'
-                  : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
-              }`}
-            >
-              <Skull className="h-4 w-4" />
-              {t('explorer.tab.killers')}
-            </button>
-
-            {showGeneral && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('general')}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-                  activeTab === 'general'
-                    ? 'border-rose-500 bg-rose-600 text-white'
-                    : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <Shield className="h-4 w-4" />
-                {t('explorer.tab.general')}
-              </button>
-            )}
-
-            {showGroups && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('groups')}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-                  activeTab === 'groups'
-                    ? 'border-rose-500 bg-rose-600 text-white'
-                    : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <Layers className="h-4 w-4" />
-                {t('explorer.tab.groups')}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('changelog')}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-                activeTab === 'changelog'
-                  ? 'border-rose-500 bg-rose-600 text-white'
-                  : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
-              }`}
-            >
-              <History className="h-4 w-4" />
-              {t('explorer.tab.changelog')}
-            </button>
-          </div>
-
-          {/* PER-KILLER RULES TAB */}
-          {activeTab === 'killers' && selectedKiller && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <h2 className="min-w-0">
-                    <button
-                      type="button"
-                      aria-haspopup="dialog"
-                      title={t('explorer.killer.change')}
-                      onClick={() => setKillerPickerOpen(true)}
-                      className="group flex max-w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0b0f19] p-2 pr-3 text-left transition hover:border-rose-500/70 hover:bg-[#161d2e]"
-                    >
-                      <EntityIcon
-                        category="killer"
-                        slug={selectedKiller.killerSlug}
-                        label={killerName}
-                        alt=""
-                        className="h-14 w-14 shrink-0"
-                      />
-                      <span className="min-w-0">
-                        <span className="block break-words text-lg font-bold text-white">
-                          {killerName}
-                        </span>
-                        <span className="block text-xs font-normal text-slate-400 group-hover:text-rose-300">
-                          {t('explorer.killer.change')}
-                        </span>
-                      </span>
-                      <ChevronDown
-                        className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-rose-300"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    {selectedGroupBadges.map(({ key, ...badge }) => (
-                      <ColorBadge key={key} {...badge} />
-                    ))}
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
-                        selectedKiller.status === 'allowed'
-                          ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
-                          : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
-                      }`}
-                    >
-                      {selectedKiller.status === 'allowed' ? (
-                        <>
-                          <CheckCircle2 className="h-3 w-3" />
-                          {t('explorer.killer.permitted')}
-                        </>
-                      ) : (
-                        <>
-                          <Ban className="h-3 w-3" />
-                          {t('explorer.killer.disabled')}
-                        </>
-                      )}
-                    </span>
-
-                    <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
-                      {t('explorer.killer.antiFacecamp')}:{' '}
-                      <strong
-                        className={
-                          selectedKiller.antiFacecampPermitted
-                            ? 'text-emerald-300'
-                            : 'text-slate-400'
-                        }
-                      >
-                        {selectedKiller.antiFacecampPermitted
-                          ? t('explorer.killer.permitted')
-                          : t('explorer.killer.disabled')}
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Notes */}
-                {selectedKiller.notes && (
-                  <div className="mt-4">
-                    <CollapsibleNotes
-                      key={selectedKiller.killerSlug}
-                      text={resolveLocalizedText(selectedKiller.notes, gameLocale)}
-                    />
-                  </div>
-                )}
-
-                {/* Maps */}
-                <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-800 pt-3 text-xs">
-                  <h3 className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-400">
-                    <MapPin className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                    {t('explorer.killer.maps')}
-                  </h3>
-                  {!selectedKiller.mapsRestricted ? (
-                    <p className="text-slate-300">{t('explorer.killer.allMaps')}</p>
-                  ) : (
-                    <ul className="flex flex-wrap gap-1.5">
-                      {selectedKiller.maps.allowed.map((mapSlug) => (
-                        <li
-                          key={mapSlug}
-                          className="rounded-md border border-sky-500/30 bg-sky-950/40 px-2 py-0.5 text-sky-200"
-                        >
-                          {catalog.maps[mapSlug]
-                            ? resolveEntityName(catalog.maps[mapSlug]!, gameLocale)
-                            : mapSlug}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-
-              <RuleCategoryPanel
-                {...rulePanelProps}
-                scope={selectedKiller}
-                categories={RULE_CATEGORIES}
-              />
-            </div>
-          )}
-
-          {/* GENERAL RULES TAB */}
-          {activeTab === 'general' && showGeneral && activeRuleset.general && (
-            <div className="space-y-4">
-              {activeRuleset.general.notes && (
-                <CollapsibleNotes
-                  key={sourceKey}
-                  text={resolveLocalizedText(activeRuleset.general.notes, gameLocale)}
-                />
-              )}
-
-              {activeRuleset.baseline ? (
-                <RuleCategoryPanel
-                  {...rulePanelProps}
-                  scope={activeRuleset.baseline}
-                  categories={GENERAL_RULE_CATEGORIES}
-                />
-              ) : (
-                <p className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
-                  {t('explorer.general.noBaseline')}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* GROUPS TAB */}
-          {activeTab === 'groups' && showGroups && activeRuleset.groups && (
-            <div className="space-y-4">
-              <SearchInput
-                value={groupQuery}
-                onChange={setGroupQuery}
-                placeholder={t('explorer.groups.search')}
-                className="sm:max-w-sm"
-              />
-              {shownGroups.length === 0 && (
-                <p role="status" className="py-6 text-center text-sm text-slate-400">
-                  {groupQuery.trim()
-                    ? t('explorer.groups.noMatches', { query: groupQuery.trim() })
-                    : t('common.none')}
-                </p>
-              )}
-              <div className="grid gap-4 md:grid-cols-2">
-                {shownGroups.map((group) => (
-                  <div
-                    key={group.slug}
-                    className="rounded-2xl border border-slate-800 bg-[#111623] p-4"
-                  >
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="h-3 w-3 rounded-full"
-                          style={{ backgroundColor: group.color ?? '#94a3b8' }}
-                        />
-                        <h3 className="text-base font-bold text-slate-100">
-                          {resolveLocalizedText(group.name, gameLocale) || group.slug}
-                        </h3>
-                      </div>
-                      <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
-                        {t('explorer.groups.killerCount', { count: group.killerSlugs.length })}
-                      </span>
-                    </div>
-                    {group.notes && (
-                      <p className="mb-3 text-xs text-slate-400">
-                        {resolveLocalizedText(group.notes, gameLocale)}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-1.5">
-                      {group.killerSlugs.length === 0 ? (
-                        <span className="text-xs text-slate-500">{t('common.none')}</span>
-                      ) : (
-                        group.killerSlugs.map((slug) => (
-                          <button
-                            key={slug}
-                            type="button"
-                            onClick={() => {
-                              setSelectedKillerSlug(slug);
-                              setActiveTab('killers');
-                            }}
-                            className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-rose-500/60"
-                          >
-                            {catalog.killers[slug]
-                              ? resolveEntityName(catalog.killers[slug]!, gameLocale)
-                              : slug}
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* CHANGELOG TAB */}
-          {activeTab === 'changelog' && (
-            <div className="space-y-3">
-              {changelog.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
-                  {t('common.none')}
-                </div>
-              ) : (
-                changelog.map((entry, idx) => (
-                  <ChangelogCard
-                    key={`${sourceKey}-${entry.version}-${idx}`}
-                    entry={entry}
-                    gameLocale={gameLocale}
-                    isCurrent={entry.version === publicDetail?.versionTag}
-                  />
-                ))
-              )}
-            </div>
-          )}
-
-          <SlotPickerModal
-            config={killerPickerConfig}
-            ruleset={activeRuleset}
-            gameLocale={gameLocale}
-            hideBanned={hideBannedKillers}
-            onToggleHideBanned={setHideBannedKillers}
-            onClose={closeKillerPicker}
-          />
-        </>
+        <RulesetExplorerView
+          state={explorer}
+          ruleset={activeRuleset}
+          changelog={changelog}
+          currentVersion={publicDetail?.versionTag}
+        />
       )}
 
       {reportModalOpen && sourceKey.startsWith('event:') && eventDetail && (

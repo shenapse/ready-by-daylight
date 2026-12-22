@@ -1,0 +1,145 @@
+import React, { useMemo, useState } from 'react';
+import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact } from '@rbd/core';
+import { useI18n } from '../../i18n';
+import { PublicationReviewPanel } from '../PublicationReview';
+import { RulesetDiffView } from '../RulesetDiffView';
+import { Badge, Button, Loading, Notice, Panel } from '../ui';
+import { usePreview } from './context';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
+
+const SHOWN = 30;
+
+/** What the files changed since the reference, and what that amounts to for each killer. */
+export function ChangesTab(): React.JSX.Element {
+  const { t } = useI18n();
+  const { preview, base, comparison, comparisonError, gameLocale, ruleset } = usePreview();
+  const authored = useMemo(() => (comparison ? analyzeChangeImpact(comparison.before, ruleset) : []), [comparison, ruleset]);
+  if (!base) return <Notice>{t('workspace.compare.none')}</Notice>;
+  if (comparisonError) return <Notice tone="warning">{comparisonError}</Notice>;
+  if (!comparison) return <Loading label={t('common.loading')} />;
+  const name = t(`workspace.snapshot.${base}`);
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-slate-400">{t('studio.changes.against', { base: name })}</p>
+      <Panel title={t('studio.changes.authored', { count: authored.length })} description={t('studio.changes.authoredNote')}>
+        <AuthoredChanges changes={authored} />
+      </Panel>
+      <Panel title={t('studio.changes.effective')} description={t('studio.changes.effectiveNote')}>
+        <PublicationReviewPanel
+          review={comparison.review}
+          locale={gameLocale}
+          title={t('workspace.compare.title', { base: name })}
+          description={t('workspace.compare.note', { revision: preview.snapshot.revision })}
+        />
+        <RulesetDiffView diff={comparison.diff} locale={gameLocale} />
+      </Panel>
+    </div>
+  );
+}
+
+function AuthoredChanges({ changes }: { changes: AuthoredChange[] }): React.JSX.Element {
+  const { t } = useI18n();
+  const [all, setAll] = useState(false);
+  if (changes.length === 0) return <p className="text-xs text-slate-400">{t('studio.changes.authoredNone')}</p>;
+  return (
+    <>
+      <ul className="divide-y divide-slate-800/70">
+        {(all ? changes : changes.slice(0, SHOWN)).map((change, index) => (
+          <ChangeRow key={index} change={change} />
+        ))}
+      </ul>
+      {changes.length > SHOWN && (
+        <Button onClick={() => setAll(!all)}>{all ? t('review.showLess') : t('review.showAll', { count: changes.length })}</Button>
+      )}
+    </>
+  );
+}
+
+/** Which outcomes are worth a line depends on the change: lifting a ban has no "already banned". */
+function impactLabels({ change, rule }: AuthoredChange): [keyof ChangeImpact, string][] {
+  if (rule.kind === 'limit') {
+    return [
+      ['restricted', 'studio.impact.tightened'],
+      ['relaxed', 'studio.impact.loosened'],
+      ['stillProhibited', 'studio.impact.overruled'],
+    ];
+  }
+  const loosens = (rule.kind === 'exception') === (change === 'added');
+  return [
+    ['restricted', 'studio.impact.newlyBanned'],
+    ['relaxed', 'studio.impact.newlyAllowed'],
+    ['stillProhibited', loosens ? 'studio.impact.stillBanned' : 'studio.impact.alreadyBanned'],
+    ['stillAllowed', loosens ? 'studio.impact.stillAllowed' : 'studio.impact.exempted'],
+  ];
+}
+
+const IMPACT_TONES: Record<keyof ChangeImpact, string> = {
+  restricted: 'text-rose-300',
+  relaxed: 'text-emerald-300',
+  stillProhibited: 'text-slate-400',
+  stillAllowed: 'text-slate-400',
+};
+
+function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
+  const { t } = useI18n();
+  const { nameOf, killerName } = usePreview();
+  const restrictionLabel = useRestrictionLabel();
+  const targetLabel = useTargetLabel();
+  const limitLabel = useLimitLabel();
+  const { file, layer, owner, rule, entries, values, impact } = change;
+  const label = () => {
+    if (rule.kind === 'limit') return limitLabel(rule.limit, rule.key);
+    if (rule.kind !== 'exception') return restrictionLabel(rule);
+    const { restriction, slug, target } = rule;
+    const entity = slug !== undefined && restriction.kind !== 'combo' && restriction.kind !== 'blacklist' ? `${nameOf(restriction.category, slug)} — ` : '';
+    return `${entity}${t('manage.exceptionFor', { target: targetLabel(target) })} (${restrictionLabel(restriction)})`;
+  };
+  const limit = (value: number | null) => value ?? t('review.limit.none');
+  const lines = impactLabels(change).filter(([outcome]) => impact[outcome].length > 0);
+  return (
+    <li className="space-y-1.5 py-2.5 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={change.change === 'added' ? 'good' : change.change === 'removed' ? 'bad' : 'warning'}>{t(`studio.change.${change.change}`)}</Badge>
+        {layer === 'group' && <GroupChip slug={owner!} />}
+        {layer === 'killer' && <span className="font-semibold text-slate-200">{killerName(owner!)}</span>}
+        {layer === 'general' && <span className="font-semibold text-slate-200">{t('explorer.tab.general')}</span>}
+        <span className="text-slate-100">{label()}</span>
+        {values && (
+          <span>
+            {limit(values.before)} → <strong className="text-slate-100">{limit(values.after)}</strong>
+          </span>
+        )}
+        <span className="font-mono text-[11px] text-slate-500">{file}</span>
+      </div>
+      {rule.kind === 'whitelist' &&
+        entries &&
+        (['added', 'removed'] as const).map(
+          (side) =>
+            entries[side].length > 0 && (
+              <div key={side} className="flex flex-wrap items-center gap-1">
+                <span className="text-slate-400">{t(`studio.whitelist.${side}`, { category: categoryLabel(t, rule.category) })}</span>
+                {entries[side].map((slug) => (
+                  <EntityChip key={slug} category={rule.category} slug={slug} tone={side === 'added' ? 'allowed' : 'banned'} />
+                ))}
+              </div>
+            ),
+        )}
+      {lines.length === 0 ? (
+        <p className="text-slate-500">{t('studio.impact.none')}</p>
+      ) : (
+        <dl className="flex flex-wrap gap-x-5 gap-y-1.5">
+          {lines.map(([outcome, key]) => (
+            <div key={outcome} className="flex flex-wrap items-start gap-1.5">
+              <dt className={`pt-1 font-semibold ${IMPACT_TONES[outcome]}`}>
+                {t(key)}: {impact[outcome].length}
+              </dt>
+              <dd className={impact[outcome].length > 3 ? 'pt-1' : undefined}>
+                <FoldedKillers slugs={impact[outcome]} open={3} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </li>
+  );
+}

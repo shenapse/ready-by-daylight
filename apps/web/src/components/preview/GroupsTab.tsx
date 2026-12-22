@@ -1,0 +1,115 @@
+import React, { useMemo } from 'react';
+import { groupDetail } from '@rbd/core';
+import { GitCompareArrows } from 'lucide-react';
+import { resolveLocalizedText } from '@rbd/catalog';
+import { useI18n } from '../../i18n';
+import { Button, Notice, Panel } from '../ui';
+import { usePreview } from './context';
+import { AuthoredRules, GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
+
+/** Each group: what it sets, what other rules make of it, and whom it covers. */
+export function GroupsTab(): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset, search, go, groupName, groupColor } = usePreview();
+  const selected = ruleset.groups.find(({ slug }) => slug === search.group) ?? ruleset.groups[0];
+  if (!selected) return <Notice>{t('studio.groups.none')}</Notice>;
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <nav aria-label={t('explorer.tab.groups')}>
+        <ul className="flex flex-wrap gap-1.5 lg:flex-col">
+          {ruleset.groups.map(({ slug, killerSlugs }) => (
+            <li key={slug}>
+              <button
+                type="button"
+                aria-pressed={slug === selected.slug}
+                onClick={() => go.select({ group: slug })}
+                className={`flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                  slug === selected.slug ? 'border-sky-500 bg-sky-950/40 text-sky-100' : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: groupColor(slug) ?? '#94a3b8' }} />
+                <span className="min-w-0 flex-1 break-words">{groupName(slug)}</span>
+                <span className="font-normal text-slate-400">{killerSlugs.length}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <GroupView key={selected.slug} slug={selected.slug} />
+    </div>
+  );
+}
+
+function GroupView({ slug }: { slug: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset, groupName, killerName, nameOf, gameLocale, go } = usePreview();
+  const restrictionLabel = useRestrictionLabel();
+  const { group, exceptions, overlaps, exclusive } = useMemo(() => groupDetail(ruleset, slug), [ruleset, slug]);
+  const notes = resolveLocalizedText(group.notes, gameLocale);
+  return (
+    <div className="space-y-4">
+      <Panel
+        title={groupName(slug)}
+        description={notes || undefined}
+        actions={
+          <Button tone="info" icon={GitCompareArrows} onClick={() => go.compareFrom({ kind: 'groups', groupSlugs: [slug] })}>
+            {t('studio.groups.compare')}
+          </Button>
+        }
+      >
+        <div className="space-y-1.5">
+          <h3 className="text-xs font-semibold text-slate-300">
+            {t('studio.groups.members')} ({group.killerSlugs.length})
+          </h3>
+          <KillerChips slugs={group.killerSlugs} />
+        </div>
+        {exclusive.length > 0 && (
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-semibold text-slate-300">{t('studio.groups.exclusive')}</h3>
+            {exclusive.map((set) => (
+              <GroupChips key={set.join('+')} slugs={set} />
+            ))}
+          </div>
+        )}
+        {overlaps.length > 0 && (
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-semibold text-slate-300">{t('studio.groups.overlaps')}</h3>
+            <ul className="space-y-1.5">
+              {overlaps.map(({ groupSlug, killers }) => (
+                <li key={groupSlug} className="flex flex-wrap items-center gap-2">
+                  <GroupChip slug={groupSlug} />
+                  <KillerChips slugs={killers} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Panel>
+      <Panel title={t('studio.groups.rules')} description={t('studio.groups.rulesNote', { file: `groups/${slug}.yaml` })}>
+        <AuthoredRules rules={group} />
+      </Panel>
+      <Panel title={t('studio.groups.exceptions')} description={t('studio.groups.exceptionsNote')}>
+        {exceptions.length === 0 ? (
+          <p className="text-xs text-slate-500">{t('common.none')}</p>
+        ) : (
+          <ul className="divide-y divide-slate-800/70 text-xs">
+            {exceptions.map(({ file, layer, owner, restriction, slug: entity }, index) => (
+              <li key={index} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
+                {layer === 'group' ? (
+                  <GroupChip slug={owner!} />
+                ) : (
+                  <span className="font-semibold text-slate-200">{layer === 'killer' ? killerName(owner!) : t('explorer.tab.general')}</span>
+                )}
+                <span className="text-slate-300">{restrictionLabel(restriction)}</span>
+                {restriction.kind !== 'combo' && restriction.kind !== 'blacklist' && entity && (
+                  <span className="text-emerald-300">{t('studio.groups.exempted', { name: nameOf(restriction.category, entity) })}</span>
+                )}
+                <span className="font-mono text-[11px] text-slate-500">{file}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </div>
+  );
+}

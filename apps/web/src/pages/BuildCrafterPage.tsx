@@ -1,12 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import {
-  type AnyRuleset,
-  type BuildLoadout,
-  type BuildMode,
-  type BuildSlotRef,
-  validateBuild,
-} from '@rbd/core';
+import { type AnyRuleset, type BuildLoadout, type BuildMode, validateBuild } from '@rbd/core';
 import {
   readBuildSheetFromBlob,
   type BuildSheetComplianceSummary,
@@ -34,12 +28,8 @@ import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/Ex
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
 import { OrganizerPromo } from '../components/OrganizerPromo';
-import { getSlotLabel, LoadoutTray } from '../components/LoadoutTray';
-import {
-  SlotPickerModal,
-  type SlotPickerConfig,
-  type TeammateSelection,
-} from '../components/SlotPickerModal';
+import { SlotPickerModal } from '../components/SlotPickerModal';
+import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
 import {
@@ -62,21 +52,8 @@ import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { useEntityView } from '../lib/entityView';
 import {
   clearPlayer,
-  getAddonAvailability,
-  getEquippedSlugs,
-  getPlayer,
-  getPlayerRef,
   getRuleKillerSlug,
-  getSlotContent,
-  getSlotKind,
-  getSlotSlug,
-  getSurvivors,
-  getTeammateSelections,
-  pickEntity,
   setPlayerLabel,
-  setSlot,
-  unequipSlot,
-  type PickResult,
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
@@ -107,8 +84,6 @@ const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
   { mode: 'solo_survivor', icon: User },
   { mode: 'survivor_squad', icon: Users },
 ];
-
-const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
 
 export function BuildCrafterPage(): React.JSX.Element {
   const { t } = useI18n();
@@ -170,8 +145,6 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
   const [entityView, setEntityView] = useEntityView('crafter');
 
-  // Picker modal state
-  const [activeSlot, setActiveSlot] = useState<BuildSlotRef | null>(null);
   const [hideBanned, setHideBanned] = useState(false);
 
   // PNG export / drag-drop import state
@@ -420,113 +393,13 @@ export function BuildCrafterPage(): React.JSX.Element {
     }
   };
 
-  const playerHeading = useCallback(
-    (player: PlayerRef): string =>
-      player.role === 'killer'
-        ? t('crafter.killer.heading')
-        : t('crafter.survivor.heading', { index: (player.survivorIndex ?? 0) + 1 }),
-    [t],
-  );
-
-  const closePicker = useCallback(() => setActiveSlot(null), []);
-
   // What the picker offers for the active slot
-  const pickerConfig: SlotPickerConfig | null = useMemo(() => {
-    if (!activeSlot) return null;
-
-    if (
-      activeSlot.role === 'killer' &&
-      (build.mode === 'solo_survivor' || build.mode === 'survivor_squad')
-    ) {
-      // Not a loadout slot: the killer only decides which rules apply to the Survivors.
-      return {
-        ...getSlotKind(KILLER_CHARACTER_SLOT),
-        title: t('crafter.survivor.againstKiller'),
-        role: 'killer',
-        selectedSlug: build.againstKillerSlug ?? null,
-        clearLabel: t('crafter.survivor.anyKiller'),
-        onSelect: (slug) => setBuild({ ...build, againstKillerSlug: slug }),
-      };
-    }
-
-    const player = getPlayer(build, activeSlot);
-    if (!player) return null;
-
-    const heading = playerHeading(activeSlot);
-    const name = player.playerLabel?.trim();
-    const selectedSlug = getSlotSlug(build, activeSlot);
-
-    const teammates = getTeammateSelections(build, activeSlot);
-    const survivors = getSurvivors(build);
-    const describeTeammates = (slug: string): TeammateSelection | undefined => {
-      const indices = teammates.get(slug);
-      if (!indices) return undefined;
-      const players = indices
-        .map((index) => {
-          const teammateName = survivors[index]?.playerLabel?.trim();
-          const teammate = t('crafter.survivor.heading', { index: index + 1 });
-          return teammateName ? `${teammate} (${teammateName})` : teammate;
-        })
-        .join(', ');
-      return {
-        badge: indices.map((i) => t('crafter.survivor.short', { index: i + 1 })).join(', '),
-        label: t('crafter.picker.teammates', { players }),
-      };
-    };
-
-    const base: SlotPickerConfig = {
-      ...getSlotKind(activeSlot),
-      title: name ? t('crafter.survivor.named', { player: heading, name }) : heading,
-      subtitle: getSlotLabel(t, activeSlot),
-      role: activeSlot.role,
-      ruleKillerSlug: getRuleKillerSlug(build),
-      selectedSlug,
-      allowClear: false,
-      ...(activeSlot.role === 'survivor' &&
-        survivors.length > 1 && { getTeammates: describeTeammates }),
-      onSelect: (slug) => setBuild(setSlot(build, activeSlot, slug)),
-    };
-    if (activeSlot.slotType === 'character') return base;
-
-    const apply = (result: PickResult) => {
-      setBuild(result.build);
-      setActiveSlot(result.activeSlot);
-    };
-    const content = getSlotContent(build, activeSlot, gameLocale);
-    const itemSlot: BuildSlotRef = { ...getPlayerRef(activeSlot), slotType: 'item' };
-    const itemSlug = getSlotSlug(build, itemSlot);
-    const addons = getAddonAvailability(build, activeSlot);
-    return {
-      ...base,
-      subtitle: content ? `${base.subtitle}: ${content.name}` : base.subtitle,
-      killerSlug: getRuleKillerSlug(build),
-      itemType: itemSlug ? catalog.items[itemSlug]?.itemType : undefined,
-      equippedSlugs: getEquippedSlugs(build, activeSlot),
-      tray: (
-        <LoadoutTray
-          build={build}
-          activeSlot={activeSlot}
-          violations={validation.violations}
-          gameLocale={gameLocale}
-          onActivate={setActiveSlot}
-          onUnequip={(slot) => apply(unequipSlot(build, activeSlot, slot))}
-        />
-      ),
-      ...(activeSlot.slotType === 'addon' &&
-        addons !== 'available' && {
-          blocked: {
-            message: t(
-              addons === 'no_item' ? 'crafter.picker.itemFirst' : 'crafter.picker.itemWithoutAddons',
-            ),
-            actionLabel: t('crafter.picker.chooseItem'),
-            onAction: () => setActiveSlot(itemSlot),
-          },
-        }),
-      onSelect: (slug) => {
-        if (slug) apply(pickEntity(build, activeSlot, slug));
-      },
-    };
-  }, [activeSlot, build, catalog.items, gameLocale, playerHeading, t, validation.violations]);
+  const { config: pickerConfig, setActiveSlot, close: closePicker } = useSlotPicker({
+    build,
+    onBuild: setBuild,
+    violations: validation.violations,
+    gameLocale,
+  });
 
   const closeExport = useCallback(() => setIsExportOpen(false), []);
 
