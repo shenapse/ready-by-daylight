@@ -2,7 +2,7 @@ import { type GameCatalog, getCatalog, type Rarity } from '@rbd/catalog';
 import { type EntityKind, entitiesOf, entityPool } from './entities.js';
 import { CATALOG_FILE, HOTFIX_FILE } from './paths.js';
 import { hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
-import type { AuthoredScope, ComboKind } from './scope.js';
+import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind } from './scope.js';
 import type { YamlPath, YamlSource } from './source.js';
 import {
   type AppliedException,
@@ -625,7 +625,7 @@ export class Compiler {
       }
       for (const kind of ['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const) {
         scope.rules[kind].forEach((combo, i) =>
-          combo.except.forEach((exception, j) => unused(exception, [...scope.comboPaths[kind], i, 'except', j], { entities: combo.perks })),
+          combo.except.forEach((exception, j) => unused(exception, [...scope.comboPaths[kind], i, 'except', j], { category: COMBO_CATEGORIES[kind], entities: combo.perks })),
         );
       }
     }

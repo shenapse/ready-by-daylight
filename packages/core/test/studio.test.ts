@@ -270,6 +270,15 @@ describe('buildHealthReport', () => {
     expect(killerHealth(report, 'the_nurse').map(({ code }) => code)).toEqual(['ineffective_exception', 'out_of_pool_reference']);
   });
 
+  it('names the perks of a combination whose exception does nothing', () => {
+    const { ruleset: compiled, diagnostics } = compileRuleset(
+      { ...FILES, 'general.yaml': 'killer:\n  combo_perks_ban:\n    - { perks: [deadlock, eruption], except: [{ group: empty }] }\n' },
+      { catalog },
+    );
+    const unused = buildHealthReport(compiled, diagnostics).entries.find(({ code }) => code === 'unused_exception')!;
+    expect(unused.items).toContainEqual(expect.objectContaining({ file: 'general.yaml', category: 'killer_perks', entities: ['deadlock', 'eruption'] }));
+  });
+
   it('notices killers without rules, maps or choices', () => {
     const files = {
       ...FILES,

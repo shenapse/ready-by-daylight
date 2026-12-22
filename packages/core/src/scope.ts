@@ -21,6 +21,13 @@ export interface SourceDoc<T> {
 export const COMBO_KINDS = ['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const;
 export type ComboKind = (typeof COMBO_KINDS)[number];
 
+/** Whose perks a kind of combination is made of. */
+export const COMBO_CATEGORIES = {
+  survivorCombos: 'survivor_perks',
+  survivorTeamCombos: 'survivor_perks',
+  killerCombos: 'killer_perks',
+} as const satisfies Record<ComboKind, RuleCategory>;
+
 /** The balance rules of one file, with enough context to trace each rule back to its source. */
 export interface AuthoredScope {
   layer: 'general' | 'group' | 'killer';

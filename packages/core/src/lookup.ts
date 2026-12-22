@@ -1,7 +1,7 @@
 import { type AuthoredException, authoredFiles, listExceptions } from './authored.js';
 import type { RuledCategory } from './compare-targets.js';
 import { groupPath } from './paths.js';
-import { COMBO_KINDS, type ComboKind } from './scope.js';
+import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind } from './scope.js';
 import type {
   CompiledGroup,
   CompiledRuleset,
@@ -72,12 +72,6 @@ export function lookupEntity(ruleset: CompiledRuleset, category: RuledCategory, 
   const baseline = verdictOf(rulesOf(ruleset.baseline, category), slug);
   return { category, slug, verdicts, ...(baseline && { baseline }), combos: combosWith(ruleset, category, slug) };
 }
-
-const COMBO_CATEGORIES: Record<ComboKind, RuledCategory> = {
-  survivorCombos: 'survivor_perks',
-  survivorTeamCombos: 'survivor_perks',
-  killerCombos: 'killer_perks',
-};
 
 function combosWith(ruleset: CompiledRuleset, category: RuledCategory, slug: string): EntityCombo[] {
   const files = authoredFiles(ruleset);
