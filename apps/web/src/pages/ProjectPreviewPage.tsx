@@ -17,6 +17,7 @@ import {
   Skull,
 } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
+import { HotfixSummary } from '../components/Hotfix';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { againstKiller, BuildTester, createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import { ChangesTab } from '../components/preview/ChangesTab';
@@ -40,6 +41,7 @@ import {
   type CompareSelection,
   GENERAL_ONLY,
   isSameVersion,
+  liveHotfixes,
   loadSameVersion,
   parsePreviewSearch,
   pickCompareBase,
@@ -285,6 +287,7 @@ export function LoadedPreview({ input, loading, onRefresh, selection, onSelectio
     <PreviewContext.Provider value={model}>
       <div className="space-y-4">
         <PreviewHeader loading={loading} onRefresh={onRefresh} />
+        <LiveHotfixes />
         {search.mode === 'player' ? (
           <PlayerView build={build} onBuild={onBuild} />
         ) : (
@@ -380,6 +383,24 @@ function PreviewHeader({ loading, onRefresh }: { loading: boolean; onRefresh: ()
         )}
       </div>
     </header>
+  );
+}
+
+/** The preview never includes a live hotfix. Whether players keep facing it is decided when publishing. */
+function LiveHotfixes(): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { project, search, base } = usePreview();
+  const hotfixes = liveHotfixes(project);
+  if (hotfixes.length === 0) return null;
+  const compared = search.mode !== 'player' && base === 'published';
+  return (
+    <Notice tone="warning" title={t('studio.hotfix.title')}>
+      <p>{t('studio.hotfix.note')}</p>
+      {compared && <p>{t('studio.hotfix.compared')}</p>}
+      {hotfixes.map((hotfix, index) => (
+        <HotfixSummary key={index} hotfix={hotfix} />
+      ))}
+    </Notice>
   );
 }
 

@@ -2,6 +2,7 @@ import {
   type CompareTarget,
   type CompiledRuleset,
   exclusiveGroupConflicts,
+  type HotfixOverlay,
   MAX_COMPARE_TARGETS,
   POOL_CATEGORIES,
   RULE_CATEGORIES,
@@ -10,7 +11,7 @@ import {
   type RuleStatus,
   type StatusChange,
 } from '@rbd/core';
-import type { CompareBase, SnapshotName } from './types';
+import type { CompareBase, ProjectDetail, SnapshotName } from './types';
 
 // The state and derived data of the project preview, without any rendering.
 
@@ -64,6 +65,11 @@ export function pickCompareBase(chosen: CompareBase | undefined, available: read
   if (chosen && available.includes(chosen)) return chosen;
   return (['published', 'baseline', 'previous_good'] as const).find((base) => available.includes(base)) ?? null;
 }
+
+/** Hotfixes on what the project has published: its ruleset, or its events that have not ended. */
+export const liveHotfixes = ({ published, events }: Pick<ProjectDetail, 'published' | 'events'>): HotfixOverlay[] =>
+  [published?.version, ...events.filter(({ effectiveStatus }) => effectiveStatus !== 'archived')].flatMap((version) => version?.hotfix ?? []);
+
 /**
  * Loads the preview together with its comparison, both of the same version. They are two requests, and
  * files may be synchronized in between: then the preview is loaded again. `null` when they never agree.

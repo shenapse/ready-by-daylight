@@ -29,6 +29,7 @@ import {
   GENERAL_ONLY,
   indexChanges,
   isExistingStack,
+  liveHotfixes,
   loadSameVersion,
   membershipMap,
   parsePreviewSearch,
@@ -218,6 +219,8 @@ const project = {
   previousGood: null,
   baseline: snapshot(1),
   sourceErrorCode: null,
+  published: null,
+  events: [],
 } as unknown as ProjectDetail;
 const preview = {
   snapshot: snapshot(42),
@@ -332,6 +335,24 @@ describe('the preview page', () => {
     expect(html).toContain(text('studio.changes.effectiveNote'));
     expect(html).toContain(text('studio.impact.newlyBanned'));
     expect(page({ tab: 'changes' }, { base: null, comparison: null })).toContain(text('workspace.compare.none'));
+  });
+
+  it('says that a live hotfix is not part of the preview', () => {
+    const hotfix = { bannedSurvivorPerks: ['dead_hard'], reason: 'Broken perk' };
+    const published = { ...project, published: { version: { hotfix } } } as unknown as ProjectDetail;
+    const event = (effectiveStatus: string) => ({ ...project, events: [{ effectiveStatus, hotfix }] }) as unknown as ProjectDetail;
+    expect(liveHotfixes(project)).toEqual([]);
+    expect(liveHotfixes(event('active'))).toEqual([hotfix]);
+    expect(liveHotfixes(event('archived'))).toEqual([]);
+
+    const note = text('studio.hotfix.note');
+    expect(page({})).not.toContain(note);
+    const author = page({}, { project: published, base: 'published' });
+    expect(author).toContain(note);
+    expect(author).toContain('Broken perk');
+    expect(author).toContain(text('studio.hotfix.compared'));
+    expect(page({}, { project: published })).not.toContain(text('studio.hotfix.compared'));
+    expect(page({ mode: 'player' }, { project: published, base: 'published' })).toContain(note);
   });
 
   it('lists edits of the assignment, the maps, the killer and the pool', () => {
