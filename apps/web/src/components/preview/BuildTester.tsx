@@ -55,8 +55,10 @@ export interface BuildTesterProps {
   ruleset: AnyRuleset;
   value: TestBuild;
   onChange: (value: TestBuild) => void;
-  /** The killer or opponent changed inside the build. */
-  onKiller?: (slug: string) => void;
+  /** The killer or opponent changed inside the build; `null` for none in particular. */
+  onKiller?: (slug: string | null) => void;
+  /** The build is always about one killer, so the opponent cannot be left open. */
+  killerRequired?: boolean;
   /** A reference version: tells whether the build used to be legal. */
   before?: { ruleset: CompiledRuleset; label: string } | null;
   /** Offers the Build Sheet, as players would get it. */
@@ -64,7 +66,7 @@ export interface BuildTesterProps {
 }
 
 /** Checks a loadout or a Survivor team against a ruleset, as the Build Crafter does. */
-export function BuildTester({ ruleset, value, onChange, onKiller, before, sheetOwner }: BuildTesterProps): React.JSX.Element {
+export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired, before, sheetOwner }: BuildTesterProps): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
   const catalog = getCatalog();
@@ -80,11 +82,11 @@ export function BuildTester({ ruleset, value, onChange, onKiller, before, sheetO
     (next: BuildLoadout) => {
       onChange({ build: next, roster });
       const killer = getRuleKillerSlug(next);
-      if (killer && killer !== getRuleKillerSlug(build)) onKiller?.(killer);
+      if (killer !== getRuleKillerSlug(build)) onKiller?.(killer);
     },
     [onChange, onKiller, roster, build],
   );
-  const picker = useSlotPicker({ build, onBuild, violations, gameLocale });
+  const picker = useSlotPicker({ build, onBuild, violations, gameLocale, opponentRequired: killerRequired });
   const closeExport = useCallback(() => setExporting(false), []);
 
   const sheet: ExportSheetDialogProps['sheet'] | null = useMemo(() => {

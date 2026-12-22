@@ -479,7 +479,7 @@ function PlayerView({ build, onBuild }: { build: TestBuild; onBuild: (build: Tes
           ruleset={projection}
           value={killer ? againstKiller(build, killer) : build}
           onChange={onBuild}
-          onKiller={(next) => go.select({ killer: next })}
+          onKiller={(next) => go.select({ killer: next ?? undefined })}
           sheetOwner={project.owner.kind === 'org' ? project.owner.orgName : project.name}
         />
       )}

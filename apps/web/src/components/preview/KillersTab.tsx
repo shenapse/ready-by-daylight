@@ -131,7 +131,8 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
             ruleset={ruleset}
             value={againstKiller(build, slug)}
             onChange={onBuild}
-            onKiller={(next) => go.select({ killer: next })}
+            onKiller={(next) => next && go.select({ killer: next })}
+            killerRequired
             before={before}
           />
         </Panel>

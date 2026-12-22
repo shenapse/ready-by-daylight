@@ -30,10 +30,12 @@ export interface UseSlotPickerOptions {
   onBuild: (build: BuildLoadout) => void;
   violations: BuildViolation[];
   gameLocale: string;
+  /** Survivors always face a particular killer: "any killer" is not offered. */
+  opponentRequired?: boolean;
 }
 
 /** Fills the slots of a build with `SlotPickerModal`: which slot is open, and what it offers. */
-export function useSlotPicker({ build, onBuild, violations, gameLocale }: UseSlotPickerOptions) {
+export function useSlotPicker({ build, onBuild, violations, gameLocale, opponentRequired = false }: UseSlotPickerOptions) {
   const { t } = useI18n();
   const catalog = getCatalog();
   const [activeSlot, setActiveSlot] = useState<BuildSlotRef | null>(null);
@@ -62,6 +64,7 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale }: UseSlo
         role: 'killer',
         selectedSlug: build.againstKillerSlug ?? null,
         clearLabel: t('crafter.survivor.anyKiller'),
+        allowClear: !opponentRequired,
         onSelect: (slug) => onBuild({ ...build, againstKillerSlug: slug }),
       };
     }
@@ -143,7 +146,7 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale }: UseSlo
         if (slug) apply(pickEntity(build, activeSlot, slug));
       },
     };
-  }, [activeSlot, build, onBuild, catalog.items, gameLocale, playerHeading, t, violations]);
+  }, [activeSlot, build, onBuild, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired]);
 
   return { config, activeSlot, setActiveSlot, close };
 }
