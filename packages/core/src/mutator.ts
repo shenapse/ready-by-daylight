@@ -124,6 +124,54 @@ export function mutatePoolCutoff(
   });
 }
 
+export interface GroupMutation {
+  groupSlug: string;
+  /** `create` refuses a declared slug and `update` an undeclared one, so a typo never adds a group. */
+  action: 'create' | 'update';
+  /** `null` removes a field; omitted fields stay as they are. */
+  name?: LocalizedText | null;
+  /** Hex color such as `#38bdf8`. */
+  color?: string | null;
+  /** Written to the group's own file. */
+  notes?: LocalizedText | null;
+  /** The complete list of groups that cannot be combined with this one; empty allows every combination. */
+  exclusiveWith?: readonly string[];
+  /** Killers to add, as {@link mutateKillerGroups} does. */
+  addKillers?: readonly string[];
+}
+
+/** Declares a group in `groups/assignment.yaml`, or changes how a declared one is described. */
+export function mutateGroup(
+  files: BalancingFileMap,
+  { groupSlug, action, name, color, notes, exclusiveWith, addKillers = [] }: GroupMutation,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  if (!SAFE_SLUG.test(groupSlug) || groupPath(groupSlug) === ASSIGNMENT_PATH) {
+    throw new MutationError('invalid_slug', `${JSON.stringify(groupSlug)} is not a valid group slug; use lowercase words joined by "-".`);
+  }
+  if (exclusiveWith?.includes(groupSlug)) {
+    throw new MutationError('invalid_argument', `Group "${groupSlug}" cannot be exclusive with itself.`);
+  }
+  let result = editFile(files, ASSIGNMENT_PATH, '', (editor) => {
+    const { groups: declared } = declaredGroups(editor.doc.toJS());
+    if (action === 'update') requireDeclaredGroup(groupSlug, declared);
+    else if (declared.includes(groupSlug)) {
+      throw new MutationError('invalid_argument', `Group "${groupSlug}" already exists; update it instead.`);
+    }
+    for (const slug of exclusiveWith ?? []) requireDeclaredGroup(slug, declared);
+
+    const groups = editor.seq(editor.root, 'groups', true)!;
+    if (action === 'create') editor.append(groups, { slug: groupSlug });
+    const entry = groups.items.find((item) => isMap(item) && item.get('slug') === groupSlug) as YAMLMap;
+    editor.setText(entry, 'name', name);
+    editor.set(entry, 'color', color);
+    if (exclusiveWith) editor.setExclusive(groupSlug, exclusiveWith);
+  });
+  for (const killer of addKillers) result = mutateKillerGroups(result, killer, { add: [groupSlug] }, catalog);
+  if (notes === undefined || (notes === null && !Object.hasOwn(result, groupPath(groupSlug)))) return result;
+  return editScope(result, { kind: 'group', groupSlug }, catalog, (editor) => editor.setText(editor.root, 'notes', notes));
+}
+
 export interface KillerGroupsPatch {
   /** Groups to join. Joining a group leaves the groups that are exclusive with it. */
   add?: readonly string[];
@@ -851,6 +899,43 @@ class YamlEditor {
     if (String(valueOf(only!.key)) !== keyName) return;
     const index = seq.items.indexOf(entry);
     if (index >= 0 && isNode(only!.value)) seq.items[index] = only!.value;
+  }
+
+  /**
+   * Makes a group exclusive with exactly `others`. It joins the sets whose members are all wanted, so
+   * that a new tier extends the tier set; the rest become pairs, which never relate `others` to
+   * each other.
+   */
+  setExclusive(group: string, others: readonly string[]): void {
+    const wanted = new Set(others);
+    const sets = this.seq(this.root, 'exclusive', wanted.size > 0);
+    if (!sets) return;
+    const membersOf = (set: YAMLSeq) => set.items.map((item) => String(valueOf(item)));
+    const lists = () => sets.items.filter((item) => isSeq(item));
+
+    const current = new Set(lists().map(membersOf).filter((members) => members.includes(group)).flat());
+    current.delete(group);
+    if (current.size === wanted.size && [...current].every((slug) => wanted.has(slug))) return;
+
+    for (const set of lists()) {
+      const members = membersOf(set);
+      if (!members.includes(group) || members.every((slug) => slug === group || wanted.has(slug))) continue;
+      this.removeAt(set, members.indexOf(group));
+      if (set.items.length < 2) this.removeAt(sets, sets.items.indexOf(set));
+    }
+    const missing = new Set(wanted);
+    for (const set of lists()) {
+      const members = membersOf(set);
+      if (!members.every((slug) => slug === group || wanted.has(slug))) continue;
+      if (!members.includes(group)) this.append(set, group);
+      for (const slug of members) missing.delete(slug);
+    }
+    for (const slug of missing) {
+      const pair = this.doc.createNode([slug, group]) as YAMLSeq;
+      pair.flow = true;
+      this.append(sets, pair);
+    }
+    if (sets.items.length === 0) this.#deleteKey(this.root, 'exclusive');
   }
 
   #plain(value: Record<string, string | undefined>): Node {

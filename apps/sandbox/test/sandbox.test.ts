@@ -220,6 +220,7 @@ describe('MCP', () => {
       'explain_killer_rules',
       'check_build',
       'mutate_pool',
+      'mutate_group',
       'mutate_killer_groups',
       'mutate_catalog_version',
       'mutate_entity_rule',
@@ -410,6 +411,18 @@ describe('MCP', () => {
       expect(await onDisk(file)).toMatch(text);
     }
     expect(manager.snapshot.compileResult.ruleset?.killers.the_oni?.groupSlugs).toEqual(['a-tier']);
+  });
+
+  it('creates a group with killers and then gives it rules', async () => {
+    const group = { groupSlug: 'stealth', name: { en: 'Stealth', ja: 'ステルス' }, color: '#a78bfa', addKillers: ['the_wraith', 'the_ghost_face'] };
+    expect(await call('mutate_group', { action: 'create', ...group })).toMatchObject({ ok: true, errorCount: 0, changedFiles: ['groups/assignment.yaml'] });
+    const rule = { scope: { kind: 'group', groupSlug: 'stealth' }, category: 'killer_perks', action: 'ban', slugs: ['nowhere_to_hide'] };
+    expect(await call('mutate_entity_rule', rule)).toMatchObject({ ok: true, changedFiles: ['groups/stealth.yaml'] });
+    const wraith = manager.snapshot.compileResult.ruleset!.killers.the_wraith!;
+    expect(wraith.groupSlugs).toEqual(['c-tier', 'high-mobility', 'stealth']);
+    expect(wraith.rules.killer_perks.banned).toContain('nowhere_to_hide');
+    expect((await callRaw('mutate_group', { action: 'create', groupSlug: 'stealth' })).isError).toBe(true);
+    expect((await callRaw('mutate_group', { action: 'update', groupSlug: 'stealth', color: 'purple' })).isError).toBe(true);
   });
 
   it('records an exception on the restriction it lifts and reviews what becomes allowed', async () => {

@@ -5,6 +5,7 @@ import {
   mutateComboRule,
   mutateEntityRule,
   mutateKillerSettings,
+  mutateGroup,
   mutateKillerGroups,
   mutatePoolCutoff,
   mutateRuleException,
@@ -337,6 +338,68 @@ describe('mutateCatalogVersion', () => {
     expect(result['manifest.yaml']).toContain('catalog_version: "2026.12.2"');
     expect(result['pool.yaml']).toBe('selected_from_catalog: 2026.12.1\n');
     expect(() => mutateCatalogVersion(workspace(), '2031.1.1', versioned)).toThrow(/not available/);
+  });
+});
+
+describe('mutateGroup', () => {
+  const start = workspace({
+    'groups/assignment.yaml': `# Our tiers\n${GROUPS}\nexclusive:\n  - [s-tier, a-tier] # One tier each\n`,
+  });
+  const path = 'groups/assignment.yaml';
+  const edit = (mutation: Omit<Parameters<typeof mutateGroup>[1], 'action'>, from = start, action: 'create' | 'update' = 'create') =>
+    mutateGroup(from, { action, ...mutation }, catalog);
+
+  it('declares a group without touching the rest of the file', () => {
+    const files = edit({ groupSlug: 'stealth', name: { en: 'Stealth', ja: 'ステルス' }, color: '#a78bfa', notes: 'Hard to see', addKillers: ['the_nurse', 'the_wraith'] });
+    const [before, after] = [start[path]!, files[path]!];
+    const declaration = '  - slug: stealth\n    name:\n      en: Stealth\n      ja: ステルス\n    color: "#a78bfa"\n';
+    expect(after).toContain(declaration);
+    expect(after).toContain('  stealth:\n    - the_nurse\n    - the_wraith\n');
+    expect(after.replace(declaration, '').replace('  stealth:\n    - the_nurse\n    - the_wraith\n', '')).toBe(before);
+    expect(files['groups/stealth.yaml']).toBe('group: stealth\nnotes: Hard to see\n');
+    const { killers, groups } = compile(files);
+    expect(groups.at(-1)).toMatchObject({ slug: 'stealth', name: { en: 'Stealth', ja: 'ステルス' }, color: '#a78bfa', notes: 'Hard to see' });
+    expect(killers.the_nurse!.groupSlugs).toEqual(['s-tier', 'stealth']);
+  });
+
+  it('starts from a workspace without groups', () => {
+    const files = edit({ groupSlug: 'stealth', addKillers: ['the_wraith'] }, workspace());
+    expect(files[path]).toBe('groups:\n  - slug: stealth\n\nassignments:\n  stealth:\n    - the_wraith\n');
+    expect(compile(files).killers.the_wraith!.groupSlugs).toEqual(['stealth']);
+  });
+
+  it('extends the exclusive set of a new tier, and moves its killers there', () => {
+    const files = edit({ groupSlug: 'b-tier', exclusiveWith: ['s-tier', 'a-tier'], addKillers: ['the_nurse'] });
+    expect(files[path]).toContain('- [s-tier, a-tier, b-tier] # One tier each\n');
+    expect(compile(files).killers.the_nurse!.groupSlugs).toEqual(['b-tier']);
+  });
+
+  it('keeps other groups combinable when only some are exclusive', () => {
+    const loose = edit({ groupSlug: 'x' }, edit({ groupSlug: 'stealth', exclusiveWith: ['a-tier'] }));
+    expect(loose[path]).toContain('  - [s-tier, a-tier] # One tier each\n  - [a-tier, stealth]\n');
+    const replaced = edit({ groupSlug: 'stealth', exclusiveWith: ['x', 's-tier'] }, loose, 'update');
+    expect(replaced[path]).toContain('  - [s-tier, a-tier] # One tier each\n  - [x, stealth]\n  - [s-tier, stealth]\n');
+    const cleared = edit({ groupSlug: 'stealth', exclusiveWith: [] }, replaced, 'update');
+    expect(cleared[path]).toBe(edit({ groupSlug: 'x' }, edit({ groupSlug: 'stealth' }))[path]);
+    expect(edit({ groupSlug: 's-tier', exclusiveWith: ['a-tier'] }, start, 'update')).toEqual(start);
+  });
+
+  it('updates only what is passed', () => {
+    const files = edit({ groupSlug: 's-tier', color: '#ef4444', notes: null }, start, 'update');
+    expect(changedLines(start[path]!, files[path]!)).toEqual(['+ color: "#ef4444"']);
+    expect(files).not.toHaveProperty(['groups/s-tier.yaml']);
+    expect(edit({ groupSlug: 's-tier', color: null }, files, 'update')).toEqual(start);
+  });
+
+  it('refuses duplicates, typos and unusable slugs', () => {
+    expect(() => edit({ groupSlug: 's-tier' })).toThrow(/already exists/);
+    expect(() => edit({ groupSlug: 's-teir' }, start, 'update')).toThrow('Did you mean "s-tier"');
+    expect(() => edit({ groupSlug: 'stealth', exclusiveWith: ['s-teir'] })).toThrow('Did you mean "s-tier"');
+    expect(() => edit({ groupSlug: 'stealth', exclusiveWith: ['stealth'] })).toThrow(/exclusive with itself/);
+    expect(() => edit({ groupSlug: 'stealth', addKillers: ['the_wrath'] })).toThrow('Did you mean "the_wraith"');
+    for (const groupSlug of ['assignment', '../evil', 'High Mobility']) {
+      expect(() => edit({ groupSlug })).toThrow(/not a valid group slug/);
+    }
   });
 });
 

@@ -5,6 +5,7 @@ import {
   mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
+  mutateGroup,
   mutateKillerGroups,
   mutateKillerSettings,
   mutatePoolCutoff,
@@ -72,6 +73,31 @@ export const MUTATIONS = {
         .describe('Catalog version the cutoffs were chosen against; content added later stays out until included. null follows the locked catalog.'),
     }),
     apply: (files, patch) => mutatePoolCutoff(files, patch),
+  }),
+  group: define({
+    description:
+      'Create a killer group in groups/assignment.yaml, or change the name, color, notes or exclusive groups of an existing one. A new group restricts nothing yet: add killers here or with mutate_killer_groups, then set its rules with the other mutate_* tools and the scope {"kind": "group", "groupSlug": ...}. Read the existing groups from workspace_status first. Only the fields you pass change; null removes a field.',
+    schema: z.strictObject({
+      action: z.enum(['create', 'update']),
+      groupSlug: z.string().describe('Lowercase words joined by "-", such as "high-mobility". Cannot be changed later.'),
+      name: localizedText.nullable().optional().describe('Display name: text, or a map per language such as {"en": "...", "ja": "..."}.'),
+      color: z
+        .string()
+        .regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i)
+        .nullable()
+        .optional()
+        .describe('Hex color such as "#38bdf8".'),
+      notes: localizedText.nullable().optional().describe('Explanation shown to players, in the same form as name.'),
+      exclusiveWith: slugs
+        .optional()
+        .describe(
+          'Groups a killer cannot combine with this one. Replaces the whole current list; [] allows every combination. For a new tier, name all the other tiers. For a group that cuts across tiers, leave it out.',
+        ),
+      addKillers: slugs
+        .optional()
+        .describe('Killer slugs to add. They keep their other groups, except those exclusive with this one.'),
+    }),
+    apply: (files, mutation) => mutateGroup(files, mutation),
   }),
   killer_groups: define({
     description:
