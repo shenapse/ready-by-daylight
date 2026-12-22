@@ -18,6 +18,20 @@ import type { AppContext, AppDeps, AppEnv } from './types.js';
 
 /** Larger than the biggest bundle `@rbd/core` accepts, with room for base64 or JSON escaping. */
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
+/**
+ * For routes that anyone can call and that take only short forms. Validating a large JSON array can
+ * exhaust the Worker's memory (GHSA-mrhx-c7xc-m3w5), so the size is limited before parsing.
+ */
+const MAX_PUBLIC_BODY_BYTES = 64 * 1024;
+const PUBLIC_FORM_PATHS = ['/api/auth/*', '/api/oauth/*', '/api/public/*'];
+
+const limitBody = (maxSize: number) =>
+  bodyLimit({
+    maxSize,
+    onError: () => {
+      throw new ApiError(413, 'payload_too_large', 'The request body is too large');
+    },
+  });
 
 function errorResponse(error: Error, c: AppContext): Response {
   if (error instanceof ApiError) {
@@ -64,15 +78,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
     await next();
     c.header('Cache-Control', 'no-store');
   });
-  app.use(
-    '/api/*',
-    bodyLimit({
-      maxSize: MAX_BODY_BYTES,
-      onError: () => {
-        throw new ApiError(413, 'payload_too_large', 'The request body is too large');
-      },
-    }),
-  );
+  for (const path of PUBLIC_FORM_PATHS) app.use(path, limitBody(MAX_PUBLIC_BODY_BYTES));
+  app.use('/api/*', limitBody(MAX_BODY_BYTES));
   app.get('/api/health', (c) => c.json({ ok: true }));
   app.route('/api/public', publicRoutes);
   app.route('/api/auth', authRoutes);

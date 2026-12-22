@@ -137,6 +137,10 @@ Protected writes (personal projects and their MCP access, temporary events, orga
 
 - A suspended reviewer or admin keeps their role but loses every `/api/admin` route (`403 account_suspended`), so they cannot lift their own suspension. Suspended admins do not count as the last remaining admin.
 
+### 5.7 Request Size
+
+Bodies are limited to 64 KiB under `/api/auth`, `/api/oauth` and `/api/public`, which anyone can call, and to 12 MiB elsewhere.
+
 ## 6. MCP Surface (`@rbd/mcp`), Remote MCP and Local Tools (`@rbd/sandbox`)
 
 The MCP tools, their queries and mutations, and the JSON-RPC handler live in `@rbd/mcp`, which does no I/O: each host supplies a workspace (`refresh()` and `applyMutation()`) and a server profile (what edits save to, what `diff_workspace` compares against, and whether `mutate_*` tools are offered).

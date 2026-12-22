@@ -1522,6 +1522,37 @@ describe('suspended platform staff', () => {
   });
 });
 
+describe('request size', () => {
+  const padding = (bytes: number) => 'x'.repeat(bytes);
+
+  it('refuses large bodies on routes that anyone can call, before validating them', async () => {
+    const client = new Client();
+    for (const path of ['/api/oauth/register', '/api/public/human-verify', '/api/auth/dev-login']) {
+      const refused = await client.post(path, { padding: padding(65 * 1024) }, 413);
+      expect(refused.error).toBe('payload_too_large');
+    }
+    // Without a Content-Length the limit applies while reading.
+    const stream = new Blob([JSON.stringify({ redirect_uris: ['https://a.example/cb'], padding: padding(65 * 1024) })]).stream();
+    const response = await app.fetch(
+      new Request('http://localhost/api/oauth/register', { method: 'POST', body: stream, duplex: 'half' } as RequestInit),
+      env,
+    );
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM oauth_clients').get()).toEqual({ n: 0 });
+
+    const registration = { redirect_uris: ['https://a.example/cb'], client_name: 'App' };
+    await client.post('/api/oauth/register', { ...registration, grant_types: Array(21).fill('x') }, 400);
+    await client.post('/api/oauth/register', registration, 201);
+  });
+
+  it('still accepts large rulesets from organizers', async () => {
+    const owner = await createOrg();
+    const files = bundle({ 'groups/notes.yaml': `# ${padding(200 * 1024)}\n` });
+    const response = await owner.raw('POST', `${MAIN}/preview`, { body: { files } });
+    expect(response.status).not.toBe(413);
+  });
+});
+
 describe('dev seed', () => {
   it('creates the sample league once', async () => {
     const client = await visitor();
