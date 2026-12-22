@@ -311,6 +311,29 @@ describe('the preview page', () => {
     expect(page({ tab: 'changes' }, { base: null, comparison: null })).toContain(text('workspace.compare.none'));
   });
 
+  it('lists edits of the assignment, the maps, the killer and the pool', () => {
+    const base = { ...files.after };
+    const killerFile = Object.keys(base).find((path) => path.startsWith('killers/'))!;
+    const owner = killerFile.slice('killers/'.length, -'.yaml'.length);
+    const edited = compile({ ...base, [killerFile]: `disabled: true\n${base[killerFile]!.replace(/^disabled:.*\n/m, '')}`, 'pool.yaml': 'disabled_items: [toolbox]\n' });
+    // Before, one killer was not in its group yet.
+    const [joined] = after.ruleset.groups[0]!.killerSlugs;
+    const old = compile({ ...base, 'groups/assignment.yaml': base['groups/assignment.yaml']!.replace(new RegExp(`^\\s*- ${joined}\\b.*\\n`, 'm'), '') }).ruleset;
+    expect(old.groups[0]!.killerSlugs).not.toContain(joined);
+    const html = page(
+      { tab: 'changes' },
+      { preview: { ...preview, ruleset: edited.ruleset }, comparison: { ...comparison, before: old } },
+    );
+    expect(html).toContain(text('studio.rule.killerDisabled'));
+    expect(html).toContain(name(owner));
+    expect(html).toContain(text('studio.rule.pool', { category: text('manage.poolCategory.items') }));
+    expect(html).toContain(text('studio.pool.removed'));
+    expect(html).toContain(text('studio.assignment.added'));
+    // The exceptions for the group make the matchup looser.
+    expect(html).toContain(text('studio.impact.loosened'));
+    expect(html).not.toMatch(/studio\.[a-z]/);
+  });
+
   it('shows players nothing the published page would hide', () => {
     const [group] = after.ruleset.groups;
     const secret = {

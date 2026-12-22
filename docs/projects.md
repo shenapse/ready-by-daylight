@@ -60,7 +60,7 @@ A hotfix only ever changes the published version. Projects and repositories stay
 
 **Preview** on the project page (`/workspace/<project>/preview`) shows the newest version without errors, and says so when newer files have errors.
 
-- **Author view** is for everyone who may see the project. *Overview* and *Health* show what needs attention; *Groups*, *Killers* and *Equipment* show each ruling with the rule behind it, hidden groups included; *Compare* sets killers or group combinations of this version side by side; *Changes* compares it with the previous version without errors, the baseline or the published version.
+- **Author view** is for everyone who may see the project. *Overview* and *Health* show what needs attention; *Groups*, *Killers* and *Equipment* show each ruling with the rule behind it, hidden groups included; *Compare* sets killers or group combinations of this version side by side; *Changes* compares it with the previous version without errors, the baseline or the published version: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect.
 - **Player view** is what the published page would show, under the same visibility settings.
 - Group combinations no killer has are marked *hypothetical*. Exceptions that name a killer are not applied to a combination.
 - The open tab, killer, group and equipment are part of the address. Refreshing loads newer files and keeps them.

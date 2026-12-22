@@ -428,6 +428,68 @@ describe('analyzeChangeImpact', () => {
     expect(rarity.filter(({ rule }) => rule.kind === 'rarity').map(({ change }) => change)).toEqual(['added', 'removed']);
   });
 
+  it('lists a killer under both when one edit bans one thing and allows another', () => {
+    const [swap, ...rest] = analyzeChangeImpact(ruleset, edit('groups/weak.yaml', '[cut_coin]', '[ebony_memento_mori]'), { catalog });
+    expect(rest).toEqual([]);
+    expect(swap).toMatchObject({
+      entries: { added: ['ebony_memento_mori'], removed: ['cut_coin'] },
+      impact: { restricted: ['the_trapper'], relaxed: ['the_trapper'], stillProhibited: [], stillAllowed: [] },
+    });
+  });
+
+  it('covers the group assignment', () => {
+    const next = edit('groups/assignment.yaml', 'mobile: [the_nurse, the_wraith]', 'mobile: [the_nurse, the_oni]');
+    expect(analyzeChangeImpact(withoutProvenance(ruleset), next, { catalog })).toEqual([
+      {
+        file: 'groups/assignment.yaml',
+        layer: 'assignment',
+        change: 'changed',
+        rule: { kind: 'assignment', group: 'mobile' },
+        entries: { added: ['the_oni'], removed: ['the_wraith'] },
+        impact: { restricted: ['the_oni'], relaxed: ['the_wraith'], stillProhibited: [], stillAllowed: [] },
+      },
+    ]);
+    // A group without rules moves nobody's.
+    const idle = edit('groups/assignment.yaml', 'mobile:', 'empty: [the_oni]\n  mobile:');
+    expect(analyzeChangeImpact(ruleset, idle, { catalog })).toMatchObject([{ rule: { group: 'empty' }, impact: { restricted: [], relaxed: [] } }]);
+  });
+
+  it('covers what a killer file says about maps and the killer itself', () => {
+    const before = withoutProvenance(ruleset);
+    const maps = analyzeChangeImpact(before, edit('killers/the_nurse.yaml', 'maps: [coal_tower]', 'maps: [blood_lodge]'), { catalog });
+    expect(maps).toMatchObject([
+      { file: 'killers/the_nurse.yaml', owner: 'the_nurse', change: 'changed', rule: { kind: 'maps' }, entries: { added: ['blood_lodge'], removed: ['coal_tower'] }, impact: { restricted: ['the_nurse'], relaxed: ['the_nurse'] } },
+    ]);
+    const lifted = analyzeChangeImpact(before, edit('killers/the_nurse.yaml', 'maps: [coal_tower]\n', ''), { catalog });
+    expect(lifted).toMatchObject([{ change: 'removed', rule: { kind: 'maps' }, impact: { restricted: [], relaxed: ['the_nurse'] } }]);
+
+    const disabled = analyzeChangeImpact(before, edit('killers/the_nurse.yaml', 'maps:', 'disabled: true\nmaps:'), { catalog });
+    expect(disabled).toMatchObject([{ change: 'added', rule: { kind: 'killer_disabled' }, impact: { restricted: ['the_nurse'] } }]);
+  });
+
+  it('never takes a hotfix for something the files say', () => {
+    const hotfix = { disabledKillers: ['the_nurse'], bannedMaps: ['coal_tower'], reason: 'Bug' };
+    expect(analyzeChangeImpact(withoutProvenance(compile(FILES, { hotfix })), ruleset, { catalog })).toEqual([]);
+  });
+
+  it('covers the pool, apart from content the reference could not know', () => {
+    const pool = (text: string) => compile({ ...FILES, 'pool.yaml': text });
+    const changes = analyzeChangeImpact(pool('disabled_perks: [lithe]\n'), pool('disabled_perks: [dead_hard]\ndisabled_killers: [the_oni]\n'), { catalog });
+    expect(changes.map(({ file, layer, change, rule, entries }) => [file, layer, change, rule, entries])).toEqual([
+      ['pool.yaml', 'pool', 'removed', { kind: 'pool', category: 'killers' }, { added: [], removed: ['the_oni'] }],
+      ['pool.yaml', 'pool', 'added', { kind: 'pool', category: 'perks' }, { added: ['lithe'], removed: [] }],
+      ['pool.yaml', 'pool', 'removed', { kind: 'pool', category: 'perks' }, { added: [], removed: ['dead_hard'] }],
+    ]);
+    expect(changes[0]!.impact.restricted).toEqual(['the_oni']);
+    // Most killers had it banned already.
+    expect(changes[2]!.impact.restricted).toEqual(['the_nurse', 'the_trapper']);
+    expect(changes[2]!.impact.stillProhibited).toContain('the_blight');
+
+    const newer = { ...catalog, perks: { ...catalog.perks, lithe: { ...catalog.perks.lithe!, catalogSince: '9999.12' } } };
+    const old = { ...ruleset };
+    expect(analyzeChangeImpact(old, pool('disabled_perks: [lithe]\n'), { catalog: newer })).toEqual([]);
+  });
+
   it('is empty for the same rules', () => {
     expect(analyzeChangeImpact(ruleset, ruleset, { catalog })).toEqual([]);
     const compiled = compile(sample);

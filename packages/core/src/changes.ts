@@ -1,17 +1,24 @@
 import { type GameCatalog, getCatalog } from '@rbd/catalog';
 import { type AuthoredFile, authoredFiles, type AuthoredRestriction, exceptionsIn } from './authored.js';
+import { addedAfter } from './catalog-lock.js';
+import type { RuledCategory } from './compare-targets.js';
 import { entitiesOf } from './entities.js';
+import { ASSIGNMENT_PATH, POOL_PATH } from './paths.js';
+import { pooledEntities } from './pool.js';
 import { limitValues, type ReviewLimitKind } from './review.js';
 import { COMBO_KINDS, type ComboKind } from './scope.js';
-import type {
-  CompiledKiller,
-  CompiledRuleset,
-  EffectiveRules,
-  EffectiveScope,
-  ExceptionTarget,
-  RuleBlock,
-  RuleCategory,
-  TeamConstraintValues,
+import {
+  type CompiledKiller,
+  type CompiledRuleset,
+  type EffectiveRules,
+  type EffectiveScope,
+  type ExceptionTarget,
+  POOL_CATEGORIES,
+  type PoolCategory,
+  RULE_CATEGORIES,
+  type RuleBlock,
+  type RuleCategory,
+  type TeamConstraintValues,
 } from './types.js';
 import { comboKey, compareStrings, coversMatchup, lookup, sortedRecord, statusIndex } from './util.js';
 
@@ -24,9 +31,21 @@ import { comboKey, compareStrings, coversMatchup, lookup, sortedRecord, statusIn
 export type AuthoredRule =
   | AuthoredRestriction
   | { kind: 'exception'; restriction: AuthoredRestriction; target: ExceptionTarget; slug?: string }
-  | { kind: 'limit'; limit: ReviewLimitKind; key?: string };
+  | { kind: 'limit'; limit: ReviewLimitKind; key?: string }
+  /** Which killers `groups/assignment.yaml` puts in a group. */
+  | { kind: 'assignment'; group: string }
+  /** The list of maps in a killer's file. */
+  | { kind: 'maps' }
+  /** `disabled: true` in a killer's file. */
+  | { kind: 'killer_disabled' }
+  /** What `pool.yaml` leaves out: `added` came back into the pool, `removed` left it. */
+  | { kind: 'pool'; category: PoolCategory };
 
-/** What became of the killers a rule covers. For a limit, `restricted` is tighter and `relaxed` looser. */
+/**
+ * What became of the killers a rule covers. For a limit, `restricted` is tighter and `relaxed` looser.
+ * A killer is in both when the change bans one thing and allows another, and in the `still` lists only
+ * when nothing changed for it.
+ */
 export interface ChangeImpact {
   /** Something the rule concerns was allowed and no longer is. */
   restricted: string[];
@@ -40,13 +59,13 @@ export interface ChangeImpact {
 
 export interface AuthoredChange {
   file: string;
-  layer: AuthoredFile['layer'];
+  layer: AuthoredFile['layer'] | 'assignment' | 'pool';
   /** The group or killer whose file it is in. */
   owner?: string;
-  /** `changed`: a whitelist with other entries, or a limit with another value. */
+  /** `changed`: a list with other entries, or a limit with another value. */
   change: 'added' | 'removed' | 'changed';
   rule: AuthoredRule;
-  /** For whitelists: entries added to and removed from it. */
+  /** For whitelists, map lists, assignments and the pool: what was added and removed. */
   entries?: { added: string[]; removed: string[] };
   /** For limits. `null`: the file sets none. */
   values?: { before: number | null; after: number | null };
@@ -57,7 +76,7 @@ export interface ChangeImpactOptions {
   catalog?: GameCatalog;
 }
 
-/** Every edited rule of general, group and killer files. `before` needs no provenance. */
+/** Every edited rule of the pool, the group assignment, and general, group and killer files. `before` needs no provenance. */
 export function analyzeChangeImpact(
   before: CompiledRuleset,
   after: CompiledRuleset,
@@ -68,10 +87,15 @@ export function analyzeChangeImpact(
   for (const file of authoredFiles(after)) files.set(file.file, { ...files.get(file.file), after: file });
   const context: Context = { before, after, catalog };
 
-  return [...files.values()].flatMap((versions) => {
-    const { file, layer, slug: owner } = (versions.after ?? versions.before)!;
-    return fileChanges(context, versions).map((change) => ({ file, layer, ...(owner !== undefined && { owner }), ...change }));
-  });
+  return [
+    ...poolChanges(context).map((change): AuthoredChange => ({ file: POOL_PATH, layer: 'pool', ...change })),
+    ...assignmentChanges(context).map((change): AuthoredChange => ({ file: ASSIGNMENT_PATH, layer: 'assignment', ...change })),
+    ...[...files.values()].flatMap((versions) => {
+      const { file, layer, slug: owner } = (versions.after ?? versions.before)!;
+      const changes = [...(layer === 'killer' ? killerFileChanges(context, owner!) : []), ...fileChanges(context, versions)];
+      return changes.map((change) => ({ file, layer, ...(owner !== undefined && { owner }), ...change }));
+    }),
+  ];
 }
 
 interface Context {
@@ -86,6 +110,87 @@ interface Versions {
 }
 
 type FileChange = Omit<AuthoredChange, 'file' | 'layer' | 'owner'>;
+
+const listChange = (before: readonly string[], after: readonly string[]) => {
+  const [was, now] = [new Set(before), new Set(after)];
+  return { added: after.filter((slug) => !was.has(slug)), removed: before.filter((slug) => !now.has(slug)) };
+};
+
+const POOL_RULES: Record<Exclude<PoolCategory, 'killers'>, readonly RuledCategory[]> = {
+  perks: ['survivor_perks', 'killer_perks'],
+  items: ['survivor_items'],
+  addons: ['survivor_item_addons', 'killer_power_addons'],
+  offerings: ['survivor_offerings', 'killer_offerings'],
+  maps: ['maps'],
+};
+
+function poolChanges(context: Context): FileChange[] {
+  const { before, after, catalog } = context;
+  const playable = playableKillers(after);
+  return POOL_CATEGORIES.flatMap((category) => {
+    // Content that the reference's catalog did not have yet neither left the pool nor came back.
+    const known = new Set(pooledEntities(catalog)[category].filter((entity) => !addedAfter(entity, before.catalogVersion)).map(({ slug }) => slug));
+    const { added: left, removed: returned } = listChange(before.pool.outOfPool[category], after.pool.outOfPool[category]);
+    return ([['added', returned], ['removed', left]] as const).flatMap(([change, all]): FileChange[] => {
+      const slugs = all.filter((slug) => known.has(slug));
+      if (slugs.length === 0) return [];
+      const impact = category === 'killers' ? availabilityImpact(context, slugs) : entityImpact(context, playable, POOL_RULES[category], slugs);
+      return [{ change, rule: { kind: 'pool', category }, entries: { added: [], removed: [], [change]: slugs }, impact }];
+    });
+  });
+}
+
+function assignmentChanges(context: Context): FileChange[] {
+  const [was, now] = [context.before, context.after].map(({ groups }) => new Map(groups.map(({ slug, killerSlugs }) => [slug, killerSlugs]))) as [Map<string, string[]>, Map<string, string[]>];
+  const playable = new Set(playableKillers(context.after));
+  return [...new Set([...now.keys(), ...was.keys()])].flatMap((group): FileChange[] => {
+    const entries = listChange(was.get(group) ?? [], now.get(group) ?? []);
+    const moved = [...entries.added, ...entries.removed];
+    if (moved.length === 0) return [];
+    const impact = scopeImpact(context, moved.filter((killer) => playable.has(killer)));
+    return [{ change: 'changed', rule: { kind: 'assignment', group }, entries, impact }];
+  });
+}
+
+/** What a killer's file says about the killer itself, apart from the rules of its matchup. */
+function killerFileChanges(context: Context, slug: string): FileChange[] {
+  const { before, after } = context;
+  const [was, now] = [lookup(before.killers, slug), lookup(after.killers, slug)];
+  if (!was || !now || was.status === 'out_of_pool' || now.status === 'out_of_pool') return [];
+  const changes: FileChange[] = [];
+
+  const [off, turnedOff] = [disabledByFile(before, was), disabledByFile(after, now)];
+  if (off !== turnedOff) {
+    changes.push({ change: turnedOff ? 'added' : 'removed', rule: { kind: 'killer_disabled' }, impact: availabilityImpact(context, [slug]) });
+  }
+
+  if (was.mapsRestricted || now.mapsRestricted) {
+    // A listed map that the pool or a hotfix takes away looks like one that is not listed.
+    const hidden = new Set([before, after].flatMap(({ pool, hotfix }) => [...pool.outOfPool.maps, ...(hotfix?.bannedMaps ?? [])]));
+    const listed = ({ mapsRestricted, maps }: CompiledKiller) => (mapsRestricted ? maps.allowed.filter((map) => !hidden.has(map)) : []);
+    const entries = listChange(listed(was), listed(now));
+    if (was.mapsRestricted !== now.mapsRestricted || entries.added.length + entries.removed.length > 0) {
+      const same = was.mapsRestricted === now.mapsRestricted;
+      const concerned = same ? [...entries.added, ...entries.removed] : Object.keys(context.catalog.maps);
+      changes.push({
+        change: same ? 'changed' : now.mapsRestricted ? 'added' : 'removed',
+        rule: { kind: 'maps' },
+        entries,
+        impact: entityImpact(context, now.status === 'allowed' ? [slug] : [], ['maps'], concerned),
+      });
+    }
+  }
+  return changes;
+}
+
+/** Without provenance, a killer that a hotfix disables counts as disabled by the hotfix alone. */
+function disabledByFile({ hotfix }: CompiledRuleset, { killerSlug, status, provenance }: CompiledKiller): boolean {
+  if (status !== 'banned') return false;
+  return provenance?.checks?.some(({ kind }) => kind === 'killer_disabled') ?? !hotfix?.disabledKillers?.includes(killerSlug);
+}
+
+const playableKillers = ({ killers }: CompiledRuleset): string[] =>
+  Object.values(killers).filter(({ status }) => status === 'allowed').map(({ killerSlug }) => killerSlug);
 
 function fileChanges(context: Context, versions: Versions): FileChange[] {
   const changes: FileChange[] = [];
@@ -144,7 +249,7 @@ function blockChanges(
   now: RuleBlock | undefined,
 ): FileChange[] {
   const changes: FileChange[] = [];
-  const impact = (slugs: readonly string[]) => entityImpact(context, covered, category, slugs);
+  const impact = (slugs: readonly string[]) => entityImpact(context, covered, [category], slugs);
 
   const bans = [was, now].map((block) => new Set((block?.blacklist ?? []).map(({ slug }) => slug))) as [Set<string>, Set<string>];
   for (const { change, key: slug } of keyChanges(...bans)) {
@@ -193,7 +298,7 @@ function exceptionChanges(context: Context, versions: Versions, covered: readonl
     const impact =
       restriction.kind === 'combo'
         ? comboImpact(context, killers, restriction.comboKind, restriction.perks)
-        : entityImpact(context, killers, restriction.category, slug !== undefined ? [slug] : restriction.kind === 'rarity' ? ofRarity(context.catalog, restriction.category, restriction.rarity) : []);
+        : entityImpact(context, killers, [restriction.category], slug !== undefined ? [slug] : restriction.kind === 'rarity' ? ofRarity(context.catalog, restriction.category, restriction.rarity) : []);
     return { change, rule: { kind: 'exception', restriction, target, ...(slug !== undefined && { slug }) }, impact };
   });
 }
@@ -212,37 +317,71 @@ const ofRarity = (catalog: GameCatalog, category: RuleCategory, rarity: string):
 
 // --- Impact ------------------------------------------------------------------
 
-/** Sorts killers by what `judge` says happened to them; `undefined` when nothing the rule concerns applies to them. */
-function classify(killers: readonly string[], judge: (killer: string) => keyof ChangeImpact | undefined): ChangeImpact {
+type Outcome = keyof ChangeImpact;
+
+/** Sorts killers by what `judge` says happened to them; nothing when nothing the rule concerns applies to them. */
+function classify(killers: readonly string[], judge: (killer: string) => Iterable<Outcome>): ChangeImpact {
   const impact: ChangeImpact = { restricted: [], relaxed: [], stillProhibited: [], stillAllowed: [] };
-  for (const killer of killers) {
-    const outcome = judge(killer);
-    if (outcome) impact[outcome].push(killer);
-  }
+  for (const killer of killers) for (const outcome of notable(judge(killer))) impact[outcome].push(killer);
   return impact;
 }
 
-const outcomeOf = (was: boolean, now: boolean): keyof ChangeImpact =>
-  was ? (now ? 'stillAllowed' : 'restricted') : now ? 'relaxed' : 'stillProhibited';
+const outcomeOf = (was: boolean, now: boolean): Outcome => (was ? (now ? 'stillAllowed' : 'restricted') : now ? 'relaxed' : 'stillProhibited');
 
-const OUTCOMES: (keyof ChangeImpact)[] = ['restricted', 'relaxed', 'stillProhibited', 'stillAllowed'];
+/** Whatever changes for a killer outweighs what does not. */
+function notable(all: Iterable<Outcome>): Outcome[] {
+  const outcomes = new Set(all);
+  const changed = (['restricted', 'relaxed'] as const).filter((outcome) => outcomes.has(outcome));
+  if (changed.length > 0) return changed;
+  const unchanged = (['stillProhibited', 'stillAllowed'] as const).find((outcome) => outcomes.has(outcome));
+  return unchanged ? [unchanged] : [];
+}
 
-/** With several entities, one that changes for a killer outweighs those that do not. */
-function entityImpact({ before, after }: Context, killers: readonly string[], category: RuleCategory, slugs: readonly string[]): ChangeImpact {
+const rulesOf = (killer: CompiledKiller | undefined, category: RuledCategory): EffectiveRules | undefined =>
+  category === 'maps' ? killer?.maps : killer?.rules[category];
+
+function entityImpact({ before, after }: Context, killers: readonly string[], categories: readonly RuledCategory[], slugs: readonly string[]): ChangeImpact {
+  return classify(killers, (killer) =>
+    categories.flatMap((category) => {
+      const was = statusIndex(rulesOf(lookup(before.killers, killer), category));
+      const now = statusIndex(rulesOf(lookup(after.killers, killer), category));
+      return slugs.filter((slug) => was.has(slug) || now.has(slug)).map((slug) => outcomeOf(was.get(slug) === 'allowed', now.get(slug) === 'allowed'));
+    }),
+  );
+}
+
+/** Whether the killers themselves can be played. */
+const availabilityImpact = ({ before, after }: Context, killers: readonly string[]): ChangeImpact =>
+  classify(killers, (killer) => [outcomeOf(lookup(before.killers, killer)?.status === 'allowed', lookup(after.killers, killer)?.status === 'allowed')]);
+
+/** Everything that differs in the matchups of the killers, maps apart: groups have none. */
+function scopeImpact({ before, after }: Context, killers: readonly string[]): ChangeImpact {
   return classify(killers, (killer) => {
-    const was = statusIndex(lookup(before.killers, killer)?.rules[category]);
-    const now = statusIndex(lookup(after.killers, killer)?.rules[category]);
-    const outcomes = new Set(
-      slugs.filter((slug) => was.has(slug) || now.has(slug)).map((slug) => outcomeOf(was.get(slug) === 'allowed', now.get(slug) === 'allowed')),
-    );
-    return OUTCOMES.find((outcome) => outcomes.has(outcome));
+    const [was, now] = [lookup(before.killers, killer), lookup(after.killers, killer)];
+    if (!was || !now) return [];
+    const outcomes: Outcome[] = RULE_CATEGORIES.flatMap((category) => {
+      const [old, next] = [statusIndex(was.rules[category]), statusIndex(now.rules[category])];
+      return [...new Set([...old.keys(), ...next.keys()])].map((slug) => outcomeOf(old.get(slug) === 'allowed', next.get(slug) === 'allowed'));
+    });
+    for (const kind of COMBO_KINDS) {
+      const [old, next] = [was, now].map((scope) => new Set(scope[kind].map(({ perks }) => comboKey(perks)))) as [Set<string>, Set<string>];
+      for (const key of new Set([...old, ...next])) outcomes.push(outcomeOf(!old.has(key), !next.has(key)));
+    }
+    const perks = [was, now].flatMap(({ teamConstraints }) => Object.keys(teamConstraints.perkRepetitionOverrides));
+    const [old, next] = [was, now].map(({ teamConstraints }) => limitValues(teamConstraints, perks)) as [ReturnType<typeof limitValues>, ReturnType<typeof limitValues>];
+    for (const id of new Set([...old.keys(), ...next.keys()])) {
+      const [from, to] = [old.get(id)?.value ?? Infinity, next.get(id)?.value ?? Infinity];
+      if (from !== to) outcomes.push(to < from ? 'restricted' : 'relaxed');
+    }
+    // Among everything a killer faces, what stayed the same says nothing about the move.
+    return outcomes.filter((outcome) => outcome === 'restricted' || outcome === 'relaxed');
   });
 }
 
 function comboImpact({ before, after }: Context, killers: readonly string[], kind: ComboKind, perks: readonly string[]): ChangeImpact {
   const key = comboKey(perks);
   const allowed = (scope: EffectiveScope | undefined) => !scope?.[kind].some((combo) => comboKey(combo.perks) === key);
-  return classify(killers, (killer) => outcomeOf(allowed(lookup(before.killers, killer)), allowed(lookup(after.killers, killer))));
+  return classify(killers, (killer) => [outcomeOf(allowed(lookup(before.killers, killer)), allowed(lookup(after.killers, killer)))]);
 }
 
 function limitImpact({ before, after }: Context, killers: readonly string[], id: string, key: string | undefined): ChangeImpact {
@@ -251,7 +390,7 @@ function limitImpact({ before, after }: Context, killers: readonly string[], id:
   return classify(killers, (killer) => {
     const [was, now] = [effective(lookup(before.killers, killer)), effective(lookup(after.killers, killer))];
     // An unchanged limit is decided by a stricter one elsewhere.
-    return now < was ? 'restricted' : now > was ? 'relaxed' : 'stillProhibited';
+    return [now < was ? 'restricted' : now > was ? 'relaxed' : 'stillProhibited'];
   });
 }
 

@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact } from '@rbd/core';
+import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { PublicationReviewPanel } from '../PublicationReview';
 import { RulesetDiffView } from '../RulesetDiffView';
 import { Badge, Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
 
 const SHOWN = 30;
+/** Longer lists of entries are folded. */
+const LISTED = 24;
 
 /** What the files changed since the reference, and what that amounts to for each killer. */
 export function ChangesTab(): React.JSX.Element {
@@ -64,7 +66,15 @@ function impactLabels({ change, rule }: AuthoredChange): [keyof ChangeImpact, st
       ['stillProhibited', 'studio.impact.overruled'],
     ];
   }
-  const loosens = (rule.kind === 'exception') === (change === 'added');
+  // A move between groups may change bans, combinations and limits alike.
+  if (rule.kind === 'assignment') {
+    return [
+      ['restricted', 'studio.impact.tightened'],
+      ['relaxed', 'studio.impact.loosened'],
+    ];
+  }
+  // Exceptions and the pool permit; every other rule restricts.
+  const loosens = (rule.kind === 'exception' || rule.kind === 'pool') === (change === 'added');
   return [
     ['restricted', 'studio.impact.newlyBanned'],
     ['relaxed', 'studio.impact.newlyAllowed'],
@@ -80,16 +90,69 @@ const IMPACT_TONES: Record<keyof ChangeImpact, string> = {
   stillAllowed: 'text-slate-400',
 };
 
+/** What was added to or removed from a list, folded when it is long: a pool cutoff may move hundreds. */
+function Entries({ rule, side, slugs }: { rule: AuthoredChange['rule']; side: 'added' | 'removed'; slugs: string[] }): React.JSX.Element | null {
+  const { t } = useI18n();
+  if (slugs.length === 0) return null;
+  if (rule.kind === 'assignment' || (rule.kind === 'pool' && rule.category === 'killers')) {
+    return (
+      <div className="flex flex-wrap items-start gap-1">
+        <span className="pt-1 text-slate-400">{t(rule.kind === 'pool' ? `studio.pool.${side}` : `studio.assignment.${side}`)}</span>
+        <FoldedKillers slugs={slugs} />
+      </div>
+    );
+  }
+  const categoryOf = (slug: string): RuledCategory | undefined =>
+    rule.kind === 'whitelist' ? rule.category : rule.kind === 'maps' ? 'maps' : rule.kind === 'pool' ? pooledRuleCategory(rule.category, slug) : undefined;
+  const chips = slugs.map((slug) => {
+    const category = categoryOf(slug);
+    return category && <EntityChip key={slug} category={category} slug={slug} tone={side === 'added' ? 'allowed' : 'banned'} />;
+  });
+  const label =
+    rule.kind === 'pool'
+      ? t(`studio.pool.${side}`)
+      : t(`studio.whitelist.${side}`, { category: categoryLabel(t, rule.kind === 'whitelist' ? rule.category : 'maps') });
+  if (slugs.length <= LISTED) {
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-slate-400">{label}</span>
+        {chips}
+      </div>
+    );
+  }
+  return (
+    <details>
+      <summary className="cursor-pointer font-semibold text-sky-300 hover:text-sky-200">
+        {label} {slugs.length}
+      </summary>
+      <div className="flex flex-wrap gap-1 pt-1.5">{chips}</div>
+    </details>
+  );
+}
+
 function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
   const { t } = useI18n();
-  const { nameOf, killerName } = usePreview();
+  const { nameOf, killerName, groupName } = usePreview();
   const restrictionLabel = useRestrictionLabel();
   const targetLabel = useTargetLabel();
   const limitLabel = useLimitLabel();
   const { file, layer, owner, rule, entries, values, impact } = change;
   const label = () => {
     if (rule.kind === 'limit') return limitLabel(rule.limit, rule.key);
-    if (rule.kind !== 'exception') return restrictionLabel(rule);
+    switch (rule.kind) {
+      case 'assignment':
+        return t('studio.rule.assignment', { group: groupName(rule.group) });
+      case 'maps':
+        return t('studio.rule.maps');
+      case 'killer_disabled':
+        return t('studio.rule.killerDisabled');
+      case 'pool':
+        return t('studio.rule.pool', { category: t(`manage.poolCategory.${rule.category}`) });
+      case 'exception':
+        break;
+      default:
+        return restrictionLabel(rule);
+    }
     const { restriction, slug, target } = rule;
     const entity = slug !== undefined && restriction.kind !== 'combo' && restriction.kind !== 'blacklist' ? `${nameOf(restriction.category, slug)} — ` : '';
     return `${entity}${t('manage.exceptionFor', { target: targetLabel(target) })} (${restrictionLabel(restriction)})`;
@@ -111,19 +174,7 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
         )}
         <span className="font-mono text-[11px] text-slate-500">{file}</span>
       </div>
-      {rule.kind === 'whitelist' &&
-        entries &&
-        (['added', 'removed'] as const).map(
-          (side) =>
-            entries[side].length > 0 && (
-              <div key={side} className="flex flex-wrap items-center gap-1">
-                <span className="text-slate-400">{t(`studio.whitelist.${side}`, { category: categoryLabel(t, rule.category) })}</span>
-                {entries[side].map((slug) => (
-                  <EntityChip key={slug} category={rule.category} slug={slug} tone={side === 'added' ? 'allowed' : 'banned'} />
-                ))}
-              </div>
-            ),
-        )}
+      {entries && (['added', 'removed'] as const).map((side) => <Entries key={side} rule={rule} side={side} slugs={entries[side]} />)}
       {lines.length === 0 ? (
         <p className="text-slate-500">{t('studio.impact.none')}</p>
       ) : (

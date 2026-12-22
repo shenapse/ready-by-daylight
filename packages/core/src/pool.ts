@@ -24,7 +24,8 @@ interface PooledEntity {
   catalogSince?: string;
 }
 
-const pooledEntities = (catalog: GameCatalog): Record<PoolCategory, PooledEntity[]> => ({
+/** Everything the pool can hold or leave out. */
+export const pooledEntities = (catalog: GameCatalog): Record<PoolCategory, PooledEntity[]> => ({
   killers: Object.values(catalog.killers),
   perks: Object.values(catalog.perks),
   items: Object.values(catalog.items),

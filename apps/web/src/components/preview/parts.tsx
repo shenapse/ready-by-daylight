@@ -1,14 +1,16 @@
 import React from 'react';
 import { getCatalog, type EntityCategory } from '@rbd/catalog';
-import type {
-  AuthoredRestriction,
-  ComboKind,
-  ExceptionTarget,
-  ReviewLimitKind,
-  RuledCategory,
-  RuleException,
-  RuleStatus,
-  ScopeRules,
+import {
+  type AuthoredRestriction,
+  COMBO_CATEGORIES,
+  type ComboKind,
+  type ExceptionTarget,
+  type PoolCategory,
+  type ReviewLimitKind,
+  type RuledCategory,
+  type RuleException,
+  type RuleStatus,
+  type ScopeRules,
 } from '@rbd/core';
 import { AlertTriangle, Info, type LucideIcon, OctagonAlert } from 'lucide-react';
 import { useI18n } from '../../i18n';
@@ -26,18 +28,31 @@ export const categoryLabel = (t: Translate, category: RuledCategory): string =>
 export const entityCategoryOf = (category: RuledCategory): EntityCategory =>
   category === 'maps' ? 'map' : RULE_CATEGORY_INFO[category].entityCategory;
 
+/** The rules a pooled entity falls under; `undefined` for killers. */
+export function pooledRuleCategory(category: PoolCategory, slug: string): RuledCategory | undefined {
+  const catalog = getCatalog();
+  switch (category) {
+    case 'killers':
+      return undefined;
+    case 'maps':
+      return 'maps';
+    case 'items':
+      return 'survivor_items';
+    case 'addons':
+      return Object.hasOwn(catalog.powerAddons, slug) ? 'killer_power_addons' : 'survivor_item_addons';
+    case 'perks':
+      return catalog.perks[slug]?.role === 'killer' ? 'killer_perks' : 'survivor_perks';
+    case 'offerings':
+      return catalog.offerings[slug]?.role === 'killer' ? 'killer_offerings' : 'survivor_offerings';
+  }
+}
+
 const COMBO_LABELS: Record<ComboKind, string> = {
   survivorCombos: 'review.comboKind.survivor',
   survivorTeamCombos: 'review.comboKind.survivor_team',
   killerCombos: 'review.comboKind.killer',
 };
 export const comboLabel = (t: Translate, kind: ComboKind): string => t(COMBO_LABELS[kind]);
-
-export const COMBO_CATEGORY: Record<ComboKind, RuledCategory> = {
-  survivorCombos: 'survivor_perks',
-  survivorTeamCombos: 'survivor_perks',
-  killerCombos: 'killer_perks',
-};
 
 /** A killer's name and portrait; opens the killer. */
 export function KillerChip({ slug, note, muted = false }: { slug: string; note?: React.ReactNode; muted?: boolean }): React.JSX.Element {
@@ -187,7 +202,7 @@ export function ComboChips({ kind, perks, tone }: { kind: ComboKind; perks: read
       {perks.map((perk, index) => (
         <React.Fragment key={perk}>
           {index > 0 && <span className="text-slate-500">+</span>}
-          <EntityChip category={COMBO_CATEGORY[kind]} slug={perk} tone={tone} />
+          <EntityChip category={COMBO_CATEGORIES[kind]} slug={perk} tone={tone} />
         </React.Fragment>
       ))}
     </span>
@@ -216,7 +231,7 @@ export function useRestrictionLabel(): (restriction: AuthoredRestriction) => str
   const { nameOf } = usePreview();
   return (restriction) => {
     if (restriction.kind === 'combo') {
-      const names = restriction.perks.map((perk) => nameOf(COMBO_CATEGORY[restriction.comboKind], perk)).join(' + ');
+      const names = restriction.perks.map((perk) => nameOf(COMBO_CATEGORIES[restriction.comboKind], perk)).join(' + ');
       return t('studio.rule.combo', { kind: comboLabel(t, restriction.comboKind), names });
     }
     const category = categoryLabel(t, restriction.category);
