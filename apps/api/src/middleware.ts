@@ -204,6 +204,10 @@ export async function requirePlatformRole(
   ...roles: PlatformRole[]
 ): Promise<UserRow> {
   const user = await requireUser(c);
+  // A suspension ends every platform power, including the one to lift it.
+  if (user.suspended_at !== null) {
+    throw new ApiError(403, 'account_suspended', 'This account is suspended');
+  }
   if (!roles.includes(user.platform_role)) {
     throw new ApiError(403, 'forbidden', `Requires platform role: ${roles.join(' or ')}`);
   }

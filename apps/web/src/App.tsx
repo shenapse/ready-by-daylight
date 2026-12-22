@@ -23,12 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import { HumanGate } from './components/HumanGate';
+import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
 import { parsePreviewSearch } from './lib/projectPreview';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
+import { PrivacyPage, TermsPage } from './pages/LegalPage';
 import { OrganizerPage } from './pages/OrganizerPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
 import { ProjectPage } from './pages/ProjectPage';
@@ -70,8 +72,8 @@ function AppShell(): React.JSX.Element {
 
   const showSandboxNav = sandbox.active || pathname.startsWith('/sandbox');
   const showAdminNav =
-    auth.user?.platformRole === 'admin' ||
-    auth.user?.platformRole === 'reviewer' ||
+    (!auth.user?.suspendedAt &&
+      (auth.user?.platformRole === 'admin' || auth.user?.platformRole === 'reviewer')) ||
     pathname.startsWith('/admin');
 
   const navItems = [
@@ -237,9 +239,11 @@ function AppShell(): React.JSX.Element {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-3 py-5 pb-24 sm:px-5 md:pb-10">
+      <main className="mx-auto max-w-7xl px-3 py-5 pb-10 sm:px-5">
         <Outlet />
       </main>
+
+      <SiteFooter />
 
       {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<768px) */}
       <nav
@@ -408,6 +412,18 @@ const adminRoute = createRoute({
   component: AdminPage,
 });
 
+const privacyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/privacy',
+  component: PrivacyPage,
+});
+
+const termsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/terms',
+  component: TermsPage,
+});
+
 const routeTree = rootRoute.addChildren([
   crafterRoute,
   explorerRoute,
@@ -422,6 +438,8 @@ const routeTree = rootRoute.addChildren([
   sharedPreviewRoute,
   oauthConsentRoute,
   adminRoute,
+  privacyRoute,
+  termsRoute,
 ]);
 
 export const router = createRouter({

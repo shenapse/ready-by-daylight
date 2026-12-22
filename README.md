@@ -133,12 +133,28 @@ git clone --depth 1 https://github.com/shenapse/dbd-assets.git ../dbd-assets
 pnpm assets:sync --from-dir ../dbd-assets   # add --dry-run to preview
 ```
 
-Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` to include them. Survivors, maps and event-only entities are skipped.
+Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` to include them. Survivors, maps and event-only entities are skipped. The production site uses the game's icons, so a deployment without them is refused (below).
 
 The sync also copies each Killer's full-body portrait to `killers/portrait/`, cropping its transparent margins. Build Sheets show it left of the build: beside a Solo Killer build, or beside a Solo Survivor or Survivor Squad build that names the Killer faced. Without the portrait, the sheet keeps its plain layout.
+
+---
+
+### 7. Deploy
+
+```bash
+pnpm run deploy:production
+```
+
+This builds the web app, checks that the build includes the game icons and that `apps/api/wrangler.jsonc` names a real D1 database, and only then runs `wrangler deploy`. `pnpm --filter @rbd/api run deploy` does the same. Do not run `wrangler deploy` alone: it uploads whatever is in `apps/web/dist`.
+
+GitHub Actions runs the type check, i18n check, tests, build and a deployment dry run for every pull request and push to `main`. It does not deploy.
+
+The terms and the privacy policy are `apps/web/src/legal/<document>.<locale>.md`. Update them when the data the site stores changes. The contact address is in `apps/web/src/lib/site.ts`.
 
 ---
 
 ## License
 
 [MIT](LICENSE)
+
+Ready by Daylight is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Behaviour Interactive Inc. *Dead by Daylight*, its names and its images belong to Behaviour Interactive Inc. and their respective owners, and the MIT license does not cover them.

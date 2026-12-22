@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ShieldCheck, ShieldAlert, Loader2 } from 'lucide-react';
+import { Loader2, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { CLOUDFLARE_DUMMY_TOKEN, CLOUDFLARE_TEST_SITE_KEY } from '../lib/api';
+import { CLOUDFLARE_DUMMY_TOKEN } from '../lib/api';
 import { useApp } from '../lib/context';
+import { humanGateMode, type HumanGateProblem } from '../lib/humanGate';
 
 declare global {
   interface Window {
@@ -14,7 +15,6 @@ declare global {
           theme?: 'dark' | 'light' | 'auto';
           callback: (token: string) => void;
           'error-callback'?: () => void;
-          'expired-callback'?: () => void;
         },
       ) => string;
       remove?: (widgetId: string) => void;
@@ -31,87 +31,95 @@ const TURNSTILE_SCRIPT_ID = 'rbd-turnstile-script';
 
 export function HumanGate({ compact = false, onVerified }: HumanGateProps): React.JSX.Element {
   const { t } = useI18n();
-  const { human, verifyHumanToken } = useApp();
+  const { human, verifyHumanToken, refreshHumanStatus } = useApp();
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [widgetFailed, setWidgetFailed] = useState(false);
+  const [problem, setProblem] = useState<HumanGateProblem | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const widgetContainerRef = useRef<HTMLDivElement | null>(null);
-  const widgetIdRef = useRef<string | null>(null);
 
-  const isTestOrLocal =
-    !human.siteKey || human.siteKey === CLOUDFLARE_TEST_SITE_KEY || widgetFailed;
+  const mode = humanGateMode(human, problem);
+  const showsWidget = mode === 'widget' && !human.verified;
 
   const submitToken = async (token: string) => {
     setSubmitting(true);
-    setError(null);
+    setProblem(null);
     try {
       await verifyHumanToken(token);
       onVerified?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification failed');
+    } catch {
+      // A token works once, so another attempt needs a new challenge.
+      setProblem('rejected');
     } finally {
       setSubmitting(false);
     }
   };
 
-  useEffect(() => {
-    if (human.verified || isTestOrLocal || typeof window === 'undefined') {
-      return;
-    }
+  const retry = () => {
+    setProblem(null);
+    setAttempt((n) => n + 1);
+    if (mode === 'unavailable') void refreshHumanStatus();
+  };
 
+  useEffect(() => {
+    if (!showsWidget) return;
     let cancelled = false;
+    let widgetId: string | null = null;
+    const fail = () => {
+      if (!cancelled) setProblem('blocked');
+    };
 
     const mountWidget = () => {
-      if (cancelled || !widgetContainerRef.current || !window.turnstile) return;
+      if (cancelled || !widgetContainerRef.current) return;
+      if (!window.turnstile) return fail();
       try {
-        widgetIdRef.current = window.turnstile.render(widgetContainerRef.current, {
+        // An expired challenge renews itself.
+        widgetId = window.turnstile.render(widgetContainerRef.current, {
           sitekey: human.siteKey,
           theme: 'dark',
           callback: (token) => {
-            void submitToken(token);
+            if (!cancelled) void submitToken(token);
           },
-          'error-callback': () => {
-            if (!cancelled) setWidgetFailed(true);
-          },
-          'expired-callback': () => {
-            if (!cancelled) setError('Verification expired; please try again.');
-          },
+          'error-callback': fail,
         });
       } catch {
-        if (!cancelled) setWidgetFailed(true);
+        fail();
       }
     };
 
+    let script: HTMLScriptElement | null = null;
+    const onScriptError = () => {
+      // A failed script never loads again; the next attempt needs a new element.
+      script?.remove();
+      fail();
+    };
     if (window.turnstile) {
       mountWidget();
     } else {
-      let script = document.getElementById(TURNSTILE_SCRIPT_ID) as HTMLScriptElement | null;
+      script = document.getElementById(TURNSTILE_SCRIPT_ID) as HTMLScriptElement | null;
       if (!script) {
         script = document.createElement('script');
         script.id = TURNSTILE_SCRIPT_ID;
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
         script.async = true;
-        script.defer = true;
         document.head.appendChild(script);
       }
       script.addEventListener('load', mountWidget);
-      script.addEventListener('error', () => {
-        if (!cancelled) setWidgetFailed(true);
-      });
+      script.addEventListener('error', onScriptError);
     }
 
     return () => {
       cancelled = true;
-      if (widgetIdRef.current && window.turnstile?.remove) {
+      script?.removeEventListener('load', mountWidget);
+      script?.removeEventListener('error', onScriptError);
+      if (widgetId !== null) {
         try {
-          window.turnstile.remove(widgetIdRef.current);
+          window.turnstile?.remove?.(widgetId);
         } catch {
           // ignore
         }
       }
-      widgetIdRef.current = null;
     };
-  }, [human.verified, human.siteKey, isTestOrLocal]);
+  }, [showsWidget, human.siteKey, attempt]);
 
   if (human.verified) {
     return (
@@ -144,29 +152,28 @@ export function HumanGate({ compact = false, onVerified }: HumanGateProps): Reac
         </div>
 
         <div className="flex flex-col items-start gap-2 sm:items-end">
-          {!isTestOrLocal ? (
+          {mode === 'widget' ? (
             <div ref={widgetContainerRef} className="min-h-[65px]" />
+          ) : mode === 'loading' ? (
+            <Loader2 aria-label={t('common.loading')} className="h-5 w-5 animate-spin text-slate-400" />
           ) : (
             <button
               type="button"
               disabled={submitting}
-              onClick={() => void submitToken(CLOUDFLARE_DUMMY_TOKEN)}
+              onClick={() => (mode === 'test' ? void submitToken(CLOUDFLARE_DUMMY_TOKEN) : retry())}
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >
               {submitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {t('human.verifying')}
-                </>
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : mode === 'test' ? (
+                <ShieldCheck className="h-4 w-4" />
               ) : (
-                <>
-                  <ShieldCheck className="h-4 w-4" />
-                  {t('human.verifyButton')}
-                </>
+                <RotateCcw className="h-4 w-4" />
               )}
+              {t(submitting ? 'human.verifying' : mode === 'test' ? 'human.verifyButton' : 'human.retry')}
             </button>
           )}
-          {human.siteKey === CLOUDFLARE_TEST_SITE_KEY && (
+          {mode === 'test' && (
             <span className="text-[11px] font-mono text-slate-500">
               Dev Turnstile Mode (1-Click)
             </span>
@@ -174,9 +181,12 @@ export function HumanGate({ compact = false, onVerified }: HumanGateProps): Reac
         </div>
       </div>
 
-      {error && (
-        <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-950/40 px-3 py-2 text-xs text-rose-300">
-          {error}
+      {(problem || mode === 'unavailable') && (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg border border-rose-500/30 bg-rose-950/40 px-3 py-2 text-xs text-rose-300"
+        >
+          {t(`human.problem.${mode === 'unavailable' ? 'unavailable' : problem}`)}
         </p>
       )}
     </div>

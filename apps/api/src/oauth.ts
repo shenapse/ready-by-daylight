@@ -195,8 +195,8 @@ export const clientMetadataSchema = z.object({
   client_name: clientNameSchema.optional(),
   client_uri: httpsUrl.optional(),
   token_endpoint_auth_method: z.string().optional(),
-  grant_types: z.array(z.string()).optional(),
-  response_types: z.array(z.string()).optional(),
+  grant_types: z.array(z.string()).max(20).optional(),
+  response_types: z.array(z.string()).max(20).optional(),
   application_type: z.enum(['native', 'web']).optional(),
   scope: z.string().optional(),
 });

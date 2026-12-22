@@ -33,6 +33,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AccountPanel } from '../components/AccountPanel';
 import { ChangelogEditor } from '../components/ChangelogEditor';
 import {
   DiscordEligibilityPanel,
@@ -1733,6 +1734,8 @@ export function OrganizerPage(): React.JSX.Element {
           )}
         </div>
       )}
+
+      <AccountPanel />
     </div>
   );
 }

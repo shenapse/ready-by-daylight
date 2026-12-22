@@ -18,6 +18,7 @@ import {
 } from '../src/eligibility.js';
 import { purgeExpiredEphemeralRulesets } from '../src/ephemeral.js';
 import { mergeHotfixes, nextHotfixTag } from '../src/rulesets.js';
+import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { AppDeps, Env } from '../src/types.js';
 import { createD1, createR2 } from './mocks.js';
 
@@ -1490,6 +1491,135 @@ describe('abuse reports and admin temporary event / user moderation', () => {
     });
     expect(restored.user.suspendedAt).toBeNull();
     await creator.post('/api/events', { files: bundle() }, 201);
+  });
+});
+
+describe('suspended platform staff', () => {
+  it('ends every admin and reviewer power, including lifting the own suspension', async () => {
+    const admin = await login('admin');
+    const rogue = await login('admin', 'rogue');
+    const reviewer = await login('reviewer', 'rogue-reviewer');
+    for (const staff of [rogue, reviewer]) {
+      await staff.get('/api/admin/org-requests');
+      await admin.post(`/api/admin/users/${staff.userId}/suspend`, { reason: 'Compromised' });
+      const refused = await staff.get('/api/admin/org-requests', 403);
+      expect(refused.error).toBe('account_suspended');
+      await staff.post(`/api/admin/users/${staff.userId}/restore`, {}, 403);
+    }
+    await rogue.post(`/api/admin/users/${admin.userId}/suspend`, { reason: 'Revenge' }, 403);
+
+    await admin.post(`/api/admin/users/${rogue.userId}/restore`, {});
+    await rogue.get('/api/admin/users');
+  });
+
+  it('does not count a suspended admin as the one who remains', async () => {
+    const admin = await login('admin');
+    const other = await login('admin', 'other');
+    await admin.post(`/api/admin/users/${other.userId}/suspend`, { reason: 'Away' });
+    const demote = (userId: string, status?: number) =>
+      admin.call('PATCH', `/api/admin/users/${userId}/role`, { body: { platformRole: 'user' }, status });
+    expect((await demote(admin.userId, 409)).error).toBe('last_admin');
+    await demote(other.userId);
+  });
+});
+
+describe('request size', () => {
+  const padding = (bytes: number) => 'x'.repeat(bytes);
+
+  it('refuses large bodies on routes that anyone can call, before validating them', async () => {
+    const client = new Client();
+    for (const path of ['/api/oauth/register', '/api/public/human-verify', '/api/auth/dev-login']) {
+      const refused = await client.post(path, { padding: padding(65 * 1024) }, 413);
+      expect(refused.error).toBe('payload_too_large');
+    }
+    // Without a Content-Length the limit applies while reading.
+    const stream = new Blob([JSON.stringify({ redirect_uris: ['https://a.example/cb'], padding: padding(65 * 1024) })]).stream();
+    const response = await app.fetch(
+      new Request('http://localhost/api/oauth/register', { method: 'POST', body: stream, duplex: 'half' } as RequestInit),
+      env,
+    );
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM oauth_clients').get()).toEqual({ n: 0 });
+
+    const registration = { redirect_uris: ['https://a.example/cb'], client_name: 'App' };
+    await client.post('/api/oauth/register', { ...registration, grant_types: Array(21).fill('x') }, 400);
+    await client.post('/api/oauth/register', registration, 201);
+  });
+
+  it('still accepts large rulesets from organizers', async () => {
+    const owner = await createOrg();
+    const files = bundle({ 'groups/notes.yaml': `# ${padding(200 * 1024)}\n` });
+    const response = await owner.raw('POST', `${MAIN}/preview`, { body: { files } });
+    expect(response.status).not.toBe(413);
+  });
+});
+
+describe('account deletion', () => {
+  const remove = (client: Client, username: string, status?: number) =>
+    client.call('DELETE', '/api/auth/me', { body: { username }, status });
+  const count = (sql: string, ...params: string[]) =>
+    (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).get(...params) as { n: number }).n;
+
+  it('deletes the profile, events, projects and their files, and logs out', async () => {
+    const admin = await login('admin');
+    const user = await login('applicant', 'leaver');
+    await user.post('/api/auth/dev-guild-verify', { guildId: GUILD_ID }, 201);
+    await user.post('/api/events', { files: bundle() }, 201);
+    await user.post('/api/projects', { name: 'Mine', slug: 'mine', files: bundle() }, 201);
+    await admin.post(`/api/admin/users/${user.userId}/suspend`, { reason: 'Check' });
+    await admin.post(`/api/admin/users/${user.userId}/restore`, {});
+    expect(objects.size).toBeGreaterThan(0);
+
+    expect((await remove(user, 'someone-else', 400)).error).toBe('confirmation_mismatch');
+    await remove(new Client(), 'leaver', 401);
+    const session = user.cookies.get('rbd_session')!;
+    await remove(user, 'leaver');
+
+    expect(user.cookies.has('rbd_session')).toBe(false);
+    user.cookies.set('rbd_session', session);
+    expect((await user.get('/api/auth/me')).authenticated).toBe(false);
+    for (const table of ['ephemeral_rulesets', 'projects', 'project_snapshots', 'discord_guild_verifications']) {
+      expect(count(table), table).toBe(0);
+    }
+    expect(count('users WHERE id = ?', user.userId)).toBe(0);
+    // The audit trail stays, without the name.
+    expect(count("audit_logs WHERE action IN ('user.suspend', 'user.restore', 'user.delete') AND target_id = ?", user.userId)).toBe(3);
+    expect(count("audit_logs WHERE metadata_json LIKE '%leaver%'")).toBe(0);
+
+    await drainPendingDeletions(env, Date.now());
+    expect(objects.size).toBe(0);
+  });
+
+  it('keeps what a member did for an organization, and their other data goes', async () => {
+    const owner = await createPublishedRuleset();
+    const manager = await joinAs(owner, 'admin', 'helper');
+    await manager.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);
+    sqlite.prepare('UPDATE ruleset_versions SET published_by_user_id = ?').run(manager.userId);
+
+    await remove(manager, 'helper');
+    expect(count('ruleset_versions WHERE published_by_user_id IS NULL')).toBe(1);
+    expect(count('org_members WHERE user_id = ?', manager.userId)).toBe(0);
+    expect(count('org_invites WHERE created_by_user_id = ?', manager.userId)).toBe(0);
+    await (await visitor()).get(PUBLIC_MAIN);
+  });
+
+  it('refuses organization owners, suspended accounts and the last active admin', async () => {
+    const owner = await createOrg();
+    const refused = await remove(owner, 'applicant', 409);
+    expect(refused).toMatchObject({
+      error: 'owns_organization',
+      organizations: [{ slug: 'night-league', name: 'Night League' }],
+    });
+
+    const admin = await login('admin');
+    expect((await remove(admin, 'admin', 409)).error).toBe('last_admin');
+    const second = await login('admin', 'second');
+    await admin.post(`/api/admin/users/${second.userId}/suspend`, { reason: 'Away' });
+    expect((await remove(second, 'second', 403)).error).toBe('account_suspended');
+    expect((await remove(admin, 'admin', 409)).error).toBe('last_admin');
+    await admin.post(`/api/admin/users/${second.userId}/restore`, {});
+    await remove(admin, 'admin');
+    expect(count('users WHERE id = ?', owner.userId)).toBe(1);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { LoginTerms } from './SiteFooter';
 
 const FILE_TREE = `my-league/
 ├── manifest.yaml        # name, version, languages
@@ -84,6 +85,7 @@ function CallToAction(): React.JSX.Element {
         </a>
       </div>
       <p className="text-xs text-slate-400">{t('organizerGuide.ctaSandboxNote')}</p>
+      <LoginTerms />
     </div>
   );
 }

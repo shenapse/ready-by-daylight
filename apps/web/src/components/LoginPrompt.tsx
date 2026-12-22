@@ -3,6 +3,7 @@ import { LogIn } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { devLogin, discordAuthUrl } from '../lib/api';
 import { useApp } from '../lib/context';
+import { LoginTerms } from './SiteFooter';
 import { Button } from './ui';
 
 /** Asks for the login that a page needs, and returns to the page afterwards. */
@@ -20,6 +21,7 @@ export function LoginPrompt({ message }: { message: string }): React.JSX.Element
         <LogIn className="h-4 w-4" />
         {t('oauth.loginDiscord')}
       </a>
+      <LoginTerms />
       {auth.devAuthEnabled && (
         <div className="rounded-xl border border-amber-500/35 p-3">
           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">{t('organizer.devLoginHeading')}</p>

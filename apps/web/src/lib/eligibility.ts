@@ -63,6 +63,11 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'cross_owner_publication',
   'too_many_tokens',
   'rate_limited',
+  'account_suspended',
+  'account_changed',
+  'confirmation_mismatch',
+  'last_admin',
+  'owns_organization',
 ]);
 
 /** Localized error text for toasts, including eligibility reasons the server returned. */

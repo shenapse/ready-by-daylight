@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
+import { deleteAccount } from '../accounts.js';
 import { randomToken, type TokenClaims } from '../crypto.js';
 import {
   auditStatement,
@@ -25,6 +26,7 @@ import {
   isDevAuthEnabled,
   issueCookie,
   OAUTH_STATE_COOKIE,
+  rateLimit,
   readCookie,
   requireUser,
   SESSION_COOKIE,
@@ -435,6 +437,18 @@ export const authRoutes = new Hono<AppEnv>()
       guildVerifications: guilds.results.map(guildVerificationJson),
       devAuthEnabled,
     });
+  })
+
+  /** Deletes the account for good. The username is typed in, so that no stray request can do it. */
+  .delete('/me', rateLimit('account-delete', 10, 60 * 60_000), async (c) => {
+    const user = await requireUser(c);
+    const { username } = await readJson(c, z.object({ username: z.string().max(100) }));
+    if (username !== user.discord_username) {
+      throw new ApiError(400, 'confirmation_mismatch', 'Enter your username to confirm');
+    }
+    await deleteAccount(c, user);
+    deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    return c.json({ ok: true });
   })
 
   .post('/logout', (c) => {
