@@ -1,5 +1,6 @@
 import type { ExecutionContext, MessageBatch, ScheduledController } from '@cloudflare/workers-types';
 import { createApp, defaultDeps } from './app.js';
+import { purgeExpiredDrafts } from './drafts.js';
 import { purgeExpiredEphemeralRulesets } from './ephemeral.js';
 import { purgeExpiredOAuthState } from './oauth.js';
 import { drainPendingDeletions } from './storage-gc.js';
@@ -14,7 +15,10 @@ export default {
     ctx.waitUntil(purgeExpiredEphemeralRulesets(env, Date.now()));
     // R2 objects that D1 let go of: superseded or discarded drafts, and those of deleted organizations.
     ctx.waitUntil(
-      drainPendingDeletions(env, Date.now()).catch((error: unknown) => console.error('R2 cleanup failed', error)),
+      purgeExpiredDrafts(env.DB, Date.now())
+        .catch((error: unknown) => console.error('Draft cleanup failed', error))
+        .then(() => drainPendingDeletions(env, Date.now()))
+        .catch((error: unknown) => console.error('R2 cleanup failed', error)),
     );
     ctx.waitUntil(
       purgeExpiredOAuthState(env, Date.now()).catch((error: unknown) => console.error('OAuth cleanup failed', error)),

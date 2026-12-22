@@ -29,7 +29,6 @@ import {
   reportError,
   requireCompiled,
   reviewFromBaseline,
-  runMutation,
   SandboxError,
 } from '@rbd/mcp';
 import { renderStatusPage } from './status-page.js';
@@ -87,6 +86,9 @@ export function createSandboxApp(
 
   // --- API -----------------------------------------------------------------
 
+  // The Studio only reviews: nothing here writes workspace files (`/snapshot` moves the in-memory
+  // baseline). Edits go through `/mcp`, `rbd mcp` or an editor, and the watcher reports them.
+
   const api = new Hono()
     .get('/state', async (c) => c.json(sandboxState(await manager.refresh())))
     .get('/file', async (c) => {
@@ -125,10 +127,6 @@ export function createSandboxApp(
       await manager.refresh();
       const { revision, updatedAt } = await manager.snapshotBaseline();
       return c.json({ ok: true, revision, updatedAt });
-    })
-    .post('/mutate', async (c) => {
-      const { type, ...input } = parseInput(z.looseObject({ type: z.string() }), await readJson(c));
-      return c.json(await runMutation(manager, type, input));
     })
     .get('/export/zip', async (c) => {
       const snapshot = await manager.refresh();
@@ -289,7 +287,7 @@ function isAllowedHost(hostname: string, allowed: ReadonlySet<string>): boolean 
 }
 
 /**
- * The server can edit files and has no login, so other web sites and unexpected network hosts must
+ * The server can edit files (over `/mcp`) and has no login, so other web sites and unexpected network hosts must
  * not be able to reach it: neither cross-site (checked by `Origin`) nor by pointing another domain
  * or non-loopback IP at this machine (checked by `Host`). Only loopback IPs (`127.0.0.0/8`, `::1`),
  * dotless local names, and `.localhost`/`.local`/`.internal` names are allowed without configuration;

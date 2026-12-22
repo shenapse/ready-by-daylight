@@ -16,8 +16,8 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - Canonical human-readable slugs (`dead_hard`, `the_nurse`, `med_kit`) instead of opaque integer IDs.
    - Comment-preserving YAML CST mutations (`yaml` package) so LLM/MCP tools never strip human rationale comments.
 4. **Sandbox-First Authoring, Deliberate Production Publishing:**
-   - **Remote MCP (standard LLM path, `@rbd/mcp` on `@rbd/api`):** LLM agents (Claude Code, Cursor, Codex, …) connect to `POST /api/mcp` on the production Worker — signing in with OAuth 2.1 or using a draft-only token — and edit a persistent server-side draft of one ruleset. Organizers review and publish the draft on the website; MCP never publishes. See [`remote-mcp.md`](./remote-mcp.md).
-   - **Local Tools (`@rbd/sandbox`, optional):** Organizers who keep rules in Git use the `rbd` CLI, the local stdio MCP server (`rbd mcp`, same tools as Remote MCP), and the local studio (`rbd serve`) with live file watching, rule-provenance inspection, visual diffs and build testing. The Docker image was retired; the local tools run on Node.js 22+.
+   - **Remote MCP (standard LLM path, `@rbd/mcp` on `@rbd/api`):** LLM agents (Claude Code, Cursor, Codex, …) connect to `POST /api/mcp` on the production Worker — signing in with OAuth 2.1 or using a draft-only token — and edit a shared server-side draft of one ruleset. Organizers review and publish the draft on the website; MCP never publishes. See [`remote-mcp.md`](./remote-mcp.md).
+   - **Local Tools (`@rbd/sandbox`, optional):** Organizers who keep rules in Git use the `rbd` CLI, the local stdio MCP server (`rbd mcp`, same tools as Remote MCP), and the review-only local studio (`rbd serve`), which serves HTTP MCP for editing next to live file watching, rule-provenance inspection, visual diffs and build testing. The Docker image was retired; the local tools run on Node.js 22+.
    - **Production Platform (`@rbd/api` + `@rbd/web`):** Organizers authenticate via Discord OAuth2, register organizations (subject to Admin/Reviewer approval), invite collaborators, upload tested balancing bundles (or link a GitHub repository through the read-only GitHub App), preview structural diffs, manage update history, control public visibility projections, and apply emergency quick hotfixes.
 5. **Human-Only Public Surface & Server-Enforced Visibility:**
    - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`).
@@ -38,7 +38,7 @@ ready-by-daylight/
 │   ├── architecture.md          # System architecture & deployment specification
 │   ├── balancing-schema.md      # Multi-file YAML balancing format & resolution semantics
 │   ├── organizer-eligibility.md # Discord-based organizer eligibility policy
-│   ├── remote-mcp.md            # Remote MCP: OAuth, draft-only tokens, persistent drafts, protocol
+│   ├── remote-mcp.md            # Remote MCP: OAuth, draft-only tokens, shared drafts, protocol
 │   └── i18n-guide.md            # Guide for translators adding or updating UI/catalog locales
 ├── packages/
 │   ├── catalog/                 # @rbd/catalog — DbD game entities, chapters, multi-lang names, SVG icons, sync script
@@ -64,7 +64,7 @@ ready-by-daylight/
 | **Object & Asset Storage** | **Cloudflare R2** | Private YAML `.zip` source bundles, immutable pre-compiled JSON projections per version, and synced WebP game iconography (`icons/...`). |
 | **Human Gate** | **Cloudflare Turnstile** | `POST /api/public/human-verify` validates Turnstile token and issues a signed `HttpOnly` cookie (`rbd_human`, 4h TTL). Automatic Turnstile test keys in local dev. |
 | **Abuse & API Throttling** | **Workers Rate Limiting + D1 Timestamps** | Edge rate limits on public endpoints and `/api/mcp`; one manual GitHub sync per link per minute. |
-| **Remote MCP** | **Workers + D1 + R2** | `POST /api/mcp` (MCP Streamable HTTP, stateless JSON). OAuth 2.1 authorization server for MCP clients (`/.well-known/*`, `/api/oauth/*`: metadata documents or dynamic registration, PKCE, consent, rotating refresh tokens) and draft-only bearer tokens, all hashed in D1; one persistent draft per ruleset, its files as a zip per revision in R2 with optimistic concurrency in D1. Unneeded draft zips — including those of a deleted organization — are listed by D1 triggers and deleted by the hourly cron. See [`remote-mcp.md`](./remote-mcp.md). |
+| **Remote MCP** | **Workers + D1 + R2** | `POST /api/mcp` (MCP Streamable HTTP, stateless JSON). OAuth 2.1 authorization server for MCP clients (`/.well-known/*`, `/api/oauth/*`: metadata documents or dynamic registration, PKCE, consent, rotating refresh tokens) and draft-only bearer tokens, all hashed in D1; one shared draft per ruleset, its files as a zip per revision in R2 with optimistic concurrency in D1. Unneeded draft zips — including those of a deleted organization — are listed by D1 triggers and deleted by the hourly cron. See [`remote-mcp.md`](./remote-mcp.md). |
 | **Background Sync** | **Cloudflare Queues + Cron Trigger** | Signed GitHub webhooks enqueue sync runs (`rbd-github-sync`, dead-letter `rbd-github-sync-dlq`); the hourly cron recovers missed webhooks and stuck runs. See [`github-app-sync.md`](./github-app-sync.md). |
 
 ---
@@ -131,9 +131,9 @@ Protected writes (temporary events, organization applications, invites and their
 
 The MCP tools, their queries and mutations, and the JSON-RPC handler live in `@rbd/mcp`, which does no I/O: each host supplies a workspace (`refresh()` and `applyMutation()`) and a server profile (what edits save to, what `diff_workspace` compares against, and whether `mutate_*` tools are offered).
 
-- **Remote MCP (standard):** `POST /api/mcp` on the production Worker, backed by a persistent draft per ruleset in D1 + R2, authenticated by draft-only tokens. See [`remote-mcp.md`](./remote-mcp.md).
+- **Remote MCP (standard):** `POST /api/mcp` on the production Worker, backed by a shared draft per ruleset in D1 + R2, authenticated by draft-only tokens. See [`remote-mcp.md`](./remote-mcp.md).
 - **Local stdio MCP:** `rbd mcp <dir>`, backed by a folder on the organizer's machine.
-- **Local studio:** `rbd serve <dir>` (or `pnpm dev:sandbox`) serves the studio below and an HTTP `/mcp` for the same folder:
+- **Local studio:** `rbd serve <dir>` (or `pnpm dev:sandbox`) serves an HTTP `/mcp` for editing a folder and the studio below for reviewing it:
 
 ```bash
 pnpm rbd serve ./my-balancing
@@ -142,15 +142,17 @@ pnpm rbd serve ./my-balancing
 
 `rbd serve` binds to loopback by default; LAN access is opt-in via `--host` and `RBD_ALLOWED_HOSTS`.
 
+Locally, edits come from MCP (or an editor or Git) and people review them in the studio. `/api/sandbox/*` has no endpoint that writes workspace files; `POST /api/sandbox/snapshot` only moves the in-memory diff baseline.
+
 ### Capabilities:
 1. **Live Watcher & WebSocket Push:** Watches the workspace's `**/*.yaml` and `**/*.md`, recompiles on every save in `<20ms`, and broadcasts diagnostics + compiled IR to connected browser tabs.
 2. **Sandbox Browser Studio (`http://localhost:4321`):**
    - Live YAML validation diagnostics with file path, line/column, and fuzzy slug suggestions.
-   - **Rule Manager:** Three sections. *Entities*: pick a killer and category to see every restriction that applies to each entity (`banned`, `exempt` through an exception, or `listed` on a whitelist); ban, withdraw a ban, lift a General or Tier ban for the killer or its tier, remove an exception, or include out-of-pool content. *Combination bans*: every General, Tier and Killer combination ban that concerns the killer's matchup, individual and team combinations apart; lift one for the killer or its tier (an exception on that ban), withdraw an exception, or withdraw a killer file's own ban. A form adds a new individual, team or killer combination ban to General, any declared tier, or the selected killer's file, with localized perk search; it refuses fewer than two distinct perks, perks of the other side, more than four perks outside team combinations, and a combination the scope already bans in any order, and notes when another scope already bans it for the matchup. *Catalog & pool*: lock the workspace to another catalog version (the pool keeps its selection; new catalog content stays out until included), set, change or clear `until_chapter` and `until_date` (only the changed keys are written), and add or withdraw pool inclusions and removals. Each action changes the restriction it concerns, and is previewed first: the remaining bans, whether the combination stays banned, new warnings, and the publication review of the change (newly allowed content and relaxed restrictions across every killer). The local sandbox applies it through `POST /api/sandbox/mutate`; the browser demo applies the same `@rbd/core` mutators to its in-memory files and can add `killers/<slug>.yaml` for a catalog killer, within its file-size limits, but no other new file.
+   - **Rules & Exceptions (review-only):** For a killer's matchup, every restriction on each entity and the exceptions that lift it, every combination ban with its exceptions, and the locked catalog, pool cutoffs, inclusions and removals. It has no editing controls.
    - **Rule Provenance Inspector:** Click any Killer and entity to trace which YAML file (`pool.yaml`, `general.yaml`, `tiers/<tier>.yaml`, or `killers/<killer>.yaml`) decided it, with every applicable restriction listed.
    - **Visual Structural Diff:** Compare the workspace against a baseline snapshot or uploaded JSON/zip, with the publication review (newly allowed first) of that change.
    - **Embedded Build Crafter Preview:** Full player build crafter & PNG Build Sheet generator running live against the workspace.
-   - **1-Click Exports:** Download `.zip` source bundle (for Production upload), localized Discord Markdown rulebook, or compiled JSON.
+   - **Exports:** Localized Discord Markdown rulebook. The `.zip` source bundle for Production comes from `rbd export`.
 3. **MCP Tools (Remote `POST /api/mcp`, local `rbd mcp` on `stdio`, and `POST /mcp` of `rbd serve`):**
    - `catalog_search`: Fuzzy search killers, perks, items, addons, offerings, maps, and chapters across any supported language.
    - `workspace_validate`: Validate the workspace (folder or draft) and return structured errors/warnings.
@@ -159,6 +161,6 @@ pnpm rbd serve ./my-balancing
    - `mutate_*`: Comment-preserving YAML CST mutations: `pool` (cutoffs, exclusions, `include_*`), `catalog_version`, `killer_tier`, `entity_rule` (ban / withdraw a ban), `rule_list` (replace a blacklist or whitelist), `rule_exception` (record or withdraw an exception on the restriction it changes), `combo_rule` (including combination exceptions), `team_constraints`, and `killer_settings`.
    - `diff_workspace` & `export_rulebook`: Generate human-readable diffs (with the publication review, newly allowed first) and Discord Markdown dumps.
    - **Security boundaries:** Publishing is deliberately omitted from the MCP surface so untrusted workspace content cannot steer an LLM agent into publishing to production. Tool instructions warn agents that organizer-authored text and YAML comments are untrusted data, and free-text fields in tool outputs are wrapped inside `organizerText`.
-4. **Browser Demo Sandbox (`/sandbox` without a local server):** The public site runs the same studio in the browser against a bundled copy of `examples/sample-league`, compiled by `@rbd/core` in memory. Anyone can edit its YAML without logging in; edits are validated when the user presses *Validate & Apply* or Ctrl/⌘+S (unapplied drafts stay in memory), applied edits are stored only in `localStorage`, and never published. Exports happen client-side; the file watcher needs the local sandbox, and LLM editing uses Remote MCP. The signed-out `/organizer` page is a guide for prospective organizers that links to it.
+4. **Browser Review Demo (`/sandbox` without a local server):** The public site shows the same read-only studio for a bundled copy of `examples/sample-league`, compiled by `@rbd/core` in the browser, with no login. It presents an example instruction to an MCP-connected agent together with its result: the tabs and the Build Crafter use the sample after the edit, and the diff and publication review compare it with the original. The edited files are fixed in `apps/web/src/lib/mcpExample/` (a test checks that the MCP mutations still produce them from the sample). No AI is connected, and the demo cannot edit, store, publish or export a `.zip` source bundle; the Markdown rulebook can be downloaded. The signed-out `/organizer` page is a guide for prospective organizers that links to it.
 5. **CLI (`rbd`):**
    - `rbd init <dir>` / `rbd validate <dir>` / `rbd explain <dir> --killer <slug>` / `rbd diff <aDir> <bDir>` / `rbd review [<liveDir>] <dir>` / `rbd export <dir> --format zip|json|markdown` / `rbd import-bbd <bbd.json> --out <dir>`. The CLI does not publish: upload the exported zip on the Organizer page or use GitHub sync.

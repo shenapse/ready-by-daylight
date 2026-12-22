@@ -875,18 +875,6 @@ export async function resetSandboxSnapshot(): Promise<SandboxStateResponse | { o
   return { ok: true };
 }
 
-/** Applies one mutation in the local sandbox; the server keeps YAML comments. */
-export function mutateSandbox(
-  type: string,
-  input: Record<string, unknown>,
-): Promise<{ changedFiles: string[]; revision: number; ok: boolean; diagnostics: ValidationDiagnostic[] }> {
-  return requestJson('/api/sandbox/mutate', { method: 'POST', body: JSON.stringify({ type, ...input }) });
-}
-
-export function sandboxExportZipUrl(): string {
-  return '/api/sandbox/export/zip';
-}
-
 export function sandboxExportMarkdownUrl(locale = 'en'): string {
   return `/api/sandbox/export/markdown?locale=${encodeURIComponent(locale)}`;
 }

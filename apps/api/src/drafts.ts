@@ -1,4 +1,4 @@
-import type { D1PreparedStatement } from '@cloudflare/workers-types';
+import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import {
   type BalancingFileMap,
   type CompiledRuleset,
@@ -25,7 +25,7 @@ import { compileFor, findRuleset, latestVersion, loadCompiled, loadSourceZip } f
 import type { OrgRow, ServiceContext, VersionRow } from './types.js';
 
 /**
- * Persistent ruleset drafts for Remote MCP. One shared draft per organization ruleset: the files sit
+ * Shared ruleset drafts for Remote MCP. One shared draft per organization ruleset: the files sit
  * in R2 as one zip per revision (the same limits as an upload), and D1 holds the revision, so two
  * edits racing each other never overwrite one another. A draft is never public and never becomes a
  * version by itself: an organizer publishes it on the website, through the usual preview and review.
@@ -57,9 +57,17 @@ export function requireDraftSlug(rulesetSlug: string): void {
   }
 }
 
+export const DRAFT_TTL_MS = 7 * 24 * 60 * 60_000;
+const MAX_ORG_DRAFTS = 10;
+
+export async function purgeExpiredDrafts(db: D1Database, now: number): Promise<void> {
+  // The delete trigger queues each ZIP for the existing R2 cleanup job.
+  await db.prepare('DELETE FROM ruleset_drafts WHERE updated_at <= ?').bind(now - DRAFT_TTL_MS).run();
+}
+
 export const findDraft = (c: ServiceContext, orgId: string, rulesetSlug: string): Promise<DraftRow | null> =>
-  c.env.DB.prepare('SELECT * FROM ruleset_drafts WHERE org_id = ? AND ruleset_slug = ?')
-    .bind(orgId, rulesetSlug)
+  c.env.DB.prepare('SELECT * FROM ruleset_drafts WHERE org_id = ? AND ruleset_slug = ? AND updated_at > ?')
+    .bind(orgId, rulesetSlug, c.var.deps.now() - DRAFT_TTL_MS)
     .first<DraftRow>();
 
 export interface LiveState {
@@ -132,6 +140,22 @@ export async function ensureDraft(
   const existing = await findDraft(c, org.id, rulesetSlug);
   if (existing) return existing;
   requireDraftSlug(rulesetSlug);
+  const limitError = new ApiError(
+    409,
+    'draft_limit_reached',
+    `This organization already has ${MAX_ORG_DRAFTS} drafts. Publish or discard one first.`,
+  );
+  // Free expired slots before the hourly job and avoid uploading at capacity.
+  const db = c.env.DB;
+  await db.prepare('DELETE FROM ruleset_drafts WHERE org_id = ? AND updated_at <= ?')
+    .bind(org.id, c.var.deps.now() - DRAFT_TTL_MS).run();
+  const count = await db.prepare('SELECT COUNT(*) AS n FROM ruleset_drafts WHERE org_id = ?')
+    .bind(org.id).first<number>('n');
+  if (count !== null && count >= MAX_ORG_DRAFTS) {
+    const raced = await findDraft(c, org.id, rulesetSlug);
+    if (raced) return raced;
+    throw limitError;
+  }
   const live = await liveState(c, org, rulesetSlug);
   const files = await startingFiles(c, rulesetSlug, live);
   const id = crypto.randomUUID();
@@ -143,15 +167,16 @@ export async function ensureDraft(
     c.env.DB.prepare(
       `INSERT INTO ruleset_drafts (id, org_id, ruleset_slug, revision, content_hash, files_r2_key,
          base_version_id, created_by_user_id, updated_by_user_id, updated_via, created_at, updated_at)
-       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 'create', ?, ?)
+       SELECT ?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?7, 'create', ?8, ?8
+       WHERE (SELECT COUNT(*) FROM ruleset_drafts WHERE org_id = ?2) < ?9
        ON CONFLICT (org_id, ruleset_slug) DO NOTHING
        RETURNING *`,
-    ).bind(id, org.id, rulesetSlug, hash, key, live.version?.id ?? null, actorUserId, actorUserId, now, now),
+    ).bind(id, org.id, rulesetSlug, hash, key, live.version?.id ?? null, actorUserId, now, MAX_ORG_DRAFTS),
   );
   if (inserted) return inserted;
-  // Someone else created it at the same moment; the upload was cleaned up.
+  // A concurrent insert created this slug or took the last slot.
   const raced = await findDraft(c, org.id, rulesetSlug);
-  if (!raced) throw new ApiError(409, 'draft_conflict', 'The draft changed meanwhile; try again');
+  if (!raced) throw limitError;
   return raced;
 }
 
@@ -261,7 +286,12 @@ export class DraftWorkspace implements McpWorkspace {
   async applyMutation(mutatorFn: (files: BalancingFileMap) => BalancingFileMap): Promise<MutationOutcome> {
     const { c, org, rulesetSlug, actorUserId } = this;
     for (let attempt = 1; attempt <= MAX_EDIT_ATTEMPTS; attempt += 1) {
-      const draft = await ensureDraft(c, org, rulesetSlug, actorUserId);
+      const draft = await ensureDraft(c, org, rulesetSlug, actorUserId).catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 409) {
+          throw new SandboxError(409, error.code, error.message);
+        }
+        throw error;
+      });
       const [current, live] = await Promise.all([loadDraftFiles(c, draft), liveState(c, org, rulesetSlug)]);
       const next = normalizeFileMap(mutatorFn(current));
       const changedFiles = changedPaths(current, next);
@@ -306,6 +336,7 @@ export async function draftStatusJson(c: ServiceContext, org: OrgRow, draft: Dra
     fileCount: Object.keys(files).length,
     createdAt: draft.created_at,
     updatedAt: draft.updated_at,
+    expiresAt: draft.updated_at + DRAFT_TTL_MS,
     updatedVia: draft.updated_via,
     updatedBy: updatedBy ?? null,
     baseVersionTag: baseVersion ?? null,

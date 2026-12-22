@@ -3,9 +3,6 @@ import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalo
 import {
   describeCheck,
   exportRulesetText,
-  packBundleZip,
-  type PublicationReview,
-  reviewPublication,
   RULE_CATEGORIES,
   type RuleCategory,
   type RuleLayer,
@@ -15,11 +12,11 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import {
   AlertCircle,
   AlertTriangle,
-  Archive,
   Check,
   CheckCircle2,
   ChevronDown,
   Copy,
+  Eye,
   FileCode2,
   FlaskConical,
   FileText,
@@ -28,35 +25,27 @@ import {
   Loader2,
   Radio,
   RefreshCw,
-  RotateCcw,
-  Share2,
   SlidersHorizontal,
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { DemoFileEditor, type EditorJump } from '../components/DemoFileEditor';
-import { PublicationReviewDialog, PublicationReviewPanel } from '../components/PublicationReview';
-import { RuleManager } from '../components/RuleManager';
+import { PublicationReviewPanel } from '../components/PublicationReview';
+import { RuleReview } from '../components/RuleReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
 import { useI18n } from '../i18n';
 import {
-  createEphemeralEvent,
   getSandboxFile,
-  mutateSandbox,
-  reviewToAcknowledge,
   resetSandboxSnapshot,
   sandboxExportMarkdownUrl,
-  sandboxExportZipUrl,
 } from '../lib/api';
-import { downloadBlob, downloadText } from '../lib/buildState';
+import { downloadText } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { createSlugFilter } from '../lib/entitySearch';
-import { isDemoPath } from '../lib/demoSandbox';
-import type { RuleEdit, RuleEditPreview } from '../lib/ruleEditing';
+import { DEMO_EXAMPLE } from '../lib/demoSandbox';
 
-type SandboxTab = 'diagnostics' | 'manage' | 'provenance' | 'diff' | 'mcp';
+type SandboxTab = 'diagnostics' | 'rules' | 'provenance' | 'diff' | 'mcp';
 type ProvenanceCategory = RuleCategory | 'maps';
 
 const LAYER_BADGE: Record<RuleLayer, string> = {
@@ -121,73 +110,19 @@ export function SandboxStudioPage(): React.JSX.Element {
   const navigate = useNavigate();
   const {
     gameLocale,
-    auth,
     sandbox,
     refreshSandbox,
-    demoSandbox,
     startDemoSandbox,
-    setDemoDraft,
-    getDemoDraft,
-    applyDemoDrafts,
-    resetDemoSandbox,
-    snapshotDemoBaseline,
-    dismissDemoRestoreIssue,
-    dismissDemoStorageWarning,
     setCraftTarget,
     showToast,
   } = useApp();
   const catalog = getCatalog();
+  const perkName = (slug: string) => resolveEntityName(catalog.perks[slug]!, gameLocale);
+  const killerName = (slug: string) => resolveEntityName(catalog.killers[slug]!, gameLocale);
   const isDemo = sandbox.mode === 'demo';
-  const [editorJump, setEditorJump] = useState<EditorJump | null>(null);
-  const draftCount = demoSandbox?.draftPaths.length ?? 0;
-  const applyShortcut = useMemo(
-    () =>
-      typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-        ? '⌘S'
-        : 'Ctrl+S',
-    [],
-  );
-
-  const handleApplyDrafts = useCallback(async () => {
-    if (!demoSandbox?.draftPaths.length || demoSandbox.compiling) return;
-    const result = await applyDemoDrafts();
-    if (result.ok) {
-      showToast(t('sandbox.demo.applied'), 'success');
-      return;
-    }
-    if (result.reason === 'timeout') {
-      showToast(t('sandbox.demo.applyTimeout'), 'error');
-    } else if (result.reason === 'file_too_large') {
-      showToast(t('sandbox.demo.fileTooLarge', { file: result.path ?? '' }), 'error');
-    } else if (result.reason === 'total_too_large') {
-      showToast(t('sandbox.demo.totalTooLarge'), 'error');
-    } else {
-      showToast(t('sandbox.demo.applyFailed'), 'error');
-    }
-  }, [demoSandbox?.draftPaths.length, demoSandbox?.compiling, applyDemoDrafts, showToast, t]);
-
-  // Ctrl/⌘+S (or Ctrl/⌘+Enter) validates and applies, like saving a file in the local sandbox.
-  useEffect(() => {
-    if (!isDemo) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (event.key.toLowerCase() !== 's' && event.key !== 'Enter') return;
-      event.preventDefault();
-      void handleApplyDrafts();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDemo, handleApplyDrafts]);
-
-  // Drafts live in memory only: warn before a reload or a closed tab drops them.
-  useEffect(() => {
-    if (!isDemo || draftCount === 0) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [isDemo, draftCount]);
-
-  const [activeTab, setActiveTab] = useState<SandboxTab>('diagnostics');
+  // Local work starts at the diagnostics; the demo at the effect of its example edit.
+  const [chosenTab, setActiveTab] = useState<SandboxTab | null>(null);
+  const activeTab = chosenTab ?? (isDemo ? 'diff' : 'diagnostics');
   const [selectedFile, setSelectedFile] = useState<string>('');
   const [fileContent, setFileContent] = useState<string>('');
   const [fileLoading, setFileLoading] = useState(false);
@@ -199,8 +134,6 @@ export function SandboxStudioPage(): React.JSX.Element {
   const [provQuery, setProvQuery] = useState('');
   const [provStatusFilter, setProvStatusFilter] = useState<'all' | RuleStatus>('all');
   const [resettingBaseline, setResettingBaseline] = useState(false);
-  const [publishingEvent, setPublishingEvent] = useState(false);
-  const [eventReview, setEventReview] = useState<PublicationReview | null>(null);
 
   const state = sandbox.state;
   const ruleset = state?.ruleset ?? null;
@@ -326,11 +259,6 @@ export function SandboxStudioPage(): React.JSX.Element {
   }, [shownKiller, selectedCategory, provQuery, provStatusFilter, catalog, gameLocale]);
 
   const handleResetBaseline = async () => {
-    if (isDemo) {
-      snapshotDemoBaseline();
-      showToast('Snapshot baseline updated.', 'success');
-      return;
-    }
     setResettingBaseline(true);
     try {
       await resetSandboxSnapshot();
@@ -343,100 +271,13 @@ export function SandboxStudioPage(): React.JSX.Element {
     }
   };
 
-  const openDiagnostic = (file: string, line?: number) => {
-    setSelectedFile(file);
-    if (isDemo && line) setEditorJump({ line, nonce: Date.now() });
-  };
-
-  const handleDemoExportZip = () => {
-    if (!demoSandbox || !ruleset) return;
-    const bytes = packBundleZip(demoSandbox.files);
-    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
-    downloadBlob(blob, `${ruleset.slug}.zip`);
-  };
-
   const handleDemoExportMarkdown = () => {
-    if (!state?.ok || !ruleset) return;
+    if (!ruleset) return;
     downloadText(
       exportRulesetText(ruleset, { locale: gameLocale }),
       `${ruleset.slug}-rulebook.md`,
       'text/markdown;charset=utf-8',
     );
-  };
-
-  const handleResetDemo = () => {
-    if (!window.confirm(t('sandbox.demo.resetConfirm'))) return;
-    resetDemoSandbox();
-    showToast(t('sandbox.demo.resetDone'), 'success');
-  };
-
-  const publishableFiles = demoSandbox?.files ?? state?.rawFiles;
-
-  /** Applies a previewed rule edit: the local sandbox writes it to disk, the demo applies it in memory. */
-  const handleApplyRuleEdit = async (edit: RuleEdit, preview: RuleEditPreview): Promise<boolean> => {
-    try {
-      if (isDemo) {
-        for (const path of preview.changedFiles) setDemoDraft(path, preview.files[path]!);
-        const result = await applyDemoDrafts();
-        if (!result.ok) {
-          showToast(t('manage.applyFailed'), 'error');
-          return false;
-        }
-      } else {
-        await mutateSandbox(edit.type, edit.input as unknown as Record<string, unknown>);
-        await refreshSandbox();
-      }
-      showToast(t('manage.applied'), 'success');
-      return true;
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : t('manage.applyFailed'), 'error');
-      return false;
-    }
-  };
-
-  /** A temporary event is always a first publication: review what exceptions and inclusions allow. */
-  const handlePublishDemoEvent = async () => {
-    if (!publishableFiles || !ruleset || !state?.ok) return;
-    if (!auth.authenticated) {
-      showToast(t('sandbox.demo.publishLoginRequired'), 'info');
-      void navigate({ to: '/organizer' });
-      return;
-    }
-    const review = reviewPublication(null, ruleset, { diagnostics: state.diagnostics });
-    if (review.acknowledgement.required) {
-      setEventReview(review);
-      return;
-    }
-    await publishEvent(undefined);
-  };
-
-  const publishEvent = async (acknowledgeNewlyAllowed: string | undefined) => {
-    if (!publishableFiles) return;
-    setPublishingEvent(true);
-    try {
-      const res = await createEphemeralEvent({
-        files: publishableFiles,
-        durationDays: 14,
-        ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
-      });
-      setEventReview(null);
-      showToast(t('events.manager.created'), 'success');
-      if (typeof window !== 'undefined') {
-        const shareUrl = `${window.location.origin}/e/${encodeURIComponent(res.event.id)}`;
-        void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
-      }
-      void navigate({ to: '/e/$eventId', params: { eventId: res.event.id } });
-    } catch (err) {
-      const review = reviewToAcknowledge(err);
-      if (review) {
-        setEventReview(review);
-        showToast(t('review.required'), 'info');
-        return;
-      }
-      showToast(err instanceof Error ? err.message : 'Failed to publish temporary event.', 'error');
-    } finally {
-      setPublishingEvent(false);
-    }
   };
 
   // The demo runs on the public site, where no MCP server listens: point at a local sandbox.
@@ -491,6 +332,28 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
 # Publish: upload release.zip on the Organizer page, or link the Git repository under
 # Organizer → GitHub (read-only GitHub App; newly allowed content always waits for approval).`;
 
+  const remoteMcpPanel = (
+    <div className="rounded-2xl border border-sky-500/35 bg-sky-950/20 p-4 text-sm text-sky-100">
+      <p className="font-semibold">{t('sandbox.mcp.remoteTitle')}</p>
+      <p className="mt-1 text-xs leading-relaxed text-sky-100/85">{t('sandbox.mcp.remoteBody')}</p>
+      <button
+        type="button"
+        onClick={() => void navigate({ to: '/organizer' })}
+        className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+      >
+        {t('sandbox.mcp.openOrganizer')}
+      </button>
+    </div>
+  );
+  // A running `rbd serve` takes edits here: the Studio itself only reviews them.
+  const httpMcpBlock = (
+    <CopyCodeBlock
+      title="Claude Code — HTTP MCP of a running rbd serve"
+      code={claudeHttpCmd}
+      onCopied={() => showToast(t('common.copied'), 'success')}
+    />
+  );
+
   return (
     <div className="space-y-5">
       {/* Header Banner */}
@@ -537,7 +400,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isDemo && ruleset && (
+            {ruleset && (sandbox.active || isDemo) && (
               <>
                 <button
                   type="button"
@@ -550,104 +413,25 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                   <Wrench className="h-4 w-4" />
                   <span>{t('explorer.export.craftWithThis')}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={!state?.ok || publishingEvent || draftCount > 0}
-                  title={
-                    draftCount > 0
-                      ? t('sandbox.demo.applyBeforePublish')
-                      : !state?.ok
-                        ? t('sandbox.demo.exportNeedsCompile')
-                        : undefined
-                  }
-                  onClick={() => void handlePublishDemoEvent()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
-                >
-                  {publishingEvent ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Share2 className="h-4 w-4" />
-                  )}
-                  <span>{t('sandbox.demo.publishTempEvent')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDemoExportZip}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/50"
-                >
-                  <Archive className="h-4 w-4" />
-                  <span>{t('sandbox.exportZip')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!state?.ok}
-                  title={state?.ok ? undefined : t('sandbox.demo.exportNeedsCompile')}
-                  onClick={handleDemoExportMarkdown}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-50"
-                >
-                  <FileText className="h-4 w-4" />
-                  <span>{t('sandbox.exportMarkdown')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!demoSandbox?.editedPaths.length && draftCount === 0}
-                  onClick={handleResetDemo}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-300 hover:border-slate-600 disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t('sandbox.demo.reset')}</span>
-                </button>
-              </>
-            )}
-            {sandbox.active && ruleset && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCraftTarget({ kind: 'sandbox' });
-                    void navigate({ to: '/', search: {} });
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
-                >
-                  <Wrench className="h-4 w-4" />
-                  <span>{t('explorer.export.craftWithThis')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!state?.ok || publishingEvent || draftCount > 0}
-                  title={
-                    draftCount > 0
-                      ? t('sandbox.demo.applyBeforePublish')
-                      : !state?.ok
-                        ? t('sandbox.demo.exportNeedsCompile')
-                        : undefined
-                  }
-                  onClick={() => void handlePublishDemoEvent()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
-                >
-                  {publishingEvent ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Share2 className="h-4 w-4" />
-                  )}
-                  <span>{t('sandbox.demo.publishTempEvent')}</span>
-                </button>
-                <a
-                  href={sandboxExportZipUrl()}
-                  download
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/50"
-                >
-                  <Archive className="h-4 w-4" />
-                  <span>{t('sandbox.exportZip')}</span>
-                </a>
-                <a
-                  href={sandboxExportMarkdownUrl(gameLocale)}
-                  download
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-                >
-                  <FileText className="h-4 w-4" />
-                  <span>{t('sandbox.exportMarkdown')}</span>
-                </a>
+                {isDemo ? (
+                  <button
+                    type="button"
+                    onClick={handleDemoExportMarkdown}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span>{t('sandbox.exportMarkdown')}</span>
+                  </button>
+                ) : (
+                  <a
+                    href={sandboxExportMarkdownUrl(gameLocale)}
+                    download
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span>{t('sandbox.exportMarkdown')}</span>
+                  </a>
+                )}
               </>
             )}
             {!isDemo && (
@@ -689,95 +473,70 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-slate-300">
               {state.files.length} Files
             </span>
-            {draftCount > 0 && (
-              <button
-                type="button"
-                disabled={demoSandbox?.compiling}
-                onClick={() => void handleApplyDrafts()}
-                title={`${t('sandbox.demo.apply')} (${applyShortcut})`}
-                className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-2.5 py-1 font-semibold text-amber-200 transition hover:bg-amber-900/50 disabled:opacity-60"
-              >
-                {t('sandbox.demo.pending', { count: draftCount })}
-              </button>
-            )}
           </div>
         )}
       </section>
 
-      {isDemo && demoSandbox?.restoreIssue && (
-        <section
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/45 bg-rose-950/30 p-4 text-xs text-rose-100"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
-            <p className="leading-relaxed">
-              {demoSandbox.restoreIssue === 'timeout'
-                ? t('sandbox.demo.restoreTimeout')
-                : demoSandbox.restoreIssue === 'oversized'
-                  ? t('sandbox.demo.restoreOversized')
-                  : t('sandbox.demo.restoreFailed')}
-            </p>
+      {isDemo && (
+        <section className="space-y-3 rounded-2xl border border-violet-500/35 bg-violet-950/20 p-4 text-violet-100 sm:p-5">
+          <div>
+            <p className="text-sm font-semibold">{t('sandbox.demo.intro')}</p>
+            <p className="mt-1 text-xs leading-relaxed text-violet-200/90">{t('sandbox.demo.body')}</p>
           </div>
-          <div className="flex shrink-0 gap-2">
+          <figure className="rounded-xl border border-violet-500/30 bg-[#0b0f19] p-3">
+            <figcaption className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
+              {t('sandbox.demo.exampleHeading')}
+            </figcaption>
+            <blockquote className="mt-1.5 text-sm leading-relaxed text-slate-100">
+              {t('sandbox.demo.exampleInstruction', {
+                allowed: perkName(DEMO_EXAMPLE.allowedPerk),
+                killer: killerName(DEMO_EXAMPLE.allowedAgainst),
+                banned: perkName(DEMO_EXAMPLE.bannedPerk),
+              })}
+            </blockquote>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{t('sandbox.demo.exampleNote')}</p>
+          </figure>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold">
             <button
               type="button"
-              onClick={() => {
-                resetDemoSandbox();
-                showToast(t('sandbox.demo.resetDone'), 'success');
-              }}
-              className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white transition hover:bg-rose-500"
+              onClick={() => setActiveTab('diff')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 px-3 py-2 text-violet-200 transition hover:bg-violet-900/40"
             >
-              {t('sandbox.demo.resetSavedEdits')}
+              <GitCompare className="h-4 w-4" />
+              <span>{t('sandbox.demo.showChanges')}</span>
             </button>
             <button
               type="button"
-              onClick={dismissDemoRestoreIssue}
-              className="rounded-lg border border-rose-500/40 px-3 py-1.5 font-semibold text-rose-200 transition hover:bg-rose-900/40"
+              onClick={() => setActiveTab('mcp')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-500/40 px-3 py-2 text-violet-200 transition hover:bg-violet-900/40"
             >
-              {t('common.close')}
+              <Terminal className="h-4 w-4" />
+              <span>{t('sandbox.review.connect')}</span>
             </button>
+            <Link to="/organizer" className="text-violet-300 underline decoration-dotted hover:text-white">
+              {t('sandbox.demo.guideLink')}
+            </Link>
           </div>
         </section>
       )}
 
-      {isDemo && demoSandbox?.storageWarning && (
-        <section
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/45 bg-amber-950/25 p-4 text-xs text-amber-100"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-            <p className="leading-relaxed">
-              {demoSandbox.storageWarning === 'quota_exceeded'
-                ? t('sandbox.demo.storageQuotaExceeded')
-                : t('sandbox.demo.storageUnavailable')}
-            </p>
+      {sandbox.active && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-950/20 p-4 text-emerald-100">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Eye className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+            <div>
+              <p className="text-sm font-semibold">{t('sandbox.review.title')}</p>
+              <p className="mt-1 text-xs leading-relaxed text-emerald-100/85">{t('sandbox.review.body')}</p>
+            </div>
           </div>
           <button
             type="button"
-            onClick={dismissDemoStorageWarning}
-            className="rounded-lg border border-amber-500/40 px-3 py-1.5 font-semibold text-amber-200 transition hover:bg-amber-900/40"
+            onClick={() => setActiveTab('mcp')}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/40 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/40"
           >
-            {t('common.close')}
+            <Terminal className="h-4 w-4" />
+            <span>{t('sandbox.review.connect')}</span>
           </button>
-        </section>
-      )}
-
-      {isDemo && (
-        <section className="rounded-2xl border border-violet-500/35 bg-violet-950/20 p-4 text-sm text-violet-100 sm:p-5">
-          <p className="font-semibold">{t('sandbox.demo.intro')}</p>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-violet-200/90">
-            <li>{t('sandbox.demo.tryEdit')}</li>
-            <li>{t('sandbox.demo.storage')}</li>
-            <li>{t('sandbox.demo.localDifference')}</li>
-          </ul>
-          <Link
-            to="/organizer"
-            className="mt-3 inline-flex text-xs font-semibold text-violet-300 underline decoration-dotted hover:text-white"
-          >
-            {t('sandbox.demo.guideLink')}
-          </Link>
         </section>
       )}
 
@@ -793,7 +552,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
         {(
           [
             { id: 'diagnostics', icon: AlertTriangle, label: t('sandbox.tab.diagnostics') },
-            { id: 'manage', icon: SlidersHorizontal, label: t('sandbox.tab.manage') },
+            { id: 'rules', icon: SlidersHorizontal, label: t('sandbox.tab.rules') },
             { id: 'provenance', icon: Layers, label: t('sandbox.tab.provenance') },
             { id: 'diff', icon: GitCompare, label: t('sandbox.tab.diff') },
             { id: 'mcp', icon: Terminal, label: t('sandbox.tab.mcp') },
@@ -846,7 +605,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px]">
                         <button
                           type="button"
-                          onClick={() => openDiagnostic(diag.file, diag.line)}
+                          onClick={() => setSelectedFile(diag.file)}
                           className="underline decoration-dotted hover:text-white"
                         >
                           {diag.file}
@@ -882,7 +641,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
                 <FileCode2 className="h-4 w-4 text-sky-400" />
-                {isDemo ? t('sandbox.demo.editorHeading') : 'Workspace File Inspector'}
+                {t('sandbox.review.inspectorHeading')}
               </h2>
               <select
                 value={selectedFile}
@@ -891,99 +650,30 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               >
                 {(state?.files ?? []).map((f) => (
                   <option key={f} value={f}>
-                    {[
-                      demoSandbox?.draftPaths.includes(f) ? '*' : '',
-                      demoSandbox?.editedPaths.includes(f) ? '●' : '',
-                      f,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
+                    {f}
                   </option>
                 ))}
               </select>
             </div>
-            {isDemo && demoSandbox ? (
-              <>
-                <DemoFileEditor
-                  key={selectedFile}
-                  path={selectedFile}
-                  appliedContent={demoSandbox.files[selectedFile] ?? ''}
-                  initialDraft={getDemoDraft(selectedFile)}
-                  hasDraft={demoSandbox.draftPaths.includes(selectedFile)}
-                  onDraft={setDemoDraft}
-                  jump={editorJump}
-                />
-                <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    disabled={draftCount === 0 || demoSandbox.compiling}
-                    onClick={() => void handleApplyDrafts()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500"
-                  >
-                    {demoSandbox.compiling ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="h-4 w-4" />
-                    )}
-                    <span>
-                      {demoSandbox.compiling
-                        ? t('sandbox.demo.compiling')
-                        : t('sandbox.demo.apply')}
-                    </span>
-                    {!demoSandbox.compiling && (
-                      <kbd className="rounded border border-white/25 px-1 font-mono text-[10px]">
-                        {applyShortcut}
-                      </kbd>
-                    )}
-                  </button>
-                  <span
-                    role="status"
-                    className={`text-xs ${draftCount > 0 ? 'font-semibold text-amber-300' : 'text-slate-500'}`}
-                  >
-                    {draftCount > 0
-                      ? t('sandbox.demo.pending', { count: draftCount })
-                      : t('sandbox.demo.upToDate')}
-                  </span>
-                </div>
-                <p className="mt-2 text-[11px] text-slate-500">
-                  {t('sandbox.demo.editorHint', { shortcut: applyShortcut })}
-                </p>
-              </>
-            ) : fileLoading ? (
+            {fileLoading ? (
               <div className="flex items-center justify-center py-12 text-xs text-slate-400">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 {t('common.loading')}
               </div>
             ) : (
               <pre className="max-h-[60vh] overflow-auto rounded-xl border border-slate-800 bg-[#070a10] p-3.5 font-mono text-xs leading-relaxed text-slate-200">
-                {fileContent || '# Select a file to inspect its YAML contents'}
+                {(isDemo ? state?.rawFiles?.[selectedFile] : fileContent) || '# Select a file to inspect its YAML contents'}
               </pre>
             )}
           </div>
         </div>
       )}
 
-      {/* RULE MANAGER */}
-      {activeTab === 'manage' && (
+      {/* RULES & EXCEPTIONS */}
+      {activeTab === 'rules' && (
         <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
           {ruleset ? (
-            <RuleManager
-              ruleset={ruleset}
-              diagnostics={state?.diagnostics ?? []}
-              files={publishableFiles}
-              locale={gameLocale}
-              canCreateFile={isDemo ? (path) => isDemoPath({}, path) : () => true}
-              editBlockedReason={
-                !state?.ok
-                  ? t('manage.blocked.errors')
-                  : isDemo && draftCount > 0
-                    ? t('manage.blocked.drafts')
-                    : !publishableFiles
-                      ? t('manage.blocked.noFiles')
-                      : undefined
-              }
-              onApply={handleApplyRuleEdit}
-            />
+            <RuleReview ruleset={ruleset} locale={gameLocale} />
           ) : (
             <p className="text-sm text-slate-400">{t('common.none')}</p>
           )}
@@ -1126,28 +816,30 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-[#111623] p-4">
             <div className="text-xs text-slate-300">
-              Compare live workspace compilation against the in-memory baseline snapshot.
+              {t(isDemo ? 'sandbox.demo.diffIntro' : 'sandbox.review.diffIntro')}
             </div>
-            <button
-              type="button"
-              disabled={(!sandbox.active && !isDemo) || resettingBaseline}
-              onClick={() => void handleResetBaseline()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/40 disabled:opacity-50"
-            >
-              {resettingBaseline ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span>{t('sandbox.resetBaseline')}</span>
-            </button>
+            {!isDemo && (
+              <button
+                type="button"
+                disabled={!sandbox.active || resettingBaseline}
+                onClick={() => void handleResetBaseline()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/40 disabled:opacity-50"
+              >
+                {resettingBaseline ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>{t('sandbox.resetBaseline')}</span>
+              </button>
+            )}
           </div>
           {state?.review && (
             <PublicationReviewPanel
               review={state.review}
               locale={gameLocale}
-              title={t('review.baselineTitle')}
-              description={t('review.comparedWithBaseline')}
+              title={t(isDemo ? 'sandbox.demo.reviewTitle' : 'review.baselineTitle')}
+              description={t(isDemo ? 'sandbox.demo.reviewDescription' : 'review.comparedWithBaseline')}
             />
           )}
           <RulesetDiffView diff={state?.diff} locale={gameLocale} />
@@ -1157,20 +849,11 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
       {/* LLM & MCP SETUP */}
       {activeTab === 'mcp' && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-sky-500/35 bg-sky-950/20 p-4 text-sm text-sky-100">
-            <p className="font-semibold">{t('sandbox.mcp.remoteTitle')}</p>
-            <p className="mt-1 text-xs leading-relaxed text-sky-100/85">{t('sandbox.mcp.remoteBody')}</p>
-            <button
-              type="button"
-              onClick={() => void navigate({ to: '/organizer' })}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
-            >
-              {t('sandbox.mcp.openOrganizer')}
-            </button>
-          </div>
+          {isDemo && remoteMcpPanel}
           <p className="text-xs leading-relaxed text-slate-400">
             {isDemo ? t('sandbox.demo.mcpNotice') : t('sandbox.mcp.localBody')}
           </p>
+          {!isDemo && httpMcpBlock}
           {isDemo && (
             <CopyCodeBlock
               title={t('sandbox.demo.localSetup')}
@@ -1188,28 +871,16 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             code={cursorJson}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
-          <CopyCodeBlock
-            title="Claude Code — HTTP MCP of a running rbd serve"
-            code={claudeHttpCmd}
-            onCopied={() => showToast(t('common.copied'), 'success')}
-          />
+          {isDemo && httpMcpBlock}
           <CopyCodeBlock
             title="rbd CLI Cheat Sheet"
             code={cliCheatSheet}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
+          {!isDemo && remoteMcpPanel}
         </div>
       )}
 
-      {eventReview && (
-        <PublicationReviewDialog
-          review={eventReview}
-          locale={gameLocale}
-          busy={publishingEvent}
-          onConfirm={(token) => void publishEvent(token)}
-          onCancel={() => setEventReview(null)}
-        />
-      )}
     </div>
   );
 }

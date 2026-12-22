@@ -70,13 +70,13 @@ ${
 
 <h2>Downloads</h2>
 <ul>
-<li><a href="/api/sandbox/export/zip">Source bundle (.zip)</a> <span class="muted">for uploading to Production</span></li>
 <li><a href="/api/sandbox/export/markdown">Rulebook in English (Markdown)</a></li>
 <li><a href="/api/sandbox/export/markdown?locale=ja">Rulebook in Japanese (Markdown)</a></li>
 <li><a href="/api/sandbox/export/json">Compiled ruleset (.json)</a></li>
 </ul>
 
 <h2>Connect an AI agent (MCP)</h2>
+<p>Edit the rules through MCP or in your own editor, and review the result here.</p>
 <p>Over HTTP, while this server is running:</p>
 <pre>claude mcp add --transport http rbd ${origin}/mcp</pre>
 <p>Over stdio, with the <code>rbd</code> command installed:</p>

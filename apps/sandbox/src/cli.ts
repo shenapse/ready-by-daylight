@@ -59,7 +59,7 @@ Publish
   GitHub App. Publications that newly allow content always wait for a person's approval.
 
 Run
-  rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1]   Web sandbox, with MCP at /mcp
+  rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1]   Review-only web Studio, with MCP editing at /mcp
       Set RBD_ALLOWED_HOSTS to allow non-loopback IPs or external host names.
   rbd mcp [dir]                                  MCP server over stdio
 `;

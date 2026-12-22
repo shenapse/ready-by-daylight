@@ -1,6 +1,7 @@
 import type { BalancingFileMap } from '@rbd/core';
+import generalAfterMcpEdit from './mcpExample/general.yaml?raw';
 
-// Bundled at build time so the demo sandbox works without any server. Loaded through a dynamic
+// Bundled at build time so the review demo works without any server. Loaded through a dynamic
 // import (see demoSandbox.ts), so visitors who never open the sandbox do not download it.
 const PREFIX = '../../../../examples/sample-league/';
 
@@ -17,3 +18,11 @@ export const SAMPLE_LEAGUE_FILES: Readonly<BalancingFileMap> = Object.freeze(
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   ),
 );
+
+/**
+ * The files the example MCP edit changes, as the MCP tools write them. A test applies the tools to
+ * the sample and compares, so a change to the sample's general.yaml must be repeated here.
+ */
+export const MCP_EXAMPLE_FILES: Readonly<BalancingFileMap> = Object.freeze({
+  'general.yaml': generalAfterMcpEdit,
+});

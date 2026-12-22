@@ -1,7 +1,7 @@
 import { type BalancingFileMap, createStarterWorkspace } from '@rbd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { DraftWorkspace } from '../src/drafts.js';
+import { DraftWorkspace, purgeExpiredDrafts } from '../src/drafts.js';
 import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { Env, OrgRow, ServiceContext } from '../src/types.js';
 import { createD1, createR2 } from './mocks.js';
@@ -231,7 +231,62 @@ describe('Remote MCP endpoint', () => {
     expect(files['general.yaml']).toContain('dead_hard');
     const published = await owner.post(`${MAIN}/publish`, { files, versionTag: 'v1.1.0' });
     expect(published.version.versionTag).toBe('v1.1.0');
-    expect((await owner.get(`${MAIN}/draft`)).draft).toMatchObject({ behindLive: true, hasChanges: false });
+    expect((await owner.get(`${MAIN}/draft`)).draft).toBeNull();
+    await drainPendingDeletions(env, Date.now() + 11 * 60_000);
+    expect([...objects.keys()].filter((key) => key.includes('/drafts/'))).toHaveLength(0);
+  });
+
+  it('keeps a newer draft when older files are published', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: bundle() });
+    await owner.post(`${MAIN}/draft/reset`);
+    const { files } = await owner.get(`${MAIN}/draft/files`);
+    const { token } = await createToken(owner, 'edit');
+    await agent(token).tool('mutate_entity_rule', banDeadHard);
+    await owner.post(`${MAIN}/publish`, { files, versionTag: 'v1.1.0' });
+    expect((await owner.get(`${MAIN}/draft/files`)).files['general.yaml']).toContain('dead_hard');
+  });
+
+  it('extends the seven-day deadline on edits only and purges expired ZIPs', async () => {
+    const owner = await createOrg();
+    const week = 7 * 24 * 60 * 60_000;
+    await owner.post(`${MAIN}/publish`, { files: bundle() });
+    const { draft } = await owner.post(`${MAIN}/draft/reset`);
+    expect(draft.expiresAt).toBe(clock + week);
+    clock += 60_000;
+    const { token } = await createToken(owner, 'edit');
+    await agent(token).tool('mutate_entity_rule', banDeadHard);
+    const deadline = clock + week;
+    clock += 60_000;
+    const { files } = await owner.get(`${MAIN}/draft/files`);
+    await owner.post(`${MAIN}/preview`, { files });
+    expect((await owner.get(`${MAIN}/draft`)).draft.expiresAt).toBe(deadline);
+    await purgeExpiredDrafts(env.DB, deadline - 1);
+    expect(sqlite.prepare('SELECT id FROM ruleset_drafts').all()).toHaveLength(1);
+    clock = deadline;
+    const signedIn = await login('applicant');
+    await signedIn.get(`${MAIN}/draft/files`, 404);
+    await purgeExpiredDrafts(env.DB, clock);
+    expect(sqlite.prepare('SELECT id FROM ruleset_drafts').all()).toHaveLength(0);
+    await drainPendingDeletions(env, Date.now() + 11 * 60_000);
+    expect([...objects.keys()].filter((key) => key.includes('/drafts/'))).toHaveLength(0);
+  });
+
+  it('limits draft creation to ten per organization and reuses expired slots', async () => {
+    const owner = await createOrg();
+    const reset = (i: number) => `${ORG}/rulesets/season-${i}/draft/reset`;
+    for (let i = 0; i < 9; i++) await owner.post(reset(i));
+    const agents = await Promise.all(['alpha', 'beta'].map(async (slug) =>
+      agent((await createToken(owner, 'edit', slug)).token),
+    ));
+    const results = await Promise.all(agents.map((client) => client.tool('mutate_entity_rule', banDeadHard)));
+    expect(results.filter((result) => !result.isError)).toHaveLength(1);
+    expect(results.find((result) => result.isError)?.value.error).toBe('draft_limit_reached');
+    expect(await owner.post(reset(10), undefined, 409)).toMatchObject({ error: 'draft_limit_reached' });
+    await owner.post(reset(0));
+    sqlite.prepare('UPDATE ruleset_drafts SET updated_at = 0 WHERE ruleset_slug = ?').run('season-1');
+    await owner.post(reset(10));
+    expect(sqlite.prepare('SELECT id FROM ruleset_drafts').all()).toHaveLength(10);
   });
 
   it('keeps read tokens read-only and refuses cross-site browsers', async () => {
