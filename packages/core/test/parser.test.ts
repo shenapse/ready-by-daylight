@@ -329,6 +329,16 @@ describe('changelog', () => {
 });
 
 describe('diagnostic limits and performance', () => {
+  it('still rejects legacy tier files after exhausting the warning budget', () => {
+    const files = workspace({ 'tiers/s-tier.yaml': 'tier: s-tier\n' });
+    for (let i = 0; i < DIAGNOSTIC_LIMITS.maxTotal; i++) files[`misc/${i}.yaml`] = '';
+    const result = compileRuleset(files, { catalog });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: 'error', code: 'unknown_file', file: 'tiers/s-tier.yaml' }),
+    );
+  });
+
   it('caps unknown top-level keys and compiles 43.7k keys within budget', () => {
     const yaml = `${Array.from({ length: 43_690 }, (_, i) => `k${i}: 1`).join('\n')}\n`;
     const start = performance.now();

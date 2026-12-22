@@ -758,10 +758,6 @@ class WorkspaceParser {
 
   #checkUnknownFile(path: string): void {
     if (!/\.ya?ml$/.test(path) || path.split('/').some((segment) => segment.startsWith('.'))) return;
-    if (!this.#diagnostics.canEmitWarning(path)) {
-      this.#diagnostics.recordOmittedWarnings(path, 1);
-      return;
-    }
     if (path.startsWith('tiers/')) {
       // Ignoring these would silently drop the restrictions of a schema 2 ruleset.
       const moved = path.replace(/\.yml$/, '.yaml').replace(/^tiers\//, 'groups/');
@@ -772,6 +768,10 @@ class WorkspaceParser {
         message: `Schema 3 replaces tiers with groups: move this file to ${moved}.`,
         suggestions: [moved],
       });
+      return;
+    }
+    if (!this.#diagnostics.canEmitWarning(path)) {
+      this.#diagnostics.recordOmittedWarnings(path, 1);
       return;
     }
     const asYaml = path.replace(/\.yml$/, '.yaml');

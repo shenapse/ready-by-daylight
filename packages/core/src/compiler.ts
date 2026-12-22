@@ -160,7 +160,7 @@ class Compiler {
       slug,
       name: name ?? slug,
       color,
-      killerSlugs: assignment?.assignments?.[slug] ?? [],
+      killerSlugs: lookup(assignment?.assignments, slug) ?? [],
     }));
   }
 

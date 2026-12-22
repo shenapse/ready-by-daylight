@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import {
   MutationError,
   mutateCatalogVersion,
@@ -366,6 +367,19 @@ describe('mutateGroup', () => {
     const files = edit({ groupSlug: 'stealth', addKillers: ['the_wraith'] }, workspace());
     expect(files[path]).toBe('groups:\n  - slug: stealth\n\nassignments:\n  stealth:\n    - the_wraith\n');
     expect(compile(files).killers.the_wraith!.groupSlugs).toEqual(['stealth']);
+  });
+
+  it('treats constructor as a group with no members until a killer joins', () => {
+    const files = edit({ groupSlug: 'constructor' });
+    expect(compile(files).groups.at(-1)?.killerSlugs).toEqual([]);
+    const joined = mutateKillerGroups(files, 'the_nurse', { add: ['constructor'] }, catalog);
+    expect(compile(joined).killers.the_nurse!.groupSlugs).toEqual(['s-tier', 'constructor']);
+  });
+
+  it.each(['2026', 'true', 'null', '1e3'])('writes %s as a string in a new group file', (groupSlug) => {
+    const files = edit({ groupSlug, notes: 'Test', addKillers: ['the_wraith'] });
+    expect(parse(files[`groups/${groupSlug}.yaml`]!).group).toBe(groupSlug);
+    expect(compile(files).groups.at(-1)).toMatchObject({ slug: groupSlug, notes: 'Test', killerSlugs: ['the_wraith'] });
   });
 
   it('extends the exclusive set of a new tier, and moves its killers there', () => {

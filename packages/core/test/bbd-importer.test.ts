@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { importLegacyBbdJson } from '../src/index.js';
+import { importLegacyBbdJson, MAX_GROUPS_PER_KILLER } from '../src/index.js';
 import { catalog, compile } from './fixture.js';
 
 const killer = (Name: string, extra: object = {}) => ({
@@ -127,6 +127,19 @@ survivor:
     expect(rules.killer_perks.banned).toEqual(['corrupt_intervention', 'scourge_hook_pain_resonance']);
     // Neither tier has rules for the side it was not used on.
     expect(warnings).not.toContainEqual(expect.stringContaining('The Wraith'));
+  });
+
+  it('counts distinct non-general tiers across both sides before writing a workspace', () => {
+    const indexes = Array.from({ length: MAX_GROUPS_PER_KILLER + 1 }, (_, i) => i);
+    const convert = (extra: number[]) => importLegacyBbdJson({
+      ...preset,
+      Tiers: [{ Name: 'General' }, ...indexes.map((i) => ({ Name: `Tier ${i}` }))],
+      KillerOverride: [killer('The Nurse', { BalanceTiers: indexes, SurvivorBalanceTiers: [0, 1, ...extra] })],
+    }, catalog);
+    expect(compile(convert([]).files).killers.the_nurse!.groupSlugs).toHaveLength(MAX_GROUPS_PER_KILLER);
+    expect(() => convert([MAX_GROUPS_PER_KILLER + 1])).toThrow(
+      new RegExp(`The Nurse.*${MAX_GROUPS_PER_KILLER + 1}.*${MAX_GROUPS_PER_KILLER}`),
+    );
   });
 
   it('exempts a killer from the side of a tier it did not use, with a warning', () => {

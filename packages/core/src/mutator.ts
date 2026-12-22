@@ -10,6 +10,7 @@ import {
   type Pair,
   parseDocument,
   type Scalar,
+  stringify,
   type ToStringOptions,
   YAMLMap,
   YAMLSeq,
@@ -679,7 +680,7 @@ function editScope(
   if (!SAFE_SLUG.test(slug)) {
     throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ${scope.kind} slug.`);
   }
-  if (scope.kind === 'group') return editFile(files, groupPath(slug), `group: ${slug}\n`, edit);
+  if (scope.kind === 'group') return editFile(files, groupPath(slug), stringify({ group: slug }), edit);
   requireEntities(catalog, 'killer', [slug]);
   return editFile(files, killerPath(slug), `killer: ${slug}\n`, edit);
 }

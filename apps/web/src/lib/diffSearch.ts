@@ -89,14 +89,21 @@ function diffSlugs(diff: RulesetDiff): Set<string> {
   return slugs;
 }
 
-function applyFilter(diff: RulesetDiff, matches: SlugFilter): RulesetDiff {
+function applyFilter(diff: RulesetDiff, matches: SlugFilter, matchesGroup: SlugFilter = () => false): RulesetDiff {
   const { excludeChapters, outOfPool } = diff.pool;
   const pool: RulesetDiff['pool'] = {
     excludeChapters: excludeChapters && filterList(excludeChapters, matches),
     outOfPool: filterEntries(outOfPool, (change: ListChange) => filterList(change, matches)),
   };
   const general = filterScope(diff.general, matches);
-  const groupChanges = diff.groupChanges.filter((change) => matches(change.killerSlug));
+  const groups = {
+    added: diff.groups.added.filter(matchesGroup),
+    removed: diff.groups.removed.filter(matchesGroup),
+    changed: diff.groups.changed.filter(({ slug }) => matchesGroup(slug)),
+  };
+  const groupChanges = diff.groupChanges.filter((change) =>
+    matches(change.killerSlug) || change.added.some(matchesGroup) || change.removed.some(matchesGroup),
+  );
   const availabilityChanges = diff.availabilityChanges.filter((c) => matches(c.killerSlug));
   const killers = diff.killers.flatMap((killer): KillerDiff[] => {
     // Someone looking up a killer wants everything that changed for that killer.
@@ -113,9 +120,11 @@ function applyFilter(diff: RulesetDiff, matches: SlugFilter): RulesetDiff {
       Boolean(pool.excludeChapters) ||
       Object.keys(pool.outOfPool).length > 0 ||
       scopeHasChanges(general) ||
+      groups.added.length + groups.removed.length + groups.changed.length > 0 ||
       groupChanges.length + availabilityChanges.length + killers.length > 0,
     pool,
     general,
+    groups,
     groupChanges,
     availabilityChanges,
     killers,
@@ -126,5 +135,19 @@ function applyFilter(diff: RulesetDiff, matches: SlugFilter): RulesetDiff {
 export function searchDiff(diff: RulesetDiff, query: string, locale: string): RulesetDiff {
   if (!query.trim()) return diff;
   const matches = createSlugFilter(query, DIFF_ENTITY_CATEGORIES, diffSlugs(diff), locale);
-  return matches ? applyFilter(diff, matches) : diff;
+  if (!matches) return diff;
+
+  // Group names are organizer-defined and cannot be looked up in the game catalog.
+  const needle = query.trim().toLowerCase();
+  const includesQuery = (text: string) => text.toLowerCase().includes(needle);
+  const namedGroups = new Set<string>();
+  for (const { slug, name } of diff.groups.changed) {
+    if (!name) continue;
+    for (const text of [name.before, name.after]) {
+      if (typeof text === 'string' ? includesQuery(text) : Object.values(text ?? {}).some(includesQuery)) {
+        namedGroups.add(slug);
+      }
+    }
+  }
+  return applyFilter(diff, matches, (slug) => includesQuery(slug) || namedGroups.has(slug));
 }

@@ -10,6 +10,7 @@ import { Document, isPair, isScalar, isSeq, visit } from 'yaml';
 import { z } from 'zod';
 import { DEFAULT_VISIBILITY } from './compiler.js';
 import { type EntityKind, entitiesOf, entityLabel } from './entities.js';
+import { MAX_GROUPS_PER_KILLER } from './parser.js';
 import {
   ASSIGNMENT_PATH,
   GENERAL_PATH,
@@ -85,7 +86,7 @@ export interface BbdImportResult {
  * killer was spared an inherited ban, the ban gets an exception for that killer, so the effective
  * rules stay the same.
  *
- * Throws if `rawBbdPreset` is not a preset at all. Unknown IDs are skipped with a warning.
+ * Throws for invalid presets or too many groups per killer. Unknown IDs are skipped with a warning.
  */
 export function importLegacyBbdJson(
   rawBbdPreset: unknown,
@@ -283,6 +284,11 @@ class BbdImporter {
       // A tier may apply to one side only, while a group always applies to both. That only matters
       // when it has rules for the other side: those become exceptions for this killer.
       const own = tiers.filter((entry) => entry !== general && (applied.survivor.includes(entry) || applied.killer.includes(entry)));
+      if (own.length > MAX_GROUPS_PER_KILLER) {
+        throw new Error(
+          `Cannot import "${name}" with ${own.length} groups. Reduce the number of distinct non-general tiers across both sides to ${MAX_GROUPS_PER_KILLER} or fewer.`,
+        );
+      }
       const hasRules = (entry: TierRules, role: Role) => entry.bans[role].size > 0 || entry.combos[role].size > 0;
       const oneSided = (['survivor', 'killer'] as const).flatMap((role) =>
         [...(general ? [general] : []), ...own].filter((entry) => !applied[role].includes(entry) && hasRules(entry, role)).map((entry) => `"${entry.name}"`),

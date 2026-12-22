@@ -2,7 +2,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { getCatalog, resolveEntityName } from '@rbd/catalog';
+import { diffCompiledRulesets } from '@rbd/core';
 import { RuleReview } from '../src/components/RuleReview.js';
+import { RulesetDiffView } from '../src/components/RulesetDiffView.js';
 import { ComboSection, PoolSection } from '../src/components/RuleReviewSections.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { comboEntries } from '../src/lib/comboRules.js';
@@ -76,6 +78,21 @@ describe('Studio page', () => {
 describe('rule views', () => {
   const killer = Object.values(ruleset.killers).find((entry) => entry.status === 'allowed')!;
   const names = { killerName: (slug: string) => slug, groupName: (slug: string) => slug };
+
+  it('shows group additions, removals and edits even without membership changes', () => {
+    const base = { ...ruleset.groups[0]!, killerSlugs: [] };
+    const before = { ...base, slug: 'stealth', name: { en: 'Stealth', ja: '隠密' }, color: '#112233', notes: 'Old note' };
+    const after = { ...before, name: { en: 'Stealth', ja: '隠密系' }, color: '#445566', notes: undefined };
+    const diff = diffCompiledRulesets(
+      { ...ruleset, groups: [before, { ...base, slug: 'retired' }] },
+      { ...ruleset, groups: [after, { ...base, slug: 'new-group' }] },
+    );
+    expect(diff.groupChanges).toEqual([]);
+    const html = render(createElement(RulesetDiffView, { diff, locale: 'en' }));
+    for (const value of ['new-group', 'retired', 'stealth', '隠密系', '#112233', '#445566', 'Old note']) {
+      expect(html).toContain(value);
+    }
+  });
 
   it('shows entity restrictions without editing controls', () => {
     const html = render(createElement(RuleReview, { ruleset, locale: 'en' }));

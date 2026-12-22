@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
+import { getCatalog, type LocalizedText, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import { groupChangeLabel, type RuleCategory, type RulesetDiff, type ScopeDiff, type StatusChange } from '@rbd/core';
 import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -159,6 +159,60 @@ function ComboChangeBlock({
   );
 }
 
+/** Show every edited translation, including changes outside the selected game language. */
+function translationsByLocale(text: LocalizedText | undefined): Map<string, string> {
+  if (typeof text === 'string') return new Map([['', text]]);
+  return new Map(Object.entries(text ?? {}));
+}
+
+function GroupDefinitions({ groups }: { groups: RulesetDiff['groups'] }): React.JSX.Element | null {
+  const { t } = useI18n();
+  if (!groups.added.length && !groups.removed.length && !groups.changed.length) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-slate-800 bg-[#111623] p-4 text-xs">
+      <h4 className="font-bold uppercase tracking-wider text-amber-400">{t('diff.groups')}</h4>
+      {(['added', 'removed'] as const).map((kind) =>
+        groups[kind].length > 0 && (
+          <div key={kind} className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-400">{t(`diff.${kind}`)}</span>
+            {groups[kind].map((slug) => (
+              <code key={slug} className={kind === 'added' ? 'text-emerald-300' : 'text-rose-300'}>
+                {slug}
+              </code>
+            ))}
+          </div>
+        ),
+      )}
+      {groups.changed.map((group) => (
+        <div key={group.slug} className="space-y-1 rounded-lg bg-[#0c101a] p-2.5">
+          <code className="text-amber-300">{group.slug}</code>
+          {(['name', 'color', 'notes'] as const).map((field) => {
+            const change = group[field];
+            if (!change) return null;
+            const before = translationsByLocale(change.before);
+            const after = translationsByLocale(change.after);
+            return [...new Set([...before.keys(), ...after.keys()])].map((language) => {
+              const from = before.get(language);
+              const to = after.get(language);
+              if (from === to) return null;
+              return (
+                <div key={`${field}-${language}`} className="flex flex-wrap items-center gap-2 whitespace-pre-wrap wrap-anywhere">
+                  <span className="text-slate-400">
+                    {t(`diff.${field}`)}{language && ` (${language})`}
+                  </span>
+                  <del className="min-w-0 text-rose-300">{from || t('common.none')}</del>
+                  <ArrowRight className="h-3 w-3 text-slate-500" />
+                  <ins className="min-w-0 text-emerald-300 no-underline">{to || t('common.none')}</ins>
+                </div>
+              );
+            });
+          })}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function RulesetDiffView({
   diff: fullDiff,
   locale,
@@ -263,6 +317,8 @@ export function RulesetDiffView({
           </div>
         </div>
       )}
+
+      <GroupDefinitions groups={diff.groups} />
 
       {/* Group membership & Killer availability */}
       {(diff.groupChanges.length > 0 || diff.availabilityChanges.length > 0) && (

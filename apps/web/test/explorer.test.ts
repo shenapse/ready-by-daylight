@@ -366,6 +366,18 @@ describe('searchDiff', () => {
     expect(searchDiff(diff, ' ', 'en')).toBe(diff);
   });
 
+  it('filters group definitions by slug and localized name', () => {
+    const changed = { slug: 'stealth', name: { before: 'Quiet', after: { ja: '隠密' } } };
+    const changes = { ...diff, groups: { added: ['new-group'], removed: ['old-group'], changed: [changed] } };
+    expect(searchDiff(changes, 'GROUP', 'en').groups).toEqual({ ...changes.groups, changed: [] });
+    expect(searchDiff(changes, '隠密', 'ja')).toMatchObject({
+      hasChanges: true, groups: { added: [], removed: [], changed: [changed] },
+    });
+    expect(searchDiff(changes, 'zzzzzz', 'en')).toMatchObject({
+      hasChanges: false, groups: { added: [], removed: [], changed: [] },
+    });
+  });
+
   it('keeps everything about a matching killer', () => {
     const result = searchDiff(diff, 'nurse', 'en');
     expect(result.killers).toEqual([diff.killers[0]]);
