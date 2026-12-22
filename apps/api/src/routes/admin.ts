@@ -1,6 +1,7 @@
 import type { D1Result } from '@cloudflare/workers-types';
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { otherActiveAdmin } from '../accounts.js';
 import {
   abuseReportJson,
   auditStatement,
@@ -428,7 +429,7 @@ export const adminRoutes = new Hono<AppEnv>()
       .prepare(
         `UPDATE users SET platform_role = ?1, updated_at = ?2
          WHERE id = ?3 AND (?1 = 'admin' OR platform_role != 'admin'
-           OR (SELECT COUNT(*) FROM users WHERE platform_role = 'admin') > 1)
+           OR EXISTS (${otherActiveAdmin(3)}))
          RETURNING *`,
       )
       .bind(platformRole, now, userId)

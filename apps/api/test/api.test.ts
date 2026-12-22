@@ -1493,6 +1493,35 @@ describe('abuse reports and admin temporary event / user moderation', () => {
   });
 });
 
+describe('suspended platform staff', () => {
+  it('ends every admin and reviewer power, including lifting the own suspension', async () => {
+    const admin = await login('admin');
+    const rogue = await login('admin', 'rogue');
+    const reviewer = await login('reviewer', 'rogue-reviewer');
+    for (const staff of [rogue, reviewer]) {
+      await staff.get('/api/admin/org-requests');
+      await admin.post(`/api/admin/users/${staff.userId}/suspend`, { reason: 'Compromised' });
+      const refused = await staff.get('/api/admin/org-requests', 403);
+      expect(refused.error).toBe('account_suspended');
+      await staff.post(`/api/admin/users/${staff.userId}/restore`, {}, 403);
+    }
+    await rogue.post(`/api/admin/users/${admin.userId}/suspend`, { reason: 'Revenge' }, 403);
+
+    await admin.post(`/api/admin/users/${rogue.userId}/restore`, {});
+    await rogue.get('/api/admin/users');
+  });
+
+  it('does not count a suspended admin as the one who remains', async () => {
+    const admin = await login('admin');
+    const other = await login('admin', 'other');
+    await admin.post(`/api/admin/users/${other.userId}/suspend`, { reason: 'Away' });
+    const demote = (userId: string, status?: number) =>
+      admin.call('PATCH', `/api/admin/users/${userId}/role`, { body: { platformRole: 'user' }, status });
+    expect((await demote(admin.userId, 409)).error).toBe('last_admin');
+    await demote(other.userId);
+  });
+});
+
 describe('dev seed', () => {
   it('creates the sample league once', async () => {
     const client = await visitor();

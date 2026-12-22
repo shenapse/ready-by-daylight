@@ -62,7 +62,8 @@ export function AdminPage(): React.JSX.Element {
   const { auth, gameLocale, showToast } = useApp();
   const errorMessage = useErrorMessage();
 
-  const role = auth.user?.platformRole;
+  // A suspended account keeps its role but not its powers.
+  const role = auth.user?.suspendedAt ? undefined : auth.user?.platformRole;
   const isAuthorized = role === 'admin' || role === 'reviewer';
   const isAdmin = role === 'admin';
 

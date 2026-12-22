@@ -70,8 +70,8 @@ function AppShell(): React.JSX.Element {
 
   const showSandboxNav = sandbox.active || pathname.startsWith('/sandbox');
   const showAdminNav =
-    auth.user?.platformRole === 'admin' ||
-    auth.user?.platformRole === 'reviewer' ||
+    (!auth.user?.suspendedAt &&
+      (auth.user?.platformRole === 'admin' || auth.user?.platformRole === 'reviewer')) ||
     pathname.startsWith('/admin');
 
   const navItems = [
