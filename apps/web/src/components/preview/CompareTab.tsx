@@ -1,12 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
+  type ComboDifference,
+  type CommonDifferences,
   COMPARE_CATEGORIES,
   type CompareTarget,
   compareTargets,
+  differenceSources,
+  type EntityDifference,
   formatTargetComparison,
+  groupExplanations,
+  type LimitDifference,
   MAX_COMPARE_TARGETS,
   type RuledCategory,
-  rulingSources,
+  splitComparison,
   type TargetComparison,
   type TargetPair,
 } from '@rbd/core';
@@ -279,18 +285,13 @@ function StackPicker({ taken, onPick }: { taken: ReadonlySet<string>; onPick: (g
 
 type Differences = Omit<TargetPair, 'target'>;
 
-const size = ({ entities, combos, limits }: Differences): number => entities.length + combos.length + limits.length;
+const size = ({ entities, combos, limits }: Record<keyof Differences, unknown[]>): number => entities.length + combos.length + limits.length;
 
 function Pairs({ comparison, onSwap }: { comparison: TargetComparison; onSwap: (index: number) => void }): React.JSX.Element {
   const { t } = useI18n();
   const { base, pairs } = comparison;
-  const everywhere = ({ sharedWith }: { sharedWith: number[] }) => pairs.length > 1 && sharedWith.length === pairs.length - 1;
-  const part = (pair: TargetPair, shared: boolean): Differences => ({
-    entities: pair.entities.filter((difference) => everywhere(difference) === shared),
-    combos: pair.combos.filter((difference) => everywhere(difference) === shared),
-    limits: pair.limits.filter((difference) => everywhere(difference) === shared),
-  });
-  const shared = part(pairs[0]!, true);
+  const { common: shared, own: owns } = useMemo(() => splitComparison(comparison), [comparison]);
+  const targets = pairs.map(({ target }) => target);
   return (
     <div className="space-y-4">
       {size(shared) > 0 && (
@@ -299,12 +300,12 @@ function Pairs({ comparison, onSwap }: { comparison: TargetComparison; onSwap: (
             {t('studio.compare.shared', { count: size(shared) })}
           </summary>
           <div className="pt-3">
-            <DifferenceList differences={shared} targets={[]} />
+            <DifferenceList differences={shared} base={base} targets={targets} />
           </div>
         </details>
       )}
       {pairs.map((pair, index) => {
-        const own = part(pair, false);
+        const own = owns[index]!;
         return (
           <section key={targetKey(pair.target)} className="space-y-3 rounded-2xl border border-sky-500/30 bg-[#111623] p-4">
             <h2 className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-100">
@@ -325,7 +326,7 @@ function Pairs({ comparison, onSwap }: { comparison: TargetComparison; onSwap: (
             {size(own) === 0 ? (
               <p className="text-xs text-slate-400">{t(size(shared) > 0 ? 'studio.compare.onlyShared' : 'studio.compare.same')}</p>
             ) : (
-              <DifferenceList differences={own} targets={pairs.map(({ target }) => target)} />
+              <DifferenceList differences={own} base={base} targets={targets} />
             )}
           </section>
         );
@@ -334,13 +335,15 @@ function Pairs({ comparison, onSwap }: { comparison: TargetComparison; onSwap: (
   );
 }
 
-/** `targets` names those that share a difference with this one. */
+/** `targets` names those that share a difference with this one, or, for common differences, those each reason is about. */
 export function DifferenceList({
   differences,
+  base,
   targets,
   categories = COMPARE_CATEGORIES,
 }: {
-  differences: Differences;
+  differences: Differences | CommonDifferences;
+  base: CompareTarget;
   targets: readonly CompareTarget[];
   categories?: readonly RuledCategory[];
 }): React.JSX.Element {
@@ -350,15 +353,29 @@ export function DifferenceList({
   const separator = t('common.listSeparator');
   const nameOf = (target: CompareTarget) =>
     target.kind === 'killer' ? killerName(target.killerSlug) : [t('explorer.tab.general'), ...target.groupSlugs.map(groupName)].join(' + ');
-  const also = (sharedWith: number[]) => {
-    const names = sharedWith.flatMap((index) => (targets[index] ? [nameOf(targets[index])] : []));
-    return names.length > 0 ? t('studio.compare.also', { targets: names.join(separator) }) : undefined;
+  const namesOf = (indexes: readonly number[]) => indexes.flatMap((index) => (targets[index] ? [nameOf(targets[index])] : [])).join(separator);
+  const also = (difference: object) => {
+    const names = 'sides' in difference || !('sharedWith' in difference) ? '' : namesOf(difference.sharedWith as number[]);
+    return names ? t('studio.compare.also', { targets: names }) : undefined;
   };
+  /** Targets with the same difference may have it for different reasons: then each reason names its targets. */
+  const explain = <T extends object>(difference: T | (T & { sides: T[] }), why: (difference: T) => string): string[] => {
+    const reasons = groupExplanations('sides' in difference ? difference.sides : [difference as T], why);
+    if (reasons.length === 1) return reasons[0]!.text ? [reasons[0]!.text] : [];
+    return reasons.filter(({ text }) => text).map(({ text, sides }) => `${namesOf(sides)}:${text.includes('\n') ? '\n' : ' '}${text}`);
+  };
+  const why = (difference: Pick<EntityDifference, 'from' | 'to'>) =>
+    differenceSources(difference)
+      .map(({ kind, where, reason }) => {
+        const rule = reason ? `${where} — ${reason}` : where;
+        return kind === 'exception' ? t('studio.compare.byException', { rule }) : kind === 'base' ? t('studio.compare.onlyInBase', { base: nameOf(base), rule }) : rule;
+      })
+      .join('\n');
   const limit = (value: number | null) => value ?? t('review.limit.none');
   return (
     <div className="space-y-3 text-xs">
       {categories.map((category) => {
-        const own = differences.entities.filter((difference) => difference.category === category);
+        const own = (differences.entities as EntityDifference[]).filter((difference) => difference.category === category);
         if (own.length === 0) return null;
         return (
           <div key={category} className="space-y-1.5">
@@ -371,15 +388,17 @@ export function DifferenceList({
                   <span className={`w-16 shrink-0 font-semibold ${status === 'banned' ? 'text-rose-300' : status === 'allowed' ? 'text-emerald-300' : 'text-slate-400'}`}>
                     {t(`review.status.${status}`)}
                   </span>
-                  {moved.map(({ slug, from, to, sharedWith }) => {
-                    const sources = rulingSources(to.provenance);
-                    const why = (sources.length > 0 ? sources : rulingSources(from.provenance)).map(({ where, reason }) => (reason ? `${where} — ${reason}` : where));
-                    return (
-                      <span key={slug} className={sharedWith.length > 0 ? 'opacity-70' : undefined}>
-                        <EntityChip category={category} slug={slug} tone={status} iconOnly detail={[...why, also(sharedWith)].filter(Boolean).join('\n')} />
-                      </span>
-                    );
-                  })}
+                  {moved.map((difference) => (
+                    <span key={difference.slug} className={also(difference) ? 'opacity-70' : undefined}>
+                      <EntityChip
+                        category={category}
+                        slug={difference.slug}
+                        tone={status}
+                        iconOnly
+                        detail={[...explain(difference, why), also(difference)].filter(Boolean).join('\n')}
+                      />
+                    </span>
+                  ))}
                 </div>
               );
             })}
@@ -390,15 +409,18 @@ export function DifferenceList({
         <div className="space-y-1.5">
           <h3 className="font-semibold text-slate-300">{t('manage.section.combos')}</h3>
           <ul className="space-y-1.5">
-            {differences.combos.map(({ kind, perks, from, to, sharedWith }) => (
-              <li key={`${kind}-${perks.join('+')}`} className="flex flex-wrap items-center gap-2">
-                <span className={`font-semibold ${to ? 'text-rose-300' : 'text-emerald-300'}`}>{t(to ? 'review.comboBanned' : 'studio.compare.comboFree')}</span>
-                <ComboChips kind={kind} perks={perks} tone={to ? 'banned' : 'allowed'} />
-                <span className="text-[11px] text-slate-400">
-                  {comboLabel(t, kind)} · <span className="font-mono">{(to ?? from)?.provenance?.file}</span> {also(sharedWith)}
-                </span>
-              </li>
-            ))}
+            {(differences.combos as ComboDifference[]).map((difference) => {
+              const { kind, perks, to } = difference;
+              return (
+                <li key={`${kind}-${perks.join('+')}`} className="flex flex-wrap items-center gap-2">
+                  <span className={`font-semibold ${to ? 'text-rose-300' : 'text-emerald-300'}`}>{t(to ? 'review.comboBanned' : 'studio.compare.comboFree')}</span>
+                  <ComboChips kind={kind} perks={perks} tone={to ? 'banned' : 'allowed'} />
+                  <span className="text-[11px] text-slate-400">
+                    {comboLabel(t, kind)} · <span className="font-mono">{explain(difference, ({ from, to }) => (to ?? from)?.provenance?.file ?? '').join(' / ')}</span> {also(difference)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -406,17 +428,20 @@ export function DifferenceList({
         <div className="space-y-1.5">
           <h3 className="font-semibold text-slate-300">{t('studio.teamLimits')}</h3>
           <ul className="space-y-1">
-            {differences.limits.map(({ limit: kind, key, from, to, sharedWith }) => (
-              <li key={`${kind}-${key ?? ''}`} className="flex flex-wrap items-center gap-2 text-slate-300">
-                {limitLabel(kind, key)}:
-                <span className="text-slate-400">{limit(from.value)}</span>
-                <ArrowRight className="h-3 w-3 text-slate-500" aria-hidden="true" />
-                <strong className="text-slate-100">{limit(to.value)}</strong>
-                <span className="text-[11px] text-slate-400">
-                  <span className="font-mono">{(to.provenance ?? from.provenance)?.file}</span> {also(sharedWith)}
-                </span>
-              </li>
-            ))}
+            {(differences.limits as LimitDifference[]).map((difference) => {
+              const { limit: kind, key, from, to } = difference;
+              return (
+                <li key={`${kind}-${key ?? ''}`} className="flex flex-wrap items-center gap-2 text-slate-300">
+                  {limitLabel(kind, key)}:
+                  <span className="text-slate-400">{limit(from.value)}</span>
+                  <ArrowRight className="h-3 w-3 text-slate-500" aria-hidden="true" />
+                  <strong className="text-slate-100">{limit(to.value)}</strong>
+                  <span className="text-[11px] text-slate-400">
+                    <span className="font-mono">{explain(difference, ({ from, to }) => (to.provenance ?? from.provenance)?.file ?? '').join(' / ')}</span> {also(difference)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

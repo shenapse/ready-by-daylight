@@ -1072,6 +1072,8 @@
   "studio.compare.onlyShared": "Only the shared differences above.",
   "studio.compare.same": "The rules are the same.",
   "studio.compare.also": "Also: {{targets}}",
+  "studio.compare.byException": "Exception on {{rule}}",
+  "studio.compare.onlyInBase": "Banned only in the base ({{base}}): {{rule}}",
   "studio.compare.comboFree": "Combination allowed",
   "studio.killers.compare": "Compare from this killer",
   "studio.killers.health": "Findings about this killer ({{count}})",

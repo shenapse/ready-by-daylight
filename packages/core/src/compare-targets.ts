@@ -135,9 +135,9 @@ export function compareTargets(
     base,
     pairs: targets.map((target, index) => ({
       target,
-      entities: share(differences, index, 'entities', ({ category, slug, to }) => [category, slug, to.status]),
-      combos: share(differences, index, 'combos', ({ kind, perks, to }) => [kind, comboKey(perks), to !== undefined]),
-      limits: share(differences, index, 'limits', ({ limit, key, to }) => [limit, key ?? null, to.value]),
+      entities: share(differences, index, 'entities', entityId),
+      combos: share(differences, index, 'combos', comboId),
+      limits: share(differences, index, 'limits', limitId),
     })),
     patterns: {
       entities: statusPatterns(scopes),
@@ -212,6 +212,11 @@ function alignLimits(scopes: readonly EffectiveScope[]): { limit: ReviewLimitKin
   });
 }
 
+// What makes a difference the same for several targets. The rules behind it do not matter.
+const entityId = ({ category, slug, to }: EntityDifference): unknown[] => [category, slug, to.status];
+const comboId = ({ kind, perks, to }: ComboDifference): unknown[] => [kind, comboKey(perks), to !== undefined];
+const limitId = ({ limit, key, to }: LimitDifference): unknown[] => [limit, key ?? null, to.value];
+
 function share<K extends keyof ScopeDifferences>(
   all: readonly ScopeDifferences[],
   index: number,
@@ -282,6 +287,65 @@ export function rulingSources(provenance: RuleProvenance | undefined): { where: 
     const reason = authoredReason(outcome === 'exempt' ? check.exception?.reason : check.reason);
     return { where: describeCheck(check), ...(reason && { reason }) };
   });
+}
+
+export interface DifferenceSource {
+  /** `exception`: it admits the entity. `base`: only the base has this ban, and the target does not. */
+  kind: 'rule' | 'exception' | 'base';
+  where: string;
+  reason?: string;
+}
+
+/** Why the target's ruling differs. What is allowed is explained by its exception, or by the ban only the base has. */
+export function differenceSources({ from, to }: Pick<EntityDifference, 'from' | 'to'>): DifferenceSource[] {
+  const as = (kind: DifferenceSource['kind'], ruling: Ruling) => rulingSources(ruling.provenance).map((source) => ({ kind, ...source }));
+  if (to.status !== 'allowed') return as('rule', to);
+  const admitted = as('exception', to);
+  return admitted.length > 0 ? admitted : as('base', from);
+}
+
+/** A difference every target has. `sides` holds it once per target: each may have its own rule behind it. */
+export type Common<T> = T & { sides: T[] };
+
+export interface CommonDifferences {
+  entities: Common<EntityDifference>[];
+  combos: Common<ComboDifference>[];
+  limits: Common<LimitDifference>[];
+}
+
+/** Splits a comparison into what all targets have in common and what is left for each of them. */
+export function splitComparison({ pairs }: TargetComparison): { common: CommonDifferences; own: TargetPair[] } {
+  const isCommon = ({ sharedWith }: { sharedWith: number[] }) => pairs.length > 1 && sharedWith.length === pairs.length - 1;
+  const collect = <T extends object>(lists: Shared<T>[][], identify: (difference: T) => string): Common<T>[] => {
+    const indexes = lists.map((list) => new Map(list.map((difference) => [identify(difference), difference])));
+    return lists[0]!.filter(isCommon).map((difference) => ({
+      ...difference,
+      sides: indexes.map((index) => index.get(identify(difference))!),
+    }));
+  };
+  return {
+    common: {
+      entities: collect<EntityDifference>(pairs.map(({ entities }) => entities), (difference) => JSON.stringify(entityId(difference))),
+      combos: collect<ComboDifference>(pairs.map(({ combos }) => combos), (difference) => JSON.stringify(comboId(difference))),
+      limits: collect<LimitDifference>(pairs.map(({ limits }) => limits), (difference) => JSON.stringify(limitId(difference))),
+    },
+    own: pairs.map((pair) => ({
+      target: pair.target,
+      entities: pair.entities.filter((difference) => !isCommon(difference)),
+      combos: pair.combos.filter((difference) => !isCommon(difference)),
+      limits: pair.limits.filter((difference) => !isCommon(difference)),
+    })),
+  };
+}
+
+/** The distinct explanations of a common difference, each with the indexes of the targets it holds for. */
+export function groupExplanations<T>(sides: readonly T[], explain: (side: T) => string): { text: string; sides: number[] }[] {
+  const groups = new Map<string, number[]>();
+  sides.forEach((side, index) => {
+    const text = explain(side);
+    groups.set(text, [...(groups.get(text) ?? []), index]);
+  });
+  return [...groups].map(([text, indexes]) => ({ text, sides: indexes }));
 }
 
 interface CompareLabels {
@@ -378,40 +442,56 @@ export function formatTargetComparison(
       ? `${rulebook.itemCaps} (${lookup(rulebook.terms, key!) ?? key})`
       : `${rulebook.maxRepetition}${key === undefined ? '' : ` (${entityName(catalog, 'perk', key, entityLocale)})`}`;
   const limitText = (value: number | null) => value?.toString() ?? labels.noLimit;
-  const note = (sources: { where: string; reason?: string }[]) =>
-    sources.length > 0 ? ` [${sources.map(({ where, reason }) => (reason ? `${where}: ${reason}` : where)).join('; ')}]` : '';
+  const quote = (sources: { where: string; reason?: string }[]) =>
+    sources.map(({ where, reason }) => (reason ? `${where}: ${reason}` : where)).join('; ');
 
   const { base, pairs, patterns } = comparison;
+  const explainEntity = (difference: EntityDifference) =>
+    quote(
+      differenceSources(difference).map(({ kind, where, reason }) => ({
+        where: kind === 'exception' ? `${labels.exception} ${where}` : kind === 'base' ? `${nameOf(base)}${rulebook.colon}${where}` : where,
+        ...(reason && { reason }),
+      })),
+    );
+  const explainCombo = ({ from, to }: ComboDifference) => quote(sourceOf((to ?? from)!.provenance));
+  const explainLimit = ({ from, to }: LimitDifference) => quote(sourceOf(to.provenance ?? from.provenance));
+  /** Targets with the same difference may have it for different reasons: then each reason names its targets. */
+  const note = <T>(difference: T | Common<T>, explain: (difference: T) => string): string => {
+    const reasons = groupExplanations('sides' in (difference as object) ? (difference as Common<T>).sides : [difference], explain);
+    const text =
+      reasons.length === 1
+        ? reasons[0]!.text
+        : reasons
+            .filter((reason) => reason.text)
+            .map((reason) => `${reason.sides.map((index) => nameOf(pairs[index]!.target)).join(rulebook.separator)} → ${reason.text}`)
+            .join(' / ');
+    return text ? ` [${text}]` : '';
+  };
   const sides = [base, ...pairs.map(({ target }) => target)];
   const lines = [`${labels.title}${rulebook.colon}${nameOf(base)} → ${pairs.map(({ target }) => nameOf(target)).join(' / ')}`, labels.excluded];
   if (sides.some(({ kind }) => kind === 'groups')) lines.push(labels.hypothetical);
 
-  const section = (title: string, differences: Omit<TargetPair, 'target'>, annotate: (sharedWith: number[]) => string) => {
+  const section = (title: string, differences: CommonDifferences | Omit<TargetPair, 'target'>) => {
     lines.push('', `■ ${title}`);
     const start = lines.length;
+    const also = (difference: object) => {
+      const others = 'sides' in difference ? [] : (difference as Shared<object>).sharedWith;
+      return others.length > 0 ? ` (${labels.sharedWith(others.map((index) => nameOf(pairs[index]!.target)).join(rulebook.separator))})` : '';
+    };
     for (const category of COMPARE_CATEGORIES) {
       const own = differences.entities.filter((difference) => difference.category === category);
       if (own.length === 0) continue;
       lines.push(`${categoryName(category)}`);
-      for (const { slug, from, to, sharedWith } of own) {
-        // An allowed entity is explained by the exception that admits it, or by the ban only the base has.
-        const admitted = rulingSources(to.provenance);
-        const why =
-          to.status !== 'allowed'
-            ? note(admitted)
-            : admitted.length > 0
-              ? note(admitted.map((source) => ({ ...source, where: `${labels.exception} ${source.where}` })))
-              : note(rulingSources(from.provenance).map((source) => ({ ...source, where: `${nameOf(base)}${rulebook.colon}${source.where}` })));
-        lines.push(`- ${labels.becomes[to.status]}${rulebook.colon}${entity(category, slug)}${why}${annotate(sharedWith)}`);
+      for (const difference of own) {
+        lines.push(`- ${labels.becomes[difference.to.status]}${rulebook.colon}${entity(category, difference.slug)}${note(difference, explainEntity)}${also(difference)}`);
       }
     }
-    for (const { perks, from, to, sharedWith } of differences.combos) {
-      const { provenance } = (to ?? from)!;
-      lines.push(`- ${to ? labels.comboBanned : labels.comboLifted}${rulebook.colon}${comboName(perks)}${note(sourceOf(provenance))}${annotate(sharedWith)}`);
+    for (const difference of differences.combos) {
+      lines.push(`- ${difference.to ? labels.comboBanned : labels.comboLifted}${rulebook.colon}${comboName(difference.perks)}${note(difference, explainCombo)}${also(difference)}`);
     }
-    for (const { limit, key, from, to, sharedWith } of differences.limits) {
-      const provenance = to.provenance ?? from.provenance;
-      lines.push(`- ${limitName(limit, key)}${rulebook.colon}${limitText(from.value)} → ${limitText(to.value)}${note(sourceOf(provenance))}${annotate(sharedWith)}`);
+    for (const difference of differences.limits) {
+      const { limit, key, from, to } = difference;
+      lines.push(`- ${limitName(limit, key)}${rulebook.colon}${limitText(from.value)} → ${limitText(to.value)}${note(difference, explainLimit)}${also(difference)}`);
     }
     if (lines.length === start) lines.push(labels.same);
   };
@@ -439,19 +519,9 @@ export function formatTargetComparison(
     return lines.join('\n');
   }
 
-  const isShared = ({ sharedWith }: { sharedWith: number[] }) => pairs.length > 1 && sharedWith.length === pairs.length - 1;
-  const pick = (pair: TargetPair, shared: boolean) => ({
-    entities: pair.entities.filter((difference) => isShared(difference) === shared),
-    combos: pair.combos.filter((difference) => isShared(difference) === shared),
-    limits: pair.limits.filter((difference) => isShared(difference) === shared),
-  });
-  const common = pick(pairs[0]!, true);
-  if (common.entities.length + common.combos.length + common.limits.length > 0) section(labels.shared, common, () => '');
-  for (const pair of pairs) {
-    section(`${nameOf(base)} → ${nameOf(pair.target)}`, pick(pair, false), (sharedWith) =>
-      sharedWith.length > 0 ? ` (${labels.sharedWith(sharedWith.map((index) => nameOf(pairs[index]!.target)).join(rulebook.separator))})` : '',
-    );
-  }
+  const { common, own } = splitComparison(comparison);
+  if (common.entities.length + common.combos.length + common.limits.length > 0) section(labels.shared, common);
+  for (const pair of own) section(`${nameOf(base)} → ${nameOf(pair.target)}`, pair);
   return lines.join('\n');
 }
 

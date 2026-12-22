@@ -12,6 +12,7 @@ import {
   type CompiledRuleset,
   compileRuleset,
   composeGroupStack,
+  differenceSources,
   exclusiveGroupConflicts,
   formatTargetComparison,
   groupDetail,
@@ -20,6 +21,7 @@ import {
   listExceptions,
   lookupEntity,
   projectPublicRuleset,
+  splitComparison,
   validateBuild,
   withoutProvenance,
 } from '../src/index.js';
@@ -228,6 +230,30 @@ describe('compareTargets', () => {
     expect(ja).toContain('パターン別');
     expect(ja).toContain('デッド・ハード');
     expect(ja).toContain('共通ルール + 弱');
+  });
+
+  it('names every rule behind a difference that all targets share', () => {
+    // Both ban Deadlock, each in its own file.
+    const comparison = compareTargets(ruleset, groups(), [groups('strong'), groups('mobile')], { catalog });
+    const { common, own } = splitComparison(comparison);
+    expect(common.entities.map(({ slug, sides }) => [slug, sides.map(({ to }) => to.provenance?.file)])).toEqual([
+      ['deadlock', ['groups/strong.yaml', 'groups/mobile.yaml']],
+    ]);
+    expect(own.flatMap(({ entities }) => entities.map(({ slug }) => slug))).toEqual(['hex_ruin', 'flashlight']);
+    expect(formatTargetComparison(ruleset, comparison, { catalog })).toContain(
+      '- Banned: Deadlock [General rules + Strong → groups/strong.yaml killer.perks.blacklist / General rules + Mobile → groups/mobile.yaml killer.perks.blacklist]',
+    );
+    // A single target has nothing in common with others.
+    expect(splitComparison(compareTargets(ruleset, groups(), [groups('strong')], { catalog })).common.entities).toEqual([]);
+  });
+
+  it('tells an exception from a ban that only the base has', () => {
+    const sources = (base: CompareTarget, target: CompareTarget, slug: string) =>
+      differenceSources(compareTargets(ruleset, base, [target], { catalog }).pairs[0]!.entities.find((difference) => difference.slug === slug)!);
+    const general = 'general.yaml survivor.perks.blacklist';
+    expect(sources(groups(), killer('the_nurse'), 'dead_hard')).toMatchObject([{ kind: 'exception', where: general }]);
+    expect(sources(groups('strong'), groups(), 'deadlock')).toMatchObject([{ kind: 'base', where: 'groups/strong.yaml killer.perks.blacklist' }]);
+    expect(sources(killer('the_nurse'), groups(), 'dead_hard')).toMatchObject([{ kind: 'rule', where: general, reason: 'Too strong' }]);
   });
 
   it('quotes comments, not generated explanations', () => {

@@ -95,7 +95,12 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
         {added === 0 ? (
           <p className="text-xs text-slate-400">{t('studio.killers.deltaNone')}</p>
         ) : (
-          <DifferenceList differences={unshared(delta)} targets={[]} categories={RULED_CATEGORIES} />
+          <DifferenceList
+            differences={unshared(delta)}
+            base={{ kind: 'groups', groupSlugs: killer.groupSlugs ?? [] }}
+            targets={[]}
+            categories={RULED_CATEGORIES}
+          />
         )}
       </Panel>
 

@@ -1072,6 +1072,8 @@
   "studio.compare.onlyShared": "上の共通の違いだけです。",
   "studio.compare.same": "ルールは同じです。",
   "studio.compare.also": "同じ違いがある相手：{{targets}}",
+  "studio.compare.byException": "例外により許可：{{rule}}",
+  "studio.compare.onlyInBase": "基準（{{base}}）だけの禁止：{{rule}}",
   "studio.compare.comboFree": "組み合わせ可能",
   "studio.killers.compare": "このキラーを基準に比較",
   "studio.killers.health": "このキラーに関する指摘（{{count}} 件）",
