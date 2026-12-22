@@ -8,7 +8,7 @@ This document defines the human-readable, Git-manageable multi-file YAML schema 
 
 1. **One File = One Semantic Scope:** The locked catalog version, the pool, general rules, tier assignments, individual tier definitions, per-killer rules, and changelog entries live in separate, small, diff-friendly files.
 2. **Human-Readable Canonical Slugs:** Entities are referenced by stable snake_case slugs (`dead_hard`, `sprint_burst`, `scourge_hook_pain_resonance`, `the_nurse`, `med_kit`, `gel_dressings`), never opaque numeric IDs. The compiler also provides fuzzy "did you mean" diagnostics if an organizer writes a display name or typo.
-3. **Comment-Preserving Edits:** Organizers document *why* a rule or an exception exists with standard `# YAML comments`. Programmatic mutations via MCP and the browser demo use the YAML CST (`yaml.parseDocument`), so comments remain intact.
+3. **Comment-Preserving Edits:** Organizers document *why* a rule or an exception exists with standard `# YAML comments`. Programmatic mutations via MCP use the YAML CST (`yaml.parseDocument`), so comments remain intact.
 4. **Every Applicable Restriction Must Pass:**
    ```text
    locked catalog -> pool.yaml -> general.yaml -> tiers/<tier>.yaml -> killers/<killer>.yaml -> (optional production hotfix)
@@ -347,7 +347,7 @@ For every killer $K$ (with tier $T$, if any) and every category:
 
 ### Provenance
 
-Every effective decision (`allowed`, `banned`, `out_of_pool`) records its provenance: the deciding layer, file and reason, and `checks`, the list of **every** applicable restriction with its outcome (`banned`, `exempt` with the exception that lifted it, or `listed` on a whitelist). The local studio's Rules & Exceptions tab, the browser demo's Rule Manager, `rbd explain` and the MCP `explain_killer_rules` tool show this list, so a disputed ruling can be settled by reading every remaining ban.
+Every effective decision (`allowed`, `banned`, `out_of_pool`) records its provenance: the deciding layer, file and reason, and `checks`, the list of **every** applicable restriction with its outcome (`banned`, `exempt` with the exception that lifted it, or `listed` on a whitelist). The studio's Rules & Exceptions tab, `rbd explain` and the MCP `explain_killer_rules` tool show this list, so a disputed ruling can be settled by reading every remaining ban.
 
 Inline YAML comments become the `reason` of a restriction or exception. They are public only when `allow_data_download` is enabled; hotfix reasons are always public.
 

@@ -438,7 +438,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   const zipDownloadHref = useMemo(() => {
     if (!canDownloadZip) return null;
-    // The demo exports from the sandbox page itself; the local Studio only reviews (`rbd export` bundles).
+    // The studio, local or demo, only reviews: `rbd export` creates the bundle.
     if (sourceKey === 'sandbox') return null;
     if (sourceKey.startsWith('event:') && eventDetail) {
       return publicEventExportUrl(eventDetail.event.id, 'zip', gameLocale);

@@ -1,87 +1,108 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { RuleManager, type RuleManagerEditing } from '../src/components/RuleManager.js';
-import { ComboSection, PoolSection } from '../src/components/RuleManagerSections.js';
+import { getCatalog, resolveEntityName } from '@rbd/catalog';
+import { RuleReview } from '../src/components/RuleReview.js';
+import { ComboSection, PoolSection } from '../src/components/RuleReviewSections.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
-import { createDemoWorkspace, demoSandboxState, loadSampleLeague } from '../src/lib/demoSandbox.js';
+import { comboEntries } from '../src/lib/comboRules.js';
+import { DEMO_EXAMPLE, demoSandboxState, loadDemoFiles } from '../src/lib/demoSandbox.js';
 import { SandboxStudioPage } from '../src/pages/SandboxStudioPage.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
 vi.mock('../src/lib/context', () => ({ useApp }));
 vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => () => undefined }));
 
-const sample = await loadSampleLeague();
-const workspace = createDemoWorkspace(sample);
-const state = demoSandboxState(workspace);
+const state = demoSandboxState(await loadDemoFiles());
 const ruleset = state.ruleset!;
 const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(I18nProvider, null, element));
-const en = (key: string) => formatMessage('en', key).replaceAll('&', '&amp;');
+const escape = (text: string) => text.replaceAll('&', '&amp;');
+const en = (key: string, params?: Record<string, string>) => escape(formatMessage('en', key, params));
 
 describe('Studio page', () => {
-  const page = (mode: 'live' | 'demo') => {
+  const page = (mode: 'live' | 'demo', gameLocale = 'en') => {
     useApp.mockReturnValue({
-      gameLocale: 'en',
-      auth: { authenticated: false },
-      sandbox: { active: mode === 'live', mode, loading: false, wsConnected: true, state },
-      demoSandbox: mode === 'demo' ? { files: workspace.files, draftPaths: [], editedPaths: [], compiling: false } : null,
-      getDemoDraft: () => undefined,
+      gameLocale,
+      sandbox: { active: mode === 'live', mode, loading: false, wsConnected: mode === 'live', state },
     });
     return render(createElement(SandboxStudioPage));
   };
 
-  it('only reviews a local workspace and points to MCP for edits', () => {
-    const html = page('live');
-    for (const key of ['sandbox.review.title', 'sandbox.review.body', 'sandbox.tab.rules', 'sandbox.exportMarkdown', 'explorer.export.craftWithThis']) {
+  it.each(['live', 'demo'] as const)('offers the same review without editing or publishing (%s)', (mode) => {
+    const html = page(mode);
+    for (const key of [
+      'sandbox.tab.diagnostics',
+      'sandbox.tab.rules',
+      'sandbox.tab.provenance',
+      'sandbox.tab.diff',
+      'sandbox.tab.mcp',
+      'sandbox.exportMarkdown',
+      'explorer.export.craftWithThis',
+    ]) {
       expect(html, key).toContain(en(key));
     }
-    for (const key of ['sandbox.exportZip', 'sandbox.demo.publishTempEvent', 'sandbox.demo.apply', 'sandbox.tab.manage']) {
-      expect(html, key).not.toContain(en(key));
-    }
-    expect(html).not.toContain('<textarea');
-    expect(html).not.toContain('/export/zip');
+    expect(html).not.toMatch(/<textarea|\.zip|Publish Temporary|Validate &amp; Apply|Rule Manager/);
   });
 
-  it('keeps editing and export in the browser demo', () => {
-    const html = page('demo');
-    for (const key of ['sandbox.exportZip', 'sandbox.demo.publishTempEvent', 'sandbox.demo.apply', 'sandbox.tab.manage']) {
+  it('points local organizers to MCP and keeps the live status', () => {
+    const html = page('live');
+    for (const key of ['sandbox.review.title', 'sandbox.review.body', 'sandbox.liveConnected', 'common.refresh']) {
       expect(html, key).toContain(en(key));
     }
-    expect(html).toContain('<textarea');
-    expect(html).not.toContain(en('sandbox.review.title'));
+    expect(html).not.toContain(en('sandbox.demo.exampleHeading'));
+  });
+
+  it('opens the demo with the example instruction and its precomputed review', () => {
+    const catalog = getCatalog();
+    for (const locale of ['en', 'ja']) {
+      const html = page('demo', locale);
+      const perk = (slug: string) => resolveEntityName(catalog.perks[slug]!, locale);
+      expect(html).toContain(
+        en('sandbox.demo.exampleInstruction', {
+          allowed: perk(DEMO_EXAMPLE.allowedPerk),
+          killer: resolveEntityName(catalog.killers[DEMO_EXAMPLE.allowedAgainst]!, locale),
+          banned: perk(DEMO_EXAMPLE.bannedPerk),
+        }),
+      );
+      expect(html).toContain(en('sandbox.demo.exampleNote'));
+      expect(html).toContain(en('sandbox.demo.reviewTitle'));
+      expect(html).toContain(en('review.newlyAllowed', { count: '1' }));
+      expect(html).toContain(en('review.newlyProhibited', { count: '1' }));
+      expect(html).not.toContain(en('sandbox.resetBaseline'));
+    }
   });
 });
 
 describe('rule views', () => {
-  const editing: RuleManagerEditing = { files: workspace.files, canCreateFile: () => true, onApply: async () => true };
   const killer = Object.values(ruleset.killers).find((entry) => entry.status === 'allowed')!;
-  const shared = { ruleset, locale: 'en', editable: true };
   const names = { killerName: (slug: string) => slug, tierName: (slug: string) => slug };
-  const onRequest = () => undefined;
 
-  it('shows entity restrictions, with actions only when editing', () => {
-    const view = (props: { editing?: RuleManagerEditing }) =>
-      render(createElement(RuleManager, { ruleset, diagnostics: [], locale: 'en', ...props }));
-    expect(view({})).toContain('general.yaml');
-    expect(view({})).toContain(en('manage.review.intro'));
-    expect(view({})).not.toContain(en('manage.col.actions'));
-    expect(view({ editing })).toContain(en('manage.col.actions'));
+  it('shows entity restrictions without editing controls', () => {
+    const html = render(createElement(RuleReview, { ruleset, locale: 'en' }));
+    expect(html).toContain('general.yaml');
+    expect(html).toContain(en('manage.review.intro'));
     // Only the three section tabs and nothing else to press.
-    expect(view({}).match(/<button/g)).toHaveLength(3);
-    expect(view({ editing }).match(/<button/g)!.length).toBeGreaterThan(3);
+    expect(html.match(/<button/g)).toHaveLength(3);
   });
 
-  it('shows combination bans and the pool without controls in review', () => {
-    const combos = (props: object) => render(createElement(ComboSection, { ...shared, ...names, killer, ...props }));
-    expect(combos({})).toContain('general.yaml');
-    expect(combos({})).not.toMatch(/<(button|input|select)/);
-    expect(combos({ onRequest })).toContain(en('manage.comboForm.title'));
+  it('shows combination bans and the pool without controls', () => {
+    const combos = render(createElement(ComboSection, { ruleset, locale: 'en', killer, ...names }));
+    expect(combos).toContain('general.yaml');
+    expect(combos).not.toMatch(/<(button|input|select)/);
 
-    const pool = (props: object) => render(createElement(PoolSection, { ...shared, ...props }));
-    expect(pool({})).toContain(en('manage.pool.cutoffTitle'));
-    expect(pool({})).not.toMatch(/<(button|input)/);
+    const pool = render(createElement(PoolSection, { ruleset, locale: 'en' }));
+    expect(pool).toContain(en('manage.pool.cutoffTitle'));
+    expect(pool).not.toMatch(/<(button|input)/);
     // The category filter stays.
-    expect(pool({}).match(/<select/g)).toHaveLength(1);
-    expect(pool({ onRequest })).toContain(en('manage.pool.include'));
+    expect(pool.match(/<select/g)).toHaveLength(1);
+  });
+
+  it('lists the combination bans of a matchup with the exception that lifts them', () => {
+    const nurse = comboEntries(ruleset, ruleset.killers.the_nurse!);
+    const team = nurse.find((entry) => entry.kind === 'survivor_team')!;
+    expect(team).toMatchObject({ file: 'general.yaml', perks: ['prove_thyself', 'hyperfocus'] });
+    expect(team.exemptBy).toBeUndefined();
+    const trapper = comboEntries(ruleset, ruleset.killers.the_trapper!);
+    expect(trapper.find((entry) => entry.exemptBy)).toMatchObject({ kind: 'killer', exemptBy: { tier: 'c-tier' } });
   });
 });

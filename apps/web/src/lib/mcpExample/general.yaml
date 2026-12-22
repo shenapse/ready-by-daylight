@@ -1,0 +1,90 @@
+# Restrictions for every match. Tier and killer files add their own, and a single ban is enough to
+# prohibit something. To lift a ban below for some killers, record an exception on the ban itself.
+# Power add-ons are the exception: only tier and killer files can restrict them.
+
+notes:
+  en: "Both teams submit builds 10 minutes before the match. Perks may not repeat within the Survivor team unless an exception is listed."
+  ja: "両チームは試合開始10分前までにビルドを提出してください。例外として明記されたものを除き、サバイバーチーム内でのパークの重複は禁止です。"
+
+team_constraints:
+  max_perk_repetition: 1         # Encourages four distinct roles
+  perk_repetition_overrides:
+    borrowed_time: 2             # Safe unhooks matter more than variety
+  item_type_caps:
+    med_kit: 2
+    toolbox: 1                   # Two toolboxes make the early game too short
+    flashlight: 2                # Killer files can tighten this further
+    key: 0
+    map: 0
+    firecracker: 0
+
+survivor:
+  perks:
+    blacklist:
+      # Second chances
+      - slug: adrenaline # Decides endgames on its own
+        except:
+          - killer: the_nurse
+      - slug: unbreakable
+        except:
+          - tier: s-tier         # Counterplay to slugging by highly mobile killers
+      - slug: deliverance
+        except:
+          - killer: the_nurse    # Compensates for early double downs
+      - slug: off_the_record
+        except:
+          - tier: s-tier
+          - killer: the_spirit   # A fair answer to phasing
+      # Tempo
+      - streetwise
+      - lithe
+  combo_perks_ban:
+    - [for_the_people, buckle_up]          # Instant pick-up with Endurance
+    - [decisive_strike, dead_hard]
+  team_combo_perks_ban:
+    - [prove_thyself, hyperfocus]          # Generator speed stacks across players
+  items:
+    whitelist:
+      - camping_aid_kit
+      - first_aid_kit
+      - worn_out_tools
+      - flashlight
+    except:
+      - slug: emergency_med_kit  # Extra healing against the strongest killers
+        tier: s-tier
+  item_addons:
+    ban_rarities: [very_rare, ultra_rare]
+    blacklist:
+      - styptic_agent
+      - gel_dressings
+      - anti_hemorrhagic_syringe
+      - brand_new_part
+  offerings:
+    whitelist:
+      - annotated_blueprint
+      - bloodied_blueprint
+      - torn_blueprint
+      - vigo_s_blueprint
+
+killer:
+  perks:
+    blacklist:
+      - hex_no_one_escapes_death
+      - slug: corrupt_intervention   # Three-generator setups from the first minute
+        except:
+          - tier: c-tier
+      - slug: deadlock
+        except:
+          - tier: b-tier
+          - tier: c-tier
+  # Weaker killers may pair their regression perks.
+  combo_perks_ban:
+    - perks: [scourge_hook_pain_resonance, grim_embrace]
+      except:
+        - tier: c-tier
+    - perks: [pop_goes_the_weasel, eruption]
+      except:
+        - tier: c-tier
+  offerings:
+    whitelist:
+      - sacrificial_ward

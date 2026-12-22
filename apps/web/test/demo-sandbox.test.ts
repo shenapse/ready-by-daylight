@@ -1,38 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  applyDemoChanges,
-  applyDemoChangesAsync,
-  createDemoWorkspace,
-  DEMO_MAX_FILE_BYTES,
-  DemoCompileTimeoutError,
-  DemoSizeLimitError,
-  demoOverrides,
-  demoSandboxState,
-  isDemoPath,
-  loadSampleLeague,
-  restoreDemoWorkspace,
-  snapshotDemoBaseline,
-  storeDemoOverrides,
-  updateDemoFile,
-} from '../src/lib/demoSandbox.js';
+import { MUTATIONS } from '../../../packages/mcp/src/mutations.js';
+import { DEMO_EXAMPLE, demoSandboxState, loadDemoFiles } from '../src/lib/demoSandbox.js';
 
-const NURSE = 'killers/the_nurse.yaml';
+const files = await loadDemoFiles();
+const state = demoSandboxState(files);
 
-describe('demo sandbox', () => {
-  it('bundles the sample league and compiles it without errors', async () => {
-    const sample = await loadSampleLeague();
-    expect(Object.keys(sample)).toContain('manifest.yaml');
-    expect(Object.keys(sample)).toContain(NURSE);
+afterEach(() => vi.unstubAllGlobals());
 
-    const state = demoSandboxState(createDemoWorkspace(sample));
+describe('review demo', () => {
+  it('compiles the edited sample league without diagnostics', () => {
     expect(state.ok).toBe(true);
-    expect(state.ruleset?.killers.the_nurse).toBeDefined();
-    expect(state.diff?.hasChanges).toBe(false);
+    expect(state.diagnostics).toEqual([]);
+    expect(state.files).toEqual(Object.keys(files.before));
+    expect(state.rawFiles).toEqual(files.after);
   });
 
-  it('demonstrates pool, combination and team limits in the bundled league', async () => {
-    const state = demoSandboxState(createDemoWorkspace(await loadSampleLeague()));
-    expect(state.diagnostics).toEqual([]);
+  it('demonstrates pool, combination and team limits in the bundled league', () => {
     const { killers, pool } = state.ruleset!;
     expect(pool.untilChapter).toBe('chapter_34');
     expect(killers.the_ghoul!.status).toBe('allowed');
@@ -48,152 +31,43 @@ describe('demo sandbox', () => {
     expect(copies('the_trapper')).toBe(1);
   });
 
-  it('diffs edits against the sample and snapshots a new baseline', async () => {
-    const sample = await loadSampleLeague();
-    const edited = sample[NURSE]!.replace('flashlight: 1', 'flashlight: 0');
-    expect(edited).not.toBe(sample[NURSE]);
-
-    const workspace = updateDemoFile(createDemoWorkspace(sample), NURSE, edited);
-    expect(demoOverrides(workspace)).toEqual({ [NURSE]: edited });
-    expect(demoSandboxState(workspace).diff?.hasChanges).toBe(true);
-
-    const snapshotted = snapshotDemoBaseline(workspace);
-    expect(demoSandboxState(snapshotted).diff?.hasChanges).toBe(false);
-    expect(snapshotted.snapshotAt).not.toBeNull();
-  });
-
-  it('keeps the last good ruleset while a file has errors', async () => {
-    const sample = await loadSampleLeague();
-    const broken = updateDemoFile(createDemoWorkspace(sample), NURSE, 'killer: [unclosed');
-    const state = demoSandboxState(broken);
-
-    expect(state.ok).toBe(false);
-    expect(state.diagnostics.some((d) => d.severity === 'error' && d.file === NURSE)).toBe(true);
-    expect(state.ruleset).not.toBeNull();
-  });
-
-  it('restores stored edits and ignores paths the sample does not have', async () => {
-    const sample = await loadSampleLeague();
-    const edited = `${sample[NURSE]}\n# note\n`;
-    const workspace = createDemoWorkspace(sample, { [NURSE]: edited, 'killers/unknown.yaml': 'x' });
-
-    expect(workspace.files[NURSE]).toBe(edited);
-    expect(workspace.files).not.toHaveProperty('killers/unknown.yaml');
-    expect(updateDemoFile(workspace, 'killers/unknown.yaml', 'x')).toBe(workspace);
-  });
-
-  it('creates killer files for catalog killers only, within the size limits', async () => {
-    const sample = await loadSampleLeague();
-    const OTHER = 'killers/the_huntress.yaml';
-    expect(sample).not.toHaveProperty(OTHER);
-    expect(isDemoPath(sample, OTHER)).toBe(true);
-    for (const path of ['killers/unknown.yaml', 'killers/__proto__.yaml', 'killers/../general.yaml', 'tiers/new.yaml', 'notes.yaml', 'killers/the_huntress.yml']) {
-      expect(isDemoPath(sample, path)).toBe(false);
-    }
-
-    const content = 'killer: the_huntress\nsurvivor:\n  perks:\n    blacklist: [lithe]\n';
-    const workspace = updateDemoFile(createDemoWorkspace(sample), OTHER, content);
-    expect(demoOverrides(workspace)).toEqual({ [OTHER]: content });
-    expect(demoSandboxState(workspace).ruleset?.killers.the_huntress?.rules.survivor_perks.banned).toContain('lithe');
-    // Stored edits restore the new file too.
-    const restored = await restoreDemoWorkspace(sample, demoOverrides(workspace));
-    expect(restored.workspace.files[OTHER]).toBe(content);
-
-    await expect(
-      applyDemoChangesAsync(createDemoWorkspace(sample), { [OTHER]: 'x'.repeat(DEMO_MAX_FILE_BYTES + 1) }),
-    ).rejects.toBeInstanceOf(DemoSizeLimitError);
-  });
-
-  it('applies several drafts with one compile and skips unchanged or unknown files', async () => {
-    const sample = await loadSampleLeague();
-    const workspace = createDemoWorkspace(sample);
-    expect(applyDemoChanges(workspace, { [NURSE]: sample[NURSE]!, 'nope.yaml': 'x' })).toBe(workspace);
-
-    const general = 'general.yaml';
-    const applied = applyDemoChanges(workspace, {
-      [NURSE]: `${sample[NURSE]}\n# a\n`,
-      [general]: `${sample[general]}\n# b\n`,
+  it('shows exactly what the MCP tools produce for the example instruction', () => {
+    const { allowedPerk, allowedAgainst, bannedPerk } = DEMO_EXAMPLE;
+    const scope = { kind: 'general' };
+    const category = 'survivor_perks';
+    const call = (type: 'rule_exception' | 'entity_rule', from: Record<string, string>, input: unknown) =>
+      MUTATIONS[type].apply(from, MUTATIONS[type].schema.parse(input) as never);
+    const lifted = call('rule_exception', { ...files.before }, {
+      scope,
+      category,
+      restriction: { kind: 'blacklist', slug: allowedPerk },
+      target: { killer: allowedAgainst },
+      action: 'add',
     });
-    expect(Object.keys(demoOverrides(applied)).sort()).toEqual([general, NURSE].sort());
-    expect(demoSandboxState(applied).ok).toBe(true);
+    expect(call('entity_rule', lifted, { scope, category, action: 'ban', slugs: [bannedPerk] })).toEqual(files.after);
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  it('reviews the example edit against the original sample, with provenance', () => {
+    const { allowedPerk, allowedAgainst, bannedPerk } = DEMO_EXAMPLE;
+    expect(state.diff?.hasChanges).toBe(true);
+    expect(state.review?.newlyAllowed).toMatchObject([
+      { slug: allowedPerk, from: 'banned', to: 'allowed', killers: [allowedAgainst], baseline: false },
+    ]);
+    expect(state.review?.newlyProhibited).toMatchObject([{ slug: bannedPerk, from: 'allowed', to: 'banned', baseline: true }]);
+    const rules = state.ruleset!.killers[allowedAgainst]!.rules.survivor_perks;
+    expect(rules.provenance?.[allowedPerk]?.checks).toMatchObject([
+      { outcome: 'exempt', file: 'general.yaml', exception: { killer: allowedAgainst } },
+    ]);
+    expect(rules.provenance?.[bannedPerk]).toMatchObject({ status: 'banned', file: 'general.yaml' });
   });
 
-  it('restores stored edits asynchronously and falls back on timeout, error, or oversized input', async () => {
-    const sample = await loadSampleLeague();
-    const edited = `${sample[NURSE]}\n# ok\n`;
-
-    const ok = await restoreDemoWorkspace(sample, { [NURSE]: edited });
-    expect(ok.restoreIssue).toBeNull();
-    expect(ok.workspace.files[NURSE]).toBe(edited);
-
-    let calls = 0;
-    const timeoutRunner = async (files: typeof sample) => {
-      calls += 1;
-      if (calls === 1) return createDemoWorkspace(files).compileResult;
-      throw new DemoCompileTimeoutError(10);
-    };
-    const timedOut = await restoreDemoWorkspace(sample, { [NURSE]: edited }, timeoutRunner, 10);
-    expect(timedOut.restoreIssue).toBe('timeout');
-    expect(timedOut.workspace.files[NURSE]).toBe(sample[NURSE]);
-
-    calls = 0;
-    const failRunner = async (files: typeof sample) => {
-      calls += 1;
-      if (calls === 1) return createDemoWorkspace(files).compileResult;
-      throw new Error('boom');
-    };
-    const failed = await restoreDemoWorkspace(sample, { [NURSE]: edited }, failRunner);
-    expect(failed.restoreIssue).toBe('failed');
-    expect(failed.workspace.files[NURSE]).toBe(sample[NURSE]);
-
-    const oversized = await restoreDemoWorkspace(sample, {
-      [NURSE]: 'x'.repeat(DEMO_MAX_FILE_BYTES + 1),
-    });
-    expect(oversized.restoreIssue).toBe('oversized');
-    expect(oversized.workspace.files[NURSE]).toBe(sample[NURSE]);
-  });
-
-  it('applies changes asynchronously and rejects oversized or timed-out compiles', async () => {
-    const sample = await loadSampleLeague();
-    const workspace = createDemoWorkspace(sample);
-
-    const updated = await applyDemoChangesAsync(workspace, { [NURSE]: `${sample[NURSE]}\n# a\n` });
-    expect(demoOverrides(updated)).toHaveProperty(NURSE);
-
-    await expect(
-      applyDemoChangesAsync(workspace, { [NURSE]: 'x'.repeat(DEMO_MAX_FILE_BYTES + 1) }),
-    ).rejects.toBeInstanceOf(DemoSizeLimitError);
-
-    await expect(
-      applyDemoChangesAsync(
-        workspace,
-        { [NURSE]: `${sample[NURSE]}\n# b\n` },
-        async () => {
-          throw new DemoCompileTimeoutError(10);
-        },
-        10,
-      ),
-    ).rejects.toBeInstanceOf(DemoCompileTimeoutError);
-  });
-
-  it('reports localStorage quota errors instead of swallowing them', () => {
-    const quotaError = Object.assign(new Error('quota exceeded'), { name: 'QuotaExceededError' });
-    vi.stubGlobal('window', {
-      localStorage: {
-        setItem: () => {
-          throw quotaError;
-        },
-        removeItem: () => undefined,
-      },
-    });
-    expect(storeDemoOverrides({ [NURSE]: 'x' })).toEqual({
-      ok: false,
-      reason: 'quota_exceeded',
-    });
-    expect(storeDemoOverrides({})).toEqual({ ok: true });
+  it('ignores edits that the former editable demo left in localStorage', async () => {
+    const getItem = vi.fn(() => JSON.stringify({ overrides: { 'general.yaml': 'broken: [' } }));
+    const stub = { getItem, setItem: vi.fn(), removeItem: vi.fn() };
+    vi.stubGlobal('localStorage', stub);
+    vi.stubGlobal('window', { localStorage: stub });
+    const loaded = demoSandboxState(await loadDemoFiles());
+    expect(loaded.rawFiles).toEqual(files.after);
+    for (const method of Object.values(stub)) expect(method).not.toHaveBeenCalled();
   });
 });

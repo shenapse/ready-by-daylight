@@ -397,7 +397,7 @@ export interface SandboxStateResponse {
   ok: boolean;
   workspaceDir?: string;
   files: string[];
-  /** File contents, when the sandbox sends them; edits are previewed against these. */
+  /** File contents, when the sandbox sends them. */
   rawFiles?: Record<string, string>;
   ruleset: CompiledRuleset | null;
   diagnostics: ValidationDiagnostic[];
