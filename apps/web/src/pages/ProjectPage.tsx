@@ -1,0 +1,812 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { unpackBundleZip } from '@rbd/core';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import {
+  ArrowLeft,
+  Bookmark,
+  Bot,
+  CalendarClock,
+  Copy,
+  Download,
+  Eye,
+  FileStack,
+  GitBranch,
+  GitCompare,
+  Link2,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Settings2,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { Diagnostics } from '../components/Diagnostics';
+import { EligibilityReasons, ReconfirmButton } from '../components/DiscordEligibilityPanel';
+import { HotfixSummary } from '../components/Hotfix';
+import { LoginPrompt } from '../components/LoginPrompt';
+import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
+import { ProjectMcpPanel } from '../components/ProjectMcpPanel';
+import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../components/ProjectPublishPanel';
+import { PublicationReviewPanel } from '../components/PublicationReview';
+import { RulesetDiffView } from '../components/RulesetDiffView';
+import { TemporaryEventCard } from '../components/TemporaryEventCard';
+import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, ZipButton } from '../components/ui';
+import { useI18n } from '../i18n';
+import {
+  ApiClientError,
+  clearProjectBaseline,
+  compareProject,
+  copyProject,
+  createShareLink,
+  deleteProject,
+  getProject,
+  listMyEphemeralEvents,
+  projectExportUrl,
+  reactivateProject,
+  renameProject,
+  restoreProject,
+  revokeShareLink,
+  setProjectBaseline,
+  uploadProject,
+} from '../lib/api';
+import { useApp } from '../lib/context';
+import { formatDate, useErrorMessage } from '../lib/eligibility';
+import { PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
+import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
+import { useAction } from '../lib/useAction';
+
+type ProjectTab = 'files' | 'publish' | 'events' | 'mcp' | 'github' | 'settings';
+
+const TABS = [
+  { id: 'files', icon: FileStack },
+  { id: 'publish', icon: Send },
+  { id: 'events', icon: CalendarClock },
+  { id: 'mcp', icon: Bot },
+  { id: 'github', icon: GitBranch },
+  { id: 'settings', icon: Settings2 },
+] as const satisfies ReadonlyArray<{ id: ProjectTab; icon: unknown }>;
+
+interface PanelProps {
+  project: ProjectDetail;
+  /** The person may change the project; the server has the last word. */
+  canAuthor: boolean;
+  onProject: (project: ProjectDetail) => void;
+  onReload: () => Promise<void>;
+}
+
+export function ProjectPage(): React.JSX.Element {
+  const { t } = useI18n();
+  const { projectId } = useParams({ strict: false });
+  const { auth } = useApp();
+  if (auth.loading) return <Loading label={t('common.loading')} />;
+  if (!auth.authenticated) {
+    return (
+      <Panel title={t('workspace.heading')}>
+        <LoginPrompt message={t('workspace.loginFirst')} />
+      </Panel>
+    );
+  }
+  return <ProjectView key={projectId} projectId={projectId ?? ''} />;
+}
+
+function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
+  const { t, locale } = useI18n();
+  const { auth, showToast } = useApp();
+  const errorMessage = useErrorMessage();
+  const { busy, run } = useAction();
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [tab, setTab] = useState<ProjectTab>(() =>
+    new URLSearchParams(window.location.search).has('github') ? 'github' : 'files',
+  );
+  const [target, setTarget] = useState<PublishTarget | null>(null);
+  useGitHubRedirectNotice();
+
+  // Only the newest answer counts, so that a slow reload never hides a later change.
+  const sequence = useRef(0);
+  const update = useCallback((next: ProjectDetail) => {
+    sequence.current += 1;
+    setProject(next);
+  }, []);
+  const load = useCallback(async () => {
+    const own = ++sequence.current;
+    try {
+      const next = await getProject(projectId);
+      if (own === sequence.current) {
+        setProject(next);
+        setFailure(null);
+      }
+    } catch (err) {
+      const message = errorMessage(err, t('workspace.loadFailed'));
+      if (err instanceof ApiClientError && err.status === 404) {
+        setProject(null);
+        setFailure(t('workspace.notFound'));
+      } else {
+        setFailure(message);
+        showToast(message, 'error');
+      }
+    }
+  }, [projectId, showToast, errorMessage, t]);
+
+  useEffect(() => {
+    void load();
+    // MCP clients and GitHub change the files elsewhere: look again when the person comes back.
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+
+  if (!project) {
+    return failure ? (
+      <Notice tone="error">
+        <p>{failure}</p>
+        <Link to="/workspace" className="font-semibold underline">
+          {t('workspace.back')}
+        </Link>
+      </Notice>
+    ) : (
+      <Loading label={t('common.loading')} />
+    );
+  }
+
+  const inactive = project.inactivity?.inactive ?? false;
+  const unmet = unmetForProject(project, auth);
+  const suspended = project.owner.kind === 'org' && project.owner.suspended;
+  const canAuthor = !inactive && !unmet && !suspended;
+  const props: PanelProps = { project, canAuthor, onProject: update, onReload: load };
+  const tabs = TABS.filter(({ id }) => id !== 'events' || project.owner.kind === 'personal');
+  const unpublished =
+    project.owner.kind === 'org'
+      ? (project.published?.hasUnpublishedChanges ?? true)
+      : project.events.some((event) => event.effectiveStatus === 'active' && event.hasUnpublishedChanges);
+
+  return (
+    <div className="space-y-4">
+      <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+        <Link to="/workspace" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+          <ArrowLeft className="h-3.5 w-3.5" />
+          {t('workspace.back')}
+        </Link>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1.5">
+            <h1 className="break-words text-lg font-bold text-slate-100">{project.name}</h1>
+            <p className="text-xs text-slate-400">
+              {project.owner.kind === 'org' ? project.owner.orgName : t('workspace.personal')} ·{' '}
+              <span className="font-mono">{project.slug}</span> · {t('workspace.revision', { revision: project.revision })}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <Badge tone={project.management === 'github' ? 'info' : 'neutral'}>
+                {t(`workspace.management.${project.management}`)}
+              </Badge>
+              {publishBlocker(project) && <Badge tone="bad">{t('workspace.state.invalid')}</Badge>}
+              {unpublished && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
+              {project.owner.kind === 'org' && (
+                <Badge tone={project.published ? 'good' : 'neutral'}>
+                  {project.published ? project.published.version.versionTag : t('workspace.unpublished')}
+                </Badge>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {project.good && (
+              <Link to="/workspace/$projectId/preview" params={{ projectId: project.id }} search={{}} className={buttonClass('info')}>
+                <Eye className="h-3.5 w-3.5" />
+                {t('workspace.preview')}
+              </Link>
+            )}
+            <Button icon={RefreshCw} onClick={() => void load()}>
+              {t('common.refresh')}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {inactive && project.inactivity && (
+        <Notice tone="warning" title={t('workspace.inactive.title')}>
+          <p>{t('workspace.inactive.body', { date: formatDate(project.inactivity.deletedAt, locale) })}</p>
+          <Button
+            tone="primary"
+            busy={busy === 'reactivate'}
+            disabled={busy !== null || unmet !== null}
+            onClick={() =>
+              void run('reactivate', async () => update(await reactivateProject(project.id)), {
+                success: t('workspace.inactive.done'),
+              })
+            }
+          >
+            {t('workspace.inactive.reactivate')}
+          </Button>
+        </Notice>
+      )}
+      {unmet && (
+        <Notice tone="warning" title={t('workspace.notEligible')}>
+          <EligibilityReasons eligibility={unmet} />
+        </Notice>
+      )}
+      {suspended && <Notice tone="error">{t('organizer.moderation.suspendedBody')}</Notice>}
+      {project.sourceErrorCode && (
+        <Notice tone="error" title={t('workspace.sourceUnreadable')}>
+          <p>
+            <span className="font-mono">{project.sourceErrorCode}</span> — {t('workspace.lastGoodStays')}
+          </p>
+        </Notice>
+      )}
+      {project.published?.behindLive && (
+        <Notice tone="warning">{t('workspace.behindLive', { version: project.published.version.versionTag })}</Notice>
+      )}
+
+      <div role="tablist" aria-label={project.name} className="flex gap-1.5 overflow-x-auto pb-1">
+        {tabs.map(({ id, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+              tab === id
+                ? 'border-sky-500 bg-sky-600 text-white'
+                : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {t(`workspace.tab.${id}`)}
+            {id === 'events' && ` (${project.events.length})`}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'files' && <FilesTab {...props} />}
+      {tab === 'publish' && (
+        <ProjectPublishPanel
+          project={project}
+          canPublish={canAuthor}
+          target={target ?? defaultPublishTarget(project)}
+          onTarget={setTarget}
+          onProject={update}
+          onReload={load}
+        />
+      )}
+      {tab === 'events' && (
+        <EventsTab
+          {...props}
+          onPublish={(next) => {
+            setTarget(next);
+            setTab('publish');
+          }}
+        />
+      )}
+      {tab === 'mcp' && <ProjectMcpPanel project={project} canAuthor={canAuthor} />}
+      {tab === 'github' && (
+        <ProjectGitHubPanel project={project} canAuthor={canAuthor} onProject={update} onReload={load} />
+      )}
+      {tab === 'settings' && <SettingsTab {...props} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Files, versions and comparisons
+// ---------------------------------------------------------------------------
+
+function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): React.JSX.Element {
+  const { t } = useI18n();
+  const { gameLocale } = useApp();
+  const { busy, run } = useAction();
+  const [comparison, setComparison] = useState<{ base: CompareBase; revision: number; data: ProjectComparison } | null>(null);
+  const writable = canAuthor && project.management === 'rbd';
+  const shownComparison = comparison?.revision === project.revision ? comparison : null;
+
+  /** Somebody else wrote first: show the newest state instead of overwriting it. */
+  const onConflict = (error: unknown) => {
+    if (error instanceof ApiClientError && error.status === 409) void onReload();
+  };
+  const restore = (from: 'good' | 'previous_good' | 'baseline' | 'published') => {
+    if (!window.confirm(t('workspace.restoreConfirm'))) return;
+    void run(
+      'write',
+      async () => onProject(await restoreProject(project.id, { from, expectedRevision: project.revision })),
+      { success: t('workspace.restored'), onError: onConflict },
+    );
+  };
+  const compare = (base: CompareBase) =>
+    void run('compare', async () =>
+      setComparison({ base, revision: project.revision, data: await compareProject(project.id, base) }),
+    );
+  const setBaseline = (from: 'good' | 'previous_good' | 'published') =>
+    void run('baseline', async () => onProject(await setProjectBaseline(project.id, { from })), {
+      success: t('workspace.baselineSet'),
+    });
+
+  const rows: Array<{ name: SnapshotName; snapshot: ProjectSnapshot | null }> = [
+    { name: 'source', snapshot: project.source },
+    { name: 'good', snapshot: project.good },
+    { name: 'previous_good', snapshot: project.previousGood },
+    { name: 'baseline', snapshot: project.baseline },
+  ];
+  const bases: CompareBase[] = [
+    ...(project.previousGood ? (['previous_good'] as const) : []),
+    ...(project.baseline ? (['baseline'] as const) : []),
+    ...(project.published ? (['published'] as const) : []),
+  ];
+
+  return (
+    <div className="space-y-4">
+      <Panel
+        title={t('workspace.files.heading')}
+        icon={FileStack}
+        description={t(project.management === 'github' ? 'workspace.files.githubNote' : 'workspace.files.rbdNote')}
+        actions={
+          project.management === 'rbd' && (
+            <ZipButton
+              label={t('workspace.uploadZip')}
+              icon={Upload}
+              busy={busy === 'write'}
+              disabled={busy !== null || !writable}
+              onFile={(file) =>
+                void run(
+                  'write',
+                  async () => {
+                    const files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
+                    onProject(await uploadProject(project.id, { files, expectedRevision: project.revision }));
+                  },
+                  { success: t('workspace.uploaded'), onError: onConflict },
+                )
+              }
+            />
+          )
+        }
+      >
+        {project.source && !project.source.valid && (
+          <Notice tone="error" title={t('workspace.sourceInvalid')}>
+            <p>{t('workspace.lastGoodStays')}</p>
+          </Notice>
+        )}
+        <ul className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-[#0b0f19]">
+          {rows.map(({ name, snapshot }) => (
+            <li key={name} className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs">
+              <div className="min-w-0 space-y-1">
+                <p className="font-bold text-slate-200">{t(`workspace.snapshot.${name}`)}</p>
+                {snapshot ? <SnapshotLine snapshot={snapshot} /> : <p className="text-slate-500">{t('common.none')}</p>}
+              </div>
+              {snapshot && (
+                <div className="flex flex-wrap gap-1.5">
+                  {snapshot.valid && (
+                    <Link
+                      to="/workspace/$projectId/preview"
+                      params={{ projectId: project.id }}
+                      search={{ snapshot: name }}
+                      className={buttonClass()}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {t('workspace.preview')}
+                    </Link>
+                  )}
+                  <a href={projectExportUrl(project.id, name)} download className={buttonClass()}>
+                    <Download className="h-3.5 w-3.5" />
+                    {t('workspace.exportZip')}
+                  </a>
+                  {name !== 'source' && snapshot.id !== project.source?.id && project.management === 'rbd' && (
+                    <Button icon={RotateCcw} disabled={busy !== null || !writable} onClick={() => restore(name)}>
+                      {t('workspace.restore')}
+                    </Button>
+                  )}
+                  {(name === 'good' || name === 'previous_good') && snapshot.id !== project.baseline?.id && (
+                    <Button icon={Bookmark} disabled={busy !== null || !canAuthor} onClick={() => setBaseline(name)}>
+                      {t('workspace.useAsBaseline')}
+                    </Button>
+                  )}
+                  {name === 'baseline' && (
+                    <Button
+                      icon={Trash2}
+                      disabled={busy !== null || !canAuthor}
+                      onClick={() => void run('baseline', async () => onProject(await clearProjectBaseline(project.id)))}
+                    >
+                      {t('workspace.clearBaseline')}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+          {project.published && (
+            <li className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs">
+              <div className="space-y-1">
+                <p className="font-bold text-slate-200">{t('workspace.snapshot.published')}</p>
+                <p className="text-slate-400">
+                  <span className="font-mono">{project.published.version.versionTag}</span> ·{' '}
+                  {new Date(project.published.version.createdAt).toLocaleString()}
+                </p>
+                {project.published.version.hotfix && (
+                  <div className="text-rose-200">
+                    <p className="font-semibold">{t('hotfix.live')}</p>
+                    <HotfixSummary hotfix={project.published.version.hotfix} />
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {project.owner.kind === 'org' && (
+                  <Link
+                    to="/rules/$orgSlug/$rulesetSlug"
+                    params={{ orgSlug: project.owner.orgSlug, rulesetSlug: project.slug }}
+                    search={{}}
+                    className={buttonClass()}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {t('events.manager.open')}
+                  </Link>
+                )}
+                {project.management === 'rbd' && (
+                  <Button icon={RotateCcw} disabled={busy !== null || !writable} onClick={() => restore('published')}>
+                    {t('workspace.restore')}
+                  </Button>
+                )}
+                <Button icon={Bookmark} disabled={busy !== null || !canAuthor} onClick={() => setBaseline('published')}>
+                  {t('workspace.useAsBaseline')}
+                </Button>
+              </div>
+            </li>
+          )}
+        </ul>
+        {project.source && <Diagnostics items={project.source.diagnostics} />}
+      </Panel>
+
+      <Panel title={t('workspace.compare.heading')} icon={GitCompare} description={t('workspace.compare.description')}>
+        {bases.length === 0 || !project.good ? (
+          <p className="text-xs text-slate-500">{t('workspace.compare.none')}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {bases.map((base) => (
+              <Button
+                key={base}
+                tone={shownComparison?.base === base ? 'info' : 'plain'}
+                aria-pressed={shownComparison?.base === base}
+                disabled={busy !== null}
+                onClick={() => compare(base)}
+              >
+                {t(`workspace.snapshot.${base}`)}
+              </Button>
+            ))}
+          </div>
+        )}
+        {shownComparison && (
+          <div className="space-y-3">
+            <PublicationReviewPanel
+              review={shownComparison.data.review}
+              locale={gameLocale}
+              title={t('workspace.compare.title', { base: t(`workspace.snapshot.${shownComparison.base}`) })}
+              description={t('workspace.compare.note', { revision: shownComparison.data.snapshot.revision })}
+            />
+            <RulesetDiffView diff={shownComparison.data.diff} locale={gameLocale} />
+          </div>
+        )}
+      </Panel>
+
+      <SharePanel project={project} canAuthor={canAuthor} onReload={onReload} />
+    </div>
+  );
+}
+
+function SnapshotLine({ snapshot }: { snapshot: ProjectSnapshot }): React.JSX.Element {
+  const { t } = useI18n();
+  const label = snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
+  return (
+    <p className="text-slate-400">
+      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${snapshot.via}`)}
+      {label && <span className="font-mono"> {label}</span>} · {new Date(snapshot.createdAt).toLocaleString()} ·{' '}
+      <span className={snapshot.valid ? 'text-emerald-300' : 'text-rose-300'}>
+        {t('workspace.diagnostics', { errors: snapshot.errorCount, warnings: snapshot.warningCount })}
+      </span>
+    </p>
+  );
+}
+
+export function SharePanel({ project, canAuthor, onReload }: Pick<PanelProps, 'project' | 'canAuthor' | 'onReload'>): React.JSX.Element {
+  const { t, locale } = useI18n();
+  const { showToast, auth } = useApp();
+  const { busy, run } = useAction();
+  // What the page already reports for the whole project is not repeated here.
+  const unmet = canAuthor ? unmetForSharing(project, auth) : null;
+  // The address is known only right after issuing it: the server keeps a hash.
+  const [url, setUrl] = useState<string | null>(null);
+  const share = project.share;
+
+  const copy = (value: string) =>
+    navigator.clipboard.writeText(value).then(
+      () => showToast(t('explorer.share.copied'), 'success'),
+      () => undefined,
+    );
+
+  return (
+    <Panel title={t('workspace.share.heading')} icon={Link2} description={t('workspace.share.description')}>
+      {share && (
+        <p className="text-xs text-slate-300">
+          {t('workspace.share.active', {
+            date: new Date(share.expiresAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+          })}
+        </p>
+      )}
+      {unmet && (
+        <Notice tone="warning" title={t('workspace.share.requirements')}>
+          <EligibilityReasons eligibility={unmet} />
+          <p>{t('workspace.share.requirementsHelp')}</p>
+          <ReconfirmButton />
+        </Notice>
+      )}
+      {share && url && (
+        <Notice tone="warning" title={t('workspace.share.once')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <input readOnly value={url} aria-label={t('workspace.share.heading')} onFocus={(e) => e.target.select()} className={`min-w-0 flex-1 font-mono ${inputClass}`} />
+            <Button icon={Copy} onClick={() => void copy(url)}>
+              {t('common.copy')}
+            </Button>
+          </div>
+        </Notice>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          tone="info"
+          icon={Link2}
+          busy={busy === 'share'}
+          disabled={busy !== null || !canAuthor || unmet !== null || !project.good}
+          onClick={() => {
+            if (share && !window.confirm(t('workspace.share.reissueConfirm'))) return;
+            void run('share', async () => {
+              const created = await createShareLink(project.id);
+              const next = `${window.location.origin}${created.path}`;
+              setUrl(next);
+              void copy(next);
+              await onReload();
+            });
+          }}
+        >
+          {t(share ? 'workspace.share.reissue' : 'workspace.share.create')}
+        </Button>
+        {share && (
+          <Button
+            tone="danger"
+            icon={Trash2}
+            busy={busy === 'revoke'}
+            disabled={busy !== null}
+            onClick={() =>
+              void run(
+                'revoke',
+                async () => {
+                  await revokeShareLink(project.id);
+                  setUrl(null);
+                  await onReload();
+                },
+                { success: t('workspace.share.revoked') },
+              )
+            }
+          >
+            {t('workspace.share.revoke')}
+          </Button>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+function EventsTab({
+  project,
+  canAuthor,
+  onProject,
+  onReload,
+  onPublish,
+}: PanelProps & { onPublish: (target: PublishTarget) => void }): React.JSX.Element {
+  const { t, locale } = useI18n();
+  const { auth } = useApp();
+  const { busy, run } = useAction();
+  const [maxDurationDays, setMaxDurationDays] = useState(30);
+  useEffect(() => {
+    listMyEphemeralEvents().then(
+      ({ limits }) => setMaxDurationDays(limits.maxDurationDays),
+      () => undefined,
+    );
+  }, []);
+  // An event outlives an inactive project: its own actions need only the event requirements.
+  const canWriteEvents = auth.eligibility?.temporaryEvent.eligible ?? true;
+
+  return (
+    <Panel
+      title={t('workspace.events.heading')}
+      icon={CalendarClock}
+      description={t('workspace.events.description')}
+      actions={
+        <Button tone="primary" icon={Send} disabled={!canAuthor} onClick={() => onPublish({ kind: 'new_event' })}>
+          {t('workspace.publish.newEvent')}
+        </Button>
+      }
+    >
+      {project.events.length === 0 && <p className="text-xs text-slate-500">{t('workspace.events.empty')}</p>}
+      {project.events.map((event) => {
+        const active = event.effectiveStatus === 'active' && event.moderationStatus !== 'hidden';
+        const waiting = event.nextUpdateAt !== null && event.nextUpdateAt > Date.now();
+        return (
+          <TemporaryEventCard
+            key={event.id}
+            event={event}
+            maxDurationDays={maxDurationDays}
+            canWrite={canWriteEvents}
+            onChanged={onReload}
+          >
+            {active && (
+              <Button tone="info" icon={Send} disabled={!canAuthor} onClick={() => onPublish({ kind: 'event', eventId: event.id })}>
+                {t('workspace.events.review')}
+              </Button>
+            )}
+            <Button
+              icon={Bookmark}
+              disabled={busy !== null || !canAuthor}
+              onClick={() =>
+                void run(
+                  'baseline',
+                  async () => onProject(await setProjectBaseline(project.id, { from: 'event', eventId: event.id })),
+                  { success: t('workspace.baselineSet') },
+                )
+              }
+            >
+              {t('workspace.useAsBaseline')}
+            </Button>
+            {event.projectRevision != null && (
+              <span className="text-[11px] text-slate-400">
+                {t('workspace.events.from', { revision: event.projectRevision })}
+              </span>
+            )}
+            {active && event.hasUnpublishedChanges && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
+            {active && waiting && (
+              <span className="text-[11px] text-slate-400">
+                {t('workspace.publish.wait', { time: new Date(event.nextUpdateAt!).toLocaleTimeString(locale) })}
+              </span>
+            )}
+          </TemporaryEventCard>
+        );
+      })}
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.Element {
+  const { t, locale } = useI18n();
+  const { auth } = useApp();
+  const navigate = useNavigate();
+  const { busy, run } = useAction();
+  const [name, setName] = useState(project.name);
+  const canDelete = project.owner.kind === 'personal' || project.owner.role !== 'editor';
+  const copyTargets = auth.memberships.filter((org) => !org.suspendedAt);
+  const [copyOrg, setCopyOrg] = useState(copyTargets[0]?.orgSlug ?? '');
+  const [copySlug, setCopySlug] = useState('');
+
+  return (
+    <div className="space-y-4">
+      <Panel title={t('workspace.name')} icon={Pencil}>
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run('rename', async () => onProject(await renameProject(project.id, name.trim())), {
+              success: t('workspace.renamed'),
+            });
+          }}
+        >
+          <input
+            required
+            maxLength={100}
+            value={name}
+            aria-label={t('workspace.name')}
+            onChange={(e) => setName(e.target.value)}
+            className={`min-w-0 flex-1 sm:max-w-md ${inputClass}`}
+          />
+          <Button
+            type="submit"
+            tone="primary"
+            busy={busy === 'rename'}
+            disabled={busy !== null || !canAuthor || !name.trim() || name.trim() === project.name}
+          >
+            {t('common.save')}
+          </Button>
+        </form>
+        {project.inactivity && !project.inactivity.inactive && (
+          <p className="text-xs text-slate-400">
+            {t('workspace.inactive.schedule', {
+              inactive: formatDate(project.inactivity.inactiveAt, locale),
+              deleted: formatDate(project.inactivity.deletedAt, locale),
+            })}
+          </p>
+        )}
+      </Panel>
+
+      {project.owner.kind === 'personal' && (
+        <Panel title={t('workspace.copy.heading')} icon={Copy} description={t('workspace.copy.description')}>
+          {copyTargets.length === 0 ? (
+            <p className="text-xs text-slate-500">{t('workspace.copy.noOrgs')}</p>
+          ) : (
+            <form
+              className="grid gap-3 sm:grid-cols-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run(
+                  'copy',
+                  async () => {
+                    const copy = await copyProject(project.id, { orgSlug: copyOrg, slug: copySlug });
+                    await navigate({ to: '/workspace/$projectId', params: { projectId: copy.id } });
+                  },
+                  { success: t('workspace.copy.done') },
+                );
+              }}
+            >
+              <label className="text-xs font-semibold text-slate-400">
+                {t('workspace.copy.org')}
+                <select value={copyOrg} onChange={(e) => setCopyOrg(e.target.value)} className={`mt-1 ${inputClass}`}>
+                  {copyTargets.map((org) => (
+                    <option key={org.orgSlug} value={org.orgSlug}>
+                      {org.orgName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-400">
+                {t('organizer.publish.rulesetSlug')}
+                <input
+                  required
+                  maxLength={64}
+                  value={copySlug}
+                  placeholder="season-1"
+                  onChange={(e) => setCopySlug(e.target.value.toLowerCase())}
+                  className={`mt-1 font-mono ${inputClass}`}
+                />
+              </label>
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  tone="info"
+                  icon={Copy}
+                  busy={busy === 'copy'}
+                  disabled={busy !== null || !canAuthor || !copyOrg || !PROJECT_SLUG.test(copySlug)}
+                >
+                  {t('workspace.copy.button')}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Panel>
+      )}
+
+      <Panel
+        title={t('workspace.delete.heading')}
+        icon={Trash2}
+        description={t(canDelete ? 'workspace.delete.description' : 'workspace.delete.managersOnly')}
+      >
+        <Button
+          tone="danger"
+          icon={Trash2}
+          busy={busy === 'delete'}
+          disabled={busy !== null || !canDelete}
+          onClick={() => {
+            if (!window.confirm(t('workspace.delete.confirm', { name: project.name }))) return;
+            void run(
+              'delete',
+              async () => {
+                await deleteProject(project.id);
+                await navigate({ to: '/workspace' });
+              },
+              { success: t('workspace.delete.done') },
+            );
+          }}
+        >
+          {t('workspace.delete.button')}
+        </Button>
+      </Panel>
+    </div>
+  );
+}

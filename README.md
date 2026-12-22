@@ -10,9 +10,10 @@
 - **Multi-Language UI & Official DbD Locales:** Ships English (`en`) and Japanese (`ja`) UI out of the box with 14 official DbD game-entity locale overlays (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`) and a 1-file PR surface for new translations.
 - **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Solo Killer**, **Solo Survivor**, and **Survivor Squad** builds, embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
 - **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope (`manifest.yaml`, `pool.yaml`, `general.yaml`, `tiers/assignment.yaml`, `tiers/<tier>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
-- **Remote MCP for LLM Editing (`@rbd/mcp` + `@rbd/api`):** The standard way to edit balancing in natural language. claude.ai, Claude Code, Cursor, Codex or any MCP client connects to `https://<site>/api/mcp` (Streamable HTTP) — signing in with OAuth 2.1 (the MCP authorization spec: PKCE, consent on the site) or with a per-ruleset token from the Organizer page — and edits a **shared server-side draft** with comment-preserving tools. Tokens are draft-only (`read` or `edit`), bound to one ruleset of one organization, expire, and stop working when their owner leaves the organization. MCP never publishes: organizers load the draft into the publish form, review it and publish on the website.
+- **Remote MCP for LLM Editing (`@rbd/mcp` + `@rbd/api`):** The standard way to edit balancing in natural language. claude.ai, Claude Code, Cursor, Codex or any MCP client connects to `https://<site>/api/mcp` (Streamable HTTP) — signing in with OAuth 2.1 (the MCP authorization spec: PKCE, consent on the site) or with a token from the project page — and edits one **project** on the server with comment-preserving tools. Tokens (`read` or `edit`) are bound to one project, expire, and stop working when their owner loses access. MCP never publishes: a person reviews the project and publishes it on the website.
+- **Projects:** Personal and organization workspaces that keep a ruleset's files apart from what is published. Upload, connect an agent or GitHub, preview, compare, share a seven-day preview link, and publish temporary events (personal) or the organization's ruleset. See [Projects](docs/projects.md).
 - **Local CLI & stdio MCP (`@rbd/sandbox`):** For organizers who keep rules in Git: the `rbd` CLI, a local **stdio MCP server** (`rbd mcp <dir>`) with the same tools, and the local browser studio (`rbd serve`): edit through its HTTP MCP endpoint (or any editor), and review effective rules, provenance and exceptions, diagnostics, visual diffs and test builds in the browser, kept current by `chokidar` live file watching. The studio is review-only. The public site shows the same review of a sample league, before and after an example MCP edit, with no login or install.
-- **Cloudflare-Native Production Platform (`@rbd/api` + `@rbd/web`):** Cloudflare Workers + Hono + D1 + R2 + Turnstile human-only public gating, Discord OAuth2, Admin/Reviewer org approval workflow, collaborator invite links, server-enforced public visibility projections, emergency hotfixes, and a read-only **GitHub App sync** (branch push or published release → the same validation, review and publication as a Web upload, with human approval for anything newly allowed). There are no machine publishing keys: MCP tokens only reach drafts, and MCP never publishes.
+- **Cloudflare-Native Production Platform (`@rbd/api` + `@rbd/web`):** Cloudflare Workers + Hono + D1 + R2 + Turnstile human-only public gating, Discord OAuth2, Admin/Reviewer org approval workflow, collaborator invite links, server-enforced public visibility projections, emergency hotfixes, and a read-only **GitHub App sync** (a push updates the project and a person publishes it; organizations can opt into publishing pushes or releases automatically, with human approval for anything newly allowed). There are no machine publishing keys, and MCP never publishes.
 
 ---
 
@@ -21,7 +22,10 @@
 - [System Architecture](docs/architecture.md)
 - [Balancing Rules for Tournament Organizers](docs/balancing-rules.md)
 - [Multi-File YAML Balancing Schema (`v2`)](docs/balancing-schema.md)
-- [Remote MCP (LLM draft editing)](docs/remote-mcp.md)
+- [Projects: files, previews, publishing](docs/projects.md)
+- [Remote MCP (LLM editing)](docs/remote-mcp.md)
+- [GitHub App Sync](docs/github-app-sync.md)
+- [Organizer Eligibility](docs/organizer-eligibility.md)
 - [Translator & Internationalization (`i18n`) Guide](docs/i18n-guide.md)
 
 ---
@@ -65,14 +69,14 @@ Apps that sign in with OAuth need only the URL `https://<your-site>/api/mcp`: ad
 claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp   # then /mcp to sign in
 ```
 
-The site asks you to log in and approve the connection, choosing the organization, the ruleset draft and `read` or `edit` access. For clients without OAuth, open **Organizer → Remote MCP**, pick the ruleset, and create a token (`edit` or `read`, up to 90 days). The token is shown once together with the command for your client:
+Create a project under **Projects** first. The site asks you to log in and approve the connection, choosing the project and `read` or `edit` access. For clients without OAuth, open the project's **Remote MCP** tab and create a token (`edit` or `read`, up to 90 days). The token is shown once together with the command for your client:
 
 ```bash
 claude mcp add --transport http rbd-night-league-main https://<your-site>/api/mcp \
   --header "Authorization: Bearer rbd_mcp_..."
 ```
 
-The agent edits a shared draft of that ruleset on the server that expires seven days after the last edit (the first edit starts it from the live version). When it looks right, press **Load into publish form** on the same tab, preview the review, and publish. See [Remote MCP](docs/remote-mcp.md).
+The agent edits the project, which is never public by itself. Preview it on the project page, then review and publish it on the **Publish** tab. See [Remote MCP](docs/remote-mcp.md).
 
 ### 3. Work Locally (optional): Studio, MCP and CLI
 
@@ -118,7 +122,7 @@ pnpm dev:api
 pnpm dev:web
 ```
 
-The initial D1 schema includes GitHub sync and Remote MCP. Wrangler skips `0001_initial.sql` if an earlier version is already recorded. For an older development database, keep a backup and use a fresh local state directory (pass the same `--persist-to` directory to both `wrangler d1 migrations apply` and `wrangler dev`). To keep existing data in place, use the migrations from commit `474b693` to apply only missing migrations before switching to this revision. Databases with all three migrations from that commit already have the required tables.
+The initial D1 schema includes projects, GitHub sync and Remote MCP. Wrangler skips `0001_initial.sql` if an earlier version is already recorded. There is no migration from the schema before projects: use a fresh local state directory (pass the same `--persist-to` directory to both `wrangler d1 migrations apply` and `wrangler dev`), or delete and recreate the development database.
 
 ### 6. Optional: Sync External WebP Game Iconography
 

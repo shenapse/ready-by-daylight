@@ -3,43 +3,45 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement } from '../db.js';
-import {
-  deleteDraft,
-  draftStatusJson,
-  DraftWorkspace,
-  findDraft,
-  loadDraftFiles,
-  requireDraftSlug,
-  resetDraft,
-} from '../drafts.js';
-import { requireOrgWriteEligible } from '../eligibility.js';
 import { ApiError, notFound, readJson } from '../http.js';
-import { ANY_MEMBER, membershipRole, ORG_MANAGERS, publicOrigin, rateLimit, requireOrgRole } from '../middleware.js';
+import { accountRateLimit, ORG_MANAGERS, publicOrigin, rateLimit } from '../middleware.js';
 import { ACCESS_TOKEN_PREFIX, MCP_SCOPES, oauthUrls, revokeGrantStatements } from '../oauth.js';
-import type { AppContext, AppEnv, OrgRole, OrgRow, UserRow } from '../types.js';
+import {
+  findProject,
+  type ProjectAccess,
+  projectAccess,
+  projectConflict,
+  ProjectWorkspace,
+  requireAuthoring,
+  requireProject,
+  requireRbdManaged,
+  stillAccessible,
+  touchProject,
+} from '../projects.js';
+import type { AppContext, AppEnv, UserRow } from '../types.js';
 
 /**
  * Remote MCP: the standard way to let an LLM agent edit a ruleset. `POST /api/mcp` speaks MCP's
  * Streamable HTTP transport (stateless, JSON responses) with the same tools as the local `rbd mcp`,
- * against a shared draft stored on the server. A bearer token decides which draft and whether it
- * may be edited; no token can publish, change settings or call any other route. The bearer is either
- * a token created on the Organizer page or an OAuth access token (see `../oauth.ts`); both resolve to
- * an `mcp_tokens` row, and both are checked the same way on every request.
+ * against one project stored on the server, personal or an organization's. A bearer token decides which
+ * project and whether it may be edited; no token can publish, change settings or call any other route,
+ * and a project managed by GitHub is read-only. The bearer is either a token created on the website or
+ * an OAuth access token (see `../oauth.ts`); both resolve to an `mcp_tokens` row, and both are checked
+ * the same way on every request.
  */
 
 export type McpAccess = 'read' | 'edit';
 
 export interface McpTokenRow {
   id: string;
-  org_id: string;
-  ruleset_slug: string;
+  project_id: string;
   user_id: string;
   name: string;
   access: McpAccess;
   /** `null` for OAuth grants. */
   token_prefix: string | null;
   token_hash: string | null;
-  /** The OAuth client the grant was given to; `null` for a token created on the Organizer page. */
+  /** The OAuth client the grant was given to; `null` for a token created on the website. */
   client_id: string | null;
   expires_at: number;
   last_used_at: number | null;
@@ -51,7 +53,7 @@ export interface McpTokenRow {
 const TOKEN_PREFIX = 'rbd_mcp_';
 const DAY_MS = 24 * 60 * 60_000;
 export const MCP_TOKEN_MAX_DAYS = 90;
-/** Active tokens one person may hold in one organization. */
+/** Active tokens one person may hold for one project. */
 export const MAX_ACTIVE_TOKENS_PER_USER = 10;
 /** `last_used_at` is written at most this often per token. */
 const LAST_USED_RESOLUTION_MS = 5 * 60_000;
@@ -61,7 +63,7 @@ const MCP_RATE_LIMIT = 240;
 const mcpTokenJson = (row: McpTokenRow & { username?: string | null }) => ({
   id: row.id,
   name: row.name,
-  rulesetSlug: row.ruleset_slug,
+  projectId: row.project_id,
   access: row.access,
   tokenPrefix: row.token_prefix,
   kind: row.client_id === null ? ('token' as const) : ('oauth' as const),
@@ -82,9 +84,9 @@ export const mcpEndpoint = (c: AppContext): string => oauthUrls(publicOrigin(c))
 
 interface McpCaller {
   token: McpTokenRow;
-  user: UserRow;
-  org: OrgRow;
-  role: OrgRole;
+  access: ProjectAccess;
+  /** Why an edit token may only read right now, or `null`. */
+  readOnlyReason: string | null;
 }
 
 /**
@@ -102,7 +104,7 @@ const challenge = (c: AppContext, error?: string) =>
 const unauthorized = (c: AppContext, message: string) =>
   new ApiError(401, 'invalid_token', message, {}, { 'WWW-Authenticate': challenge(c, 'invalid_token') });
 
-/** Finds the grant behind a bearer: a token from the Organizer page, or an OAuth access token. */
+/** Finds the grant behind a bearer: a token from the website, or an OAuth access token. */
 async function findGrant(c: AppContext, secret: string): Promise<McpTokenRow> {
   const db = c.env.DB;
   const hash = await sha256Hex(secret);
@@ -126,9 +128,10 @@ async function findGrant(c: AppContext, secret: string): Promise<McpTokenRow> {
 }
 
 /**
- * Checks the token and everything it depends on, on every request: the token itself, the person
- * (not suspended, still a member) and the organization. Removing someone from the organization or
- * suspending them cuts off their tokens at once.
+ * Checks the token and everything it depends on, on every request: the token itself, the person and
+ * their access to the project. A personal project needs its owner's full eligibility even for reading.
+ * An organization member who no longer meets their role's requirements can still read; removing or
+ * suspending someone cuts off their tokens at once.
  */
 async function authenticate(c: AppContext): Promise<McpCaller> {
   const header = c.req.header('Authorization') ?? '';
@@ -142,22 +145,38 @@ async function authenticate(c: AppContext): Promise<McpCaller> {
   const db = c.env.DB;
   const token = await findGrant(c, match[1]!);
   if (token.revoked_at !== null) throw unauthorized(c, 'The token is unknown or revoked');
-  if (token.expires_at <= now) throw unauthorized(c, 'The token has expired; create a new one on the Organizer page');
+  if (token.expires_at <= now) throw unauthorized(c, 'The token has expired; create a new one on the website');
 
-  const [user, org, role] = await Promise.all([
+  const [user, project] = await Promise.all([
     db.prepare('SELECT * FROM users WHERE id = ?').bind(token.user_id).first<UserRow>(),
-    db.prepare('SELECT * FROM organizations WHERE id = ?').bind(token.org_id).first<OrgRow>(),
-    membershipRole(db, token.org_id, token.user_id),
+    findProject(db, token.project_id),
   ]);
-  if (!user || !org || !role || !ANY_MEMBER.includes(role)) {
-    throw unauthorized(c, 'The token owner is no longer a member of this organization');
-  }
+  const access = user && (await projectAccess(c, project, user));
+  if (!user || !access) throw unauthorized(c, 'The token owner can no longer open this project');
   if (user.suspended_at !== null) throw new ApiError(403, 'account_suspended', 'This account is suspended');
+  await accountRateLimit(c, 'mcp', user.id, MCP_RATE_LIMIT, 60_000);
+
+  let readOnlyReason: string | null = null;
+  if (access.project.org_id === null) {
+    await requireAuthoring(c, access);
+  } else if (token.access === 'edit') {
+    readOnlyReason = await requireAuthoring(c, access).then(
+      () => null,
+      (error: unknown) => {
+        if (error instanceof ApiError) return error.message;
+        throw error;
+      },
+    );
+  }
+  if (access.project.management === 'github') {
+    readOnlyReason = 'GitHub manages this project; change the files in its repository.';
+  }
 
   if (token.last_used_at === null || now - token.last_used_at > LAST_USED_RESOLUTION_MS) {
     await db.prepare('UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?').bind(now, token.id).run();
   }
-  return { token, user, org, role };
+  await touchProject(c, access.project);
+  return { token, access, readOnlyReason };
 }
 
 /** Browsers send `Origin`; agents do not. A page on another site must not reach this endpoint. */
@@ -169,15 +188,23 @@ function requireSameOrigin(c: AppContext): void {
   if (!allowed.has(origin)) throw new ApiError(403, 'forbidden_origin', 'Cross-origin requests are not allowed');
 }
 
-function remoteProfile({ token, org }: McpCaller): McpServerProfile {
-  const canEdit = token.access === 'edit' && org.suspended_at === null;
-  const draft = `${org.slug}/${token.ruleset_slug}`;
+function remoteProfile({ token, access, readOnlyReason }: McpCaller): McpServerProfile {
+  const { project, org } = access;
+  const label = org ? `ruleset "${project.slug}" of organization "${org.slug}"` : `the personal project "${project.name}"`;
   return {
     serverInfo: { ...MCP_SERVER_INFO, name: 'rbd-remote', title: 'Ready by Daylight Remote MCP' },
-    saves: `to the shared server-side draft ${draft} at once (a draft is never public)`,
-    baseline: 'the version that is live on the site, hotfix included (nothing, before the first publication)',
-    allowMutations: canEdit,
-    context: `This connection works on the draft of ruleset "${token.ruleset_slug}" of organization "${org.slug}". Other organizers may edit the same draft. An organizer publishes it on the website after reviewing it; diff_workspace shows what that publication would change.`,
+    saves: 'to the project on the server at once (its draft is never public by itself)',
+    baseline: org
+      ? 'the version that is live on the site, hotfix included (nothing, before the first publication)'
+      : 'the baseline chosen on the website, or else the event published last (nothing, before that)',
+    allowMutations: token.access === 'edit' && readOnlyReason === null,
+    context: [
+      `This connection works on the draft of ${label}.`,
+      ...(token.access === 'edit' && readOnlyReason ? [`It is read-only now: ${readOnlyReason}`] : []),
+      org
+        ? 'Other organizers may edit the same draft. An organizer publishes it on the website after reviewing it; diff_workspace shows what that publication would change.'
+        : 'Its owner publishes it as a temporary event on the website after reviewing it.',
+    ].join(' '),
   };
 }
 
@@ -191,7 +218,7 @@ export const mcpRoutes = new Hono<AppEnv>()
     } catch {
       return c.json(mcpParseError(), 400);
     }
-    const workspace = new DraftWorkspace(c, caller.org, caller.token.ruleset_slug, caller.user.id);
+    const workspace = new ProjectWorkspace(c, caller.access, caller.token.id);
     const response = await handleMcpJsonRpc(request, workspace, remoteProfile(caller));
     // Notifications and responses get no reply.
     if (response === null) return c.body(null, 202);
@@ -203,81 +230,78 @@ export const mcpRoutes = new Hono<AppEnv>()
   );
 
 // ---------------------------------------------------------------------------
-// Token and draft management (Organizer page, logged-in session)
+// Token management (project page, logged-in session)
 // ---------------------------------------------------------------------------
 
 const createTokenSchema = z.object({
-  rulesetSlug: z.string().min(1).max(64),
   access: z.enum(['read', 'edit']),
   name: z.string().trim().min(1).max(80),
   expiresInDays: z.number().int().min(1).max(MCP_TOKEN_MAX_DAYS).default(30),
 });
 
-export function requireActiveOrg(org: OrgRow): void {
-  if (org.suspended_at !== null) {
-    throw new ApiError(403, 'org_suspended', 'This organization is suspended');
-  }
+/** Who may connect an agent, for tokens and OAuth consent alike. */
+export async function requireMcpGrant(c: AppContext, access: ProjectAccess, mode: McpAccess): Promise<void> {
+  if (access.user.suspended_at !== null) throw new ApiError(403, 'account_suspended', 'This account is suspended');
+  // Any member may read an organization's draft. Editing is an organization write, though not a
+  // publication: no MFA requirement. Personal projects need full eligibility either way.
+  if (access.project.org_id === null || mode === 'edit') await requireAuthoring(c, access);
+  if (mode === 'edit') requireRbdManaged(access.project);
 }
 
-/** Mounted at `/api/orgs`. */
-export const mcpOrgRoutes = new Hono<AppEnv>()
-  /** Members see their own tokens; owners and managers see everyone's, to revoke them. */
-  .get('/:orgSlug/mcp-tokens', async (c) => {
-    const { org, user, role } = await requireOrgRole(c, c.req.param('orgSlug'), ANY_MEMBER);
-    const canManage = ORG_MANAGERS.includes(role);
+/** Mounted at `/api/projects`. */
+export const mcpProjectRoutes = new Hono<AppEnv>()
+  /** People see their own tokens; an organization's owners and managers see everyone's, to revoke them. */
+  .get('/:projectId/mcp-tokens', async (c) => {
+    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
+    const canManage = role !== null && ORG_MANAGERS.includes(role);
     const { results } = await c.env.DB.prepare(
       `SELECT t.*, u.discord_username AS username FROM mcp_tokens t
        LEFT JOIN users u ON u.id = t.user_id
-       WHERE t.org_id = ? AND t.revoked_at IS NULL AND t.expires_at > ?
+       WHERE t.project_id = ? AND t.revoked_at IS NULL AND t.expires_at > ?
          AND (? = 1 OR t.user_id = ?)
        ORDER BY t.created_at DESC`,
     )
-      .bind(org.id, c.var.deps.now(), Number(canManage), user.id)
+      .bind(project.id, c.var.deps.now(), Number(canManage), user.id)
       .all<McpTokenRow & { username: string | null }>();
     return c.json({ endpoint: mcpEndpoint(c), oauth: true, canManage, tokens: results.map(mcpTokenJson) });
   })
 
   /** The token is shown once, in this response; only its hash is kept. */
-  .post('/:orgSlug/mcp-tokens', async (c) => {
-    const access = await requireOrgRole(c, c.req.param('orgSlug'), ANY_MEMBER);
-    const { org, user } = access;
+  .post('/:projectId/mcp-tokens', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
     const input = await readJson(c, createTokenSchema);
-    requireDraftSlug(input.rulesetSlug);
-    if (input.access === 'edit') {
-      requireActiveOrg(org);
-      // Editing a draft is an organization write, though not a publication: no MFA requirement.
-      await requireOrgWriteEligible(c, access);
-    }
+    await requireMcpGrant(c, access, input.access);
     const now = c.var.deps.now();
     const db = c.env.DB;
     const active = await db
       .prepare(
         `SELECT COUNT(*) AS n FROM mcp_tokens
-         WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+         WHERE project_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
       )
-      .bind(org.id, user.id, now)
+      .bind(project.id, user.id, now)
       .first<number>('n');
     if ((active ?? 0) >= MAX_ACTIVE_TOKENS_PER_USER) {
       throw new ApiError(
         409,
         'too_many_tokens',
-        `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active MCP tokens here; revoke one first`,
+        `You already have ${MAX_ACTIVE_TOKENS_PER_USER} active MCP tokens for this project; revoke one first`,
       );
     }
 
     const secret = `${TOKEN_PREFIX}${randomToken()}`;
     const id = crypto.randomUUID();
+    const accessible = stillAccessible(access);
     const [inserted] = await db.batch<McpTokenRow>([
       db
         .prepare(
-          `INSERT INTO mcp_tokens (id, org_id, ruleset_slug, user_id, name, access, token_prefix,
+          `INSERT INTO mcp_tokens (id, project_id, user_id, name, access, token_prefix,
              token_hash, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${accessible.sql} RETURNING *`,
         )
         .bind(
           id,
-          org.id,
-          input.rulesetSlug,
+          project.id,
           user.id,
           input.name,
           input.access,
@@ -285,36 +309,40 @@ export const mcpOrgRoutes = new Hono<AppEnv>()
           await sha256Hex(secret),
           now + input.expiresInDays * DAY_MS,
           now,
+          ...accessible.params,
         ),
-      auditStatement(db, {
-        actorUserId: user.id,
-        action: 'org.mcp_token.create',
-        targetType: 'organization',
-        targetId: org.id,
-        metadata: { tokenId: id, rulesetSlug: input.rulesetSlug, access: input.access, expiresInDays: input.expiresInDays },
-        now,
-      }),
+      auditStatement(
+        db,
+        {
+          actorUserId: user.id,
+          action: 'project.mcp_token.create',
+          targetType: 'project',
+          targetId: project.id,
+          metadata: { tokenId: id, access: input.access, expiresInDays: input.expiresInDays },
+          now,
+        },
+        { sql: 'SELECT 1 FROM mcp_tokens WHERE id = ?8', params: [id] },
+      ),
     ]);
+    const row = inserted!.results[0];
+    if (!row) throw projectConflict();
+    await touchProject(c, project);
     return c.json(
-      {
-        token: secret,
-        endpoint: mcpEndpoint(c),
-        mcpToken: mcpTokenJson({ ...inserted!.results[0]!, username: user.discord_username }),
-      },
+      { token: secret, endpoint: mcpEndpoint(c), mcpToken: mcpTokenJson({ ...row, username: user.discord_username }) },
       201,
     );
   })
 
   /** Revoking is always allowed: for your own tokens, and for managers, anyone's in the organization. */
-  .delete('/:orgSlug/mcp-tokens/:tokenId', async (c) => {
-    const { org, user, role } = await requireOrgRole(c, c.req.param('orgSlug'), ANY_MEMBER);
+  .delete('/:projectId/mcp-tokens/:tokenId', async (c) => {
+    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
     const db = c.env.DB;
     const token = await db
-      .prepare('SELECT * FROM mcp_tokens WHERE id = ? AND org_id = ?')
-      .bind(c.req.param('tokenId'), org.id)
+      .prepare('SELECT * FROM mcp_tokens WHERE id = ? AND project_id = ?')
+      .bind(c.req.param('tokenId'), project.id)
       .first<McpTokenRow>();
     if (!token) throw notFound('Token');
-    if (token.user_id !== user.id && !ORG_MANAGERS.includes(role)) {
+    if (token.user_id !== user.id && !(role && ORG_MANAGERS.includes(role))) {
       throw new ApiError(403, 'forbidden', "Only owners and managers can revoke other members' tokens");
     }
     if (token.revoked_at === null) {
@@ -324,65 +352,13 @@ export const mcpOrgRoutes = new Hono<AppEnv>()
         ...revokeGrantStatements(db, token.id, now, user.id),
         auditStatement(db, {
           actorUserId: user.id,
-          action: 'org.mcp_token.revoke',
-          targetType: 'organization',
-          targetId: org.id,
-          metadata: { tokenId: token.id, rulesetSlug: token.ruleset_slug, ownerUserId: token.user_id, clientId: token.client_id },
+          action: 'project.mcp_token.revoke',
+          targetType: 'project',
+          targetId: project.id,
+          metadata: { tokenId: token.id, ownerUserId: token.user_id, clientId: token.client_id },
           now,
         }),
       ]);
     }
-    return c.json({ ok: true });
-  })
-
-  .get('/:orgSlug/rulesets/:rulesetSlug/draft', async (c) => {
-    const { orgSlug, rulesetSlug } = c.req.param();
-    const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
-    const draft = await findDraft(c, org.id, rulesetSlug);
-    return c.json({ draft: draft && (await draftStatusJson(c, org, draft)) });
-  })
-
-  /** The draft's files, to load into the publish form (which previews and reviews them as usual). */
-  .get('/:orgSlug/rulesets/:rulesetSlug/draft/files', async (c) => {
-    const { orgSlug, rulesetSlug } = c.req.param();
-    const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
-    const draft = await findDraft(c, org.id, rulesetSlug);
-    if (!draft) throw notFound('Draft');
-    return c.json({ revision: draft.revision, files: await loadDraftFiles(c, draft) });
-  })
-
-  .post('/:orgSlug/rulesets/:rulesetSlug/draft/reset', async (c) => {
-    const { orgSlug, rulesetSlug } = c.req.param();
-    const access = await requireOrgRole(c, orgSlug, ANY_MEMBER);
-    const { org, user } = access;
-    requireActiveOrg(org);
-    await requireOrgWriteEligible(c, access);
-    const draft = await resetDraft(c, org, rulesetSlug, user.id);
-    await auditStatement(c.env.DB, {
-      actorUserId: user.id,
-      action: 'ruleset.draft.reset',
-      targetType: 'organization',
-      targetId: org.id,
-      metadata: { rulesetSlug, revision: draft.revision },
-      now: c.var.deps.now(),
-    }).run();
-    return c.json({ draft: await draftStatusJson(c, org, draft) });
-  })
-
-  /** Discarding is remediation, so it stays available whatever the eligibility. */
-  .delete('/:orgSlug/rulesets/:rulesetSlug/draft', async (c) => {
-    const { orgSlug, rulesetSlug } = c.req.param();
-    const { org, user } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
-    const draft = await findDraft(c, org.id, rulesetSlug);
-    if (!draft) throw notFound('Draft');
-    await deleteDraft(c, draft);
-    await auditStatement(c.env.DB, {
-      actorUserId: user.id,
-      action: 'ruleset.draft.discard',
-      targetType: 'organization',
-      targetId: org.id,
-      metadata: { rulesetSlug, revision: draft.revision },
-      now: c.var.deps.now(),
-    }).run();
     return c.json({ ok: true });
   });

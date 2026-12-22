@@ -1,33 +1,36 @@
 # GitHub App Sync
 
-Organizations can publish a ruleset straight from a GitHub repository. The platform reads the repository through a **read-only GitHub App**. The synced files go through the same compiler, publication review and publication code as a Web upload (`published_via = 'github'`).
+GitHub can manage the files of a [project](projects.md), personal or of an organization. The platform reads one folder of one branch through a **read-only GitHub App**. Syncing and publishing are separate: by default a push only updates the project, and a person reviews and publishes it.
 
-This replaces the retired machine API keys and `rbd publish`. The following stay unchanged:
-
-- public browsing APIs
-- Discord-authenticated Web upload, preview and publish
-- hotfixes
-- local validation with `rbd`
-- the rule that MCP never publishes
+While GitHub manages a project, the repository is the only way to change its files. Web upload is refused and MCP is read-only. Hotfixes still work, because they only affect the published version.
 
 ## 1. Behaviour
 
 | Topic | Behaviour |
 |---|---|
-| Who can link | Owners and managers (`org_owner` / `org_manager` eligibility, MFA on Discord) of an active organization. Whoever creates, edits or resumes a link becomes its **responsible manager**. |
-| What is linked | One ruleset ↔ one repository ID + branch + directory. A ruleset has at most one active link. A repository can feed several rulesets from different directories. |
-| Triggers | `push` to the branch, or `release` → `published` (no drafts or pre-releases; the target must be the branch or a commit SHA). Plus **manual sync**, at most once a minute per link. |
-| Files read | Only `*.yaml` / `*.yml` and `changelog/*.md` inside the directory. Hidden paths, symlinks and submodules are refused. Limits: at most 150 files, plus the bundle limits (512 KiB per file, 8 MiB in total). |
-| Version tag | For a release, the release tag. Otherwise the version in the newest changelog entry, if it is not published yet. Otherwise `<latest>+gh.<sha7>`. |
-| Unchanged | Same directory tree SHA, or same content hash as the live version → `unchanged`, nothing is published. |
-| Needs a person | A review that needs acknowledgement (anything newly allowed or loosened), or a live Web hotfix on the ruleset (`hotfix_conflict`), puts the run in `awaiting_approval`. The bundle is kept in R2 under `github-staging/…`. An owner or manager sees the diff and the review in the Organizer → GitHub tab and approves or rejects it. Approving over a hotfix needs an explicit override. The hotfix stops being live, as it does for a Web publish. |
-| Races | Every publication is conditional on the live version it was reviewed against. If something else was published in between, the approval fails with `409 review_changed` and shows the new review. |
-| Bursts / out of order | A run resolves the branch head when it runs. Older queued runs for the same link become `superseded`. A delivery for a commit that is already synced is a no-op. A release older than the last synced or pending release is skipped. Manual sync and recovery check the latest release only and skip it when it targets another branch. |
-| Duplicates | `X-GitHub-Delivery` is recorded and a repeat is ignored (`github_webhook_deliveries`, kept 7 days). Runs are also unique per (link, delivery). |
+| Who can connect | The owner of a personal project (`personal_project` **with MFA**), or an owner or manager of an active organization (`org_owner` / `org_manager`). Whoever connects, changes or resumes a link becomes its **responsible person**. |
+| What is connected | One project ↔ one repository ID + branch + directory. A repository can feed several projects. |
+| Connecting | Authorize with GitHub, then **prepare**: the branch is read and checked, and the differences are shown. A version with errors is refused and the project stays as it was. **Confirm** switches to exactly that version within 30 minutes, if the project did not change meanwhile. Changing the repository, branch or directory uses the same two steps. Either way the preview link and **all** MCP access, `read` included, are revoked ([details](projects.md#2-who-manages-the-files)). |
+| Automatic publication and a new source | It never carries over silently. If the current link publishes automatically, a **separate step** after the usual confirmation asks whether to continue it or to return to publishing by hand; nothing is preselected, and cancelling changes nothing. The API refuses a confirmation without that decision, or with one about a setting that is no longer in force (`409 auto_publish_confirmation_required`). New connections publish by hand unless somebody chooses otherwise. |
+| Sync mode | `push` (default): every push to the branch. `manual`: only when somebody asks. |
+| Sync now | Brings the project to the branch head and **never publishes**, whatever the publish mode. At most once a minute per link. It does not take the place of a waiting automatic run: with publish mode `push`, the push's own run still publishes, or the hourly check does if its webhook was lost. |
+| Publish mode | `manual` (default, and the only one for personal projects): a person publishes. Organizations can choose `push` (every synced push; needs sync mode `push`) or `release` (each GitHub Release). |
+| Releases | A release is published **from its own commit** and never touches the project's files, which may be newer. Drafts, pre-releases and releases of another branch are ignored, as are releases from before release publishing was turned on. **Publish latest release** (`POST …/github/publish-release` with `confirm: true`) publishes the latest one after an explicit confirmation; approvals and hotfix protection apply as usual. |
+| Errors | Files that do not compile are stored with their diagnostics. A state that cannot be read at all (for example without `manifest.yaml`) leaves the project at the older commit. Either way the last version without errors stays available for previews, and publishing by hand is refused until the newest state is valid. |
+| Files read | Only `*.yaml` / `*.yml` and `changelog/*.md` inside the directory. Hidden paths, symlinks and submodules are skipped. At most 150 files of 512 KiB, and 2 MiB (personal) or 8 MiB (organization) in total. |
+| Version tag (automatic) | For a release, the release tag. Otherwise the version in the newest changelog entry, if it is not published yet. Otherwise `<latest>+gh.<sha7>`. |
+| Needs a person | An automatic publication that newly allows or loosens something, or that would replace a live hotfix (`hotfix_conflict`), waits as `awaiting_approval` with its files under `github-staging/…`. An owner or manager reviews and approves or rejects it on the project's GitHub tab. Replacing a hotfix needs an explicit confirmation. |
+| Outdated approvals | An approval of a push ends (`superseded`) as soon as a sync of any kind finds a newer state, also one with errors or one that cannot be read. Approving checks again that the reviewed files are still the project's newest, valid files from its current source, up to the moment of publication (`409 approval_outdated`). Releases have their own commit, so changes of the draft do not end their approvals. |
+| Races | Every write to the project and every publication is conditional on the state it was computed from, and on the link still being active. If something else was published in between, an approval fails with `409 review_changed` and shows the new review. |
+| Bursts / out of order | A webhook waits 20 seconds, and a run reads the branch head at the time it runs. Older queued runs of the same kind become `superseded`; pushes never supersede releases, and manual syncs never supersede automatic runs. A release older than the last synced or pending one is skipped. |
+| Duplicates | `X-GitHub-Delivery` is recorded and a repeat is ignored (kept 7 days). Runs are also unique per (link, delivery). |
+| Limits | 60 sync runs per hour for each responsible person, across all their links. Further runs wait and later pushes are folded into them. |
 | Retries | Rate limits, 5xx responses and lock contention are retried with backoff, up to 5 attempts per run. Queue-level retries go to the dead-letter queue. Invalid content fails the run without retrying. |
-| Pausing | A link pauses (`paused_reason`) and stops syncing when any of these happens: the responsible manager is removed or demoted, or no longer passes eligibility; the organization is suspended or archived; the installation is deleted or suspended; or the repository is removed from the installation. An admin can also pause every link of an organization. Resuming re-checks the caller, who becomes responsible. |
-| Missed webhooks | The existing hourly cron re-queues runs that are stuck for 30 minutes. It also checks up to 20 links that have not been checked for 50 minutes, compares their branch head (or latest release) with the last synced one, and queues a `recovery` run when they differ. It also purges expired grants, old deliveries, finished staging bundles, and quiet history older than 180 days. |
-| Audit | `github.link.create/update/delete/pause`, `github.sync.approve/reject`, `org.github_sync.pause_all`. Publications carry `{source:'github', runId, linkId, commitSha, repository}` in their audit metadata. |
+| Pausing | A link pauses (`paused_reason`) when the responsible person loses their role or eligibility (checked before **every** sync), the organization is suspended, a personal project becomes inactive, the installation is deleted or suspended, or access to the repository is lost. An admin can pause every link of an organization. It never resumes by itself: resuming checks the caller, who becomes responsible. |
+| Stopping | Pausing or removing a link keeps the project GitHub-managed and read-only here. **Return to Ready by Daylight** is a separate step that ends the link, enables uploads and MCP edits, and revokes the preview link and all MCP access; both have to be issued again. |
+| Missed webhooks | The hourly cron re-queues runs that are stuck for 30 minutes. It also compares up to 20 links with GitHub (branch head for sync mode `push`, latest release for publish mode `release`) and queues a `recovery` run when they differ, or when a manual sync brought in a push that is still to be published automatically. Recovery runs publish as the publish mode says. It purges expired grants and candidates, old deliveries, finished staging bundles, and quiet history older than 180 days. |
+| Inactivity | Automatic syncs do not count as use of a personal project ([rules](projects.md#6-inactive-personal-projects)). |
+| Audit | `project.management.github/rbd`, `github.link.update/pause/resume/delete`, `github.sync.request/await_approval/approve/reject`, `github.release.publish_request`, `org.github_sync.pause_all`. Automatic publications carry the run, link, repository and commit in their audit metadata. |
 
 ### Security model
 
@@ -35,21 +38,21 @@ This replaces the retired machine API keys and `rbd publish`. The following stay
   - Each run mints a one-hour installation token for exactly one repository ID, with `contents: read` and `metadata: read`, and drops it.
   - The user's OAuth token is used once to list the installations and repositories the user can reach, then revoked.
   - Only the IDs are kept: a grant lasts 30 minutes, and the link keeps its IDs.
-- **Linking needs proof of access.** Creating, editing or resuming a link requires a fresh GitHub grant for its installation and repository. Pausing and removing a link remain available without a grant. Changing the branch, directory or trigger cancels pending runs and approvals.
-  - The OAuth `state` is a signed, short-lived cookie bound to the Discord session and the organization.
+- **Linking needs proof of access.** Connecting, changing or resuming a link requires a fresh GitHub grant for its installation and repository. Pausing, removing and returning to Ready by Daylight remain available without a grant. Changing the source or the publish mode cancels pending runs and approvals. Removing a member deletes their grants and checked versions for the organization's projects.
+  - The OAuth `state` is a signed, short-lived cookie bound to the Discord session and the project.
   - The repository ID is pinned. A renamed repository keeps syncing, and a repository with a different ID behind the same name is refused (`repository_mismatch`).
 - **Webhooks are authenticated** with `X-Hub-Signature-256` (HMAC-SHA-256, compared in constant time) before their body is parsed.
 - **Content is pinned.** All files come from the run's pinned commit, by blob SHA.
-- **Eligibility is re-checked when each run executes,** not only when the link is created. The check covers both the organization's state and the responsible manager's role and eligibility.
+- **Eligibility is re-checked when each run executes,** not only when the link is created. The check covers the responsible person's eligibility with MFA, and in an organization also their role and the organization's state.
 
 ### Error codes shown in runs
 
 | Group | Codes |
 |---|---|
-| Configuration and access | `github_not_configured`, `installation_removed`, `installation_suspended`, `repository_mismatch`, `org_missing`, `org_suspended` |
-| Ref and release | `ref_not_found`, `ref_not_a_commit`, `release_not_found`, `release_not_published` |
+| Configuration and access | `github_not_configured`, `installation_removed`, `installation_suspended`, `repository_mismatch`, `repository_access_lost`, `project_not_github_managed`, `project_inactive`, `responsible_not_manager`, `responsible_ineligible`, `org_suspended`, `org_representative_recheck_required` |
+| Ref and release | `ref_not_found`, `ref_not_a_commit`, `release_not_found`, `release_not_published`, `release_branch_mismatch`, `older_release` |
 | Content | `directory_not_found`, `tree_too_large`, `too_many_files`, `file_too_large`, `bundle_too_large`, `invalid_blob`, `invalid_encoding`, `missing_manifest`, `invalid_ruleset`, `invalid_version_tag` |
-| Other | `internal_error`; GitHub HTTP errors also come through with their own code |
+| Other | `project_changed`, `source_changed`, `link_paused`, `link_deleted`, `internal_error`; GitHub HTTP errors also come through with their own code |
 
 ## 2. Registering the GitHub App (manual, once)
 

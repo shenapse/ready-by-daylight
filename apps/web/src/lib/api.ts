@@ -29,13 +29,25 @@ import type {
   GitHubSyncRun,
   GitHubSyncRunDetail,
   GitHubSyncStatus,
-  GitHubTrigger,
+  GitHubCandidateResponse,
+  GitHubPublishMode,
+  GitHubSourceConfirmation,
+  GitHubSyncMode,
+  CompareBase,
+  HotfixResolution,
+  ProjectComparison,
+  ProjectDetail,
+  ProjectListResponse,
+  ProjectPreviewResponse,
+  ProjectReview,
+  PublishTarget,
+  SharedPreviewResponse,
+  SnapshotName,
   CreatedMcpToken,
   McpAccess,
   McpTokenListResponse,
   OAuthRequestDetails,
   OrgDetailsResponse,
-  RulesetDraftStatus,
   OrgInviteItem,
   OrgRequestItem,
   OrgRequestStatus,
@@ -73,6 +85,12 @@ export class ApiClientError extends Error {
       representative?: OrgRepresentativeStatus;
       /** With `review_acknowledgement_required`: the review to acknowledge. */
       review?: PublicationReview;
+      /** With `hotfix_override_required`: the live hotfix to keep or drop. */
+      hotfix?: HotfixOverlay;
+      /** With `update_too_soon`: when the event can be updated again. */
+      nextUpdateAt?: number;
+      /** With `source_invalid`: why the repository could not be read. */
+      sourceErrorCode?: string;
     },
   ) {
     super(message);
@@ -83,6 +101,13 @@ export class ApiClientError extends Error {
 export function reviewToAcknowledge(error: unknown): PublicationReview | null {
   return error instanceof ApiClientError && error.code === 'review_acknowledgement_required'
     ? (error.details?.review ?? null)
+    : null;
+}
+
+/** The live hotfix the server wants a decision about, if that is why it refused. */
+export function hotfixToResolve(error: unknown): HotfixOverlay | null {
+  return error instanceof ApiClientError && error.code === 'hotfix_override_required'
+    ? (error.details?.hotfix ?? {})
     : null;
 }
 
@@ -133,6 +158,9 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
           : undefined,
       review:
         body.review && typeof body.review === 'object' ? (body.review as PublicationReview) : undefined,
+      hotfix: body.hotfix && typeof body.hotfix === 'object' ? (body.hotfix as HotfixOverlay) : undefined,
+      nextUpdateAt: typeof body.nextUpdateAt === 'number' ? body.nextUpdateAt : undefined,
+      sourceErrorCode: typeof body.sourceErrorCode === 'string' ? body.sourceErrorCode : undefined,
     });
   }
 
@@ -248,10 +276,27 @@ export function createEphemeralEvent(payload: {
 
 export function updateEphemeralEventBundle(
   eventId: string,
-  payload: { files?: BalancingFileMap; zipBase64?: string; acknowledgeNewlyAllowed?: string },
+  payload: {
+    files?: BalancingFileMap;
+    zipBase64?: string;
+    acknowledgeNewlyAllowed?: string;
+    expectedRevision?: number;
+    hotfixResolution?: HotfixResolution;
+  },
 ): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson(`/api/events/${encodeURIComponent(eventId)}`, {
     method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** An emergency overlay on the published files; `null` removes it. */
+export function hotfixEphemeralEvent(
+  eventId: string,
+  payload: { hotfix: HotfixOverlay | null; expectedRevision?: number; acknowledgeNewlyAllowed?: string },
+): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
+  return requestJson(`/api/events/${encodeURIComponent(eventId)}/hotfix`, {
+    method: 'POST',
     body: JSON.stringify(payload),
   });
 }
@@ -444,80 +489,166 @@ export function removeOrgMember(orgSlug: string, userId: string): Promise<{ ok: 
 }
 
 // ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+
+const projectBase = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
+const send = <T>(url: string, method: string, body?: unknown): Promise<T> =>
+  requestJson<T>(url, { method, ...(body !== undefined && { body: JSON.stringify(body) }) });
+const projectOf = async (response: Promise<{ project: ProjectDetail }>): Promise<ProjectDetail> =>
+  (await response).project;
+
+export const listProjects = (): Promise<ProjectListResponse> => requestJson('/api/projects');
+
+export const createProject = (payload: {
+  /** Leave out for a personal project. */
+  orgSlug?: string;
+  name: string;
+  slug?: string;
+  files?: BalancingFileMap;
+}): Promise<ProjectDetail> => projectOf(send('/api/projects', 'POST', payload));
+
+export const getProject = (projectId: string): Promise<ProjectDetail> =>
+  projectOf(requestJson(projectBase(projectId)));
+
+export const renameProject = (projectId: string, name: string): Promise<ProjectDetail> =>
+  projectOf(send(projectBase(projectId), 'PATCH', { name }));
+
+export const deleteProject = (projectId: string): Promise<{ ok: true }> => send(projectBase(projectId), 'DELETE');
+
+export const reactivateProject = (projectId: string): Promise<ProjectDetail> =>
+  projectOf(send(`${projectBase(projectId)}/reactivate`, 'POST'));
+
+export const uploadProject = (
+  projectId: string,
+  payload: { files: BalancingFileMap; expectedRevision: number },
+): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/upload`, 'POST', payload));
+
+export const restoreProject = (
+  projectId: string,
+  payload: { from: Exclude<SnapshotName, 'source'> | 'published'; expectedRevision: number },
+): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/restore`, 'POST', payload));
+
+export const projectExportUrl = (projectId: string, snapshot: SnapshotName = 'source'): string =>
+  `${projectBase(projectId)}/export?snapshot=${snapshot}`;
+
+export const getProjectPreview = (projectId: string, snapshot: SnapshotName = 'good'): Promise<ProjectPreviewResponse> =>
+  requestJson(`${projectBase(projectId)}/preview?snapshot=${snapshot}`);
+
+export const compareProject = (projectId: string, base: CompareBase): Promise<ProjectComparison> =>
+  requestJson(`${projectBase(projectId)}/compare?base=${base}`);
+
+export const setProjectBaseline = (
+  projectId: string,
+  payload: { from: 'good' | 'previous_good' | 'published' } | { from: 'event'; eventId: string },
+): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/baseline`, 'PUT', payload));
+
+export const clearProjectBaseline = (projectId: string): Promise<ProjectDetail> =>
+  projectOf(send(`${projectBase(projectId)}/baseline`, 'DELETE'));
+
+export const reviewProject = (
+  projectId: string,
+  payload: { target: PublishTarget; hotfixResolution?: HotfixResolution },
+): Promise<ProjectReview> => send(`${projectBase(projectId)}/review`, 'POST', payload);
+
+export interface ProjectPublishPayload {
+  snapshotId: string;
+  acknowledgeNewlyAllowed?: string;
+  hotfixResolution?: HotfixResolution;
+  target:
+    | { kind: 'ruleset'; expectedVersionId: string | null; versionTag?: string; changelogMd?: LocalizedText }
+    | {
+        kind: 'new_event';
+        durationDays?: number;
+        visibility?: Partial<VisibilityPolicy>;
+        allowDataDownload?: boolean;
+        name?: LocalizedText;
+      }
+    | { kind: 'event'; eventId: string; expectedRevision: number };
+}
+
+export const publishProject = (
+  projectId: string,
+  payload: ProjectPublishPayload,
+): Promise<{ version?: OrgVersionItem; event?: EphemeralEventItem; project: ProjectDetail }> =>
+  send(`${projectBase(projectId)}/publish`, 'POST', payload);
+
+export const copyProject = (
+  projectId: string,
+  payload: { orgSlug: string; slug: string; name?: string },
+): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/copy`, 'POST', payload));
+
+export const returnProjectToRbd = (projectId: string, expectedEpoch: number): Promise<ProjectDetail> =>
+  projectOf(send(`${projectBase(projectId)}/management/rbd`, 'POST', { expectedEpoch }));
+
+export const createShareLink = (
+  projectId: string,
+): Promise<{ token: string; path: string; createdAt: number; expiresAt: number }> =>
+  send(`${projectBase(projectId)}/share`, 'POST');
+
+export const revokeShareLink = (projectId: string): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/share`, 'DELETE');
+
+export const getSharedPreview = (token: string): Promise<SharedPreviewResponse> =>
+  requestJson(`/api/shared/${encodeURIComponent(token)}`);
+
+// ---------------------------------------------------------------------------
 // GitHub App sync
 // ---------------------------------------------------------------------------
 
-const githubBase = (orgSlug: string) => `/api/orgs/${encodeURIComponent(orgSlug)}/github`;
+const githubBase = (projectId: string) => `${projectBase(projectId)}/github`;
 
-/** Full-page navigation: GitHub authorization (or App installation) for this organization. */
-export const githubConnectUrl = (orgSlug: string, install = false): string =>
-  `/api/github/connect?${new URLSearchParams({ org: orgSlug, ...(install && { install: '1' }) })}`;
+/** Full-page navigation: GitHub authorization (or App installation) for this project. */
+export const githubConnectUrl = (projectId: string, install = false): string =>
+  `/api/github/connect?${new URLSearchParams({ project: projectId, ...(install && { install: '1' }) })}`;
 
-export function getGitHubSync(orgSlug: string): Promise<GitHubSyncStatus> {
-  return requestJson(githubBase(orgSlug));
+export const getGitHubSync = (projectId: string): Promise<GitHubSyncStatus> => requestJson(githubBase(projectId));
+
+/** Reads and checks a branch. The project changes only with `confirmGitHubSource`. */
+export const prepareGitHubSource = (
+  projectId: string,
+  payload: { installationId: number; repositoryId: number; branch: string; directory: string },
+): Promise<GitHubCandidateResponse> => send(`${githubBase(projectId)}/prepare`, 'POST', payload);
+
+export const confirmGitHubSource = (
+  projectId: string,
+  payload: GitHubSourceConfirmation,
+): Promise<ProjectDetail> =>
+  projectOf(send(`${githubBase(projectId)}/confirm`, 'POST', { ...payload, confirm: true }));
+
+export const updateGitHubLink = (
+  projectId: string,
+  payload: { syncMode?: GitHubSyncMode; publishMode?: GitHubPublishMode; enabled?: boolean },
+): Promise<{ link: GitHubLink }> => send(githubBase(projectId), 'PATCH', payload);
+
+export const deleteGitHubLink = (projectId: string): Promise<{ ok: true }> => send(githubBase(projectId), 'DELETE');
+
+/** Brings the draft to the branch head. Never publishes. */
+export const syncGitHubLink = (projectId: string): Promise<{ run: GitHubSyncRun; alreadyQueued?: boolean }> =>
+  send(`${githubBase(projectId)}/sync`, 'POST', {});
+
+/** Publishes the repository's latest release. Call it only after the person confirmed that. */
+export const publishLatestRelease = (projectId: string): Promise<{ run: GitHubSyncRun; alreadyQueued?: boolean }> =>
+  send(`${githubBase(projectId)}/publish-release`, 'POST', { confirm: true });
+
+export async function listGitHubRuns(projectId: string, limit = 20): Promise<GitHubSyncRun[]> {
+  return (await requestJson<{ runs: GitHubSyncRun[] }>(`${githubBase(projectId)}/runs?limit=${limit}`)).runs;
 }
 
-export interface GitHubLinkPayload {
-  rulesetSlug: string;
-  installationId: number;
-  repositoryId: number;
-  branch: string;
-  directory: string;
-  trigger: GitHubTrigger;
+export async function getGitHubRun(projectId: string, runId: string): Promise<GitHubSyncRunDetail> {
+  const url = `${githubBase(projectId)}/runs/${encodeURIComponent(runId)}`;
+  return (await requestJson<{ run: GitHubSyncRunDetail }>(url)).run;
 }
 
-export function createGitHubLink(orgSlug: string, payload: GitHubLinkPayload): Promise<{ link: GitHubLink }> {
-  return requestJson(`${githubBase(orgSlug)}/links`, { method: 'POST', body: JSON.stringify(payload) });
-}
-
-export function updateGitHubLink(
-  orgSlug: string,
-  linkId: string,
-  payload: Partial<Pick<GitHubLinkPayload, 'branch' | 'directory' | 'trigger'>> & { enabled?: boolean },
-): Promise<{ link: GitHubLink }> {
-  return requestJson(`${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-}
-
-export function deleteGitHubLink(orgSlug: string, linkId: string): Promise<{ ok: true }> {
-  return requestJson(`${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}`, { method: 'DELETE' });
-}
-
-export function syncGitHubLink(orgSlug: string, linkId: string): Promise<{ run: GitHubSyncRun; alreadyQueued?: boolean }> {
-  return requestJson(`${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}/sync`, { method: 'POST' });
-}
-
-export async function listGitHubRuns(orgSlug: string, linkId: string, limit = 20): Promise<GitHubSyncRun[]> {
-  const data = await requestJson<{ runs: GitHubSyncRun[] }>(
-    `${githubBase(orgSlug)}/links/${encodeURIComponent(linkId)}/runs?limit=${limit}`,
-  );
-  return data.runs;
-}
-
-export async function getGitHubRun(orgSlug: string, runId: string): Promise<GitHubSyncRunDetail> {
-  const data = await requestJson<{ run: GitHubSyncRunDetail }>(`${githubBase(orgSlug)}/runs/${encodeURIComponent(runId)}`);
-  return data.run;
-}
-
-export function approveGitHubRun(
-  orgSlug: string,
+export const approveGitHubRun = (
+  projectId: string,
   runId: string,
   payload: { acknowledgeNewlyAllowed?: string; overrideHotfix?: boolean },
-): Promise<PublishBundleResponse & { run: GitHubSyncRun }> {
-  return requestJson(`${githubBase(orgSlug)}/runs/${encodeURIComponent(runId)}/approve`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
+): Promise<PublishBundleResponse & { run: GitHubSyncRun }> =>
+  send(`${githubBase(projectId)}/runs/${encodeURIComponent(runId)}/approve`, 'POST', payload);
 
-export function rejectGitHubRun(orgSlug: string, runId: string, reason = ''): Promise<{ run: GitHubSyncRun }> {
-  return requestJson(`${githubBase(orgSlug)}/runs/${encodeURIComponent(runId)}/reject`, {
-    method: 'POST',
-    body: JSON.stringify(reason ? { reason } : {}),
-  });
-}
+export const rejectGitHubRun = (projectId: string, runId: string): Promise<{ run: GitHubSyncRun }> =>
+  send(`${githubBase(projectId)}/runs/${encodeURIComponent(runId)}/reject`, 'POST', {});
 
 export interface BundleUploadPayload {
   files?: BalancingFileMap;
@@ -526,6 +657,8 @@ export interface BundleUploadPayload {
   changelogMd?: LocalizedText;
   /** Token of the publication review whose newly allowed list was acknowledged. */
   acknowledgeNewlyAllowed?: string;
+  /** What becomes of a live hotfix; required while there is one. */
+  hotfixResolution?: HotfixResolution;
 }
 
 export function previewBundle(
@@ -886,48 +1019,19 @@ export function getSandboxWsUrl(): string {
 }
 
 // ---------------------------------------------------------------------------
-// Remote MCP tokens and drafts
+// Remote MCP tokens
 // ---------------------------------------------------------------------------
 
-const orgBase = (orgSlug: string) => `/api/orgs/${encodeURIComponent(orgSlug)}`;
-const draftBase = (orgSlug: string, rulesetSlug: string) =>
-  `${orgBase(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/draft`;
+export const listMcpTokens = (projectId: string): Promise<McpTokenListResponse> =>
+  requestJson(`${projectBase(projectId)}/mcp-tokens`);
 
-export function listMcpTokens(orgSlug: string): Promise<McpTokenListResponse> {
-  return requestJson(`${orgBase(orgSlug)}/mcp-tokens`);
-}
+export const createMcpToken = (
+  projectId: string,
+  payload: { access: McpAccess; name: string; expiresInDays: number },
+): Promise<CreatedMcpToken> => send(`${projectBase(projectId)}/mcp-tokens`, 'POST', payload);
 
-export function createMcpToken(
-  orgSlug: string,
-  payload: { rulesetSlug: string; access: McpAccess; name: string; expiresInDays: number },
-): Promise<CreatedMcpToken> {
-  return requestJson(`${orgBase(orgSlug)}/mcp-tokens`, { method: 'POST', body: JSON.stringify(payload) });
-}
-
-export function revokeMcpToken(orgSlug: string, tokenId: string): Promise<{ ok: true }> {
-  return requestJson(`${orgBase(orgSlug)}/mcp-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' });
-}
-
-export async function getRulesetDraft(orgSlug: string, rulesetSlug: string): Promise<RulesetDraftStatus | null> {
-  return (await requestJson<{ draft: RulesetDraftStatus | null }>(draftBase(orgSlug, rulesetSlug))).draft;
-}
-
-export function getRulesetDraftFiles(
-  orgSlug: string,
-  rulesetSlug: string,
-): Promise<{ revision: number; files: BalancingFileMap }> {
-  return requestJson(`${draftBase(orgSlug, rulesetSlug)}/files`);
-}
-
-export async function resetRulesetDraft(orgSlug: string, rulesetSlug: string): Promise<RulesetDraftStatus> {
-  return (
-    await requestJson<{ draft: RulesetDraftStatus }>(`${draftBase(orgSlug, rulesetSlug)}/reset`, { method: 'POST' })
-  ).draft;
-}
-
-export function discardRulesetDraft(orgSlug: string, rulesetSlug: string): Promise<{ ok: true }> {
-  return requestJson(draftBase(orgSlug, rulesetSlug), { method: 'DELETE' });
-}
+export const revokeMcpToken = (projectId: string, tokenId: string): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/mcp-tokens/${encodeURIComponent(tokenId)}`, 'DELETE');
 
 // ---------------------------------------------------------------------------
 // Remote MCP OAuth consent
@@ -939,8 +1043,7 @@ export function getOAuthRequest(request: string): Promise<OAuthRequestDetails> {
 
 export function approveOAuthRequest(payload: {
   request: string;
-  orgSlug: string;
-  rulesetSlug: string;
+  projectId: string;
   access: McpAccess;
   expiresInDays: number;
 }): Promise<{ redirectTo: string }> {

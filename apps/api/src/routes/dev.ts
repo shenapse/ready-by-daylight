@@ -2,7 +2,8 @@ import { createStarterWorkspace } from '@rbd/core';
 import { Hono } from 'hono';
 import { notFound } from '../http.js';
 import { findOrg, isDevelopment } from '../middleware.js';
-import { findRuleset, publishVersion } from '../rulesets.js';
+import { publishUpload } from '../projects.js';
+import { findRuleset } from '../rulesets.js';
 import type { AppEnv } from '../types.js';
 import { upsertDevUser } from './auth.js';
 
@@ -54,7 +55,7 @@ export const devRoutes = new Hono<AppEnv>().post('/seed', async (c) => {
   const org = (await findOrg(db, ORG_SLUG))!;
   const seeded = !(await findRuleset(db, org.id, RULESET_SLUG));
   if (seeded) {
-    await publishVersion(c, {
+    await publishUpload(c, {
       org,
       rulesetSlug: RULESET_SLUG,
       files: sampleBundle(),

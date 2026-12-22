@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText, searchCatalog, type EntityCategory } from '@rbd/catalog';
+import { resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type HotfixOverlay,
@@ -9,6 +9,7 @@ import {
   type ValidationDiagnostic,
   type VisibilityPolicy,
 } from '@rbd/core';
+import { Link } from '@tanstack/react-router';
 import {
   Archive,
   Building2,
@@ -19,8 +20,7 @@ import {
   Eye,
   FileJson,
   Flame,
-  Bot,
-  GitBranch,
+  FolderKanban,
   Link2,
   Loader2,
   LogOut,
@@ -41,13 +41,13 @@ import {
   useDiscordRedirectNotice,
 } from '../components/DiscordEligibilityPanel';
 import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
-import { GitHubSyncPanel, readGitHubRedirectOrg } from '../components/GitHubSyncPanel';
+import { hotfixBansAnything, HotfixPicker, HotfixResolutionChoice } from '../components/Hotfix';
 import { OrganizerGuide } from '../components/OrganizerGuide';
-import { RemoteMcpPanel } from '../components/RemoteMcpPanel';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
-import { SearchInput } from '../components/SearchInput';
 import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
+import { buttonClass, Loading, Panel } from '../components/ui';
+import { ProjectListItem } from './WorkspacePage';
 import { useI18n } from '../i18n';
 import {
   acceptInvite,
@@ -57,6 +57,8 @@ import {
   devLogin,
   getMyOrgRequests,
   getOrgDetails,
+  hotfixToResolve,
+  listProjects,
   listRulesetVersions,
   orgDumpUrl,
   previewBundle,
@@ -73,10 +75,12 @@ import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type {
+  HotfixResolution,
   OrgDetailsResponse,
   OrgRequestItem,
   OrgVersionItem,
   PreviewBundleResponse,
+  ProjectListResponse,
   RulesetLifecycleMode,
 } from '../lib/types';
 
@@ -94,35 +98,12 @@ function fromDateTimeLocalValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-type OrgTab = 'publish' | 'mcp' | 'hotfix' | 'visibility' | 'collaborators' | 'github';
-
-type HotfixField =
-  | 'disabledKillers'
-  | 'bannedSurvivorPerks'
-  | 'bannedKillerPerks'
-  | 'bannedItems'
-  | 'bannedAddons'
-  | 'bannedOfferings'
-  | 'bannedMaps';
-
-const HOTFIX_FIELD_META: Record<
-  HotfixField,
-  { label: string; category: EntityCategory | EntityCategory[]; role?: 'killer' | 'survivor' }
-> = {
-  disabledKillers: { label: 'Disable Killers', category: 'killer', role: 'killer' },
-  bannedSurvivorPerks: { label: 'Ban Survivor Perks', category: 'perk', role: 'survivor' },
-  bannedKillerPerks: { label: 'Ban Killer Perks', category: 'perk', role: 'killer' },
-  bannedItems: { label: 'Ban Survivor Items', category: 'item', role: 'survivor' },
-  bannedAddons: { label: 'Ban Add-ons', category: ['item_addon', 'power_addon'] },
-  bannedOfferings: { label: 'Ban Offerings', category: 'offering' },
-  bannedMaps: { label: 'Ban Maps', category: 'map' },
-};
+type OrgTab = 'projects' | 'publish' | 'hotfix' | 'visibility' | 'collaborators';
 
 export function OrganizerPage(): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale, auth, refreshAuth, signOut, refreshPublicRulesets, refreshHumanStatus, showToast } =
     useApp();
-  const catalog = getCatalog();
   const errorMessage = useErrorMessage();
   useDiscordRedirectNotice();
 
@@ -136,12 +117,10 @@ export function OrganizerPage(): React.JSX.Element {
   const [acceptingInvite, setAcceptingInvite] = useState(false);
 
   // Selected view: '__events__', an orgSlug, or '__register__'
-  // After a GitHub redirect (`?org=<slug>&github=...`), reopen that organization's GitHub tab.
-  const [githubRedirectOrg] = useState(readGitHubRedirectOrg);
-  const [selectedView, setSelectedView] = useState<string>(githubRedirectOrg ?? '__events__');
+  const [selectedView, setSelectedView] = useState<string>('__events__');
   const [orgDetails, setOrgDetails] = useState<OrgDetailsResponse | null>(null);
   const [orgLoading, setOrgLoading] = useState(false);
-  const [orgTab, setOrgTab] = useState<OrgTab>(githubRedirectOrg ? 'github' : 'publish');
+  const [orgTab, setOrgTab] = useState<OrgTab>('projects');
 
   // My org requests
   const [myRequests, setMyRequests] = useState<OrgRequestItem[]>([]);
@@ -166,6 +145,8 @@ export function OrganizerPage(): React.JSX.Element {
   const [stagedFileName, setStagedFileName] = useState('');
   const [localUnpackError, setLocalUnpackError] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<PreviewBundleResponse | null>(null);
+  /** What becomes of the live hotfix; there is no default. */
+  const [hotfixResolution, setHotfixResolution] = useState<HotfixResolution | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
@@ -179,19 +160,9 @@ export function OrganizerPage(): React.JSX.Element {
 
   // Hotfix state
   const [hotfixRulesetSlug, setHotfixRulesetSlug] = useState('');
-  const [hotfixField, setHotfixField] = useState<HotfixField>('bannedSurvivorPerks');
-  const [hotfixSearch, setHotfixSearch] = useState('');
+  const [hotfixOverlay, setHotfixOverlay] = useState<HotfixOverlay>({});
   const [hotfixReason, setHotfixReason] = useState('');
   const [hotfixVersionTag, setHotfixVersionTag] = useState('');
-  const [hotfixSelections, setHotfixSelections] = useState<Record<HotfixField, string[]>>({
-    disabledKillers: [],
-    bannedSurvivorPerks: [],
-    bannedKillerPerks: [],
-    bannedItems: [],
-    bannedAddons: [],
-    bannedOfferings: [],
-    bannedMaps: [],
-  });
   const [applyingHotfix, setApplyingHotfix] = useState(false);
 
   // Visibility & Dump state
@@ -404,26 +375,17 @@ export function OrganizerPage(): React.JSX.Element {
     }
   };
 
-  /** A Remote MCP draft goes through the same preview, review and publication as an uploaded zip. */
-  const handleLoadDraft = (rulesetSlug: string, files: BalancingFileMap, revision: number) => {
-    setLocalUnpackError(null);
-    setPreviewResult(null);
-    setPubRulesetSlug(rulesetSlug);
-    setStagedFiles(files);
-    setStagedFileName(t('organizer.mcp.stagedName', { ruleset: rulesetSlug, revision }));
-    setOrgTab('publish');
-    showToast(t('organizer.mcp.loaded'), 'success');
-  };
-
-  const handlePreviewBundle = async () => {
+  const handlePreviewBundle = async (resolution: HotfixResolution | null = null) => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
     setPreviewing(true);
+    setHotfixResolution(resolution);
     const changelogMd = buildChangelogPayload(pubChangelog);
     try {
       const res = await previewBundle(orgDetails.org.slug, pubRulesetSlug.trim(), {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
         ...(changelogMd ? { changelogMd } : {}),
+        ...(resolution && { hotfixResolution: resolution }),
       });
       setPreviewResult(res);
       if (res.summary?.versionTag && !pubVersionTag.trim()) {
@@ -437,6 +399,7 @@ export function OrganizerPage(): React.JSX.Element {
           summary: null,
           diff: null,
           review: null,
+          hotfix: null,
         });
       } else {
         showToast(errorMessage(err, 'Preview failed.'), 'error');
@@ -463,6 +426,7 @@ export function OrganizerPage(): React.JSX.Element {
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
         ...(changelogMd ? { changelogMd } : {}),
         ...(publishAcknowledgement ? { acknowledgeNewlyAllowed: publishAcknowledgement } : {}),
+        ...(previewResult?.hotfix && hotfixResolution && { hotfixResolution }),
       });
       showToast(`Published ${pubRulesetSlug}@${res.version.versionTag}!`, 'success');
       setPreviewResult(null);
@@ -473,6 +437,12 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
+      if (hotfixToResolve(err)) {
+        // A hotfix is live: show what it bans and ask, with the review that belongs to the answer.
+        showToast(t('hotfix.resolve.title'), 'info');
+        await handlePreviewBundle();
+        return;
+      }
       const review = reviewToAcknowledge(err);
       if (review) {
         // The live version or the bundle differs from what was reviewed: review it again.
@@ -482,6 +452,7 @@ export function OrganizerPage(): React.JSX.Element {
           summary: previous?.summary ?? null,
           diff: previous?.diff ?? null,
           review,
+          hotfix: previous?.hotfix ?? null,
         }));
         showToast(t('review.required'), 'info');
         return;
@@ -493,6 +464,7 @@ export function OrganizerPage(): React.JSX.Element {
           summary: null,
           diff: null,
           review: null,
+          hotfix: null,
         });
       }
       showToast(errorMessage(err, 'Publish failed.'), 'error');
@@ -527,50 +499,10 @@ export function OrganizerPage(): React.JSX.Element {
     downloadBlob(new Blob([copy], { type: 'application/zip' }), bbdConverted.filename);
   };
 
-  const hotfixCandidates = useMemo(() => {
-    const meta = HOTFIX_FIELD_META[hotfixField];
-    return searchCatalog(hotfixSearch, {
-      category: meta.category,
-      role: meta.role,
-      locale: gameLocale,
-      limit: Infinity,
-    });
-  }, [hotfixField, hotfixSearch, gameLocale]);
-
-  const toggleHotfixSlug = (field: HotfixField, slug: string) => {
-    setHotfixSelections((prev) => {
-      const exists = prev[field].includes(slug);
-      return {
-        ...prev,
-        [field]: exists ? prev[field].filter((s) => s !== slug) : [...prev[field], slug],
-      };
-    });
-  };
-
   const handleApplyHotfix = async () => {
-    if (!orgDetails || !hotfixRulesetSlug) return;
+    if (!orgDetails || !hotfixRulesetSlug || !hotfixBansAnything(hotfixOverlay)) return;
     const overlay: HotfixOverlay = {
-      ...(hotfixSelections.disabledKillers.length > 0
-        ? { disabledKillers: hotfixSelections.disabledKillers }
-        : {}),
-      ...(hotfixSelections.bannedSurvivorPerks.length > 0
-        ? { bannedSurvivorPerks: hotfixSelections.bannedSurvivorPerks }
-        : {}),
-      ...(hotfixSelections.bannedKillerPerks.length > 0
-        ? { bannedKillerPerks: hotfixSelections.bannedKillerPerks }
-        : {}),
-      ...(hotfixSelections.bannedItems.length > 0
-        ? { bannedItems: hotfixSelections.bannedItems }
-        : {}),
-      ...(hotfixSelections.bannedAddons.length > 0
-        ? { bannedAddons: hotfixSelections.bannedAddons }
-        : {}),
-      ...(hotfixSelections.bannedOfferings.length > 0
-        ? { bannedOfferings: hotfixSelections.bannedOfferings }
-        : {}),
-      ...(hotfixSelections.bannedMaps.length > 0
-        ? { bannedMaps: hotfixSelections.bannedMaps }
-        : {}),
+      ...hotfixOverlay,
       ...(hotfixReason.trim() ? { reason: hotfixReason.trim() } : {}),
     };
 
@@ -582,21 +514,15 @@ export function OrganizerPage(): React.JSX.Element {
         ...(hotfixReason.trim() ? { changelogMd: hotfixReason.trim() } : {}),
       });
       showToast(`Hotfix published as ${res.version.versionTag}!`, 'success');
-      setHotfixSelections({
-        disabledKillers: [],
-        bannedSurvivorPerks: [],
-        bannedKillerPerks: [],
-        bannedItems: [],
-        bannedAddons: [],
-        bannedOfferings: [],
-        bannedMaps: [],
-      });
+      setHotfixOverlay({});
       setHotfixReason('');
       setHotfixVersionTag('');
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
       showToast(errorMessage(err, 'Hotfix failed.'), 'error');
+      // Someone published meanwhile: show that version, and keep what was entered for another look.
+      if (err instanceof ApiClientError && err.code === 'publish_conflict') await loadOrg(orgDetails.org.slug);
     } finally {
       setApplyingHotfix(false);
     }
@@ -1058,12 +984,11 @@ export function OrganizerPage(): React.JSX.Element {
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {(
                   [
+                    { id: 'projects', icon: FolderKanban, label: t('organizer.projects.tab') },
                     { id: 'publish', icon: Upload, label: t('organizer.publish.heading') },
-                    { id: 'mcp', icon: Bot, label: t('organizer.mcp.tab') },
                     { id: 'hotfix', icon: Flame, label: t('organizer.hotfix.heading') },
                     { id: 'visibility', icon: Eye, label: t('organizer.visibility.heading') },
                     { id: 'collaborators', icon: Users, label: t('organizer.invites.heading') },
-                    { id: 'github', icon: GitBranch, label: t('organizer.github.tab') },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -1085,6 +1010,8 @@ export function OrganizerPage(): React.JSX.Element {
                   );
                 })}
               </div>
+
+              {orgTab === 'projects' && <OrgProjectsPanel orgSlug={orgDetails.org.slug} />}
 
               {/* TAB 1: PUBLISH BUNDLE + LEGACY BBD MIGRATION */}
               {orgTab === 'publish' && (
@@ -1174,7 +1101,13 @@ export function OrganizerPage(): React.JSX.Element {
 
                       <button
                         type="button"
-                        disabled={!stagedFiles || publishing || !publishReviewReady}
+                        disabled={
+                          !stagedFiles ||
+                          publishing ||
+                          previewing ||
+                          !publishReviewReady ||
+                          (previewResult?.hotfix != null && hotfixResolution === null)
+                        }
                         title={publishReviewReady ? undefined : t('review.required')}
                         onClick={() => void handlePublishBundle()}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
@@ -1214,6 +1147,14 @@ export function OrganizerPage(): React.JSX.Element {
                               </li>
                             ))}
                           </ul>
+                        )}
+                        {previewResult.hotfix && (
+                          <HotfixResolutionChoice
+                            hotfix={previewResult.hotfix}
+                            value={hotfixResolution}
+                            disabled={previewing || publishing}
+                            onChange={(resolution) => void handlePreviewBundle(resolution)}
+                          />
                         )}
                         {previewResult.review && (
                           <PublicationReviewPanel
@@ -1327,90 +1268,7 @@ export function OrganizerPage(): React.JSX.Element {
                     </select>
                   </div>
 
-                  {/* Field selector + Search */}
-                  <div className="grid gap-3 md:grid-cols-3">
-                    <select
-                      value={hotfixField}
-                      onChange={(e) => {
-                        setHotfixField(e.target.value as HotfixField);
-                        setHotfixSearch('');
-                      }}
-                      className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
-                    >
-                      {(Object.keys(HOTFIX_FIELD_META) as HotfixField[]).map((f) => (
-                        <option key={f} value={f}>
-                          {HOTFIX_FIELD_META[f].label} ({hotfixSelections[f].length})
-                        </option>
-                      ))}
-                    </select>
-                    <SearchInput
-                      value={hotfixSearch}
-                      onChange={setHotfixSearch}
-                      className="md:col-span-2"
-                    />
-                  </div>
-
-                  {/* Quick-select grid */}
-                  <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-[#0b0f19] p-3 sm:grid-cols-3 lg:grid-cols-4">
-                    {hotfixCandidates.length === 0 && (
-                      <p role="status" className="col-span-full py-4 text-center text-xs text-slate-400">
-                        {t('common.noMatches', { query: hotfixSearch.trim() })}
-                      </p>
-                    )}
-                    {hotfixCandidates.map((item) => {
-                      const picked = hotfixSelections[hotfixField].includes(item.slug);
-                      return (
-                        <button
-                          key={item.slug}
-                          type="button"
-                          aria-pressed={picked}
-                          title={item.displayName}
-                          onClick={() => toggleHotfixSlug(hotfixField, item.slug)}
-                          className={`truncate rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
-                            picked
-                              ? 'border-rose-500 bg-rose-600 text-white font-semibold'
-                              : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
-                          }`}
-                        >
-                          {item.displayName}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Selected Hotfix Chips */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {(Object.entries(hotfixSelections) as [HotfixField, string[]][]).flatMap(
-                      ([field, slugs]) =>
-                        slugs.map((slug) => {
-                          const entity =
-                            catalog.killers[slug] ??
-                            catalog.perks[slug] ??
-                            catalog.items[slug] ??
-                            catalog.itemAddons[slug] ??
-                            catalog.powerAddons[slug] ??
-                            catalog.offerings[slug] ??
-                            catalog.maps[slug];
-                          return (
-                            <span
-                              key={`${field}-${slug}`}
-                              className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-950/50 px-2.5 py-1 text-xs text-rose-200"
-                            >
-                              <span>
-                                {entity ? resolveEntityName(entity, gameLocale) : slug}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => toggleHotfixSlug(field, slug)}
-                                className="hover:text-white"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </span>
-                          );
-                        }),
-                    )}
-                  </div>
+                  <HotfixPicker value={hotfixOverlay} onChange={setHotfixOverlay} />
 
                   <div className="grid gap-3 sm:grid-cols-3">
                     <input
@@ -1431,7 +1289,7 @@ export function OrganizerPage(): React.JSX.Element {
 
                   <button
                     type="button"
-                    disabled={applyingHotfix || !hotfixRulesetSlug}
+                    disabled={applyingHotfix || !hotfixRulesetSlug || !hotfixBansAnything(hotfixOverlay)}
                     onClick={() => void handleApplyHotfix()}
                     className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
                   >
@@ -1873,25 +1731,60 @@ export function OrganizerPage(): React.JSX.Element {
                 </div>
               )}
 
-              {/* TAB 5: GITHUB APP READ-ONLY SYNC */}
-              {orgTab === 'mcp' && (
-                <RemoteMcpPanel
-                  orgSlug={orgDetails.org.slug}
-                  rulesetSlugs={orgDetails.rulesets.map((rs) => rs.slug)}
-                  onLoadDraft={handleLoadDraft}
-                />
-              )}
-
-              {orgTab === 'github' && (
-                <GitHubSyncPanel
-                  orgSlug={orgDetails.org.slug}
-                  rulesetSlugs={orgDetails.rulesets.map((rs) => rs.slug)}
-                />
-              )}
             </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+/** The organization's projects: their files, publishing, Remote MCP and GitHub are on their own pages. */
+function OrgProjectsPanel({ orgSlug }: { orgSlug: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const { showToast } = useApp();
+  const errorMessage = useErrorMessage();
+  const [projects, setProjects] = useState<ProjectListResponse['organizations'][number]['projects'] | null>(null);
+  useEffect(() => {
+    let current = true;
+    setProjects(null);
+    listProjects()
+      .then(({ organizations }) => {
+        if (current) setProjects(organizations.find((org) => org.slug === orgSlug)?.projects ?? []);
+      })
+      .catch((err: unknown) => {
+        if (!current) return;
+        setProjects([]);
+        showToast(errorMessage(err, t('workspace.loadFailed')), 'error');
+      });
+    return () => {
+      current = false;
+    };
+  }, [orgSlug, showToast, errorMessage, t]);
+
+  return (
+    <Panel
+      title={t('organizer.projects.tab')}
+      icon={FolderKanban}
+      description={t('organizer.projects.description')}
+      actions={
+        <Link to="/workspace" className={buttonClass('primary')}>
+          <Plus className="h-3.5 w-3.5" />
+          {t('organizer.projects.open')}
+        </Link>
+      }
+    >
+      {projects === null ? (
+        <Loading label={t('common.loading')} />
+      ) : projects.length === 0 ? (
+        <p className="text-xs text-slate-500">{t('workspace.empty')}</p>
+      ) : (
+        <ul className="space-y-2">
+          {projects.map((project) => (
+            <ProjectListItem key={project.id} project={project} isPublished={project.isPublished} />
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }

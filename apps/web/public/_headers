@@ -3,3 +3,8 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Robots-Tag: noindex, nofollow, noai, noimageai
+
+# The address of a preview link is its secret: never send it to another site.
+/preview/*
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer

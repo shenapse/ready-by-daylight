@@ -89,6 +89,7 @@ export function guildPermissionBasis(guild: {
 // ---------------------------------------------------------------------------
 
 export type Capability =
+  | 'personal_project'
   | 'temporary_event'
   | 'org_application'
   | 'org_owner'
@@ -101,6 +102,8 @@ interface CapabilityPolicy {
 }
 
 export const POLICY: Record<Capability, CapabilityPolicy> = {
+  /** Everything that uses the server to author a personal ruleset. MFA becomes required for GitHub. */
+  personal_project: { minAccountAgeDays: 180, mfa: 'optional' },
   temporary_event: { minAccountAgeDays: 180, mfa: 'optional' },
   org_application: { minAccountAgeDays: 360, mfa: 'required' },
   org_owner: { minAccountAgeDays: 360, mfa: 'required' },
@@ -261,6 +264,8 @@ export async function eligibilitySummary(c: ServiceContext, user: UserRow) {
   const evaluate = (capability: Capability, options: Partial<EvaluateOptions> = {}) =>
     evaluateEligibility(user, capability, { now, ownsSuspendedOrg: suspendedOrg, ...options });
   return {
+    personalProject: evaluate('personal_project'),
+    personalGithub: evaluate('personal_project', { requireMfa: true }),
     temporaryEvent: evaluate('temporary_event'),
     orgApplication: evaluate('org_application'),
     orgOwner: evaluate('org_owner'),

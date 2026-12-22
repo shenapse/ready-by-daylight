@@ -34,6 +34,37 @@ export function describeRepresentative(rep: OrgRepresentativeStatus, t: Translat
   return t(`eligibility.representative.status.${rep.status}`);
 }
 
+/** Server errors with their own `error.<code>` text; others show the server's message. */
+export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
+  'project_changed',
+  'project_inactive',
+  'project_github_managed',
+  'project_limit_reached',
+  'project_exists',
+  'project_too_large',
+  'source_invalid',
+  'baseline_invalid',
+  'event_conflict',
+  'event_managed_by_project',
+  'event_archived',
+  'event_hidden',
+  'event_quota_exceeded',
+  'update_too_soon',
+  'hotfix_override_required',
+  'publish_conflict',
+  'version_exists',
+  'version_tag_required',
+  'candidate_expired',
+  'auto_publish_confirmation_required',
+  'approval_outdated',
+  'release_publishing_off',
+  'link_paused',
+  'github_unavailable',
+  'cross_owner_publication',
+  'too_many_tokens',
+  'rate_limited',
+]);
+
 /** Localized error text for toasts, including eligibility reasons the server returned. */
 export function useErrorMessage(): (error: unknown, fallback: string) => string {
   const { t, locale } = useI18n();
@@ -60,6 +91,11 @@ export function useErrorMessage(): (error: unknown, fallback: string) => string 
         }
         if (error.code === 'ownership_changed') {
           return t('organizer.members.ownershipChanged');
+        }
+        if (LOCALIZED_ERRORS.has(error.code)) {
+          return t(`error.${error.code}`, {
+            time: error.details?.nextUpdateAt ? new Date(error.details.nextUpdateAt).toLocaleTimeString(locale) : '—',
+          });
         }
         return error.message;
       }

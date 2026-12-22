@@ -18,7 +18,26 @@ import type {
 export const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
 
+/**
+ * An SQL `EXISTS` subquery that finds a row only when one particular operation took effect. Statements
+ * of a batch use it so that they do nothing when the batch's main write lost a race: a revision or an
+ * epoch alone would also match another operation that reached the same number first.
+ */
+export interface OnlyIf {
+  /** The subquery, with its parameters numbered from `firstParam`. */
+  sql: (firstParam: number) => string;
+  params: unknown[];
+}
+
+/** True once the audit entry with this ID, which only the operation itself writes, is there. */
+export const ifAudited = (auditId: string): OnlyIf => ({
+  sql: (n) => `SELECT 1 FROM audit_logs WHERE id = ?${n}`,
+  params: [auditId],
+});
+
 export interface AuditEntry {
+  /** Chosen by the caller when other statements depend on this entry (`ifAudited`). */
+  id?: string;
   actorUserId: string | null;
   action: string;
   targetType: string;
@@ -43,7 +62,7 @@ export const auditStatement = (
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7${onlyIfExists ? ` WHERE EXISTS (${onlyIfExists.sql})` : ''}`,
     )
     .bind(
-      crypto.randomUUID(),
+      entry.id ?? crypto.randomUUID(),
       entry.actorUserId,
       entry.action,
       entry.targetType,
@@ -294,6 +313,8 @@ export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now())
   name: JSON.parse(event.name_json) as LocalizedText,
   description: JSON.parse(event.description_json) as LocalizedText,
   revision: event.revision,
+  /** When an emergency overlay is in force; its public notes are in the projection. */
+  hotfixAt: event.hotfix_at,
   contentHash: event.content_hash,
   visibility: effectiveVisibility(event),
   allowDataDownload: event.allow_data_download === 1,
@@ -310,6 +331,10 @@ export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now())
 /** For the event creator and platform admins: includes moderation details. */
 export const ephemeralEventAdminJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
   ...ephemeralEventJson(event, now),
+  projectId: event.project_id,
+  projectRevision: event.project_revision,
+  hotfix: event.hotfix_json === null ? null : (JSON.parse(event.hotfix_json) as unknown),
+  lastFormalUpdateAt: event.last_formal_update_at,
   moderationStatus: event.moderation_status,
   moderationReason: event.moderation_reason,
   moderatedAt: event.moderated_at,

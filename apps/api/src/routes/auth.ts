@@ -132,8 +132,8 @@ function factsFrom(profile: DiscordUser, now: number): DiscordFacts {
   };
 }
 
-/** Pages a login may return to: the OAuth consent page (Remote MCP) and the Organizer page. */
-const RETURN_TO = /^\/(oauth\/consent|organizer)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
+/** Pages a login may return to: the OAuth consent page (Remote MCP), the Organizer page and projects. */
+const RETURN_TO = /^\/(oauth\/consent|organizer|workspace(?:\/[A-Za-z0-9-]{1,64})?)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
 
 const startSchema = z.object({
   purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),

@@ -7,11 +7,12 @@ from the user's last Discord OAuth confirmation. The web UI only mirrors the res
 
 | Capability | Who | Discord account age | 2FA (MFA) |
 | :--- | :--- | :--- | :--- |
-| `temporary_event` | Creating / updating temporary (unreviewed) events | **180 days** | optional |
+| `personal_project` | Everything that uses the server to author a personal ruleset: creating projects, upload, Remote MCP (**reading too**), GitHub, preview links, publishing | **180 days** | required for GitHub, and for a project that GitHub manages |
+| `temporary_event` | Creating, updating and hotfixing temporary (unreviewed) events | **180 days** | optional |
 | `org_application` | Applying for an organization | **360 days** | required |
 | `org_owner` | Organization owner, incl. ownership-transfer targets | **360 days** | required |
 | `org_manager` | Organization `admin` role | **90 days** | required |
-| `org_collaborator` | Organization `editor` role | **7 days** | required only for direct publication (publish, hotfix, publishing settings) |
+| `org_collaborator` | Organization `editor` role | **7 days** | required only for direct publication (publish, hotfix, publishing settings) and for issuing preview links |
 
 All capabilities also require:
 
@@ -81,23 +82,29 @@ status also never counts a verification whose prover is not the current owner.
 
 ## What is protected, and what is not
 
-Protected (server-side): temporary event create/update/non-remediation settings, organization
+Protected (server-side): every write to a personal project and every MCP request to one, temporary
+event create/update/hotfix/non-remediation settings, organization
 applications, invite creation, invite acceptance (by the invitee's role), GitHub authorization,
-linking, resuming, manual sync and approval (owners and managers, as `org_owner`/`org_manager` with
-MFA), **every automatic GitHub publication** (re-checked against the link's responsible owner or
-manager, who must still hold that role; otherwise the link pauses), publish, hotfix, non-remediation
-ruleset settings, promotion to admin, ownership transfer, representative updates, creating Remote
-MCP `edit` tokens and resetting a draft (by the member's role, without the MFA requirement, since
-drafts are never public).
+linking, resuming, manual sync and approval (with MFA; in organizations owners and managers, as
+`org_owner`/`org_manager`), **every GitHub sync** (re-checked against the link's responsible person,
+who must still qualify; otherwise the link pauses), publish, hotfix, non-remediation
+ruleset settings, promotion to admin, ownership transfer, representative updates, and in organization
+projects issuing or replacing preview links (with MFA for editors too: a link reaches outsiders), and
+creating, uploading, restoring and Remote MCP `edit` tokens (by the member's role, without the MFA
+requirement for editors, since nothing is published).
 
-Always available: login, `/api/auth/me`, reading organizations/rulesets/versions/dumps, previews,
-deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites, pausing
+Always available: login, `/api/auth/me`, reading organizations/rulesets/versions/dumps, viewing,
+exporting and deleting projects, revoking preview links, deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites, pausing
 or unlinking GitHub links, rejecting GitHub changes, removing members, demoting admins to editors,
-creating read-only Remote MCP tokens, revoking Remote MCP tokens, discarding a draft.
+creating read-only Remote MCP tokens for organization projects, revoking Remote MCP tokens.
 Removing or demoting the responsible manager pauses their GitHub links until another manager resumes
-them (and becomes responsible).
+them (and becomes responsible). Removing a member also revokes, for that organization's projects only,
+the invites and preview links they issued, their Remote MCP tokens, connections and pending codes, and
+their GitHub grants; rejoining restores none of it.
 
-Temporary event limits (`EPHEMERAL_*`) are unchanged.
+Personal projects have no weaker tier: the seven days of `org_collaborator` apply only to editors that an
+organization appointed, and only inside that organization. The local tools (`rbd`, `rbd serve`,
+`rbd mcp`) need no account. Limits of projects and events are in [Projects](projects.md).
 
 ## Discord OAuth
 

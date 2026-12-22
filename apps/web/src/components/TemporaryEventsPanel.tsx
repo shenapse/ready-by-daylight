@@ -1,40 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   compileRuleset,
   type PublicationReview,
   reviewPublication,
   unpackBundleZip,
+  type HotfixOverlay,
 } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
-import {
-  Archive,
-  CalendarClock,
-  Check,
-  ExternalLink,
-  Link2,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Upload,
-  Wrench,
-} from 'lucide-react';
+import { FolderKanban, Loader2, Plus, RefreshCw, Upload } from 'lucide-react';
 import { useI18n } from '../i18n';
 import {
+  ApiClientError,
   createEphemeralEvent,
-  deleteEphemeralEvent,
+  hotfixToResolve,
   listMyEphemeralEvents,
   reviewToAcknowledge,
   updateEphemeralEventBundle,
-  updateEphemeralEventSettings,
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
 import { PublicationReviewDialog } from './PublicationReview';
-import type { EphemeralEventItem, EphemeralEventLimits } from '../lib/types';
+import type { EphemeralEventItem, EphemeralEventLimits, HotfixResolution } from '../lib/types';
+import { HotfixResolutionChoice } from './Hotfix';
+import { TemporaryEventCard } from './TemporaryEventCard';
+import { Button, buttonClass, ZipButton } from './ui';
 
 export function TemporaryEventsPanel(): React.JSX.Element {
   const { t } = useI18n();
@@ -48,7 +39,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     defaultDurationDays: 14,
     graceDays: 14,
     maxBytes: 2 * 1024 * 1024,
-    maxUpdates: 10,
+    updateIntervalMs: 5 * 60_000,
   });
   const [loading, setLoading] = useState(true);
 
@@ -63,7 +54,13 @@ export function TemporaryEventsPanel(): React.JSX.Element {
 
   // Per-event action busy states
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  // An update of an event with a live hotfix waits for a decision about it.
+  const [pendingHotfix, setPendingHotfix] = useState<{
+    event: EphemeralEventItem;
+    files: BalancingFileMap;
+    hotfix: HotfixOverlay;
+    resolution: HotfixResolution | null;
+  } | null>(null);
   // A publication waiting for the acknowledgement of what it newly allows.
   const [pendingReview, setPendingReview] = useState<{
     review: PublicationReview;
@@ -150,85 +147,54 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   };
 
   const updateBundle = async (
-    eventId: string,
+    event: EphemeralEventItem,
     files: BalancingFileMap,
-    acknowledgeNewlyAllowed: string | undefined,
+    options: { acknowledgeNewlyAllowed?: string; hotfixResolution?: HotfixResolution } = {},
   ) => {
-    setBusyEventId(eventId);
+    setBusyEventId(event.id);
     try {
-      const res = await updateEphemeralEventBundle(eventId, {
+      const res = await updateEphemeralEventBundle(event.id, {
         files,
-        ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
+        expectedRevision: event.revision,
+        ...options,
       });
       setPendingReview(null);
+      setPendingHotfix(null);
       showToast(t('events.manager.updated', { rev: res.event.revision }), 'success');
       await loadEvents();
     } catch (err) {
+      const hotfix = hotfixToResolve(err);
       // The server compares with the event's current revision.
       const review = reviewToAcknowledge(err);
-      if (review) {
-        setPendingReview({ review, publish: (token) => updateBundle(eventId, files, token) });
+      if (hotfix) {
+        setPendingHotfix({ event, files, hotfix, resolution: null });
+      } else if (review) {
+        setPendingReview({
+          review,
+          publish: (token) => updateBundle(event, files, { ...options, acknowledgeNewlyAllowed: token }),
+        });
       } else {
-        showToast(errorMessage(err, 'Failed to update event.'), 'error');
+        showToast(errorMessage(err, t('workspace.actionFailed')), 'error');
+        if (err instanceof ApiClientError && err.code === 'event_conflict') {
+          setPendingReview(null);
+          setPendingHotfix(null);
+          await loadEvents();
+        }
       }
     } finally {
       setBusyEventId(null);
     }
   };
 
-  const handleUpdateBundle = async (eventId: string, file: File) => {
+  const handleUpdateBundle = async (event: EphemeralEventItem, file: File) => {
     let files: BalancingFileMap;
     try {
       files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to update event.'), 'error');
+      showToast(errorMessage(err, t('workspace.actionFailed')), 'error');
       return;
     }
-    await updateBundle(eventId, files, undefined);
-  };
-
-  const handleToggleArchive = async (event: EphemeralEventItem) => {
-    setBusyEventId(event.id);
-    try {
-      const archived = event.archivedAt === null;
-      await updateEphemeralEventSettings(event.id, { archived });
-      showToast(
-        archived ? t('events.manager.archivedDone') : t('events.manager.unarchivedDone'),
-        'success',
-      );
-      await loadEvents();
-    } catch (err) {
-      showToast(errorMessage(err, 'Failed to update event settings.'), 'error');
-    } finally {
-      setBusyEventId(null);
-    }
-  };
-
-  const handleDelete = async (event: EphemeralEventItem) => {
-    if (!window.confirm(t('events.manager.deleteConfirm'))) return;
-    setBusyEventId(event.id);
-    try {
-      await deleteEphemeralEvent(event.id);
-      showToast(t('events.manager.deleted'), 'success');
-      await loadEvents();
-    } catch (err) {
-      showToast(errorMessage(err, 'Failed to delete event.'), 'error');
-    } finally {
-      setBusyEventId(null);
-    }
-  };
-
-  const copyLink = async (key: string, path: string) => {
-    if (typeof window === 'undefined') return;
-    const url = `${window.location.origin}${path}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedKey(key);
-      showToast(t('explorer.share.copied'), 'success');
-      window.setTimeout(() => setCopiedKey(null), 1800);
-    } catch {
-      showToast(url, 'info');
-    }
+    await updateBundle(event, files);
   };
 
   const isSuspended = Boolean(auth.user?.suspendedAt);
@@ -256,6 +222,14 @@ export function TemporaryEventsPanel(): React.JSX.Element {
               graceDays: limits.graceDays,
             })}
           </p>
+        </div>
+
+        <div className="space-y-2 rounded-xl border border-sky-500/35 bg-sky-950/20 p-3 text-xs text-sky-100">
+          <p>{t('events.manager.projectTip')}</p>
+          <Link to="/workspace" className={buttonClass('info')}>
+            <FolderKanban className="h-3.5 w-3.5" />
+            {t('nav.workspace')}
+          </Link>
         </div>
 
         {isSuspended && (
@@ -381,146 +355,57 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           <p className="py-10 text-center text-sm text-slate-400">{t('events.manager.empty')}</p>
         ) : (
           <div className="space-y-3">
-            {events.map((ev) => {
-              const title = resolveLocalizedText(ev.name, gameLocale) || ev.id;
-              const isArchived = ev.effectiveStatus === 'archived';
-              const remainingUpdates = Math.max(0, limits.maxUpdates - (ev.revision - 1));
-              const busy = busyEventId === ev.id;
-              const rulesPath = `/e/${encodeURIComponent(ev.id)}`;
-              const craftPath = `/e/${encodeURIComponent(ev.id)}/craft`;
-
-              return (
-                <div
-                  key={ev.id}
-                  className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-slate-100">{title}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            isArchived
-                              ? 'border border-amber-500/40 bg-amber-950/40 text-amber-200'
-                              : 'border border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
-                          }`}
-                        >
-                          {isArchived
-                            ? t('explorer.status.archived')
-                            : t('organizer.lifecycle.activeBadge')}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-400">
-                          rev-{ev.revision}
-                        </span>
-                      </div>
-                      <p className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-                        <span className="inline-flex items-center gap-1">
-                          <CalendarClock className="h-3 w-3" />
-                          {t('events.manager.endsAt', {
-                            date: new Date(ev.endsAt).toLocaleDateString(),
-                          })}
-                        </span>
-                        <span>
-                          {t('events.manager.purgeAt', {
-                            date: new Date(ev.purgeAt).toLocaleDateString(),
-                          })}
-                        </span>
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void copyLink(`rules-${ev.id}`, rulesPath)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-500"
-                      >
-                        {copiedKey === `rules-${ev.id}` ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Link2 className="h-3.5 w-3.5" />
-                        )}
-                        <span>{t('events.manager.copyRulesLink')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void copyLink(`craft-${ev.id}`, craftPath)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-500"
-                      >
-                        {copiedKey === `craft-${ev.id}` ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Wrench className="h-3.5 w-3.5" />
-                        )}
-                        <span>{t('events.manager.copyCrafterLink')}</span>
-                      </button>
-                      <Link
-                        to="/e/$eventId"
-                        params={{ eventId: ev.id }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-950/40 px-2.5 py-1 text-xs font-semibold text-violet-200 hover:bg-violet-900/50"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>{t('events.manager.open')}</span>
-                      </Link>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!isArchived && remainingUpdates > 0 && !isSuspended && (
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/35 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-900/45">
-                          <Upload className="h-3.5 w-3.5" />
-                          <span>
-                            {t('events.manager.updateZip', { remaining: remainingUpdates })}
-                          </span>
-                          <input
-                            type="file"
-                            accept=".zip,application/zip"
-                            disabled={busy}
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) void handleUpdateBundle(ev.id, file);
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={busy || isSuspended}
-                        onClick={() => void handleToggleArchive(ev)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-slate-200 hover:border-slate-500 disabled:opacity-50"
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                        <span>
-                          {ev.archivedAt === null
-                            ? t('events.manager.archiveNow')
-                            : t('events.manager.unarchive')}
-                        </span>
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleDelete(ev)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/35 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-900/50 disabled:opacity-50"
-                    >
-                      {busy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-3.5 w-3.5" />
-                      )}
-                      <span>{t('events.manager.deleteNow')}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {events.map((ev) => (
+              <TemporaryEventCard
+                key={ev.id}
+                event={ev}
+                maxDurationDays={limits.maxDurationDays}
+                showProjectLink
+                canWrite={!isSuspended && !ineligible}
+                onChanged={loadEvents}
+              >
+                {!ev.projectId && ev.effectiveStatus === 'active' && ev.moderationStatus !== 'hidden' && (
+                  <ZipButton
+                    label={t('events.manager.updateZip')}
+                    icon={Upload}
+                    busy={busyEventId === ev.id}
+                    disabled={isSuspended || ineligible}
+                    onFile={(file) => void handleUpdateBundle(ev, file)}
+                  />
+                )}
+              </TemporaryEventCard>
+            ))}
+            <p className="text-[11px] text-slate-500">
+              {t('events.manager.intervalNote', { minutes: Math.round(limits.updateIntervalMs / 60_000) })}
+            </p>
           </div>
         )}
       </div>
+
+      {pendingHotfix && !pendingReview && (
+        <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-5 lg:col-span-12">
+          <HotfixResolutionChoice
+            hotfix={pendingHotfix.hotfix}
+            value={pendingHotfix.resolution}
+            onChange={(resolution) => setPendingHotfix({ ...pendingHotfix, resolution })}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              tone="publish"
+              busy={busyEventId !== null}
+              disabled={pendingHotfix.resolution === null}
+              onClick={() =>
+                void updateBundle(pendingHotfix.event, pendingHotfix.files, {
+                  hotfixResolution: pendingHotfix.resolution ?? undefined,
+                })
+              }
+            >
+              {t('events.manager.continueUpdate')}
+            </Button>
+            <Button onClick={() => setPendingHotfix(null)}>{t('common.cancel')}</Button>
+          </div>
+        </div>
+      )}
 
       {pendingReview && (
         <PublicationReviewDialog

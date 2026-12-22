@@ -8,6 +8,7 @@ import {
   diffCompiledRulesets,
   exportRulesetText,
   type HotfixOverlay,
+  hotfixOverlaySchema,
   LOCALE_CODE_REGEX,
   MAX_LOCALE_CODE_LENGTH,
   normalizeFileMap,
@@ -77,11 +78,26 @@ export const changelogSchema = z
 /** Form fields and query parameters can only carry a single text. */
 /** The token of the publication review whose newly allowed list the organizer acknowledged. */
 export const acknowledgementSchema = z.string().max(64);
+/** An overlay that changes something: a reason alone is not a hotfix. */
+export const effectiveHotfixSchema = hotfixOverlaySchema.refine(
+  ({ reason, ...rules }) =>
+    Object.values(rules).some((value) => (Array.isArray(value) ? value.length > 0 : value)),
+  'A hotfix must change at least one rule or note',
+);
+/**
+ * What happens to a live hotfix when a new version is published: `discard` drops it, `keep` applies
+ * it to the new version too. There is no default: a hotfix is never replaced silently.
+ */
+export const hotfixResolutionSchema = z.enum(['discard', 'keep']);
+export type HotfixResolution = z.infer<typeof hotfixResolutionSchema>;
 
 const uploadMetaSchema = z.object({
   versionTag: versionTagSchema.optional(),
   changelogMd: changelogTextSchema.optional(),
   acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
+  hotfixResolution: hotfixResolutionSchema.optional(),
+  /** Project uploads: the revision that the files were edited from. A number, or a query parameter. */
+  expectedRevision: z.coerce.number().int().positive().optional(),
 });
 
 const uploadJsonSchema = uploadMetaSchema
@@ -99,6 +115,8 @@ export interface BundleUpload {
   versionTag?: string;
   changelogMd?: LocalizedText;
   acknowledgeNewlyAllowed?: string;
+  hotfixResolution?: HotfixResolution;
+  expectedRevision?: number;
 }
 
 /**
@@ -237,6 +255,7 @@ export interface PublishRequest extends BundleUpload {
   rulesetSlug: string;
   actorUserId: string;
   via: PublishedVia;
+  /** The overlay of a hotfix publication (`via: 'hotfix'`). */
   hotfix?: HotfixOverlay;
   /**
    * The live version that the caller checked (GitHub sync: the one its review and hotfix check saw).
@@ -244,10 +263,28 @@ export interface PublishRequest extends BundleUpload {
    * it, the live version read here is the expectation.
    */
   expectedLiveVersionId?: string | null;
-  githubRunId?: string;
+  /**
+   * An extra SQL condition checked in the publication's transaction, with `?` parameters: that the
+   * project is still the reviewed one, or that a GitHub sync was not cancelled meanwhile.
+   */
+  guard?: PublishGuard;
   /** Extra audit metadata, such as the GitHub repository and commit. */
   auditMetadata?: Record<string, unknown>;
 }
+
+export interface PublishGuard {
+  sql: string;
+  params: unknown[];
+}
+
+/** `409` with the live hotfix, until the caller says what becomes of it. */
+export const hotfixOverrideRequired = (hotfixJson: string): ApiError =>
+  new ApiError(
+    409,
+    'hotfix_override_required',
+    'A hotfix is live: choose whether the new version drops it (hotfixResolution "discard") or keeps it ("keep")',
+    { hotfix: JSON.parse(hotfixJson) as HotfixOverlay },
+  );
 
 export const publishConflict = (): ApiError =>
   new ApiError(
@@ -293,12 +330,23 @@ export async function publishVersion(
   c: ServiceContext,
   request: PublishRequest,
 ): Promise<PublishResult> {
-  const { org, rulesetSlug, actorUserId, via, files, hotfix } = request;
+  const { org, rulesetSlug, actorUserId, via, files } = request;
   const { DB: db, STORAGE: storage } = c.env;
   const now = c.var.deps.now();
 
   if (rulesetSlug.length > 64 || !SAFE_SLUG.test(rulesetSlug)) {
     throw new ApiError(400, 'invalid_slug', 'Use lowercase words joined by "-" as the ruleset slug');
+  }
+  const existing = await findRuleset(db, org.id, rulesetSlug);
+  const liveRow = existing && (await latestVersion(db, existing));
+  const liveId = liveRow?.id ?? null;
+  if (request.expectedLiveVersionId !== undefined && request.expectedLiveVersionId !== liveId) {
+    throw publishConflict();
+  }
+  let { hotfix } = request;
+  if (via !== 'hotfix' && liveRow?.hotfix_json) {
+    if (!request.hotfixResolution) throw hotfixOverrideRequired(liveRow.hotfix_json);
+    if (request.hotfixResolution === 'keep') hotfix = JSON.parse(liveRow.hotfix_json) as HotfixOverlay;
   }
   const { ruleset: compiled, diagnostics } = compileFor(rulesetSlug, files, hotfix);
   if (!compiled) {
@@ -321,15 +369,9 @@ export async function publishVersion(
     throw new ApiError(400, 'invalid_request', 'changelogMd: The languages are too long in total');
   }
 
-  const existing = await findRuleset(db, org.id, rulesetSlug);
   const versionExists = new ApiError(409, 'version_exists', `${versionTag} is already published`);
   if (existing && (await listVersions(db, existing.id)).some((v) => v.version_tag === versionTag)) {
     throw versionExists;
-  }
-  const liveRow = existing && (await latestVersion(db, existing));
-  const liveId = liveRow?.id ?? null;
-  if (request.expectedLiveVersionId !== undefined && request.expectedLiveVersionId !== liveId) {
-    throw publishConflict();
   }
   const live = liveRow && (await loadCompiled(storage, liveRow));
 
@@ -361,19 +403,16 @@ export async function publishVersion(
   // not reveal tiers again. The name and description follow the manifest when it changes them.
   const nameChanged = !live || !sameJson(live.name, next.name);
   const descriptionChanged = !live || !sameJson(live.description, next.description);
-  // Check the link in the same transaction as both metadata and version writes.
-  // A manager can pause or redirect it while the worker is fetching blobs.
-  const runGuard = request.githubRunId
-    ? ` AND EXISTS (SELECT 1 FROM github_sync_runs r JOIN github_ruleset_links l ON l.id = r.link_id
-                    WHERE r.id = ? AND r.status = 'running' AND l.enabled = 1 AND l.deleted_at IS NULL)`
-    : '';
-  const runParams = request.githubRunId ? [request.githubRunId] : [];
+  // Checked by both the metadata and the version write: what the caller relied on may have changed
+  // while the files were being compiled and uploaded.
+  const guardSql = request.guard ? ` AND (${request.guard.sql})` : '';
+  const guardParams = request.guard?.params ?? [];
   const rulesetStatement = existing
     ? db
         .prepare(
           `UPDATE rulesets SET name_json = COALESCE(?, name_json),
              description_json = COALESCE(?, description_json), updated_at = ?
-           WHERE id = ? AND COALESCE(latest_version_id, '') = ?${runGuard}`,
+           WHERE id = ? AND COALESCE(latest_version_id, '') = ?${guardSql}`,
         )
         .bind(
           nameChanged ? JSON.stringify(next.name) : null,
@@ -381,13 +420,13 @@ export async function publishVersion(
           now,
           rulesetId,
           liveId ?? '',
-          ...runParams,
+          ...guardParams,
         )
     : db
         .prepare(
           `INSERT INTO rulesets (id, org_id, slug, name_json, description_json, is_listed,
              visibility_config_json, allow_data_download, created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, 1, ?, ?, ?, ? WHERE 1${runGuard}`,
+           SELECT ?, ?, ?, ?, ?, 1, ?, ?, ?, ? WHERE 1${guardSql}`,
         )
         .bind(
           rulesetId,
@@ -399,7 +438,7 @@ export async function publishVersion(
           Number(next.visibility.allowDataDownload),
           now,
           now,
-          ...runParams,
+          ...guardParams,
         );
 
   await Promise.all([
@@ -418,12 +457,12 @@ export async function publishVersion(
           // Inserted only while the live version is still the one reviewed above, so two publications
           // racing each other cannot skip a review.
           `INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
-             changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
+             source_hash, changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
              published_by_user_id, published_via, created_at)
            SELECT ?1, ?2, ?3,
              (SELECT COALESCE(MAX(version_number), 0) + 1 FROM ruleset_versions WHERE ruleset_id = ?2),
-             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
-           WHERE COALESCE((SELECT latest_version_id FROM rulesets WHERE id = ?2), '') = ?12${runGuard}
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+           WHERE COALESCE((SELECT latest_version_id FROM rulesets WHERE id = ?2), '') = ?13${guardSql}
            RETURNING *`,
         )
         .bind(
@@ -431,6 +470,7 @@ export async function publishVersion(
           rulesetId,
           versionTag,
           hotfixJson ? await sha256Hex(`${sourceHash}:${hotfixJson}`) : sourceHash,
+          sourceHash,
           changelogJson,
           sourceKey,
           compiledKey,
@@ -439,7 +479,7 @@ export async function publishVersion(
           via,
           now,
           liveId ?? '',
-          ...runParams,
+          ...guardParams,
         ),
       db
         .prepare(
@@ -451,7 +491,7 @@ export async function publishVersion(
         db,
         {
           actorUserId,
-          action: hotfix ? 'ruleset.hotfix' : 'ruleset.publish',
+          action: via === 'hotfix' ? 'ruleset.hotfix' : 'ruleset.publish',
           targetType: 'ruleset',
           targetId: rulesetId,
           metadata: { orgSlug: org.slug, rulesetSlug, versionTag, via, ...request.auditMetadata },
@@ -459,14 +499,16 @@ export async function publishVersion(
         },
         { sql: 'SELECT 1 FROM ruleset_versions WHERE id = ?8', params: [versionId] },
       ),
-      // Compare the deterministic source ZIP inside the publication transaction.
-      // A hotfix reuses the old source and does not publish the draft.
-      ...(!hotfix ? [
-        db.prepare(
-          `DELETE FROM ruleset_drafts WHERE org_id = ? AND ruleset_slug = ? AND content_hash = ?
-           AND EXISTS (SELECT 1 FROM ruleset_versions WHERE id = ?)`,
-        ).bind(org.id, rulesetSlug, sourceHash, versionId),
-      ] : []),
+      // The project's draft now builds on this version: it was published as it is, or (for a hotfix)
+      // it was based on the version that this one amends.
+      db
+        .prepare(
+          `UPDATE projects SET base_version_id = ?1
+           WHERE org_id = ?2 AND slug = ?3 AND EXISTS (SELECT 1 FROM ruleset_versions WHERE id = ?1)
+             AND ((?4 = 1 AND base_version_id = ?5) OR source_snapshot_id IN
+               (SELECT s.id FROM project_snapshots s WHERE s.project_id = projects.id AND s.content_hash = ?6))`,
+        )
+        .bind(versionId, org.id, rulesetSlug, Number(via === 'hotfix'), liveId, sourceHash),
     ]);
     const row = inserted!.results[0];
     if (!row) throw publishConflict();

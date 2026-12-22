@@ -1,6 +1,6 @@
 import type { ExecutionContext, MessageBatch, ScheduledController } from '@cloudflare/workers-types';
 import { createApp, defaultDeps } from './app.js';
-import { purgeExpiredDrafts } from './drafts.js';
+import { purgeInactiveProjects } from './projects.js';
 import { purgeExpiredEphemeralRulesets } from './ephemeral.js';
 import { purgeExpiredOAuthState } from './oauth.js';
 import { drainPendingDeletions } from './storage-gc.js';
@@ -13,10 +13,10 @@ export default {
   fetch: app.fetch,
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(purgeExpiredEphemeralRulesets(env, Date.now()));
-    // R2 objects that D1 let go of: superseded or discarded drafts, and those of deleted organizations.
+    // R2 objects that D1 let go of: superseded snapshots, and those of deleted projects.
     ctx.waitUntil(
-      purgeExpiredDrafts(env.DB, Date.now())
-        .catch((error: unknown) => console.error('Draft cleanup failed', error))
+      purgeInactiveProjects(env.DB, Date.now())
+        .catch((error: unknown) => console.error('Project cleanup failed', error))
         .then(() => drainPendingDeletions(env, Date.now()))
         .catch((error: unknown) => console.error('R2 cleanup failed', error)),
     );

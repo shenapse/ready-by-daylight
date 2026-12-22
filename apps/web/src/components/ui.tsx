@@ -1,0 +1,155 @@
+import React from 'react';
+import { Loader2, type LucideIcon } from 'lucide-react';
+
+const TONES = {
+  primary: 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-500',
+  publish: 'border-rose-600 bg-rose-600 text-white hover:bg-rose-500',
+  info: 'border-sky-500/50 bg-sky-950/40 text-sky-200 hover:bg-sky-900/50',
+  plain: 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-slate-500',
+  danger: 'border-rose-500/40 bg-rose-950/30 text-rose-200 hover:bg-rose-900/50',
+} as const;
+
+export type ButtonTone = keyof typeof TONES;
+
+export const buttonClass = (tone: ButtonTone = 'plain'): string =>
+  `inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${TONES[tone]}`;
+
+export const inputClass =
+  'w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-50';
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  tone?: ButtonTone;
+  icon?: LucideIcon;
+  busy?: boolean;
+}
+
+export function Button({ tone, icon: Icon, busy = false, disabled, children, ...rest }: ButtonProps): React.JSX.Element {
+  return (
+    <button type="button" {...rest} disabled={disabled || busy} className={buttonClass(tone)}>
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : Icon && <Icon className="h-3.5 w-3.5" />}
+      <span>{children}</span>
+    </button>
+  );
+}
+
+export function Panel({
+  title,
+  icon: Icon,
+  description,
+  actions,
+  children,
+}: {
+  title: string;
+  icon?: LucideIcon;
+  description?: string;
+  actions?: React.ReactNode;
+  children?: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-100">
+            {Icon && <Icon className="h-4 w-4 text-sky-300" />}
+            {title}
+          </h2>
+          {description && <p className="mt-1 text-xs leading-relaxed text-slate-400">{description}</p>}
+        </div>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const NOTICE_TONES = {
+  info: 'border-sky-500/40 bg-sky-950/25 text-sky-100',
+  warning: 'border-amber-500/40 bg-amber-950/25 text-amber-100',
+  error: 'border-rose-500/45 bg-rose-950/30 text-rose-100',
+} as const;
+
+export function Notice({
+  tone = 'info',
+  title,
+  children,
+}: {
+  tone?: keyof typeof NOTICE_TONES;
+  title?: string;
+  children?: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div role={tone === 'info' ? 'note' : 'alert'} className={`space-y-1.5 rounded-xl border p-3 text-xs ${NOTICE_TONES[tone]}`}>
+      {title && <p className="font-bold">{title}</p>}
+      {children}
+    </div>
+  );
+}
+
+const BADGE_TONES = {
+  neutral: 'border-slate-700 bg-slate-900/60 text-slate-300',
+  good: 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200',
+  warning: 'border-amber-500/40 bg-amber-950/40 text-amber-200',
+  bad: 'border-rose-500/45 bg-rose-950/40 text-rose-200',
+  info: 'border-sky-500/40 bg-sky-950/40 text-sky-200',
+} as const;
+
+export function Badge({
+  tone = 'neutral',
+  children,
+}: {
+  tone?: keyof typeof BADGE_TONES;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${BADGE_TONES[tone]}`}>
+      {children}
+    </span>
+  );
+}
+
+export function Loading({ label }: { label: string }): React.JSX.Element {
+  return (
+    <p className="flex items-center gap-2 py-6 text-xs text-slate-400">
+      <Loader2 className="h-4 w-4 animate-spin" />
+      {label}
+    </p>
+  );
+}
+
+/** A button that opens the file chooser for one `.zip` bundle. */
+export function ZipButton({
+  label,
+  tone = 'info',
+  icon: Icon,
+  busy = false,
+  disabled = false,
+  onFile,
+}: {
+  label: string;
+  tone?: ButtonTone;
+  icon?: LucideIcon;
+  busy?: boolean;
+  disabled?: boolean;
+  onFile: (file: File) => void;
+}): React.JSX.Element {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Button tone={tone} icon={Icon} busy={busy} disabled={disabled} onClick={() => inputRef.current?.click()}>
+        {label}
+      </Button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".zip,application/zip"
+        className="hidden"
+        aria-label={label}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onFile(file);
+        }}
+      />
+    </>
+  );
+}

@@ -1,0 +1,971 @@
+import {
+  diffCompiledRulesets,
+  type HotfixOverlay,
+  localizedDescriptionSchema,
+  localizedNameSchema,
+  normalizeFileMap,
+  projectPublicRuleset,
+  reviewPublication,
+  unpackBundleZip,
+  type ValidationDiagnostic,
+  type VisibilityPolicy,
+} from '@rbd/core';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
+import { auditStatement, effectiveVisibility, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
+import { requireEligible, requireOrgWriteEligible } from '../eligibility.js';
+import {
+  compileAndPackEphemeral,
+  createEvent,
+  ephemeralLimits,
+  loadEphemeralCompiled,
+  loadEphemeralSourceZip,
+  requireWritableEvent,
+  UPDATE_INTERVAL_MS,
+  updateEvent,
+} from '../ephemeral.js';
+import { ApiError, notFound, parseWith, readJson } from '../http.js';
+import {
+  accountRateLimit,
+  ORG_MANAGERS,
+  rateLimit,
+  requireActiveOrg,
+  requireHumanSession,
+  requireUser,
+} from '../middleware.js';
+import {
+  compileProject,
+  compileSnapshot,
+  createProject,
+  findProject,
+  findSnapshot,
+  inactiveAt,
+  INACTIVE_GRACE_MS,
+  isInactive,
+  liveState,
+  loadSnapshotFiles,
+  loadStoredZip,
+  maxProjectBytes,
+  pointBaseline,
+  PROJECT_LIMITS,
+  type ProjectAccess,
+  projectAccess,
+  projectConflict,
+  requireAuthoring,
+  requireOrgForProjects,
+  requireProject,
+  requireRbdManaged,
+  revokeProjectAccessStatements,
+  sourceSnapshot,
+  startingFiles,
+  stillAccessible,
+  touchProject,
+  writeBaseline,
+  writeSource,
+} from '../projects.js';
+import {
+  acknowledgementSchema,
+  changelogSchema,
+  compileFor,
+  findRuleset,
+  getVersion,
+  hotfixResolutionSchema,
+  loadSourceZip,
+  publishVersion,
+  readBundleUpload,
+  versionTagSchema,
+} from '../rulesets.js';
+import type {
+  AppContext,
+  AppEnv,
+  EphemeralRulesetRow,
+  GitHubLinkRow,
+  OrgRole,
+  OrgRow,
+  ProjectRow,
+  ServiceContext,
+  ShareLinkRow,
+  SnapshotRow,
+  UserRow,
+} from '../types.js';
+import { visibilityPatchSchema } from './events.js';
+
+/** Preview links live this long and are never extended: issue a new one instead. */
+export const SHARE_TTL_MS = 7 * 24 * 60 * 60_000;
+const SHARE_TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
+
+// ---------------------------------------------------------------------------
+// JSON
+// ---------------------------------------------------------------------------
+
+const snapshotJson = (snapshot: SnapshotRow | null) =>
+  snapshot && {
+    id: snapshot.id,
+    revision: snapshot.revision,
+    valid: snapshot.valid === 1,
+    errorCount: snapshot.error_count,
+    warningCount: snapshot.warning_count,
+    fileCount: snapshot.file_count,
+    diagnostics: JSON.parse(snapshot.diagnostics_json) as ValidationDiagnostic[],
+    via: snapshot.via,
+    label: snapshot.label,
+    createdAt: snapshot.created_at,
+  };
+
+type Owner = { org: OrgRow; role: OrgRole } | null;
+
+const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
+  const inactive = inactiveAt(project);
+  return {
+    id: project.id,
+    slug: project.slug,
+    name: project.name,
+    owner: owner
+      ? {
+          kind: 'org' as const,
+          orgSlug: owner.org.slug,
+          orgName: owner.org.name,
+          role: owner.role,
+          suspended: owner.org.suspended_at !== null,
+        }
+      : { kind: 'personal' as const },
+    management: project.management,
+    managementEpoch: project.management_epoch,
+    revision: project.revision,
+    sourceValid: project.source_snapshot_id === project.good_snapshot_id,
+    maxBytes: maxProjectBytes(project),
+    inactivity: inactive === null ? null : {
+      inactive: isInactive(project, now),
+      inactiveAt: inactive,
+      deletedAt: inactive + INACTIVE_GRACE_MS,
+    },
+    createdAt: project.created_at,
+    updatedAt: project.updated_at,
+  };
+};
+
+export async function projectDetailJson(c: ServiceContext, access: ProjectAccess) {
+  const { project, org, role } = access;
+  const db = c.env.DB;
+  const now = c.var.deps.now();
+  const [source, good, previousGood, baseline, share, link, live, events] = await Promise.all([
+    findSnapshot(c, project, project.source_snapshot_id),
+    findSnapshot(c, project, project.good_snapshot_id),
+    findSnapshot(c, project, project.previous_good_snapshot_id),
+    findSnapshot(c, project, project.baseline_snapshot_id),
+    db.prepare('SELECT * FROM project_share_links WHERE project_id = ? AND expires_at > ?')
+      .bind(project.id, now).first<ShareLinkRow>(),
+    db.prepare('SELECT * FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL')
+      .bind(project.id).first<GitHubLinkRow>(),
+    org ? publishedVersion(c, org, project.slug) : null,
+    org
+      ? []
+      : db.prepare('SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY created_at DESC')
+          .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
+  ]);
+  return {
+    ...projectBaseJson(project, org && role && { org, role }, now),
+    /** The newest files, which may have errors. */
+    source: snapshotJson(source),
+    /** The newest files that compile: what previews and preview links show. */
+    good: snapshotJson(good),
+    previousGood: snapshotJson(previousGood),
+    baseline: snapshotJson(baseline),
+    /** Why the newest repository state could not be read at all, while GitHub manages the project. */
+    sourceErrorCode: project.management === 'github' ? (link?.source_error_code ?? null) : null,
+    share: share && { createdAt: share.created_at, expiresAt: share.expires_at },
+    published: live && {
+      version: versionJson(live),
+      hasUnpublishedChanges: source !== null && source.content_hash !== live.source_hash,
+      /** Something else became live after the draft started from (or was published as) its base. */
+      behindLive: project.base_version_id !== live.id,
+    },
+    events: events.map((event) => ({
+      ...ephemeralEventAdminJson(event, now),
+      nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+      hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
+    })),
+  };
+}
+
+async function publishedVersion(c: ServiceContext, org: OrgRow, slug: string) {
+  const ruleset = await findRuleset(c.env.DB, org.id, slug);
+  return ruleset?.latest_version_id ? getVersion(c.env.DB, ruleset) : null;
+}
+
+const respond = async (c: AppContext, access: ProjectAccess, project: ProjectRow = access.project) =>
+  c.json({ project: await projectDetailJson(c, { ...access, project }) });
+
+const projectAudit = (
+  c: ServiceContext,
+  access: Pick<ProjectAccess, 'user' | 'org'>,
+  project: Pick<ProjectRow, 'id' | 'slug'>,
+  action: string,
+  metadata: Record<string, unknown> = {},
+  onlyIfExists?: { sql: string; params: unknown[] },
+) =>
+  auditStatement(
+    c.env.DB,
+    {
+      actorUserId: access.user.id,
+      action,
+      targetType: 'project',
+      targetId: project.id,
+      metadata: { slug: project.slug, ...(access.org && { orgSlug: access.org.slug }), ...metadata },
+      now: c.var.deps.now(),
+    },
+    onlyIfExists,
+  );
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+const nameSchema = z.string().trim().min(1).max(100);
+const slugSchema = z.string().min(1).max(64);
+
+const createSchema = z
+  .object({
+    /** Leave out for a personal project. */
+    orgSlug: z.string().min(1).max(64).optional(),
+    name: nameSchema,
+    /** Organization projects: the slug of the ruleset it publishes. Optional for personal ones. */
+    slug: slugSchema.optional(),
+    files: z.record(z.string()).optional(),
+    zipBase64: z.string().optional(),
+  })
+  .refine(({ files, zipBase64 }) => files === undefined || zipBase64 === undefined, {
+    message: 'Provide "files" or "zipBase64", not both',
+  });
+
+const revisionSchema = z.number().int().positive();
+const restoreSchema = z.object({
+  from: z.enum(['good', 'previous_good', 'baseline', 'published']),
+  expectedRevision: revisionSchema,
+});
+const baselineSchema = z.discriminatedUnion('from', [
+  z.object({ from: z.literal('good') }),
+  z.object({ from: z.literal('previous_good') }),
+  z.object({ from: z.literal('published') }),
+  z.object({ from: z.literal('event'), eventId: z.string().min(1).max(64) }),
+]);
+const copySchema = z.object({ orgSlug: z.string().min(1).max(64), slug: slugSchema, name: nameSchema.optional() });
+
+const targetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('ruleset') }),
+  z.object({ kind: z.literal('new_event') }),
+  z.object({ kind: z.literal('event'), eventId: z.string().min(1).max(64) }),
+]);
+
+const reviewSchema = z.object({
+  target: targetSchema,
+  hotfixResolution: hotfixResolutionSchema.optional(),
+});
+
+const publishSchema = z.object({
+  /** The snapshot that was previewed and reviewed. Anything newer needs a new review. */
+  snapshotId: z.string().min(1).max(64),
+  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
+  hotfixResolution: hotfixResolutionSchema.optional(),
+  target: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('ruleset'),
+      /** The live version that was compared with; `null` for the first publication. */
+      expectedVersionId: z.string().max(64).nullable(),
+      versionTag: versionTagSchema.optional(),
+      changelogMd: changelogSchema.optional(),
+    }),
+    z.object({
+      kind: z.literal('new_event'),
+      durationDays: z.number().positive().optional(),
+      endsAt: z.number().int().positive().optional(),
+      visibility: visibilityPatchSchema.optional(),
+      allowDataDownload: z.boolean().optional(),
+      name: localizedNameSchema.optional(),
+      description: localizedDescriptionSchema.optional(),
+    }),
+    z.object({
+      kind: z.literal('event'),
+      eventId: z.string().min(1).max(64),
+      expectedRevision: revisionSchema,
+    }),
+  ]),
+});
+
+function uploadedFiles(input: { files?: Record<string, string>; zipBase64?: string }) {
+  if (input.zipBase64 !== undefined) {
+    const bytes = decodeBase64(input.zipBase64);
+    if (!bytes) throw new ApiError(400, 'invalid_request', 'zipBase64 is not valid base64');
+    return unpackBundleZip(bytes);
+  }
+  if (input.files === undefined) return null;
+  try {
+    return normalizeFileMap(input.files);
+  } catch (error) {
+    throw new ApiError(400, 'invalid_bundle', (error as Error).message, { reason: 'unsafe_path' });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Publishing
+// ---------------------------------------------------------------------------
+
+/**
+ * The project's newest snapshot, if it may be published by hand: it compiles, and with GitHub it is
+ * the newest usable state of the repository. An older state is never published in its place.
+ */
+async function publishableSnapshot(c: ServiceContext, project: ProjectRow): Promise<SnapshotRow> {
+  const source = await sourceSnapshot(c, project);
+  const linkError =
+    project.management === 'github'
+      ? await c.env.DB.prepare(
+          'SELECT source_error_code FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL',
+        )
+          .bind(project.id)
+          .first<string>('source_error_code')
+      : null;
+  if (source.valid !== 1 || linkError) {
+    throw new ApiError(
+      409,
+      'source_invalid',
+      'The newest version has errors; fix it before publishing. The last version without errors stays available as a preview.',
+      { diagnostics: JSON.parse(source.diagnostics_json) as ValidationDiagnostic[], sourceErrorCode: linkError },
+    );
+  }
+  return source;
+}
+
+/** Personal projects publish events, organization projects their ruleset; never across owners. */
+function requireTargetOwner(project: ProjectRow, kind: z.infer<typeof targetSchema>['kind']): void {
+  if ((project.org_id === null) !== (kind !== 'ruleset')) {
+    throw new ApiError(
+      403,
+      'cross_owner_publication',
+      project.org_id === null
+        ? 'A personal project publishes temporary events only; copy its source to an organization project first'
+        : 'An organization project publishes its own ruleset only',
+    );
+  }
+}
+
+async function requireProjectEvent(c: AppContext, access: ProjectAccess, eventId: string) {
+  const event = await requireWritableEvent(c, access.user, eventId);
+  // An event whose project was deleted, or that was uploaded directly, can be taken over.
+  if (event.project_id !== null && event.project_id !== access.project.id) {
+    throw new ApiError(409, 'event_managed_by_project', 'Another project publishes this event', {
+      projectId: event.project_id,
+    });
+  }
+  return event;
+}
+
+/** What players could see of the project: the published ruleset's settings, else the manifest's. */
+async function previewVisibility(c: ServiceContext, project: ProjectRow, manifest: VisibilityPolicy) {
+  const ruleset = project.org_id === null ? null : await findRuleset(c.env.DB, project.org_id, project.slug);
+  return ruleset ? effectiveVisibility(ruleset) : manifest;
+}
+
+const PREVIEW_SNAPSHOTS = {
+  source: 'source_snapshot_id',
+  good: 'good_snapshot_id',
+  previous_good: 'previous_good_snapshot_id',
+  baseline: 'baseline_snapshot_id',
+} as const;
+const snapshotNameSchema = z.enum(['source', 'good', 'previous_good', 'baseline']);
+
+async function requireSnapshot(c: ServiceContext, project: ProjectRow, name: keyof typeof PREVIEW_SNAPSHOTS) {
+  const snapshot = await findSnapshot(c, project, project[PREVIEW_SNAPSHOTS[name]]);
+  if (!snapshot) throw notFound('Snapshot');
+  return snapshot;
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+/** Mounted at `/api/projects`. */
+export const projectRoutes = new Hono<AppEnv>()
+  .get('/', async (c) => {
+    const user = await requireUser(c);
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const [personal, orgs, orgProjects] = await Promise.all([
+      db.prepare('SELECT * FROM projects WHERE owner_user_id = ? ORDER BY updated_at DESC').bind(user.id).all<ProjectRow>(),
+      db
+        .prepare(
+          `SELECT o.*, m.role AS member_role FROM org_members m JOIN organizations o ON o.id = m.org_id
+           WHERE m.user_id = ? ORDER BY o.name`,
+        )
+        .bind(user.id)
+        .all<OrgRow & { member_role: OrgRole }>(),
+      db
+        .prepare(
+          `SELECT p.*, EXISTS (SELECT 1 FROM rulesets r WHERE r.org_id = p.org_id AND r.slug = p.slug) AS is_published
+           FROM projects p JOIN org_members m ON m.org_id = p.org_id
+           WHERE m.user_id = ? ORDER BY p.updated_at DESC`,
+        )
+        .bind(user.id)
+        .all<ProjectRow & { is_published: number }>(),
+    ]);
+    return c.json({
+      personal: {
+        limit: PROJECT_LIMITS.personal.maxProjects,
+        maxBytes: PROJECT_LIMITS.personal.maxBytes,
+        projects: personal.results.map((project) => projectBaseJson(project, null, now)),
+      },
+      organizations: orgs.results.map((org) => {
+        const own = orgProjects.results.filter((project) => project.org_id === org.id);
+        return {
+          slug: org.slug,
+          name: org.name,
+          role: org.member_role,
+          suspended: org.suspended_at !== null,
+          unpublishedLimit: PROJECT_LIMITS.org.maxUnpublished,
+          unpublishedCount: own.filter((project) => !project.is_published).length,
+          maxBytes: PROJECT_LIMITS.org.maxBytes,
+          projects: own.map((project) => ({
+            ...projectBaseJson(project, { org, role: org.member_role }, now),
+            isPublished: project.is_published === 1,
+          })),
+        };
+      }),
+    });
+  })
+
+  .post('/', async (c) => {
+    const user = await requireUser(c);
+    const input = await readJson(c, createSchema);
+    let access: Omit<ProjectAccess, 'project'>;
+    let slug = input.slug;
+    if (input.orgSlug !== undefined) {
+      access = await requireOrgForProjects(c, input.orgSlug);
+      requireActiveOrg(access.org!);
+      await requireOrgWriteEligible(c, { user, org: access.org!, role: access.role! });
+      if (slug === undefined) throw new ApiError(400, 'invalid_request', 'slug: Choose the ruleset slug');
+    } else {
+      access = { user, org: null, role: null };
+      await requireEligible(c, user, 'personal_project');
+      slug ??= `project-${crypto.randomUUID().slice(0, 8)}`;
+    }
+    await accountRateLimit(c, 'project-create', user.id, 20);
+    const files = uploadedFiles(input);
+    const start = files
+      ? { files, baseVersionId: access.org ? ((await publishedVersion(c, access.org, slug))?.id ?? null) : null }
+      : await startingFiles(c, access.org?.id ?? null, slug, input.name);
+    const project = await createProject(c, {
+      ...start,
+      owner: access.org ? { kind: 'org', org: access.org } : { kind: 'personal', user },
+      slug,
+      name: input.name,
+      via: files ? 'upload' : 'create',
+      actorUserId: user.id,
+    });
+    await projectAudit(c, access, project, 'project.create').run();
+    return c.json({ project: await projectDetailJson(c, { ...access, project }) }, 201);
+  })
+
+  .get('/:projectId', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    await touchProject(c, access.project);
+    // Read again: the visit itself moves the inactivity dates.
+    return respond(c, access, (await findProject(c.env.DB, access.project.id)) ?? access.project);
+  })
+
+  .patch('/:projectId', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    await requireAuthoring(c, access);
+    const { name } = await readJson(c, z.object({ name: nameSchema }).strict());
+    const project = await c.env.DB.prepare(
+      'UPDATE projects SET name = ?1, updated_at = ?2, last_used_at = ?2 WHERE id = ?3 RETURNING *',
+    )
+      .bind(name, c.var.deps.now(), access.project.id)
+      .first<ProjectRow>();
+    if (!project) throw notFound('Project');
+    return respond(c, access, project);
+  })
+
+  /** Deleting never touches what was published. In an organization it needs an owner or manager. */
+  .delete('/:projectId', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, role } = access;
+    if (role && !ORG_MANAGERS.includes(role)) {
+      throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
+    }
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM projects WHERE id = ?').bind(project.id),
+      projectAudit(c, access, project, 'project.delete', { revision: project.revision }),
+    ]);
+    return c.json({ ok: true });
+  })
+
+  /** An inactive personal project comes back only by this explicit step; paused syncs stay paused. */
+  .post('/:projectId/reactivate', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
+    if (project.owner_user_id === null || !isInactive(project, c.var.deps.now())) {
+      throw new ApiError(409, 'project_active', 'This project is not inactive');
+    }
+    await requireEligible(c, user, 'personal_project');
+    const now = c.var.deps.now();
+    const db = c.env.DB;
+    const [updated] = await db.batch<ProjectRow>([
+      db.prepare('UPDATE projects SET last_used_at = ? WHERE id = ? RETURNING *').bind(now, project.id),
+      db
+        .prepare(
+          `UPDATE github_project_links SET enabled = 0, paused_reason = 'project_inactive', paused_at = ?1, updated_at = ?1
+           WHERE project_id = ?2 AND enabled = 1 AND deleted_at IS NULL`,
+        )
+        .bind(now, project.id),
+      db.prepare('DELETE FROM project_share_links WHERE project_id = ?').bind(project.id),
+      projectAudit(c, access, project, 'project.reactivate'),
+    ]);
+    const row = updated!.results[0];
+    if (!row) throw notFound('Project');
+    return respond(c, access, row);
+  })
+
+  // --- Source ---------------------------------------------------------------
+
+  .post('/:projectId/upload', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
+    await requireAuthoring(c, access);
+    requireRbdManaged(project);
+    await accountRateLimit(c, 'project-upload', user.id, 60);
+    const upload = await readBundleUpload(c);
+    if (upload.expectedRevision === undefined) {
+      throw new ApiError(400, 'invalid_request', 'expectedRevision: Send the project revision you edited');
+    }
+    if (upload.expectedRevision !== project.revision) throw projectConflict();
+    const updated = await writeSource(c, project, upload.files, { via: 'upload', actorUserId: user.id });
+    if (!updated) throw projectConflict();
+    await projectAudit(c, access, updated, 'project.upload', { revision: updated.revision }).run();
+    return respond(c, access, updated);
+  })
+
+  .post('/:projectId/restore', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user, org } = access;
+    await requireAuthoring(c, access);
+    requireRbdManaged(project);
+    const input = await readJson(c, restoreSchema);
+    if (input.expectedRevision !== project.revision) throw projectConflict();
+    let files;
+    let baseVersionId: string | undefined;
+    if (input.from === 'published') {
+      const version = org && (await publishedVersion(c, org, project.slug));
+      if (!version) throw notFound('Published version');
+      files = unpackBundleZip(await loadSourceZip(c.env.STORAGE, version));
+      baseVersionId = version.id;
+    } else {
+      files = await loadSnapshotFiles(c, await requireSnapshot(c, project, input.from));
+    }
+    const updated = await writeSource(c, project, files, {
+      via: 'restore',
+      label: input.from,
+      actorUserId: user.id,
+      ...(baseVersionId && { baseVersionId }),
+    });
+    if (!updated) throw projectConflict();
+    await projectAudit(c, access, updated, 'project.restore', { from: input.from, revision: updated.revision }).run();
+    return respond(c, access, updated);
+  })
+
+  /** Always available to whoever may see the project, whatever manages it. */
+  .get('/:projectId/export', async (c) => {
+    const { project } = await requireProject(c, c.req.param('projectId'));
+    await touchProject(c, project);
+    const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('source') }), c.req.query());
+    const snapshot = await requireSnapshot(c, project, name);
+    return c.body(await loadStoredZip(c, snapshot.source_r2_key), 200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${project.slug}-r${snapshot.revision}.zip"`,
+    });
+  })
+
+  // --- Previews and differences ----------------------------------------------
+
+  /** The ruleset as players would see it. */
+  .get('/:projectId/preview', async (c) => {
+    const { project } = await requireProject(c, c.req.param('projectId'));
+    await touchProject(c, project);
+    const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('good') }), c.req.query());
+    const snapshot = await requireSnapshot(c, project, name);
+    const { ruleset } = await compileSnapshot(c, project, snapshot);
+    if (!ruleset) throw new ApiError(409, 'source_invalid', 'This version has errors and cannot be previewed');
+    return c.json({
+      snapshot: snapshotJson(snapshot),
+      isLatest: snapshot.id === project.source_snapshot_id,
+      projection: projectPublicRuleset(ruleset, await previewVisibility(c, project, ruleset.visibility)),
+    });
+  })
+
+  /** What changed in the newest version without errors, compared with one of the project's references. */
+  .get('/:projectId/compare', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project } = access;
+    await touchProject(c, project);
+    const { base } = parseWith(z.object({ base: z.enum(['previous_good', 'baseline', 'published']) }), c.req.query());
+    const good = await requireSnapshot(c, project, 'good');
+    const { ruleset: next, diagnostics } = await compileSnapshot(c, project, good);
+    let before;
+    if (base === 'published') {
+      before = project.org_id === null ? null : (await liveState(c, project.org_id, project.slug)).compiled;
+    } else {
+      before = (await compileSnapshot(c, project, await requireSnapshot(c, project, base))).ruleset;
+    }
+    if (!next || !before) throw notFound('Comparison');
+    return c.json({
+      snapshot: snapshotJson(good),
+      diff: diffCompiledRulesets(before, { ...next, version: before.version }),
+      review: reviewPublication(before, next, { diagnostics }),
+    });
+  })
+
+  .put('/:projectId/baseline', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user, org } = access;
+    await requireAuthoring(c, access);
+    const input = await readJson(c, baselineSchema);
+    let updated: ProjectRow | null;
+    if (input.from === 'good' || input.from === 'previous_good') {
+      updated = await pointBaseline(c, project, (await requireSnapshot(c, project, input.from)).id);
+    } else if (input.from === 'published') {
+      const version = org && (await publishedVersion(c, org, project.slug));
+      if (!version) throw notFound('Published version');
+      updated = await writeBaseline(c, project, unpackBundleZip(await loadSourceZip(c.env.STORAGE, version)), {
+        label: version.version_tag,
+        actorUserId: user.id,
+      });
+    } else {
+      const event = await c.env.DB.prepare(
+        'SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?',
+      )
+        .bind(input.eventId, project.id, c.var.deps.now())
+        .first<EphemeralRulesetRow>();
+      if (!event) throw notFound('Event');
+      updated = await writeBaseline(c, project, unpackBundleZip(await loadEphemeralSourceZip(c.env.STORAGE, event)), {
+        label: `${event.id} rev-${event.revision}`,
+        actorUserId: user.id,
+      });
+    }
+    if (!updated) throw projectConflict();
+    return respond(c, access, updated);
+  })
+
+  .delete('/:projectId/baseline', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    await requireAuthoring(c, access);
+    const updated = await pointBaseline(c, access.project, null);
+    if (!updated) throw notFound('Project');
+    return respond(c, access, updated);
+  })
+
+  // --- Publishing --------------------------------------------------------------
+
+  /** Differences and the review of the newest version against the target, before publishing it. */
+  .post('/:projectId/review', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user, org } = access;
+    await requireAuthoring(c, access);
+    await touchProject(c, project);
+    await accountRateLimit(c, 'project-review', user.id, 240);
+    const { target, hotfixResolution } = await readJson(c, reviewSchema);
+    requireTargetOwner(project, target.kind);
+    const snapshot = await publishableSnapshot(c, project);
+    const files = await loadSnapshotFiles(c, snapshot);
+    const pinned = { snapshotId: snapshot.id, revision: snapshot.revision };
+
+    if (target.kind === 'ruleset') {
+      const live = await liveState(c, org!.id, project.slug);
+      const hotfixJson = live.version?.hotfix_json ?? null;
+      const overlay = hotfixJson && hotfixResolution === 'keep' ? (JSON.parse(hotfixJson) as HotfixOverlay) : undefined;
+      const { ruleset, diagnostics } = compileFor(project.slug, files, overlay);
+      if (!ruleset) throw new ApiError(400, 'invalid_ruleset', 'The ruleset has errors', { diagnostics });
+      return c.json({
+        ...pinned,
+        expectedVersionId: live.version?.id ?? null,
+        liveVersionTag: live.version?.version_tag ?? null,
+        suggestedVersionTag: ruleset.version ?? null,
+        hotfix: hotfixJson && (JSON.parse(hotfixJson) as unknown),
+        diagnostics,
+        diff: live.compiled && diffCompiledRulesets(live.compiled, ruleset),
+        review: reviewPublication(live.compiled, ruleset, { diagnostics }),
+      });
+    }
+    const event = target.kind === 'event' ? await requireProjectEvent(c, access, target.eventId) : null;
+    const hotfixJson = event?.hotfix_json ?? null;
+    const overlay = hotfixJson && hotfixResolution === 'keep' ? (JSON.parse(hotfixJson) as HotfixOverlay) : undefined;
+    const { compiled, diagnostics } = await compileAndPackEphemeral(
+      files,
+      event?.id ?? 'preview',
+      (event?.revision ?? 0) + 1,
+      ephemeralLimits(c.env).maxBytes,
+      overlay,
+    );
+    const live = event && (await loadEphemeralCompiled(c.env.STORAGE, event));
+    return c.json({
+      ...pinned,
+      expectedRevision: event?.revision ?? null,
+      nextUpdateAt: event?.last_formal_update_at == null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+      hotfix: hotfixJson && (JSON.parse(hotfixJson) as unknown),
+      diagnostics,
+      diff: live && diffCompiledRulesets(live, compiled),
+      review: reviewPublication(live, compiled, { diagnostics }),
+    });
+  })
+
+  /** Publishes exactly the reviewed snapshot over exactly the reviewed target, or nothing. */
+  .post('/:projectId/publish', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user, org } = access;
+    await requireAuthoring(c, access, { publishes: true });
+    await accountRateLimit(c, 'project-publish', user.id, 60);
+    const input = await readJson(c, publishSchema);
+    const { target } = input;
+    requireTargetOwner(project, target.kind);
+    const snapshot = await publishableSnapshot(c, project);
+    if (snapshot.id !== input.snapshotId) throw projectConflict();
+    const files = await loadSnapshotFiles(c, snapshot);
+    const common = {
+      files,
+      project: { id: project.id, revision: snapshot.revision, snapshotId: snapshot.id },
+      acknowledgement: input.acknowledgeNewlyAllowed,
+    };
+
+    let result: object;
+    if (target.kind === 'ruleset') {
+      result = await publishVersion(c, {
+        files,
+        org: org!,
+        rulesetSlug: project.slug,
+        actorUserId: user.id,
+        via: project.management === 'github' ? 'github' : 'web_upload',
+        versionTag: target.versionTag,
+        changelogMd: target.changelogMd,
+        expectedLiveVersionId: target.expectedVersionId,
+        acknowledgeNewlyAllowed: input.acknowledgeNewlyAllowed,
+        hotfixResolution: input.hotfixResolution,
+        guard: {
+          sql: 'EXISTS (SELECT 1 FROM projects WHERE id = ? AND source_snapshot_id = ? AND good_snapshot_id = source_snapshot_id)',
+          params: [project.id, snapshot.id],
+        },
+        auditMetadata: {
+          projectId: project.id,
+          projectRevision: snapshot.revision,
+          ...(snapshot.via === 'github' && { commitSha: snapshot.label }),
+        },
+      });
+    } else {
+      // The publication's own requirements, which the server may raise separately.
+      await requireEligible(c, user, 'temporary_event');
+      if (target.kind === 'new_event') {
+        await accountRateLimit(c, 'event-create', user.id, 5);
+        const { kind: _kind, ...options } = target;
+        const { event, ...rest } = await createEvent(c, user, { ...options, ...common });
+        result = { ok: true, event: ephemeralEventAdminJson(event, c.var.deps.now()), ...rest };
+      } else {
+        const existing = await requireProjectEvent(c, access, target.eventId);
+        const { event, ...rest } = await updateEvent(c, user, existing, {
+          ...common,
+          expectedRevision: target.expectedRevision,
+          hotfixResolution: input.hotfixResolution,
+        });
+        result = { ok: true, event: ephemeralEventAdminJson(event, c.var.deps.now()), ...rest };
+      }
+    }
+    await touchProject(c, project);
+    const latest = (await findProject(c.env.DB, project.id)) ?? project;
+    return c.json({ ...result, project: await projectDetailJson(c, { ...access, project: latest }) });
+  })
+
+  /** Copies a personal project's source, and nothing else, into a new organization project. */
+  .post('/:projectId/copy', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
+    if (project.org_id !== null) {
+      throw new ApiError(403, 'cross_owner_publication', 'Only personal projects can be copied to an organization');
+    }
+    await requireAuthoring(c, access);
+    const input = await readJson(c, copySchema);
+    const target = await requireOrgForProjects(c, input.orgSlug);
+    requireActiveOrg(target.org);
+    await requireOrgWriteEligible(c, target);
+    await accountRateLimit(c, 'project-create', user.id, 20);
+    const copy = await createProject(c, {
+      owner: { kind: 'org', org: target.org },
+      slug: input.slug,
+      name: input.name ?? project.name,
+      files: await loadSnapshotFiles(c, await sourceSnapshot(c, project)),
+      baseVersionId: (await publishedVersion(c, target.org, input.slug))?.id ?? null,
+      via: 'copy',
+      actorUserId: user.id,
+    });
+    await touchProject(c, project);
+    await projectAudit(c, target, copy, 'project.copy', { fromProjectId: project.id }).run();
+    return c.json({ project: await projectDetailJson(c, { ...target, project: copy }) }, 201);
+  })
+
+  // --- Management -----------------------------------------------------------------
+
+  /**
+   * Hands the files back to web uploads and MCP. Only this explicit step does: pausing, removing or
+   * breaking the GitHub link never does. The files stay as last synced; the preview link and every MCP
+   * connection end, and have to be granted anew.
+   */
+  .post('/:projectId/management/rbd', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, role } = access;
+    await requireAuthoring(c, access, { publishes: true });
+    if (role && !ORG_MANAGERS.includes(role)) {
+      throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
+    }
+    const { expectedEpoch } = await readJson(c, z.object({ expectedEpoch: revisionSchema }));
+    if (project.management !== 'github' || expectedEpoch !== project.management_epoch) throw projectConflict();
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    // The audit entry is unique to this request and is written only while the project is still as it
+    // was read; everything else depends on it. Another switch that reaches the same epoch first is
+    // therefore never mistaken for this one.
+    const auditId = crypto.randomUUID();
+    const switched = ifAudited(auditId);
+    const [, updated] = await db.batch<ProjectRow>([
+      auditStatement(
+        db,
+        {
+          id: auditId,
+          actorUserId: access.user.id,
+          action: 'project.management.rbd',
+          targetType: 'project',
+          targetId: project.id,
+          metadata: { slug: project.slug, epoch: expectedEpoch + 1 },
+          now,
+        },
+        {
+          sql: "SELECT 1 FROM projects WHERE id = ?8 AND management = 'github' AND management_epoch = ?9",
+          params: [project.id, expectedEpoch],
+        },
+      ),
+      db
+        .prepare(
+          `UPDATE projects SET management = 'rbd', management_epoch = management_epoch + 1, updated_at = ?1,
+             last_used_at = ?1
+           WHERE id = ?2 AND EXISTS (${switched.sql(3)}) RETURNING *`,
+        )
+        .bind(now, project.id, ...switched.params),
+      ...revokeProjectAccessStatements(db, project.id, now, access.user.id, switched),
+      db
+        .prepare(
+          `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'link_deleted', updated_at = ?1, finished_at = ?1
+           WHERE link_id IN (SELECT id FROM github_project_links WHERE project_id = ?2)
+             AND status IN ('queued', 'running', 'awaiting_approval') AND EXISTS (${switched.sql(3)})`,
+        )
+        .bind(now, project.id, ...switched.params),
+      db
+        .prepare(
+          `UPDATE github_project_links SET deleted_at = ?1, enabled = 0, paused_reason = 'deleted', updated_at = ?1
+           WHERE project_id = ?2 AND deleted_at IS NULL AND EXISTS (${switched.sql(3)})`,
+        )
+        .bind(now, project.id, ...switched.params),
+    ]);
+    const row = updated!.results[0];
+    if (!row) throw projectConflict();
+    return respond(c, access, row);
+  })
+
+  // --- Preview link ------------------------------------------------------------------
+
+  /**
+   * Issues the project's one preview link; an earlier one stops working. Shown once. It reaches people
+   * outside the organization, so members who are not managers need MFA here as they do to publish.
+   */
+  .post('/:projectId/share', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
+    await requireAuthoring(c, access, { publishes: true });
+    if (project.good_snapshot_id === null) {
+      throw new ApiError(409, 'source_invalid', 'There is no version without errors to share yet');
+    }
+    await accountRateLimit(c, 'project-share', user.id, 20);
+    const token = randomToken(24);
+    const now = c.var.deps.now();
+    const db = c.env.DB;
+    const tokenHash = await sha256Hex(token);
+    const accessible = stillAccessible(access);
+    const [shared] = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO project_share_links (project_id, token_hash, created_by_user_id, created_at, expires_at)
+           SELECT ?, ?, ?, ?, ? WHERE ${accessible.sql}
+           ON CONFLICT (project_id) DO UPDATE SET token_hash = excluded.token_hash,
+             created_by_user_id = excluded.created_by_user_id, created_at = excluded.created_at,
+             expires_at = excluded.expires_at
+           RETURNING project_id`,
+        )
+        .bind(project.id, tokenHash, user.id, now, now + SHARE_TTL_MS, ...accessible.params),
+      projectAudit(c, access, project, 'project.share.create', { expiresAt: now + SHARE_TTL_MS }, {
+        sql: 'SELECT 1 FROM project_share_links WHERE token_hash = ?8',
+        params: [tokenHash],
+      }),
+    ]);
+    // The files' source changed, or the person was removed, while this ran.
+    if (shared!.results.length === 0) throw projectConflict();
+    await touchProject(c, project);
+    return c.json({ token, path: `/preview/${token}`, createdAt: now, expiresAt: now + SHARE_TTL_MS }, 201);
+  })
+
+  .delete('/:projectId/share', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM project_share_links WHERE project_id = ?').bind(access.project.id),
+      projectAudit(c, access, access.project, 'project.share.revoke'),
+    ]);
+    return c.json({ ok: true });
+  });
+
+// ---------------------------------------------------------------------------
+// The shared preview (mounted at /api/shared)
+// ---------------------------------------------------------------------------
+
+/**
+ * Needs the link and the usual human check, no login. It follows the newest version without errors and
+ * contains only what players would see: no source, download, repository, owner, revision or history.
+ */
+export const sharedRoutes = new Hono<AppEnv>()
+  .use(requireHumanSession, rateLimit('shared', 60))
+  .get('/:token', async (c) => {
+    const token = c.req.param('token');
+    const now = c.var.deps.now();
+    const db = c.env.DB;
+    const gone = () => notFound('Preview');
+    if (!SHARE_TOKEN.test(token)) throw gone();
+    const share = await db
+      .prepare('SELECT * FROM project_share_links WHERE token_hash = ? AND expires_at > ?')
+      .bind(await sha256Hex(token), now)
+      .first<ShareLinkRow>();
+    const project = share && (await findProject(db, share.project_id));
+    if (!share || !project || isInactive(project, now)) throw gone();
+    // A sanction against the person who shared it, or the organization, ends the preview too.
+    const [creator, org] = await Promise.all([
+      db.prepare('SELECT * FROM users WHERE id = ?').bind(share.created_by_user_id).first<UserRow>(),
+      project.org_id === null
+        ? null
+        : db.prepare('SELECT * FROM organizations WHERE id = ?').bind(project.org_id).first<OrgRow>(),
+    ]);
+    if (!creator || creator.suspended_at !== null || (project.org_id !== null && org?.suspended_at !== null)) throw gone();
+    if (!(await projectAccess(c, project, creator))) throw gone();
+    const good = await findSnapshot(c, project, project.good_snapshot_id);
+    const ruleset = good && compileProject(project, await loadSnapshotFiles(c, good)).ruleset;
+    if (!good || !ruleset) throw gone();
+    const visibility = {
+      ...(await previewVisibility(c, project, ruleset.visibility)),
+      allowDataDownload: false,
+    };
+    return c.json({
+      preview: true,
+      expiresAt: share.expires_at,
+      updatedAt: good.created_at,
+      projection: projectPublicRuleset({ ...ruleset, slug: 'preview' }, visibility),
+    });
+  });

@@ -12,6 +12,7 @@ import {
 import {
   BookOpen,
   Building2,
+  FolderKanban,
   Globe,
   Languages,
   ShieldAlert,
@@ -24,11 +25,14 @@ import {
 import { HumanGate } from './components/HumanGate';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
+import type { SnapshotName } from './lib/types';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
 import { OrganizerPage } from './pages/OrganizerPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
+import { ProjectPage } from './pages/ProjectPage';
+import { WorkspacePage } from './pages/WorkspacePage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
 
 const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
@@ -74,6 +78,9 @@ function AppShell(): React.JSX.Element {
     { to: '/rules' as const, label: t('nav.explorer'), icon: BookOpen },
     ...(showSandboxNav
       ? [{ to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
+      : []),
+    ...(auth.authenticated || pathname.startsWith('/workspace')
+      ? [{ to: '/workspace' as const, label: t('nav.workspace'), icon: FolderKanban }]
       : []),
     { to: '/organizer' as const, label: t('nav.organizer'), icon: Building2 },
     ...(showAdminNav
@@ -362,6 +369,36 @@ const organizerRoute = createRoute({
   component: OrganizerPage,
 });
 
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace',
+  component: WorkspacePage,
+});
+
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/$projectId',
+  component: ProjectPage,
+});
+
+const SNAPSHOT_NAMES: readonly unknown[] = ['source', 'good', 'previous_good', 'baseline'] satisfies SnapshotName[];
+
+const projectPreviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/$projectId/preview',
+  validateSearch: (search: Record<string, unknown>): { snapshot?: SnapshotName } => ({
+    snapshot: SNAPSHOT_NAMES.includes(search.snapshot) ? (search.snapshot as SnapshotName) : undefined,
+  }),
+  component: BalancingExplorerPage,
+});
+
+/** A preview link: needs no login, and is not part of the public list. */
+const sharedPreviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/preview/$token',
+  component: BalancingExplorerPage,
+});
+
 const oauthConsentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/oauth/consent',
@@ -382,6 +419,10 @@ const routeTree = rootRoute.addChildren([
   eventCrafterRoute,
   sandboxRoute,
   organizerRoute,
+  workspaceRoute,
+  projectRoute,
+  projectPreviewRoute,
+  sharedPreviewRoute,
   oauthConsentRoute,
   adminRoute,
 ]);

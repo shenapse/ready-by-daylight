@@ -1,32 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Bot, Copy, KeyRound, Link as LinkIcon, Loader2, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { Bot, Copy, KeyRound, Link as LinkIcon, Loader2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import {
-  createMcpToken,
-  discardRulesetDraft,
-  getRulesetDraft,
-  getRulesetDraftFiles,
-  listMcpTokens,
-  resetRulesetDraft,
-  revokeMcpToken,
-} from '../lib/api';
+import { createMcpToken, listMcpTokens, revokeMcpToken } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
-import type {
-  CreatedMcpToken,
-  McpAccess,
-  McpTokenListResponse,
-  RulesetDraftStatus,
-} from '../lib/types';
-import type { BalancingFileMap } from '@rbd/core';
-
-export interface RemoteMcpPanelProps {
-  orgSlug: string;
-  /** Existing ruleset slugs of the organization. A new slug drafts a ruleset not published yet. */
-  rulesetSlugs: string[];
-  /** Hands the draft to the publish form, which previews and reviews it as any upload. */
-  onLoadDraft: (rulesetSlug: string, files: BalancingFileMap, revision: number) => void;
-}
+import type { CreatedMcpToken, McpAccess, McpTokenListResponse, ProjectDetail } from '../lib/types';
+import { useAction } from '../lib/useAction';
+import { Notice } from './ui';
 
 /** What an organizer pastes into an app that signs in with OAuth: only the endpoint, no secret. */
 export function remoteMcpOAuthSetup(endpoint: string, serverName: string) {
@@ -71,66 +51,38 @@ function CodeBlock({ title, code }: { title: string; code: string }): React.JSX.
 }
 
 /**
- * Organizer → Remote MCP: issues draft-only tokens for LLM agents and shows the shared draft they
- * edit. Publishing stays here on the website: a draft is loaded into the publish form, previewed and
- * reviewed like any upload.
+ * Project → Remote MCP: connects LLM agents to this one project. They edit its files (or only read
+ * them while GitHub manages it) and never publish.
  */
-export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcpPanelProps): React.JSX.Element {
+export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail; canAuthor: boolean }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { showToast } = useApp();
   const errorMessage = useErrorMessage();
-  const [rulesetSlug, setRulesetSlug] = useState(rulesetSlugs[0] ?? 'season-1');
+  const { busy, run } = useAction();
+  const readOnly = project.management === 'github';
   const [tokens, setTokens] = useState<McpTokenListResponse | null>(null);
-  const [draft, setDraft] = useState<RulesetDraftStatus | null | undefined>(undefined);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [access, setAccess] = useState<McpAccess>('edit');
+  const [chosenAccess, setAccess] = useState<McpAccess>('edit');
+  const access = readOnly ? 'read' : chosenAccess;
   const [name, setName] = useState('Claude Code');
   const [expiresInDays, setExpiresInDays] = useState(30);
   const [created, setCreated] = useState<CreatedMcpToken | null>(null);
 
   const formatTime = (ms: number | null) => (ms === null ? '—' : new Date(ms).toLocaleString(locale));
-  const slug = rulesetSlug.trim();
 
   const loadTokens = useCallback(async () => {
     try {
-      setTokens(await listMcpTokens(orgSlug));
+      setTokens(await listMcpTokens(project.id));
     } catch (err) {
       showToast(errorMessage(err, t('organizer.mcp.loadFailed')), 'error');
     }
-  }, [orgSlug, showToast, errorMessage, t]);
-
-  const loadDraft = useCallback(async () => {
-    if (!slug) return setDraft(null);
-    try {
-      setDraft(await getRulesetDraft(orgSlug, slug));
-    } catch (err) {
-      setDraft(null);
-      showToast(errorMessage(err, t('organizer.mcp.loadFailed')), 'error');
-    }
-  }, [orgSlug, slug, showToast, errorMessage, t]);
+    // Switching the management or the GitHub source revokes them: load again.
+  }, [project.id, project.managementEpoch, showToast, errorMessage, t]);
 
   useEffect(() => {
     void loadTokens();
   }, [loadTokens]);
-  useEffect(() => {
-    setDraft(undefined);
-    const timer = setTimeout(() => void loadDraft(), 250);
-    return () => clearTimeout(timer);
-  }, [loadDraft]);
 
-  const run = async (key: string, action: () => Promise<unknown>, success?: string) => {
-    setBusy(key);
-    try {
-      await action();
-      if (success) showToast(success, 'success');
-    } catch (err) {
-      showToast(errorMessage(err, t('organizer.mcp.actionFailed')), 'error');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const setup = created && remoteMcpSetup(created.endpoint, created.token, `rbd-${orgSlug}-${created.mcpToken.rulesetSlug}`);
+  const setup = created && remoteMcpSetup(created.endpoint, created.token, `rbd-${project.slug}`);
   const oauthSetup = tokens?.oauth ? remoteMcpOAuthSetup(tokens.endpoint, 'ready-by-daylight') : null;
 
   return (
@@ -144,113 +96,7 @@ export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcp
         <p className="mt-1 text-xs leading-relaxed text-slate-500">{t('organizer.mcp.noPublish')}</p>
       </div>
 
-      <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-400">{t('organizer.publish.rulesetSlug')}</label>
-        <input
-          type="text"
-          value={rulesetSlug}
-          onChange={(e) => setRulesetSlug(e.target.value)}
-          list="remote-mcp-rulesets"
-          className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100 sm:w-72"
-        />
-        <datalist id="remote-mcp-rulesets">
-          {rulesetSlugs.map((value) => (
-            <option key={value} value={value} />
-          ))}
-        </datalist>
-      </div>
-
-      {/* Draft */}
-      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
-        <h3 className="text-sm font-bold text-slate-200">{t('organizer.mcp.draftHeading')}</h3>
-        {draft === undefined ? (
-          <p className="flex items-center gap-2 text-xs text-slate-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {t('common.loading')}
-          </p>
-        ) : draft === null ? (
-          <p className="text-xs text-slate-500">{t('organizer.mcp.noDraft')}</p>
-        ) : (
-          <div className="space-y-2 text-xs text-slate-300">
-            <p>
-              {t('organizer.mcp.draftSummary', {
-                revision: String(draft.revision),
-                updatedAt: formatTime(draft.updatedAt),
-                updatedBy: draft.updatedBy ?? '—',
-                base: draft.baseVersionTag ?? t('organizer.mcp.unpublished'),
-              })}
-            </p>
-            <p>{t('organizer.mcp.draftExpiry', { at: formatTime(draft.expiresAt) })}</p>
-            <p className={draft.ok ? 'text-emerald-300' : 'text-rose-300'}>
-              {t('organizer.mcp.draftDiagnostics', {
-                errors: String(draft.errorCount),
-                warnings: String(draft.warningCount),
-              })}
-              {' · '}
-              {draft.hasChanges ? t('organizer.mcp.hasChanges') : t('organizer.mcp.noChanges')}
-            </p>
-            {draft.review &&
-              draft.review.newlyAllowedCount + draft.review.relaxedComboCount + draft.review.relaxedLimitCount > 0 && (
-                <p className="flex items-center gap-1.5 text-amber-200">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {t('organizer.mcp.reviewNeeded', {
-                    allowed: String(draft.review.newlyAllowedCount),
-                    combos: String(draft.review.relaxedComboCount),
-                    limits: String(draft.review.relaxedLimitCount),
-                  })}
-                </p>
-              )}
-            {draft.behindLive && (
-              <p className="text-amber-200">
-                {t('organizer.mcp.behindLive', { live: draft.liveVersionTag ?? '—' })}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                disabled={busy !== null || !draft.ok}
-                onClick={() =>
-                  void run('load', async () => {
-                    const { files, revision } = await getRulesetDraftFiles(orgSlug, slug);
-                    onLoadDraft(slug, files, revision);
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                {t('organizer.mcp.loadIntoPublish')}
-              </button>
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => {
-                  if (!window.confirm(t('organizer.mcp.confirmReset'))) return;
-                  void run('reset', async () => setDraft(await resetRulesetDraft(orgSlug, slug)), t('organizer.mcp.resetDone'));
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500 disabled:opacity-50"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                {t('organizer.mcp.reset')}
-              </button>
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => {
-                  if (!window.confirm(t('organizer.mcp.confirmDiscard'))) return;
-                  void run('discard', async () => {
-                    await discardRulesetDraft(orgSlug, slug);
-                    setDraft(null);
-                  }, t('organizer.mcp.discardDone'));
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-950/40 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t('organizer.mcp.discard')}
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+      {readOnly && <Notice>{t('organizer.mcp.readOnlyNote')}</Notice>}
 
       {/* OAuth: the standard way */}
       {oauthSetup && (
@@ -295,7 +141,7 @@ export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcp
               onChange={(e) => setAccess(e.target.value as McpAccess)}
               className="mt-1 w-full rounded-xl border border-slate-700 bg-[#111623] px-3 py-2 text-xs text-slate-100"
             >
-              <option value="edit">{t('organizer.mcp.accessEdit')}</option>
+              <option value="edit" disabled={readOnly}>{t('organizer.mcp.accessEdit')}</option>
               <option value="read">{t('organizer.mcp.accessRead')}</option>
             </select>
           </label>
@@ -313,17 +159,17 @@ export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcp
         </div>
         <button
           type="button"
-          disabled={busy !== null || !slug || !name.trim()}
+          disabled={busy !== null || !canAuthor || !name.trim()}
           onClick={() =>
             void run('create', async () => {
-              setCreated(await createMcpToken(orgSlug, { rulesetSlug: slug, access, name: name.trim(), expiresInDays }));
+              setCreated(await createMcpToken(project.id, { access, name: name.trim(), expiresInDays }));
               await loadTokens();
             })
           }
           className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
         >
           {busy === 'create' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
-          {t('organizer.mcp.createToken', { ruleset: slug || '—' })}
+          {t('organizer.mcp.createToken')}
         </button>
 
         {created && setup && (
@@ -371,7 +217,6 @@ export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcp
                     )}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    <span className="font-mono">{token.rulesetSlug}</span> ·{' '}
                     {token.access === 'edit' ? t('organizer.mcp.accessEdit') : t('organizer.mcp.accessRead')}
                     {tokens!.canManage && token.username ? ` · ${token.username}` : ''} ·{' '}
                     {t('organizer.mcp.expires', { at: formatTime(token.expiresAt) })} ·{' '}
@@ -383,9 +228,9 @@ export function RemoteMcpPanel({ orgSlug, rulesetSlugs, onLoadDraft }: RemoteMcp
                   disabled={busy !== null}
                   onClick={() =>
                     void run(`revoke:${token.id}`, async () => {
-                      await revokeMcpToken(orgSlug, token.id);
+                      await revokeMcpToken(project.id, token.id);
                       await loadTokens();
-                    }, t('organizer.mcp.revoked'))
+                    }, { success: t('organizer.mcp.revoked') })
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/40 disabled:opacity-50"
                 >

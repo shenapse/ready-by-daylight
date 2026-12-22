@@ -7,27 +7,28 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64 } from '../crypto.js';
-import { auditStatement, ephemeralEffectiveStatus, ephemeralEventAdminJson } from '../db.js';
+import { auditStatement, ephemeralEventAdminJson } from '../db.js';
 import {
-  compileAndPackEphemeral,
+  createEvent,
   DAY_MS,
-  defaultEphemeralVisibility,
   deleteEphemeralEvent,
   effectiveEphemeralVisibility,
   ephemeralLimits,
   findEphemeralEvent,
-  generateEventId,
-  loadEphemeralCompiled,
+  hotfixEvent,
+  requireWritableEvent,
+  resolveEndsAt,
+  updateEvent,
 } from '../ephemeral.js';
-import { acknowledgementSchema, requireReviewAcknowledged } from '../rulesets.js';
+import { acknowledgementSchema, effectiveHotfixSchema, hotfixResolutionSchema } from '../rulesets.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import { requireEligible } from '../eligibility.js';
-import { rateLimit, requireUser } from '../middleware.js';
+import { accountRateLimit, rateLimit, requireUser } from '../middleware.js';
 import type { AppEnv, EphemeralRulesetRow } from '../types.js';
 
 const HOUR_MS = 60 * 60_000;
 
-const visibilityPatchSchema = z
+export const visibilityPatchSchema = z
   .object({
     showGeneralRules: z.boolean(),
     showTiers: z.boolean(),
@@ -58,10 +59,24 @@ const createEventSchema = bundleFieldsSchema
     message: 'Provide either "files" or "zipBase64"',
   });
 
-const updateEventBundleSchema = bundleFieldsSchema.refine(
-  ({ files, zipBase64 }) => (files === undefined) !== (zipBase64 === undefined),
-  { message: 'Provide either "files" or "zipBase64"' },
-);
+const updateEventBundleSchema = bundleFieldsSchema
+  .extend({
+    /** The event revision that was reviewed. */
+    expectedRevision: z.number().int().positive().optional(),
+    hotfixResolution: hotfixResolutionSchema.optional(),
+  })
+  .refine(({ files, zipBase64 }) => (files === undefined) !== (zipBase64 === undefined), {
+    message: 'Provide either "files" or "zipBase64"',
+  });
+
+const HOTFIXES_PER_HOUR = 20;
+
+const eventHotfixSchema = z.object({
+  /** `null` withdraws the live hotfix. */
+  hotfix: effectiveHotfixSchema.nullable(),
+  expectedRevision: z.number().int().positive().optional(),
+  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
+});
 
 const settingsSchema = z
   .object({
@@ -98,34 +113,6 @@ function extractFiles(input: { files?: Record<string, string>; zipBase64?: strin
   }
 }
 
-function resolveEndsAt(
-  now: number,
-  createdAt: number,
-  maxDurationDays: number,
-  requested: { endsAt?: number; durationDays?: number; defaultDays?: number },
-): number {
-  const maxEndsAt = createdAt + maxDurationDays * DAY_MS;
-  let endsAt: number;
-  if (requested.endsAt !== undefined) {
-    endsAt = requested.endsAt;
-  } else if (requested.durationDays !== undefined) {
-    endsAt = now + Math.round(requested.durationDays * DAY_MS);
-  } else {
-    endsAt = now + (requested.defaultDays ?? maxDurationDays) * DAY_MS;
-  }
-  if (endsAt <= now) {
-    throw new ApiError(400, 'invalid_ends_at', 'Event end time must be in the future');
-  }
-  if (endsAt > maxEndsAt) {
-    throw new ApiError(
-      400,
-      'duration_exceeds_limit',
-      `Temporary events cannot run for more than ${maxDurationDays} days from creation`,
-    );
-  }
-  return endsAt;
-}
-
 /** Mounted at `/api/events`. */
 export const eventRoutes = new Hono<AppEnv>()
   .get('/mine', async (c) => {
@@ -150,207 +137,55 @@ export const eventRoutes = new Hono<AppEnv>()
   .post('/', rateLimit('ephemeral-create', 5, HOUR_MS), async (c) => {
     const user = await requireUser(c);
     await requireEligible(c, user, 'temporary_event');
-    const input = await readJson(c, createEventSchema);
-    const now = c.var.deps.now();
-    const limits = ephemeralLimits(c.env);
-
-    const activeCount =
-      (await c.env.DB.prepare(
-        'SELECT COUNT(*) AS cnt FROM ephemeral_rulesets WHERE owner_user_id = ? AND purge_at > ?',
-      )
-        .bind(user.id, now)
-        .first<number>('cnt')) ?? 0;
-    if (activeCount >= limits.maxActivePerUser) {
-      throw new ApiError(
-        409,
-        'event_quota_exceeded',
-        `You can keep at most ${limits.maxActivePerUser} temporary events at a time. Delete an existing one to create another.`,
-      );
-    }
-
-    const endsAt = resolveEndsAt(now, now, limits.maxDurationDays, {
-      endsAt: input.endsAt,
-      durationDays: input.durationDays,
-      defaultDays: limits.defaultDurationDays,
+    const { files, zipBase64, acknowledgeNewlyAllowed, ...options } = await readJson(c, createEventSchema);
+    const { event, diagnostics, review } = await createEvent(c, user, {
+      ...options,
+      files: extractFiles({ files, zipBase64 }),
+      acknowledgement: acknowledgeNewlyAllowed,
     });
-    const purgeAt = endsAt + limits.graceDays * DAY_MS;
-
-    const eventId = generateEventId();
-    const files = extractFiles(input);
-    const { compiled, compiledJson, source, contentHash, diagnostics } =
-      await compileAndPackEphemeral(files, eventId, 1, limits.maxBytes);
-    const review = requireReviewAcknowledged(null, compiled, diagnostics, input.acknowledgeNewlyAllowed);
-
-    const visibility = defaultEphemeralVisibility(
-      compiled,
-      input.visibility,
-      input.allowDataDownload,
-    );
-    const name = input.name ?? compiled.name;
-    const description = input.description ?? compiled.description ?? '';
-
-    const prefix = `ephemeral/${eventId}/rev-1/${crypto.randomUUID()}`;
-    const sourceKey = `${prefix}/source.zip`;
-    const compiledKey = `${prefix}/compiled.json`;
-
-    await Promise.all([
-      c.env.STORAGE.put(sourceKey, source, {
-        httpMetadata: { contentType: 'application/zip' },
-      }),
-      c.env.STORAGE.put(compiledKey, compiledJson, {
-        httpMetadata: { contentType: 'application/json' },
-      }),
-    ]);
-
-    let created: EphemeralRulesetRow;
-    try {
-      const [inserted] = await c.env.DB.batch<EphemeralRulesetRow>([
-        c.env.DB.prepare(
-          `INSERT INTO ephemeral_rulesets (
-             id, owner_user_id, name_json, description_json, revision, content_hash,
-             source_bundle_r2_key, compiled_ir_r2_key, visibility_config_json,
-             allow_data_download, ends_at, purge_at, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-        ).bind(
-          eventId,
-          user.id,
-          JSON.stringify(name),
-          JSON.stringify(description),
-          contentHash,
-          sourceKey,
-          compiledKey,
-          JSON.stringify(visibility),
-          Number(visibility.allowDataDownload),
-          endsAt,
-          purgeAt,
-          now,
-          now,
-        ),
-        auditStatement(c.env.DB, {
-          actorUserId: user.id,
-          action: 'ephemeral_event.create',
-          targetType: 'ephemeral_ruleset',
-          targetId: eventId,
-          metadata: { endsAt, purgeAt },
-          now,
-        }),
-      ]);
-      created = inserted!.results[0]!;
-    } catch (error) {
-      await c.env.STORAGE.delete([sourceKey, compiledKey]);
-      throw error;
-    }
-
     return c.json(
-      {
-        ok: true,
-        event: ephemeralEventAdminJson(created, now),
-        diagnostics,
-        review,
-      },
+      { ok: true, event: ephemeralEventAdminJson(event, c.var.deps.now()), diagnostics, review },
       201,
     );
   })
 
+  /** A formal update by direct upload, for events that no project manages. */
   .put('/:eventId', async (c) => {
     const user = await requireUser(c);
     await requireEligible(c, user, 'temporary_event');
-    const eventId = c.req.param('eventId');
-    const now = c.var.deps.now();
-    const limits = ephemeralLimits(c.env);
-
-    const existing = await findEphemeralEvent(c.env.DB, eventId);
-    if (!existing || existing.owner_user_id !== user.id || now >= existing.purge_at) {
-      throw notFound('Event');
-    }
-    if (existing.moderation_status === 'hidden') {
-      throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
-    }
-    if (ephemeralEffectiveStatus(existing, now) !== 'active') {
+    const event = await requireWritableEvent(c, user, c.req.param('eventId'));
+    if (event.project_id !== null) {
       throw new ApiError(
         409,
-        'event_archived',
-        'Archived or ended events are read-only and cannot be updated',
+        'event_managed_by_project',
+        'This event is published from a project; update the project and publish it to the event',
+        { projectId: event.project_id },
       );
     }
-    if (existing.revision - 1 >= limits.maxUpdates) {
-      throw new ApiError(
-        409,
-        'update_limit_reached',
-        `Temporary events can be updated at most ${limits.maxUpdates} times`,
-      );
-    }
-
+    await accountRateLimit(c, 'event-update', user.id, 60);
     const input = await readJson(c, updateEventBundleSchema);
-    const nextRevision = existing.revision + 1;
-    const files = extractFiles(input);
-    const { compiled, compiledJson, source, contentHash, diagnostics } =
-      await compileAndPackEphemeral(files, eventId, nextRevision, limits.maxBytes);
-    const review = requireReviewAcknowledged(
-      await loadEphemeralCompiled(c.env.STORAGE, existing),
-      compiled,
-      diagnostics,
-      input.acknowledgeNewlyAllowed,
-    );
-
-    const prefix = `ephemeral/${eventId}/rev-${nextRevision}/${crypto.randomUUID()}`;
-    const sourceKey = `${prefix}/source.zip`;
-    const compiledKey = `${prefix}/compiled.json`;
-
-    await Promise.all([
-      c.env.STORAGE.put(sourceKey, source, {
-        httpMetadata: { contentType: 'application/zip' },
-      }),
-      c.env.STORAGE.put(compiledKey, compiledJson, {
-        httpMetadata: { contentType: 'application/json' },
-      }),
-    ]);
-
-    let updated: EphemeralRulesetRow;
-    try {
-      const [result] = await c.env.DB.batch<EphemeralRulesetRow>([
-        c.env.DB.prepare(
-          `UPDATE ephemeral_rulesets
-           SET name_json = ?, description_json = ?, revision = ?, content_hash = ?,
-               source_bundle_r2_key = ?, compiled_ir_r2_key = ?, updated_at = ?
-           WHERE id = ? AND owner_user_id = ? RETURNING *`,
-        ).bind(
-          JSON.stringify(compiled.name),
-          JSON.stringify(compiled.description ?? ''),
-          nextRevision,
-          contentHash,
-          sourceKey,
-          compiledKey,
-          now,
-          eventId,
-          user.id,
-        ),
-        auditStatement(c.env.DB, {
-          actorUserId: user.id,
-          action: 'ephemeral_event.update',
-          targetType: 'ephemeral_ruleset',
-          targetId: eventId,
-          metadata: { revision: nextRevision },
-          now,
-        }),
-      ]);
-      updated = result!.results[0]!;
-    } catch (error) {
-      await c.env.STORAGE.delete([sourceKey, compiledKey]);
-      throw error;
-    }
-
-    // Best-effort cleanup of superseded revision objects to keep R2 footprint bounded.
-    await c.env.STORAGE.delete([existing.source_bundle_r2_key, existing.compiled_ir_r2_key]).catch(
-      () => undefined,
-    );
-
-    return c.json({
-      ok: true,
-      event: ephemeralEventAdminJson(updated, now),
-      diagnostics,
-      review,
+    const { event: updated, diagnostics, review } = await updateEvent(c, user, event, {
+      files: extractFiles(input),
+      acknowledgement: input.acknowledgeNewlyAllowed,
+      expectedRevision: input.expectedRevision,
+      hotfixResolution: input.hotfixResolution,
     });
+    return c.json({ ok: true, event: ephemeralEventAdminJson(updated, c.var.deps.now()), diagnostics, review });
+  })
+
+  /** An emergency overlay on the published files; it has its own limit and no waiting time. */
+  .post('/:eventId/hotfix', async (c) => {
+    const user = await requireUser(c);
+    await requireEligible(c, user, 'temporary_event');
+    const event = await requireWritableEvent(c, user, c.req.param('eventId'));
+    await accountRateLimit(c, 'event-hotfix', user.id, HOTFIXES_PER_HOUR);
+    const input = await readJson(c, eventHotfixSchema);
+    const { event: updated, diagnostics, review } = await hotfixEvent(c, user, event, {
+      hotfix: input.hotfix,
+      acknowledgement: input.acknowledgeNewlyAllowed,
+      expectedRevision: input.expectedRevision,
+    });
+    return c.json({ ok: true, event: ephemeralEventAdminJson(updated, c.var.deps.now()), diagnostics, review });
   })
 
   .patch('/:eventId/settings', async (c) => {

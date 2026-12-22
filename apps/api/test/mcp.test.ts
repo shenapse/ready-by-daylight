@@ -1,12 +1,12 @@
 import { type BalancingFileMap, createStarterWorkspace } from '@rbd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { DraftWorkspace, purgeExpiredDrafts } from '../src/drafts.js';
+import { findProject, projectAccess, ProjectWorkspace } from '../src/projects.js';
 import { drainPendingDeletions } from '../src/storage-gc.js';
-import type { Env, OrgRow, ServiceContext } from '../src/types.js';
+import type { Env, OrgRow, ServiceContext, UserRow } from '../src/types.js';
 import { createD1, createR2 } from './mocks.js';
 
-// Remote MCP: draft-only bearer tokens and the `/api/mcp` endpoint on the Worker.
+// Remote MCP: project-only bearer tokens and the `/api/mcp` endpoint on the Worker.
 
 let clock: number;
 let app: ReturnType<typeof createApp>;
@@ -72,9 +72,9 @@ class Client {
   delete = (path: string, status?: number) => this.call('DELETE', path, undefined, status);
 }
 
-async function login(persona: string, username?: string): Promise<Client> {
+async function login(persona: string, username?: string, facts: Record<string, unknown> = {}): Promise<Client> {
   const client = new Client();
-  const { user } = await client.post('/api/auth/dev-login', { persona, username });
+  const { user } = await client.post('/api/auth/dev-login', { persona, username, ...facts });
   client.userId = user.id;
   return client;
 }
@@ -110,8 +110,18 @@ function bundle(): BalancingFileMap {
 const ORG = '/api/orgs/night-league';
 const MAIN = `${ORG}/rulesets/main`;
 
-async function createToken(client: Client, access: 'read' | 'edit', rulesetSlug = 'main') {
-  return client.post(`${ORG}/mcp-tokens`, { rulesetSlug, access, name: `${access} token` }, 201);
+/** The API path of the organization's project, created when missing. */
+async function projectPath(client: Client, slug = 'main'): Promise<string> {
+  const { organizations } = await client.get('/api/projects');
+  const found = organizations[0].projects.find((project: Json) => project.slug === slug);
+  if (found) return `/api/projects/${found.id}`;
+  const { project } = await client.post('/api/projects', { orgSlug: 'night-league', slug, name: slug }, 201);
+  return `/api/projects/${project.id}`;
+}
+const projectOf = async (client: Client, slug?: string) => (await client.get(await projectPath(client, slug))).project;
+
+async function createToken(client: Client, access: 'read' | 'edit', slug = 'main') {
+  return client.post(`${await projectPath(client, slug)}/mcp-tokens`, { access, name: `${access} token` }, 201);
 }
 
 /** An MCP client speaking Streamable HTTP with a bearer token. */
@@ -173,7 +183,7 @@ describe('Remote MCP endpoint', () => {
     const { token, endpoint, mcpToken } = await createToken(owner, 'edit');
     expect(token).toMatch(/^rbd_mcp_/);
     expect(endpoint).toBe('http://localhost/api/mcp');
-    expect(mcpToken).toMatchObject({ rulesetSlug: 'main', access: 'edit' });
+    expect(mcpToken).toMatchObject({ projectId: (await projectOf(owner)).id, access: 'edit' });
     expect(token.startsWith(mcpToken.tokenPrefix)).toBe(true);
     expect(JSON.stringify(mcpToken)).not.toContain(token);
 
@@ -196,97 +206,55 @@ describe('Remote MCP endpoint', () => {
     const diffTool = result.tools.find((t: { name: string }) => t.name === 'diff_workspace');
     expect(diffTool.description).toMatch(/live on the site/);
 
-    // Before the first edit, the tools see the live version and no draft exists.
+    // The project was created by the publication, from the published files.
     const before = await mcp.tool('workspace_status');
-    expect(before.value).toMatchObject({ revision: 0, dirPath: 'rbd://drafts/night-league/main' });
-    expect((await owner.get(`${MAIN}/draft`)).draft).toBeNull();
+    expect(before.value).toMatchObject({ revision: 1, dirPath: 'rbd://projects/night-league/main' });
+    expect((await projectOf(owner)).published.hasUnpublishedChanges).toBe(false);
 
     const edit = await mcp.tool('mutate_entity_rule', banDeadHard);
     expect(edit.isError).toBe(false);
     expect(edit.value).toMatchObject({ ok: true, changedFiles: ['general.yaml'], revision: 2 });
 
-    // The draft persists between requests and connections.
+    // The files persist between requests and connections.
     const file = await agent(token).tool('read_workspace_file', { path: 'general.yaml' });
     expect(file.value.organizerText).toContain('dead_hard');
     const diff = await mcp.tool('diff_workspace');
     expect(diff.value.hasChanges).toBe(true);
 
-    const { draft } = await owner.get(`${MAIN}/draft`);
-    expect(draft).toMatchObject({
+    const project = await projectOf(owner);
+    expect(project).toMatchObject({
       revision: 2,
-      updatedVia: 'mcp',
-      baseVersionTag: 'v1.0.0',
-      liveVersionTag: 'v1.0.0',
-      behindLive: false,
-      hasChanges: true,
-      ok: true,
+      source: { via: 'mcp', valid: true },
+      published: { version: { versionTag: 'v1.0.0' }, behindLive: false, hasUnpublishedChanges: true },
     });
 
     // Nothing was published: the live version and its source are unchanged.
     const { versions } = await owner.get(`${MAIN}/versions`);
     expect(versions).toHaveLength(1);
 
-    // An organizer publishes the draft through the usual web flow.
-    const { files } = await owner.get(`${MAIN}/draft/files`);
-    expect(files['general.yaml']).toContain('dead_hard');
-    const published = await owner.post(`${MAIN}/publish`, { files, versionTag: 'v1.1.0' });
-    expect(published.version.versionTag).toBe('v1.1.0');
-    expect((await owner.get(`${MAIN}/draft`)).draft).toBeNull();
-    await drainPendingDeletions(env, Date.now() + 11 * 60_000);
-    expect([...objects.keys()].filter((key) => key.includes('/drafts/'))).toHaveLength(0);
+    // An organizer publishes exactly what they reviewed.
+    const path = `/api/projects/${project.id}`;
+    const review = await owner.post(`${path}/review`, { target: { kind: 'ruleset' } });
+    expect(review.diff).not.toBeNull();
+    const published = await owner.post(`${path}/publish`, {
+      snapshotId: review.snapshotId,
+      target: { kind: 'ruleset', expectedVersionId: review.expectedVersionId, versionTag: 'v1.1.0' },
+    });
+    expect(published).toMatchObject({
+      version: { versionTag: 'v1.1.0' },
+      project: { published: { hasUnpublishedChanges: false, behindLive: false } },
+    });
   });
 
-  it('keeps a newer draft when older files are published', async () => {
+  it('keeps unpublished work when other files are published directly', async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });
-    await owner.post(`${MAIN}/draft/reset`);
-    const { files } = await owner.get(`${MAIN}/draft/files`);
     const { token } = await createToken(owner, 'edit');
     await agent(token).tool('mutate_entity_rule', banDeadHard);
-    await owner.post(`${MAIN}/publish`, { files, versionTag: 'v1.1.0' });
-    expect((await owner.get(`${MAIN}/draft/files`)).files['general.yaml']).toContain('dead_hard');
-  });
-
-  it('extends the seven-day deadline on edits only and purges expired ZIPs', async () => {
-    const owner = await createOrg();
-    const week = 7 * 24 * 60 * 60_000;
-    await owner.post(`${MAIN}/publish`, { files: bundle() });
-    const { draft } = await owner.post(`${MAIN}/draft/reset`);
-    expect(draft.expiresAt).toBe(clock + week);
-    clock += 60_000;
-    const { token } = await createToken(owner, 'edit');
-    await agent(token).tool('mutate_entity_rule', banDeadHard);
-    const deadline = clock + week;
-    clock += 60_000;
-    const { files } = await owner.get(`${MAIN}/draft/files`);
-    await owner.post(`${MAIN}/preview`, { files });
-    expect((await owner.get(`${MAIN}/draft`)).draft.expiresAt).toBe(deadline);
-    await purgeExpiredDrafts(env.DB, deadline - 1);
-    expect(sqlite.prepare('SELECT id FROM ruleset_drafts').all()).toHaveLength(1);
-    clock = deadline;
-    const signedIn = await login('applicant');
-    await signedIn.get(`${MAIN}/draft/files`, 404);
-    await purgeExpiredDrafts(env.DB, clock);
-    expect(sqlite.prepare('SELECT id FROM ruleset_drafts').all()).toHaveLength(0);
-    await drainPendingDeletions(env, Date.now() + 11 * 60_000);
-    expect([...objects.keys()].filter((key) => key.includes('/drafts/'))).toHaveLength(0);
-  });
-
-  it('limits draft creation to ten per organization and reuses expired slots', async () => {
-    const owner = await createOrg();
-    const reset = (i: number) => `${ORG}/rulesets/season-${i}/draft/reset`;
-    for (let i = 0; i < 9; i++) await owner.post(reset(i));
-    const agents = await Promise.all(['alpha', 'beta'].map(async (slug) =>
-      agent((await createToken(owner, 'edit', slug)).token),
-    ));
-    const results = await Promise.all(agents.map((client) => client.tool('mutate_entity_rule', banDeadHard)));
-    expect(results.filter((result) => !result.isError)).toHaveLength(1);
-    expect(results.find((result) => result.isError)?.value.error).toBe('draft_limit_reached');
-    expect(await owner.post(reset(10), undefined, 409)).toMatchObject({ error: 'draft_limit_reached' });
-    await owner.post(reset(0));
-    sqlite.prepare('UPDATE ruleset_drafts SET updated_at = 0 WHERE ruleset_slug = ?').run('season-1');
-    await owner.post(reset(10));
-    expect(sqlite.prepare('SELECT id FROM ruleset_drafts').all()).toHaveLength(10);
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v1.1.0' });
+    const file = await agent(token).tool('read_workspace_file', { path: 'general.yaml' });
+    expect(file.value.organizerText).toContain('dead_hard');
+    expect((await projectOf(owner)).published).toMatchObject({ behindLive: true, hasUnpublishedChanges: true });
   });
 
   it('keeps read tokens read-only and refuses cross-site browsers', async () => {
@@ -301,7 +269,7 @@ describe('Remote MCP endpoint', () => {
     expect(result.tools.some((t: { name: string }) => t.name.startsWith('mutate_'))).toBe(false);
     const refused = await mcp.tool('mutate_entity_rule', banDeadHard);
     expect(refused.error.message).toMatch(/read-only/);
-    expect((await owner.get(`${MAIN}/draft`)).draft).toBeNull();
+    expect((await projectOf(owner)).revision).toBe(1);
 
     const status = await mcp.tool('workspace_status');
     expect(status.isError).toBe(false);
@@ -317,10 +285,9 @@ describe('Remote MCP endpoint', () => {
     const { token } = await createToken(owner, 'edit', 'season-2');
     const mcp = agent(token);
     const status = await mcp.tool('workspace_status');
-    expect(status.value).toMatchObject({ revision: 0 });
+    expect(status.value).toMatchObject({ revision: 1 });
     expect((await mcp.tool('mutate_entity_rule', banDeadHard)).value).toMatchObject({ revision: 2 });
-    const { draft } = await owner.get(`${ORG}/rulesets/season-2/draft`);
-    expect(draft).toMatchObject({ baseVersionTag: null, liveVersionTag: null, behindLive: false, hasChanges: true });
+    expect(await projectOf(owner, 'season-2')).toMatchObject({ published: null, sourceValid: true });
   });
 
   it('keeps concurrent edits of one draft', async () => {
@@ -339,13 +306,14 @@ describe('Remote MCP endpoint', () => {
     for (const slug of ['dead_hard', 'sprint_burst', 'lithe', 'balanced_landing']) {
       expect(file.value.organizerText).toContain(slug);
     }
-    expect((await owner.get(`${MAIN}/draft`)).draft.revision).toBe(5);
+    expect((await projectOf(owner)).revision).toBe(5);
     // Superseded revisions stay readable for a few minutes, then the cron removes them.
-    const draftObjects = () => [...objects.keys()].filter((key) => key.includes('/drafts/'));
+    const draftObjects = () => [...objects.keys()].filter((key) => key.startsWith('projects/'));
     expect(draftObjects()).toHaveLength(5);
     expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 0 });
-    expect(await drainPendingDeletions(env, Date.now() + 11 * 60_000)).toMatchObject({ deleted: 4, failed: 0 });
-    expect(draftObjects()).toHaveLength(1);
+    expect(await drainPendingDeletions(env, Date.now() + 11 * 60_000)).toMatchObject({ deleted: 3, failed: 0 });
+    // The newest version and the one before it stay.
+    expect(draftObjects()).toHaveLength(2);
     expect((await mcp.tool('read_workspace_file', { path: 'general.yaml' })).isError).toBe(false);
   });
 
@@ -357,17 +325,18 @@ describe('Remote MCP endpoint', () => {
     await editor.post(`/api/invites/${inviteToken}/accept`);
 
     const own = await createToken(owner, 'edit');
+    const path = await projectPath(owner);
     const editors = await createToken(editor, 'edit');
     const second = await createToken(editor, 'read');
 
     // Members see their own tokens; owners and managers see everyone's.
-    expect((await editor.get(`${ORG}/mcp-tokens`)).tokens).toHaveLength(2);
-    const listed = await owner.get(`${ORG}/mcp-tokens`);
+    expect((await editor.get(`${path}/mcp-tokens`)).tokens).toHaveLength(2);
+    const listed = await owner.get(`${path}/mcp-tokens`);
     expect(listed.tokens).toHaveLength(3);
     expect(JSON.stringify(listed)).not.toContain(own.token);
-    await editor.delete(`${ORG}/mcp-tokens/${own.mcpToken.id}`, 403);
+    await editor.delete(`${path}/mcp-tokens/${own.mcpToken.id}`, 403);
 
-    await owner.delete(`${ORG}/mcp-tokens/${editors.mcpToken.id}`);
+    await owner.delete(`${path}/mcp-tokens/${editors.mcpToken.id}`);
     expect((await agent(editors.token).post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status).toBe(401);
     expect((await agent(second.token).post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status).toBe(200);
 
@@ -380,23 +349,67 @@ describe('Remote MCP endpoint', () => {
     expect((await agent(own.token).post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status).toBe(401);
   });
 
-  it('resets and discards drafts, and validates token requests', async () => {
+  it('validates token requests', async () => {
+    const owner = await createOrg();
+    const path = `${await projectPath(owner)}/mcp-tokens`;
+    await owner.post(path, { access: 'publish', name: 'x' }, 400);
+    await owner.post(path, { access: 'read', name: 'x', expiresInDays: 365 }, 400);
+    const stranger = await login('collaborator', 'stranger');
+    await stranger.post(path, { access: 'read', name: 'x' }, 404);
+  });
+
+  it('checks personal eligibility on every request, reading included', async () => {
+    const player = await login('organizer', 'solo', { mfaEnabled: false });
+    const { project } = await player.post('/api/projects', { name: 'Friday cup' }, 201);
+    const path = `/api/projects/${project.id}`;
+    const tokens = await Promise.all(
+      ['read', 'edit'].map(async (access) => (await player.post(`${path}/mcp-tokens`, { access, name: access }, 201)).token),
+    );
+    const [read, edit] = tokens.map((token) => agent(token));
+    expect((await read!.tool('workspace_status')).isError).toBe(false);
+    expect((await read!.tool('mutate_entity_rule', banDeadHard)).error.message).toMatch(/read-only/);
+    expect((await edit!.tool('mutate_entity_rule', banDeadHard)).value).toMatchObject({ revision: 2 });
+    const init = await edit!.rpc('initialize', { protocolVersion: '2025-06-18' });
+    expect(init.result.instructions).toMatch(/personal project "Friday cup"/);
+
+    // Seven days are enough to edit for an organization, never for a personal project.
+    const young = await login('organizer', 'solo', { accountAgeDays: 179, mfaEnabled: false });
+    for (const token of tokens) expect(await ping(token)).toBe(403);
+    await young.post(`${path}/mcp-tokens`, { access: 'read', name: 'x' }, 403);
+    await login('organizer', 'solo', { mfaEnabled: false });
+    for (const token of tokens) expect(await ping(token)).toBe(200);
+    // The Discord check lapses after half a year without a login.
+    await login('organizer', 'solo', { verifiedDaysAgo: 200, mfaEnabled: false });
+    for (const token of tokens) expect(await ping(token)).toBe(403);
+    await login('organizer', 'solo', { emailVerified: false });
+    for (const token of tokens) expect(await ping(token)).toBe(403);
+    // Somebody else's project does not exist for them.
+    const other = await login('organizer', 'other');
+    await other.get(path, 404);
+    await other.get(`${path}/mcp-tokens`, 404);
+  });
+
+  it('ends edit access when GitHub takes over, also for a request already running', async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });
-    const { token } = await createToken(owner, 'edit');
-    await agent(token).tool('mutate_entity_rule', banDeadHard);
+    const edit = await createToken(owner, 'edit');
+    const read = await createToken(owner, 'read');
+    const { id } = await projectOf(owner);
+    const db = env.DB;
+    const user = (await db.prepare('SELECT * FROM users WHERE id = ?').bind(owner.userId).first<UserRow>())!;
+    const ctx: ServiceContext = { env, var: { deps: { now: () => clock, fetch: fetchImpl, turnstileVerifier: async () => true } } };
+    const access = (await projectAccess(ctx, await findProject(db, id), user))!;
+    const running = new ProjectWorkspace(ctx, access, edit.mcpToken.id);
 
-    const { draft } = await owner.post(`${MAIN}/draft/reset`);
-    expect(draft).toMatchObject({ updatedVia: 'reset', hasChanges: false, revision: 3 });
-    await owner.delete(`${MAIN}/draft`);
-    expect((await owner.get(`${MAIN}/draft`)).draft).toBeNull();
-    await owner.get(`${MAIN}/draft/files`, 404);
-
-    await owner.post(`${ORG}/mcp-tokens`, { rulesetSlug: 'Bad Slug', access: 'edit', name: 'x' }, 400);
-    await owner.post(`${ORG}/mcp-tokens`, { rulesetSlug: 'main', access: 'publish', name: 'x' }, 400);
-    await owner.post(`${ORG}/mcp-tokens`, { rulesetSlug: 'main', access: 'read', name: 'x', expiresInDays: 365 }, 400);
-    const stranger = await login('collaborator', 'stranger');
-    await stranger.post(`${ORG}/mcp-tokens`, { rulesetSlug: 'main', access: 'read', name: 'x' }, 403);
+    // The switch itself is tested with GitHub; this is its effect on the project.
+    sqlite.prepare("UPDATE projects SET management = 'github', management_epoch = management_epoch + 1").run();
+    await expect(running.applyMutation((files) => ({ ...files, 'general.yaml': '' }))).rejects.toMatchObject({
+      code: 'project_github_managed',
+    });
+    expect((await agent(read.token).tool('workspace_status')).isError).toBe(false);
+    expect((await agent(edit.token).tool('mutate_entity_rule', banDeadHard)).error.message).toMatch(/read-only/);
+    await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'edit', name: 'x' }, 409);
+    await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'read', name: 'x' }, 201);
   });
 });
 
@@ -404,51 +417,55 @@ describe('Remote MCP endpoint', () => {
 // Storage cleanup
 // ---------------------------------------------------------------------------
 
-describe('Draft storage cleanup', () => {
-  const draftObjects = () => [...objects.keys()].filter((key) => key.includes('/drafts/'));
+describe('Project storage cleanup', () => {
+  const draftObjects = () => [...objects.keys()].filter((key) => key.startsWith('projects/'));
   const pending = () => sqlite.prepare('SELECT * FROM r2_pending_deletions').all() as Array<Record<string, unknown>>;
   const orgRow = () => sqlite.prepare("SELECT * FROM organizations WHERE slug = 'night-league'").get() as unknown as OrgRow;
   const later = () => Date.now() + 2 * 60 * 60_000;
 
-  it("deletes a deleted organization's draft zips, retrying when R2 fails", async () => {
+  it("deletes a deleted organization's project zips, retrying when R2 fails", async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });
     const { token } = await createToken(owner, 'edit');
     await agent(token).tool('mutate_entity_rule', banDeadHard);
     const second = await createToken(owner, 'edit', 'season-2');
     await agent(second.token).tool('mutate_entity_rule', banDeadHard);
-    // The first edit creates a draft and then changes it: drop the two superseded revisions first.
-    await drainPendingDeletions(env, Date.now() + 11 * 60_000);
-    expect(draftObjects()).toHaveLength(2);
+    // Each project keeps its newest version and the one before.
+    expect(draftObjects()).toHaveLength(4);
     expect(pending()).toHaveLength(0);
 
     // Organizations are deleted outside the app (an operator's D1 statement); the cascade lists the zips.
     sqlite.prepare('DELETE FROM organizations WHERE id = ?').run(orgRow().id);
-    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM ruleset_drafts').get()).toMatchObject({ n: 0 });
-    expect(pending().map((row) => row.reason)).toEqual(['draft_deleted', 'draft_deleted']);
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM project_snapshots').get()).toMatchObject({ n: 0 });
+    expect(pending()).toHaveLength(4);
 
     // An R2 failure keeps the entries, with the error, for the next run.
     const storage = env.STORAGE;
     env.STORAGE = { ...storage, delete: () => Promise.reject(new Error('R2 is down')) } as unknown as Env['STORAGE'];
-    expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 0, failed: 2 });
-    expect(pending()).toEqual([
-      expect.objectContaining({ attempts: 1, last_error: 'R2 is down' }),
-      expect.objectContaining({ attempts: 1, last_error: 'R2 is down' }),
-    ]);
+    expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 0, failed: 4 });
+    expect(pending()[0]).toMatchObject({ attempts: 1, last_error: 'R2 is down' });
     env.STORAGE = storage;
-    expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 2, failed: 0 });
+    expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 4, failed: 0 });
     expect(draftObjects()).toHaveLength(0);
     expect(pending()).toHaveLength(0);
   });
 
-  it('cleans up an upload whose draft can no longer be saved', async () => {
-    await createOrg();
-    const org = orgRow();
+  it('cleans up an upload whose project was deleted meanwhile', async () => {
+    const owner = await createOrg();
+    const { mcpToken } = await createToken(owner, 'edit');
+    const { id } = await projectOf(owner);
+    const db = env.DB;
+    const user = (await db.prepare('SELECT * FROM users WHERE id = ?').bind(owner.userId).first<UserRow>())!;
     const ctx: ServiceContext = { env, var: { deps: { now: () => clock, fetch: fetchImpl, turnstileVerifier: async () => true } } };
-    const workspace = new DraftWorkspace(ctx, org, 'main', org.owner_user_id);
-    // The organization goes away while an edit is in flight: the insert fails on its foreign key.
-    sqlite.prepare('DELETE FROM organizations WHERE id = ?').run(org.id);
-    await expect(workspace.applyMutation((files) => ({ ...files, 'notes.md': 'x' }))).rejects.toThrow();
+    const workspace = new ProjectWorkspace(ctx, (await projectAccess(ctx, await findProject(db, id), user))!, mcpToken.id);
+    await expect(
+      workspace.applyMutation((files) => {
+        // The project goes away while the edit is in flight.
+        sqlite.prepare('DELETE FROM projects WHERE id = ?').run(id);
+        return { ...files, 'general.yaml': '' };
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await drainPendingDeletions(env, later());
     expect(draftObjects()).toHaveLength(0);
     expect(pending()).toHaveLength(0);
   });
@@ -457,28 +474,16 @@ describe('Draft storage cleanup', () => {
     const owner = await createOrg();
     const { token } = await createToken(owner, 'edit');
     await agent(token).tool('mutate_entity_rule', banDeadHard);
-    await drainPendingDeletions(env, Date.now() + 11 * 60_000);
-    const [used] = draftObjects();
+    const used = draftObjects();
     // A write that uploaded and then died before committing, and a stale entry for the live zip.
-    objects.set('orgs/x/drafts/y/orphan.zip', new Uint8Array([1]));
+    objects.set('projects/x/orphan.zip', new Uint8Array([1]));
     const now = Date.now();
     sqlite
-      .prepare("INSERT INTO r2_pending_deletions (r2_key, reason, not_before, created_at) VALUES (?, 'draft_write', ?, ?), (?, 'draft_write', ?, ?)")
-      .run('orgs/x/drafts/y/orphan.zip', now + 60 * 60_000, now, used!, 0, now);
+      .prepare("INSERT INTO r2_pending_deletions (r2_key, reason, not_before, created_at) VALUES (?, 'project_write', ?, ?), (?, 'project_write', ?, ?)")
+      .run('projects/x/orphan.zip', now + 60 * 60_000, now, used[0]!, 0, now);
     expect(await drainPendingDeletions(env, now)).toMatchObject({ deleted: 0, kept: 1 });
     expect(await drainPendingDeletions(env, later())).toMatchObject({ deleted: 1 });
-    expect(draftObjects()).toEqual([used]);
-  });
-
-  it('deletes a discarded draft at once', async () => {
-    const owner = await createOrg();
-    const { token } = await createToken(owner, 'edit');
-    await agent(token).tool('mutate_entity_rule', banDeadHard);
-    const current = (sqlite.prepare('SELECT files_r2_key FROM ruleset_drafts').get() as { files_r2_key: string }).files_r2_key;
-    await owner.delete(`${MAIN}/draft`);
-    expect(objects.has(current)).toBe(false);
-    // Only the superseded first revision waits for the cron.
-    expect(pending().map((row) => row.reason)).toEqual(['draft_superseded']);
+    expect(draftObjects()).toEqual(used);
   });
 });
 
@@ -529,11 +534,11 @@ async function token(form: Record<string, string>) {
 }
 
 /** Registration, consent by `client` and the code exchange, as an MCP client does it. */
-async function connect(client: Client, access: 'read' | 'edit' = 'edit', rulesetSlug = 'main') {
+async function connect(client: Client, access: 'read' | 'edit' = 'edit') {
   const { body: registration } = await register();
   const consent = await authorize({ client_id: registration.client_id });
   const request = consent.searchParams.get('request')!;
-  const { redirectTo } = await client.post('/api/oauth/requests/approve', { request, orgSlug: 'night-league', rulesetSlug, access });
+  const { redirectTo } = await client.post('/api/oauth/requests/approve', { request, projectId: (await projectOf(client)).id, access });
   const code = new URL(redirectTo).searchParams.get('code')!;
   const exchanged = await token({
     grant_type: 'authorization_code',
@@ -597,6 +602,8 @@ describe('Remote MCP OAuth', () => {
   it('connects with consent, PKCE and a resource-bound token, then edits the draft', async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });
+    const path = await projectPath(owner);
+    const projectId = path.split('/').at(-1)!;
     const { body: registration } = await register();
     const clientId = registration.client_id;
 
@@ -622,14 +629,14 @@ describe('Remote MCP OAuth', () => {
       client: { id: clientId, name: 'Claude Code', verifiedDomain: null },
       redirect: { uri: 'http://127.0.0.1:50000/callback', host: '127.0.0.1:50000', loopback: true },
       scopes: ['read', 'edit'],
-      organizations: [{ slug: 'night-league', role: 'owner', rulesetSlugs: ['main'] }],
+      projects: [{ id: projectId, slug: 'main', owner: { kind: 'org', orgSlug: 'night-league', role: 'owner' } }],
     });
     // Only members approve, and a tampered request is refused.
     const stranger = await login('collaborator', 'stranger');
-    await stranger.post('/api/oauth/requests/approve', { request, orgSlug: 'night-league', rulesetSlug: 'main', access: 'read' }, 403);
-    await owner.post('/api/oauth/requests/approve', { request: `${request}x`, orgSlug: 'night-league', rulesetSlug: 'main', access: 'read' }, 400);
+    await stranger.post('/api/oauth/requests/approve', { request, projectId, access: 'read' }, 404);
+    await owner.post('/api/oauth/requests/approve', { request: `${request}x`, projectId, access: 'read' }, 400);
 
-    const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request, orgSlug: 'night-league', rulesetSlug: 'main', access: 'edit' });
+    const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request, projectId, access: 'edit' });
     const back = new URL(redirectTo);
     expect(`${back.origin}${back.pathname}`).toBe('http://127.0.0.1:50000/callback');
     expect(back.searchParams.get('state')).toBe('state-123');
@@ -653,27 +660,29 @@ describe('Remote MCP OAuth', () => {
     const { result } = await mcp.rpc('tools/list');
     expect(result.tools.map((tool: { name: string }) => tool.name)).toContain('mutate_entity_rule');
     expect((await mcp.tool('mutate_entity_rule', banDeadHard)).isError).toBe(false);
-    expect((await owner.get(`${MAIN}/draft`)).draft).toMatchObject({ revision: 2, updatedBy: 'applicant' });
+    expect(await projectOf(owner)).toMatchObject({ revision: 2, source: { via: 'mcp' } });
     // Still nothing is published.
     expect((await owner.get(`${MAIN}/versions`)).versions).toHaveLength(1);
 
     // The grant is listed with the tokens and counts as an MCP connection.
-    const { tokens } = await owner.get(`${ORG}/mcp-tokens`);
+    const { tokens } = await owner.get(`${path}/mcp-tokens`);
     expect(tokens).toEqual([expect.objectContaining({ kind: 'oauth', name: 'Claude Code', tokenPrefix: null, access: 'edit' })]);
 
     // A code works once; presenting it again revokes what it was exchanged for.
     expect((await exchange({})).body.error).toBe('invalid_grant');
     expect(await ping(exchanged.body.access_token)).toBe(401);
-    expect((await owner.get(`${ORG}/mcp-tokens`)).tokens).toHaveLength(0);
+    expect((await owner.get(`${path}/mcp-tokens`)).tokens).toHaveLength(0);
   });
 
   it('rejects a wrong verifier, client or expired code', async () => {
     const owner = await createOrg();
+    const path = await projectPath(owner);
+    const projectId = path.split('/').at(-1)!;
     const { body: registration } = await register();
     const other = (await register()).body.client_id;
     const approve = async () => {
       const request = (await authorize({ client_id: registration.client_id })).searchParams.get('request')!;
-      const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request, orgSlug: 'night-league', rulesetSlug: 'main', access: 'read' });
+      const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request, projectId, access: 'read' });
       return new URL(redirectTo).searchParams.get('code')!;
     };
     const base = { grant_type: 'authorization_code', client_id: registration.client_id, code_verifier: VERIFIER };
@@ -690,10 +699,12 @@ describe('Remote MCP OAuth', () => {
 
   it('grants read-only access and never more than the client asked for', async () => {
     const owner = await createOrg();
+    const path = await projectPath(owner);
+    const projectId = path.split('/').at(-1)!;
     const { body: registration } = await register();
     const request = (await authorize({ client_id: registration.client_id, scope: 'mcp:read' })).searchParams.get('request')!;
     expect((await owner.get(`/api/oauth/requests?request=${encodeURIComponent(request)}`)).scopes).toEqual(['read']);
-    await owner.post('/api/oauth/requests/approve', { request, orgSlug: 'night-league', rulesetSlug: 'main', access: 'edit' }, 400);
+    await owner.post('/api/oauth/requests/approve', { request, projectId, access: 'edit' }, 400);
 
     const { clientId, tokens } = await connect(owner, 'read');
     expect(tokens.scope).toBe('mcp:read');
@@ -732,10 +743,11 @@ describe('Remote MCP OAuth', () => {
     const editor = await login('collaborator', 'editor-one');
     await editor.post(`/api/invites/${inviteToken}/accept`);
 
-    // Revoked on the Organizer page by a manager.
+    // Revoked on the project page by a manager.
+    const path = await projectPath(owner);
     const first = await connect(editor);
-    const [grant] = (await owner.get(`${ORG}/mcp-tokens`)).tokens;
-    await owner.delete(`${ORG}/mcp-tokens/${grant.id}`);
+    const [grant] = (await owner.get(`${path}/mcp-tokens`)).tokens;
+    await owner.delete(`${path}/mcp-tokens/${grant.id}`);
     expect(await ping(first.tokens.access_token)).toBe(401);
     expect((await token({ grant_type: 'refresh_token', refresh_token: first.tokens.refresh_token, client_id: first.clientId })).body.error).toBe('invalid_grant');
 
@@ -761,19 +773,61 @@ describe('Remote MCP OAuth', () => {
     expect((await token({ grant_type: 'refresh_token', refresh_token: fourth.tokens.refresh_token, client_id: fourth.clientId })).body.error).toBe('invalid_grant');
   });
 
-  it('replaces a client’s previous grant for the same draft and denies on request', async () => {
+  it('stores nothing when the project changes hands during consent or the code exchange', async () => {
     const owner = await createOrg();
+    const { id } = await projectOf(owner);
+    const existing = await connect(owner);
+    const db = env.DB as unknown as { batch: (statements: Array<{ sql: string }>) => Promise<unknown> };
+    const { batch } = db;
+    /** The effect of a changed source, right before the first batch that writes to `table`. */
+    const changeBefore = (table: string) => {
+      db.batch = async (statements) => {
+        if (statements.some((s) => s.sql.includes(`INSERT INTO ${table}`))) {
+          db.batch = batch;
+          sqlite.prepare('UPDATE projects SET management_epoch = management_epoch + 1 WHERE id = ?').run(id);
+          sqlite.prepare('DELETE FROM oauth_authorization_codes WHERE project_id = ?').run(id);
+        }
+        return batch.call(db, statements);
+      };
+    };
+    const count = (table: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as Json).n;
+    const { body: registration } = await register();
+    const request = async () => (await authorize({ client_id: registration.client_id })).searchParams.get('request')!;
+
+    changeBefore('oauth_authorization_codes');
+    const refused = await owner.post('/api/oauth/requests/approve', { request: await request(), projectId: id, access: 'read' }, 409);
+    expect(refused.error).toBe('project_changed');
+    expect(count('oauth_authorization_codes')).toBe(0);
+
+    const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request: await request(), projectId: id, access: 'read' });
+    const before = [count('mcp_tokens'), count('mcp_oauth_tokens')];
+    changeBefore('mcp_tokens');
+    const exchanged = await token({
+      grant_type: 'authorization_code',
+      code: new URL(redirectTo).searchParams.get('code')!,
+      client_id: registration.client_id,
+      code_verifier: VERIFIER,
+    });
+    expect(exchanged).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+    expect([count('mcp_tokens'), count('mcp_oauth_tokens')]).toEqual(before);
+    expect(await ping(existing.tokens.access_token)).toBe(200);
+  });
+
+  it('replaces a client’s previous grant for the same project and denies on request', async () => {
+    const owner = await createOrg();
+    const path = await projectPath(owner);
+    const projectId = path.split('/').at(-1)!;
     const { body: registration } = await register();
     const approve = async () => {
       const request = (await authorize({ client_id: registration.client_id })).searchParams.get('request')!;
-      const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request, orgSlug: 'night-league', rulesetSlug: 'main', access: 'edit' });
+      const { redirectTo } = await owner.post('/api/oauth/requests/approve', { request, projectId, access: 'edit' });
       return (await token({ grant_type: 'authorization_code', code: new URL(redirectTo).searchParams.get('code')!, client_id: registration.client_id, code_verifier: VERIFIER })).body;
     };
     const first = await approve();
     const second = await approve();
     expect(await ping(first.access_token)).toBe(401);
     expect(await ping(second.access_token)).toBe(200);
-    expect((await owner.get(`${ORG}/mcp-tokens`)).tokens).toHaveLength(1);
+    expect((await owner.get(`${path}/mcp-tokens`)).tokens).toHaveLength(1);
 
     const request = (await authorize({ client_id: registration.client_id })).searchParams.get('request')!;
     const { redirectTo } = await owner.post('/api/oauth/requests/deny', { request });
@@ -819,6 +873,8 @@ describe('Remote MCP OAuth', () => {
     const start = await send(`/api/auth/discord?returnTo=${encodeURIComponent('/oauth/consent?request=abc.def-ghi')}`);
     expect(start.status).toBe(302);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('https://evil.example/')}`)).status).toBe(400);
+    expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/workspace/0a1b-2c3d?tab=github')}`)).status).toBe(302);
+    expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/workspace//evil.example')}`)).status).toBe(400);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('//evil.example/')}`)).status).toBe(400);
   });
 });

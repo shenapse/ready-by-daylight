@@ -174,7 +174,7 @@ export function RulesetDiffView({
     return (
       <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#111623] p-4 text-sm text-slate-400">
         <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-        <span>No structural changes compared to baseline.</span>
+        <span>{t('diff.none')}</span>
       </div>
     );
   }
