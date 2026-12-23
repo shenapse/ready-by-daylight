@@ -1,4 +1,4 @@
-import { CONTACT_URL } from './site';
+import { CONTACT_URL, OPERATOR_DISCORD, OPERATOR_NAME } from './site';
 
 export type LegalDocument = 'privacy' | 'terms';
 
@@ -8,5 +8,11 @@ const FILES = import.meta.glob<string>('../legal/*.md', { query: '?raw', import:
 export function legalDocument(name: LegalDocument, locale: string): { text: string; lang: string } {
   const translated = FILES[`../legal/${name}.${locale}.md`];
   const text = translated ?? FILES[`../legal/${name}.en.md`]!;
-  return { text: text.replaceAll('{{contact}}', CONTACT_URL), lang: translated ? locale : 'en' };
+  return {
+    text: text
+      .replaceAll('{{contact}}', CONTACT_URL)
+      .replaceAll('{{operator}}', OPERATOR_NAME)
+      .replaceAll('{{discord_contact}}', OPERATOR_DISCORD),
+    lang: translated ? locale : 'en',
+  };
 }
