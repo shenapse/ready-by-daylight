@@ -8,6 +8,7 @@ import {
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Building2,
   CheckCircle2,
   Download,
@@ -30,6 +31,7 @@ import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
+import { useSlotSwap } from '../components/useSlotSwap';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
 import {
@@ -451,6 +453,12 @@ export function BuildCrafterPage(): React.JSX.Element {
     gameLocale,
   });
 
+  const { swap, step, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
+    build,
+    onBuild: setBuild,
+    gameLocale,
+  });
+
   const closeExport = useCallback(() => setIsExportOpen(false), []);
 
   // What the export dialog draws, while it is open
@@ -629,6 +637,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       onChangePlayerLabel={(label) => setBuild((prev) => setPlayerLabel(prev, player, label))}
       onClear={() => setBuild((prev) => clearPlayer(prev, player))}
       onPickSlot={setActiveSlot}
+      swap={swap}
     />
   );
 
@@ -1043,10 +1052,30 @@ export function BuildCrafterPage(): React.JSX.Element {
 
       {/* Main Loadout Area */}
       <div
-        className="space-y-4"
+        {...areaProps}
+        className={`space-y-4 ${dragging ? 'cursor-grabbing select-none' : ''}`}
         style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+          {swap.active && (
+            <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
+              {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
+            </p>
+          )}
+          <button
+            type="button"
+            aria-pressed={swap.active}
+            title={t('crafter.swap.dragHint')}
+            onClick={toggleSwap}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+              swap.active
+                ? 'border-sky-500/70 bg-sky-900/60 text-sky-100'
+                : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:text-white'
+            }`}
+          >
+            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+            {t('crafter.swap.toggle')}
+          </button>
           <EntityViewSwitch view={entityView} onChange={setEntityView} />
           <DisplaySizeSlider
             label={t('crafter.slot.displaySize')}
@@ -1105,6 +1134,7 @@ export function BuildCrafterPage(): React.JSX.Element {
           </div>
         )}
       </div>
+      {ghost}
 
       {/* Responsive Slot Picker Modal / Mobile Bottom Sheet */}
       <SlotPickerModal

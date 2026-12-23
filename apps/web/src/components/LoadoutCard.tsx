@@ -8,12 +8,14 @@ import {
   getAddonAvailability,
   getPlayer,
   getSlotContent,
+  getSlotKey,
   isPlayerEmpty,
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
 import { IconButton } from './IconButton';
+import type { SlotSwap, SlotSwapState } from './useSlotSwap';
 
 type SlotKind = BuildSlotRef['slotType'];
 
@@ -113,6 +115,13 @@ function EmptySlotShape({
   );
 }
 
+const SWAP_CLASSES: Record<SlotSwapState, string> = {
+  source: 'outline-2 outline-offset-2 outline-sky-400',
+  target: 'outline-2 outline-dashed outline-offset-2 outline-sky-500/60',
+  over: 'outline-2 outline-offset-2 outline-sky-300 brightness-150',
+  blocked: 'opacity-35',
+};
+
 interface SlotButtonProps {
   /** Gives an empty slot its shape. */
   kind: SlotKind;
@@ -125,6 +134,8 @@ interface SlotButtonProps {
   secondary?: boolean;
   /** Defaults to "detailed". */
   view?: EntityView;
+  /** Set when the content can be swapped with that of another slot: see `useSlotSwap`. */
+  swap?: { key: string; active: boolean; state?: SlotSwapState };
   onClick: () => void;
 }
 
@@ -137,10 +148,16 @@ export function SlotButton({
   disabled = false,
   secondary = false,
   view = 'detailed',
+  swap,
   onClick,
 }: SlotButtonProps): React.JSX.Element {
   const { t } = useI18n();
   const hasViolation = violations.length > 0;
+  const swapClass = swap?.state ? ` ${SWAP_CLASSES[swap.state]}` : '';
+  // In swap mode, a click chooses the slot instead of opening the picker.
+  const purpose: Pick<React.ComponentProps<'button'>, 'aria-haspopup' | 'aria-pressed'> = swap?.active
+    ? { 'aria-pressed': swap.state === 'source' }
+    : { 'aria-haspopup': 'dialog' };
 
   const violationText = violations.map((v) => localizeViolation(t, v)).join('\n');
   const box = disabled
@@ -170,8 +187,9 @@ export function SlotButton({
   if (view === 'icons') {
     return (
       <IconButton
-        aria-haspopup="dialog"
-        aria-disabled={disabled || undefined}
+        {...purpose}
+        data-slot={swap?.key}
+        aria-disabled={disabled || (swap?.active && swap.state === 'blocked') || undefined}
         onClick={disabled ? undefined : onClick}
         tooltip={
           <>
@@ -184,7 +202,7 @@ export function SlotButton({
         }
         className={`loadout-slot-compact group rounded-xl border transition ${
           secondary ? 'loadout-slot-secondary ' : ''
-        }${compactBox}`}
+        }${compactBox}${swapClass}`}
       >
         {icon ?? (
           // The shape tells what goes in the slot, and the tooltip names it.
@@ -205,13 +223,15 @@ export function SlotButton({
   return (
     <button
       type="button"
-      aria-haspopup="dialog"
+      {...purpose}
+      data-slot={swap?.key}
+      aria-disabled={(swap?.active && swap.state === 'blocked') || undefined}
       disabled={disabled}
       onClick={onClick}
       title={violationText || (content?.name ?? emptyLabel)}
       className={`loadout-slot group relative flex min-w-0 items-center rounded-xl border text-left transition ${
         secondary ? 'loadout-slot-secondary ' : ''
-      }${box}`}
+      }${box}${swapClass}`}
     >
       {icon ?? (
         <EmptySlotShape kind={kind} hasViolation={hasViolation} />
@@ -250,6 +270,7 @@ export interface LoadoutCardProps {
   onChangePlayerLabel: (label: string) => void;
   onClear: () => void;
   onPickSlot: (slotRef: BuildSlotRef) => void;
+  swap?: SlotSwap;
 }
 
 /** One player's loadout, and the Killer choice. Renders nothing when the build has no such player. */
@@ -262,6 +283,7 @@ export function LoadoutCard({
   onChangePlayerLabel,
   onClear,
   onPickSlot,
+  swap,
 }: LoadoutCardProps): React.JSX.Element | null {
   const { t } = useI18n();
   const slot = getPlayer(build, player);
@@ -297,6 +319,11 @@ export function LoadoutCard({
         disabled={needsItem && !content}
         secondary={isSecondary}
         view={slotType === 'character' ? 'detailed' : view}
+        swap={
+          swap && slotType !== 'character'
+            ? { key: getSlotKey(slotRef), active: swap.active, state: swap.getState(slotRef) }
+            : undefined
+        }
         onClick={() => onPickSlot(slotRef)}
       />
     );
