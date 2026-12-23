@@ -48,6 +48,14 @@ import {
   updateRoster,
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
+import {
+  loadHideBanned,
+  loadSelection,
+  type SavedSelection,
+  saveHideBanned,
+  saveSelection,
+  toSavedSelection,
+} from '../lib/crafterStorage';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { useEntityView } from '../lib/entityView';
 import {
@@ -131,7 +139,19 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [roster, setRoster] = useState(initialDraft.roster);
 
   // Balancing selection
-  const [selection, setSelection] = useState<BalancingSelection>({ kind: 'unrestricted' });
+  const [selection, setSelectionState] = useState<BalancingSelection>({ kind: 'unrestricted' });
+  // The ruleset of the last visit, until it is loaded or another one is chosen.
+  const [pending, setPending] = useState<SavedSelection | null>(() =>
+    urlTarget || craftTarget ? null : loadSelection(),
+  );
+  // Counts choices, so that a slow answer never replaces a later one.
+  const choiceRef = useRef(0);
+  const setSelection = useCallback((next: BalancingSelection) => {
+    choiceRef.current += 1;
+    setSelectionState(next);
+    setPending(null);
+    saveSelection(toSavedSelection(next));
+  }, []);
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
@@ -145,7 +165,7 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
   const [entityView, setEntityView] = useEntityView('crafter');
 
-  const [hideBanned, setHideBanned] = useState(false);
+  const [hideBanned, setHideBanned] = useState(loadHideBanned);
 
   // PNG export / drag-drop import state
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -160,6 +180,14 @@ export function BuildCrafterPage(): React.JSX.Element {
     saveDraftToStorage({ title, build, roster });
   }, [title, build, roster]);
 
+  /** The ruleset of the last visit is gone for good, so don't ask for it again. */
+  const forgetPending = useCallback(() => {
+    setPending((current) => {
+      if (current) saveSelection(null);
+      return null;
+    });
+  }, []);
+
   // Helper to load a published org ruleset + optional pinned version
   const loadPublicRuleset = useCallback(
     async (
@@ -168,9 +196,11 @@ export function BuildCrafterPage(): React.JSX.Element {
       versionTag?: string,
       options?: { silentErrorToast?: boolean },
     ): Promise<boolean> => {
+      const choice = ++choiceRef.current;
       setLoadingRuleset(true);
       try {
         const detail = await getPublicRuleset(orgSlug, rulesetSlug, versionTag);
+        if (choice !== choiceRef.current) return true;
         setPublicDetail(detail);
         setEventDetail(null);
         setSelection({
@@ -195,10 +225,12 @@ export function BuildCrafterPage(): React.JSX.Element {
         );
         return true;
       } catch (err) {
+        if (choice !== choiceRef.current) return true;
         if (err instanceof ApiClientError && err.status === 403) {
           markHumanRequired();
         } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
+          forgetPending();
         }
         if (!options?.silentErrorToast) {
           showToast(
@@ -216,9 +248,11 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   const loadEventRuleset = useCallback(
     async (eventId: string, options?: { silentErrorToast?: boolean }): Promise<boolean> => {
+      const choice = ++choiceRef.current;
       setLoadingRuleset(true);
       try {
         const detail = await getPublicEphemeralEvent(eventId);
+        if (choice !== choiceRef.current) return true;
         setEventDetail(detail);
         setPublicDetail(null);
         setSelection({
@@ -241,10 +275,12 @@ export function BuildCrafterPage(): React.JSX.Element {
         );
         return true;
       } catch (err) {
+        if (choice !== choiceRef.current) return true;
         if (err instanceof ApiClientError && err.status === 403) {
           markHumanRequired();
         } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentEvents(removeRecentEvent(eventId));
+          forgetPending();
         }
         if (!options?.silentErrorToast) {
           showToast(
@@ -285,6 +321,19 @@ export function BuildCrafterPage(): React.JSX.Element {
     loadEventRuleset,
     loadPublicRuleset,
   ]);
+
+  // Return to the ruleset of the last visit
+  useEffect(() => {
+    if (!pending) return;
+    if (pending.kind === 'demo') {
+      setSelection({ kind: 'demo' });
+    } else if (pending.kind === 'sandbox') {
+      if (sandbox.state?.ruleset) setSelection({ kind: 'sandbox' });
+    } else if (human.verified) {
+      if (pending.kind === 'event') void loadEventRuleset(pending.eventId);
+      else void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag);
+    }
+  }, [pending, human.verified, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
 
   const statusCounts = useMemo(
     () => countRulesetsByStatus(publicRulesets, orgFilter),
@@ -352,12 +401,13 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   // Select value string for the ruleset dropdown
   const selectValue = useMemo(() => {
+    if (pending) return 'pending';
     if (selection.kind === 'unrestricted') return 'unrestricted';
     if (selection.kind === 'sandbox') return 'sandbox';
     if (selection.kind === 'demo') return 'demo';
     if (selection.kind === 'event') return `event:${selection.eventId}`;
     return `public:${selection.orgSlug}/${selection.rulesetSlug}`;
-  }, [selection]);
+  }, [selection, pending]);
 
   const handleRulesetChange = (value: string) => {
     if (value === 'unrestricted') {
@@ -555,12 +605,19 @@ export function BuildCrafterPage(): React.JSX.Element {
         label: t('crafter.status.compliant'),
       };
     }
+    if (pending) {
+      return {
+        cls: 'border-amber-500/45 bg-amber-950/40 text-amber-200',
+        icon: <AlertTriangle className="h-4 w-4 text-amber-400" />,
+        label: t('crafter.status.pending'),
+      };
+    }
     return {
       cls: 'border-slate-700 bg-slate-800/70 text-slate-200',
       icon: <Shield className="h-4 w-4 text-slate-400" />,
       label: t('crafter.status.unrestricted'),
     };
-  }, [validation.violations.length, activeRuleset, t]);
+  }, [validation.violations.length, activeRuleset, pending, t]);
 
   const renderCard = (player: PlayerRef): React.JSX.Element => (
     <LoadoutCard
@@ -743,6 +800,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                 onChange={(e) => handleRulesetChange(e.target.value)}
                 className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-rose-500/70 focus:outline-none"
               >
+                {pending && <option value="pending">{t('crafter.balancing.pending')}</option>}
                 <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
                 {sandbox.state?.ruleset && (
                   <option value="sandbox">
@@ -1054,7 +1112,10 @@ export function BuildCrafterPage(): React.JSX.Element {
         ruleset={activeRuleset}
         gameLocale={gameLocale}
         hideBanned={hideBanned}
-        onToggleHideBanned={setHideBanned}
+        onToggleHideBanned={(hide) => {
+          setHideBanned(hide);
+          saveHideBanned(hide);
+        }}
         onClose={closePicker}
       />
 
