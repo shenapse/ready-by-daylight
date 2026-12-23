@@ -1,8 +1,4 @@
 group: tier-3
-notes:
-  en: "Many Survivor perks are banned, and Survivors bring only a flashlight and a firecracker."
-  ja: "多くのサバイバーパークが禁止され、アイテムはライトと爆竹のみです。"
-
 team_constraints:
   item_type_caps:
     med_kit: 0
