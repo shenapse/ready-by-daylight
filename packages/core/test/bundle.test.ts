@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { BUNDLE_LIMITS, BundleError, createStarterWorkspace, packBundleZip, unpackBundleZip } from '../src/index.js';
-import { compile, MANIFEST, workspace } from './fixture.js';
+import { catalog, compile, MANIFEST, workspace } from './fixture.js';
 
 const zip = (files: Record<string, string | Uint8Array>) =>
   zipSync(Object.fromEntries(Object.entries(files).map(([path, data]) => [path, typeof data === 'string' ? strToU8(data) : data])));
@@ -78,7 +78,7 @@ describe('ZIP bundles', () => {
 
 describe('createStarterWorkspace', () => {
   it('compiles without diagnostics', () => {
-    const ruleset = compile(createStarterWorkspace({ slug: 'cup-2026', name: 'The "Big" Cup: 2026' }));
+    const ruleset = compile(createStarterWorkspace({ slug: 'cup-2026', name: 'The "Big" Cup: 2026', catalogVersion: catalog.version }));
     expect(ruleset).toMatchObject({ slug: 'cup-2026', name: 'The "Big" Cup: 2026', version: 'v0.1.0' });
     expect(ruleset.groups).toHaveLength(3);
   });

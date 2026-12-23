@@ -25,7 +25,7 @@ import {
   validateBuild,
   withoutProvenance,
 } from '../src/index.js';
-import { catalog, compile, workspace } from './fixture.js';
+import { catalog, compile, realCatalog, workspace } from './fixture.js';
 
 const root = fileURLToPath(new URL('../../../examples/sample-league/', import.meta.url));
 const sample = Object.fromEntries(
@@ -116,10 +116,8 @@ describe('composeGroupStack', () => {
     return Object.values(compiled.killers).filter(({ killerSlug, overrides, status }) => status === 'allowed' && !overrides && !named.has(killerSlug));
   };
 
-  it.each([
-    ['the test workspace', FILES],
-    ['the sample league', sample],
-  ])('gives killers without rules of their own exactly what they compile to in %s', (_, files) => {
+  // The sample league gives every killer a file of its own, so only the test workspace has such killers.
+  it.each([['the test workspace', FILES]])('gives killers without rules of their own exactly what they compile to in %s', (_, files) => {
     const compiled = compile(files);
     const killers = plain(compiled);
     expect(killers.length).toBeGreaterThan(3);
@@ -377,7 +375,7 @@ describe('groupDetail', () => {
   });
 
   it('reads the same exceptions as the publication review', () => {
-    const compiled = compile(sample);
+    const compiled = compile(sample, { catalog: realCatalog });
     expect(listExceptions(compiled)).toHaveLength(collectExceptions(compiled).length);
   });
 });
@@ -492,8 +490,8 @@ describe('analyzeChangeImpact', () => {
 
   it('is empty for the same rules', () => {
     expect(analyzeChangeImpact(ruleset, ruleset, { catalog })).toEqual([]);
-    const compiled = compile(sample);
-    expect(analyzeChangeImpact(withoutProvenance(compiled), compiled, { catalog })).toEqual([]);
+    const compiled = compile(sample, { catalog: realCatalog });
+    expect(analyzeChangeImpact(withoutProvenance(compiled), compiled, { catalog: realCatalog })).toEqual([]);
   });
 });
 

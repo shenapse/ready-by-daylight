@@ -1,4 +1,20 @@
 killer: the_unknown
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。"
 
-power_addons:                    # Not in a tier, so the limit is set here
-  ban_rarities: [ultra_rare]
+maps:
+  - wrecker_s_yard
+  - ormond_lake_mine
+
+power_addons:
+  blacklist:
+    - captured_by_the_dark
+    - hypnotist_s_watch
+    - iridescent_oss_report
+    - serum_vial
+    - vanishing_box
+
+killer_perks:
+  blacklist:
+    - make_your_choice

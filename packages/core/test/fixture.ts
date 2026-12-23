@@ -6,12 +6,15 @@ import type {
   Role,
   SharedRole,
 } from '@rbd/catalog';
+import { getCatalog } from '@rbd/catalog';
 import { type BalancingFileMap, type CompileOptions, compileRuleset } from '../src/index.js';
 
 /*
  * A small, self-contained catalog, so that these tests never depend on the contents of @rbd/catalog.
- * It covers every slug used by examples/sample-league.
+ * `realCatalog` is the bundled catalog, for examples/sample-league, which uses its game data.
  */
+
+export const realCatalog: GameCatalog = getCatalog();
 
 const title = (slug: string): string =>
   slug

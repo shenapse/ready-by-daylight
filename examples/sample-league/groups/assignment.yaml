@@ -1,48 +1,48 @@
-# Groups of killers that share restrictions, and which killers belong to each. The order is only for
-# display: no group overrides another.
+# Killers are grouped into five tiers. Each tier adds its own restrictions on top of general.yaml.
+# The order is only for display: no group overrides another.
 
 groups:
-  - slug: s-tier
-    name: { en: "S Tier", ja: "Sティア" }
+  - slug: tier-1
+    name: { en: "Tier 1", ja: "ティア1" }
     color: "#ef4444"
-  - slug: a-tier
-    name: { en: "A Tier", ja: "Aティア" }
+  - slug: tier-2
+    name: { en: "Tier 2", ja: "ティア2" }
     color: "#f97316"
-  - slug: b-tier
-    name: { en: "B Tier", ja: "Bティア" }
+  - slug: tier-3
+    name: { en: "Tier 3", ja: "ティア3" }
     color: "#eab308"
-  - slug: c-tier
-    name: { en: "C Tier", ja: "Cティア" }
+  - slug: tier-4
+    name: { en: "Tier 4", ja: "ティア4" }
+    color: "#84cc16"
+  - slug: tier-5
+    name: { en: "Tier 5", ja: "ティア5" }
     color: "#22c55e"
-  - slug: high-mobility          # Cuts across the tiers
-    name: { en: "High Mobility", ja: "高機動" }
-    color: "#38bdf8"
 
-# A killer can hold only one group of each set. Listing the tiers here catches a killer that was added
-# to its new tier but not removed from the old one.
+# A killer can be in only one tier. Listing them here catches a killer that was added to a new tier
+# but not removed from the old one.
 exclusive:
-  - [s-tier, a-tier, b-tier, c-tier]
+  - [tier-1, tier-2, tier-3, tier-4, tier-5]
 
-# A killer may be in several groups and follows the restrictions of all of them. Killers not listed
-# here use general.yaml and their own killer file, if they have one.
+# Killers not listed here are out of the pool (see pool.yaml).
 assignments:
-  s-tier:
+  tier-1:
     - the_nurse
     - the_blight
-  a-tier:
-    - the_spirit
-    - the_hillbilly              # Moved up from B Tier in v1.1.0
-    - the_artist
-  b-tier:
-    - the_huntress
-    - the_mastermind
+  tier-2:
+    - the_slasher
+  tier-3:
     - the_oni
-    - the_ghoul
-  c-tier:
-    - the_trapper
+    - the_nightmare
+    - the_mastermind
+    - the_clown
+    - the_artist
+  tier-4:
+    - the_unknown
+    - the_lich
+    - the_doctor
+    - the_demogorgon
+    - the_cenobite
+  tier-5:
     - the_wraith
-  high-mobility:
-    - the_nurse
-    - the_blight
-    - the_hillbilly
-    - the_wraith
+    - the_ghost_face
+    - the_dredge

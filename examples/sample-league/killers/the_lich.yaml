@@ -1,4 +1,14 @@
 killer: the_lich
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches. In cross-ping matches, Survivors may also bring 1 brown Med-Kit (Camping Aid Kit) with no add-ons."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。クロスピング戦では、アドオンなしの茶色の救急箱（キャンプ用救急キット）を1つ追加で持ち込めます。"
 
-power_addons:                    # Not in a tier, so the limit is set here
-  ban_rarities: [ultra_rare]
+maps:
+  - dead_dawg_saloon
+  - ormond_lake_mine
+
+power_addons:
+  blacklist:
+    - iridescent_book_of_vile_darkness
+    - robe_of_eyes
+    - vorpal_sword

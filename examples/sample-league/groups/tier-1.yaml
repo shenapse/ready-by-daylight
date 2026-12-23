@@ -1,0 +1,19 @@
+group: tier-1
+notes:
+  en: "Slowdown perks are restricted, and Saboteur is banned. Survivors may bring a full set of items."
+  ja: "スローダウン系パークが制限され、「サボタージュ」が禁止されます。サバイバーは一通りのアイテムを持ち込めます。"
+
+killer:
+  perks:
+    blacklist:
+      - agitation
+      - grim_embrace
+      - hex_ruin
+      - no_holds_barred
+  combo_perks_ban:
+    - [eruption, pop_goes_the_weasel]
+
+survivor:
+  perks:
+    blacklist:
+      - saboteur
