@@ -9,14 +9,6 @@ import type { GameCatalog } from '../types.js';
  * That repository names files after the English display name (see its `docs/naming.md`).
  */
 
-/** Entities whose name or slug is spelled differently there. Keys are `<category>:<catalog slug>`. */
-const ASSET_SLUG_OVERRIDES: Record<string, string> = {
-  'perk:hex_blood_favour': 'hex-blood-favor',
-  'perk:barbecue_and_chili': 'barbecue-chili',
-  'perk:hex_haunted_ground': 'hex-haunted-grounds',
-  'perk:knock_out': 'knockout',
-};
-
 /** Current perk slug -> slug its image is still filed under, per role. */
 export type RenamedPerks = Record<'killer' | 'survivor', Record<string, string>>;
 
@@ -60,8 +52,7 @@ export function dbdAssetCandidates(
   catalog: GameCatalog,
   renamed: RenamedPerks = { killer: {}, survivor: {} },
 ): string[] {
-  const override = ASSET_SLUG_OVERRIDES[`${entry.category}:${entry.slug}`];
-  const slugs = override ? [override] : [...new Set([toAssetSlug(entry.name), kebab(entry.slug)])];
+  const slugs = [...new Set([toAssetSlug(entry.name), kebab(entry.slug)])];
 
   return slugs.flatMap((slug) => {
     switch (entry.category) {

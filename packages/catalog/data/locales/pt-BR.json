@@ -23,7 +23,6 @@
     "lithe": "Agilidade",
     "adrenaline": "Adrenalina",
     "unbreakable": "Inquebrável",
-    "decisive_strike": "Ataque Decisivo",
     "borrowed_time": "Tempo Precioso",
     "scourge_hook_pain_resonance": "Gancho do Açoite: Ressonância da Dor",
     "pop_goes_the_weasel": "Chute na Caixa",
@@ -42,7 +41,6 @@
     "sacrificial_ward": "Proteção Sacrificial"
   },
   "maps": {
-    "coal_tower": "Torre de Carvão",
-    "wreckers_yard": "Ferro-Velho"
+    "wrecker_s_yard": "Ferro-Velho"
   }
 }

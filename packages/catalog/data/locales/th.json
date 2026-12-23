@@ -19,7 +19,6 @@
     "lithe": "คล่องแคล่ว",
     "adrenaline": "อะดรีนาลีน",
     "unbreakable": "ไม่แตกสลาย",
-    "decisive_strike": "จู่โจมชี้ขาด",
     "borrowed_time": "เวลาที่ยืมมา",
     "scourge_hook_pain_resonance": "ตะขอแห่งความวิบัติ: เสียงสะท้อนแห่งความเจ็บปวด",
     "hex_ruin": "คำสาป: ความพินาศ"
@@ -35,7 +34,6 @@
     "sacrificial_ward": "เครื่องรางสังเวย"
   },
   "maps": {
-    "coal_tower": "หอคอยถ่านหิน",
-    "wreckers_yard": "สุสานรถเก่า"
+    "wrecker_s_yard": "สุสานรถเก่า"
   }
 }

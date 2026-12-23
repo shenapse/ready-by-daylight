@@ -81,7 +81,8 @@ export interface ChapterEntity {
 
 export interface KillerEntity {
   slug: string;
-  codeName: string;
+  /** Internal name of the killer, where the game data has one. */
+  codeName?: string;
   chapterSlug: string;
   releaseDate: string;
   powerNames: Record<string, string>;

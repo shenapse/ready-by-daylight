@@ -52,7 +52,7 @@ slug: dbdl-season-12
 name:
   en: "DBDLeague Season 12"
   ja: "DBDLeague シーズン12"
-catalog_version: "2026.12.1"     # Required: the game data this ruleset is locked to
+catalog_version: "2026.9.30"     # Required: the game data this ruleset is locked to
 description:
   en: "Official competitive ruleset for Season 12 Division 1."
 
@@ -82,7 +82,7 @@ until_date: "2026-10-01"         # Optional: inclusive ISO-8601 release date cut
 
 # The catalog version the cutoffs were chosen against. Content the catalog added later stays out
 # of the pool until it is included below. Written automatically when catalog_version is raised.
-selected_from_catalog: "2026.12.1"
+selected_from_catalog: "2026.9.30"
 
 # Exclusions (e.g. a bugged mid-chapter killswitch):
 exclude_chapters: []
@@ -193,7 +193,7 @@ survivor:
         except:
           - killer: the_nurse    # Compensates for early double downs
   combo_perks_ban:               # Illegal together on the same survivor
-    - [decisive_strike, dead_hard]
+    - [will_to_live, dead_hard]
   team_combo_perks_ban:          # Illegal together anywhere in the team
     - [prove_thyself, hyperfocus]
   items:
@@ -298,8 +298,8 @@ notes:
   en: "Common add-ons only."
 
 maps:                            # The only maps allowed; omit or leave empty to allow every map
-  - coal_tower
-  - wreckers_yard
+  - coal_tower_1
+  - wrecker_s_yard
 
 power_addons:                    # Scoped to the_nurse's add-ons in @rbd/catalog
   whitelist: [plaid_flannel, wooden_horse, white_nit_comb, metal_spoon]

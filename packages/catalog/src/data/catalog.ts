@@ -25,6 +25,28 @@ import { ITEMS, ITEM_ADDONS } from './items.js';
 import { POWER_ADDONS } from './power-addons.js';
 import { OFFERINGS } from './offerings.js';
 import { MAPS } from './maps.js';
+import generated from '../../data/dbd-assets.generated.json' with { type: 'json' };
+
+/**
+ * Game data from github.com/shenapse/dbd-assets that the lists above do not have, written by
+ * `pnpm catalog:sync`. It never repeats an entry of the lists above.
+ */
+const GENERATED = generated as unknown as {
+  chapters: ChapterEntity[];
+  killers: KillerEntity[];
+  perks: PerkEntity[];
+  powerAddons: PowerAddonEntity[];
+  maps: MapEntity[];
+};
+
+function withGenerated<T extends { slug: string }>(base: Record<string, T>, added: readonly T[]): Record<string, T> {
+  const merged = { ...base };
+  for (const entity of added) {
+    if (entity.slug in merged) throw new Error(`dbd-assets.generated.json repeats ${entity.slug}`);
+    merged[entity.slug] = entity;
+  }
+  return merged;
+}
 
 function applyLocaleOverlays<T extends { slug: string; names: Record<string, string> }>(
   section: CatalogSectionKey,
@@ -50,18 +72,18 @@ function applyLocaleOverlays<T extends { slug: string; names: Record<string, str
 }
 
 export const CATALOG: GameCatalog = {
-  version: '2026.12.1',
-  versions: ['2026.12.1'],
-  updatedAt: '2026-12-19',
-  chapters: applyLocaleOverlays<ChapterEntity>('chapters', CHAPTERS),
-  killers: applyLocaleOverlays<KillerEntity>('killers', KILLERS),
+  version: '2026.9.30',
+  versions: ['2026.9.30'],
+  updatedAt: '2026-09-30',
+  chapters: applyLocaleOverlays<ChapterEntity>('chapters', withGenerated(CHAPTERS, GENERATED.chapters)),
+  killers: applyLocaleOverlays<KillerEntity>('killers', withGenerated(KILLERS, GENERATED.killers)),
   survivors: applyLocaleOverlays<SurvivorEntity>('survivors', SURVIVORS),
-  perks: applyLocaleOverlays<PerkEntity>('perks', PERKS),
+  perks: applyLocaleOverlays<PerkEntity>('perks', withGenerated(PERKS, GENERATED.perks)),
   items: applyLocaleOverlays<ItemEntity>('items', ITEMS),
   itemAddons: applyLocaleOverlays<ItemAddonEntity>('itemAddons', ITEM_ADDONS),
-  powerAddons: applyLocaleOverlays<PowerAddonEntity>('powerAddons', POWER_ADDONS),
+  powerAddons: applyLocaleOverlays<PowerAddonEntity>('powerAddons', withGenerated(POWER_ADDONS, GENERATED.powerAddons)),
   offerings: applyLocaleOverlays<OfferingEntity>('offerings', OFFERINGS),
-  maps: applyLocaleOverlays<MapEntity>('maps', MAPS),
+  maps: applyLocaleOverlays<MapEntity>('maps', withGenerated(MAPS, GENERATED.maps)),
 };
 
 export function validateCatalogLocales(): CatalogLocaleValidationResult {

@@ -41,7 +41,7 @@ type MapSeed = [
 
 const MAP_SEEDS: MapSeed[] = [
   // MacMillan Estate
-  ['coal_tower', 'macmillan_estate', 'base_game', 'Coal Tower', 'コール・タワー', '0'],
+  ['coal_tower_1', 'macmillan_estate', 'base_game', 'Coal Tower 1', 'コール・タワー 1', '0'],
   ['groaning_storehouse', 'macmillan_estate', 'base_game', 'Groaning Storehouse', 'うめき声の貯蔵庫', '1'],
   ['ironworks_of_misery', 'macmillan_estate', 'base_game', 'Ironworks of Misery', 'アイアンワークス・オブ・ミザリー', '2'],
   ['shelter_woods', 'macmillan_estate', 'base_game', 'Shelter Woods', 'シェルター・ウッズ', '3'],
@@ -51,7 +51,7 @@ const MAP_SEEDS: MapSeed[] = [
   ['azarov_s_resting_place', 'autohaven_wreckers', 'base_game', "Azarov's Resting Place", 'アザロフの休憩所', '5'],
   ['blood_lodge', 'autohaven_wreckers', 'base_game', 'Blood Lodge', 'ブラッド・ロッジ', '6'],
   ['gas_haven', 'autohaven_wreckers', 'base_game', 'Gas Heaven', 'ガス・ヘヴン', '7'],
-  ['wreckers_yard', 'autohaven_wreckers', 'base_game', "Wreckers' Yard", 'レッカーズ・ヤード', '8'],
+  ['wrecker_s_yard', 'autohaven_wreckers', 'base_game', "Wrecker's Yard", 'レッカーズ・ヤード', '8'],
   ['wretched_shop', 'autohaven_wreckers', 'base_game', 'Wretched Shop', '惨めな店', '9'],
 
   // Coldwind Farm
@@ -82,7 +82,7 @@ const MAP_SEEDS: MapSeed[] = [
   ['sanctum_of_wrath', 'yamaoka_estate', 'chapter_14', 'Sanctum of Wrath', '怒りの聖域', '30'],
   ['mount_ormond_resort', 'ormond', 'chapter_10', 'Mount Ormond Resort', 'オーモンド山のリゾート', '31'],
   ['ormond_lake_mine', 'ormond', 'chapter_34', 'Ormond Lake Mine', 'オーモンド湖の鉱山', '49'],
-  ['underground_complex', 'hawkins_national_laboratory', 'chapter_13', 'The Underground Complex', '地下施設', '32'],
+  ['hawkins_national_laboratory', 'hawkins_national_laboratory', 'chapter_13', 'Hawkins National Laboratory', 'ホーキンス国立研究所', '32'],
 
   // Glenvale, Silent Hill, Raccoon City
   ['dead_dawg_saloon', 'grave_of_glenvale', 'chapter_15', 'Dead Dawg Saloon', '死んだ犬の酒場', '33'],

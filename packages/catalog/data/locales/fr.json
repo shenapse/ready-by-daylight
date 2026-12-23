@@ -24,7 +24,6 @@
     "lithe": "Souple",
     "adrenaline": "Adrénaline",
     "unbreakable": "Indéfectible",
-    "decisive_strike": "Coup décisif",
     "borrowed_time": "Temps emprunté",
     "scourge_hook_pain_resonance": "Crochet flagellateur : Écho de douleur",
     "pop_goes_the_weasel": "Le Tour est joué",
@@ -43,7 +42,6 @@
     "sacrificial_ward": "Protection sacrificielle"
   },
   "maps": {
-    "coal_tower": "Tour de charbon",
-    "wreckers_yard": "Casse"
+    "wrecker_s_yard": "Casse"
   }
 }

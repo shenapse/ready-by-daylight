@@ -23,7 +23,6 @@
     "lithe": "Flink",
     "adrenaline": "Adrenalin",
     "unbreakable": "Unbeugsam",
-    "decisive_strike": "Entscheidungsschlag",
     "borrowed_time": "Geliehene Zeit",
     "scourge_hook_pain_resonance": "Geißelhaken: Schmerzensresonanz",
     "pop_goes_the_weasel": "Der Springteufel",
@@ -42,7 +41,6 @@
     "sacrificial_ward": "Opferschutz"
   },
   "maps": {
-    "coal_tower": "Kohlenturm",
-    "wreckers_yard": "Schrottplatz"
+    "wrecker_s_yard": "Schrottplatz"
   }
 }

@@ -129,9 +129,12 @@ The initial D1 schema includes projects, GitHub sync and Remote MCP. Wrangler sk
 To keep the repository MIT-clean, binary game icons are gitignored and procedural DbD SVG emblems are rendered automatically as fallbacks. To use the game's icons instead:
 
 ```bash
-git clone --depth 1 https://github.com/shenapse/dbd-assets.git ../dbd-assets
-pnpm assets:sync --from-dir ../dbd-assets   # add --dry-run to preview
+pnpm assets:sync                            # downloads shenapse/dbd-assets from GitHub; add --dry-run to preview
+pnpm assets:sync --ref <branch-or-commit>   # a specific revision
+pnpm assets:sync --from-dir ../dbd-assets   # a local checkout instead of the download
 ```
+
+The catalog's names come from the same repository. `pnpm catalog:sync` downloads it and writes the entries the hand-written catalog lacks (killers, perks, power add-ons, maps and the chapters they came with, up to the catalog's date) to `packages/catalog/data/dbd-assets.generated.json`, with every translation the repository has, such as the Japanese names. Run it after changing the catalog's date, and commit the result.
 
 Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` to include them. Survivors, maps and event-only entities are skipped. The production site uses the game's icons, so a deployment without them is refused (below).
 
