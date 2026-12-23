@@ -37,6 +37,7 @@ export const DEFAULT_VISIBILITY: VisibilityPolicy = {
   showGeneralRules: true,
   showGroups: false,
   showKillerOverrides: true,
+  showNotesInCrafter: true,
   allowDataDownload: false,
 };
 
@@ -131,6 +132,8 @@ export class Compiler {
         showGroups: visibility.show_groups ?? DEFAULT_VISIBILITY.showGroups,
         showKillerOverrides:
           visibility.show_killer_overrides ?? DEFAULT_VISIBILITY.showKillerOverrides,
+        showNotesInCrafter:
+          visibility.show_notes_in_crafter ?? DEFAULT_VISIBILITY.showNotesInCrafter,
         allowDataDownload: visibility.allow_data_download ?? DEFAULT_VISIBILITY.allowDataDownload,
       },
       pool: workspace.resolvedPool.compiled,

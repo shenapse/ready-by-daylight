@@ -14,18 +14,22 @@ import {
   updateRoster,
 } from '../src/lib/buildState.js';
 import {
+  canSwapSlots,
   clearPlayer,
   getAddonAvailability,
   getEquippedSlugs,
   getPlayer,
+  getSlotKey,
   getSlotSlug,
   getSurvivors,
   getTeammateSelections,
   isPlayerEmpty,
   listLoadoutSlots,
+  parseSlotKey,
   pickEntity,
   setPlayerLabel,
   setSlot,
+  swapSlots,
   unequipSlot,
 } from '../src/lib/loadout.js';
 
@@ -277,5 +281,77 @@ describe('clearing a player', () => {
     const build = setSlot(empty, { ...player, slotType: 'perk', slotIndex: 2 }, 'corrupt_intervention');
     expect(isPlayerEmpty(build, player)).toBe(false);
     expect(clearPlayer(build, player)).toEqual(empty);
+  });
+});
+
+describe('swapping slots', () => {
+  const { items, itemAddons } = getCatalog();
+  const addonsOf = (item: string) =>
+    Object.values(itemAddons).filter((a) => a.itemType === items[item]!.itemType).map((a) => a.slug);
+  const [MEDKIT_ADDON, MEDKIT_ADDON_2] = addonsOf('first_aid_kit') as [string, string];
+  const [TOOLBOX_ADDON] = addonsOf('worn_out_tools') as [string];
+  const equip = (build: SurvivorSquadBuild, index: number, item: string, ...addons: string[]) =>
+    Object.assign(build.survivors[index]!, { item, addons: [addons[0] ?? null, addons[1] ?? null] });
+
+  it('trades perks within a Survivor and between Survivors, and moves them into empty slots', () => {
+    const build = squad(['dead_hard', 'lithe'], ['adrenaline']);
+    const within = swapSlots(build, perk(0), perk(1));
+    expect(getPlayer(within, perk(0))!.perks).toEqual(['lithe', 'dead_hard', null, null]);
+    const between = swapSlots(build, perk(0), perk(0, 1));
+    expect(getSlotSlug(between, perk(0))).toBe('adrenaline');
+    expect(getSlotSlug(between, perk(0, 1))).toBe('dead_hard');
+    const moved = swapSlots(build, perk(1), perk(3, 2));
+    expect(getSlotSlug(moved, perk(1))).toBeNull();
+    expect(getSlotSlug(moved, perk(3, 2))).toBe('lithe');
+  });
+
+  it('refuses empty sources, other kinds of slots, and a second copy on one Survivor', () => {
+    const build = squad(['dead_hard', 'lithe'], ['adrenaline', 'dead_hard']);
+    expect(canSwapSlots(build, perk(2), perk(0))).toBe(false);
+    expect(canSwapSlots(build, perk(0), perk(0))).toBe(false);
+    expect(canSwapSlots(build, perk(0), survivorSlot(0, 'offering'))).toBe(false);
+    expect(canSwapSlots(build, perk(0), perk(0, 1))).toBe(false);
+    expect(canSwapSlots(build, perk(0), perk(1, 1))).toBe(true);
+    expect(canSwapSlots(build, perk(1, 1), perk(1))).toBe(false);
+    expect(swapSlots(build, perk(0), perk(0, 1))).toBe(build);
+  });
+
+  it('takes the add-ons along with an item', () => {
+    const build = squad([], []);
+    equip(build, 0, 'first_aid_kit', MEDKIT_ADDON);
+    equip(build, 1, 'worn_out_tools', TOOLBOX_ADDON);
+    const swapped = swapSlots(build, survivorSlot(0, 'item'), survivorSlot(1, 'item'));
+    const [first, second, third] = getSurvivors(swapped);
+    expect(first).toMatchObject({ item: 'worn_out_tools', addons: [TOOLBOX_ADDON, null] });
+    expect(second).toMatchObject({ item: 'first_aid_kit', addons: [MEDKIT_ADDON, null] });
+    expect(third).toMatchObject({ item: null });
+    const moved = getSurvivors(swapSlots(build, survivorSlot(0, 'item'), survivorSlot(2, 'item')));
+    expect(moved[0]).toMatchObject({ item: null, addons: [null, null] });
+    expect(moved[2]).toMatchObject({ item: 'first_aid_kit', addons: [MEDKIT_ADDON, null] });
+  });
+
+  it('trades add-ons only between items of the same type', () => {
+    const build = squad([], [], [], []);
+    equip(build, 0, 'first_aid_kit', MEDKIT_ADDON);
+    equip(build, 1, 'worn_out_tools');
+    equip(build, 2, 'camping_aid_kit', MEDKIT_ADDON_2);
+    const addon = (survivor: number, slot = 0) => survivorSlot(survivor, 'addon', slot);
+    expect(canSwapSlots(build, addon(0), addon(1))).toBe(false);
+    expect(canSwapSlots(build, addon(0), addon(3))).toBe(false);
+    const swapped = getSurvivors(swapSlots(build, addon(0), addon(2)));
+    expect(swapped[0]!.addons[0]).toBe(MEDKIT_ADDON_2);
+    expect(swapped[2]!.addons[0]).toBe(MEDKIT_ADDON);
+  });
+
+  it('finds slots by key only when the build has them', () => {
+    const team = squad([]);
+    for (const slot of listLoadoutSlots({ role: 'survivor', survivorIndex: 3 })) {
+      expect(parseSlotKey(team, getSlotKey(slot))).toEqual(slot);
+    }
+    const killerPerk = getSlotKey({ role: 'killer', slotType: 'perk', slotIndex: 1 });
+    expect(parseSlotKey(team, killerPerk)).toBeNull();
+    expect(parseSlotKey(createInitialBuild('solo_killer'), killerPerk)).not.toBeNull();
+    expect(parseSlotKey(createInitialBuild('solo_survivor'), getSlotKey(perk(0, 1)))).toBeNull();
+    expect(parseSlotKey(team, 'nonsense')).toBeNull();
   });
 });

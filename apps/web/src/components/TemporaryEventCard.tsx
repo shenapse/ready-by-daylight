@@ -204,12 +204,17 @@ function EventSettings({
   const initialHide = !event.visibility.showGroups;
   const [endsAt, setEndsAt] = useState(initialEnd);
   const [hideGroups, setHideGroups] = useState(initialHide);
+  const [showNotes, setShowNotes] = useState(event.visibility.showNotesInCrafter);
   const [allowDownload, setAllowDownload] = useState(event.allowDataDownload);
 
   // Only what changed is sent: withdrawing something works even without the publishing requirements.
+  const visibility = {
+    ...(hideGroups !== initialHide && { showGroups: !hideGroups }),
+    ...(showNotes !== event.visibility.showNotesInCrafter && { showNotesInCrafter: showNotes }),
+  };
   const patch = {
     ...(endsAt !== initialEnd && { endsAt: new Date(endsAt).getTime() }),
-    ...(hideGroups !== initialHide && { visibility: { showGroups: !hideGroups } }),
+    ...(Object.keys(visibility).length > 0 && { visibility }),
     ...(allowDownload !== event.allowDataDownload && { allowDataDownload: allowDownload }),
   };
   return (
@@ -241,6 +246,10 @@ function EventSettings({
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} className="accent-violet-500" />
         {t('events.manager.hideGroups')}
+      </label>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} className="accent-violet-500" />
+        {t('organizer.visibility.showNotesInCrafter')}
       </label>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} className="accent-violet-500" />

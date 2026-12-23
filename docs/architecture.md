@@ -109,6 +109,7 @@ An organization controls `VisibilityPolicy` on each ruleset:
 - `showGeneralRules: boolean`
 - `showGroups: boolean` (group definitions, their rules, and which killers belong to them)
 - `showKillerOverrides: boolean` (whether to distinguish killer overrides from inherited group rules)
+- `showNotesInCrafter: boolean` (whether the Build Crafter shows the organizer notes that apply to the chosen killer; default on. The rules page shows them either way)
 - `allowDataDownload: boolean` (whether end users / other orgs can download structured YAML `.zip` / full IR JSON)
 
 When `showGroups` is `false`, `@rbd/core`'s `projectPublicRuleset(compiled, visibility)` produces a **Pre-Resolved Public Projection** containing only each killer's flattened effective allow/ban rules (plus general team rules if `showGeneralRules` is `true`), stripping all group names, group lists, and rule provenance pointers before the response leaves the Worker.

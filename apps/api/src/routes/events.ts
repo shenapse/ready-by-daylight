@@ -33,6 +33,7 @@ export const visibilityPatchSchema = z
     showGeneralRules: z.boolean(),
     showGroups: z.boolean(),
     showKillerOverrides: z.boolean(),
+    showNotesInCrafter: z.boolean(),
     allowDataDownload: z.boolean(),
   })
   .partial()

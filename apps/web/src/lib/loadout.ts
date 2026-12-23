@@ -237,6 +237,63 @@ export function getTeammateSelections(
   return selections;
 }
 
+// --- Swapping two slots ----------------------------------------------------
+
+/** Identifies a slot in the page, for `parseSlotKey`. */
+export function getSlotKey({ role, survivorIndex = 0, slotType, slotIndex = 0 }: BuildSlotRef): string {
+  return [role, survivorIndex, slotType, slotIndex].join(':');
+}
+
+/** Null when the build has no such slot. */
+export function parseSlotKey(build: BuildLoadout, key: string): BuildSlotRef | null {
+  const players: PlayerRef[] = [
+    { role: 'killer' },
+    ...getSurvivors(build).map((_, survivorIndex) => ({ role: 'survivor' as const, survivorIndex })),
+  ];
+  const slots = players.filter((player) => getPlayer(build, player)).flatMap(listLoadoutSlots);
+  return slots.find((slot) => getSlotKey(slot) === key) ?? null;
+}
+
+/**
+ * Whether what is in `from` can trade places with `to`, which may be empty. Never creates a build
+ * that the picker would not: no perk or add-on twice on a player, and no add-on without its item.
+ */
+export function canSwapSlots(build: BuildLoadout, from: BuildSlotRef, to: BuildSlotRef): boolean {
+  if (from.role !== to.role || from.slotType !== to.slotType || from.slotType === 'character') return false;
+  if (getSlotKey(from) === getSlotKey(to)) return false;
+  if (!getSlotSlug(build, from) || !getPlayer(build, to)) return false;
+  if ((from.survivorIndex ?? 0) === (to.survivorIndex ?? 0)) return true;
+
+  const accepts = (target: BuildSlotRef, slug: string | null): boolean => {
+    if (!slug || target.slotType === 'item' || target.slotType === 'offering') return true;
+    const others = listSiblingSlots(target).filter((slot) => getSlotKey(slot) !== getSlotKey(target));
+    if (others.some((slot) => getSlotSlug(build, slot) === slug)) return false;
+    if (target.slotType !== 'addon') return true;
+    const { items, itemAddons } = getCatalog();
+    const item = getSlotSlug(build, { ...getPlayerRef(target), slotType: 'item' });
+    return item !== null && items[item]?.itemType === itemAddons[slug]?.itemType;
+  };
+  return accepts(to, getSlotSlug(build, from)) && accepts(from, getSlotSlug(build, to));
+}
+
+/** Trades the contents of two slots. Items take their add-ons along. */
+export function swapSlots(build: BuildLoadout, from: BuildSlotRef, to: BuildSlotRef): BuildLoadout {
+  if (!canSwapSlots(build, from, to)) return build;
+  if (from.slotType !== 'item') {
+    const moved = getSlotSlug(build, from);
+    return setSlot(setSlot(build, from, getSlotSlug(build, to)), to, moved);
+  }
+  const survivors = getSurvivors(build);
+  const give = (target: BuildSlotRef, source: SurvivorBuildSlot) => (current: BuildLoadout) =>
+    updatePlayer(current, target, {
+      killer: (slot) => slot,
+      survivor: (slot) => ({ ...slot, item: source.item, addons: source.addons }),
+    });
+  const first = survivors[from.survivorIndex ?? 0]!;
+  const second = survivors[to.survivorIndex ?? 0]!;
+  return give(to, first)(give(from, second)(build));
+}
+
 // --- Clearing a player -----------------------------------------------------
 
 /** The Killer choice doesn't count, because clearing keeps it. */

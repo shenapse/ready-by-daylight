@@ -8,6 +8,7 @@ import {
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Building2,
   CheckCircle2,
   Download,
@@ -27,9 +28,11 @@ import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
+import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
+import { useSlotSwap } from '../components/useSlotSwap';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
 import {
@@ -48,6 +51,14 @@ import {
   updateRoster,
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
+import {
+  loadHideBanned,
+  loadSelection,
+  type SavedSelection,
+  saveHideBanned,
+  saveSelection,
+  toSavedSelection,
+} from '../lib/crafterStorage';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { useEntityView } from '../lib/entityView';
 import {
@@ -57,6 +68,7 @@ import {
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
+import { getOrganizerNotes, hasOrganizerNotes } from '../lib/organizerNotes';
 import {
   loadRecentEvents,
   loadRecentRulesets,
@@ -131,7 +143,19 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [roster, setRoster] = useState(initialDraft.roster);
 
   // Balancing selection
-  const [selection, setSelection] = useState<BalancingSelection>({ kind: 'unrestricted' });
+  const [selection, setSelectionState] = useState<BalancingSelection>({ kind: 'unrestricted' });
+  // The ruleset of the last visit, until it is loaded or another one is chosen.
+  const [pending, setPending] = useState<SavedSelection | null>(() =>
+    urlTarget || craftTarget ? null : loadSelection(),
+  );
+  // Counts choices, so that a slow answer never replaces a later one.
+  const choiceRef = useRef(0);
+  const setSelection = useCallback((next: BalancingSelection) => {
+    choiceRef.current += 1;
+    setSelectionState(next);
+    setPending(null);
+    saveSelection(toSavedSelection(next));
+  }, []);
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
@@ -145,7 +169,7 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [loadoutScale, setLoadoutScale] = useState(() => loadDisplayScale('loadout'));
   const [entityView, setEntityView] = useEntityView('crafter');
 
-  const [hideBanned, setHideBanned] = useState(false);
+  const [hideBanned, setHideBanned] = useState(loadHideBanned);
 
   // PNG export / drag-drop import state
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -160,6 +184,14 @@ export function BuildCrafterPage(): React.JSX.Element {
     saveDraftToStorage({ title, build, roster });
   }, [title, build, roster]);
 
+  /** The ruleset of the last visit is gone for good, so don't ask for it again. */
+  const forgetPending = useCallback(() => {
+    setPending((current) => {
+      if (current) saveSelection(null);
+      return null;
+    });
+  }, []);
+
   // Helper to load a published org ruleset + optional pinned version
   const loadPublicRuleset = useCallback(
     async (
@@ -168,9 +200,11 @@ export function BuildCrafterPage(): React.JSX.Element {
       versionTag?: string,
       options?: { silentErrorToast?: boolean },
     ): Promise<boolean> => {
+      const choice = ++choiceRef.current;
       setLoadingRuleset(true);
       try {
         const detail = await getPublicRuleset(orgSlug, rulesetSlug, versionTag);
+        if (choice !== choiceRef.current) return true;
         setPublicDetail(detail);
         setEventDetail(null);
         setSelection({
@@ -195,10 +229,12 @@ export function BuildCrafterPage(): React.JSX.Element {
         );
         return true;
       } catch (err) {
+        if (choice !== choiceRef.current) return true;
         if (err instanceof ApiClientError && err.status === 403) {
           markHumanRequired();
         } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
+          forgetPending();
         }
         if (!options?.silentErrorToast) {
           showToast(
@@ -216,9 +252,11 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   const loadEventRuleset = useCallback(
     async (eventId: string, options?: { silentErrorToast?: boolean }): Promise<boolean> => {
+      const choice = ++choiceRef.current;
       setLoadingRuleset(true);
       try {
         const detail = await getPublicEphemeralEvent(eventId);
+        if (choice !== choiceRef.current) return true;
         setEventDetail(detail);
         setPublicDetail(null);
         setSelection({
@@ -241,10 +279,12 @@ export function BuildCrafterPage(): React.JSX.Element {
         );
         return true;
       } catch (err) {
+        if (choice !== choiceRef.current) return true;
         if (err instanceof ApiClientError && err.status === 403) {
           markHumanRequired();
         } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentEvents(removeRecentEvent(eventId));
+          forgetPending();
         }
         if (!options?.silentErrorToast) {
           showToast(
@@ -285,6 +325,19 @@ export function BuildCrafterPage(): React.JSX.Element {
     loadEventRuleset,
     loadPublicRuleset,
   ]);
+
+  // Return to the ruleset of the last visit
+  useEffect(() => {
+    if (!pending) return;
+    if (pending.kind === 'demo') {
+      setSelection({ kind: 'demo' });
+    } else if (pending.kind === 'sandbox') {
+      if (sandbox.state?.ruleset) setSelection({ kind: 'sandbox' });
+    } else if (human.verified) {
+      if (pending.kind === 'event') void loadEventRuleset(pending.eventId);
+      else void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag);
+    }
+  }, [pending, human.verified, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
 
   const statusCounts = useMemo(
     () => countRulesetsByStatus(publicRulesets, orgFilter),
@@ -352,12 +405,13 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   // Select value string for the ruleset dropdown
   const selectValue = useMemo(() => {
+    if (pending) return 'pending';
     if (selection.kind === 'unrestricted') return 'unrestricted';
     if (selection.kind === 'sandbox') return 'sandbox';
     if (selection.kind === 'demo') return 'demo';
     if (selection.kind === 'event') return `event:${selection.eventId}`;
     return `public:${selection.orgSlug}/${selection.rulesetSlug}`;
-  }, [selection]);
+  }, [selection, pending]);
 
   const handleRulesetChange = (value: string) => {
     if (value === 'unrestricted') {
@@ -398,6 +452,12 @@ export function BuildCrafterPage(): React.JSX.Element {
     build,
     onBuild: setBuild,
     violations: validation.violations,
+    gameLocale,
+  });
+
+  const { swap, step, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
+    build,
+    onBuild: setBuild,
     gameLocale,
   });
 
@@ -555,12 +615,19 @@ export function BuildCrafterPage(): React.JSX.Element {
         label: t('crafter.status.compliant'),
       };
     }
+    if (pending) {
+      return {
+        cls: 'border-amber-500/45 bg-amber-950/40 text-amber-200',
+        icon: <AlertTriangle className="h-4 w-4 text-amber-400" />,
+        label: t('crafter.status.pending'),
+      };
+    }
     return {
       cls: 'border-slate-700 bg-slate-800/70 text-slate-200',
       icon: <Shield className="h-4 w-4 text-slate-400" />,
       label: t('crafter.status.unrestricted'),
     };
-  }, [validation.violations.length, activeRuleset, t]);
+  }, [validation.violations.length, activeRuleset, pending, t]);
 
   const renderCard = (player: PlayerRef): React.JSX.Element => (
     <LoadoutCard
@@ -572,10 +639,19 @@ export function BuildCrafterPage(): React.JSX.Element {
       onChangePlayerLabel={(label) => setBuild((prev) => setPlayerLabel(prev, player, label))}
       onClear={() => setBuild((prev) => clearPlayer(prev, player))}
       onPickSlot={setActiveSlot}
+      swap={swap}
     />
   );
 
   const opponentSlug = getRuleKillerSlug(build);
+  // Null when the ruleset has no notes at all, or its organizer keeps them on the rules page.
+  const notes = useMemo(
+    () =>
+      activeRuleset?.visibility.showNotesInCrafter && hasOrganizerNotes(activeRuleset, gameLocale)
+        ? getOrganizerNotes(activeRuleset, opponentSlug, gameLocale)
+        : null,
+    [activeRuleset, opponentSlug, gameLocale],
+  );
   const opponent: SlotContent | null = opponentSlug
     ? {
         category: 'killer',
@@ -743,6 +819,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                 onChange={(e) => handleRulesetChange(e.target.value)}
                 className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-rose-500/70 focus:outline-none"
               >
+                {pending && <option value="pending">{t('crafter.balancing.pending')}</option>}
                 <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
                 {sandbox.state?.ruleset && (
                   <option value="sandbox">
@@ -984,69 +1061,97 @@ export function BuildCrafterPage(): React.JSX.Element {
       )}
 
       {/* Main Loadout Area */}
-      <div
-        className="space-y-4"
-        style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
-      >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
-          <EntityViewSwitch view={entityView} onChange={setEntityView} />
-          <DisplaySizeSlider
-            label={t('crafter.slot.displaySize')}
-            scale={loadoutScale}
-            onChange={(next) => {
-              setLoadoutScale(next);
-              saveDisplayScale('loadout', next);
-            }}
-          />
-        </div>
-
-        {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
-          <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <SlotButton
-              kind="character"
-              label={t('crafter.survivor.againstKiller')}
-              emptyLabel={t('crafter.survivor.anyKiller')}
-              content={opponent}
-              violations={getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT)}
-              onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+      <div className={notes ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]' : undefined}>
+        {notes && (
+          <div className="lg:col-start-2 lg:row-start-1">
+            <OrganizerNotes key={`${selectValue}:${opponentSlug ?? ''}`} notes={notes} />
+          </div>
+        )}
+        <div
+          {...areaProps}
+          className={`min-w-0 space-y-4 lg:col-start-1 lg:row-start-1 ${dragging ? 'cursor-grabbing select-none' : ''}`}
+          style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
+        >
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+            {swap.active && (
+              <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
+                {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
+              </p>
+            )}
+            <button
+              type="button"
+              aria-pressed={swap.active}
+              title={t('crafter.swap.dragHint')}
+              onClick={toggleSwap}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                swap.active
+                  ? 'border-sky-500/70 bg-sky-900/60 text-sky-100'
+                  : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:text-white'
+              }`}
+            >
+              <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+              {t('crafter.swap.toggle')}
+            </button>
+            <EntityViewSwitch view={entityView} onChange={setEntityView} />
+            <DisplaySizeSlider
+              label={t('crafter.slot.displaySize')}
+              scale={loadoutScale}
+              onChange={(next) => {
+                setLoadoutScale(next);
+                saveDisplayScale('loadout', next);
+              }}
             />
           </div>
-        )}
 
-        {build.mode === 'solo_killer' && (
-          <div
-            className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
-            style={
-              entityView === 'icons'
-                ? ({ '--icons-weight': 7, '--icons-overhead': '4.3125rem' } as React.CSSProperties)
-                : undefined
-            }
-          >
-            {renderCard({ role: 'killer' })}
-          </div>
-        )}
-        {build.mode === 'solo_survivor' && (
-          <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
-            {renderCard({ role: 'survivor', survivorIndex: 0 })}
-          </div>
-        )}
+          {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
+            <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
+              <SlotButton
+                kind="character"
+                label={t('crafter.survivor.againstKiller')}
+                emptyLabel={t('crafter.survivor.anyKiller')}
+                content={opponent}
+                violations={getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT)}
+                onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+              />
+            </div>
+          )}
 
-        {build.mode === 'survivor_squad' && (
-          <div
-            className={
-              entityView === 'icons'
-                ? 'loadout-solo-icons space-y-3 sm:space-y-4'
-                : 'loadout-solo space-y-3 sm:space-y-4'
-            }
-          >
-            {build.survivors.map((_, survivorIndex) => (
-              <React.Fragment key={survivorIndex}>
-                {renderCard({ role: 'survivor', survivorIndex })}
-              </React.Fragment>
-            ))}
-          </div>
-        )}
+          {build.mode === 'solo_killer' && (
+            <div
+              className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
+              style={
+                entityView === 'icons'
+                  ? ({ '--icons-weight': 7, '--icons-overhead': '4.3125rem' } as React.CSSProperties)
+                  : undefined
+              }
+            >
+              {renderCard({ role: 'killer' })}
+            </div>
+          )}
+          {build.mode === 'solo_survivor' && (
+            <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
+              {renderCard({ role: 'survivor', survivorIndex: 0 })}
+            </div>
+          )}
+
+          {build.mode === 'survivor_squad' && (
+            <div
+              className={
+                entityView === 'icons'
+                  ? 'loadout-solo-icons space-y-3 sm:space-y-4'
+                  : 'loadout-solo space-y-3 sm:space-y-4'
+              }
+            >
+              {build.survivors.map((_, survivorIndex) => (
+                <React.Fragment key={survivorIndex}>
+                  {renderCard({ role: 'survivor', survivorIndex })}
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+      {ghost}
 
       {/* Responsive Slot Picker Modal / Mobile Bottom Sheet */}
       <SlotPickerModal
@@ -1054,7 +1159,10 @@ export function BuildCrafterPage(): React.JSX.Element {
         ruleset={activeRuleset}
         gameLocale={gameLocale}
         hideBanned={hideBanned}
-        onToggleHideBanned={setHideBanned}
+        onToggleHideBanned={(hide) => {
+          setHideBanned(hide);
+          saveHideBanned(hide);
+        }}
         onClose={closePicker}
       />
 

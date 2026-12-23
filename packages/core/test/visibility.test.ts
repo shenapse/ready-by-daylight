@@ -6,6 +6,7 @@ const ALL = {
   showGeneralRules: true,
   showGroups: true,
   showKillerOverrides: true,
+  showNotesInCrafter: true,
   allowDataDownload: true,
 };
 

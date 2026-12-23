@@ -1,6 +1,6 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import type { LocalizedText } from '@rbd/catalog';
-import type { VisibilityPolicy } from '@rbd/core';
+import { DEFAULT_VISIBILITY, type VisibilityPolicy } from '@rbd/core';
 import { representativeJson } from './eligibility.js';
 import type {
   AbuseReportRow,
@@ -239,7 +239,9 @@ export const inviteJson = (invite: InviteRow) => ({
 export const effectiveVisibility = (
   ruleset: Pick<RulesetRow, 'visibility_config_json' | 'allow_data_download'>,
 ): VisibilityPolicy => ({
-  ...(JSON.parse(ruleset.visibility_config_json) as VisibilityPolicy),
+  // Policies stored before a flag existed take its default.
+  ...DEFAULT_VISIBILITY,
+  ...(JSON.parse(ruleset.visibility_config_json) as Partial<VisibilityPolicy>),
   allowDataDownload: ruleset.allow_data_download === 1,
 });
 

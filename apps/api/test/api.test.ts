@@ -644,6 +644,12 @@ describe('publishing', () => {
     const shown = (await player.get(PUBLIC_MAIN)).projection as PublicRulesetProjection;
     expect(shown.groups).toMatchObject([{ slug: 's-tier', killerSlugs: ['the_nurse'] }]);
     expect((await player.get('/api/public/rulesets')).rulesets).toEqual([]);
+    expect(shown.visibility.showNotesInCrafter).toBe(true);
+    await editor.call('PATCH', `${MAIN}/settings`, { body: { visibility: { showNotesInCrafter: false } } });
+    expect((await player.get(PUBLIC_MAIN)).projection.visibility).toMatchObject({
+      showNotesInCrafter: false,
+      showGroups: true,
+    });
     await editor.call('PATCH', `${MAIN}/settings`, { body: { typo: 1 }, status: 400 });
   });
 

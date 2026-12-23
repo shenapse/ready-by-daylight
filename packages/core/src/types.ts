@@ -148,6 +148,8 @@ export interface VisibilityPolicy {
   /** Group definitions, their rules and which killers belong to them. */
   showGroups: boolean;
   showKillerOverrides: boolean;
+  /** Organizer notes appear next to the build in the Build Crafter, not only on the rules page. */
+  showNotesInCrafter: boolean;
   allowDataDownload: boolean;
 }
 

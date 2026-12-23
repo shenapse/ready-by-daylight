@@ -15,6 +15,7 @@ export interface IconButtonProps
     React.ButtonHTMLAttributes<HTMLButtonElement>,
     'className' | 'children' | 'aria-pressed' | 'aria-haspopup' | 'aria-disabled'
   > {
+  'data-slot'?: string;
   /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers. */
   tooltip: React.ReactNode;
   /** Without an action, a tap shows the tooltip too. */
