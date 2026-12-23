@@ -1,8 +1,4 @@
 group: tier-4
-notes:
-  en: "More Survivor perks are banned, and Survivors bring no items."
-  ja: "さらに多くのサバイバーパークが禁止され、アイテムは持ち込めません。"
-
 team_constraints:
   item_type_caps:
     med_kit: 0

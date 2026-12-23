@@ -1,10 +1,6 @@
 # Restrictions for every match. Group and killer files add their own, and a single ban is enough to
 # prohibit something. Power add-ons are the exception: only group and killer files can restrict them.
 
-notes:
-  en: "Each perk is allowed only once per team. Every killer is in a tier, and a killer's rules are the general rules, its tier's rules and its own killer channel's rules together."
-  ja: "同じパークはチーム内で1つまでです。すべてのキラーはいずれかのティアに属し、一般ルール、ティアのルール、キラー個別のルールがすべて適用されます。"
-
 team_constraints:
   max_perk_repetition: 1         # Each perk once per team
   item_type_caps:

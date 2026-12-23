@@ -1,8 +1,4 @@
 group: tier-5
-notes:
-  en: "Hex: Ruin is banned for killers, the longest Survivor perk list is banned, and Survivors bring no items."
-  ja: "キラーは「呪術：破滅」が禁止され、サバイバーパークの禁止が最も多く、アイテムは持ち込めません。"
-
 team_constraints:
   item_type_caps:
     med_kit: 0
