@@ -296,6 +296,7 @@
   "organizer.visibility.showGeneral": "共通ルールセクションを公開",
   "organizer.visibility.showGroups": "グループと所属キラーを公開",
   "organizer.visibility.showKillerOverrides": "キラー個別調整の区別を表示",
+  "organizer.visibility.showNotesInCrafter": "ビルド作成画面にも注意事項を表示",
   "organizer.visibility.allowDownload": "生データ (YAML / JSON) のダウンロードを許可",
   "organizer.visibility.isListed": "バランス閲覧一覧に公開掲載する",
   "organizer.visibility.save": "公開設定を保存",

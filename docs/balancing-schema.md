@@ -61,6 +61,7 @@ visibility:
   show_general_rules: true
   show_groups: false             # If false, players only see flattened per-killer effective rules
   show_killer_overrides: true
+  show_notes_in_crafter: true    # If false, notes appear only on the rules page, not in the Build Crafter
   allow_data_download: false     # Whether visitors can download the raw YAML (with its comments) and IR
 ```
 

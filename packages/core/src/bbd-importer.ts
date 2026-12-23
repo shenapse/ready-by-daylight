@@ -181,6 +181,7 @@ class BbdImporter {
             show_general_rules: DEFAULT_VISIBILITY.showGeneralRules,
             show_groups: DEFAULT_VISIBILITY.showGroups,
             show_killer_overrides: DEFAULT_VISIBILITY.showKillerOverrides,
+            show_notes_in_crafter: DEFAULT_VISIBILITY.showNotesInCrafter,
             allow_data_download: DEFAULT_VISIBILITY.allowDataDownload,
           },
         },

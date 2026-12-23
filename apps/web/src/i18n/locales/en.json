@@ -296,6 +296,7 @@
   "organizer.visibility.showGeneral": "Expose General Rules Section",
   "organizer.visibility.showGroups": "Expose Groups and Their Killers",
   "organizer.visibility.showKillerOverrides": "Distinguish Per-Killer Overrides",
+  "organizer.visibility.showNotesInCrafter": "Show Notes in the Build Crafter",
   "organizer.visibility.allowDownload": "Allow Public Raw YAML / JSON Download",
   "organizer.visibility.isListed": "List Publicly in Balancing Explorer",
   "organizer.visibility.save": "Save Visibility Settings",

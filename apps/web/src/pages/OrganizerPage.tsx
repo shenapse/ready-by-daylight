@@ -172,6 +172,7 @@ export function OrganizerPage(): React.JSX.Element {
     showGeneralRules: true,
     showGroups: false,
     showKillerOverrides: true,
+    showNotesInCrafter: true,
     allowDataDownload: false,
   });
   const [visListed, setVisListed] = useState(true);
@@ -1357,6 +1358,7 @@ export function OrganizerPage(): React.JSX.Element {
                           ['showGeneralRules', t('organizer.visibility.showGeneral')],
                           ['showGroups', t('organizer.visibility.showGroups')],
                           ['showKillerOverrides', t('organizer.visibility.showKillerOverrides')],
+                          ['showNotesInCrafter', t('organizer.visibility.showNotesInCrafter')],
                           ['allowDataDownload', t('organizer.visibility.allowDownload')],
                         ] as const
                       ).map(([field, label]) => (

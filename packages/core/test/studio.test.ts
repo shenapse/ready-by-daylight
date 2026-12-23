@@ -97,7 +97,7 @@ describe('exclusiveGroups', () => {
     expect(ruleset.exclusiveGroups).toEqual([['strong', 'weak']]);
     expect(compile(workspace())).not.toHaveProperty('exclusiveGroups');
     for (const show of [true, false]) {
-      const open = { ...ruleset, visibility: { showGeneralRules: show, showGroups: show, showKillerOverrides: show, allowDataDownload: show } };
+      const open = { ...ruleset, visibility: { showGeneralRules: show, showGroups: show, showKillerOverrides: show, showNotesInCrafter: show, allowDataDownload: show } };
       expect(projectPublicRuleset(open)).not.toHaveProperty('exclusiveGroups');
     }
   });

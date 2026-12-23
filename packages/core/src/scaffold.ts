@@ -32,6 +32,7 @@ visibility:
   show_general_rules: true
   show_groups: false             # Groups, their rules and which killers they apply to
   show_killer_overrides: true
+  show_notes_in_crafter: true    # Show the notes to players while they make a build
   allow_data_download: false
 `,
     [POOL_PATH]: `# The content this event has adopted. Nothing outside the pool can be allowed by any rule.

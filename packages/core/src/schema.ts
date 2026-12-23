@@ -195,6 +195,7 @@ export const manifestSchema = z
         show_general_rules: z.boolean().optional(),
         show_groups: z.boolean().optional(),
         show_killer_overrides: z.boolean().optional(),
+        show_notes_in_crafter: z.boolean().optional(),
         allow_data_download: z.boolean().optional(),
       })
       .strict()
