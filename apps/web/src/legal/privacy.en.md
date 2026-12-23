@@ -1,72 +1,105 @@
-Last updated: 23 December 2026
+Last updated: 24 December 2026
 
-This policy explains what Ready by Daylight ("the site") stores about you and why. The site is an unofficial fan project run by its operator, whom you can reach through the [contact page]({{contact}}).
+This Privacy Policy ("Policy") explains how {{operator}} ("the Operator") collects, uses, stores, and deletes information about users of **Ready by Daylight** ("the Service").
 
-## 1. If you only browse or craft builds
+## 1. Core Principles and Data We Do Not Store
 
-You do not need an account, and your builds are not sent to the site.
+The Service collects only the minimum data strictly necessary to provide its features and prevent abuse. **There is no advertising, no web analytics, and we never sell your data.**
 
-- **Human check:** Cloudflare Turnstile checks that you are not a bot. Cloudflare receives your IP address and technical data about your browser. After the check, a cookie lets you in for four hours.
-- **Limits against abuse:** to count requests, the site stores a keyed hash of your IP address, not the address itself. These counters are deleted after about two hours, once the site receives further requests.
-- **Your browser:** your language, display settings, build draft and recently opened rulesets are kept in your browser's local storage. You can clear them there at any time.
-- **Build Sheet images:** a Build Sheet PNG contains the build itself, so that it can be opened again. Anyone you give the image to can read it.
-- **Reports:** if you report content, the site stores what you wrote, the same kind of IP hash (to refuse duplicates) and, if you are logged in, your account. Reports are kept as a record of moderation.
+In particular, the Service's servers **do not store**:
+- Your Discord e-mail address itself (only the boolean flag indicating whether it is verified is used)
+- Discord or GitHub OAuth access tokens
+- Raw IP addresses (only keyed hashes are stored temporarily for rate limiting and duplicate-report prevention)
+- Builds you craft or validate in your browser (they are never sent to the server)
 
-## 2. If you log in with Discord
+## 2. Information We Collect and Why
 
-The site stores:
+### 2.1 Browsing, Build Crafting, and Reporting (No Account Required)
+- **Human verification (Cloudflare Turnstile):** To block bots, the Service uses Cloudflare Turnstile. Cloudflare processes your IP address and technical browser information. Once verified, a cookie grants access for four hours.
+- **Abuse prevention (rate limiting):** To limit excessive requests, the Service temporarily stores a keyed hash of your IP address along with request counts.
+- **Abuse reports:** When you report content, the Service stores the selected category, your free-text details, a keyed IP hash (to prevent duplicates), and—if you are signed in—your account ID. Reports are used for moderation and record-keeping.
+- **Build Sheet PNGs:** Exported PNGs embed the build configuration as metadata (`iTXt` chunk) so the build can be re-imported. Generation happens entirely in your browser, but anyone you share the image with can read that metadata.
 
-- your Discord ID, username, display name and avatar reference;
-- when your Discord account was created, whether its e-mail address is verified, whether it uses two-factor authentication and whether it is a bot or system account. These decide which features you can use;
-- the time of the last confirmation with Discord.
+### 2.2 Discord Login and Eligibility Checks
+- **Profile data:** The Service stores your Discord ID, username, display name, and avatar reference (hash) to identify your account and display you in collaborative spaces such as organization member lists.
+- **Eligibility facts:** The Service stores your Discord account creation timestamp, e-mail verification flag, two-factor authentication (2FA) flag, bot/system account flag, and the time of your last confirmation. These are used to prevent spam and verify eligibility for protected features (including six-month re-confirmations).
+- **Organization representative checks (optional):** When you verify a Discord server to register or maintain an organization, the Service stores only the **ID, name, and permission level of that single chosen server**—never your full server list.
 
-Discord also sends your e-mail address, but **the site does not store it**, nor Discord's access tokens. If you verify a server for an organization, only the ID and name of that one server and your permission there are stored, not your list of servers.
+### 2.3 Creating and Publishing Content & Organizations
+- The Service stores projects, rulesets, temporary events, organization profiles, organization registration applications (including submitted evidence), and hashed invite links in order to provide, review, and publish the Service. Published content is visible to all visitors.
 
-Other people can see your name and avatar where you work together, such as in an organization's member list. Avatars are loaded from Discord, which then receives the viewer's IP address.
+### 2.4 GitHub App Sync
+- When you link a repository, the Service stores your GitHub username, installation ID, repository ID and name, branch/directory settings, synced files, commit SHAs and commit messages, and sync history.
+- The list of accessible repositories and your GitHub user ID fetched during repository selection are kept for **30 minutes only**, then deleted.
 
-## 3. If you create or publish content
+### 2.5 Remote MCP (OAuth 2.1 & Access Tokens)
+- The Service stores the connection name, access scope (`read` or `edit`), expiration time, last-used timestamp, and only cryptographic hashes of tokens and authorization codes (never plaintext tokens).
+- For OAuth 2.1 clients registered dynamically or via Client ID Metadata Documents, the Service stores client metadata such as client name and redirect URIs.
+- Connected external apps or AI agents can read and edit the project you authorize. Their handling of that data is governed by each provider's own privacy policy.
 
-- **Content:** projects, rulesets, temporary events, organization applications (with the evidence you submit) and invitations are stored to provide the service. What you publish is visible to visitors.
-- **GitHub sync:** the site stores your GitHub username, the connected repository, and synced files and commit messages. The list of repositories you can access and your GitHub user ID are kept for 30 minutes. GitHub access tokens are not stored.
-- **MCP connections:** the site stores the name of the connection, its access and its last use, and only a hash of its token. An app that you connect can read the project you choose. What it does with that data is governed by its own provider's policy.
-- **Activity log:** important actions, such as publishing, membership changes and moderation, are recorded with the account that made them, to investigate abuse and mistakes.
+### 2.6 Audit Logs
+- Important actions—such as publishing, membership changes, GitHub link changes, moderation actions, and account deletion—are logged with the acting account and action details for security investigation, troubleshooting, and accountability.
 
-## 4. Cookies
+## 3. Cookies and Browser Storage (`localStorage`)
 
-The site uses only cookies it needs to work. There is no advertising and no analytics.
+The Service uses only strictly necessary cookies. No tracking, advertising, or analytics cookies are used.
 
 | Cookie | Purpose | Lifetime |
 |---|---|---|
-| `rbd_human` | Remembers the human check | 4 hours |
-| `rbd_session` | Keeps you logged in | 7 days |
-| `rbd_oauth_state` | Protects the login with Discord | 10 minutes |
-| `rbd_github_state` | Protects the connection with GitHub | 10 minutes |
+| `rbd_human` | Remembers human verification (Turnstile) | 4 hours |
+| `rbd_session` | Keeps you signed in | 7 days |
+| `rbd_oauth_state` | CSRF protection for Discord login | 10 minutes |
+| `rbd_github_state` | CSRF protection for GitHub linking | 10 minutes |
 
-## 5. Who receives data
+For convenience, your UI language, display preferences, in-progress build draft, and recently opened rulesets are stored in your browser's `localStorage`. This data is never sent to our servers and can be cleared anytime via your browser settings.
 
-The site runs on Cloudflare, which stores and processes the data for it and may do so outside your country. Discord and GitHub receive data when you use them to log in or connect. Data is not sold. It is passed to others only when the law requires it.
+## 4. Service Providers, Third Parties, and International Transfers
 
-## 6. How long data is kept
+The Service relies on the following third-party providers, which may process and store data outside your country of residence (including in the United States and across global networks):
 
-- Temporary events are deleted automatically some time after they end; the event shows the date.
-- Personal projects that were not used for 180 days become inactive and are deleted 30 days later.
-- Other account data is kept until you delete your account.
+- **Cloudflare, Inc.:** Infrastructure provider for hosting, database (D1), object storage (R2), queues, and Turnstile bot protection
+- **Discord Inc.:** Authentication, eligibility and server-permission checks, and avatar delivery (when avatars are displayed, the viewer's browser requests them directly from Discord, transmitting the viewer's IP address to Discord)
+- **GitHub, Inc.:** Repository syncing and webhook delivery when you use GitHub App sync
 
-## 7. Deleting your account
+Except for these providers and where disclosure is required by law, we do not share your personal information with third parties.
 
-You can delete your account on the **Organizers** page under **Account and data**. This deletes your profile, server checks, personal projects, temporary events, MCP connections and memberships. Stored files follow, usually within a few hours.
+## 5. Data Retention
 
-- Rulesets, projects and files that belong to an organization stay, without your name.
-- The activity log and reports stay, but no longer point to your Discord account. Free text that people wrote in them stays as written.
-- An organization's owner has to transfer the ownership first.
-- A suspended account cannot delete itself, because that would lift the suspension. Contact the operator instead.
+| Data Category | Retention Period / Deletion Timing |
+|---|---|
+| Rate-limit counters (IP hash) | Automatically deleted on subsequent requests after ~2 hours |
+| GitHub repository list & link candidates | Automatically expire and are deleted after 30 minutes |
+| Preview share links | Expire 7 days after creation |
+| GitHub webhook delivery records | Automatically deleted after 7 days |
+| MCP tokens / OAuth grants | Kept until expiration (up to 90 days) or revocation |
+| Temporary events | Automatically deleted after end date + grace period (default 14 days; shown on the event page) |
+| Personal projects | Become inactive after 180 days of non-use and are automatically deleted 30 days later |
+| Account profile & eligibility data | Kept until you delete your account |
+| Audit logs & abuse reports | Retained as needed for security and moderation records (unlinked from your Discord account upon account deletion) |
 
-Copies in backups disappear when the backups expire.
+## 6. Security Measures
 
-## 8. Your rights and contact
+To protect stored data against unauthorized access, loss, or alteration, the Operator implements the following technical safeguards:
+- Cryptographically signed session cookies with `HttpOnly`, `SameSite=Lax`, and `Secure` (over HTTPS) attributes
+- Hash-only storage for MCP tokens, invite tokens, share-link tokens, and rate-limiting IP keys
+- Mandatory PKCE and refresh-token reuse detection for OAuth 2.1
+- Scheduled automatic deletion of unreferenced R2 storage objects
 
-Depending on where you live, you may have the right to see, correct, export or delete your data, or to object to its use. Use the [contact page]({{contact}}). It is public, so do not write personal information there; ask for a private way to continue.
+## 7. Deleting Your Account
 
-## 9. Changes
+While signed in, you can delete your account at any time from **Organizers** → **Account and data**.
 
-Changes to this policy are published on this page with a new date.
+- **Deleted data:** Your profile, Discord server checks, personal projects, temporary events, MCP connections/tokens, and organization memberships are deleted. Associated files in R2 storage are typically purged within a few hours.
+- **Retained data:** Rulesets, projects, and files belonging to an organization remain in that organization's space, unlinked from your account. Audit logs and abuse reports also remain, unlinked from your Discord account (free-text notes written by people remain as written).
+- **Restrictions:** Organization owners must transfer ownership to another member first. Suspended accounts cannot self-delete (to prevent evading suspensions); contact the Operator instead.
+- **Backups:** Copies contained in database backups disappear automatically when those backups expire.
+
+## 8. Your Rights and Contact
+
+Depending on applicable law (including Japan's Act on the Protection of Personal Information and, where applicable, GDPR or other local data-protection laws), you may have the right to request access to, correction of, deletion of, or restriction of processing of your personal data.
+
+To submit a privacy inquiry or request, please contact the Operator on Discord ({{discord_contact}}). We may ask you to verify your identity via your Discord account before fulfilling a request. Please do **not** post personal information on [GitHub Issues]({{contact}}), as it is public.
+
+## 9. Changes to This Policy
+
+This Policy may be updated to reflect legal changes or updates to the data the Service stores. For material changes, we will provide advance notice on the site and publish the updated Policy on this page.
