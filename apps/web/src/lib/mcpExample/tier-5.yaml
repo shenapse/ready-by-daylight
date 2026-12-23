@@ -1,0 +1,70 @@
+group: tier-5
+notes:
+  en: "Hex: Ruin is banned for killers, the longest Survivor perk list is banned, and Survivors bring no items."
+  ja: "キラーは「呪術：破滅」が禁止され、サバイバーパークの禁止が最も多く、アイテムは持ち込めません。"
+
+team_constraints:
+  item_type_caps:
+    med_kit: 0
+    toolbox: 0
+    flashlight: 0
+    firecracker: 0
+
+killer:
+  perks:
+    blacklist:
+      - hex_ruin
+
+survivor:
+  perks:
+    blacklist:
+      - adrenaline
+      - bada_bada_boom
+      - balanced_landing
+      - botany_knowledge
+      - buckle_up
+      - champion_of_light
+      - chemical_trap
+      - clean_break
+      - slug: dead_hard
+        except:
+          - killer: the_wraith
+      - deliverance
+      - desperate_measures
+      - do_no_harm
+      - dramaturgy
+      - duty_of_care
+      - empathic_connection
+      - eyes_of_belmont
+      - finesse
+      - five_moves_ahead
+      - flow_state
+      - for_the_people
+      - hope
+      - inner_focus
+      - inner_strength
+      - leader
+      - lightweight
+      - lithe
+      - made_for_this
+      - no_one_left_behind
+      - overcome
+      - plot_twist
+      - premonition
+      - rapid_response
+      - reactive_healing
+      - resilience
+      - road_life
+      - rookie_spirit
+      - second_wind
+      - self_care
+      - smash_hit
+      - solidarity
+      - spine_chill
+      - sprint_burst
+      - strength_in_shadows
+      - tenacity
+      - unbreakable
+      - vigil
+      - we_ll_make_it
+      - will_to_live

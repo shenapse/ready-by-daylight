@@ -1,90 +1,184 @@
 # Restrictions for every match. Group and killer files add their own, and a single ban is enough to
-# prohibit something. To lift a ban below for some killers, record an exception on the ban itself.
-# Power add-ons are the exception: only group and killer files can restrict them.
+# prohibit something. Power add-ons are the exception: only group and killer files can restrict them.
 
 notes:
-  en: "Both teams submit builds 10 minutes before the match. Perks may not repeat within the Survivor team unless an exception is listed."
-  ja: "両チームは試合開始10分前までにビルドを提出してください。例外として明記されたものを除き、サバイバーチーム内でのパークの重複は禁止です。"
+  en: "Each perk is allowed only once per team. Every killer is in a tier, and a killer's rules are the general rules, its tier's rules and its own killer channel's rules together."
+  ja: "同じパークはチーム内で1つまでです。すべてのキラーはいずれかのティアに属し、一般ルール、ティアのルール、キラー個別のルールがすべて適用されます。"
 
 team_constraints:
-  max_perk_repetition: 1         # Encourages four distinct roles
-  perk_repetition_overrides:
-    borrowed_time: 2             # Safe unhooks matter more than variety
+  max_perk_repetition: 1         # Each perk once per team
   item_type_caps:
-    med_kit: 2
-    toolbox: 1                   # Two toolboxes make the early game too short
-    flashlight: 2                # Killer files can tighten this further
+    med_kit: 1
+    toolbox: 1
+    flashlight: 1
+    firecracker: 1
     key: 0
     map: 0
-    firecracker: 0
 
 survivor:
   perks:
     blacklist:
-      # Second chances
-      - slug: adrenaline # Decides endgames on its own
-        except:
-          - killer: the_nurse
-      - slug: unbreakable
-        except:
-          - group: s-tier         # Counterplay to slugging by highly mobile killers
-      - slug: deliverance
-        except:
-          - killer: the_nurse    # Compensates for early double downs
-      - slug: off_the_record
-        except:
-          - group: s-tier
-          - killer: the_spirit   # A fair answer to phasing
-      # Tempo
+      - a_place_for_us
+      - ace_in_the_hole
+      - alert
+      - apocalyptic_ingenuity
+      - appraisal
+      - autodidact
+      - babysitter
+      - background_player
+      - bardic_inspiration
+      - blast_mine
+      - blood_rush
+      - boon_circle_of_healing
+      - boon_dark_theory
+      - boon_exponential
+      - boon_illumination
+      - boon_shadow_step
+      - borrowed_time
+      - bound_by_obsession
+      - breakdown
+      - breakout
+      - built_to_last
+      - camaraderie
+      - change_of_plan
+      - clairvoyance
+      - come_and_get_me
+      - conviction
+      - dark_sense
+      - down_to_the_last
+      - extrasensory_perception
+      - fast_track
+      - fogwise
+      - friendly_competition
+      - ghost_notes
+      - hardened
+      - hyperfocus
+      - invocation_treacherous_crows
+      - invocation_weaving_spiders
+      - kindred
+      - last_stand
+      - left_behind
+      - lightweight
+      - low_profile
+      - lucky_break
+      - moment_of_glory
+      - off_the_record
+      - one_two_three_four
+      - overzealous
+      - pharmacy
+      - plunderer_s_instinct
+      - poised
+      - potential_energy
+      - power_struggle
+      - prove_thyself
+      - quick_gambit
+      - reassurance
+      - resurgence
+      - scavenger
+      - scene_partner
+      - self_preservation
+      - shoulder_the_burden
+      - slippery_meat
+      - small_game
+      - soul_guard
+      - specialist
+      - stake_out
+      - still_sight
       - streetwise
-      - lithe
+      - teamwork_full_circuit
+      - teamwork_power_of_two
+      - teamwork_soft_spoken
+      - teamwork_throw_down
+      - teamwork_toughen_up
+      - this_is_not_happening
+      - troubleshooter
+      - up_the_ante
+      - wake_up
+      - we_re_gonna_live_forever
+      - we_see_you
+      - wicked
+      - wiretap
+      - iron_will
   combo_perks_ban:
-    - [for_the_people, buckle_up]          # Instant pick-up with Endurance
-    - [decisive_strike, dead_hard]
-  team_combo_perks_ban:
-    - [prove_thyself, hyperfocus]          # Generator speed stacks across players
+    # Illegal together on the same survivor
+    - [parental_guidance, will_to_live]
+    - [plot_twist, will_to_live]
   items:
     whitelist:
-      - camping_aid_kit
-      - first_aid_kit
-      - worn_out_tools
-      - flashlight
-    except:
-      - slug: emergency_med_kit  # Extra healing against the strongest killers
-        group: s-tier
+      - ranger_med_kit           # Purple Med-Kit
+      - commodious_toolbox       # Green Toolbox
+      - sport_flashlight         # Blue Flashlight
+      - chinese_firecracker
+  # Med-Kits: Gel Dressings (pink) and Bandages (brown) only. Toolboxes and Flashlights: brown add-ons only.
   item_addons:
-    ban_rarities: [very_rare, ultra_rare]
+    ban_rarities:
+      - uncommon
+      - rare
+      - very_rare
+      - rarity: ultra_rare
+        except:
+          - slug: gel_dressings
     blacklist:
-      - styptic_agent
-      - gel_dressings
-      - anti_hemorrhagic_syringe
-      - brand_new_part
+      - rubber_gloves
+      - butterfly_tape
   offerings:
     whitelist:
+      - vigo_s_shroud
       - annotated_blueprint
       - bloodied_blueprint
       - torn_blueprint
-      - vigo_s_blueprint
 
 killer:
   perks:
     blacklist:
+      - alien_instinct
+      - a_nurse_s_calling
+      - awakened_awareness
+      - barbecue_and_chili
+      - batteries_included
+      - bitter_murmur
+      - coup_de_grace
+      - darkness_revealed
+      - dead_man_s_switch
+      - deerstalker
+      - discordance
+      - dissolution
+      - forced_hesitation
+      - friends_til_the_end
+      - gearhead
+      - genetic_limits
+      - hex_blood_favour
+      - hex_devour_hope
+      - hex_face_the_darkness
+      - hex_haunted_ground
+      - hex_hive_mind
       - hex_no_one_escapes_death
-      - slug: corrupt_intervention   # Three-generator setups from the first minute
-        except:
-          - group: c-tier
-      - slug: deadlock
-        except:
-          - group: b-tier
-          - group: c-tier
-  # Weaker killers may pair their regression perks.
-  combo_perks_ban:
-    - perks: [scourge_hook_pain_resonance, grim_embrace]
-      except:
-        - group: c-tier
-    - perks: [pop_goes_the_weasel, eruption]
-      except:
-        - group: c-tier
+      - hex_pentimento
+      - hex_retribution
+      - hex_thrill_of_the_hunt
+      - hex_wretched_fate
+      - hoarder
+      - hubris
+      - human_greed
+      - languid_touch
+      - lethal_pursuer
+      - mindbreaker
+      - none_are_free
+      - no_way_out
+      - nowhere_to_hide
+      - phantom_fear
+      - predator
+      - rancor
+      - scourge_hook_floods_of_rage
+      - scourge_hook_hangman_s_trick
+      - see_how_they_run
+      - shattered_hope
+      - spies_from_the_shadows
+      - starstruck
+      - thwack
+      - ultimate_weapon
+      - wandering_eye
+      - zanshin_tactics
   offerings:
     whitelist:
-      - sacrificial_ward
+      - cut_coin

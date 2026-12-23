@@ -120,8 +120,8 @@ describe('rule views', () => {
   });
 
   it('shows combination bans and the pool without controls', () => {
-    const combos = render(createElement(ComboSection, { ruleset, locale: 'en', killer, ...names }));
-    expect(combos).toContain('general.yaml');
+    const combos = render(createElement(ComboSection, { ruleset, locale: 'en', killer: ruleset.killers.the_nurse!, ...names }));
+    expect(combos).toContain('groups/tier-1.yaml');
     expect(combos).not.toMatch(/<(button|input|select)/);
 
     const pool = render(createElement(PoolSection, { ruleset, locale: 'en' }));
@@ -131,12 +131,11 @@ describe('rule views', () => {
     expect(pool.match(/<select/g)).toHaveLength(1);
   });
 
-  it('lists the combination bans of a matchup with the exception that lifts them', () => {
-    const nurse = comboEntries(ruleset, ruleset.killers.the_nurse!);
-    const team = nurse.find((entry) => entry.kind === 'survivor_team')!;
-    expect(team).toMatchObject({ file: 'general.yaml', perks: ['prove_thyself', 'hyperfocus'] });
-    expect(team.exemptBy).toBeUndefined();
-    const trapper = comboEntries(ruleset, ruleset.killers.the_trapper!);
-    expect(trapper.find((entry) => entry.exemptBy)).toMatchObject({ kind: 'killer', exemptBy: { group: 'c-tier' } });
+  it('lists the combination bans of a matchup, with the file that sets them', () => {
+    const nurse = comboEntries(ruleset, ruleset.killers.the_nurse!).filter((entry) => entry.kind === 'killer');
+    expect(nurse).toHaveLength(1);
+    expect(nurse[0]).toMatchObject({ kind: 'killer', file: 'groups/tier-1.yaml', perks: ['eruption', 'pop_goes_the_weasel'] });
+    expect(nurse[0]!.exemptBy).toBeUndefined();
+    expect(comboEntries(ruleset, ruleset.killers.the_wraith!).filter((entry) => entry.kind === 'killer')).toEqual([]);
   });
 });

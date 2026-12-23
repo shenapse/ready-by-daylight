@@ -15,11 +15,12 @@ export const DEMO_WORKSPACE_LABEL = 'examples/sample-league';
 
 /** What the example instruction asks for. The edited files are fixed in `mcpExample/`. */
 export const DEMO_EXAMPLE = {
-  /** Banned by the General rules; the edit records an exception for one killer. */
-  allowedPerk: 'adrenaline',
-  allowedAgainst: 'the_nurse',
+  /** Banned by the Tier 5 rules; the edit records an exception for one killer. */
+  allowedPerk: 'dead_hard',
+  allowedAgainst: 'the_wraith',
+  allowedGroup: 'tier-5',
   /** The edit bans it in the General rules. */
-  bannedPerk: 'lithe',
+  bannedPerk: 'iron_will',
 } as const;
 
 export interface DemoFiles {

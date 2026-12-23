@@ -513,7 +513,7 @@
   "sandbox.demo.intro": "ルールの変更は MCP 経由で LLM エージェントに頼み、結果をこのような画面で確認します。",
   "sandbox.demo.body": "下に表示しているのは、サンプル大会のルールに対する変更例です。閲覧専用で、AI には接続していません。保存や公開もされません。ログインもインストールも不要です。",
   "sandbox.demo.exampleHeading": "MCP で接続したエージェントへの指示の例",
-  "sandbox.demo.exampleInstruction": "「全体ルールで、『{{allowed}}』を{{killer}}との対戦でだけ許可し、『{{banned}}』はすべての試合で禁止してください。ほかは変えないでください。」",
+  "sandbox.demo.exampleInstruction": "「ティア5のルールで、『{{allowed}}』を{{killer}}との対戦でだけ許可してください。全体ルールでは、『{{banned}}』をすべての試合で禁止してください。ほかは変えないでください。」",
   "sandbox.demo.exampleNote": "結果はあらかじめ用意したものです。以下のタブには変更後のルールを表示し、変更差分では元のサンプルと比較しています。",
   "sandbox.demo.showChanges": "変更内容を見る",
   "sandbox.demo.diffIntro": "変更例を適用した後のサンプル大会を、元のサンプルと比較しています。",

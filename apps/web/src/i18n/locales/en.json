@@ -513,7 +513,7 @@
   "sandbox.demo.intro": "Ask an LLM agent for changes through MCP, and review the result in a view like this.",
   "sandbox.demo.body": "Below is one example edit to a sample league. The demo is read-only: no AI is connected, and nothing is saved or published. No login or install needed.",
   "sandbox.demo.exampleHeading": "Example instruction to an agent connected through MCP",
-  "sandbox.demo.exampleInstruction": "“In the general rules, allow {{allowed}} against {{killer}} only, and ban {{banned}} in every match. Leave everything else as it is.”",
+  "sandbox.demo.exampleInstruction": "“In the Tier 5 rules, allow {{allowed}} against {{killer}} only. In the general rules, ban {{banned}} in every match. Leave everything else as it is.”",
   "sandbox.demo.exampleNote": "The result was prepared in advance. The tabs below show the league after this edit; the diff compares it with the original sample.",
   "sandbox.demo.showChanges": "See what changed",
   "sandbox.demo.diffIntro": "The sample league after the example edit, compared with the original sample.",
