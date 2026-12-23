@@ -18,7 +18,10 @@ import {
   writeWorkspaceToDisk,
 } from '../src/index.js';
 
-const SAMPLE = fileURLToPath(new URL('../../../examples/sample-league', import.meta.url));
+// A league of this app's own, with the rules these tests walk through. examples/sample-league is the
+// league shown to visitors, and has its own tests.
+const SAMPLE = fileURLToPath(new URL('./league', import.meta.url));
+const EXAMPLE = fileURLToPath(new URL('../../../examples/sample-league', import.meta.url));
 
 let temp: string;
 let dir: string;
@@ -92,6 +95,12 @@ describe('SandboxWorkspaceManager', () => {
     expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [] });
     expect(snapshot.lastGoodRuleset?.slug).toBe('sample-league');
     expect(snapshot.baselineRuleset).toBe(snapshot.lastGoodRuleset);
+  });
+
+  it('loads the bundled example league without problems', async () => {
+    const { snapshot } = await openManager(EXAMPLE);
+    expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [] });
+    expect(snapshot.lastGoodRuleset).toMatchObject({ slug: 'sample-league', catalogVersion: '2026.9.30' });
   });
 
   it('keeps the last good ruleset while the files have errors', async () => {
@@ -298,7 +307,7 @@ describe('MCP', () => {
   it('explains which file decided each rule for the Nurse', async () => {
     const nurse = await call('explain_killer_rules', {
       killerSlug: 'the_nurse',
-      entitySlugs: ['unbreakable', 'deliverance', 'adrenaline', 'deadlock', 'coal_tower', 'dead_hrd'],
+      entitySlugs: ['unbreakable', 'deliverance', 'adrenaline', 'no_holds_barred', 'coal_tower_1', 'dead_hrd'],
     });
     expect(nurse).toMatchObject({
       status: 'allowed',
@@ -326,8 +335,8 @@ describe('MCP', () => {
       status: 'banned',
       provenance: { file: 'general.yaml', reason: { organizerText: 'Decides endgames on its own' } },
     });
-    expect(nurse.rules.killer_perks.entities[0]).toMatchObject({ slug: 'deadlock', status: 'banned' });
-    expect(nurse.rules.maps.entities[0]).toMatchObject({ slug: 'coal_tower', status: 'allowed' });
+    expect(nurse.rules.killer_perks.entities[0]).toMatchObject({ slug: 'no_holds_barred', status: 'banned' });
+    expect(nurse.rules.maps.entities[0]).toMatchObject({ slug: 'coal_tower_1', status: 'allowed' });
     expect(nurse.unmatchedEntities).toMatchObject([
       { slug: 'dead_hrd', suggestions: expect.arrayContaining(['dead_hard']) },
     ]);
@@ -587,7 +596,7 @@ describe('HTTP server', () => {
     expect(explained.maps.allowed).toHaveLength(2);
     expect((await app.request('/api/sandbox/explain/nobody')).status).toBe(404);
 
-    const build = { mode: 'solo_killer', killer: { killerSlug: 'the_nurse', perks: ['deadlock'], addons: [] } };
+    const build = { mode: 'solo_killer', killer: { killerSlug: 'the_nurse', perks: ['no_holds_barred'], addons: [] } };
     expect(await (await app.request('/api/sandbox/check-build', post({ build }))).json()).toMatchObject({
       isValid: false,
       violations: [{ code: 'perk_banned' }],
@@ -907,13 +916,13 @@ describe('rbd CLI', () => {
         method: 'tools/call',
         params: {
           name: 'mutate_combo_rule',
-          arguments: { scope: { kind: 'group', groupSlug: 'c-tier' }, role: 'killer', action: 'add', combo: ['deadlock', 'eruption'] },
+          arguments: { scope: { kind: 'group', groupSlug: 'c-tier' }, role: 'killer', action: 'add', combo: ['no_holds_barred', 'eruption'] },
         },
       },
       manager,
     );
     expect((await rbd('review', SAMPLE, dir)).stdout).toMatch(
-      /Combination bans added \(1\)\n  - Killer combination: .*\[deadlock\+eruption\] banned \(against The Trapper, The Wraith\)\n    Banned by groups\/c-tier.yaml killer.combo_perks_ban/,
+      /Combination bans added \(1\)\n  - Killer combination: .*\[eruption\+no_holds_barred\] banned \(against The Trapper, The Wraith\)\n    Banned by groups\/c-tier.yaml killer.combo_perks_ban/,
     );
     expect((await rbd('review', SAMPLE, dir)).stdout).toMatch(
       /Restrictions relaxed: team limits loosened \(1\)\n  - Items per team of type med_kit: 2 -> 3 \(against .*without an opponent\)\n    Now set by general.yaml team_constraints.item_type_caps.med_kit/,

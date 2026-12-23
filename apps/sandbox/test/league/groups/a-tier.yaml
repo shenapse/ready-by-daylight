@@ -1,0 +1,11 @@
+group: a-tier
+notes:
+  en: "Only one of the two strongest regression perks is available."
+  ja: "最も強力な後退パーク2種のうち、使用できるのは1種のみです。"
+
+killer:
+  perks:
+    blacklist:
+      - scourge_hook_pain_resonance
+  power_addons:
+    ban_rarities: [very_rare, ultra_rare]

@@ -1,0 +1,13 @@
+killer: the_spirit
+notes:
+  en: "Iron Will and Off the Record are the intended counters, so neither is restricted here."
+  ja: "対抗策として「鋼の意思」と「オフレコ」の使用を認めます。"
+
+maps:
+  - family_residence
+  - sanctum_of_wrath
+
+# Off the Record is allowed against The Spirit by an exception on the general ban.
+
+killer_combo_perks_ban:
+  - [hex_ruin, hex_undying]

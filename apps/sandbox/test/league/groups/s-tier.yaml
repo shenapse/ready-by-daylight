@@ -1,0 +1,16 @@
+group: s-tier
+notes:
+  en: "Killers lose their strongest slowdown perks, and Survivors get two extra safety nets."
+  ja: "キラーは強力な遅延パークを使用できません。サバイバーには追加の保険が認められます。"
+
+# Unbreakable, Off the Record and the Emergency Med-Kit are allowed by exceptions recorded on the
+# general rules that ban them.
+
+killer:
+  perks:
+    blacklist:
+      - scourge_hook_pain_resonance
+      - grim_embrace
+      - pop_goes_the_weasel
+  power_addons:
+    ban_rarities: [very_rare, ultra_rare]
