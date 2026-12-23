@@ -84,6 +84,8 @@
   "crafter.slot.selectItemFirst": "Equip an item first",
   "crafter.slot.displaySize": "Slot size",
   "crafter.slot.violation": "Rule violation",
+  "crafter.notes.heading": "Organizer notes",
+  "crafter.notes.none": "No notes apply to this matchup.",
   "crafter.swap.toggle": "Swap slots",
   "crafter.swap.dragHint": "Swap two slots with a tap on each. With a mouse, you can also drag a slot at any time.",
   "crafter.swap.pickSource": "Choose the slot to move.",

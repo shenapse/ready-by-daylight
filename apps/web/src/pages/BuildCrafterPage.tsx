@@ -28,6 +28,7 @@ import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
+import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
@@ -67,6 +68,7 @@ import {
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
+import { getOrganizerNotes, hasOrganizerNotes } from '../lib/organizerNotes';
 import {
   loadRecentEvents,
   loadRecentRulesets,
@@ -642,6 +644,14 @@ export function BuildCrafterPage(): React.JSX.Element {
   );
 
   const opponentSlug = getRuleKillerSlug(build);
+  // Null when the ruleset has no notes at all, or its organizer keeps them on the rules page.
+  const notes = useMemo(
+    () =>
+      activeRuleset?.visibility.showNotesInCrafter && hasOrganizerNotes(activeRuleset, gameLocale)
+        ? getOrganizerNotes(activeRuleset, opponentSlug, gameLocale)
+        : null,
+    [activeRuleset, opponentSlug, gameLocale],
+  );
   const opponent: SlotContent | null = opponentSlug
     ? {
         category: 'killer',
@@ -1051,88 +1061,95 @@ export function BuildCrafterPage(): React.JSX.Element {
       )}
 
       {/* Main Loadout Area */}
-      <div
-        {...areaProps}
-        className={`space-y-4 ${dragging ? 'cursor-grabbing select-none' : ''}`}
-        style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
-      >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
-          {swap.active && (
-            <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
-              {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
-            </p>
-          )}
-          <button
-            type="button"
-            aria-pressed={swap.active}
-            title={t('crafter.swap.dragHint')}
-            onClick={toggleSwap}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-              swap.active
-                ? 'border-sky-500/70 bg-sky-900/60 text-sky-100'
-                : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:text-white'
-            }`}
-          >
-            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-            {t('crafter.swap.toggle')}
-          </button>
-          <EntityViewSwitch view={entityView} onChange={setEntityView} />
-          <DisplaySizeSlider
-            label={t('crafter.slot.displaySize')}
-            scale={loadoutScale}
-            onChange={(next) => {
-              setLoadoutScale(next);
-              saveDisplayScale('loadout', next);
-            }}
-          />
-        </div>
-
-        {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
-          <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <SlotButton
-              kind="character"
-              label={t('crafter.survivor.againstKiller')}
-              emptyLabel={t('crafter.survivor.anyKiller')}
-              content={opponent}
-              violations={getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT)}
-              onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+      <div className={notes ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]' : undefined}>
+        {notes && (
+          <div className="lg:col-start-2 lg:row-start-1">
+            <OrganizerNotes key={`${selectValue}:${opponentSlug ?? ''}`} notes={notes} />
+          </div>
+        )}
+        <div
+          {...areaProps}
+          className={`min-w-0 space-y-4 lg:col-start-1 lg:row-start-1 ${dragging ? 'cursor-grabbing select-none' : ''}`}
+          style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
+        >
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+            {swap.active && (
+              <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
+                {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
+              </p>
+            )}
+            <button
+              type="button"
+              aria-pressed={swap.active}
+              title={t('crafter.swap.dragHint')}
+              onClick={toggleSwap}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                swap.active
+                  ? 'border-sky-500/70 bg-sky-900/60 text-sky-100'
+                  : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:text-white'
+              }`}
+            >
+              <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+              {t('crafter.swap.toggle')}
+            </button>
+            <EntityViewSwitch view={entityView} onChange={setEntityView} />
+            <DisplaySizeSlider
+              label={t('crafter.slot.displaySize')}
+              scale={loadoutScale}
+              onChange={(next) => {
+                setLoadoutScale(next);
+                saveDisplayScale('loadout', next);
+              }}
             />
           </div>
-        )}
 
-        {build.mode === 'solo_killer' && (
-          <div
-            className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
-            style={
-              entityView === 'icons'
-                ? ({ '--icons-weight': 7, '--icons-overhead': '4.3125rem' } as React.CSSProperties)
-                : undefined
-            }
-          >
-            {renderCard({ role: 'killer' })}
-          </div>
-        )}
-        {build.mode === 'solo_survivor' && (
-          <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
-            {renderCard({ role: 'survivor', survivorIndex: 0 })}
-          </div>
-        )}
+          {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
+            <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
+              <SlotButton
+                kind="character"
+                label={t('crafter.survivor.againstKiller')}
+                emptyLabel={t('crafter.survivor.anyKiller')}
+                content={opponent}
+                violations={getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT)}
+                onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+              />
+            </div>
+          )}
 
-        {build.mode === 'survivor_squad' && (
-          <div
-            className={
-              entityView === 'icons'
-                ? 'loadout-solo-icons space-y-3 sm:space-y-4'
-                : 'loadout-solo space-y-3 sm:space-y-4'
-            }
-          >
-            {build.survivors.map((_, survivorIndex) => (
-              <React.Fragment key={survivorIndex}>
-                {renderCard({ role: 'survivor', survivorIndex })}
-              </React.Fragment>
-            ))}
-          </div>
-        )}
+          {build.mode === 'solo_killer' && (
+            <div
+              className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
+              style={
+                entityView === 'icons'
+                  ? ({ '--icons-weight': 7, '--icons-overhead': '4.3125rem' } as React.CSSProperties)
+                  : undefined
+              }
+            >
+              {renderCard({ role: 'killer' })}
+            </div>
+          )}
+          {build.mode === 'solo_survivor' && (
+            <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
+              {renderCard({ role: 'survivor', survivorIndex: 0 })}
+            </div>
+          )}
+
+          {build.mode === 'survivor_squad' && (
+            <div
+              className={
+                entityView === 'icons'
+                  ? 'loadout-solo-icons space-y-3 sm:space-y-4'
+                  : 'loadout-solo space-y-3 sm:space-y-4'
+              }
+            >
+              {build.survivors.map((_, survivorIndex) => (
+                <React.Fragment key={survivorIndex}>
+                  {renderCard({ role: 'survivor', survivorIndex })}
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {ghost}
 

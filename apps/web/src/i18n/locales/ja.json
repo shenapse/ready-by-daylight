@@ -84,6 +84,8 @@
   "crafter.slot.selectItemFirst": "先にアイテムを装備",
   "crafter.slot.displaySize": "スロットの大きさ",
   "crafter.slot.violation": "ルール違反",
+  "crafter.notes.heading": "主催者の注意事項",
+  "crafter.notes.none": "この対面に該当する注意事項はありません。",
   "crafter.swap.toggle": "入れ替え",
   "crafter.swap.dragHint": "2つのスロットを順に押して入れ替えます。マウスならいつでもドラッグで入れ替えられます。",
   "crafter.swap.pickSource": "動かすスロットを選んでください。",
