@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
-import { compareNames, RARITIES } from '@rbd/catalog';
+import { compareNames, RARITIES, type Rarity } from '@rbd/catalog';
 import {
   type ComboKind,
   type ExceptionTarget,
   type MutationScope,
   mutateEntityRule,
-  mutateKillerSettings,
   mutatePoolEntries,
+  mutateRarityBan,
   mutateRuleException,
   type PoolCategory,
+  RARITY_CATEGORIES,
   type RarityBan,
+  type RarityCategory,
   type RestrictionRef,
   type RuleCategory,
   type RuledCategory,
@@ -21,6 +23,7 @@ import { RULE_SIDES, type RuleSide, SIDE_CATEGORIES } from '../../../lib/project
 import type { FileMutation } from '../../../lib/projectDraft';
 import { type ChangeScope, type DraftChange, sameScope } from '../../../lib/draftChanges';
 import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolReasoned, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
+import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
 import { Button, Panel, StateText } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, useTargetLabel } from '../parts';
@@ -46,6 +49,8 @@ export const POOL_CATEGORY_OF: Record<RuledCategory, PoolCategory> = {
 };
 
 const GENERAL: MutationScope = { kind: 'general' };
+
+const hasRarities = (category: RuleCategory): category is RarityCategory => (RARITY_CATEGORIES as readonly RuleCategory[]).includes(category);
 
 /** The edits of rules, each named for the undo list. */
 export function useRuleEdits() {
@@ -401,7 +406,7 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
   return (
     <CategoryCard category={category} summary={scope.kind === 'killer' ? `${t('studio.killers.ownFile')}: ${summary(block)}` : summary(block)} actions={adds && <AddRules scope={scope} category={category} />}>
       <Unsaved match={(change) => inCategory(change, scope, category)} />
-      {scope.kind === 'killer' && category === 'killer_power_addons' && <RarityToggles killerSlug={scope.killerSlug} />}
+      {adds && hasRarities(category) && <RarityToggles scope={scope} category={category} />}
       {whitelist && (
         <div className="space-y-1.5">
           <p className="text-slate-400">{t('studio.onlyThese', { count: whitelist.length })}</p>
@@ -463,9 +468,12 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
       )}
       {block?.banRarities.map((ban) => (
         <div key={ban.rarity} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <StateText tone="bad" icon={Ban}>
-            {t('studio.rarityBanned', { rarity: t(`studio.rarity.${ban.rarity}`) })}
-          </StateText>
+          <span className="inline-flex items-center gap-1">
+            <StateText tone="bad" icon={Ban}>
+              {t('studio.rarityBanned', { rarity: t(`studio.rarity.${ban.rarity}`) })}
+            </StateText>
+            {hasRarities(category) && <LiftRarity scope={scope} category={category} rarity={ban.rarity} />}
+          </span>
           <ReasonEditor
             scope={scope}
             entry={{ kind: 'rarity', category, rarity: ban.rarity }}
@@ -480,33 +488,70 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
   );
 }
 
-/** Bans power add-ons of one killer by their rarity. */
-function RarityToggles({ killerSlug }: { killerSlug: string }): React.JSX.Element | null {
+/** Bans the add-ons of whole rarities, or lifts such a ban. */
+function useRarityToggle(scope: MutationScope, category: RarityCategory): (rarity: Rarity) => Promise<void> {
   const { t } = useI18n();
-  const { ruleset, editing, killerName } = usePreview();
+  const { ruleset, editing, nameOf } = usePreview();
+  const scopeLabel = useScopeLabel();
+  const listed = useNameList();
+  const confirm = useConfirm();
+  return async (rarity) => {
+    if (!editing) return;
+    const rules = rulesOfScope(ruleset, scope);
+    const ban = rules?.rules[category]?.banRarities.find((candidate) => candidate.rarity === rarity);
+    const action = ban ? 'unban' : 'ban';
+    const names = { scope: scopeLabel(scope), rarity: t(`studio.rarity.${rarity}`), category: categoryLabel(t, category) };
+    // Item add-ons of a rarity are many, and each is for every match of the file. A killer has only a few.
+    const slugs =
+      category === 'survivor_item_addons'
+        ? listableSlugs(ruleset, editing.catalog, scope, category).filter((slug) => {
+            const verdict = authoredVerdict(rules, category, slug);
+            return editing.catalog.itemAddons[slug]?.rarity === rarity && !verdict.banned && !ban?.except.some((exception) => exception.slug === slug && !exception.killer && !exception.group);
+          })
+        : [];
+    const effects: ConfirmEffect[] = [
+      ...(slugs.length > 0 ? [{ tone: ban ? ('good' as const) : ('bad' as const), text: t(`studio.edit.confirm.rarity.${action}`, { count: slugs.length, names: listed(slugs.map((slug) => nameOf(category, slug))) }) }] : []),
+      ...(ban && ban.except.length > 0 ? [{ text: t('studio.edit.confirm.rarity.exceptions', { count: ban.except.length }) }] : []),
+    ];
+    if (
+      effects.length > 0 &&
+      !(await confirm({
+        title: t(`studio.edit.confirm.rarity.${action}.title`, names),
+        body: ban ? t('studio.edit.confirm.rarity.note') : undefined,
+        effects,
+        confirm: t(ban ? 'studio.edit.unban' : 'studio.edit.ban'),
+        danger: !ban,
+      }))
+    )
+      return;
+    editing.apply(t(`studio.edit.did.rarity.${ban ? 'lift' : 'ban'}`, names), (files) => mutateRarityBan(files, { scope, category, action, rarities: [rarity] }, editing.catalog));
+  };
+}
+
+function RarityToggles({ scope, category }: { scope: MutationScope; category: RarityCategory }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing } = usePreview();
+  const toggle = useRarityToggle(scope, category);
   if (!editing) return null;
-  const rarities = (rulesOfScope(ruleset, { kind: 'killer', killerSlug })?.rules.killer_power_addons?.banRarities ?? []).map(({ rarity }) => rarity);
+  const banned = new Set((rulesOfScope(ruleset, scope)?.rules[category]?.banRarities ?? []).map(({ rarity }) => rarity));
+  const label = t('studio.edit.rarities', { category: categoryLabel(t, category) });
   return (
-    <div role="group" aria-label={t('studio.edit.rarities')} className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 font-semibold text-slate-300">{t('studio.edit.rarities')}</span>
-      {RARITIES.map((rarity) => {
-        const banned = rarities.includes(rarity);
-        return (
-          <ToggleChip
-            key={rarity}
-            pressed={banned}
-            onClick={() =>
-              editing.apply(t(`studio.edit.did.rarity.${banned ? 'lift' : 'ban'}`, { name: killerName(killerSlug), rarity: t(`studio.rarity.${rarity}`) }), (files) =>
-                mutateKillerSettings(files, killerSlug, { [banned ? 'removePowerAddonBanRarities' : 'addPowerAddonBanRarities']: [rarity] }, editing.catalog),
-              )
-            }
-          >
-            {t(`studio.rarity.${rarity}`)}
-          </ToggleChip>
-        );
-      })}
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+      <span className="mr-1 font-semibold text-slate-300">{label}</span>
+      {RARITIES.map((rarity) => (
+        <ToggleChip key={rarity} pressed={banned.has(rarity)} onClick={() => void toggle(rarity)}>
+          {t(`studio.rarity.${rarity}`)}
+        </ToggleChip>
+      ))}
     </div>
   );
+}
+
+/** Lifts the ban of a rarity where it is listed. */
+function LiftRarity({ scope, category, rarity }: { scope: MutationScope; category: RarityCategory; rarity: Rarity }): React.JSX.Element {
+  const { t } = useI18n();
+  const toggle = useRarityToggle(scope, category);
+  return <RemoveButton label={t('studio.edit.liftBan', { name: t(`studio.rarity.${rarity}`) })} onClick={() => void toggle(rarity)} />;
 }
 
 /** Adds entries to the list one file uses for a category: bans, or what a whitelist allows. */

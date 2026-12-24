@@ -16,6 +16,7 @@ import {
   mutateKillerSettings,
   mutatePoolCutoff,
   mutatePoolEntries,
+  mutateRarityBan,
   mutateReason,
   mutateRuleException,
   mutateRuleList,
@@ -191,7 +192,8 @@ describe('a draft', () => {
   });
 
   it('keeps the rarities and exclusive groups that somebody else set meanwhile', () => {
-    const rarity = (value: 'very_rare' | 'ultra_rare'): FileMutation => (files) => mutateKillerSettings(files, 'the_nurse', { addPowerAddonBanRarities: [value] });
+    const rarity = (value: 'very_rare' | 'ultra_rare'): FileMutation => (files) =>
+      mutateRarityBan(files, { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'killer_power_addons', action: 'ban', rarities: [value] });
     const start = ['x', 'y', 'z'].reduce<BalancingFileMap>((files, groupSlug) => mutateGroup(files, { groupSlug, action: 'create' }), base);
     const exclude = (other: string): FileMutation => (files) => mutateGroup(files, { groupSlug: 'x', action: 'update', exclusiveWith: { add: [other] } });
     const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), rarity('very_rare'), exclude('y')), exclude('z')(rarity('ultra_rare')(start)), 8);
@@ -884,7 +886,7 @@ describe('the preview in Edit Mode', () => {
     expect(groups).toContain(text('studio.edit.groupHeading'));
     const killer = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section });
     for (const key of ['studio.edit.antiFacecamp', 'studio.edit.notes.add']) expect(killer()).toContain(text(key));
-    expect(killer('killer')).toContain(text('studio.edit.rarities'));
+    expect(killer('killer')).toContain(text('studio.edit.rarities', { category: text('explorer.category.killer_power_addons') }));
     for (const side of RULE_SIDES) {
       for (const category of SIDE_CATEGORIES[side]) expect(killer(side)).toContain(`<section aria-label="${text(`explorer.category.${category}`)}"`);
     }
@@ -990,6 +992,23 @@ describe('the preview in Edit Mode', () => {
     expect(killer).toContain(nurse);
     expect(killer).toContain('Not this time');
     expect(page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
+  });
+
+  it('bans whole rarities of item add-ons in every file, and lifts them where they are listed', () => {
+    const toggles = `aria-label="${text('studio.edit.rarities', { category: text('explorer.category.survivor_item_addons') })}"`;
+    const lift = (rarity: string) => `aria-label="${text('studio.edit.liftBan', { name: text(`studio.rarity.${rarity}`) })}"`;
+    const overview = page({});
+    expect(overview).toContain(toggles);
+    expect(overview).toContain(lift('uncommon'));
+    expect(overview).not.toContain(lift('common'));
+    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(toggles);
+    expect(page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' })).toContain(toggles);
+    // Power add-ons in a group's file can only be lifted.
+    const power = text('studio.edit.rarities', { category: text('explorer.category.killer_power_addons') });
+    const files = mutateRarityBan(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', rarities: ['event'] });
+    const group = page({ tab: 'groups', group: 'tier-1' }, files);
+    expect(group).toContain(lift('event'));
+    expect(group).not.toContain(power);
   });
 
   it('offers to delete a group, and says that one is gone', () => {

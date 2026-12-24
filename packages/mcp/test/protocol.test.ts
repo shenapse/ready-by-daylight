@@ -107,6 +107,85 @@ describe('@rbd/mcp', () => {
     expect(workspace.files()).toEqual(before);
   });
 
+  describe('single entries, reasons and groups', () => {
+    const open = (files = createStarterWorkspace({ slug: 'memo' })) => {
+      const workspace = memoryWorkspace(files);
+      const call = async (name: string, args: unknown) => {
+        const { result } = await rpc(workspace, 'tools/call', { name, arguments: args });
+        return result.isError ? { error: result.content[0].text as string } : JSON.parse(result.content[0].text);
+      };
+      return { workspace, call };
+    };
+    const general = { kind: 'general' };
+
+    it('changes entries of the pool one by one and reports both kinds of list', async () => {
+      const { workspace, call } = open();
+      expect(await call('mutate_pool_entries', { add: { disabledKillers: ['the_twins', 'the_pig'], includePerks: ['dead_hard'] } })).toMatchObject({ ok: true, changedFiles: ['pool.yaml'] });
+      expect(await call('mutate_pool_entries', { add: { disabledKillers: ['the_nurse'] }, remove: { disabledKillers: ['the_pig'] } })).toMatchObject({ ok: true });
+      const { pool } = (await call('workspace_status', {})).ruleset;
+      expect(pool.disabled.killers).toEqual(expect.arrayContaining(['the_twins', 'the_nurse']));
+      expect(pool.disabled.killers).not.toContain('the_pig');
+      expect(pool.included.perks).toContain('dead_hard');
+      const before = workspace.files();
+      expect(await call('mutate_pool_entries', { add: { disabledKiller: ['the_pig'] } })).toHaveProperty('error');
+      expect(await call('mutate_pool_entries', { add: { disabledKillers: ['the_pigg'] } })).toHaveProperty('error');
+      expect(workspace.files()).toEqual(before);
+    });
+
+    it('gives reasons to several entries of a file at once, or to none', async () => {
+      const { workspace, call } = open();
+      await call('mutate_entity_rule', { scope: general, category: 'survivor_perks', action: 'ban', slugs: ['dead_hard', 'lithe'] });
+      const reason = (slug: string, text: string | null) => ({ entry: { kind: 'entry', category: 'survivor_perks', slug }, reason: text });
+      expect(await call('mutate_reasons', { scope: general, reasons: [reason('dead_hard', 'Too strong'), reason('lithe', 'Too fast')] })).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+      expect(workspace.files()['general.yaml']).toMatch(/- dead_hard # Too strong\n[^]*- lithe # Too fast\n/);
+      // Untrusted text stays marked as such.
+      const explained = await call('explain_killer_rules', { killerSlug: 'the_nurse', category: 'survivor_perks', entitySlugs: ['dead_hard'] });
+      expect(JSON.stringify(explained)).toContain('{"organizerText":"Too strong"}');
+
+      const before = workspace.files();
+      expect(await call('mutate_reasons', { scope: general, reasons: [reason('dead_hard', 'New'), reason('hope', 'Not banned')] })).toHaveProperty('error');
+      expect(workspace.files()).toEqual(before);
+      expect(await call('mutate_reasons', { scope: general, reasons: [reason('lithe', null)] })).toMatchObject({ ok: true });
+      expect(workspace.files()['general.yaml']).not.toContain('Too fast');
+
+      await call('mutate_pool_entries', { add: { disabledKillers: ['the_twins'] } });
+      await call('mutate_reasons', { scope: { kind: 'pool' }, reasons: [{ entry: { kind: 'pool', list: 'disabledKillers', slug: 'the_twins' }, reason: 'Unstable' }] });
+      expect(workspace.files()['pool.yaml']).toContain('- the_twins # Unstable');
+    });
+
+    it('bans rarities and sets the general notes', async () => {
+      const { workspace, call } = open();
+      const ban = (action: 'ban' | 'unban', rarities: string[], scope: object = general, category = 'survivor_item_addons') => call('mutate_rarity_ban', { scope, category, action, rarities });
+      expect(await ban('ban', ['uncommon', 'rare'])).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+      const banned = compileRuleset(workspace.files()).ruleset!.general.rules.survivor_item_addons!.banRarities.map(({ rarity }) => rarity);
+      expect(banned).toEqual(expect.arrayContaining(['uncommon', 'rare']));
+      await ban('unban', ['uncommon']);
+      expect(compileRuleset(workspace.files()).ruleset!.general.rules.survivor_item_addons!.banRarities.map(({ rarity }) => rarity)).toEqual(banned.filter((rarity) => rarity !== 'uncommon'));
+      expect(await ban('ban', ['rare'], general, 'killer_power_addons')).toHaveProperty('error');
+      expect(await ban('ban', ['rare'], { kind: 'killer', killerSlug: 'the_nurse' }, 'killer_power_addons')).toMatchObject({ ok: true, changedFiles: ['killers/the_nurse.yaml'] });
+
+      expect(await call('mutate_general_notes', { notes: { en: 'Be on time', ja: '時間厳守' } })).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+      expect(compileRuleset(workspace.files()).ruleset!.general.notes).toEqual({ en: 'Be on time', ja: '時間厳守' });
+      expect(await call('mutate_general_notes', {})).toHaveProperty('error');
+    });
+
+    it('deletes a group only once that is confirmed', async () => {
+      const { workspace, call } = open();
+      const start = workspace.files();
+      const preview = await call('mutate_group_delete', { groupSlug: 's-tier' });
+      expect(preview).toMatchObject({ deleted: false, wouldChange: expect.arrayContaining(['groups/assignment.yaml', 'groups/s-tier.yaml']) });
+      const group = compileRuleset(start).ruleset!.groups.find(({ slug }) => slug === 's-tier')!;
+      expect(preview.wouldDelete.killers).toEqual(group.killerSlugs);
+      expect(preview.wouldDelete.rules).toBeGreaterThan(0);
+      expect(workspace.files()).toEqual(start);
+      expect(await call('mutate_group_delete', { groupSlug: 's-teir' })).toHaveProperty('error');
+
+      expect(await call('mutate_group_delete', { groupSlug: 's-tier', confirm: true })).toMatchObject({ ok: true, changedFiles: preview.wouldChange });
+      expect(workspace.files()).not.toHaveProperty('groups/s-tier.yaml');
+      expect(compileRuleset(workspace.files()).ruleset!.groups.map(({ slug }) => slug)).not.toContain('s-tier');
+    });
+  });
+
   it('hides and refuses mutations for a read-only profile', async () => {
     const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
     const init = await rpc(workspace, 'initialize', { protocolVersion: '2025-06-18' }, READ_ONLY);

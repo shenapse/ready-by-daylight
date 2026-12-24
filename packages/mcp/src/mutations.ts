@@ -1,30 +1,40 @@
 import { ITEM_TYPES, RARITIES } from '@rbd/catalog';
 import {
   type BalancingFileMap,
+  COMBO_KINDS,
   type ComboRuleMutation,
+  deleteGroup,
+  groupContents,
   mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
+  mutateGeneralNotes,
   mutateGroup,
   mutateKillerGroups,
   mutateKillerSettings,
   mutatePoolCutoff,
+  mutatePoolEntries,
+  mutateRarityBan,
+  mutateReason,
   mutateRuleException,
   mutateRuleList,
   mutateTeamConstraints,
+  RARITY_CATEGORIES,
   RULE_CATEGORIES,
+  TEXT_LIMITS,
 } from '@rbd/core';
 import { z } from 'zod/v4';
 import { parseInput, SandboxError } from './errors.js';
 import { diagnosticsSummary } from './queries.js';
-import type { McpWorkspace } from './workspace.js';
+import { changedPaths, type McpWorkspace, type WorkspaceSnapshot } from './workspace.js';
 
+const scopes = [
+  z.strictObject({ kind: z.literal('general') }),
+  z.strictObject({ kind: z.literal('group'), groupSlug: z.string() }),
+  z.strictObject({ kind: z.literal('killer'), killerSlug: z.string() }),
+] as const;
 const scope = z
-  .discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('general') }),
-    z.strictObject({ kind: z.literal('group'), groupSlug: z.string() }),
-    z.strictObject({ kind: z.literal('killer'), killerSlug: z.string() }),
-  ])
+  .discriminatedUnion('kind', scopes)
   .describe(
     'Which file to edit: general.yaml, one group, or one killer. Every scope that applies to a matchup must allow an entity; one ban is enough to prohibit it. Only exceptions recorded on a restriction lift it.',
   );
@@ -40,12 +50,42 @@ const mapList = [
   z.strictObject({ whitelist: slugs.describe('The only maps let through. [] rules out every map.') }),
   z.strictObject({ blacklist: slugs.describe('The maps ruled out. [] restricts nothing.') }),
 ] as const;
+/** Every list of `pool.yaml` but the one of maps, which has more than one form. */
+const POOL_ENTRY_LISTS = [
+  'excludeChapters',
+  'disabledKillers',
+  'disabledPerks',
+  'disabledItems',
+  'disabledAddons',
+  'disabledOfferings',
+  'includeKillers',
+  'includePerks',
+  'includeItems',
+  'includeAddons',
+  'includeOfferings',
+  'includeMaps',
+] as const;
+const poolEntries = z.strictObject({
+  ...(Object.fromEntries(POOL_ENTRY_LISTS.map((list) => [list, slugs.optional()])) as Record<(typeof POOL_ENTRY_LISTS)[number], z.ZodOptional<typeof slugs>>),
+  disabledMaps: slugs.optional().describe('Follows the kind of list the file uses: next to a maps whitelist, adding a map here takes it off that list, and removing one puts it there.'),
+});
+const reasonedEntry = z.discriminatedUnion('kind', [
+  z
+    .strictObject({ kind: z.literal('entry'), category: z.enum([...RULE_CATEGORIES, 'maps']), slug: z.string() })
+    .describe('An entry of a blacklist or whitelist. "maps" is for the list of maps of a killer or the pool.'),
+  z.strictObject({ kind: z.literal('pool'), list: z.enum(POOL_ENTRY_LISTS), slug: z.string() }).describe('An entry of another list of the pool; needs the scope {"kind": "pool"}.'),
+  z.strictObject({ kind: z.literal('rarity'), category: z.enum(RARITY_CATEGORIES), rarity: z.enum(RARITIES) }).describe('The ban of a rarity.'),
+  z.strictObject({ kind: z.literal('combo'), combo: z.enum(COMBO_KINDS), perks: slugs.min(2) }).describe('A combination ban.'),
+  z.strictObject({ kind: z.literal('killer') }).describe('The ban of the killer whose file the scope names.'),
+]);
 const limit = (min: number, max: number) => z.number().int().min(min).max(max).nullable();
 
 interface Mutation<S extends z.ZodObject = z.ZodObject> {
   description: string;
   schema: S;
   apply: (files: BalancingFileMap, input: z.output<S>) => BalancingFileMap;
+  /** What to answer instead of saving the edit, while it has not been confirmed. */
+  preview?: (snapshot: WorkspaceSnapshot, input: z.output<S>) => object | undefined;
 }
 const define = <S extends z.ZodObject>(mutation: Mutation<S>): Mutation => mutation as unknown as Mutation;
 
@@ -53,7 +93,7 @@ const define = <S extends z.ZodObject>(mutation: Mutation<S>): Mutation => mutat
 export const MUTATIONS = {
   pool: define({
     description:
-      'Edit pool.yaml: which game content exists in this ruleset at all. Content outside the pool cannot be re-enabled by any other rule. Every list you pass REPLACES the current one, so read the current lists from workspace_status first and include the entries to keep. Omitted fields stay as they are; null clears a cutoff.',
+      'Edit pool.yaml: which game content exists in this ruleset at all. Content outside the pool cannot be re-enabled by any other rule. Every list you pass REPLACES the current one: to add or remove single entries, use mutate_pool_entries instead. Omitted fields stay as they are; null clears a cutoff.',
     schema: z.strictObject({
       untilChapter: z.string().nullable().optional().describe('Last chapter to include, e.g. "chapter_34".'),
       untilDate: z.iso.date().nullable().optional().describe('Last release date to include, YYYY-MM-DD.'),
@@ -87,6 +127,12 @@ export const MUTATIONS = {
     }),
     apply: (files, patch) => mutatePoolCutoff(files, patch),
   }),
+  pool_entries: define({
+    description:
+      'Add single entries to the lists of pool.yaml, or remove them. All other entries stay as they are. disabled* takes content out of the pool, and include* adopts content despite the cutoffs; an entry in both is out. So "back into the pool" means removing it from disabled*, or adding it to include* when a cutoff leaves it out. workspace_status shows the current lists.',
+    schema: z.strictObject({ add: poolEntries.optional(), remove: poolEntries.optional() }),
+    apply: (files, patch) => mutatePoolEntries(files, patch),
+  }),
   group: define({
     description:
       'Create a killer group in groups/assignment.yaml, or change the name, color, notes or exclusive groups of an existing one. A new group restricts nothing yet: add killers here or with mutate_killer_groups, then set its rules with the other mutate_* tools and the scope {"kind": "group", "groupSlug": ...}. Read the existing groups from workspace_status first. Only the fields you pass change; null removes a field.',
@@ -111,6 +157,28 @@ export const MUTATIONS = {
         .describe('Killer slugs to add. They keep their other groups, except those exclusive with this one.'),
     }),
     apply: (files, mutation) => mutateGroup(files, mutation),
+  }),
+  group_delete: define({
+    description:
+      'Delete a group with its members, rules and notes, and the exceptions that other rules record for it, whose bans then apply to its killers again. Without confirm, nothing is saved and the answer lists what would go: show that to the user, and call again with confirm: true only once they agree.',
+    schema: z.strictObject({
+      groupSlug: z.string(),
+      confirm: z.boolean().optional().describe('true deletes the group. Set it only after the user agreed to what the first call listed.'),
+    }),
+    apply: (files, { groupSlug }) => deleteGroup(files, groupSlug),
+    preview: ({ files, compileResult, lastGoodRuleset }, { groupSlug, confirm }) => {
+      if (confirm) return undefined;
+      const wouldChange = changedPaths(files, deleteGroup(files, groupSlug));
+      const ruleset = [compileResult.ruleset, lastGoodRuleset].find((candidate) => candidate?.groups.some(({ slug }) => slug === groupSlug));
+      const contents = ruleset && groupContents(ruleset, groupSlug);
+      return {
+        deleted: false,
+        message: 'Nothing was saved. Show this to the user, and repeat the call with confirm: true once they agree.',
+        wouldChange,
+        // Unknown while the files have errors and never had this group without any.
+        wouldDelete: contents ?? null,
+      };
+    },
   }),
   killer_groups: define({
     description:
@@ -138,6 +206,17 @@ export const MUTATIONS = {
       slugs: slugs.min(1),
     }),
     apply: (files, mutation) => mutateEntityRule(files, mutation),
+  }),
+  rarity_ban: define({
+    description:
+      'Ban every add-on of some rarities in one scope, or lift such bans. Other rarities stay as they are. Lifting a ban also removes the exceptions recorded on it. To exempt single add-ons, killers or groups, record an exception with mutate_rule_exception. Power add-ons (killer_power_addons) can only be restricted in a group or killer scope.',
+    schema: z.strictObject({
+      scope,
+      category: z.enum(RARITY_CATEGORIES),
+      action: z.enum(['ban', 'unban']),
+      rarities: z.array(z.enum(RARITIES)).min(1),
+    }),
+    apply: (files, mutation) => mutateRarityBan(files, mutation),
   }),
   rule_list: define({
     description:
@@ -222,9 +301,33 @@ export const MUTATIONS = {
         .array(z.enum(RARITIES))
         .nullable()
         .optional()
-        .describe("Rarities of this killer's power add-ons to ban, on top of what its groups ban."),
+        .describe("Rarities of this killer's power add-ons to ban, on top of what its groups ban. Replaces the whole current list; mutate_rarity_ban changes single ones."),
     }),
     apply: (files, { killerSlug, ...patch }) => mutateKillerSettings(files, killerSlug, patch),
+  }),
+  general_notes: define({
+    description:
+      'Set the notes of the General rules, which are shown to players for every match. Notes of a group are set with mutate_group, those of a killer with mutate_killer_settings.',
+    schema: z.strictObject({
+      notes: localizedText.nullable().describe('Replaces the current notes: text, or a map per language such as {"en": "...", "ja": "..."}. null removes them.'),
+    }),
+    apply: (files, { notes }) => mutateGeneralNotes(files, notes),
+  }),
+  reasons: define({
+    description:
+      'Say why single entries of one file are banned, allowed or in the pool, or remove such reasons. A reason is the YAML comment beside its entry, so it replaces a comment that is there. The entry must exist: ban or list it first. Use the reasons the user gives; do not make them up. explain_killer_rules shows them where they decide a ruling, read_workspace_file shows all.',
+    schema: z.strictObject({
+      scope: z.discriminatedUnion('kind', [...scopes, z.strictObject({ kind: z.literal('pool') })]).describe('The file with the entries: general.yaml, one group, one killer, or pool.yaml.'),
+      reasons: z
+        .array(
+          z.strictObject({
+            entry: reasonedEntry,
+            reason: z.string().max(TEXT_LIMITS.reason).nullable().describe('One line of text; null removes the reason.'),
+          }),
+        )
+        .min(1),
+    }),
+    apply: (files, { scope, reasons }) => reasons.reduce((current, reason) => mutateReason(current, { scope, ...reason }), files),
   }),
 } satisfies Record<string, Mutation>;
 
@@ -234,8 +337,10 @@ export async function runMutation(manager: McpWorkspace, type: string, input: un
   if (!Object.hasOwn(MUTATIONS, type)) {
     throw new SandboxError(400, 'invalid_request', `type must be one of: ${Object.keys(MUTATIONS).join(', ')}`);
   }
-  const { schema, apply } = MUTATIONS[type as MutationType];
+  const { schema, apply, preview }: Mutation = MUTATIONS[type as MutationType];
   const parsed = parseInput(schema, input);
+  const unconfirmed = preview?.(await manager.refresh(), parsed);
+  if (unconfirmed) return unconfirmed;
   const { changedFiles, snapshot } = await manager.applyMutation((files) => apply(files, parsed));
   return { changedFiles, revision: snapshot.revision, ...diagnosticsSummary(snapshot.compileResult) };
 }
