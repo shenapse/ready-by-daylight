@@ -27,6 +27,7 @@ import {
   SAFE_SLUG,
   groupPath,
 } from './paths.js';
+import { canonicalPerk, plainPerkEntry, writtenPerk } from './perk-refs.js';
 import type { BalancingFileMap, ExceptionTarget, RuleCategory, RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
 
@@ -38,7 +39,8 @@ import { comboKey, didYouMean, suggestSlugs } from './util.js';
  * Files are created when missing. An edit that changes nothing returns the files unchanged.
  *
  * Slugs being added are checked against the catalog. Slugs being removed are not, so that typos can
- * always be cleaned up.
+ * always be cleaned up. A perk may be given by any of its names: it matches an entry written in any
+ * other way, and new entries are written as slugs.
  */
 
 export type MutationErrorCode =
@@ -119,7 +121,9 @@ export function mutatePoolCutoff(
     editor.set(editor.root, 'until_chapter', patch.untilChapter);
     editor.set(editor.root, 'until_date', patch.untilDate);
     for (const [field, key, kind] of lists) {
-      const slugs = patch[field] as string[] | undefined;
+      let slugs = patch[field] as string[] | undefined;
+      editor.perks = kind === 'perk' ? catalog : undefined;
+      if (kind === 'perk') slugs = slugs?.map((slug) => canonicalPerk(catalog, slug));
       if (slugs) editor.syncList(editor.root, key, slugs, (added) => requireEntities(catalog, kind, added));
     }
   });
@@ -303,14 +307,16 @@ export interface EntityRuleMutation {
  */
 export function mutateEntityRule(
   files: BalancingFileMap,
-  { scope, category, action, slugs }: EntityRuleMutation,
+  { scope, category, action, slugs: given }: EntityRuleMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   requireRuleScope(scope, category);
+  const slugs = given.map(canonicalFor(catalog, category));
   const isWhitelist = (block: YAMLMap) => block.get('whitelist') != null;
   // Slugs being added to a list are checked; slugs being removed are not.
   const adds = (block: YAMLMap | undefined) => (action === 'ban') !== (block !== undefined && isWhitelist(block));
   return editScope(files, scope, catalog, (editor) => {
+    editor.perks = isPerkCategory(category) ? catalog : undefined;
     const block = editor.mapAt(rulePath(editor, scope, category), action === 'ban');
     if (!block) return;
     if (adds(block)) {
@@ -337,11 +343,14 @@ export interface RuleListMutation {
  */
 export function mutateRuleList(
   files: BalancingFileMap,
-  { scope, category, list, slugs = [] }: RuleListMutation,
+  { scope, category, list, slugs: given = [] }: RuleListMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   requireRuleScope(scope, category);
+  const canonical = canonicalFor(catalog, category);
+  const slugs = given.map(canonical);
   return editScope(files, scope, catalog, (editor) => {
+    editor.perks = isPerkCategory(category) ? catalog : undefined;
     const block = editor.mapAt(rulePath(editor, scope, category), list !== null);
     if (!block) return;
     const current = block.get('whitelist') != null ? 'whitelist' : block.get('blacklist') != null ? 'blacklist' : undefined;
@@ -349,11 +358,11 @@ export function mutateRuleList(
     const carried: { slug: string; target: ExceptionTarget }[] = [];
     for (const item of editor.seq(block, 'blacklist', false)?.items ?? []) {
       if (!isMap(item)) continue;
-      const slug = String(item.get('slug'));
+      const slug = canonical(String(item.get('slug')));
       for (const exception of editor.seqIn(item, 'except')) carried.push({ slug, target: targetOf(exception) });
     }
     for (const exception of editor.seq(block, 'except', false)?.items ?? []) {
-      if (isMap(exception)) carried.push({ slug: String(exception.get('slug')), target: targetOf(exception) });
+      if (isMap(exception)) carried.push({ slug: canonical(String(exception.get('slug'))), target: targetOf(exception) });
     }
     if (list === null) {
       editor.set(block, 'blacklist', null);
@@ -410,12 +419,13 @@ export function mutateRuleException(
 ): BalancingFileMap {
   requireRuleScope(scope, category);
   const owner = scope.kind === 'killer' ? scope.killerSlug : undefined;
-  const slug = restriction.slug;
+  const slug = restriction.slug === undefined ? undefined : canonicalFor(catalog, category)(restriction.slug);
   if (action === 'add') {
     requireTarget(files, scope, target, restriction.kind === 'rarity' && slug !== undefined, catalog);
     if (slug !== undefined) requireEntities(catalog, category, [slug], owner);
   }
   return editScope(files, scope, catalog, (editor) => {
+    editor.perks = isPerkCategory(category) ? catalog : undefined;
     const block = editor.mapAt(rulePath(editor, scope, category), false);
     const missing = (what: string) =>
       new MutationError('invalid_argument', `${what} in this scope; add the restriction before recording an exception.`);
@@ -424,14 +434,14 @@ export function mutateRuleException(
         if (action === 'remove') return;
         throw missing(`There is no ${RULE_PATHS[category].join('.')} whitelist`);
       }
-      const exception = { slug: restriction.slug, ...target };
+      const exception = { slug, ...target };
       if (action === 'add') editor.addValues(block, 'except', [exception]);
       else editor.removeValues(block, 'except', [exception]);
       return;
     }
     const [key, value, keyName] =
       restriction.kind === 'blacklist'
-        ? (['blacklist', restriction.slug, 'slug'] as const)
+        ? (['blacklist', slug!, 'slug'] as const)
         : (['ban_rarities', restriction.rarity, 'rarity'] as const);
     const entry = block && editor.entry(block, key, value, keyName);
     if (!entry) {
@@ -511,9 +521,10 @@ export interface ComboRuleMutation {
 
 export function mutateComboRule(
   files: BalancingFileMap,
-  { scope, role, teamWide = false, action, combo, target }: ComboRuleMutation,
+  { scope, role, teamWide = false, action, combo: given, target }: ComboRuleMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
+  const combo = given.map((perk) => canonicalPerk(catalog, perk));
   if (teamWide && role === 'killer') {
     throw new MutationError('invalid_argument', 'Team-wide combo bans only apply to Survivors.');
   }
@@ -531,6 +542,7 @@ export function mutateComboRule(
   const creates = action === 'add';
 
   return editScope(files, scope, catalog, (editor) => {
+    editor.perks = catalog;
     const key = teamWide ? 'team_combo_perks_ban' : 'combo_perks_ban';
     const inKillerFile = role === 'killer' && scope.kind === 'killer';
     const shorthand = inKillerFile && !editor.hasKillerBlock();
@@ -540,7 +552,7 @@ export function mutateComboRule(
     if (!combos) return;
 
     const wanted = comboKey(combo);
-    const matches = (item: unknown): boolean => entryKey(item) === wanted;
+    const matches = (item: unknown): boolean => entryKey(item, catalog) === wanted;
     if (action === 'remove') {
       for (let i = combos.items.length - 1; i >= 0; i--) {
         if (matches(combos.items[i])) editor.removeAt(combos, i);
@@ -582,14 +594,19 @@ export function mutateTeamConstraints(
   { scope, patch }: { scope: MutationScope; patch: TeamConstraintsPatch },
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
-  const overrides = Object.entries(patch.perkRepetitionOverrides ?? {});
+  const overrides = Object.entries(patch.perkRepetitionOverrides ?? {}).map(
+    ([slug, limit]) => [canonicalPerk(catalog, slug), limit] as const,
+  );
+  if (new Set(overrides.map(([slug]) => slug)).size < overrides.length) {
+    throw new MutationError('invalid_argument', 'Two of the per-perk limits name the same perk; keep only one.');
+  }
   requireEntities(
     catalog,
     'survivor_perks',
     overrides.filter(([, limit]) => limit !== null).map(([slug]) => slug),
   );
   const groups = {
-    perk_repetition_overrides: patch.perkRepetitionOverrides,
+    perk_repetition_overrides: patch.perkRepetitionOverrides && Object.fromEntries(overrides),
     item_type_caps: patch.itemTypeCaps,
   };
   const limits = [
@@ -606,7 +623,14 @@ export function mutateTeamConstraints(
       const entries = Object.entries(values ?? {});
       const group = editor.map(constraints, key, entries.some(([, limit]) => limit !== null));
       if (!group) continue;
-      for (const [name, limit] of entries) editor.set(group, name, limit);
+      for (const [name, limit] of entries) {
+        // A limit already written under another name of the perk is the one to change.
+        const written =
+          key === 'perk_repetition_overrides'
+            ? group.items.map((pair) => String(valueOf(pair.key))).find((other) => canonicalPerk(catalog, other) === name)
+            : undefined;
+        editor.set(group, written ?? name, limit);
+      }
     }
   });
 }
@@ -648,6 +672,13 @@ export function mutateKillerSettings(
 // ---------------------------------------------------------------------------
 // Addressing
 // ---------------------------------------------------------------------------
+
+const isPerkCategory = (category: RuleCategory): boolean =>
+  category === 'survivor_perks' || category === 'killer_perks';
+
+/** How to read an entry given for a category: perks by any of their names, the rest by slug. */
+const canonicalFor = (catalog: GameCatalog, category: RuleCategory) => (slug: string): string =>
+  isPerkCategory(category) ? canonicalPerk(catalog, slug) : slug;
 
 function requireEntities(
   catalog: GameCatalog,
@@ -742,14 +773,21 @@ const valueOf = (node: unknown): unknown => (isScalar(node) ? node.value : node)
 
 type ListValue = string | Record<string, string | undefined>;
 
-/** Identity of a list entry: its slug or rarity, or the perks of a combination. */
-function entryKey(node: unknown): string {
+/**
+ * Identity of a list entry: its slug or rarity, or the perks of a combination. With `perks`, the
+ * entry names perks, however they are written.
+ */
+function entryKey(node: unknown, perks?: GameCatalog): string {
+  const name = perks && writtenPerk(perks, node);
+  if (name !== undefined) return canonicalPerk(perks!, name);
   if (isScalar(node)) return String(node.value);
-  if (isSeq(node)) return comboKey(node.items.map((perk) => String(valueOf(perk))));
+  if (isSeq(node)) return comboKey(node.items.map((perk) => (perks ? entryKey(perk, perks) : String(valueOf(perk)))));
   if (isMap(node)) {
-    const perks = node.get('perks', true);
-    if (isSeq(perks)) return entryKey(perks);
-    return String(node.get('slug') ?? node.get('rarity') ?? '');
+    const combo = node.get('perks', true);
+    if (isSeq(combo)) return entryKey(combo, perks);
+    const slug = node.get('slug');
+    if (slug != null) return perks ? canonicalPerk(perks, String(slug)) : String(slug);
+    return String(node.get('rarity') ?? '');
   }
   return String(node);
 }
@@ -758,9 +796,13 @@ function entryKey(node: unknown): string {
 const exceptionKey = (value: Record<string, unknown>): string =>
   ['slug', 'killer', 'group'].map((key) => (value[key] == null ? '' : String(value[key]))).join('|');
 
-function valueKey(value: unknown): string {
+function valueKey(value: unknown, perks?: GameCatalog): string {
   if (typeof value === 'string') return value;
-  if (isMap(value)) return exceptionKey(value.toJSON() as Record<string, unknown>);
+  if (isMap(value)) {
+    const exception = value.toJSON() as Record<string, unknown>;
+    if (perks && exception.slug != null) exception.slug = canonicalPerk(perks, String(exception.slug));
+    return exceptionKey(exception);
+  }
   if (isScalar(value)) return String(value.value);
   return exceptionKey(value as Record<string, unknown>);
 }
@@ -769,6 +811,9 @@ const isException = (value: ListValue): value is Record<string, string | undefin
   typeof value === 'object';
 
 class YamlEditor {
+  /** Set while the edited lists hold perks, which then match by any of their names. */
+  perks: GameCatalog | undefined;
+
   constructor(
     readonly doc: Document,
     private readonly path: string,
@@ -844,7 +889,7 @@ class YamlEditor {
     for (const value of values) {
       const wanted = isException(value) ? exceptionKey(value) : value;
       const keyOfItem = isException(value) ? valueKey : entryKey;
-      if (seq.items.some((item) => keyOfItem(item) === wanted)) continue;
+      if (seq.items.some((item) => keyOfItem(item, this.perks) === wanted)) continue;
       this.append(seq, isException(value) ? this.#plain(value) : value);
     }
   }
@@ -856,7 +901,7 @@ class YamlEditor {
     const exceptions = values.some(isException);
     for (let i = seq.items.length - 1; i >= 0; i--) {
       const item = seq.items[i];
-      if (wanted.has(exceptions ? valueKey(item) : entryKey(item))) this.removeAt(seq, i);
+      if (wanted.has(exceptions ? valueKey(item, this.perks) : entryKey(item, this.perks))) this.removeAt(seq, i);
     }
     if (seq.items.length === 0 && exceptions) this.#deleteKey(parent, key);
   }
@@ -873,8 +918,9 @@ class YamlEditor {
    */
   entry(parent: YAMLMap, key: string, value: string, keyName: 'slug' | 'rarity'): YAMLMap | undefined {
     const seq = this.seq(parent, key, false);
-    const index = seq?.items.findIndex((item) => entryKey(item) === value) ?? -1;
+    const index = seq?.items.findIndex((item) => entryKey(item, this.perks) === value) ?? -1;
     if (!seq || index < 0) return undefined;
+    if (this.perks) plainPerkEntry(this.perks, seq, index);
     const item = seq.items[index];
     if (isMap(item)) return item;
     const map = new YAMLMap(this.doc.schema);
@@ -952,7 +998,7 @@ class YamlEditor {
     checkAdded?: (added: string[]) => void,
     { flow = false } = {},
   ): void {
-    const current = (this.seq(parent, key, false)?.items ?? []).map(entryKey);
+    const current = (this.seq(parent, key, false)?.items ?? []).map((item) => entryKey(item, this.perks));
     checkAdded?.(values.filter((value) => !current.includes(value)));
     const isNew = !this.seq(parent, key, false);
     const seq = this.seq(parent, key, true)!;

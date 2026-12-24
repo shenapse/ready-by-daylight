@@ -44,6 +44,11 @@ export class YamlSource {
     });
   }
 
+  /** Line and column of a character offset. */
+  positionAt(offset: number): { line: number; column: number } {
+    return this.#position(offset);
+  }
+
   syntaxDiagnostics(): ValidationDiagnostic[] {
     return this.collectSyntaxDiagnostics().diagnostics;
   }
@@ -74,7 +79,9 @@ export class YamlSource {
     };
 
     for (const issue of this.doc.errors) {
-      pushError(issue.pos[0], `Invalid YAML: ${issue.message}`);
+      // Most often a perk name such as `slug: Hex: Ruin`.
+      const hint = issue.code === 'BLOCK_AS_IMPLICIT_KEY' ? ' Put a name that contains ": " in quotes.' : '';
+      pushError(issue.pos[0], `Invalid YAML: ${issue.message}${hint}`);
     }
 
     // Iterative walk avoids call-stack overflows on deeply nested documents.

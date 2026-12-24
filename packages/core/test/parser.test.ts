@@ -63,7 +63,7 @@ describe('diagnostics', () => {
   });
 
   it.each([
-    ['Dead Hard', 'survivor', 'dead_hard'],
+    ['Dead Hrad', 'survivor', 'dead_hard'],
     ['デッド・ハード', 'survivor', 'dead_hard'],
     ['pain_resonance', 'killer', 'scourge_hook_pain_resonance'],
   ])('suggests a slug for the display name or fragment %s', (input, role, expected) => {
