@@ -18,6 +18,7 @@ import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
 import { EntityViewSwitch } from './EntityViewSwitch';
+import { FormerNames } from './FormerNames';
 import { IconButton } from './IconButton';
 
 /** Teammates who have an entity. */
@@ -300,6 +301,9 @@ function PickerList({
         {gameLocale !== 'en' && item.englishName !== item.displayName && (
           <div className="picker-name-en text-slate-400">{item.englishName}</div>
         )}
+        {item.category === 'perk' && (
+          <FormerNames slug={item.slug} gameLocale={gameLocale} className="picker-name-en text-slate-400" />
+        )}
 
         <div className="picker-badge mt-1 flex flex-wrap items-center gap-1">
           {isOwn && (
@@ -394,7 +398,7 @@ function PickerList({
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t('crafter.picker.searchPlaceholder')}
             placeholder={t('crafter.picker.searchPlaceholder')}
-            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
@@ -424,7 +428,7 @@ function PickerList({
           </label>
         )}
         {hasViews && <EntityViewSwitch view={view} onChange={setView} />}
-        <div className="min-w-0 flex-1 sm:max-w-60">
+        <div className="min-w-0 flex-1 max-sm:[&_label]:sr-only sm:max-w-60">
           <DisplaySizeSlider scale={scale} onChange={onChangeScale} />
         </div>
       </div>
@@ -444,7 +448,7 @@ function PickerList({
           </div>
         ) : (
           <>
-            <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
               <span aria-live="polite">
                 {t('crafter.picker.optionCount', { count: shownItems.length })}
               </span>

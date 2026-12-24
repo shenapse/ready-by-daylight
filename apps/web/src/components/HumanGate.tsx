@@ -174,7 +174,7 @@ export function HumanGate({ compact = false, onVerified }: HumanGateProps): Reac
             </button>
           )}
           {mode === 'test' && (
-            <span className="text-[11px] font-mono text-slate-500">
+            <span className="text-xs font-mono text-slate-400">
               Dev Turnstile Mode (1-Click)
             </span>
           )}

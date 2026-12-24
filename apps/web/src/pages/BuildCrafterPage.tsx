@@ -62,6 +62,7 @@ import {
   saveSelection,
   toSavedSelection,
 } from '../lib/crafterStorage';
+import { useErrorMessage } from '../lib/eligibility';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { useEntityView } from '../lib/entityView';
 import {
@@ -102,7 +103,8 @@ const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
 ];
 
 export function BuildCrafterPage(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const {
     gameLocale,
@@ -242,7 +244,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         }
         if (!options?.silentErrorToast) {
           showToast(
-            err instanceof Error ? err.message : t('crafter.balancing.loadFailed'),
+            errorMessage(err, t('crafter.balancing.loadFailed')),
             'error',
           );
         }
@@ -251,7 +253,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         setLoadingRuleset(false);
       }
     },
-    [markHumanRequired, showToast, t],
+    [markHumanRequired, showToast, errorMessage, t],
   );
 
   const loadEventRuleset = useCallback(
@@ -292,7 +294,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         }
         if (!options?.silentErrorToast) {
           showToast(
-            err instanceof Error ? err.message : t('crafter.balancing.loadFailed'),
+            errorMessage(err, t('crafter.balancing.loadFailed')),
             'error',
           );
         }
@@ -301,7 +303,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         setLoadingRuleset(false);
       }
     },
-    [markHumanRequired, showToast, t],
+    [markHumanRequired, showToast, errorMessage, t],
   );
 
   // Load ruleset or event specified via URL, retrying after HumanGate
@@ -491,7 +493,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       build,
       title: title.trim() || undefined,
       locale: gameLocale,
-      balancing: buildBalancingContext(selection, activeRuleset, gameLocale),
+      balancing: buildBalancingContext(selection, activeRuleset, gameLocale, t),
       validation,
       compliance,
       catalog,
@@ -559,7 +561,7 @@ export function BuildCrafterPage(): React.JSX.Element {
             setImportBanner({
               tone: 'error',
               text: t('crafter.import.rulesetUnavailable', {
-                ruleset: `${metadata.balancing.orgSlug}/${metadata.balancing.rulesetSlug}`,
+                ruleset: metadata.balancing.rulesetName || metadata.balancing.rulesetSlug,
               }),
             });
           }
@@ -567,7 +569,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       } catch (err) {
         setImportBanner({
           tone: 'error',
-          text: err instanceof Error ? err.message : t('crafter.import.noMetadata'),
+          text: errorMessage(err, t('crafter.import.noMetadata')),
         });
       }
     },
@@ -709,7 +711,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                     setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
                     setRoster(updateRoster(roster, build));
                   }}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm ${
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-2 text-center text-xs font-semibold transition max-sm:flex-col max-sm:gap-1 sm:px-3 sm:text-sm ${
                     active
                       ? SELECTED_SEGMENT
                       : 'text-slate-400 hover:text-slate-100'
@@ -771,13 +773,13 @@ export function BuildCrafterPage(): React.JSX.Element {
         <div className="mt-4 grid gap-3 md:grid-cols-12">
           <div className="md:col-span-5">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 {t('crafter.balancing.label')}
               </label>
               {publicRulesets.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <div
-                    className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-[10px]"
+                    className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs"
                     role="group"
                     aria-label={t('explorer.filter.statusLabel')}
                   >
@@ -806,13 +808,13 @@ export function BuildCrafterPage(): React.JSX.Element {
                   </div>
 
                   {publicOrgs.length > 1 && (
-                    <label className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b0f19] px-1.5 py-0.5 text-[10px] text-slate-300">
+                    <label className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b0f19] px-1.5 py-0.5 text-xs text-slate-300">
                       <Building2 className="h-3 w-3 text-slate-400" />
                       <select
                         aria-label={t('explorer.filter.orgLabel')}
                         value={orgFilter}
                         onChange={(e) => setOrgFilter(e.target.value)}
-                        className="max-w-[120px] bg-transparent text-[10px] font-medium text-slate-200 focus:outline-none"
+                        className="max-w-[120px] bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
                       >
                         <option value="" className="bg-[#0b0f19]">
                           {t('explorer.filter.allOrgs')}
@@ -842,7 +844,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                     {sandbox.mode === 'demo'
                       ? t('crafter.balancing.demoSandbox')
                       : t('crafter.balancing.sandbox')}{' '}
-                    ({sandbox.state.ruleset.slug})
+                    — {resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug}
                   </option>
                 )}
                 <option value="demo">✨ {t('crafter.balancing.demo')}</option>
@@ -894,8 +896,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                   !recentEvents.some((e) => e.eventId === selection.eventId) && (
                     <option value={`event:${selection.eventId}`}>
                       {t('events.temporaryPrefix')}{' '}
-                      {resolveLocalizedText(selection.eventName, gameLocale) || selection.eventId}{' '}
-                      (rev-{selection.revision})
+                      {resolveLocalizedText(selection.eventName, gameLocale) || selection.eventId}
                     </option>
                   )}
                 {recentEvents.length > 0 && (
@@ -903,8 +904,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                     {recentEvents.map((entry) => (
                       <option key={entry.eventId} value={`event:${entry.eventId}`}>
                         {t('events.temporaryPrefix')}{' '}
-                        {resolveLocalizedText(entry.name, gameLocale) || entry.eventId} (rev-
-                        {entry.revision})
+                        {resolveLocalizedText(entry.name, gameLocale) || entry.eventId}
                       </option>
                     ))}
                   </optgroup>
@@ -935,7 +935,7 @@ export function BuildCrafterPage(): React.JSX.Element {
           </div>
 
           <div className="md:col-span-4">
-            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
               {t('crafter.buildTitle')}
             </label>
             <input
@@ -943,7 +943,7 @@ export function BuildCrafterPage(): React.JSX.Element {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t('crafter.buildTitlePlaceholder')}
-              className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -961,7 +961,7 @@ export function BuildCrafterPage(): React.JSX.Element {
           </div>
         </div>
 
-        <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+        <p className="mt-2.5 flex items-center gap-1.5 text-xs text-slate-400">
           <Sparkles className="h-3.5 w-3.5 text-slate-500" />
           <span>{t('crafter.actions.dropHint')}</span>
         </p>
@@ -976,20 +976,22 @@ export function BuildCrafterPage(): React.JSX.Element {
       {selection.kind === 'event' && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-500/40 bg-violet-950/30 px-4 py-2.5 text-xs text-violet-100">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-violet-400/50 bg-violet-900/60 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-200">
+            <span className="rounded-full border border-violet-400/50 bg-violet-900/60 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-violet-200">
               {t('events.unverifiedBadge')}
             </span>
             <span>
               {selection.effectiveStatus === 'archived'
                 ? t('events.gracePeriodNotice', {
-                    purgeDate: new Date(selection.purgeAt).toLocaleDateString(),
+                    purgeDate: new Date(selection.purgeAt).toLocaleDateString(locale),
                   })
                 : t('events.activePeriodNotice', {
-                    endDate: new Date(selection.endsAt).toLocaleDateString(),
+                    endDate: new Date(selection.endsAt).toLocaleDateString(locale),
                   })}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-violet-300">rev-{selection.revision}</span>
+          <span className="text-xs text-violet-300">
+            {t('events.revision', { revision: selection.revision })}
+          </span>
         </div>
       )}
 
@@ -1064,7 +1066,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                 >
                   <span>{localizeViolation(t, v)}</span>
                   {source && (
-                    <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300">
+                    <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-xs text-slate-300">
                       {t('crafter.violationSource.label', { source })}
                     </span>
                   )}

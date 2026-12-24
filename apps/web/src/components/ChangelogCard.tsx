@@ -58,7 +58,7 @@ export function ChangelogCard({
           {isCurrent && (
             <span className="text-slate-400">{t('explorer.changelog.current')}</span>
           )}
-          {entry.date && <span className="font-mono text-slate-500">{entry.date}</span>}
+          {entry.date && <span className="font-mono text-slate-400">{entry.date}</span>}
         </div>
       </header>
 

@@ -149,7 +149,7 @@ export function HotfixSummary({ hotfix }: { hotfix: HotfixOverlay }): React.JSX.
   const { t } = useI18n();
   const { gameLocale } = useApp();
   return (
-    <ul className="space-y-0.5 text-[11px]">
+    <ul className="space-y-0.5 text-xs">
       {hotfix.reason && <li className="font-semibold">{hotfix.reason}</li>}
       {FIELD_NAMES.filter((field) => (hotfix[field] ?? []).length > 0).map((field) => (
         <li key={field}>

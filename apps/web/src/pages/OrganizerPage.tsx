@@ -102,7 +102,7 @@ function fromDateTimeLocalValue(value: string): number | null {
 type OrgTab = 'projects' | 'publish' | 'hotfix' | 'visibility' | 'collaborators';
 
 export function OrganizerPage(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { gameLocale, auth, refreshAuth, signOut, refreshPublicRulesets, refreshHumanStatus, showToast } =
     useApp();
   const errorMessage = useErrorMessage();
@@ -219,12 +219,12 @@ export function OrganizerPage(): React.JSX.Element {
           setVisArchived(Boolean(firstRs.archivedAt));
         }
       } catch (err) {
-        showToast(errorMessage(err, 'Failed to load organization.'), 'error');
+        showToast(errorMessage(err, t('common.loadFailed')), 'error');
       } finally {
         setOrgLoading(false);
       }
     },
-    [showToast],
+    [showToast, errorMessage, t],
   );
 
   // Auto-select first org membership when logged in
@@ -316,12 +316,12 @@ export function OrganizerPage(): React.JSX.Element {
     setAcceptingInvite(true);
     try {
       const res = await acceptInvite(inviteTokenInput.trim());
-      showToast(`Joined ${res.org.name} as ${res.role}!`, 'success');
+      showToast(t('organizer.invites.joined', { org: res.org.name, role: t(`organizer.role.${res.role}`) }), 'success');
       setInviteTokenInput('');
       await refreshAuth();
       setSelectedView(res.org.slug);
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to accept invite.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setAcceptingInvite(false);
     }
@@ -354,7 +354,7 @@ export function OrganizerPage(): React.JSX.Element {
       await loadMyRequests();
       await refreshAuth();
     } catch (err) {
-      showToast(errorMessage(err, 'Submission failed.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setSubmittingReq(false);
     }
@@ -368,11 +368,11 @@ export function OrganizerPage(): React.JSX.Element {
       const files = unpackBundleZip(bytes);
       setStagedFiles(files);
       setStagedFileName(file.name);
-      showToast(`Unpacked ${Object.keys(files).length} files from ${file.name}.`, 'success');
+      showToast(t('organizer.publish.unpacked', { count: Object.keys(files).length, file: file.name }), 'success');
     } catch (err) {
       setStagedFiles(null);
       setStagedFileName('');
-      setLocalUnpackError(errorMessage(err, 'Invalid ZIP bundle.'));
+      setLocalUnpackError(errorMessage(err, t('organizer.publish.invalidZip')));
     }
   };
 
@@ -403,7 +403,7 @@ export function OrganizerPage(): React.JSX.Element {
           hotfix: null,
         });
       } else {
-        showToast(errorMessage(err, 'Preview failed.'), 'error');
+        showToast(errorMessage(err, t('common.actionFailed')), 'error');
       }
     } finally {
       setPreviewing(false);
@@ -429,7 +429,7 @@ export function OrganizerPage(): React.JSX.Element {
         ...(publishAcknowledgement ? { acknowledgeNewlyAllowed: publishAcknowledgement } : {}),
         ...(previewResult?.hotfix && hotfixResolution && { hotfixResolution }),
       });
-      showToast(`Published ${pubRulesetSlug}@${res.version.versionTag}!`, 'success');
+      showToast(t('organizer.publish.published', { version: res.version.versionTag }), 'success');
       setPreviewResult(null);
       setStagedFiles(null);
       setStagedFileName('');
@@ -468,7 +468,7 @@ export function OrganizerPage(): React.JSX.Element {
           hotfix: null,
         });
       }
-      showToast(errorMessage(err, 'Publish failed.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setPublishing(false);
     }
@@ -486,9 +486,9 @@ export function OrganizerPage(): React.JSX.Element {
         warnings: result.warnings,
         filename: file.name.replace(/\.json$/i, '') + '-rbd-bundle.zip',
       });
-      showToast(`Converted legacy BBD JSON into ${Object.keys(result.files).length} YAML files.`, 'success');
+      showToast(t('organizer.bbd.converted', { count: Object.keys(result.files).length }), 'success');
     } catch (err) {
-      setBbdError(errorMessage(err, 'Could not parse Legacy BBD JSON.'));
+      setBbdError(errorMessage(err, t('organizer.bbd.invalid')));
     }
   };
 
@@ -514,14 +514,14 @@ export function OrganizerPage(): React.JSX.Element {
         hotfix: overlay,
         ...(hotfixReason.trim() ? { changelogMd: hotfixReason.trim() } : {}),
       });
-      showToast(`Hotfix published as ${res.version.versionTag}!`, 'success');
+      showToast(t('organizer.hotfix.published', { version: res.version.versionTag }), 'success');
       setHotfixOverlay({});
       setHotfixReason('');
       setHotfixVersionTag('');
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
-      showToast(errorMessage(err, 'Hotfix failed.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
       // Someone published meanwhile: show that version, and keep what was entered for another look.
       if (err instanceof ApiClientError && err.code === 'publish_conflict') await loadOrg(orgDetails.org.slug);
     } finally {
@@ -546,11 +546,11 @@ export function OrganizerPage(): React.JSX.Element {
         endsAt,
         archived: visArchived,
       });
-      showToast('Visibility settings saved.', 'success');
+      showToast(t('organizer.visibility.saved'), 'success');
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to save settings.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setSavingVis(false);
     }
@@ -569,9 +569,9 @@ export function OrganizerPage(): React.JSX.Element {
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
       setCreatedInviteUrl(`${origin}/organizer?invite=${res.inviteToken}`);
       await loadOrg(orgDetails.org.slug);
-      showToast('Invite link generated.', 'success');
+      showToast(t('organizer.invites.created'), 'success');
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to generate invite.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setCreatingInvite(false);
     }
@@ -650,8 +650,8 @@ export function OrganizerPage(): React.JSX.Element {
               <h1 className="text-base font-bold text-slate-100 sm:text-lg">
                 {auth.user.displayName || auth.user.username}
               </h1>
-              <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] uppercase text-slate-300">
-                {auth.user.platformRole}
+              <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
+                {t(`admin.role.${auth.user.platformRole}`)}
               </span>
             </div>
             <p className="text-xs text-slate-400">@{auth.user.username}</p>
@@ -700,8 +700,8 @@ export function OrganizerPage(): React.JSX.Element {
           type="text"
           value={inviteTokenInput}
           onChange={(e) => setInviteTokenInput(e.target.value)}
-          placeholder="Paste invite token..."
-          className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+          placeholder={t('organizer.invites.tokenPlaceholder')}
+          className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
         />
         <button
           type="submit"
@@ -741,8 +741,8 @@ export function OrganizerPage(): React.JSX.Element {
           >
             <Building2 className="h-4 w-4" />
             <span>{m.orgName}</span>
-            <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] uppercase">
-              {m.role}
+            <span className="rounded bg-black/25 px-1.5 py-0.5 text-xs uppercase">
+              {t(`organizer.role.${m.role}`)}
             </span>
           </button>
         ))}
@@ -914,7 +914,7 @@ export function OrganizerPage(): React.JSX.Element {
               {t('organizer.requests.heading')}
             </h2>
             {myRequests.length === 0 ? (
-              <p className="text-sm text-slate-500">No registration requests submitted yet.</p>
+              <p className="text-sm text-slate-400">{t('organizer.requests.none')}</p>
             ) : (
               <div className="space-y-2.5">
                 {myRequests.map((req) => (
@@ -928,7 +928,7 @@ export function OrganizerPage(): React.JSX.Element {
                         <span className="font-mono text-slate-400">/{req.proposedSlug}</span>
                       </span>
                       <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        className={`rounded px-2 py-0.5 text-xs font-bold uppercase ${
                           req.status === 'approved'
                             ? 'bg-emerald-950/70 text-emerald-300'
                             : req.status === 'rejected'
@@ -936,12 +936,12 @@ export function OrganizerPage(): React.JSX.Element {
                               : 'bg-amber-950/70 text-amber-300'
                         }`}
                       >
-                        {req.status}
+                        {t(`organizer.requests.status.${req.status}`)}
                       </span>
                     </div>
                     {req.reviewFeedback && (
                       <p className="mt-2 rounded-lg border border-slate-800 bg-[#111623] p-2 text-slate-300">
-                        Reviewer feedback: {req.reviewFeedback}
+                        {t('organizer.requests.feedback', { text: req.reviewFeedback })}
                       </p>
                     )}
                   </div>
@@ -1074,8 +1074,7 @@ export function OrganizerPage(): React.JSX.Element {
                       />
                       {stagedFiles && (
                         <p className="mt-1.5 text-xs text-emerald-300">
-                          Staged: <span className="font-mono">{stagedFileName}</span> (
-                          {Object.keys(stagedFiles).length} files)
+                          {t('organizer.publish.staged', { file: stagedFileName, count: Object.keys(stagedFiles).length })}
                         </p>
                       )}
                       {localUnpackError && (
@@ -1127,9 +1126,9 @@ export function OrganizerPage(): React.JSX.Element {
                       <div className="space-y-3 border-t border-slate-800 pt-4">
                         <div className="flex items-center gap-2 text-xs font-bold">
                           {previewResult.ok ? (
-                            <span className="text-emerald-400">✓ Bundle validated cleanly</span>
+                            <span className="text-emerald-400">✓ {t('organizer.publish.valid')}</span>
                           ) : (
-                            <span className="text-rose-400">✗ Bundle has validation errors</span>
+                            <span className="text-rose-400">✗ {t('organizer.publish.hasErrors')}</span>
                           )}
                         </div>
                         {previewResult.diagnostics.length > 0 && (
@@ -1203,10 +1202,10 @@ export function OrganizerPage(): React.JSX.Element {
                     {bbdConverted && (
                       <div className="space-y-3 rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3.5 text-xs">
                         <p className="font-semibold text-emerald-300">
-                          Generated {Object.keys(bbdConverted.files).length} YAML files.
+                          {t('organizer.bbd.converted', { count: Object.keys(bbdConverted.files).length })}
                         </p>
                         {bbdConverted.warnings.length > 0 && (
-                          <ul className="max-h-32 space-y-1 overflow-y-auto text-[11px] text-amber-200">
+                          <ul className="max-h-32 space-y-1 overflow-y-auto text-xs text-amber-200">
                             {bbdConverted.warnings.map((w, i) => (
                               <li key={i}>• {w}</li>
                             ))}
@@ -1227,7 +1226,7 @@ export function OrganizerPage(): React.JSX.Element {
                               setStagedFiles(bbdConverted.files);
                               setStagedFileName(bbdConverted.filename);
                               setPreviewResult(null);
-                              showToast('Staged converted BBD bundle for publishing.', 'success');
+                              showToast(t('organizer.bbd.staged'), 'success');
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:border-slate-400"
                           >
@@ -1250,8 +1249,7 @@ export function OrganizerPage(): React.JSX.Element {
                         {t('organizer.hotfix.heading')}
                       </h2>
                       <p className="mt-0.5 text-xs text-slate-400">
-                        Immediately ban bugged killers, perks, items, or add-ons on top of the live
-                        version.
+                        {t('organizer.hotfix.description')}
                       </p>
                     </div>
 
@@ -1263,7 +1261,7 @@ export function OrganizerPage(): React.JSX.Element {
                       {orgDetails.rulesets.map((rs) => (
                         <option key={rs.slug} value={rs.slug}>
                           {resolveLocalizedText(rs.name, gameLocale) || rs.slug} (
-                          {rs.latestVersionTag ?? 'unpublished'})
+                          {rs.latestVersionTag ?? t('organizer.rulesets.unpublished')})
                         </option>
                       ))}
                     </select>
@@ -1276,14 +1274,14 @@ export function OrganizerPage(): React.JSX.Element {
                       type="text"
                       value={hotfixReason}
                       onChange={(e) => setHotfixReason(e.target.value)}
-                      placeholder="Hotfix reason (e.g. Killswitch bug in patch 8.x)"
+                      placeholder={t('organizer.hotfix.reasonPlaceholder')}
                       className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 sm:col-span-2"
                     />
                     <input
                       type="text"
                       value={hotfixVersionTag}
                       onChange={(e) => setHotfixVersionTag(e.target.value)}
-                      placeholder="Auto tag (e.g. v1.0.0-hotfix.1)"
+                      placeholder={t('organizer.hotfix.tagPlaceholder')}
                       className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100"
                     />
                   </div>
@@ -1402,7 +1400,7 @@ export function OrganizerPage(): React.JSX.Element {
                             const isArch = activeRs.effectiveStatus === 'archived';
                             return (
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase ${
                                   isArch
                                     ? 'border border-amber-500/40 bg-amber-950/40 text-amber-200'
                                     : 'border border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
@@ -1439,7 +1437,7 @@ export function OrganizerPage(): React.JSX.Element {
 
                         {visLifecycleMode === 'event' && (
                           <div>
-                            <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                            <label className="mb-1 block text-xs font-medium text-slate-400">
                               {t('organizer.lifecycle.endsAtLabel')}
                             </label>
                             <input
@@ -1448,7 +1446,7 @@ export function OrganizerPage(): React.JSX.Element {
                               onChange={(e) => setVisEndsAtInput(e.target.value)}
                               className="w-full rounded-lg border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                             />
-                            <p className="mt-1 text-[11px] text-slate-400">
+                            <p className="mt-1 text-xs text-slate-400">
                               {t('organizer.lifecycle.endsAtHelp')}
                             </p>
                           </div>
@@ -1527,10 +1525,10 @@ export function OrganizerPage(): React.JSX.Element {
                       <div className="grid grid-cols-1 gap-2">
                         {(
                           [
-                            ['markdown', 'Discord Markdown (.md)'],
-                            ['text', 'Plain Text (.txt)'],
-                            ['json', 'Compiled Full IR (.json)'],
-                            ['zip', 'Multi-file YAML Bundle (.zip)'],
+                            ['markdown', t('organizer.dump.markdown')],
+                            ['text', t('organizer.dump.text')],
+                            ['json', t('organizer.dump.json')],
+                            ['zip', t('organizer.dump.zip')],
                           ] as const
                         ).map(([format, label]) => (
                           <a
@@ -1551,7 +1549,7 @@ export function OrganizerPage(): React.JSX.Element {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-xs text-slate-500">Publish a ruleset first to dump data.</p>
+                      <p className="text-xs text-slate-400">{t('organizer.dump.none')}</p>
                     )}
                   </div>
                 </div>
@@ -1562,7 +1560,7 @@ export function OrganizerPage(): React.JSX.Element {
                 <div className="grid gap-5 lg:grid-cols-12">
                   <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-5 lg:col-span-6">
                     <h2 className="text-base font-bold text-slate-100">
-                      Members ({orgDetails.members.length})
+                      {t('organizer.members.heading', { count: orgDetails.members.length })}
                     </h2>
                     <div className="space-y-2">
                       {orgDetails.members.map((m) => (
@@ -1574,8 +1572,8 @@ export function OrganizerPage(): React.JSX.Element {
                             <div className="font-semibold text-slate-100">
                               {m.displayName || m.username}
                             </div>
-                            <div className="text-[11px] text-slate-400">
-                              @{m.username} • <span className="uppercase">{m.role}</span>
+                            <div className="text-xs text-slate-400">
+                              @{m.username} • {t(`organizer.role.${m.role}`)}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -1594,7 +1592,7 @@ export function OrganizerPage(): React.JSX.Element {
                                   .then(() => loadOrg(orgDetails.org.slug))
                                   .catch((err) =>
                                     showToast(
-                                      errorMessage(err, 'Remove failed.'),
+                                      errorMessage(err, t('common.actionFailed')),
                                       'error',
                                     ),
                                   )
@@ -1621,19 +1619,19 @@ export function OrganizerPage(): React.JSX.Element {
                         <form onSubmit={(e) => void handleCreateInvite(e)} className="space-y-3">
                           <div className="grid grid-cols-3 gap-2">
                             <div>
-                              <label className="mb-1 block text-[11px] text-slate-400">Role</label>
+                              <label className="mb-1 block text-xs text-slate-400">{t('organizer.members.role')}</label>
                               <select
                                 value={invRole}
                                 onChange={(e) => setInvRole(e.target.value as 'editor' | 'admin')}
                                 className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1.5 text-xs text-slate-100"
                               >
-                                <option value="editor">editor</option>
-                                <option value="admin">admin</option>
+                                <option value="editor">{t('organizer.role.editor')}</option>
+                                <option value="admin">{t('organizer.role.admin')}</option>
                               </select>
                             </div>
                             <div>
-                              <label className="mb-1 block text-[11px] text-slate-400">
-                                Expires (h)
+                              <label className="mb-1 block text-xs text-slate-400">
+                                {t('organizer.invites.expiresHours')}
                               </label>
                               <input
                                 type="number"
@@ -1645,8 +1643,8 @@ export function OrganizerPage(): React.JSX.Element {
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block text-[11px] text-slate-400">
-                                Max uses
+                              <label className="mb-1 block text-xs text-slate-400">
+                                {t('organizer.invites.maxUses')}
                               </label>
                               <input
                                 type="number"
@@ -1671,13 +1669,13 @@ export function OrganizerPage(): React.JSX.Element {
                         {createdInviteUrl && (
                           <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-3 text-xs">
                             <div className="mb-1 font-semibold text-emerald-300">
-                              Shareable Invite URL (copy now):
+                              {t('organizer.invites.copyNow')}
                             </div>
                             <div className="flex items-center gap-2">
                               <input
                                 readOnly
                                 value={createdInviteUrl}
-                                className="flex-1 rounded bg-[#070a10] px-2 py-1 font-mono text-[11px] text-slate-200"
+                                className="flex-1 rounded bg-[#070a10] px-2 py-1 font-mono text-xs text-slate-200"
                               />
                               <button
                                 type="button"
@@ -1700,11 +1698,13 @@ export function OrganizerPage(): React.JSX.Element {
                               className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs"
                             >
                               <div>
-                                <span className="font-semibold uppercase text-slate-200">
-                                  {inv.role}
-                                </span>{' '}
-                                • {inv.useCount}/{inv.maxUses} uses • expires{' '}
-                                {new Date(inv.expiresAt).toLocaleString()}
+                                <span className="font-semibold text-slate-200">{t(`organizer.role.${inv.role}`)}</span>
+                                {' • '}
+                                {t('organizer.invites.usage', {
+                                  used: inv.useCount,
+                                  max: inv.maxUses,
+                                  date: new Date(inv.expiresAt).toLocaleString(locale),
+                                })}
                               </div>
                               <button
                                 type="button"
@@ -1723,7 +1723,7 @@ export function OrganizerPage(): React.JSX.Element {
                       </>
                     ) : (
                       <p className="text-xs text-slate-400">
-                        Only organization owners and admins can manage collaborator invites.
+                        {t('organizer.invites.notAllowed')}
                       </p>
                     )}
                   </div>
@@ -1778,7 +1778,7 @@ function OrgProjectsPanel({ orgSlug }: { orgSlug: string }): React.JSX.Element {
       {projects === null ? (
         <Loading label={t('common.loading')} />
       ) : projects.length === 0 ? (
-        <p className="text-xs text-slate-500">{t('workspace.empty')}</p>
+        <p className="text-xs text-slate-400">{t('workspace.empty')}</p>
       ) : (
         <ul className="space-y-2">
           {projects.map((project) => (

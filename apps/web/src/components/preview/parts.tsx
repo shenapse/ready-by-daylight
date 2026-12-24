@@ -14,6 +14,7 @@ import {
 } from '@rbd/core';
 import { AlertTriangle, Info, type LucideIcon, OctagonAlert } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { sortKillerSlugs } from '../../lib/entityOrder';
 import { RULE_CATEGORY_INFO, resolveRuleEntity } from '../../lib/ruleCategories';
 import { ColorBadge } from '../ColorBadge';
 import { EntityIcon } from '../EntityIcon';
@@ -76,10 +77,11 @@ export function KillerChip({ slug, note, muted = false }: { slug: string; note?:
 
 export function KillerChips({ slugs, muted }: { slugs: readonly string[]; muted?: boolean }): React.JSX.Element {
   const { t } = useI18n();
-  if (slugs.length === 0) return <span className="text-xs text-slate-500">{t('common.none')}</span>;
+  const { gameLocale } = usePreview();
+  if (slugs.length === 0) return <span className="text-xs text-slate-400">{t('common.none')}</span>;
   return (
     <ul className="flex flex-wrap gap-1.5">
-      {slugs.map((slug) => (
+      {sortKillerSlugs(slugs, gameLocale).map((slug) => (
         <li key={slug}>
           <KillerChip slug={slug} muted={muted} />
         </li>
@@ -117,7 +119,7 @@ export function GroupChip({ slug }: { slug: string }): React.JSX.Element {
 export function GroupChips({ slugs }: { slugs: readonly string[] }): React.JSX.Element {
   const { t } = useI18n();
   return slugs.length === 0 ? (
-    <span className="text-[11px] text-slate-500">{t('studio.noGroup')}</span>
+    <span className="text-xs text-slate-400">{t('studio.noGroup')}</span>
   ) : (
     <span className="flex flex-wrap items-center gap-1">
       {slugs.map((slug) => (
@@ -174,7 +176,7 @@ export function EntityChip({ category, slug, tone = 'plain', iconOnly = false, d
         tooltip={
           <>
             <span className="block">{name}</span>
-            {detail && <span className="block whitespace-pre-line text-[11px] text-slate-400">{detail}</span>}
+            {detail && <span className="block whitespace-pre-line text-xs text-slate-400">{detail}</span>}
           </>
         }
         className={`rounded-lg border p-0.5 transition hover:border-sky-400 ${ENTITY_TONES[tone]}${ring}`}
@@ -206,7 +208,7 @@ export function ComboChips({ kind, perks, tone }: { kind: ComboKind; perks: read
     <span className="inline-flex flex-wrap items-center gap-1">
       {perks.map((perk, index) => (
         <React.Fragment key={perk}>
-          {index > 0 && <span className="text-slate-500">+</span>}
+          {index > 0 && <span className="text-slate-400">+</span>}
           <EntityChip category={COMBO_CATEGORIES[kind]} slug={perk} tone={tone} />
         </React.Fragment>
       ))}
@@ -260,7 +262,7 @@ export function AuthoredRules({ rules }: { rules: ScopeRules }): React.JSX.Eleme
   const separator = t('common.listSeparator');
   const exceptions = (category: RuledCategory | undefined, list: readonly RuleException[]) =>
     list.length > 0 && (
-      <span className="text-[11px] text-emerald-300">
+      <span className="text-xs text-emerald-300">
         {t('manage.combo.exceptions', {
           targets: list
             .map((exception) => (exception.slug && category ? `${nameOf(category, exception.slug)} (${targetLabel(exception)})` : targetLabel(exception)))
@@ -277,7 +279,7 @@ export function AuthoredRules({ rules }: { rules: ScopeRules }): React.JSX.Eleme
   const blocks = Object.entries(rules.rules) as [Exclude<RuledCategory, 'maps'>, NonNullable<ScopeRules['rules'][Exclude<RuledCategory, 'maps'>]>][];
   const combos = (['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const).flatMap((kind) => rules[kind].map((combo) => ({ kind, ...combo })));
   if (blocks.length + combos.length + limitRows.length === 0) {
-    return <p className="text-xs text-slate-500">{t('studio.noOwnRules')}</p>;
+    return <p className="text-xs text-slate-400">{t('studio.noOwnRules')}</p>;
   }
   return (
     <dl className="space-y-3 text-xs">
@@ -286,7 +288,7 @@ export function AuthoredRules({ rules }: { rules: ScopeRules }): React.JSX.Eleme
           <dt className="font-semibold text-slate-300">{categoryLabel(t, category)}</dt>
           {block.list === 'whitelist' && (
             <dd className="space-y-1">
-              <p className="text-[11px] text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
+              <p className="text-xs text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
               <div className="flex flex-wrap gap-1">
                 {block.whitelist.map((slug) => (
                   <EntityChip key={slug} category={category} slug={slug} tone="allowed" />
@@ -321,7 +323,7 @@ export function AuthoredRules({ rules }: { rules: ScopeRules }): React.JSX.Eleme
           {combos.map(({ kind, perks, except }) => (
             <dd key={`${kind}-${perks.join('+')}`} className="flex flex-wrap items-center gap-1.5">
               <ComboChips kind={kind} perks={perks} tone="banned" />
-              <span className="text-[11px] text-slate-400">{comboLabel(t, kind)}</span>
+              <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
               {exceptions(undefined, except)}
             </dd>
           ))}

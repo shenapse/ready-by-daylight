@@ -17,7 +17,7 @@ export function CollapsibleNotes({ text }: { text: string }): React.JSX.Element 
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center justify-between gap-2 rounded-xl p-3 text-left text-[11px] font-bold uppercase tracking-wider text-slate-400 transition hover:bg-slate-800/40 hover:text-slate-200"
+        className="flex w-full items-center justify-between gap-2 rounded-xl p-3 text-left text-xs font-bold uppercase tracking-wider text-slate-400 transition hover:bg-slate-800/40 hover:text-slate-200"
       >
         {t('explorer.killer.notes')}
         <ChevronDown

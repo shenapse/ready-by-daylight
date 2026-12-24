@@ -173,11 +173,11 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
             {limit(values.before)} → <strong className="text-slate-100">{limit(values.after)}</strong>
           </span>
         )}
-        <span className="font-mono text-[11px] text-slate-500">{file}</span>
+        <span className="font-mono text-xs text-slate-400">{file}</span>
       </div>
       {entries && (['added', 'removed'] as const).map((side) => <Entries key={side} rule={rule} side={side} slugs={entries[side]} />)}
       {lines.length === 0 ? (
-        <p className="text-slate-500">{t('studio.impact.none')}</p>
+        <p className="text-slate-400">{t('studio.impact.none')}</p>
       ) : (
         <dl className="flex flex-wrap gap-x-5 gap-y-1.5">
           {lines.map(([outcome, key]) => (

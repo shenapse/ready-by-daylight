@@ -102,7 +102,7 @@ const shortSha = (sha: string | null) => (sha ? sha.slice(0, 7) : '—');
 function StatusBadge({ status }: { status: GitHubRunStatus }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLE[status]}`}>
+    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${STATUS_STYLE[status]}`}>
       {t(`organizer.github.status.${status}`)}
     </span>
   );
@@ -274,7 +274,7 @@ function ModeFields({
   const { t } = useI18n();
   return (
     <div className="grid gap-3 md:grid-cols-2">
-      <label className="space-y-1 text-[11px] text-slate-400">
+      <label className="space-y-1 text-xs text-slate-400">
         <span>{t('organizer.github.field.syncMode')}</span>
         <select
           value={syncMode}
@@ -290,9 +290,9 @@ function ModeFields({
         </select>
       </label>
       {publishDecidedLater ? (
-        <p className="self-end pb-2 text-[11px] leading-relaxed text-amber-200">{t('organizer.github.autoPublish.nextStep')}</p>
+        <p className="self-end pb-2 text-xs leading-relaxed text-amber-200">{t('organizer.github.autoPublish.nextStep')}</p>
       ) : (
-        <label className="space-y-1 text-[11px] text-slate-400">
+        <label className="space-y-1 text-xs text-slate-400">
           <span>{t('organizer.github.field.publishMode')}</span>
           <select
             value={publishMode}
@@ -309,7 +309,7 @@ function ModeFields({
           </select>
         </label>
       )}
-      <p className="text-[11px] leading-relaxed text-slate-500 md:col-span-2">
+      <p className="text-xs leading-relaxed text-slate-400 md:col-span-2">
         {t(canAutoPublish ? 'organizer.github.modesNoteOrg' : 'organizer.github.modesNotePersonal')}
       </p>
     </div>
@@ -362,7 +362,7 @@ export function AutoPublishStep({
           />
           <span className="space-y-0.5">
             <span className="block font-semibold">{t(`organizer.github.autoPublish.${option}`, { mode })}</span>
-            <span className="block text-[11px] text-slate-400">{t(`organizer.github.autoPublish.${option}Note`)}</span>
+            <span className="block text-xs text-slate-400">{t(`organizer.github.autoPublish.${option}Note`)}</span>
           </span>
         </label>
       ))}
@@ -500,7 +500,7 @@ function ConnectSection({
           </a>
         )}
         {grant && (
-          <span className="text-[11px] text-slate-400">
+          <span className="text-xs text-slate-400">
             {t('organizer.github.grantInfo', {
               login: grant.githubLogin,
               count: grant.repositories.length,
@@ -515,7 +515,7 @@ function ConnectSection({
 
       {repository && (
         <form onSubmit={prepare} className="grid gap-2.5 md:grid-cols-3">
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>{t('organizer.github.field.repository')}</span>
             <select
               value={keyOf(repository)}
@@ -535,7 +535,7 @@ function ConnectSection({
               ))}
             </select>
           </label>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>{t('organizer.github.field.branch')}</span>
             <input
               required
@@ -547,7 +547,7 @@ function ConnectSection({
               className={`font-mono ${inputClass}`}
             />
           </label>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>{t('organizer.github.field.directory')}</span>
             <input
               value={directory}
@@ -708,20 +708,20 @@ function LinkCard({
               </Badge>
             )}
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-xs text-slate-400">
             {t('organizer.github.responsible', {
               user: link.responsibleUsername ?? '—',
               login: link.linkedGithubLogin || '—',
             })}
           </p>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-xs text-slate-400">
             {t('organizer.github.lastSynced', {
               sha: shortSha(link.lastSyncedSha),
               time: link.lastSyncedAt ? new Date(link.lastSyncedAt).toLocaleString() : '—',
             })}
           </p>
           {link.lastErrorCode && (
-            <p className="flex items-start gap-1 text-[11px] text-rose-300">
+            <p className="flex items-start gap-1 text-xs text-rose-300">
               <XCircle className="mt-0.5 h-3 w-3 shrink-0" />
               <span>
                 <span className="font-mono">{link.lastErrorCode}</span>
@@ -730,7 +730,7 @@ function LinkCard({
             </p>
           )}
           {link.pendingApprovals > 0 && (
-            <p className="flex items-center gap-1 text-[11px] font-semibold text-amber-200">
+            <p className="flex items-center gap-1 text-xs font-semibold text-amber-200">
               <ShieldAlert className="h-3 w-3" />
               {t('organizer.github.pendingApprovals', { count: link.pendingApprovals })}
             </p>
@@ -800,7 +800,7 @@ function LinkCard({
               {t('organizer.github.delete')}
             </Button>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">{t('organizer.github.syncNowNote')}</p>
+          <p className="text-xs leading-relaxed text-slate-400">{t('organizer.github.syncNowNote')}</p>
 
           <div className="space-y-2 border-t border-slate-800 pt-3">
             <ModeFields {...modes} canAutoPublish={canAutoPublish} onChange={setModes} />
@@ -815,7 +815,7 @@ function LinkCard({
               </Button>
             )}
             {!hasGrant && allowed && (
-              <p className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+              <p className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 {t('organizer.github.grantNeeded')}
                 <a href={githubConnectUrl(projectId)} className="font-semibold text-sky-300 underline">
                   {t('organizer.github.authorize')}
@@ -884,7 +884,7 @@ function RunHistory({
   if (!runs) {
     return <Loader2 className="h-4 w-4 animate-spin text-slate-500" />;
   }
-  if (runs.length === 0) return <p className="text-[11px] text-slate-500">{t('organizer.github.noRuns')}</p>;
+  if (runs.length === 0) return <p className="text-xs text-slate-400">{t('organizer.github.noRuns')}</p>;
 
   return (
     <ul className="space-y-1.5">
@@ -895,7 +895,7 @@ function RunHistory({
             onClick={() => setOpenRunId((current) => (current === run.id ? null : run.id))}
             className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
           >
-            <span className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+            <span className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
               <StatusBadge status={run.status} />
               <span>
                 {t(`organizer.github.purpose.${run.purpose}`)} · {t(`organizer.github.source.${run.source}`)}
@@ -903,12 +903,12 @@ function RunHistory({
               <span className="font-mono text-slate-400">{shortSha(run.commitSha ?? run.eventSha)}</span>
               {run.releaseTag && <span className="font-mono text-slate-400">{run.releaseTag}</span>}
               {run.versionTag && <span className="font-mono text-emerald-300">{run.versionTag}</span>}
-              {run.commitMessage && <span className="max-w-[18rem] truncate text-slate-500">{run.commitMessage}</span>}
+              {run.commitMessage && <span className="max-w-[18rem] truncate text-slate-400">{run.commitMessage}</span>}
             </span>
-            <span className="text-[11px] text-slate-500">{new Date(run.createdAt).toLocaleString()}</span>
+            <span className="text-xs text-slate-400">{new Date(run.createdAt).toLocaleString()}</span>
           </button>
           {run.errorCode && run.status !== 'unchanged' && (
-            <p className="mt-1 text-[11px] text-rose-300">
+            <p className="mt-1 text-xs text-rose-300">
               <span className="font-mono">{run.errorCode}</span>
               {run.errorMessage ? ` — ${run.errorMessage}` : ''}
             </p>
@@ -1007,7 +1007,7 @@ function RunDetail({
   return (
     <div className="mt-2 space-y-3 border-t border-slate-800 pt-3">
       {waiting && (
-        <div className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-[11px] text-amber-100">
+        <div className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-100">
           <p className="flex items-center gap-1 font-bold">
             <AlertTriangle className="h-3.5 w-3.5" />
             {t('organizer.github.awaitingTitle')}
@@ -1032,7 +1032,7 @@ function RunDetail({
       {waiting && canManage && (
         <div className="space-y-2">
           {hotfixConflict && (
-            <label className="flex items-start gap-2 text-[11px] text-amber-100">
+            <label className="flex items-start gap-2 text-xs text-amber-100">
               <input type="checkbox" checked={overrideHotfix} onChange={(e) => setOverrideHotfix(e.target.checked)} />
               <span>{t('organizer.github.overrideHotfix')}</span>
             </label>
@@ -1058,7 +1058,7 @@ function RunDetail({
           </div>
         </div>
       )}
-      <p className="text-[10px] text-slate-500">
+      <p className="text-xs text-slate-400">
         {t('organizer.github.runMeta', { attempts: detail.attempts })}
       </p>
     </div>

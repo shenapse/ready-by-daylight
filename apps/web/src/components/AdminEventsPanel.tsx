@@ -5,11 +5,13 @@ import { ExternalLink, Eye, EyeOff, Loader2, Search, Trash2 } from 'lucide-react
 import { useI18n } from '../i18n';
 import { deleteAdminEvent, getAdminEvents, moderateAdminEvent } from '../lib/api';
 import { useApp } from '../lib/context';
+import { useErrorMessage } from '../lib/eligibility';
 import type { AdminEphemeralEventItem } from '../lib/types';
 
 export function AdminEventsPanel(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { gameLocale, showToast } = useApp();
+  const errorMessage = useErrorMessage();
 
   const [query, setQuery] = useState('');
   const [events, setEvents] = useState<AdminEphemeralEventItem[]>([]);
@@ -23,12 +25,12 @@ export function AdminEventsPanel(): React.JSX.Element {
       try {
         setEvents(await getAdminEvents(search));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to load temporary events.', 'error');
+        showToast(errorMessage(err, t('common.loadFailed')), 'error');
       } finally {
         setLoading(false);
       }
     },
-    [query, showToast],
+    [query, showToast, errorMessage, t],
   );
 
   useEffect(() => {
@@ -49,7 +51,7 @@ export function AdminEventsPanel(): React.JSX.Element {
       setReasonById((prev) => ({ ...prev, [eventId]: '' }));
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Moderation failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -63,7 +65,7 @@ export function AdminEventsPanel(): React.JSX.Element {
       showToast(t('events.manager.deleted'), 'success');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Delete failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -83,7 +85,7 @@ export function AdminEventsPanel(): React.JSX.Element {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('admin.events.searchPlaceholder')}
-          className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+          className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
         />
         <button
           type="submit"
@@ -117,11 +119,11 @@ export function AdminEventsPanel(): React.JSX.Element {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-slate-100">{title}</span>
-                      <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-sky-300">
+                      <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300">
                         /e/{ev.id}
                       </span>
                       <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        className={`rounded px-2 py-0.5 text-xs font-bold uppercase ${
                           isHidden
                             ? 'bg-rose-950/70 text-rose-300'
                             : ev.effectiveStatus === 'archived'
@@ -129,17 +131,21 @@ export function AdminEventsPanel(): React.JSX.Element {
                               : 'bg-emerald-950/70 text-emerald-300'
                         }`}
                       >
-                        {isHidden ? 'hidden' : ev.effectiveStatus}
+                        {t(`admin.events.status.${isHidden ? 'hidden' : ev.effectiveStatus}`)}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-400">
-                      Owner: <span className="text-slate-200">@{ev.owner.username}</span>
-                      {ev.owner.suspendedAt ? ' (suspended)' : ''} · rev-{ev.revision} · Ends{' '}
-                      {new Date(ev.endsAt).toLocaleDateString()} · Purges{' '}
-                      {new Date(ev.purgeAt).toLocaleDateString()}
+                      {t('admin.events.owner')} <span className="text-slate-200">@{ev.owner.username}</span>
+                      {ev.owner.suspendedAt ? ` (${t('admin.moderation.statusSuspended')})` : ''}
+                      {' · '}
+                      {[
+                        t('events.revision', { revision: ev.revision }),
+                        t('events.manager.endsAt', { date: new Date(ev.endsAt).toLocaleDateString(locale) }),
+                        t('events.manager.purgeAt', { date: new Date(ev.purgeAt).toLocaleDateString(locale) }),
+                      ].join(' · ')}
                     </p>
                     {ev.moderationReason && (
-                      <p className="mt-1 text-xs text-rose-300">Reason: {ev.moderationReason}</p>
+                      <p className="mt-1 text-xs text-rose-300">{t('admin.events.reason', { reason: ev.moderationReason })}</p>
                     )}
                   </div>
 
@@ -159,7 +165,7 @@ export function AdminEventsPanel(): React.JSX.Element {
                     value={reasonById[ev.id] ?? ''}
                     onChange={(e) => setReasonById((prev) => ({ ...prev, [ev.id]: e.target.value }))}
                     placeholder={t('admin.moderation.reasonPlaceholder')}
-                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                   />
                   <div className="flex flex-wrap gap-2">
                     <button

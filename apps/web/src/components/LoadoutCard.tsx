@@ -193,7 +193,7 @@ export function SlotButton({
         onClick={disabled ? undefined : onClick}
         tooltip={
           <>
-            <span className="block text-[11px] text-slate-400">{label}</span>
+            <span className="block text-xs text-slate-400">{label}</span>
             <span className="block">{content?.name ?? emptyLabel}</span>
             {hasViolation && (
               <span className="mt-1 block text-xs font-medium text-rose-300">{violationText}</span>
@@ -243,7 +243,7 @@ export function SlotButton({
         </div>
         <div
           className={`loadout-slot-name font-semibold ${
-            hasViolation ? 'text-rose-200' : content ? 'text-slate-100' : 'text-slate-500'
+            hasViolation ? 'text-rose-200' : content ? 'text-slate-100' : 'text-slate-400'
           }`}
         >
           {content?.name ?? emptyLabel}
@@ -355,7 +355,7 @@ export function LoadoutCard({
           onChange={(e) => onChangePlayerLabel(e.target.value)}
           aria-label={`${heading}: ${t('crafter.survivor.playerLabelPlaceholder')}`}
           placeholder={t('crafter.survivor.playerLabelPlaceholder')}
-          className="w-40 min-w-0 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 focus:border-slate-500 focus:outline-none"
+          className="w-40 min-w-0 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 placeholder-slate-400 focus:border-slate-500 focus:outline-none"
         />
         <button
           type="button"

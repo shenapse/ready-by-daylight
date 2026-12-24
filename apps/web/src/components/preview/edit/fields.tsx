@@ -4,6 +4,7 @@ import { entitiesOf, type ExceptionTarget, type MutationScope, type RuledCategor
 import { Languages, X } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { nativeLanguageName } from '../../../lib/changelog';
+import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { createSlugFilter } from '../../../lib/entitySearch';
 import { blockedGroups } from '../../../lib/projectPreview';
 import { EntityIcon } from '../../EntityIcon';
@@ -64,7 +65,8 @@ export function EntityPicker({
     .map(({ slug }) => slug)
     .filter((slug) => !exclude.includes(slug));
   const matches = createSlugFilter(query, category === 'killers' ? 'killer' : entityCategoryOf(category), slugs, gameLocale);
-  const found = matches ? slugs.filter(matches) : [];
+  const matching = matches ? slugs.filter(matches) : [];
+  const found = category === 'killers' ? sortKillerSlugs(matching, gameLocale) : matching;
   const pick = (slug: string) => {
     onPick(slug);
     setQuery('');
@@ -89,7 +91,7 @@ export function EntityPicker({
               <EntityChip key={slug} category={category} slug={slug} onClick={() => pick(slug)} />
             ),
           )}
-          {found.length > SHOWN && <span className="self-center text-[11px] text-slate-400">{t('studio.edit.moreMatches', { count: found.length - SHOWN })}</span>}
+          {found.length > SHOWN && <span className="self-center text-xs text-slate-400">{t('studio.edit.moreMatches', { count: found.length - SHOWN })}</span>}
         </div>
       )}
     </div>
@@ -176,7 +178,7 @@ export function ExemptSelect({
 export function ExceptionTag({ target, onRemove }: { target: string; onRemove: () => void }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <span className="inline-flex items-center gap-0.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 pl-2 text-[11px] text-emerald-200">
+    <span className="inline-flex items-center gap-0.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 pl-2 text-xs text-emerald-200">
       {t('studio.edit.exceptFor', { target })}
       <RemoveButton label={t('studio.edit.removeException', { target })} onClick={onRemove} />
     </span>
@@ -224,7 +226,7 @@ export function LocalizedTextField({
       ) : (
         [...new Set([...Object.keys(value), ...LANGUAGES])].map((language) => (
           <div key={language} className="space-y-1">
-            <span className="text-[11px] text-slate-500">{nativeLanguageName(language)}</span>
+            <span className="text-xs text-slate-400">{nativeLanguageName(language)}</span>
             {input(language, value[language] ?? '', (next) => onChange({ ...value, [language]: next }), language)}
           </div>
         ))

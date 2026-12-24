@@ -301,7 +301,7 @@ describe('the preview page', () => {
 
   it('explains a killer and an entity, with what changed', () => {
     const { allowedAgainst, allowedPerk } = DEMO_EXAMPLE;
-    const ofKiller = page({ tab: 'killers', killer: allowedAgainst });
+    const ofKiller = page({ tab: 'killers', killer: allowedAgainst, category: 'survivor_perks' });
     expect(ofKiller).toContain(name(allowedAgainst));
     expect(ofKiller).toContain(text('studio.changed.allowed'));
     expect(ofKiller).toContain(text('studio.killers.own'));

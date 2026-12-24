@@ -56,7 +56,7 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
   return (
     <section
       aria-label={t('studio.edit.bar')}
-      className={`sticky bottom-20 z-30 md:bottom-3 space-y-2.5 rounded-2xl border p-3 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
+      className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-3 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
         conflict ? 'border-rose-500/60 bg-[#1f1220]/95' : dirty ? 'border-amber-500/60 bg-[#1b1a1e]/95' : 'border-sky-500/40 bg-[#111a2b]/95'
       }`}
     >

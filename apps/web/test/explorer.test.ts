@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getCatalog, ITEM_TYPES } from '@rbd/catalog';
-import type { EffectiveScope, RulesetDiff } from '@rbd/core';
+import { type EffectiveScope, RULE_CATEGORIES, type RulesetDiff } from '@rbd/core';
 import { Markdown } from '../src/components/Markdown.js';
 import { getDemoRuleset } from '../src/lib/buildState.js';
 import {
@@ -15,15 +15,17 @@ import {
 import { loadDisplayScale, parseDisplayScale } from '../src/lib/displayScale.js';
 import { searchDiff } from '../src/lib/diffSearch.js';
 import { createSlugFilter } from '../src/lib/entitySearch.js';
-import { groupByItemType, ITEM_TYPE_ICON_SLUGS, sortPickerItems } from '../src/lib/entityOrder.js';
+import { groupByItemType, ITEM_TYPE_ICON_SLUGS, sortByKiller, sortKillerSlugs, sortPickerItems } from '../src/lib/entityOrder.js';
 import { formatMessage, UI_LOCALES } from '../src/i18n/index.js';
 import {
   ADDON_ITEM_TYPES,
   comboGroups,
   filterAddonSlugsByItemType,
+  DEFAULT_RULE_CATEGORY,
   GENERAL_RULE_CATEGORIES,
   groupRuleSlugsByItemType,
   searchRules,
+  sortRuleSlugs,
 } from '../src/lib/ruleCategories.js';
 
 describe('display scale', () => {
@@ -113,6 +115,19 @@ describe('buildChangelogPayload', () => {
 });
 
 describe('rule categories', () => {
+  it('lists perks, equipment and offerings with the killer side first, opening on the first', () => {
+    expect(RULE_CATEGORIES).toEqual([
+      'killer_perks',
+      'killer_power_addons',
+      'survivor_perks',
+      'survivor_items',
+      'survivor_item_addons',
+      'killer_offerings',
+      'survivor_offerings',
+    ]);
+    expect(DEFAULT_RULE_CATEGORY).toBe('killer_perks');
+  });
+
   it('leaves killer power add-ons out of the general rules', () => {
     expect(GENERAL_RULE_CATEGORIES).toHaveLength(6);
     expect(GENERAL_RULE_CATEGORIES).not.toContain('killer_power_addons');
@@ -187,9 +202,22 @@ describe('searchRules', () => {
     const result = search('dead hard');
     expect(result.banned).toMatchObject({ slugs: [], count: 1 });
     expect(result.banned.combos).toEqual([
-      { kind: 'survivorCombos', combos: scope.survivorCombos },
+      { kind: 'survivorCombos', combos: [{ perks: ['dead_hard', 'decisive_strike'] }] },
     ]);
     expect(result.allowed).toMatchObject({ slugs: ['dead_hard'], count: 1 });
+  });
+
+  it('sorts perks and combos by the name shown, in the order of that language', () => {
+    const slugs = ['dead_hard', 'adrenaline', 'borrowed_time'];
+    expect(sortRuleSlugs('survivor_perks', slugs, 'en')).toEqual(['adrenaline', 'borrowed_time', 'dead_hard']);
+    // アドレナリン, デッド・ハード, 与えられた猶予 (あたえられたゆうよ)
+    expect(sortRuleSlugs('survivor_perks', slugs, 'ja')).toEqual(['borrowed_time', 'adrenaline', 'dead_hard']);
+    const combos = [{ perks: ['lithe', 'dead_hard'] }, { perks: ['sprint_burst', 'adrenaline'] }];
+    const sorted = searchRules({ ...scope, survivorCombos: combos }, 'survivor_perks', '', 'en').banned.combos;
+    expect(sorted[0]!.combos.map(({ perks }) => perks)).toEqual([
+      ['adrenaline', 'sprint_burst'],
+      ['dead_hard', 'lithe'],
+    ]);
   });
 
   it('separates out-of-pool entities from banned ones', () => {
@@ -269,6 +297,15 @@ describe('searchRules', () => {
 });
 
 describe('picker ordering and grouping', () => {
+  it('sorts Killers by the name shown, in the order of that language', () => {
+    const slugs = ['the_wraith', 'the_oni', 'the_nurse', 'the_artist', 'the_animatronic'];
+    expect(sortKillerSlugs(slugs, 'en')).toEqual(['the_animatronic', 'the_artist', 'the_nurse', 'the_oni', 'the_wraith']);
+    // アーティスト, アニマトロニック, 鬼 (おに), ナース, レイス
+    const japanese = ['the_artist', 'the_animatronic', 'the_oni', 'the_nurse', 'the_wraith'];
+    expect(sortKillerSlugs(slugs, 'ja')).toEqual(japanese);
+    expect(sortByKiller(slugs.map((killerSlug) => ({ killerSlug })), 'ja').map(({ killerSlug }) => killerSlug)).toEqual(japanese);
+  });
+
   it('groups items by item type and orders add-ons/items/offerings by rarity descending', () => {
     const entries = [
       {
@@ -453,6 +490,22 @@ describe('entity view', () => {
     vi.resetModules();
     views = await load();
     expect(views.getEntityView('crafter')).toBe('icons');
+    expect(views.getEntityView('explorer')).toBe('detailed');
+  });
+
+  it('starts with icons on a phone, but only in the rule list and only until the user chooses', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: () => {} },
+      matchMedia: () => ({ matches: true }),
+    });
+    let views = await import('../src/lib/entityView.js');
+    expect(views.getEntityView('explorer')).toBe('icons');
+    expect(views.getEntityView('crafter')).toBe('detailed');
+
+    store.set('rbd:explorer:entityView', 'detailed');
+    vi.resetModules();
+    views = await import('../src/lib/entityView.js');
     expect(views.getEntityView('explorer')).toBe('detailed');
   });
 

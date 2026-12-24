@@ -3,6 +3,7 @@ import { getCatalog, resolveEntityName } from '@rbd/catalog';
 import { groupChangeLabel, type PublicationReview, type ReviewCause, type ReviewComboRelaxation, type ReviewEntry, type ReviewLimitRelaxation } from '@rbd/core';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { sortByKiller, sortKillerSlugs } from '../lib/entityOrder';
 import { useDialog } from '../lib/useDialog';
 
 const COLLAPSED_ENTRIES = 12;
@@ -82,25 +83,25 @@ function EntryList({
           >
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="font-semibold">{entityLabel(entry.category, entry.slug, locale)}</span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-xs text-slate-400">
                 {entry.category === 'killers' ? t('review.category.killers') : entry.category === 'maps' ? t('review.category.maps') : t(`explorer.category.${entry.category}`)}
               </span>
-              <span className="font-mono text-[10px] text-slate-400">
+              <span className="font-mono text-xs text-slate-400">
                 {t(`review.status.${entry.from}`)} → {t(`review.status.${entry.to}`)}
               </span>
             </div>
             {(entry.killers.length > 0 || entry.baseline) && (
-              <div className="mt-0.5 text-[11px] text-slate-300">
+              <div className="mt-0.5 text-xs text-slate-300">
                 {entry.killers.length > 0 &&
                   t('review.against', {
-                    killers: entry.killers.map((slug) => killerLabel(slug, locale)).join(separator),
+                    killers: sortKillerSlugs(entry.killers, locale).map((slug) => killerLabel(slug, locale)).join(separator),
                   })}
                 {entry.killers.length > 0 && entry.baseline && separator}
                 {entry.baseline && t('review.withoutOpponent')}
               </div>
             )}
             {(entry.details ?? []).length > 0 && (
-              <ul className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+              <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
                 {entry.details.map((cause, index) => (
                   <li key={index} className="font-mono">
                     {causeText(cause)}
@@ -155,21 +156,21 @@ function ComboList({
         >
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="font-semibold">{combo.perks.map((perk) => perkLabel(perk, locale)).join(' + ')}</span>
-            <span className="text-[11px] text-slate-400">{t(`review.comboKind.${combo.kind}`)}</span>
-            <span className="font-mono text-[10px] text-slate-400">
+            <span className="text-xs text-slate-400">{t(`review.comboKind.${combo.kind}`)}</span>
+            <span className="font-mono text-xs text-slate-400">
               {tone === 'relaxed' ? t('review.comboLifted') : t('review.comboBanned')}
             </span>
           </div>
           {(combo.killers.length > 0 || combo.baseline) && (
-            <div className="mt-0.5 text-[11px] text-slate-300">
+            <div className="mt-0.5 text-xs text-slate-300">
               {combo.killers.length > 0 &&
-                t('review.against', { killers: combo.killers.map((slug) => killerLabel(slug, locale)).join(separator) })}
+                t('review.against', { killers: sortKillerSlugs(combo.killers, locale).map((slug) => killerLabel(slug, locale)).join(separator) })}
               {combo.killers.length > 0 && combo.baseline && separator}
               {combo.baseline && t('review.withoutOpponent')}
             </div>
           )}
           {combo.details.length > 0 && (
-            <ul className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+            <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
               {combo.details.map((cause, index) => (
                 <li key={index} className="font-mono">
                   {causeText(cause)}
@@ -204,20 +205,20 @@ function LimitList({ limits, locale }: { limits: ReviewLimitRelaxation[]; locale
         >
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="font-semibold">{label(limit)}</span>
-            <span className="font-mono text-[10px] text-slate-400">
+            <span className="font-mono text-xs text-slate-400">
               {value(limit.from)} → {value(limit.to)}
             </span>
           </div>
           {(limit.killers.length > 0 || limit.baseline) && (
-            <div className="mt-0.5 text-[11px] text-slate-300">
+            <div className="mt-0.5 text-xs text-slate-300">
               {limit.killers.length > 0 &&
-                t('review.against', { killers: limit.killers.map((slug) => killerLabel(slug, locale)).join(separator) })}
+                t('review.against', { killers: sortKillerSlugs(limit.killers, locale).map((slug) => killerLabel(slug, locale)).join(separator) })}
               {limit.killers.length > 0 && limit.baseline && separator}
               {limit.baseline && t('review.withoutOpponent')}
             </div>
           )}
           {limit.details.length > 0 && (
-            <ul className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+            <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
               {limit.details.map((cause, index) => (
                 <li key={index} className="font-mono">
                   {causeText(cause)}
@@ -270,7 +271,7 @@ export function PublicationReviewPanel({
     ],
     [
       t('review.groupChanges'),
-      review.groupChanges.map((move) =>
+      sortByKiller(review.groupChanges, locale).map((move) =>
         t('review.groupChange', {
           killer: killerLabel(move.killerSlug, locale),
           groups: groupChangeLabel(move),
@@ -323,7 +324,7 @@ export function PublicationReviewPanel({
           <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
             {t('review.relaxedCombos', { count: review.relaxedCombos.length })}
           </h4>
-          <p className="text-[11px] text-slate-400">{t('review.relaxedCombosNote')}</p>
+          <p className="text-xs text-slate-400">{t('review.relaxedCombosNote')}</p>
           <ComboList combos={review.relaxedCombos} locale={locale} />
         </div>
       )}
@@ -333,7 +334,7 @@ export function PublicationReviewPanel({
           <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
             {t('review.relaxedLimits', { count: review.relaxedLimits.length })}
           </h4>
-          <p className="text-[11px] text-slate-400">{t('review.relaxedLimitsNote')}</p>
+          <p className="text-xs text-slate-400">{t('review.relaxedLimitsNote')}</p>
           <LimitList limits={review.relaxedLimits} locale={locale} />
         </div>
       )}
@@ -368,7 +369,7 @@ export function PublicationReviewPanel({
               {title === t('review.warnings') && <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />}
               {title}
             </h4>
-            <ul className="space-y-0.5 font-mono text-[11px] text-slate-400">
+            <ul className="space-y-0.5 font-mono text-xs text-slate-400">
               {items.map((item, index) => (
                 <li key={index}>{item}</li>
               ))}

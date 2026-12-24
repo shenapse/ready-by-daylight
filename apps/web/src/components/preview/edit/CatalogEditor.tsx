@@ -34,9 +34,9 @@ export function CatalogEditor({ catalog = getCatalog() }: { catalog?: GameCatalo
         </select>
       </label>
       {pool.selectedFromCatalog !== catalogVersion && <p className="text-amber-200">{t('manage.pool.selectedFrom', { version: pool.selectedFromCatalog })}</p>}
-      <p className="text-[11px] text-slate-400">{t('studio.edit.catalog.note')}</p>
-      {choices.length === 1 && <p className="text-[11px] text-slate-400">{t('studio.edit.catalog.only')}</p>}
-      {choices.some(({ available }) => !available) && <p className="text-[11px] text-slate-400">{t('studio.edit.catalog.tooOld', { version: pool.selectedFromCatalog })}</p>}
+      <p className="text-xs text-slate-400">{t('studio.edit.catalog.note')}</p>
+      {choices.length === 1 && <p className="text-xs text-slate-400">{t('studio.edit.catalog.only')}</p>}
+      {choices.some(({ available }) => !available) && <p className="text-xs text-slate-400">{t('studio.edit.catalog.tooOld', { version: pool.selectedFromCatalog })}</p>}
     </div>
   );
 }

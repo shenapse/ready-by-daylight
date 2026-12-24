@@ -69,8 +69,8 @@ export function CompareTab({ selection, onSelection }: CompareTabProps): React.J
     <div className="space-y-4">
       <Panel title={t('studio.compare.heading')} description={t('studio.compare.note')}>
         <TargetPicker selection={selection} onSelection={onSelection} />
-        <p className="text-[11px] text-slate-400">{t('studio.compare.noPowerAddons')}</p>
-        {hasStack && <p className="text-[11px] text-amber-200">{t('studio.compare.stackNote')}</p>}
+        <p className="text-xs text-slate-400">{t('studio.compare.noPowerAddons')}</p>
+        {hasStack && <p className="text-xs text-amber-200">{t('studio.compare.stackNote')}</p>}
       </Panel>
       {!comparison ? (
         <Notice>{t('studio.compare.choose')}</Notice>
@@ -134,7 +134,7 @@ function TargetLabel({ target }: { target: CompareTarget }): React.JSX.Element {
       {t('explorer.tab.general')}
       {target.groupSlugs.map((slug) => (
         <React.Fragment key={slug}>
-          <span className="text-slate-500">+</span>
+          <span className="text-slate-400">+</span>
           <ColorBadge label={groupName(slug)} color={groupColor(slug)} />
         </React.Fragment>
       ))}
@@ -169,7 +169,7 @@ function TargetPicker({ selection, onSelection }: CompareTabProps): React.JSX.El
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-100">
         <button type="button" aria-expanded={role === 'base'} onClick={() => setOpen(role === 'base' ? null : 'base')} className={buttonClass(role === 'base' ? 'info' : 'plain')}>
-          <span className="text-[11px] uppercase tracking-wider text-slate-400">{t('studio.compare.base')}</span>
+          <span className="text-xs uppercase tracking-wider text-slate-400">{t('studio.compare.base')}</span>
           <TargetLabel target={base} />
         </button>
         <ArrowRight className="h-4 w-4 text-slate-500" aria-hidden="true" />
@@ -244,13 +244,13 @@ function StackPicker({ taken, onPick }: { taken: ReadonlySet<string>; onPick: (g
       </ul>
       {ruleset.groups.length > 0 && (
         <fieldset className="space-y-2 border-t border-slate-800 pt-2">
-          <legend className="float-left mb-1 w-full text-[11px] text-slate-400">{t('studio.compare.custom')}</legend>
+          <legend className="float-left mb-1 w-full text-xs text-slate-400">{t('studio.compare.custom')}</legend>
           <div className="clear-both flex flex-wrap gap-x-3 gap-y-1.5">
             {ruleset.groups.map(({ slug }) => (
               <label
                 key={slug}
                 title={blocked.has(slug) ? t('studio.compare.exclusive') : undefined}
-                className={`inline-flex items-center gap-1.5 text-xs ${blocked.has(slug) ? 'text-slate-600' : 'text-slate-200'}`}
+                className={`inline-flex items-center gap-1.5 text-xs ${blocked.has(slug) ? 'text-slate-400' : 'text-slate-200'}`}
               >
                 <input
                   type="checkbox"
@@ -262,7 +262,7 @@ function StackPicker({ taken, onPick }: { taken: ReadonlySet<string>; onPick: (g
               </label>
             ))}
           </div>
-          {blocked.size > 0 && <p className="text-[11px] text-slate-500">{t('studio.compare.exclusive')}</p>}
+          {blocked.size > 0 && <p className="text-xs text-slate-400">{t('studio.compare.exclusive')}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               disabled={custom.length === 0 || taken.has(targetKey({ kind: 'groups', groupSlugs: custom }))}
@@ -415,7 +415,7 @@ export function DifferenceList({
                 <li key={`${kind}-${perks.join('+')}`} className="flex flex-wrap items-center gap-2">
                   <span className={`font-semibold ${to ? 'text-rose-300' : 'text-emerald-300'}`}>{t(to ? 'review.comboBanned' : 'studio.compare.comboFree')}</span>
                   <ComboChips kind={kind} perks={perks} tone={to ? 'banned' : 'allowed'} />
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-xs text-slate-400">
                     {comboLabel(t, kind)} · <span className="font-mono">{explain(difference, ({ from, to }) => (to ?? from)?.provenance?.file ?? '').join(' / ')}</span> {also(difference)}
                   </span>
                 </li>
@@ -436,7 +436,7 @@ export function DifferenceList({
                   <span className="text-slate-400">{limit(from.value)}</span>
                   <ArrowRight className="h-3 w-3 text-slate-500" aria-hidden="true" />
                   <strong className="text-slate-100">{limit(to.value)}</strong>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-xs text-slate-400">
                     <span className="font-mono">{explain(difference, ({ from, to }) => (to.provenance ?? from.provenance)?.file ?? '').join(' / ')}</span> {also(difference)}
                   </span>
                 </li>

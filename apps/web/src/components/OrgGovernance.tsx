@@ -60,7 +60,7 @@ export function OrgRepresentativePanel({
       setOpen(false);
       await onChanged();
     } catch (err) {
-      showToast(errorMessage(err, 'Failed'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusy(false);
     }
@@ -228,7 +228,7 @@ export function MemberRoleControls({
       await onChanged();
       await refreshAuth();
     } catch (err) {
-      showToast(errorMessage(err, 'Failed'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusy(false);
     }
@@ -244,7 +244,7 @@ export function MemberRoleControls({
           const role = e.target.value as 'admin' | 'editor';
           void run(() => updateOrgMemberRole(orgSlug, member.userId, role), t('organizer.members.roleChanged'));
         }}
-        className="rounded-lg border border-slate-700 bg-[#111623] px-2 py-1 text-[11px] text-slate-100"
+        className="rounded-lg border border-slate-700 bg-[#111623] px-2 py-1 text-xs text-slate-100"
       >
         <option value="admin">{t('organizer.members.roleAdmin')}</option>
         <option value="editor">{t('organizer.members.roleEditor')}</option>

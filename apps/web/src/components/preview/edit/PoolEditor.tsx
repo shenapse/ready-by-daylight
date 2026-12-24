@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { resolveEntityName } from '@rbd/catalog';
 import { mutatePoolCutoff, mutatePoolEntries, POOL_CATEGORIES, type PoolCategory, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../../i18n';
+import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { RULED_CATEGORIES } from '../../../lib/projectPreview';
 import { poolMapListState, poolPatch } from '../../../lib/ruleEditing';
 import { Badge, Button, Notice } from '../../ui';
@@ -162,7 +163,7 @@ export function PoolEditor(): React.JSX.Element | null {
             {t(`studio.edit.poolList.${kind}`, { category: t(`manage.poolCategory.${id}`) })} <Badge tone={kind === 'disabled' ? 'bad' : 'good'}>{slugs.length}</Badge>
           </summary>
           <ul className="flex flex-wrap gap-1.5 pt-2">
-            {slugs.map((slug) => {
+            {(id === 'killers' ? sortKillerSlugs(slugs, gameLocale) : slugs).map((slug) => {
               const ruled = pooledRuleCategory(id, slug);
               const action = kind === 'disabled' ? 'enable' : 'withdraw';
               const name = nameIn(id, slug);

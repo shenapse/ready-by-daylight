@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, type ItemType } from '@rbd/catalog';
+import { getCatalog, resolveEntityName, type EntityCategory, type ItemType } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
 import { LayoutGrid, Link2 } from 'lucide-react';
 import { useI18n } from '../i18n';
@@ -20,6 +20,7 @@ import { CategoryConstraints } from './CategoryConstraints';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
 import { EntityViewSwitch } from './EntityViewSwitch';
+import { FormerNames } from './FormerNames';
 import { IconButton } from './IconButton';
 import { SearchInput } from './SearchInput';
 import { SELECTED_TAB } from './ui';
@@ -125,6 +126,14 @@ export function RuleCategoryPanel({
     const entity = resolveRuleEntity(current, slug);
     return entity ? resolveEntityName(entity, gameLocale) : slug;
   };
+  const nameTooltip = (entityCategory: EntityCategory, slug: string) => (
+    <>
+      {entityName(slug)}
+      {entityCategory === 'perk' && (
+        <FormerNames slug={slug} gameLocale={gameLocale} className="text-xs text-slate-300" />
+      )}
+    </>
+  );
   const outOfPoolNames =
     results.outOfPool.slice(0, OUT_OF_POOL_NAMES).map(entityName).join(t('common.listSeparator')) +
     (results.outOfPool.length > OUT_OF_POOL_NAMES ? '…' : '');
@@ -138,7 +147,7 @@ export function RuleCategoryPanel({
   );
 
   const renderSlugList = (list: readonly string[]) => (
-    <ul className={iconsOnly ? 'icon-row' : 'rule-grid'}>
+    <ul className={iconsOnly ? 'rule-icon-grid' : 'rule-grid'}>
       {list.map((slug) => {
         const { entityCategory, role } = RULE_CATEGORY_INFO[current];
         const entity = resolveRuleEntity(current, slug);
@@ -163,8 +172,8 @@ export function RuleCategoryPanel({
           return (
             <li key={slug} className="flex">
               <IconButton
-                tooltip={name}
-                className={`rounded-lg border p-1 hover:border-slate-400 ${box}`}
+                tooltip={nameTooltip(entityCategory, slug)}
+                className={`flex flex-1 justify-center rounded-lg border p-1 hover:border-slate-400 ${box}`}
               >
                 {icon}
               </IconButton>
@@ -176,7 +185,9 @@ export function RuleCategoryPanel({
             {icon}
             <div className="min-w-0">
               <div className="rule-name font-semibold text-slate-100">{name}</div>
-              <div className="rule-slug font-mono text-slate-500">{slug}</div>
+              {entityCategory === 'perk' && (
+                <FormerNames slug={slug} gameLocale={gameLocale} className="rule-former-name text-slate-400" />
+              )}
             </div>
           </li>
         );
@@ -212,7 +223,7 @@ export function RuleCategoryPanel({
                 <span className="opacity-75">({scope.rules[cat].banned.length})</span>
               </span>
               {comboCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded bg-amber-400/90 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                <span className="inline-flex items-center gap-1 rounded bg-amber-400/90 px-1.5 py-0.5 text-xs font-bold text-slate-950">
                   <Link2 className="h-3 w-3" aria-hidden="true" />
                   {t('explorer.rules.comboBadge', { count: comboCount })}
                 </span>
@@ -264,7 +275,7 @@ export function RuleCategoryPanel({
                 {bannedCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold leading-none text-white shadow-sm shadow-black/60"
+                    className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-xs font-bold leading-none text-white shadow-sm shadow-black/60"
                   >
                     {bannedCount}
                   </span>
@@ -289,7 +300,7 @@ export function RuleCategoryPanel({
             {rules.banned.length > 0 && (
               <span
                 aria-hidden="true"
-                className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold leading-none text-white shadow-sm shadow-black/60"
+                className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-xs font-bold leading-none text-white shadow-sm shadow-black/60"
               >
                 {rules.banned.length}
               </span>
@@ -397,7 +408,7 @@ export function RuleCategoryPanel({
                         <span className="rule-name font-bold text-slate-400">+</span>
                       )}
                       {iconsOnly ? (
-                        <IconButton tooltip={name} className="rounded-lg">
+                        <IconButton tooltip={nameTooltip('perk', slug)} className="rounded-lg">
                           {icon}
                         </IconButton>
                       ) : (
@@ -425,7 +436,7 @@ export function RuleCategoryPanel({
         searching ? null : groups.length > 0 ? (
           <p className="text-xs text-slate-400">{t('explorer.rules.noIndividualBans')}</p>
         ) : (
-          <p className="py-6 text-center text-sm text-slate-500">{t('common.none')}</p>
+          <p className="py-6 text-center text-sm text-slate-400">{t('common.none')}</p>
         )
       ) : itemTypeGroups ? (
         <div className="space-y-4">

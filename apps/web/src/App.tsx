@@ -110,22 +110,22 @@ function AppShell(): React.JSX.Element {
       <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0b0e16]/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-5">
           {/* Brand */}
-          <Link to="/" className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-rose-500/40 bg-gradient-to-br from-rose-600/30 to-rose-950/80 text-rose-400 shadow-inner shadow-rose-500/20">
+          <Link to="/" className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-rose-500/40 bg-gradient-to-br from-rose-600/30 to-rose-950/80 text-rose-400 shadow-inner shadow-rose-500/20">
               <Sparkles className="h-4 w-4" />
             </span>
-            <div className="leading-tight">
-              <div className="text-sm font-black tracking-tight text-white">
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-sm font-black tracking-tight text-white">
                 {t('app.title')}
               </div>
-              <div className="hidden text-[10px] font-medium text-slate-400 xl:block">
+              <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
                 {t('app.subtitle')}
               </div>
             </div>
           </Link>
 
-          {/* Desktop Navigation (>=768px) */}
-          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+          {/* Desktop Navigation (>=1024px) */}
+          <nav aria-label={t('nav.label')} className="hidden shrink-0 items-center gap-1 whitespace-nowrap lg:flex">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = isRouteActive(item.to);
@@ -133,13 +133,13 @@ function AppShell(): React.JSX.Element {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold transition xl:px-2.5 ${
                     active
                       ? SELECTED_SEGMENT
                       : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="hidden h-3.5 w-3.5 xl:block" />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -147,10 +147,10 @@ function AppShell(): React.JSX.Element {
           </nav>
 
           {/* Right Controls: UI Locale + Game Data Locale + Human Session Badge */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
             {/* UI Language Toggle (EN / 日本語) */}
             <div
-              className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-[11px] font-bold"
+              className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-xs font-bold"
               role="group"
               aria-label={t('nav.language')}
             >
@@ -175,13 +175,13 @@ function AppShell(): React.JSX.Element {
             </div>
 
             {/* Game Entity Language Selector (14 official DbD locales) */}
-            <label className="hidden items-center gap-1 rounded-lg border border-slate-800 bg-[#111623] px-2 py-1 text-[11px] text-slate-300 sm:inline-flex">
+            <label className="hidden items-center gap-1 rounded-lg border border-slate-800 bg-[#111623] px-2 py-1 text-xs text-slate-300 sm:inline-flex">
               <Globe className="h-3.5 w-3.5 text-slate-400" />
               <select
                 aria-label={t('nav.gameLanguage')}
                 value={gameLocale}
                 onChange={(e) => setGameLocale(e.target.value as GameLocaleCode)}
-                className="bg-transparent text-[11px] font-medium text-slate-200 focus:outline-none"
+                className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
               >
                 {SUPPORTED_GAME_LOCALES.map((code) => (
                   <option key={code} value={code} className="bg-[#111623] text-slate-100">
@@ -199,7 +199,7 @@ function AppShell(): React.JSX.Element {
                   if (!human.verified) setHumanModalOpen(true);
                 }}
                 title={human.verified ? t('human.verifiedBadge') : t('human.unverifiedBadge')}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
                   human.verified
                     ? 'border-emerald-500/35 bg-emerald-950/40 text-emerald-300'
                     : 'border-amber-500/45 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
@@ -210,7 +210,7 @@ function AppShell(): React.JSX.Element {
                 ) : (
                   <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
                 )}
-                <span className="hidden lg:inline">
+                <span className="hidden xl:inline">
                   {human.verified ? t('human.verifiedBadge') : t('human.unverifiedBadge')}
                 </span>
               </button>
@@ -219,7 +219,7 @@ function AppShell(): React.JSX.Element {
         </div>
 
         {/* Mobile compact Game Language strip */}
-        <div className="flex items-center justify-between border-t border-slate-800/60 bg-[#0a0d14] px-3 py-1 text-[11px] text-slate-400 sm:hidden">
+        <div className="flex items-center justify-between border-t border-slate-800/60 bg-[#0a0d14] px-3 py-1 text-xs text-slate-400 sm:hidden">
           <span className="inline-flex items-center gap-1">
             <Languages className="h-3 w-3" />
             {t('nav.gameLanguage')}
@@ -228,7 +228,7 @@ function AppShell(): React.JSX.Element {
             aria-label={t('nav.gameLanguage')}
             value={gameLocale}
             onChange={(e) => setGameLocale(e.target.value as GameLocaleCode)}
-            className="rounded border border-slate-800 bg-[#111623] px-1.5 py-0.5 text-[11px] text-slate-200"
+            className="rounded border border-slate-800 bg-[#111623] px-1.5 py-0.5 text-xs text-slate-200"
           >
             {SUPPORTED_GAME_LOCALES.map((code) => (
               <option key={code} value={code}>
@@ -246,10 +246,10 @@ function AppShell(): React.JSX.Element {
 
       <SiteFooter />
 
-      {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<768px) */}
+      {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<1024px) */}
       <nav
-        aria-label="Mobile Navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+        aria-label={t('nav.label')}
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
         <div
           className="grid"
@@ -262,7 +262,7 @@ function AppShell(): React.JSX.Element {
               <Link
                 key={item.to}
                 to={item.to}
-                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-semibold transition ${
+                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-xs font-semibold transition ${
                   active ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -296,7 +296,7 @@ function AppShell(): React.JSX.Element {
 
       {/* Transient Toast */}
       {toast && (
-        <div className="pointer-events-none fixed bottom-20 right-4 z-50 md:bottom-5">
+        <div className="pointer-events-none fixed bottom-20 right-4 z-50 lg:bottom-5">
           <div
             className={`rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl shadow-black/60 ${
               toast.tone === 'success'

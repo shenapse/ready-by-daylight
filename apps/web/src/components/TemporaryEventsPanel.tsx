@@ -75,11 +75,11 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       setLimits(res.limits);
       setDurationDays((prev) => Math.min(prev, res.limits.maxDurationDays));
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to load temporary events.'), 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, errorMessage, t]);
 
   useEffect(() => {
     void loadEvents();
@@ -95,7 +95,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     } catch (err) {
       setStagedFiles(null);
       setStagedFileName('');
-      setUnpackError(errorMessage(err, 'Could not unpack zip bundle.'));
+      setUnpackError(errorMessage(err, t('organizer.publish.invalidZip')));
     }
   };
 
@@ -123,7 +123,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       if (review) {
         setPendingReview({ review, publish: (token) => create(files, token) });
       } else {
-        showToast(errorMessage(err, 'Failed to create temporary event.'), 'error');
+        showToast(errorMessage(err, t('common.actionFailed')), 'error');
       }
     } finally {
       setCreating(false);
@@ -210,7 +210,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         <div>
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold text-slate-100">{t('events.manager.createHeading')}</h2>
-            <span className="rounded-full border border-violet-500/40 bg-violet-950/50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-violet-200">
+            <span className="rounded-full border border-violet-500/40 bg-violet-950/50 px-2.5 py-0.5 font-mono text-xs font-semibold text-violet-200">
               {events.length} / {limits.maxActivePerUser}
             </span>
           </div>
@@ -310,19 +310,19 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         </button>
 
         {ineligible && eventEligibility && (
-          <div role="alert" className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 text-[11px]">
+          <div role="alert" className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 text-xs">
             <p className="font-semibold text-amber-100">{t('events.manager.notEligible')}</p>
             <EligibilityReasons eligibility={eventEligibility} />
           </div>
         )}
 
         {quotaReached && (
-          <p className="text-center text-[11px] text-amber-300">
+          <p className="text-center text-xs text-amber-300">
             {t('events.manager.quotaReached', { max: limits.maxActivePerUser })}
           </p>
         )}
 
-        <p className="text-[11px] text-slate-400">
+        <p className="text-xs text-slate-400">
           {t('events.manager.sandboxTip')}{' '}
           <Link to="/sandbox" className="font-semibold text-sky-300 underline decoration-dotted">
             {t('nav.sandbox')}
@@ -373,7 +373,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
                 )}
               </TemporaryEventCard>
             ))}
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-400">
               {t('events.manager.intervalNote', { minutes: Math.round(limits.updateIntervalMs / 60_000) })}
             </p>
           </div>

@@ -1,4 +1,4 @@
-import { getCatalog, resolveEntityName, resolveLocalizedText, type Rarity } from '@rbd/catalog';
+import { getCatalog, resolveEntityName, resolveLocalizedText, resolvePerkName, type Rarity } from '@rbd/catalog';
 import {
   type AnyRuleset,
   type BuildLoadout,
@@ -94,9 +94,14 @@ function padSlots(values: (string | null)[] | undefined, length: number): (strin
   return result;
 }
 
+/** A saved build may name a perk that the game has renamed since. */
+function perkSlots(values: (string | null)[] | undefined): (string | null)[] {
+  return padSlots(values, 4).map((slug) => (slug ? (resolvePerkName(getCatalog(), slug) ?? slug) : slug));
+}
+
 export function normalizeSurvivorSlot(slot: Partial<SurvivorBuildSlot> | undefined): SurvivorBuildSlot {
   return {
-    perks: padSlots(slot?.perks, 4),
+    perks: perkSlots(slot?.perks),
     item: slot?.item ?? null,
     addons: padSlots(slot?.addons, 2),
     offering: slot?.offering ?? null,
@@ -108,7 +113,7 @@ export function normalizeKillerSlot(slot: Partial<KillerBuildSlot> | undefined):
   const fallback = createDefaultKillerSlot();
   return {
     killerSlug: slot?.killerSlug || fallback.killerSlug,
-    perks: padSlots(slot?.perks, 4),
+    perks: perkSlots(slot?.perks),
     addons: padSlots(slot?.addons, 2),
     offering: slot?.offering ?? null,
     playerLabel: slot?.playerLabel,
@@ -414,6 +419,7 @@ export function buildBalancingContext(
   selection: BalancingSelection,
   ruleset: AnyRuleset | null,
   locale: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
 ): BuildSheetBalancingContext | null {
   if (selection.kind === 'unrestricted' || !ruleset) return null;
   if (selection.kind === 'public') {
@@ -428,24 +434,24 @@ export function buildBalancingContext(
   if (selection.kind === 'event') {
     return {
       eventId: selection.eventId,
-      orgName: 'Temporary Event',
+      orgName: t('events.sheetOwner'),
       rulesetSlug: selection.eventId,
       rulesetName: resolveLocalizedText(selection.eventName, locale) || selection.eventId,
-      versionTag: `rev-${selection.revision}`,
+      versionTag: t('events.revision', { revision: selection.revision }),
     };
   }
   if (selection.kind === 'sandbox') {
     return {
       orgSlug: 'local-sandbox',
-      orgName: 'Local Sandbox',
+      orgName: t('crafter.balancing.sandbox'),
       rulesetSlug: ruleset.slug,
       rulesetName: resolveLocalizedText(ruleset.name, locale) || ruleset.slug,
-      versionTag: ruleset.version ?? 'workspace',
+      versionTag: ruleset.version,
     };
   }
   return {
     orgSlug: 'demo',
-    orgName: 'Ready by Daylight Demo',
+    orgName: t('crafter.balancing.demo'),
     rulesetSlug: ruleset.slug,
     rulesetName: resolveLocalizedText(ruleset.name, locale) || ruleset.slug,
     versionTag: ruleset.version ?? 'v0.1.0',

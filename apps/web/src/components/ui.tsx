@@ -121,7 +121,7 @@ export function Badge({
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${BADGE_TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${BADGE_TONES[tone]}`}>
       {children}
     </span>
   );

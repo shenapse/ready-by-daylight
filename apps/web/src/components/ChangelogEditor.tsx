@@ -49,7 +49,7 @@ export function ChangelogEditor({ value, onChange }: ChangelogEditorProps): Reac
       <div className="mb-1 text-xs font-semibold text-slate-400">
         {t('organizer.publish.changelog')}
       </div>
-      <p className="mb-2 text-xs text-slate-500">{t('organizer.publish.changelogHint')}</p>
+      <p className="mb-2 text-xs text-slate-400">{t('organizer.publish.changelogHint')}</p>
 
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <LanguageTabs
@@ -114,7 +114,7 @@ export function ChangelogEditor({ value, onChange }: ChangelogEditorProps): Reac
             {text.trim() ? (
               <Markdown text={text} lang={language} />
             ) : (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-400">
                 {t('organizer.publish.changelogPreviewEmpty')}
               </p>
             )}

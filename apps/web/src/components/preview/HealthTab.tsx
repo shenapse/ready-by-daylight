@@ -83,23 +83,23 @@ function HealthRow({ item, killers }: { item: HealthItem; killers: boolean }): R
       {(file || category) && (
         <div className="flex flex-wrap items-center gap-2">
           {file && (
-            <span className="font-mono text-[11px] text-slate-400">
+            <span className="font-mono text-xs text-slate-400">
               {file}
               {line !== undefined && `:${line}`}
               {column !== undefined && `:${column}`}
             </span>
           )}
           {groupOfFile && <GroupChip slug={groupOfFile} />}
-          {category && <span className="text-[11px] text-slate-400">{categoryLabel(t, category)}</span>}
+          {category && <span className="text-xs text-slate-400">{categoryLabel(t, category)}</span>}
           {category && entities.map((slug) => <EntityChip key={slug} category={category} slug={slug} />)}
         </div>
       )}
       {message && <p className="leading-relaxed">{message}</p>}
-      {suggestions && suggestions.length > 0 && <p className="font-mono text-[11px] text-slate-400">→ {suggestions.join(' / ')}</p>}
+      {suggestions && suggestions.length > 0 && <p className="font-mono text-xs text-slate-400">→ {suggestions.join(' / ')}</p>}
       {blockedBy.length > 0 && (
         <p>
           <span className="text-slate-400">{t('studio.health.blockedBy')} </span>
-          <span className="font-mono text-[11px] text-rose-200">{blockedBy.join(t('common.listSeparator'))}</span>
+          <span className="font-mono text-xs text-rose-200">{blockedBy.join(t('common.listSeparator'))}</span>
         </p>
       )}
       {killers && item.killers.length > 0 && (

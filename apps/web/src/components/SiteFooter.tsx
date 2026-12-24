@@ -9,7 +9,7 @@ export function SiteFooter(): React.JSX.Element {
   const { t } = useI18n();
   return (
     // The bottom padding keeps it above the fixed navigation on phones.
-    <footer className="border-t border-slate-800/90 px-3 pb-24 pt-5 text-xs text-slate-400 sm:px-5 md:pb-6">
+    <footer className="border-t border-slate-800/90 px-3 pb-24 pt-5 text-xs text-slate-400 sm:px-5 lg:pb-6">
       <div className="mx-auto max-w-7xl space-y-3">
         <p className="max-w-4xl leading-relaxed">{t('footer.unofficial')}</p>
         <nav aria-label={t('footer.label')} className="flex flex-wrap gap-x-4 gap-y-2">

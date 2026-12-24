@@ -64,7 +64,7 @@ export function EquipmentTab(): React.JSX.Element {
             ))}
           </div>
         )}
-        {found.length > LISTED && <p className="text-[11px] text-slate-400">{t('studio.equipment.more', { count: found.length - LISTED })}</p>}
+        {found.length > LISTED && <p className="text-xs text-slate-400">{t('studio.equipment.more', { count: found.length - LISTED })}</p>}
       </Panel>
       {selected ? (
         <>
@@ -171,12 +171,12 @@ function EntityRulings({ category, slug }: { category: RuledCategory; slug: stri
                 <li key={`${kind}-${perks.join('+')}`} className="space-y-1.5 py-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <ComboChips kind={kind} perks={perks} tone="banned" />
-                    <span className="text-[11px] text-slate-400">{comboLabel(t, kind)}</span>
+                    <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
                     {general && <Badge>{t('explorer.tab.general')}</Badge>}
                   </div>
                   {sources.map(({ provenance, killers: affected }) => (
                     <div key={provenance?.file} className="flex flex-wrap items-start gap-2">
-                      <span className="pt-1 font-mono text-[11px] text-slate-400">{provenance?.file}</span>
+                      <span className="pt-1 font-mono text-xs text-slate-400">{provenance?.file}</span>
                       <FoldedKillers slugs={affected} />
                     </div>
                   ))}

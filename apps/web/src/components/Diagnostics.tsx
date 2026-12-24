@@ -21,7 +21,7 @@ export function Diagnostics({ items }: { items: ValidationDiagnostic[] }): React
           </span>{' '}
           {item.message}
           {item.suggestions && item.suggestions.length > 0 && (
-            <span className="block font-mono text-[11px] opacity-75">→ {item.suggestions.join(' / ')}</span>
+            <span className="block font-mono text-xs opacity-75">→ {item.suggestions.join(' / ')}</span>
           )}
         </li>
       ))}

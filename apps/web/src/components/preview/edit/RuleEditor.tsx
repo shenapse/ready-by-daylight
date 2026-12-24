@@ -289,7 +289,7 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
         {picked && <EntityScopeRow scope={scope} category={category} slug={picked} showEntity />}
         <RuleListEditor key={category} scope={scope} category={category} />
       </div>
-      {blocks.length === 0 && <p className="text-xs text-slate-500">{t('studio.noOwnRules')}</p>}
+      {blocks.length === 0 && <p className="text-xs text-slate-400">{t('studio.noOwnRules')}</p>}
       {blocks.length > 0 && (
         <dl className="space-y-3 text-xs">
           {blocks.map(({ id, block }) => (
@@ -297,7 +297,7 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
               <dt className="font-semibold text-slate-300">{categoryLabel(t, id)}</dt>
               {block.list === 'whitelist' && (
                 <dd className="space-y-1.5">
-                  <p className="text-[11px] text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
+                  <p className="text-xs text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {block.whitelist.map((slug) => (
                       <span key={slug} className="inline-flex items-center">

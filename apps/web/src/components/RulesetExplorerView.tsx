@@ -8,6 +8,7 @@ import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { killerMapRule, type MapRule, poolMapRule } from '../lib/mapRules';
 import { defaultKillerSlug } from '../lib/buildState';
+import { sortKillerSlugs } from '../lib/entityOrder';
 import { createSlugFilter } from '../lib/entitySearch';
 import { useEntityView } from '../lib/entityView';
 import { ADDON_ITEM_TYPES, type AddonItemTypeFilter, DEFAULT_RULE_CATEGORY, GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
@@ -192,10 +193,12 @@ export function RulesetExplorerView({
       groups.flatMap((group) => group.killerSlugs),
       gameLocale,
     );
-    if (!matches) return groups;
     return groups
-      .map((group) => ({ ...group, killerSlugs: group.killerSlugs.filter(matches) }))
-      .filter((group) => group.killerSlugs.length > 0);
+      .map((group) => ({
+        ...group,
+        killerSlugs: sortKillerSlugs(matches ? group.killerSlugs.filter(matches) : group.killerSlugs, gameLocale),
+      }))
+      .filter((group) => !matches || group.killerSlugs.length > 0);
   }, [activeRuleset, groupQuery, gameLocale]);
 
   // Shared by the Per-Killer and General tabs, so that switching tabs keeps the view.
@@ -461,7 +464,7 @@ export function RulesetExplorerView({
                 )}
                 <div className="flex flex-wrap gap-1.5">
                   {group.killerSlugs.length === 0 ? (
-                    <span className="text-xs text-slate-500">{t('common.none')}</span>
+                    <span className="text-xs text-slate-400">{t('common.none')}</span>
                   ) : (
                     group.killerSlugs.map((slug) => (
                       <button

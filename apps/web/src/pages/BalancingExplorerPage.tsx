@@ -11,6 +11,7 @@ import {
   Check,
   Eye,
   Copy,
+  Ellipsis,
   FileText,
   Flag,
   Link2,
@@ -18,6 +19,7 @@ import {
   Lock,
   Wrench,
 } from 'lucide-react';
+import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
 import { HumanGate } from '../components/HumanGate';
 import { ReportModal } from '../components/ReportModal';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
@@ -52,6 +54,9 @@ import type {
   RulesetEffectiveStatus,
 } from '../lib/types';
 import { SELECTED_SEGMENT } from '../components/ui';
+
+const SECONDARY_ACTION_CLASS =
+  'hidden items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:border-slate-800 disabled:bg-[#0b0f19] disabled:text-slate-400 sm:inline-flex';
 
 /** The unpublished version a preview link shows. */
 interface PreviewDetail {
@@ -149,12 +154,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
         } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
         }
-        showToast(err instanceof Error ? err.message : 'Failed to load ruleset.', 'error');
+        showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
       } finally {
         setLoading(false);
       }
     },
-    [markHumanRequired, showToast],
+    [markHumanRequired, showToast, errorMessage, t],
   );
 
   const loadEvent = useCallback(
@@ -185,12 +190,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
             return;
           }
         }
-        showToast(err instanceof Error ? err.message : 'Failed to load event.', 'error');
+        showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
       } finally {
         setLoading(false);
       }
     },
-    [markHumanRequired, showToast],
+    [markHumanRequired, showToast, errorMessage, t],
   );
 
   // Load permalink target once human verification succeeds (or immediately when already verified)
@@ -442,6 +447,43 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return null;
   }, [canDownloadZip, sourceKey, eventDetail, publicDetail, gameLocale]);
 
+  const reportable =
+    (sourceKey.startsWith('public:') && publicDetail !== null) ||
+    (sourceKey.startsWith('event:') && eventDetail !== null);
+  /** Buttons where there is room, a menu on phones. */
+  const secondaryActions: ActionMenuItem[] = [
+    {
+      key: 'markdown',
+      label: t('explorer.export.markdown'),
+      icon: copiedMd ? Check : Copy,
+      onSelect: () => void handleCopyMarkdown(),
+      disabled: !activeRuleset,
+    },
+    {
+      key: 'text',
+      label: t('explorer.export.text'),
+      icon: FileText,
+      onSelect: handleDownloadText,
+      disabled: !activeRuleset,
+    },
+    ...(zipDownloadHref
+      ? [{ key: 'zip', label: t('explorer.export.zip'), icon: Archive, href: zipDownloadHref }]
+      : reportable
+        ? [
+            {
+              key: 'zip',
+              label: t('explorer.export.zip'),
+              icon: Lock,
+              disabled: true,
+              hint: t('explorer.export.downloadDisabled'),
+            },
+          ]
+        : []),
+    ...(reportable
+      ? [{ key: 'report', label: t('report.button'), icon: Flag, onSelect: () => setReportModalOpen(true) }]
+      : []),
+  ];
+
   const changelog = useMemo(
     () =>
       mergeChangelog(
@@ -468,7 +510,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
               <h1 className="text-lg font-bold text-slate-100 sm:text-xl">
                 {(activeRuleset && resolveLocalizedText(activeRuleset.name, gameLocale)) || t('preview.badge')}
               </h1>
-              <span className="rounded-full border border-amber-500/50 bg-amber-950/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+              <span className="rounded-full border border-amber-500/50 bg-amber-950/40 px-2.5 py-0.5 text-xs font-bold text-amber-200">
                 {t('preview.badge')}
               </span>
             </div>
@@ -493,22 +535,22 @@ export function BalancingExplorerPage(): React.JSX.Element {
               {publicDetail && sourceKey.startsWith('public:') && (
                 <>
                   {publicDetail.ruleset.effectiveStatus === 'archived' && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
                       <Archive className="h-3 w-3" />
                       {t('explorer.status.archived')}
                     </span>
                   )}
                   {!publicDetail.ruleset.isListed && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
                       <Link2 className="h-3 w-3" />
                       {t('explorer.status.unlisted')}
                     </span>
                   )}
                   {publicDetail.ruleset.lifecycleMode === 'event' && publicDetail.ruleset.endsAt && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/35 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/35 px-2.5 py-0.5 text-xs font-medium text-sky-200">
                       <CalendarClock className="h-3 w-3" />
                       {t('explorer.status.eventEnds', {
-                        date: new Date(publicDetail.ruleset.endsAt).toLocaleDateString(),
+                        date: new Date(publicDetail.ruleset.endsAt).toLocaleDateString(locale),
                       })}
                     </span>
                   )}
@@ -592,7 +634,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     {sandbox.mode === 'demo'
                       ? t('crafter.balancing.demoSandbox')
                       : t('crafter.balancing.sandbox')}{' '}
-                    ({sandbox.state.ruleset.slug})
+                    — {resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug}
                   </option>
                 )}
                 {sourceKey.startsWith('public:') &&
@@ -646,8 +688,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     <option value={`event:${eventDetail.event.id}`}>
                       {t('events.temporaryPrefix')}{' '}
                       {resolveLocalizedText(eventDetail.event.name, gameLocale) ||
-                        eventDetail.event.id}{' '}
-                      (rev-{eventDetail.event.revision})
+                        eventDetail.event.id}
                     </option>
                   )}
                 {recentEvents.length > 0 && (
@@ -655,8 +696,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     {recentEvents.map((entry) => (
                       <option key={entry.eventId} value={`event:${entry.eventId}`}>
                         {t('events.temporaryPrefix')}{' '}
-                        {resolveLocalizedText(entry.name, gameLocale) || entry.eventId} (rev-
-                        {entry.revision})
+                        {resolveLocalizedText(entry.name, gameLocale) || entry.eventId}
                       </option>
                     ))}
                   </optgroup>
@@ -697,7 +737,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
           </div>
 
           {/* Action bar */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={!activeRuleset}
@@ -710,68 +750,42 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
             {((sourceKey.startsWith('public:') && publicDetail) ||
               (sourceKey.startsWith('event:') && eventDetail)) && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyShareLink()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-                >
-                  {copiedLink ? (
-                    <Check className="h-4 w-4 text-emerald-400" />
-                  ) : (
-                    <Link2 className="h-4 w-4" />
-                  )}
-                  <span>{t('explorer.share.copyLink')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReportModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
-                >
-                  <Flag className="h-3.5 w-3.5" />
-                  <span>{t('report.button')}</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => void handleCopyShareLink()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+              >
+                {copiedLink ? <Check className="h-4 w-4 text-emerald-400" /> : <Link2 className="h-4 w-4" />}
+                <span>{t('explorer.share.copyLink')}</span>
+              </button>
             )}
 
-            <button
-              type="button"
-              disabled={!activeRuleset}
-              onClick={() => void handleCopyMarkdown()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-            >
-              {copiedMd ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-              <span>{t('explorer.export.markdown')}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!activeRuleset}
-              onClick={handleDownloadText}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-            >
-              <FileText className="h-4 w-4" />
-              <span>{t('explorer.export.text')}</span>
-            </button>
-
-            {zipDownloadHref ? (
-              <a
-                href={zipDownloadHref}
-                download
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/50"
-              >
-                <Archive className="h-4 w-4" />
-                <span>{t('explorer.export.zip')}</span>
-              </a>
-            ) : sourceKey === 'sandbox' && sandbox.active ? null : (
-              <span
-                title={t('explorer.export.downloadDisabled')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-500"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>.zip</span>
-              </span>
+            {secondaryActions.map(({ key, label, icon: Icon, onSelect, href, disabled, hint }) =>
+              href ? (
+                <a key={key} href={href} download className={SECONDARY_ACTION_CLASS}>
+                  <Icon className="h-4 w-4" />
+                  <span>{label}</span>
+                </a>
+              ) : (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={disabled}
+                  title={disabled ? hint : undefined}
+                  onClick={onSelect}
+                  className={SECONDARY_ACTION_CLASS}
+                >
+                  <Icon className={`h-4 w-4 ${key === 'markdown' && copiedMd ? 'text-emerald-400' : ''}`} />
+                  <span>{label}</span>
+                </button>
+              ),
             )}
+            <ActionMenu
+              label={t('common.moreActions')}
+              icon={Ellipsis}
+              items={secondaryActions}
+              className="sm:hidden"
+            />
           </div>
         </div>
         )}
@@ -806,21 +820,21 @@ export function BalancingExplorerPage(): React.JSX.Element {
         {sourceKey.startsWith('event:') && eventDetail && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-500/40 bg-violet-950/30 px-3.5 py-2.5 text-xs text-violet-100">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full border border-violet-400/50 bg-violet-900/60 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-200">
+              <span className="rounded-full border border-violet-400/50 bg-violet-900/60 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-violet-200">
                 {t('events.unverifiedBadge')}
               </span>
               <span>
                 {eventDetail.event.effectiveStatus === 'archived'
                   ? t('events.gracePeriodNotice', {
-                      purgeDate: new Date(eventDetail.event.purgeAt).toLocaleDateString(),
+                      purgeDate: new Date(eventDetail.event.purgeAt).toLocaleDateString(locale),
                     })
                   : t('events.activePeriodNotice', {
-                      endDate: new Date(eventDetail.event.endsAt).toLocaleDateString(),
+                      endDate: new Date(eventDetail.event.endsAt).toLocaleDateString(locale),
                     })}
               </span>
             </div>
-            <span className="font-mono text-[11px] text-violet-300">
-              rev-{eventDetail.event.revision}
+            <span className="text-xs text-violet-300">
+              {t('events.revision', { revision: eventDetail.event.revision })}
             </span>
           </div>
         )}
@@ -870,7 +884,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         <ReportModal
           targetType="ephemeral_ruleset"
           targetId={eventDetail.event.id}
-          targetLabel={`/e/${eventDetail.event.id}`}
+          targetLabel={resolveLocalizedText(eventDetail.event.name, gameLocale) || eventDetail.event.id}
           onClose={() => setReportModalOpen(false)}
           onSubmitted={() => showToast(t('report.submitted'), 'success')}
         />
@@ -880,7 +894,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         <ReportModal
           targetType="ruleset"
           targetId={publicDetail.ruleset.id}
-          targetLabel={`${publicDetail.org.slug}/${publicDetail.ruleset.slug}`}
+          targetLabel={`${publicDetail.org.name} — ${resolveLocalizedText(publicDetail.ruleset.name, gameLocale) || publicDetail.ruleset.slug}`}
           onClose={() => setReportModalOpen(false)}
           onSubmitted={() => showToast(t('report.submitted'), 'success')}
         />

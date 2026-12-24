@@ -299,7 +299,7 @@ export function KillerLimits({ killer }: { killer: CompiledKiller }): React.JSX.
               {limitLabel(limit, key)}: <strong className="text-slate-100">{value ?? t('review.limit.none')}</strong>
             </span>
             {change && <Badge tone="warning">{t('studio.limitChanged', { before: change.before ?? t('review.limit.none') })}</Badge>}
-            <span className="text-[11px] text-slate-500">
+            <span className="text-xs text-slate-400">
               {provenance ? (
                 <>
                   <span className="font-mono">{provenance.file}</span> — {provenance.reason}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, Loader2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { devGuildVerify, discordAuthUrl } from '../lib/api';
 import { useApp } from '../lib/context';
@@ -85,6 +85,8 @@ export function DiscordEligibilityPanel({
   const expired = discord.reconfirmBy !== null && now >= discord.reconfirmBy;
   const needsReconfirm = discord.verifiedAt === null || expired;
   const isDevAccount = auth.user?.discordId.startsWith('dev-') ?? false;
+  const unmetCount = capabilities.filter((key) => !eligibility[key].eligible).length;
+  const allMet = unmetCount === 0 && !needsReconfirm;
 
   return (
     <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 text-xs sm:p-5">
@@ -116,38 +118,59 @@ export function DiscordEligibilityPanel({
       )}
       {isDevAccount && <p className="text-amber-300/80">{t('eligibility.devNote')}</p>}
 
-      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <Fact label={t('eligibility.fact.verifiedAt')} value={formatDate(discord.verifiedAt, locale)} />
-        <Fact label={t('eligibility.fact.reconfirmBy')} value={formatDate(discord.reconfirmBy, locale)} />
-        <Fact
-          label={t('eligibility.fact.accountCreated')}
-          value={formatDate(discord.accountCreatedAt, locale)}
-        />
-        <Fact
-          label={t('eligibility.fact.security')}
-          value={`${t('eligibility.fact.email')}: ${yesNo(discord.emailVerified, t)} · MFA: ${yesNo(discord.mfaEnabled, t)}`}
-        />
-      </dl>
+      {/* Opens by itself only when something needs attention. */}
+      <details key={allMet ? 'met' : 'unmet'} open={!allMet} className="group">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2.5 font-semibold [&::-webkit-details-marker]:hidden">
+          {allMet ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+          )}
+          <span className={allMet ? 'text-emerald-200' : 'text-amber-200'}>
+            {unmetCount === 0
+              ? t('eligibility.allMet')
+              : t('eligibility.someUnmet', { count: unmetCount, total: capabilities.length })}
+          </span>
+          <span className="ml-auto inline-flex items-center gap-1 text-slate-400">
+            {t('eligibility.details')}
+            <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+          </span>
+        </summary>
+        <div className="mt-3 space-y-3">
+          <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <Fact label={t('eligibility.fact.verifiedAt')} value={formatDate(discord.verifiedAt, locale)} />
+            <Fact label={t('eligibility.fact.reconfirmBy')} value={formatDate(discord.reconfirmBy, locale)} />
+            <Fact
+              label={t('eligibility.fact.accountCreated')}
+              value={formatDate(discord.accountCreatedAt, locale)}
+            />
+            <Fact
+              label={t('eligibility.fact.security')}
+              value={`${t('eligibility.fact.email')}: ${yesNo(discord.emailVerified, t)} · MFA: ${yesNo(discord.mfaEnabled, t)}`}
+            />
+          </dl>
 
-      <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-[#0b0f19]">
-        {capabilities.map((key) => {
-          const item = eligibility[key];
-          return (
-            <div key={key} className="grid gap-2 p-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
-              <div>
-                <p className="font-semibold text-slate-200">{t(`eligibility.capability.${key}`)}</p>
-                <p className="text-[11px] text-slate-500">
-                  {t('eligibility.requirement', {
-                    days: item.requiredAccountAgeDays,
-                    mfa: item.mfaRequired ? t('eligibility.mfaRequired') : t('eligibility.mfaOptional'),
-                  })}
-                </p>
-              </div>
-              <EligibilityReasons eligibility={item} />
-            </div>
-          );
-        })}
-      </div>
+          <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-[#0b0f19]">
+            {capabilities.map((key) => {
+              const item = eligibility[key];
+              return (
+                <div key={key} className="grid gap-2 p-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
+                  <div>
+                    <p className="font-semibold text-slate-200">{t(`eligibility.capability.${key}`)}</p>
+                    <p className="text-xs text-slate-400">
+                      {t('eligibility.requirement', {
+                        days: item.requiredAccountAgeDays,
+                        mfa: item.mfaRequired ? t('eligibility.mfaRequired') : t('eligibility.mfaOptional'),
+                      })}
+                    </p>
+                  </div>
+                  <EligibilityReasons eligibility={item} />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
@@ -159,7 +182,7 @@ function yesNo(value: boolean | null, t: (key: string) => string): string {
 function Fact({ label, value }: { label: string; value: string }): React.JSX.Element {
   return (
     <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5">
-      <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</dt>
+      <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</dt>
       <dd className="mt-0.5 text-slate-200">{value}</dd>
     </div>
   );
@@ -211,7 +234,7 @@ export function GuildVerificationPicker({
       onSelect(verification.id);
       showToast(t('eligibility.redirect.guild_verified'), 'success');
     } catch (err) {
-      showToast(errorMessage(err, 'Failed'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusy(false);
     }
@@ -240,7 +263,7 @@ export function GuildVerificationPicker({
         </button>
       </div>
       {verifications.length === 0 ? (
-        <p className="text-slate-500">{t('eligibility.guild.none')}</p>
+        <p className="text-slate-400">{t('eligibility.guild.none')}</p>
       ) : (
         <fieldset className="space-y-1">
           <legend className="mb-1 font-semibold text-slate-300">{t('eligibility.guild.choose')}</legend>
@@ -253,7 +276,7 @@ export function GuildVerificationPicker({
                 onChange={() => onSelect(v.id)}
               />
               <span>
-                {v.guildName} <span className="font-mono text-slate-500">({v.guildId})</span> ·{' '}
+                {v.guildName} <span className="font-mono text-slate-400">({v.guildId})</span> ·{' '}
                 {t(`eligibility.guild.basis.${v.basis}`)} · {formatDate(v.verifiedAt, locale)}
               </span>
             </label>

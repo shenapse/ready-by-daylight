@@ -53,7 +53,7 @@ export function AdminRequestProof({ request }: { request: AdminOrgRequestItem })
         )}
         {eligibilityNow && (
           <div className="mb-2">
-            <p className="text-[11px] uppercase tracking-wider text-slate-500">
+            <p className="text-xs uppercase tracking-wider text-slate-400">
               {t('admin.requests.eligibilityNow')}
             </p>
             <EligibilityReasons eligibility={eligibilityNow} />
@@ -61,7 +61,7 @@ export function AdminRequestProof({ request }: { request: AdminOrgRequestItem })
         )}
         {eligibilityAtApplication && (
           <div>
-            <p className="text-[11px] uppercase tracking-wider text-slate-500">
+            <p className="text-xs uppercase tracking-wider text-slate-400">
               {t('admin.requests.eligibilityAtApplication')}
             </p>
             <EligibilityReasons eligibility={eligibilityAtApplication} />
@@ -85,9 +85,9 @@ export function AdminRepresentativeRechecks(): React.JSX.Element | null {
     try {
       setItems(await getAdminRepresentativeRechecks());
     } catch (err) {
-      showToast(errorMessage(err, 'Failed to load re-checks.'), 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     }
-  }, [showToast, errorMessage]);
+  }, [showToast, errorMessage, t]);
 
   useEffect(() => {
     void load();
@@ -104,7 +104,7 @@ export function AdminRepresentativeRechecks(): React.JSX.Element | null {
       showToast(t('admin.rechecks.done'), 'success');
       await load();
     } catch (err) {
-      showToast(errorMessage(err, 'Review failed.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
       await load();
     } finally {
       setBusy(null);

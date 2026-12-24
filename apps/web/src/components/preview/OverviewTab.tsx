@@ -130,8 +130,8 @@ function ChangeSummary(): React.JSX.Element {
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {rows.map(([key, count]) => (
           <div key={key} className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1.5">
-            <dt className="text-[11px] text-slate-400">{t(`studio.changes.${key}`)}</dt>
-            <dd className={`text-lg font-bold ${count > 0 ? 'text-slate-100' : 'text-slate-600'}`}>{count}</dd>
+            <dt className="text-xs text-slate-400">{t(`studio.changes.${key}`)}</dt>
+            <dd className={`text-lg font-bold ${count > 0 ? 'text-slate-100' : 'text-slate-400'}`}>{count}</dd>
           </div>
         ))}
       </dl>
@@ -154,7 +154,7 @@ function Membership(): React.JSX.Element {
         <li key={groupSlugs.join('+')} className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
           <div className="flex items-center justify-between gap-2">
             <GroupChips slugs={groupSlugs} />
-            <span className="shrink-0 text-[11px] text-slate-400">{t('studio.killerCount', { count: killers.length })}</span>
+            <span className="shrink-0 text-xs text-slate-400">{t('studio.killerCount', { count: killers.length })}</span>
           </div>
           <KillerChips slugs={killers} />
         </li>
@@ -163,7 +163,7 @@ function Membership(): React.JSX.Element {
         .filter(([, killers]) => killers.length > 0)
         .map(([key, killers]) => (
           <li key={key} className="space-y-2 rounded-xl border border-dashed border-slate-700 bg-[#0b0f19]/60 p-3">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-300">{t(`studio.membership.${key}`)}</span>
               <span className="text-slate-400">{t('studio.killerCount', { count: killers.length })}</span>
             </div>

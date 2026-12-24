@@ -71,7 +71,7 @@ export function TemporaryEventCard({
             <Badge tone={archived ? 'warning' : 'good'}>
               {archived ? t('explorer.status.archived') : t('organizer.lifecycle.activeBadge')}
             </Badge>
-            <span className="font-mono text-[11px] text-slate-400">rev-{event.revision}</span>
+            <span className="text-xs text-slate-400">{t('events.revision', { revision: event.revision })}</span>
             {hidden && <Badge tone="bad">{t('events.manager.hidden')}</Badge>}
             {event.hotfix && (
               <Badge tone="bad">
@@ -80,7 +80,7 @@ export function TemporaryEventCard({
               </Badge>
             )}
           </div>
-          <p className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+          <p className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1">
               <CalendarClock className="h-3 w-3" />
               {t('events.manager.endsAt', { date: date(event.endsAt) })}

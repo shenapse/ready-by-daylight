@@ -108,7 +108,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
       </div>
       {section !== 'pool' && (
         <div className={`grid gap-3 ${section === 'entities' ? 'md:grid-cols-4' : 'md:grid-cols-2'}`}>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>{t('manage.killer')}</span>
             <select
               value={killer.killerSlug}
@@ -126,7 +126,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
           </label>
           {section === 'entities' && (
             <>
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-xs text-slate-400">
                 <span>{t('manage.category')}</span>
                 <select
                   value={category}
@@ -140,7 +140,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
                   ))}
                 </select>
               </label>
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-xs text-slate-400">
                 <span>{t('manage.show')}</span>
                 <select
                   value={statusFilter}
@@ -171,7 +171,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
         <>
           <div className="overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 bg-[#0b0f19] text-[11px] uppercase tracking-wider text-slate-400">
+              <thead className="border-b border-slate-800 bg-[#0b0f19] text-xs uppercase tracking-wider text-slate-400">
                 <tr>
                   <th className="px-3 py-2.5">{t('manage.col.entity')}</th>
                   <th className="px-3 py-2.5">{t('manage.col.status')}</th>
@@ -185,7 +185,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
                     <tr key={slug} className="align-top hover:bg-slate-900/50">
                       <td className="px-3 py-2">
                         <div className="font-semibold text-slate-100">{entityName(slug)}</div>
-                        <div className="font-mono text-[10px] text-slate-500">{slug}</div>
+                        <div className="font-mono text-xs text-slate-400">{slug}</div>
                       </td>
                       <td className="px-3 py-2">
                         <StatusBadge status={status} />

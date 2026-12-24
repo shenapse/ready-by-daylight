@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Flag, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { submitAbuseReport } from '../lib/api';
+import { useErrorMessage } from '../lib/eligibility';
 import type { AbuseReportReasonCategory } from '../lib/types';
 
 export interface ReportModalProps {
@@ -27,6 +28,7 @@ export function ReportModal({
   onSubmitted,
 }: ReportModalProps): React.JSX.Element {
   const { t } = useI18n();
+  const errorMessage = useErrorMessage();
   const [reasonCategory, setReasonCategory] = useState<AbuseReportReasonCategory>('spam');
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -46,7 +48,7 @@ export function ReportModal({
       onSubmitted();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('report.submitFailed'));
+      setError(errorMessage(err, t('report.submitFailed')));
     } finally {
       setSubmitting(false);
     }
@@ -111,7 +113,7 @@ export function ReportModal({
               value={details}
               onChange={(e) => setDetails(e.target.value)}
               placeholder={t('report.detailsPlaceholder')}
-              className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
             />
           </div>
 
