@@ -19,7 +19,6 @@
     "lithe": "Agilità",
     "adrenaline": "Adrenalina",
     "unbreakable": "Volontà di Ferro",
-    "decisive_strike": "Colpo Decisivo",
     "borrowed_time": "Tempo Prezioso",
     "scourge_hook_pain_resonance": "Gancio Flagellatore: Risonanza del Dolore",
     "hex_ruin": "Maledizione: Rovina"
@@ -35,7 +34,6 @@
     "sacrificial_ward": "Talismano sacrificale"
   },
   "maps": {
-    "coal_tower": "Torre di Carbone",
-    "wreckers_yard": "Sfasciacarrozze"
+    "wrecker_s_yard": "Sfasciacarrozze"
   }
 }

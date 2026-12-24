@@ -1,4 +1,15 @@
 killer: the_dredge
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。"
 
-power_addons:                    # Not in a tier, so the limit is set here
-  ban_rarities: [ultra_rare]
+maps:
+  - midwich_elementary_school
+
+power_addons:
+  blacklist:
+    - field_recorder
+    - iridescent_wooden_plank
+    - lavalier_microphone
+    - sacrificial_knife
+    - worry_stone

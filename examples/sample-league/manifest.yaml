@@ -2,12 +2,12 @@
 schema_version: 3
 slug: sample-league
 name:
-  en: "Sample League Season 2"
-  ja: "サンプルリーグ シーズン2"
-catalog_version: "2026.12.1"     # The game data this season is locked to
+  en: "Sample League"
+  ja: "サンプルリーグ"
+catalog_version: "2026.9.30"      # The game data this season is locked to
 description:
-  en: "Chapter 34 pool plus The Ghoul. One copy of each survivor perk per team, except Borrowed Time (two outside C Tier)."
-  ja: "Chapter 34までのコンテンツにグールを追加。サバイバーの同一パークはチームで1つまで。Cティア以外では「与えられた猶予」のみ2つまで。"
+  en: "Five tiers, from The Nurse and The Blight in Tier 1 to The Wraith, The Ghost Face and The Dredge in Tier 5. One copy of each perk per team."
+  ja: "ティア1（ナース、ブライト）からティア5（レイス、ゴーストフェイス、ドレッジ）までの5段階。同じパークはチームで1つまで。"
 
 # What visitors can see. Without groups, players just see the flattened rules for each killer.
 visibility:

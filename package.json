@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "i18n:check": "tsx scripts/check-i18n.ts",
     "assets:sync": "tsx packages/catalog/src/scripts/sync-assets.ts",
+    "catalog:sync": "tsx packages/catalog/src/scripts/sync-data.ts",
     "deploy:production": "pnpm --filter @rbd/web build && tsx scripts/check-deploy.ts && pnpm --filter @rbd/api exec wrangler deploy",
     "rbd": "tsx apps/sandbox/src/cli.ts",
     "dev:web": "pnpm --filter @rbd/web dev",

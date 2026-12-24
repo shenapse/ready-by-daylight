@@ -41,6 +41,20 @@ describe('@rbd/catalog — master game catalog integrity', () => {
     expect(Object.keys(catalog.maps).length).toBeGreaterThanOrEqual(35);
   });
 
+  it('is locked to the 2026.9.30 game data from dbd-assets', () => {
+    expect(catalog.version).toBe('2026.9.30');
+    expect(catalog.versions).toEqual(['2026.9.30']);
+    // The Slasher came with the Jason chapter, the latest chapter by then is Chorus of Sin.
+    expect(catalog.killers.the_slasher).toMatchObject({ chapterSlug: 'jason', powerNames: { en: 'Omnipresent Evil' } });
+    expect(catalog.killers.the_slasher!.names.ja).toBeTruthy();
+    expect(catalog.powerAddons.coroner_s_coffee?.killerSlug).toBe('the_slasher');
+    expect(Object.values(catalog.chapters).at(-1)).toMatchObject({ slug: 'chorus_of_sin', releaseDate: '2026-08-25' });
+    // Released later, on 2026-11-24
+    expect(catalog.killers.the_terrifier).toBeUndefined();
+    expect(catalog.perks.will_to_live).toMatchObject({ role: 'survivor', names: { en: 'Will to Live' } });
+    expect(catalog.maps.dead_sands?.names.en).toBe('Dead Sands');
+  });
+
   it('has strictly monotonic chapter ordering and valid YYYY-MM-DD release dates', () => {
     const chapters = Object.values(catalog.chapters).sort((a, b) => a.order - b.order);
     expect(chapters[0]?.slug).toBe('base_game');
@@ -164,7 +178,7 @@ describe('@rbd/catalog — master game catalog integrity', () => {
       'grim_embrace',
       'pop_goes_the_weasel',
       'corrupt_intervention',
-      'deadlock',
+      'no_holds_barred',
       'eruption',
       'hex_no_one_escapes_death',
       'agitation',
@@ -186,8 +200,9 @@ describe('@rbd/catalog — master game catalog integrity', () => {
     expect(catalog.powerAddons.wooden_horse?.killerSlug).toBe('the_nurse');
     expect(catalog.powerAddons.white_nit_comb?.killerSlug).toBe('the_nurse');
     expect(catalog.powerAddons.metal_spoon?.killerSlug).toBe('the_nurse');
-    expect(catalog.maps.coal_tower).toBeDefined();
-    expect(catalog.maps.wreckers_yard).toBeDefined();
+    expect(catalog.maps.coal_tower_1).toBeDefined();
+    expect(catalog.maps.coal_tower_2).toBeDefined();
+    expect(catalog.maps.wrecker_s_yard).toBeDefined();
   });
 });
 
@@ -270,7 +285,7 @@ describe('@rbd/catalog — multilingual fuzzy search & closest slug helper', () 
   it('suggests closest canonical slugs for typos and aliases via findClosestEntitySlugs', () => {
     expect(findClosestEntitySlugs('ded_hard', 'perk')[0]).toBe('dead_hard');
     expect(findClosestEntitySlugs('the_wesker', 'killer')[0]).toBe('the_mastermind');
-    expect(findClosestEntitySlugs('coaltower', 'map')[0]).toBe('coal_tower');
+    expect(findClosestEntitySlugs('coaltower1', 'map')[0]).toBe('coal_tower_1');
     expect(findClosestEntitySlugs('jolt', 'perk')[0]).toBe('surge');
   });
 });
@@ -286,8 +301,9 @@ describe('@rbd/catalog — legacy Balanced-by-Daylight resolver', () => {
   it('resolves legacy perk IDs, renames, and display names', () => {
     expect(resolveLegacyBbdSlug('perk', '34')).toBe('dead_hard');
     expect(resolveLegacyBbdSlug('perk', 220)).toBe('scourge_hook_pain_resonance');
-    expect(resolveLegacyBbdSlug('perk', '151')).toBe('deadlock');
-    expect(resolveLegacyBbdSlug('perk', 'No Holds Barred')).toBe('deadlock');
+    expect(resolveLegacyBbdSlug('perk', '151')).toBe('no_holds_barred');
+    expect(resolveLegacyBbdSlug('perk', 'Deadlock')).toBe('no_holds_barred');
+    expect(resolveLegacyBbdSlug('perk', 'No Holds Barred')).toBe('no_holds_barred');
     expect(resolveLegacyBbdSlug('perk', 'jolt')).toBe('surge');
     expect(resolveLegacyBbdSlug('perk', 'ruin')).toBe('hex_ruin');
     expect(resolveLegacyBbdSlug('perk', 'Barbecue & Chili')).toBe('barbecue_and_chili');
@@ -305,10 +321,10 @@ describe('@rbd/catalog — legacy Balanced-by-Daylight resolver', () => {
     expect(resolveLegacyBbdSlug('offering', 'Vigo_s_blueprint')).toBe('vigo_s_blueprint');
     expect(resolveLegacyBbdSlug('offering', 16, { role: 'killer' })).toBe('ebony_memento_mori');
     expect(resolveLegacyBbdSlug('offering', 4, { role: 'survivor' })).toBe('shroud_of_binding');
-    expect(resolveLegacyBbdSlug('map', '0')).toBe('coal_tower');
-    expect(resolveLegacyBbdSlug('map', '42')).toBe('coal_tower');
-    expect(resolveLegacyBbdSlug('map', 'Coal Tower II')).toBe('coal_tower');
-    expect(resolveLegacyBbdSlug('map', "Wrecker's Yard")).toBe('wreckers_yard');
+    expect(resolveLegacyBbdSlug('map', '0')).toBe('coal_tower_1');
+    expect(resolveLegacyBbdSlug('map', '42')).toBe('coal_tower_2');
+    expect(resolveLegacyBbdSlug('map', 'Coal Tower II')).toBe('coal_tower_2');
+    expect(resolveLegacyBbdSlug('map', "Wrecker's Yard")).toBe('wrecker_s_yard');
   });
 });
 
@@ -382,7 +398,10 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
       'killers/portrait/the-nurse.webp',
     ]);
     expect(candidates('perk', 'babysitter')).toEqual(['perks/survivor/guardian.webp']);
-    expect(candidates('perk', 'knock_out')).toEqual(['perks/killer/knockout.webp']);
+    expect(candidates('perk', 'knock_out')).toEqual([
+      'perks/killer/knockout.webp',
+      'perks/killer/knock-out.webp',
+    ]);
     expect(candidates('item', 'camping_aid_kit')).toEqual([
       'items/med-kit/variants/camping-aid-kit.webp',
     ]);

@@ -19,7 +19,6 @@
     "lithe": "Zwinność",
     "adrenaline": "Adrenalina",
     "unbreakable": "Niezłomny",
-    "decisive_strike": "Decydujący cios",
     "borrowed_time": "Pożyczony czas",
     "scourge_hook_pain_resonance": "Hak Plagi: Rezonans Bólu",
     "pop_goes_the_weasel": "Pstryk i po wszystkim",
@@ -36,7 +35,6 @@
     "sacrificial_ward": "Ofiarny talizman"
   },
   "maps": {
-    "coal_tower": "Wieża Węglowa",
-    "wreckers_yard": "Złomowisko"
+    "wrecker_s_yard": "Złomowisko"
   }
 }

@@ -1,4 +1,17 @@
 killer: the_nightmare
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Sloppy Butcher and Rapid Brutality. Both are allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「ずさんな肉屋」と「迅速な残虐行為」が禁止されます。それ以外の試合では使用できます。"
 
-power_addons:                    # Not in a tier, so the limit is set here
-  ban_rarities: [ultra_rare]
+maps:
+  - dead_dawg_saloon
+  - coal_tower_1
+
+power_addons:
+  blacklist:
+    - z_block
+
+survivor:
+  perks:
+    blacklist:
+      - sprint_burst

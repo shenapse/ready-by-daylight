@@ -13,7 +13,7 @@ survivor:
   perks:
     blacklist:
       - dead_hard
-      - decisive_strike
+      - will_to_live
 
 # Corrupt Intervention, Deadlock and the regression combinations are allowed by exceptions on the
 # general bans.

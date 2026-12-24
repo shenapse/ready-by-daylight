@@ -19,7 +19,6 @@
     "lithe": "靈活",
     "adrenaline": "腎上腺素",
     "unbreakable": "堅不可摧",
-    "decisive_strike": "毀滅打擊",
     "borrowed_time": "時日無多",
     "scourge_hook_pain_resonance": "天災鉤子：痛苦共鳴",
     "pop_goes_the_weasel": "心驚肉跳",
@@ -36,7 +35,6 @@
     "sacrificial_ward": "獻祭護符"
   },
   "maps": {
-    "coal_tower": "煤塔",
-    "wreckers_yard": "廢車場"
+    "wrecker_s_yard": "廢車場"
   }
 }

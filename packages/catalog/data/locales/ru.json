@@ -23,7 +23,6 @@
     "lithe": "Гибкость",
     "adrenaline": "Адреналин",
     "unbreakable": "Несокрушимый",
-    "decisive_strike": "Решающий удар",
     "borrowed_time": "Одолженное время",
     "scourge_hook_pain_resonance": "Секущий крюк: Резонанс боли",
     "pop_goes_the_weasel": "Чертик из табакерки",
@@ -42,7 +41,6 @@
     "sacrificial_ward": "Жертвенный оберег"
   },
   "maps": {
-    "coal_tower": "Угольная башня",
-    "wreckers_yard": "Свалка"
+    "wrecker_s_yard": "Свалка"
   }
 }

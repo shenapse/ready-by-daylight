@@ -267,14 +267,14 @@ describe('the preview for project members', () => {
   const GROUPED = (banned: string[] = ['lithe']) => {
     const { 'groups/s-tier.yaml': _starter, ...own } = files(banned, {
       'groups/assignment.yaml': `groups:
-  - { slug: secret-tier, name: Secret Tier }
+  - { slug: covert-tier, name: Secret Tier }
   - { slug: other-tier, name: Other Tier }
-exclusive: [[secret-tier, other-tier]]
+exclusive: [[covert-tier, other-tier]]
 assignments:
-  secret-tier: [the_nurse]
+  covert-tier: [the_nurse]
 `,
       // Never lifts anything: a warning.
-      'groups/secret-tier.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: bond, except: [{ group: other-tier }] } # hush\n',
+      'groups/covert-tier.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: bond, except: [{ group: other-tier }] } # hush\n',
     });
     return own;
   };
@@ -288,13 +288,13 @@ assignments:
       sourceSnapshot: null,
       sourceDiagnostics: [],
       availableCompareBases: [],
-      ruleset: { kind: 'compiled', exclusiveGroups: [['secret-tier', 'other-tier']], killers: { the_nurse: { groupSlugs: ['secret-tier'] } } },
+      ruleset: { kind: 'compiled', exclusiveGroups: [['covert-tier', 'other-tier']], killers: { the_nurse: { groupSlugs: ['covert-tier'] } } },
       projection: { kind: 'public' },
     });
     expect(preview.ruleset.killers.the_nurse.rules.survivor_perks.provenance.bond).toMatchObject({ status: 'banned', reason: 'hush' });
-    expect(preview.diagnostics).toEqual([expect.objectContaining({ code: 'unused_exception', file: 'groups/secret-tier.yaml', line: 4 })]);
+    expect(preview.diagnostics).toEqual([expect.objectContaining({ code: 'unused_exception', file: 'groups/covert-tier.yaml', line: 4 })]);
     // The projection is still exactly the public one.
-    expect(JSON.stringify(preview.projection)).not.toMatch(/secret|hush|exclusiveGroups/);
+    expect(JSON.stringify(preview.projection)).not.toMatch(/covert|hush|exclusiveGroups/);
 
     await (await login('applicant', 'stranger')).get(`${path}/preview`, 404);
     await new Client().get(`${path}/preview`, 401);
@@ -336,7 +336,7 @@ assignments:
     const response = await (await visitor()).raw('GET', `/api/shared/${token}`);
     const text = await response.text();
     expect(Object.keys(JSON.parse(text)).sort()).toEqual(['expiresAt', 'preview', 'projection', 'updatedAt']);
-    for (const secret of ['ruleset"', 'diagnostics', 'exclusiveGroups', 'sourceSnapshot', 'availableCompareBases', 'secret-tier', 'Secret Tier', 'other-tier', 'hush', 'groupSlugs', '.yaml']) {
+    for (const secret of ['ruleset"', 'diagnostics', 'exclusiveGroups', 'sourceSnapshot', 'availableCompareBases', 'covert-tier', 'Secret Tier', 'other-tier', 'hush', 'groupSlugs', '.yaml']) {
       expect(text, secret).not.toContain(secret);
     }
   });

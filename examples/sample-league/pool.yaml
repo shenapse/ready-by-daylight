@@ -1,13 +1,41 @@
 # Content this league has adopted. Nothing outside the pool can be allowed by general, group or
 # killer rules; adopt newer content one entry at a time with the include_* lists.
 
-selected_from_catalog: "2026.12.1"
-until_chapter: chapter_34        # Later content needs an explicit inclusion
+selected_from_catalog: "2026.9.30"
+until_chapter: chorus_of_sin     # The latest chapter at the time of the catalog
 
 exclude_chapters: []
 
+# Only the killers in a tier are played.
 disabled_killers:
-  - the_skull_merchant           # Drone stacking leads to unwatchable matches
+  - the_trapper
+  - the_hillbilly
+  - the_shape
+  - the_hag
+  - the_huntress
+  - the_cannibal
+  - the_pig
+  - the_spirit
+  - the_legion
+  - the_plague
+  - the_deathslinger
+  - the_executioner
+  - the_twins
+  - the_trickster
+  - the_nemesis
+  - the_onryo
+  - the_knight
+  - the_skull_merchant
+  - the_singularity
+  - the_xenomorph
+  - the_good_guy
+  - the_dark_lord
+  - the_houndmaster
+  - the_ghoul
+  - the_animatronic
+  - the_first
+  - the_judgement
+  - the_krasue
 
 disabled_perks: []
 
@@ -21,7 +49,3 @@ disabled_addons:
 
 disabled_offerings: []
 disabled_maps: []
-
-# Pool exceptions: content adopted despite the cutoff above.
-include_killers:
-  - the_ghoul                    # Trial the killer without adopting Chapter 35 add-ons

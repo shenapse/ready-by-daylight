@@ -1,0 +1,52 @@
+group: tier-4
+team_constraints:
+  item_type_caps:
+    med_kit: 0
+    toolbox: 0
+    flashlight: 0
+    firecracker: 0
+
+survivor:
+  perks:
+    blacklist:
+      - adrenaline
+      - bada_bada_boom
+      - balanced_landing
+      - botany_knowledge
+      - buckle_up
+      - champion_of_light
+      - chemical_trap
+      - clean_break
+      - dead_hard
+      - deliverance
+      - desperate_measures
+      - do_no_harm
+      - dramaturgy
+      - duty_of_care
+      - empathic_connection
+      - finesse
+      - five_moves_ahead
+      - flow_state
+      - for_the_people
+      - hope
+      - inner_strength
+      - leader
+      - lithe
+      - made_for_this
+      - no_one_left_behind
+      - overcome
+      - plot_twist
+      - reactive_healing
+      - resilience
+      - road_life
+      - second_wind
+      - self_care
+      - smash_hit
+      - solidarity
+      - sprint_burst
+      - strength_in_shadows
+      - tenacity
+      - unbreakable
+      - vigil
+      - we_ll_make_it
+      - will_to_live

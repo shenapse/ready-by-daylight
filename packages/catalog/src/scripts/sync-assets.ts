@@ -8,6 +8,7 @@ import {
   type IconManifestEntry,
 } from '../manifest.js';
 import { copyDbdAsset, planDbdAssetCopy } from './dbd-assets.js';
+import { openDbdAssets, removeDbdAssets } from './dbd-assets-source.js';
 
 export { buildIconManifest, type IconManifest, type IconManifestEntry };
 
@@ -17,6 +18,7 @@ interface CliArgs {
   outDir: string;
   fromUrl?: string;
   fromDir?: string;
+  ref?: string;
   help: boolean;
 }
 
@@ -51,6 +53,11 @@ function parseArgs(argv: string[]): CliArgs {
       i += 1;
     } else if (token?.startsWith('--from-dir=')) {
       args.fromDir = path.resolve(process.cwd(), token.slice('--from-dir='.length));
+    } else if (token === '--ref' && argv[i + 1]) {
+      args.ref = argv[i + 1]!;
+      i += 1;
+    } else if (token?.startsWith('--ref=')) {
+      args.ref = token.slice('--ref='.length);
     }
   }
 
@@ -68,8 +75,12 @@ async function runCli(argv: string[]): Promise<void> {
         'Options:',
         '  --out <dir>         Output directory (default: ./apps/web/public/game-icons)',
         '  --manifest-only     Write manifest.json without downloading icons',
-        '  --from-url <url>    Optional base URL to fetch WebP icon files from',
-        '  --from-dir <dir>    Copy icons from a shenapse/dbd-assets checkout (PNG -> WebP)',
+        '  --from-url <url>    Fetch WebP icon files from this base URL instead of GitHub',
+        '  --from-dir <dir>    Copy icons from a local shenapse/dbd-assets checkout instead of downloading it',
+        '  --ref <ref>         Branch, tag or commit of shenapse/dbd-assets to download (default: main)',
+        '',
+        'Without --manifest-only or --from-url, icons are copied (PNG -> WebP) from',
+        'https://github.com/shenapse/dbd-assets, which is downloaded for the run.',
         '  --dry-run           Print planned output without writing files',
         '  -h, --help          Show help',
       ].join('\n'),
@@ -79,10 +90,23 @@ async function runCli(argv: string[]): Promise<void> {
 
   const manifest = buildIconManifest(CATALOG);
   const manifestPath = path.join(args.outDir, 'manifest.json');
-  const copyPlan =
-    args.fromDir && !args.manifestOnly
-      ? await planDbdAssetCopy(args.fromDir, manifest.entries, CATALOG)
-      : undefined;
+  const useDbdAssets = !args.manifestOnly && (args.fromDir !== undefined || args.fromUrl === undefined);
+  const checkout = useDbdAssets ? await openDbdAssets({ fromDir: args.fromDir, ref: args.ref }) : undefined;
+  try {
+    await sync(args, manifest, manifestPath, checkout);
+  } finally {
+    if (checkout) await removeDbdAssets(checkout, args.fromDir === undefined);
+  }
+}
+
+async function sync(
+  args: CliArgs,
+  manifest: IconManifest,
+  manifestPath: string,
+  checkout: Awaited<ReturnType<typeof openDbdAssets>> | undefined,
+): Promise<void> {
+  const copyPlan = checkout ? await planDbdAssetCopy(checkout.dir, manifest.entries, CATALOG) : undefined;
+  const source = checkout ? `shenapse/dbd-assets@${checkout.commit}` : '';
 
   if (args.dryRun) {
     console.log(`[dry-run] Catalog version: ${manifest.catalogVersion}`);
@@ -92,7 +116,7 @@ async function runCli(argv: string[]): Promise<void> {
     }
     if (copyPlan) {
       console.log(
-        `[dry-run] Would copy ${copyPlan.found.length} assets from: ${args.fromDir} (${copyPlan.missing.length} unavailable)`,
+        `[dry-run] Would copy ${copyPlan.found.length} assets from: ${source} (${copyPlan.missing.length} unavailable)`,
       );
     }
     return;
@@ -107,7 +131,7 @@ async function runCli(argv: string[]): Promise<void> {
       await copyDbdAsset(source, path.join(args.outDir, entry.iconPath), entry.category);
     }
     console.log(
-      `Asset copy complete: ${copyPlan.found.length} copied, ${copyPlan.missing.length} unavailable.`,
+      `Asset copy complete from ${source}: ${copyPlan.found.length} copied, ${copyPlan.missing.length} unavailable.`,
     );
     for (const entry of copyPlan.missing) {
       console.log(`  missing ${entry.category}: ${entry.name} (${entry.slug})`);

@@ -1,4 +1,20 @@
 killer: the_clown
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。"
 
-power_addons:                    # Not in a tier, so the limit is set here
-  ban_rarities: [ultra_rare]
+maps:
+  - wrecker_s_yard
+  - dead_sands
+
+power_addons:
+  blacklist:
+    - cigar_box
+    - redhead_s_pinky_finger
+    - sticky_soda_bottle
+    - tattoo_s_middle_finger
+
+survivor:
+  perks:
+    blacklist:
+      - sprint_burst

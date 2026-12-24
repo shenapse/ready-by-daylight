@@ -132,7 +132,7 @@ describe('rule categories', () => {
 });
 
 describe('createSlugFilter', () => {
-  const perks = ['dead_hard', 'lithe', 'borrowed_time', 'deadlock', 'hex_ruin'];
+  const perks = ['dead_hard', 'lithe', 'borrowed_time', 'dead_man_s_switch', 'hex_ruin'];
   const search = (query: string, locale = 'en') =>
     perks.filter(createSlugFilter(query, 'perk', perks, locale) ?? (() => true));
 
@@ -148,7 +148,7 @@ describe('createSlugFilter', () => {
     ['borrowed_time', 'ja', ['borrowed_time']],
     ['time borrowed', 'en', ['borrowed_time']],
     ['ruin', 'en', ['hex_ruin']],
-    ['dead', 'en', ['dead_hard', 'deadlock']],
+    ['dead', 'en', ['dead_hard', 'dead_man_s_switch']],
     ['zzzzzz', 'en', []],
   ])('finds %j with locale %s', (query, locale, expected) => {
     expect(search(query, locale)).toEqual(expected);
@@ -156,8 +156,8 @@ describe('createSlugFilter', () => {
 
   it('guesses typos only when nothing matches properly', () => {
     expect(search('borowed time')).toEqual(['borrowed_time']);
-    expect(search('deadlok')).toEqual(['deadlock']);
-    expect(search('deadlock')).toEqual(['deadlock']);
+    expect(search('deadmans swich')).toEqual(['dead_man_s_switch']);
+    expect(search('dead man s switch')).toEqual(['dead_man_s_switch']);
   });
 });
 

@@ -1,14 +1,35 @@
 killer: the_blight
 notes:
-  en: "Speed add-ons are banned."
-  ja: "速度上昇系アドオンは禁止です。"
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。"
 
 maps:
-  - coal_tower
-  - blood_lodge
-  - wretched_shop
+  - suffocation_pit
+  - mount_ormond_resort
 
-power_addons:                    # Very Rare and Ultra Rare are already banned by S Tier
+power_addons:
   blacklist:
-    - adrenaline_vial            # Rush speed is hard to react to
-    - blighted_crow
+    - adrenaline_vial
+    - alchemist_s_ring
+    - canker_thorn
+    - chipped_monocle
+    - compound_seven
+    - compound_thirty_three
+    - compound_twenty_one
+    - foxglove
+    - iridescent_blight_tag
+    - placebo_tablet
+    - plague_bile
+    - pustula_dust
+    - rose_tonic
+    - shredded_notes
+    - soul_chemical
+    - summoning_stone
+    - umbra_salts
+    - vigo_s_journal
+
+killer_perks:
+  blacklist:
+    - brutal_strength
+    - infectious_fright
+    - scourge_hook_pain_resonance

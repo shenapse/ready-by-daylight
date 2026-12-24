@@ -1,0 +1,16 @@
+killer: the_wraith
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。"
+
+maps:
+  - dead_dawg_saloon
+
+power_addons:
+  blacklist:
+    - all_seeing_blood
+
+survivor:
+  perks:
+    blacklist:
+      - head_on

@@ -1,0 +1,41 @@
+group: tier-3
+team_constraints:
+  item_type_caps:
+    med_kit: 0
+    toolbox: 0
+
+survivor:
+  perks:
+    blacklist:
+      - adrenaline
+      - botany_knowledge
+      - buckle_up
+      - champion_of_light
+      - clean_break
+      - dead_hard
+      - deliverance
+      - desperate_measures
+      - do_no_harm
+      - dramaturgy
+      - duty_of_care
+      - empathic_connection
+      - finesse
+      - flow_state
+      - for_the_people
+      - hope
+      - inner_strength
+      - leader
+      - made_for_this
+      - overcome
+      - plot_twist
+      - reactive_healing
+      - resilience
+      - road_life
+      - second_wind
+      - self_care
+      - solidarity
+      - strength_in_shadows
+      - unbreakable
+      - vigil
+      - we_ll_make_it
+      - will_to_live

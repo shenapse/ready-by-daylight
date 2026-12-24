@@ -1,0 +1,14 @@
+killer: the_blight
+notes:
+  en: "Speed add-ons are banned."
+  ja: "速度上昇系アドオンは禁止です。"
+
+maps:
+  - coal_tower_1
+  - blood_lodge
+  - wretched_shop
+
+power_addons:                    # Very Rare and Ultra Rare are already banned by S Tier
+  blacklist:
+    - adrenaline_vial            # Rush speed is hard to react to
+    - blighted_crow

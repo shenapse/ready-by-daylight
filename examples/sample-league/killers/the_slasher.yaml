@@ -1,0 +1,27 @@
+killer: the_slasher
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches. In cross-ping matches, Survivors may also bring 1 brown Med-Kit (Camping Aid Kit) with no add-ons."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。クロスピング戦では、アドオンなしの茶色の救急箱（キャンプ用救急キット）を1つ追加で持ち込めます。"
+
+maps:
+  - wrecker_s_yard
+  - coal_tower_1
+
+power_addons:
+  blacklist:
+    - coroner_s_coffee
+    - deputy_s_badge
+    - party_noisemaker
+    - sauna_rock
+    - sleeping_bag
+    - two_nails
+
+killer_perks:
+  blacklist:
+    - agitation
+
+# Tier 2 has no group file: the Slasher is its only killer, so its item limits are set here.
+team_constraints:
+  item_type_caps:
+    med_kit: 0
+    toolbox: 0

@@ -1,0 +1,15 @@
+group: tier-1
+killer:
+  perks:
+    blacklist:
+      - agitation
+      - grim_embrace
+      - hex_ruin
+      - no_holds_barred
+  combo_perks_ban:
+    - [eruption, pop_goes_the_weasel]
+
+survivor:
+  perks:
+    blacklist:
+      - saboteur

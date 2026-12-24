@@ -19,7 +19,6 @@
     "lithe": "Çevik",
     "adrenaline": "Adrenalin",
     "unbreakable": "Kırılmaz",
-    "decisive_strike": "Kesin Darbe",
     "borrowed_time": "Ödünç Zaman",
     "scourge_hook_pain_resonance": "Bela Kancası: Acı Yankısı",
     "hex_ruin": "Büyü: Harabe"
@@ -35,7 +34,6 @@
     "sacrificial_ward": "Kurban Koruması"
   },
   "maps": {
-    "coal_tower": "Kömür Kulesi",
-    "wreckers_yard": "Hurdalık"
+    "wrecker_s_yard": "Hurdalık"
   }
 }

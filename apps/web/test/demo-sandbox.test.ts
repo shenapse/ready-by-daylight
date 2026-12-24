@@ -15,36 +15,30 @@ describe('review demo', () => {
     expect(state.rawFiles).toEqual(files.after);
   });
 
-  it('demonstrates pool, combination and team limits in the bundled league', () => {
+  it('demonstrates the pool, the tiers and team limits in the bundled league', () => {
     const { killers, pool } = state.ruleset!;
-    expect(pool.untilChapter).toBe('chapter_34');
-    expect(killers.the_ghoul!.status).toBe('allowed');
-    expect(killers.the_ghoul!.rules.killer_power_addons.outOfPool.length).toBeGreaterThan(0);
-    const pair = { perks: ['bond', 'kindred'] };
-    expect(killers.the_oni!.survivorTeamCombos).toContainEqual(expect.objectContaining(pair));
-    expect(killers.the_ghoul!.survivorTeamCombos).not.toContainEqual(expect.objectContaining(pair));
-    const copies = (slug: string) => {
-      const limits = killers[slug]!.teamConstraints;
-      return limits.perkRepetitionOverrides.borrowed_time ?? limits.maxPerkRepetition;
-    };
-    expect(copies('the_oni')).toBe(2);
-    expect(copies('the_trapper')).toBe(1);
+    expect(pool.untilChapter).toBe('chorus_of_sin');
+    expect(killers.the_wraith!.status).toBe('allowed');
+    expect(killers.the_hillbilly!.status).toBe('out_of_pool');
+    expect(killers.the_slasher!.rules.killer_power_addons.banned).toContain('sauna_rock');
+    expect(killers.the_nurse!.teamConstraints.itemTypeCaps.med_kit).toBe(1);
+    expect(killers.the_dredge!.teamConstraints.itemTypeCaps.med_kit).toBe(0);
+    expect(killers.the_nurse!.teamConstraints.maxPerkRepetition).toBe(1);
   });
 
   it('shows exactly what the MCP tools produce for the example instruction', () => {
-    const { allowedPerk, allowedAgainst, bannedPerk } = DEMO_EXAMPLE;
-    const scope = { kind: 'general' };
+    const { allowedPerk, allowedAgainst, allowedGroup, bannedPerk } = DEMO_EXAMPLE;
     const category = 'survivor_perks';
     const call = (type: 'rule_exception' | 'entity_rule', from: Record<string, string>, input: unknown) =>
       MUTATIONS[type].apply(from, MUTATIONS[type].schema.parse(input) as never);
     const lifted = call('rule_exception', { ...files.before }, {
-      scope,
+      scope: { kind: 'group', groupSlug: allowedGroup },
       category,
       restriction: { kind: 'blacklist', slug: allowedPerk },
       target: { killer: allowedAgainst },
       action: 'add',
     });
-    expect(call('entity_rule', lifted, { scope, category, action: 'ban', slugs: [bannedPerk] })).toEqual(files.after);
+    expect(call('entity_rule', lifted, { scope: { kind: 'general' }, category, action: 'ban', slugs: [bannedPerk] })).toEqual(files.after);
   });
 
   it('reviews the example edit against the original sample, with provenance', () => {
@@ -56,7 +50,7 @@ describe('review demo', () => {
     expect(state.review?.newlyProhibited).toMatchObject([{ slug: bannedPerk, from: 'allowed', to: 'banned', baseline: true }]);
     const rules = state.ruleset!.killers[allowedAgainst]!.rules.survivor_perks;
     expect(rules.provenance?.[allowedPerk]?.checks).toMatchObject([
-      { outcome: 'exempt', file: 'general.yaml', exception: { killer: allowedAgainst } },
+      { outcome: 'exempt', file: 'groups/tier-5.yaml', exception: { killer: allowedAgainst } },
     ]);
     expect(rules.provenance?.[bannedPerk]).toMatchObject({ status: 'banned', file: 'general.yaml' });
   });

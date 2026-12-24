@@ -1,0 +1,18 @@
+killer: the_oni
+notes:
+  en: "Cross-ping matches (SA vs EU, SA vs NAW and NAW vs EU) ban Eruption. Eruption is allowed in all other matches."
+  ja: "クロスピング戦（SA対EU、SA対NAW、NAW対EU）では「イラプション」が禁止されます。それ以外の試合では使用できます。"
+
+maps:
+  - coal_tower_1
+  - dead_sands
+
+power_addons:
+  blacklist:
+    - iridescent_family_crest
+    - renjiro_s_bloody_glove
+
+survivor:
+  perks:
+    blacklist:
+      - lithe

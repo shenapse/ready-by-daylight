@@ -23,7 +23,6 @@
     "lithe": "Agilidad",
     "adrenaline": "Adrenalina",
     "unbreakable": "Inquebrantable",
-    "decisive_strike": "Golpe decisivo",
     "borrowed_time": "Tiempo prestado",
     "scourge_hook_pain_resonance": "Gancho flagelador: Resonancia del dolor",
     "pop_goes_the_weasel": "Pim, pam, pum",
@@ -42,7 +41,6 @@
     "sacrificial_ward": "Guardia sacrificial"
   },
   "maps": {
-    "coal_tower": "Torre de carbón",
-    "wreckers_yard": "Desguace"
+    "wrecker_s_yard": "Desguace"
   }
 }

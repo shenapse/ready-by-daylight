@@ -32,7 +32,6 @@
     "lithe": "유연함",
     "adrenaline": "아드레날린",
     "unbreakable": "불멸",
-    "decisive_strike": "결정적인 일격",
     "borrowed_time": "빌려온 시간",
     "scourge_hook_pain_resonance": "재앙의 갈고리: 고통의 공명",
     "pop_goes_the_weasel": "깜짝 상자",
@@ -51,7 +50,6 @@
     "sacrificial_ward": "희생의 부적"
   },
   "maps": {
-    "coal_tower": "석탄 탑",
-    "wreckers_yard": "폐차장"
+    "wrecker_s_yard": "폐차장"
   }
 }
