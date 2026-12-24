@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "https://github.com/shenapse/dbd-assets",
-    "commit": "7c439a5",
+    "commit": "b323d23",
     "until": "2026-09-30"
   },
   "chapters": [
@@ -916,6 +916,19 @@
       "iconKey": "perks/killer/help_wanted.webp"
     },
     {
+      "slug": "hex_eye_for_an_eye",
+      "role": "killer",
+      "ownerSlug": "the_good_guy",
+      "chapterSlug": "chapter_30",
+      "releaseDate": "2023-11-28",
+      "names": {
+        "en": "Hex: Eye for an Eye",
+        "ja": "呪術：目には目を",
+        "ko": "주술: 같이 놀자 "
+      },
+      "iconKey": "perks/killer/hex_eye_for_an_eye.webp"
+    },
+    {
       "slug": "hex_hive_mind",
       "role": "killer",
       "ownerSlug": "the_first",
@@ -1005,19 +1018,6 @@
         "ko": "주술: 제3의 봉인"
       },
       "iconKey": "perks/killer/hex_the_third_seal.webp"
-    },
-    {
-      "slug": "hex_two_can_play",
-      "role": "killer",
-      "ownerSlug": "the_good_guy",
-      "chapterSlug": "chapter_30",
-      "releaseDate": "2023-11-28",
-      "names": {
-        "en": "Hex: Two can Play",
-        "ja": "呪術：二人遊び",
-        "ko": "주술: 같이 놀자 "
-      },
-      "iconKey": "perks/killer/hex_two_can_play.webp"
     },
     {
       "slug": "hex_under_your_thumb",

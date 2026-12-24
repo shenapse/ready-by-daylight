@@ -21,6 +21,7 @@ import {
   unpackBundleZip,
   type ValidationDiagnostic,
   type VisibilityPolicy,
+  withCurrentPerks,
 } from '@rbd/core';
 import { z } from 'zod';
 import { decodeBase64, sha256Hex } from './crypto.js';
@@ -212,7 +213,7 @@ export const loadCompiled = async (
   storage: R2Bucket,
   version: VersionRow,
 ): Promise<CompiledRuleset> =>
-  (await readObject(storage, version.compiled_ir_r2_key)).json<CompiledRuleset>();
+  withCurrentPerks(await (await readObject(storage, version.compiled_ir_r2_key)).json<CompiledRuleset>());
 
 export const loadSourceZip = async (
   storage: R2Bucket,

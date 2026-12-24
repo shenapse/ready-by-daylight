@@ -17,14 +17,21 @@ import { POWER_ADDONS } from '../data/power-addons.js';
 import { SURVIVORS } from '../data/survivors.js';
 import { openDbdAssets, removeDbdAssets, type DbdAssetsCheckout } from './dbd-assets-source.js';
 import { toAssetSlug } from './dbd-assets.js';
-import { buildPerkNames, PERK_NAMES_FILE, type PerkNames } from './perk-names-sync.js';
+import {
+  buildPerkFormerNames,
+  buildPerkNames,
+  PERK_FORMER_NAMES_FILE,
+  PERK_NAMES_FILE,
+  type PerkNames,
+} from './perk-names-sync.js';
 import { LOCALE_DICTIONARIES } from '../locales/index.js';
 
 /**
  * Adds game data from https://github.com/shenapse/dbd-assets that the hand-written catalog does not
  * have yet, up to the catalog's date. Names come from that repository, in every language it has.
  * The result is `data/dbd-assets.generated.json`, which the catalog merges in. The names and aliases
- * of perks are recorded in `data/perk-names.json`, which is only ever added to.
+ * of perks are recorded in `data/perk-names.json`, which is only ever added to, and their former names
+ * by language in `data/perk-former-names.json`.
  */
 
 export const GENERATED_FILE = fileURLToPath(new URL('../../data/dbd-assets.generated.json', import.meta.url));
@@ -259,7 +266,8 @@ async function runCli(argv: string[]): Promise<void> {
         '',
         'Downloads shenapse/dbd-assets from GitHub and writes the game data the catalog lacks to',
         'packages/catalog/data/dbd-assets.generated.json, and adds perk names and aliases to',
-        'packages/catalog/data/perk-names.json.',
+        'packages/catalog/data/perk-names.json. Former perk names go to',
+        'packages/catalog/data/perk-former-names.json.',
         '',
         'Options:',
         '  --until <date>      Leave out content released after this date (default: the catalog date)',
@@ -287,8 +295,10 @@ async function runCli(argv: string[]): Promise<void> {
     }));
     const previous: PerkNames = JSON.parse(await fs.readFile(PERK_NAMES_FILE, 'utf8'));
     const perkNames = await buildPerkNames(checkout.dir, perks, previous);
+    const formerNames = await buildPerkFormerNames(checkout.dir, perks);
     if (argv.includes('--dry-run')) return;
     await fs.writeFile(PERK_NAMES_FILE, JSON.stringify(perkNames, null, 2) + '\n', 'utf8');
+    await fs.writeFile(PERK_FORMER_NAMES_FILE, JSON.stringify(formerNames, null, 2) + '\n', 'utf8');
     await fs.writeFile(GENERATED_FILE, JSON.stringify(data, null, 2) + '\n', 'utf8');
     console.log(`Wrote ${GENERATED_FILE}`);
   } finally {

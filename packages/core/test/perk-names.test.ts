@@ -1,6 +1,6 @@
 import { getCatalog, PERK_NAMES, perkNameKey, resolvePerkName } from '@rbd/catalog';
 import { describe, expect, it } from 'vitest';
-import { compileRuleset, mutateComboRule, mutateEntityRule, mutateRuleException, mutateTeamConstraints, validateWorkspace } from '../src/index.js';
+import { compileRuleset, mutateComboRule, mutateEntityRule, mutateRuleException, mutateTeamConstraints, validateWorkspace, withCurrentPerks } from '../src/index.js';
 
 const catalog = getCatalog();
 
@@ -105,5 +105,41 @@ killer:
 
     const limited = mutateTeamConstraints(files(general), { scope, patch: { perkRepetitionOverrides: { will_to_live: 2 } } });
     expect(text(limited)).toContain('decisive strike: 2');
+  });
+});
+
+describe('a ruleset stored before a perk was renamed', () => {
+  const league = [
+    'survivor:',
+    '  perks: { blacklist: [adrenaline, { slug: will_to_live, except: [{ killer: the_nurse }] }] }',
+    '  combo_perks_ban: [{ perks: [will_to_live, dead_hard] }]',
+    'killer: { perks: { blacklist: [gaining_steam] }, combo_perks_ban: [{ perks: [one_track_mind, eruption] }] }',
+    'team_constraints: { perk_repetition_overrides: { will_to_live: 2 } }',
+    '',
+  ].join('\n');
+  const old: Record<string, string> = {
+    gaining_steam: 'batteries_included',
+    one_track_mind: 'friends_til_the_end',
+    will_to_live: 'decisive_strike',
+  };
+  const workspace = {
+    ...files(league),
+    'pool.yaml': 'disabled_perks: [one_track_mind]\n',
+    'groups/assignment.yaml': 'groups: [{ slug: a, name: A }]\nassignments: { a: [the_nurse] }\n',
+    'groups/a.yaml': 'survivor: { perks: { blacklist: [will_to_live] } }\n',
+    'killers/the_nurse.yaml': 'killer: { perks: { whitelist: [gaining_steam, eruption] } }\n',
+  };
+
+  it('reads with the current slugs, wherever it holds a perk', () => {
+    const { ruleset, diagnostics } = compileRuleset(workspace, { hotfix: { bannedKillerPerks: ['batteries_included'] } });
+    expect(diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+    const current = JSON.parse(JSON.stringify(ruleset));
+    let stored = JSON.stringify(ruleset);
+    for (const [slug, former] of Object.entries(old)) stored = stored.replaceAll(slug, former);
+    expect(stored).not.toContain('gaining_steam');
+    // Generated reasons are texts and stay as they were written.
+    const texts = (json: unknown) => JSON.parse(JSON.stringify(json, (key, value) => (key === 'reason' ? undefined : value)));
+    expect(texts(withCurrentPerks(JSON.parse(stored)))).toEqual(texts(current));
+    expect(withCurrentPerks(current)).toEqual(current);
   });
 });
