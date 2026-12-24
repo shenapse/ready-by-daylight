@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import type { ChangelogView } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { killerMapRule, type MapRule, poolMapRule } from '../lib/mapRules';
 import { createSlugFilter } from '../lib/entitySearch';
 import { useEntityView } from '../lib/entityView';
 import { ADDON_ITEM_TYPES, type AddonItemTypeFilter, GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
@@ -57,6 +58,31 @@ export interface RulesetExplorerViewProps {
   changelog: ChangelogView[];
   /** Marks the changelog entry of the version on display. */
   currentVersion?: string;
+}
+
+/** "Only these", "all except these" or simply all maps. */
+function MapRuleText({ rule: { kind, slugs }, gameLocale }: { rule: MapRule; gameLocale: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const catalog = getCatalog();
+  if (kind === 'all') return <p className="text-slate-300">{t('explorer.killer.allMaps')}</p>;
+  if (slugs.length === 0) return <p className="text-rose-300">{t('explorer.maps.none')}</p>;
+  return (
+    <>
+      <p className="text-slate-300">{t(`explorer.maps.${kind}`)}</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {slugs.map((slug) => (
+          <li
+            key={slug}
+            className={`rounded-md border px-2 py-0.5 ${
+              kind === 'only' ? 'border-sky-500/30 bg-sky-950/40 text-sky-200' : 'border-rose-500/30 bg-rose-950/40 text-rose-200'
+            }`}
+          >
+            {catalog.maps[slug] ? resolveEntityName(catalog.maps[slug]!, gameLocale) : slug}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
 }
 
 /** The rules as participants read them: per killer, general, groups and changelog, as far as `visibility` allows. */
@@ -120,6 +146,7 @@ export function RulesetExplorerView({
     return map;
   }, [activeRuleset, gameLocale]);
 
+  const poolMaps = activeRuleset ? poolMapRule(activeRuleset.pool) : undefined;
   const shownKillerSlug = selectedKiller?.killerSlug ?? null;
   const killerEntity = shownKillerSlug ? catalog.killers[shownKillerSlug] : undefined;
   const killerName = killerEntity
@@ -347,21 +374,12 @@ export function RulesetExplorerView({
                 <MapPin className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
                 {t('explorer.killer.maps')}
               </h3>
-              {!selectedKiller.mapsRestricted ? (
-                <p className="text-slate-300">{t('explorer.killer.allMaps')}</p>
-              ) : (
-                <ul className="flex flex-wrap gap-1.5">
-                  {selectedKiller.maps.allowed.map((mapSlug) => (
-                    <li
-                      key={mapSlug}
-                      className="rounded-md border border-sky-500/30 bg-sky-950/40 px-2 py-0.5 text-sky-200"
-                    >
-                      {catalog.maps[mapSlug]
-                        ? resolveEntityName(catalog.maps[mapSlug]!, gameLocale)
-                        : mapSlug}
-                    </li>
-                  ))}
-                </ul>
+              <MapRuleText rule={killerMapRule(selectedKiller)} gameLocale={gameLocale} />
+              {poolMaps && (
+                <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-2">
+                  <h4 className="font-semibold text-slate-400">{t('explorer.pool.maps')}</h4>
+                  <MapRuleText rule={poolMaps} gameLocale={gameLocale} />
+                </div>
               )}
             </div>
           </div>

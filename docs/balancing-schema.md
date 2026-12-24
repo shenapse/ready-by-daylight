@@ -119,11 +119,40 @@ include_items: []
 include_addons: []
 include_offerings: []
 include_maps: []
+
+# Optional, instead of disabled_maps: one list of maps, either kind.
+maps:
+  whitelist:                     # The only maps in the pool
+    - coal_tower_1
+    - dead_dawg_saloon
+  # blacklist: [family_residence]  # Or: the maps out of the pool, like disabled_maps
 ```
 
 - When both `until_chapter` and `until_date` are set, content must pass both, so the earlier cutoff decides. Changing or clearing a cutoff leaves `include_*`, `disabled_*`, `exclude_chapters` and the catalog lock as they are.
 - `include_*` admits an entity for evaluation under the event's rules; it does not allow it in any matchup by itself.
 - `disabled_*` wins over everything. Listing a slug in both `include_*` and `disabled_*` is a `conflicting_rule` error.
+
+**`maps`** holds one list, a `whitelist` or a `blacklist`:
+
+| `maps` | Effect |
+| --- | --- |
+| `blacklist: [...]` | The listed maps are `out_of_pool`, exactly as with `disabled_maps`. Empty restricts nothing. |
+| `whitelist: [...]` | Every map that is not listed is `out_of_pool`. Empty leaves no map in the pool and gives an `empty_whitelist` warning. |
+| absent, or without a list | Only the cutoffs, `disabled_maps` and `include_maps` decide. |
+
+- **A whitelist only narrows the pool.** A listed map must still pass the cutoffs. If one keeps it out, the entry gets an `out_of_pool_reference` warning; add the map to `include_maps` as well to adopt it.
+- `disabled_maps` keeps working. Files that use it need no change.
+- These combinations are errors:
+
+| Combination | Error |
+| --- | --- |
+| Both `maps.whitelist` and `maps.blacklist` | `conflicting_rule` |
+| `disabled_maps` with entries, and `maps.blacklist` | `duplicate_definition` |
+| `disabled_maps` with entries, and `maps.whitelist` | `conflicting_rule` |
+| A map in `include_maps` and in `maps.blacklist` | `conflicting_rule` |
+| A map in `include_maps` that is missing from `maps.whitelist` | `conflicting_rule` |
+
+An empty `disabled_maps: []` may stay next to `maps`.
 
 ---
 
@@ -314,9 +343,10 @@ anti_facecamp_permitted: false
 notes:
   en: "Common add-ons only."
 
-maps:                            # The only maps allowed; omit or leave empty to allow every map
-  - coal_tower_1
-  - wrecker_s_yard
+maps:                            # One list: the only maps allowed, or the maps banned
+  whitelist:
+    - coal_tower_1
+    - wrecker_s_yard
 
 power_addons:                    # Scoped to the_nurse's add-ons in @rbd/catalog
   whitelist: [plaid_flannel, wooden_horse, white_nit_comb, metal_spoon]
@@ -333,6 +363,19 @@ survivor:                        # Restrictions for survivors facing this killer
     blacklist: [bond]
   combo_perks_ban: []
 ```
+
+**`maps`** takes any of these forms:
+
+| Form | Effect |
+| --- | --- |
+| `maps: { whitelist: [...] }` | Only the listed maps are allowed. Empty bans every map and gives an `empty_whitelist` warning. |
+| `maps: { blacklist: [...] }` | The listed maps are banned. Empty restricts nothing. |
+| `maps: [...]` | The older short form of a whitelist, still supported. **An empty `maps: []` allows every map**, unlike an empty `whitelist`. |
+| absent | Every map in the pool is allowed. |
+
+- A block with both lists is a `conflicting_rule` error. There is no `except`, as in the rest of the file.
+- A map outside the pool stays `out_of_pool`, whichever list names it. Naming one gives an `out_of_pool_reference` warning.
+- A hotfix that bans a map (`bannedMaps`) applies on top of either list.
 
 ---
 

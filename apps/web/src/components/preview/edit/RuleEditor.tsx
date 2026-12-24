@@ -162,6 +162,7 @@ export function EntityScopeRow({ scope, category, slug, showEntity = false }: { 
 const POOL_ACTIONS: Record<ReturnType<typeof poolState>, PoolAction[]> = {
   in: ['disable'],
   disabled: ['enable'],
+  unlisted: ['enable'],
   included: ['withdraw', 'disable'],
   cutoff: ['adopt'],
 };

@@ -319,6 +319,12 @@ function printDiagnostics(diagnostics: ValidationDiagnostic[], io: CliIo): void 
   for (const diagnostic of diagnostics) io.stderr(`${formatDiagnostic(diagnostic)}\n`);
 }
 
+function formatMaps({ restricted, list, allowed, banned }: KillerExplanation['maps']): string {
+  const names = (maps: { name: string }[]) => maps.map((map) => map.name).join(', ');
+  if (!restricted) return 'any';
+  return list?.kind === 'blacklist' ? `any except ${names(banned) || 'none'}` : names(allowed) || 'none';
+}
+
 function formatExplanation(explanation: KillerExplanation): string {
   const { name, killerSlug, status, provenance, groups, maps, teamConstraints, comboBans } = explanation;
   const source = (entry: { file: string; reason?: string } | undefined): string =>
@@ -327,7 +333,7 @@ function formatExplanation(explanation: KillerExplanation): string {
     `${name} [${killerSlug}]`,
     `Status: ${status} - ${source(provenance)}`,
     `Groups: ${groups.map((group) => `${group.name ?? group.slug} [${group.slug}]`).join(', ') || 'none'}`,
-    `Maps: ${maps.restricted ? maps.allowed.map((map) => map.name).join(', ') : 'any'}`,
+    `Maps: ${formatMaps(maps)}`,
     `Anti-facecamp permitted: ${explanation.antiFacecampPermitted ? 'yes' : 'no'}`,
     ...[
       ['general', explanation.notes.general],

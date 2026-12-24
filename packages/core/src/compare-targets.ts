@@ -267,7 +267,7 @@ const limitPatterns = (scopes: readonly ComparedScope[]): TargetComparison['patt
 
 /** Explanations the compiler writes when a rule has no comment. */
 const GENERATED_REASON =
-  /^(Listed in |Set by team_constraints\.|Not on the .+ whitelist$|Not listed in maps$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|Allowed: no restriction)/;
+  /^(Listed in |Set by team_constraints\.|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|Allowed: no restriction)/;
 
 /** The organizer's own explanation, if there is one: a generated one only repeats where the rule is. */
 export const authoredReason = (reason: string | undefined): string | undefined =>

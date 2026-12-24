@@ -161,6 +161,9 @@ export function PoolSection({
           [
             ['include', included, t('manage.pool.included', { count: included.length })],
             ['disable', disabled, t('manage.pool.disabled', { count: disabled.length })],
+            ...(category === 'maps' && pool.mapList?.list === 'whitelist'
+              ? ([['whitelist', pool.mapList.slugs, t('manage.pool.mapWhitelist', { count: pool.mapList.slugs.length })]] as const)
+              : []),
           ] as const
         ).map(([list, entries, title]) => (
           <div key={list} className="space-y-1">

@@ -5,12 +5,18 @@ import {
   type ComboKind,
   type ComboRuleMutation,
   compareCatalogVersions,
+  compiledPoolMapList,
   type CompiledRuleset,
   entitiesOf,
   entityPool,
   knownCatalogVersions,
+  type MapList,
+  type MapListPatch,
   type MutationScope,
   mutateEntityRule,
+  mutateKillerSettings,
+  mutatePoolCutoff,
+  mutatePoolEntries,
   mutateRuleList,
   type PoolEntriesPatch,
   type PoolCategory,
@@ -124,8 +130,7 @@ export interface RuleListPreview {
   endedExceptions: number;
 }
 
-export function previewRuleList(block: RuleBlock | undefined, next: RuleListState, universe: readonly string[]): RuleListPreview {
-  const current = ruleListState(block);
+export function previewRuleList(block: RuleBlock | undefined, next: RuleListState, universe: readonly string[], current = ruleListState(block)): RuleListPreview {
   const [before, after] = [prohibits(current), prohibits(next)];
   const slugs = [...new Set([...universe, ...current.slugs, ...next.slugs])];
   const excepted = [
@@ -157,6 +162,50 @@ export const ruleListEdit =
     if (unban.length > 0) next = mutateEntityRule(next, { scope, category, action: 'unban', slugs: unban }, catalog);
     if (ban.length > 0) next = mutateEntityRule(next, { scope, category, action: 'ban', slugs: ban }, catalog);
     return next;
+  };
+
+// --- Lists of maps -----------------------------------------------------------------
+
+export const mapListState = (mapList: MapList | undefined): RuleListState => ({ list: mapList?.list ?? null, slugs: mapList?.slugs ?? [] });
+
+export const poolMapListState = ({ pool }: Pick<CompiledRuleset, 'pool'>): RuleListState => mapListState(compiledPoolMapList(pool));
+
+/** The maps a list can decide on: for the pool, all that no cutoff leaves out; for a killer, those of the pool. */
+export function listableMaps(ruleset: Pick<CompiledRuleset, 'pool'>, catalog: GameCatalog, owner: 'pool' | 'killer'): string[] {
+  return Object.keys(catalog.maps).filter((slug) =>
+    owner === 'pool' ? poolState(ruleset, 'maps', slug) !== 'cutoff' : !ruleset.pool.outOfPool.maps.includes(slug),
+  );
+}
+
+const mapListPatch = ({ list, slugs }: RuleListState): MapListPatch | null => (list === null ? null : { [list]: slugs });
+
+const listChanges = (before: RuleListState, after: RuleListState) => {
+  const added = after.slugs.filter((slug) => !before.slugs.includes(slug));
+  const removed = before.slugs.filter((slug) => !after.slugs.includes(slug));
+  return after.list === 'whitelist' ? { allowed: added, banned: removed } : { allowed: removed, banned: added };
+};
+
+/** Writes the edited list of maps of a killer, entry by entry while its kind stays: see {@link ruleListEdit}. */
+export const killerMapListEdit =
+  (killerSlug: string, before: RuleListState, after: RuleListState, catalog: GameCatalog = getCatalog()): FileMutation =>
+  (files) => {
+    const emptied = after.list === 'whitelist' && after.slugs.length === 0;
+    if (before.list !== after.list || emptied) return mutateKillerSettings(files, killerSlug, { maps: mapListPatch(after), replacesMaps: before }, catalog);
+    const { allowed, banned } = listChanges(before, after);
+    return mutateKillerSettings(files, killerSlug, { addMaps: allowed, removeMaps: banned }, catalog);
+  };
+
+/** The same for the pool. A map that the list leaves out can no longer be adopted individually. */
+export const poolMapListEdit =
+  (before: RuleListState, after: RuleListState, catalog: GameCatalog = getCatalog()): FileMutation =>
+  (files) => {
+    if (before.list !== after.list) {
+      const includeMaps = Object.keys(catalog.maps).filter(prohibits(after));
+      const next = mutatePoolCutoff(files, { maps: mapListPatch(after), replacesMaps: before }, catalog);
+      return mutatePoolEntries(next, { remove: { includeMaps } }, catalog);
+    }
+    const { allowed, banned } = listChanges(before, after);
+    return mutatePoolEntries(files, { add: { disabledMaps: banned }, remove: { disabledMaps: allowed, includeMaps: banned } }, catalog);
   };
 
 // --- Combinations ------------------------------------------------------------------
@@ -259,17 +308,19 @@ export const POOL_LIST_OF: Record<PoolCategory, { disabled: PoolList; included: 
   maps: { disabled: 'disabledMaps', included: 'includeMaps' },
 };
 
-/** `cutoff`: a chapter, date or catalog limit leaves it out. */
-export type PoolState = 'disabled' | 'included' | 'cutoff' | 'in';
+/** `cutoff`: a chapter, date or catalog limit leaves it out. `unlisted`: it is not on the whitelist of maps. */
+export type PoolState = 'disabled' | 'included' | 'unlisted' | 'cutoff' | 'in';
 
 export function poolState({ pool }: Pick<CompiledRuleset, 'pool'>, category: PoolCategory, slug: string): PoolState {
   if (pool.disabled[category].includes(slug)) return 'disabled';
   if (pool.included[category].includes(slug)) return 'included';
-  return pool.outOfPool[category].includes(slug) ? 'cutoff' : 'in';
+  if (!pool.outOfPool[category].includes(slug)) return 'in';
+  return category === 'maps' && pool.mapList?.list === 'whitelist' && !pool.mapList.slugs.includes(slug) ? 'unlisted' : 'cutoff';
 }
 
 export type PoolAction = 'disable' | 'enable' | 'adopt' | 'withdraw';
 
+/** Next to a whitelist of maps, disabling a map takes it off that list and enabling puts it there. */
 export function poolPatch(category: PoolCategory, slug: string, action: PoolAction): PoolEntriesPatch {
   const { disabled, included } = POOL_LIST_OF[category];
   switch (action) {

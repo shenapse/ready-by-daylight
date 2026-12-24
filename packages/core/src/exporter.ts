@@ -50,6 +50,8 @@ interface Labels {
   killers: string;
   disabledKillers: string;
   maps: string;
+  mapsNotPlayed: string;
+  mapsInPool: string;
   antiFacecamp: string;
   noChanges: string;
   hotfix: string;
@@ -86,6 +88,8 @@ const EN: Labels = {
   killers: 'Killers',
   disabledKillers: 'Not playable',
   maps: 'Maps',
+  mapsNotPlayed: 'Banned maps',
+  mapsInPool: 'Only these maps are in the pool',
   antiFacecamp: 'Anti-facecamp mechanic permitted',
   noChanges: 'Same as the general rules.',
   hotfix: 'Emergency hotfix',
@@ -130,6 +134,8 @@ const JA: Labels = {
   killers: 'キラー別ルール',
   disabledKillers: '使用不可キラー',
   maps: 'マップ',
+  mapsNotPlayed: '禁止マップ',
+  mapsInPool: 'プール内のマップ（以下のみ）',
   antiFacecamp: 'アンチフェイスキャンプ機能の使用を許可',
   noChanges: '共通ルールと同じです。',
   hotfix: '緊急修正',
@@ -231,6 +237,10 @@ class RulebookWriter {
       ...this.#nameList('offerings', disabled.offerings),
       ...this.#nameList('maps', disabled.maps),
     ]);
+    if (pool.mapList?.list === 'whitelist') {
+      const out = new Set(pool.outOfPool.maps);
+      this.#bullet(labels.mapsInPool, this.#names('maps', pool.mapList.slugs.filter((slug) => !out.has(slug))) || labels.none);
+    }
     const { included } = pool;
     this.#list(labels.adopted, [
       ...this.#nameList('killers', included.killers),
@@ -277,7 +287,8 @@ class RulebookWriter {
     if (groups.length > 0) {
       this.#bullet(labels.groups, groups.map((group) => this.#inline(this.#text(group.name))).join(', '));
     }
-    if (killer.mapsRestricted) this.#list(labels.maps, this.#nameList('maps', killer.maps.allowed));
+    if (killer.mapList?.list === 'blacklist') this.#bullet(labels.mapsNotPlayed, this.#names('maps', killer.maps.banned));
+    else if (killer.mapsRestricted) this.#bullet(labels.maps, this.#names('maps', killer.maps.allowed) || labels.none);
     if (killer.antiFacecampPermitted) this.#lines.push(`- ${labels.antiFacecamp}`);
 
     this.#shorterList('killer_power_addons', killer.rules.killer_power_addons);

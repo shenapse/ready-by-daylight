@@ -46,6 +46,7 @@ disabled_items: []
 disabled_addons: []
 disabled_offerings: []
 disabled_maps: []
+# Or name the only maps to play: maps: { whitelist: [...] }
 
 # Pool exceptions: content adopted despite the cutoffs above, e.g. - some_newer_perk
 include_perks: []

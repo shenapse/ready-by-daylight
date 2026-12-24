@@ -1,4 +1,5 @@
 import type { GameCatalog } from '@rbd/catalog';
+import { poolMapList } from './map-list.js';
 import { POOL_PATH } from './paths.js';
 import type { PoolDoc } from './schema.js';
 import type { YamlSource } from './source.js';
@@ -56,6 +57,9 @@ export function resolvePool(
   const excludedIndex = firstIndexMap(excluded);
   const disabled = byCategory((category) => pool[`disabled_${category}`] ?? []);
   const included = byCategory((category) => pool[`include_${category}`] ?? []);
+  const mapList = poolMapList(pool);
+  if (mapList?.list === 'blacklist') disabled.maps = mapList.slugs;
+  const mapWhitelist = mapList?.list === 'whitelist' ? new Set(mapList.slugs) : undefined;
   const selectedFromCatalog = pool.selected_from_catalog ?? catalog.version;
   const removed = byCategory(() => new Map<string, RuleProvenance>());
   const entities = pooledEntities(catalog);
@@ -83,18 +87,21 @@ export function resolvePool(
   };
 
   for (const category of POOL_CATEGORIES) {
-    const key = `disabled_${category}`;
+    const path = category === 'maps' && mapList?.list === 'blacklist' ? mapList.path : [`disabled_${category}`];
     const disabledIndex = firstIndexMap(disabled[category]);
     const includedSet = new Set(included[category]);
     for (const entity of entities[category]) {
       const index = disabledIndex.get(entity.slug);
-      // An explicit exclusion wins; an inclusion (pool exception) overrides every cutoff.
+      // An explicit exclusion wins; an inclusion (pool exception) overrides every cutoff. The map
+      // whitelist only narrows the pool: a listed map must still pass the cutoffs or be included.
       const reason =
         index !== undefined
-          ? (source?.commentAt([key, index]) ?? `Listed in ${key}`)
-          : includedSet.has(entity.slug)
-            ? undefined
-            : cutoffReason(entity);
+          ? (source?.commentAt([...path, index]) ?? `Listed in ${path.join('.')}`)
+          : category === 'maps' && mapWhitelist && !mapWhitelist.has(entity.slug)
+            ? 'Not listed in maps.whitelist'
+            : includedSet.has(entity.slug)
+              ? undefined
+              : cutoffReason(entity);
       if (reason) {
         removed[category].set(entity.slug, {
           status: 'out_of_pool',
@@ -115,6 +122,7 @@ export function resolvePool(
       excludeChapters: excluded,
       disabled,
       included,
+      ...(mapList && { mapList: { list: mapList.list, slugs: mapList.slugs } }),
       outOfPool: byCategory((category) => [...removed[category].keys()].sort(compareStrings)),
     },
   };

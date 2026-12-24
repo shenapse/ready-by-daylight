@@ -27,8 +27,9 @@ import {
   SAFE_SLUG,
   groupPath,
 } from './paths.js';
+import { type AuthoredMapList, killerMapList, poolMapList } from './map-list.js';
 import { canonicalPerk, plainPerkEntry, writtenPerk } from './perk-refs.js';
-import type { BalancingFileMap, ExceptionTarget, RuleCategory, RuleListKind } from './types.js';
+import type { BalancingFileMap, ExceptionTarget, MapList, RuleCategory, RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
 
 /*
@@ -70,6 +71,23 @@ export type MutationScope =
   | { kind: 'group'; groupSlug: string }
   | { kind: 'killer'; killerSlug: string };
 
+/** A complete list of maps, written as in the YAML: exactly one of the two. */
+export interface MapListPatch {
+  /** The only maps let through. Empty rules out every map. */
+  whitelist?: readonly string[];
+  /** The maps ruled out. Empty restricts nothing. */
+  blacklist?: readonly string[];
+}
+
+/**
+ * The list of maps the caller means to replace. When the file holds another one by now, the edit is
+ * refused, so that entries somebody else added meanwhile are not dropped unseen.
+ */
+export interface ReplacedMapList {
+  list: RuleListKind | null;
+  slugs: readonly string[];
+}
+
 /** Lists replace the current list; `null` clears a cutoff. Omitted keys are left alone. */
 export interface PoolPatch {
   untilChapter?: string | null;
@@ -80,7 +98,15 @@ export interface PoolPatch {
   disabledItems?: string[];
   disabledAddons?: string[];
   disabledOfferings?: string[];
+  /**
+   * Written to `maps.blacklist` when the file uses that. Next to a `maps.whitelist` only an empty list is
+   * accepted, unless `maps: null` removes the whitelist.
+   */
   disabledMaps?: string[];
+  /** The list of maps, of either kind. `null` removes it, also when it is written as `disabled_maps`. */
+  maps?: MapListPatch | null;
+  /** Guards `maps`. */
+  replacesMaps?: ReplacedMapList;
   /** Pool exceptions: content adopted despite the cutoffs. */
   includeKillers?: string[];
   includePerks?: string[];
@@ -93,7 +119,7 @@ export interface PoolPatch {
 }
 
 /** The lists of `pool.yaml`, as {@link PoolPatch} names them. */
-export type PoolList = Exclude<keyof PoolPatch, 'untilChapter' | 'untilDate' | 'selectedFromCatalog'>;
+export type PoolList = Exclude<keyof PoolPatch, 'untilChapter' | 'untilDate' | 'selectedFromCatalog' | 'maps' | 'replacesMaps'>;
 
 const POOL_LISTS: readonly [PoolList, string, EntityKind][] = [
   ['excludeChapters', 'exclude_chapters', 'chapter'],
@@ -119,13 +145,31 @@ export function mutatePoolCutoff(
   if (typeof patch.untilDate === 'string' && !isRealDate(patch.untilDate)) {
     throw new MutationError('invalid_argument', `"${patch.untilDate}" is not a calendar date in YYYY-MM-DD form.`);
   }
+  if (patch.maps && patch.disabledMaps?.length) {
+    throw new MutationError('invalid_argument', '"maps" and "disabledMaps" both decide which maps are in the pool; pass only one.');
+  }
   return editFile(files, POOL_PATH, '', (editor) => {
     if (patch.untilChapter) requireEntities(catalog, 'chapter', [patch.untilChapter]);
     editor.set(editor.root, 'selected_from_catalog', patch.selectedFromCatalog, { first: true });
     editor.set(editor.root, 'until_chapter', patch.untilChapter);
     editor.set(editor.root, 'until_date', patch.untilDate);
+    if (patch.maps !== undefined && !holdsMapList(editor, poolMaps(editor), patch.maps && toMapList(patch.maps), patch.replacesMaps)) {
+      if (patch.maps) writeMapList(editor, catalog, poolMaps(editor), toMapList(patch.maps));
+      else {
+        editor.set(editor.root, 'maps', null);
+        if (poolMaps(editor)) editor.set(editor.root, 'disabled_maps', null);
+      }
+    }
     for (const [field, key, kind] of POOL_LISTS) {
       let slugs = patch[field];
+      const maps = field === 'disabledMaps' && slugs ? poolMaps(editor) : undefined;
+      if (maps?.path[0] === 'maps' && slugs) {
+        if (maps.list === 'blacklist') writeMapList(editor, catalog, maps, { list: 'blacklist', slugs });
+        else if (slugs.length > 0) {
+          throw new MutationError('invalid_argument', `${POOL_PATH} names the only maps of the pool in maps.whitelist. Pass "maps" to change that list, or "maps": null as well to replace it.`);
+        }
+        continue;
+      }
       editor.perks = kind === 'perk' ? catalog : undefined;
       if (kind === 'perk') slugs = slugs?.map((slug) => canonicalPerk(catalog, slug));
       if (slugs) editor.syncList(editor.root, key, slugs, (added) => requireEntities(catalog, kind, added));
@@ -138,7 +182,12 @@ export interface PoolEntriesPatch {
   remove?: Partial<Record<PoolList, readonly string[]>>;
 }
 
-/** Adds and removes single entries of the pool's lists. The rest of each list stays as it is. */
+/**
+ * Adds and removes single entries of the pool's lists. The rest of each list stays as it is.
+ *
+ * `disabledMaps` follows the kind of list the file uses for maps: next to a `maps.whitelist`, adding a
+ * map takes it off that list and removing one puts it there.
+ */
 export function mutatePoolEntries(
   files: BalancingFileMap,
   { add = {}, remove = {} }: PoolEntriesPatch,
@@ -150,6 +199,12 @@ export function mutatePoolEntries(
       const read = (slugs: readonly string[] = []) =>
         kind === 'perk' ? slugs.map((slug) => canonicalPerk(catalog, slug)) : [...slugs];
       const [added, removed] = [read(add[field]), read(remove[field])];
+      const maps = field === 'disabledMaps' ? poolMaps(editor) : undefined;
+      if (maps?.path[0] === 'maps') {
+        editMapEntries(editor, catalog, maps, removed, 'allow');
+        editMapEntries(editor, catalog, maps, added, 'ban');
+        continue;
+      }
       requireEntities(catalog, kind, added);
       if (removed.length > 0) editor.removeValues(editor.root, key, removed);
       if (added.length > 0) editor.addValues(editor.root, key, added);
@@ -721,10 +776,14 @@ export function mutateTeamConstraints(
 /** `null` removes a setting. Omitted keys are left alone. */
 export interface KillerSettingsPatch {
   disabled?: boolean | null;
-  maps?: string[] | null;
+  /** The complete list. A plain list names the only maps allowed, and an empty one allows every map. */
+  maps?: string[] | MapListPatch | null;
+  /** Guards `maps`. */
+  replacesMaps?: ReplacedMapList;
   /**
-   * Single maps to allow or withdraw. Without a list yet, the first one starts it. The last one cannot be
-   * withdrawn, because an empty list allows every map; `maps: null` says that explicitly.
+   * Single maps to allow or withdraw, whichever kind of list the file uses: a withdrawn map is added to a
+   * blacklist. Without a list yet, the first allowed one starts a whitelist. The last entry of a plain list
+   * cannot be withdrawn, because an empty one allows every map; `maps: null` says that explicitly.
    */
   addMaps?: string[];
   removeMaps?: string[];
@@ -748,17 +807,31 @@ export function mutateKillerSettings(
     editor.set(root, 'disabled', patch.disabled);
     editor.set(root, 'anti_facecamp_permitted', patch.antiFacecampPermitted);
     editor.setText(root, 'notes', patch.notes);
-    if (patch.maps === null) editor.set(root, 'maps', null);
-    else if (patch.maps) {
-      editor.syncList(root, 'maps', patch.maps, (added) => requireEntities(catalog, 'map', added));
+    const { maps } = patch;
+    if (maps !== undefined) {
+      // An empty plain list allows every map, unlike an empty whitelist.
+      const next = isPlainList(maps) ? (maps.length > 0 ? { list: 'whitelist' as const, slugs: maps } : null) : maps && toMapList(maps);
+      const current = killerMaps(editor);
+      if (!holdsMapList(editor, current, next, patch.replacesMaps)) {
+        if (next && (!isPlainList(maps) || isMap(root.get('maps', true)))) writeMapList(editor, catalog, current, next);
+        else if (isPlainList(maps) && !isMap(root.get('maps', true))) {
+          editor.syncList(root, 'maps', maps, (added) => requireEntities(catalog, 'map', added));
+        } else editor.set(root, 'maps', null);
+      }
     }
     if (patch.addMaps?.length) {
-      requireEntities(catalog, 'map', patch.addMaps);
-      editor.addValues(root, 'maps', patch.addMaps);
+      const current = killerMaps(editor);
+      if (current) editMapEntries(editor, catalog, current, patch.addMaps, 'allow');
+      else if (isMap(root.get('maps', true))) writeMapList(editor, catalog, undefined, { list: 'whitelist', slugs: patch.addMaps });
+      else {
+        requireEntities(catalog, 'map', patch.addMaps);
+        editor.addValues(root, 'maps', patch.addMaps);
+      }
     }
-    if (patch.removeMaps?.length && editor.seqIn(root, 'maps').length > 0) {
-      editor.removeValues(root, 'maps', patch.removeMaps);
-      if (editor.seqIn(root, 'maps').length === 0) {
+    const listed = patch.removeMaps?.length ? killerMaps(editor) : undefined;
+    if (listed) {
+      editMapEntries(editor, catalog, listed, patch.removeMaps!, 'ban');
+      if (listed.path.length === 1 && !killerMaps(editor)) {
         throw new MutationError(
           'invalid_argument',
           `The last allowed map of "${killerSlug}" cannot be removed, because an empty list allows every map. Allow another map first, or allow every map.`,
@@ -774,6 +847,88 @@ export function mutateKillerSettings(
     const next = [...new Set([...current, ...added])].filter((rarity) => !(removed as string[]).includes(rarity));
     if (rarities || added.length > 0 || next.length < current.length) editor.syncList(block, 'ban_rarities', next, undefined, { flow: true });
   });
+}
+
+// ---------------------------------------------------------------------------
+// Lists of maps
+// ---------------------------------------------------------------------------
+
+const isPlainList = (maps: KillerSettingsPatch['maps']): maps is string[] => Array.isArray(maps);
+
+function toMapList({ whitelist, blacklist }: MapListPatch): MapList {
+  if ((whitelist === undefined) === (blacklist === undefined)) {
+    throw new MutationError('invalid_argument', 'Give the maps either a whitelist or a blacklist.');
+  }
+  return whitelist ? { list: 'whitelist', slugs: [...whitelist] } : { list: 'blacklist', slugs: [...blacklist!] };
+}
+
+/** `key:` with nothing after it means "not set"; anything else that is not a list is reported on editing. */
+const slugsIn = (value: unknown): string[] | undefined => (Array.isArray(value) ? value.map(String) : undefined);
+
+function mapsBlock(value: unknown): { whitelist?: string[]; blacklist?: string[] } {
+  const { whitelist, blacklist } = (value ?? {}) as Record<string, unknown>;
+  return { whitelist: slugsIn(whitelist), blacklist: slugsIn(blacklist) };
+}
+
+/** The list of maps a file holds at this point of the edit. */
+function poolMaps(editor: YamlEditor): AuthoredMapList | undefined {
+  const { maps, disabled_maps } = editor.doc.toJS() as Record<string, unknown>;
+  return poolMapList({ maps: mapsBlock(maps), disabled_maps: slugsIn(disabled_maps) });
+}
+function killerMaps(editor: YamlEditor): AuthoredMapList | undefined {
+  const { maps } = editor.doc.toJS() as Record<string, unknown>;
+  return killerMapList(slugsIn(maps) ?? mapsBlock(maps));
+}
+
+/** Whether the file already says `next`. Throws when it holds neither that nor the list to replace. */
+function holdsMapList(editor: YamlEditor, current: MapList | undefined, next: MapList | null, replaces: ReplacedMapList | undefined): boolean {
+  if (!replaces) return false;
+  const holds = ({ list, slugs }: ReplacedMapList) =>
+    (current?.list ?? null) === list && (list === null || comboKey(current!.slugs) === comboKey(slugs));
+  if (holds(next ?? { list: null, slugs: [] })) return true;
+  if (holds(replaces)) return false;
+  throw new MutationError(
+    'invalid_argument',
+    `The list of maps in ${editor.path} is not the one this edit was made for; review the current list and change it again.`,
+  );
+}
+
+/**
+ * Makes the list of maps exactly `next`. The same kind of list is changed where it is written, also as
+ * `disabled_maps` or as the plain list of a killer file. Another kind replaces it inside `maps`.
+ */
+function writeMapList(editor: YamlEditor, catalog: GameCatalog, current: AuthoredMapList | undefined, { list, slugs }: MapList): void {
+  const { root } = editor;
+  const check = (added: string[]) => requireEntities(catalog, 'map', added);
+  const [key] = current?.path ?? [];
+  // An empty plain list would allow every map instead of none.
+  if (current?.list === list && current.path.length === 1 && (list === 'blacklist' || slugs.length > 0)) {
+    editor.syncList(root, String(key), slugs, check);
+    return;
+  }
+  if (key === 'disabled_maps') editor.nestList('disabled_maps', 'maps', 'blacklist');
+  else if (isSeq(root.get('maps', true))) editor.nestList('maps', 'maps', 'whitelist');
+  const block = editor.map(root, 'maps', true)!;
+  const other = list === 'whitelist' ? 'blacklist' : 'whitelist';
+  if (block.get(other) != null) editor.replaceList(block, other, list);
+  editor.syncList(block, list, slugs, check);
+}
+
+/** Lets single maps through or rules them out, in whichever kind of list the file uses. */
+function editMapEntries(
+  editor: YamlEditor,
+  catalog: GameCatalog,
+  { list, path }: AuthoredMapList,
+  slugs: readonly string[],
+  action: 'allow' | 'ban',
+): void {
+  if (slugs.length === 0) return;
+  const parent = path.length === 1 ? editor.root : editor.map(editor.root, 'maps', false)!;
+  const key = String(path.at(-1));
+  if ((action === 'ban') === (list === 'blacklist')) {
+    requireEntities(catalog, 'map', slugs);
+    editor.addValues(parent, key, slugs);
+  } else editor.removeValues(parent, key, slugs);
 }
 
 // ---------------------------------------------------------------------------
@@ -923,7 +1078,7 @@ class YamlEditor {
 
   constructor(
     readonly doc: Document,
-    private readonly path: string,
+    readonly path: string,
   ) {}
 
   get root(): YAMLMap {
@@ -951,6 +1106,40 @@ class YamlEditor {
     const node = this.#child(parent, key, create, () => new YAMLSeq(this.doc.schema));
     if (node && !isSeq(node)) throw this.#unexpected(key, 'a list');
     return node;
+  }
+
+  /** Turns the top-level list `key` into `target: { [inner]: ... }` in the same place, comments included. */
+  nestList(key: string, target: string, inner: string): void {
+    const seq = this.seq(this.root, key, false);
+    if (!seq) return;
+    if (target !== key) this.#deleteKey(this.root, target);
+    const block = new YAMLMap(this.doc.schema);
+    block.add(this.doc.createPair(inner, seq));
+    this.#put(this.root, key, block, false);
+    this.#renameKey(this.root, key, target);
+  }
+
+  /**
+   * Empties the list `from` and calls it `to`. Entries go with their own comments, which were about the
+   * other kind of list; comment blocks above them stay.
+   */
+  replaceList(parent: YAMLMap, from: string, to: string): void {
+    const seq = this.seq(parent, from, false);
+    if (!seq) return;
+    while (seq.items.length > 0) this.removeAt(seq, 0);
+    if (parent.get(to) != null) {
+      this.#deleteKey(parent, from);
+      return;
+    }
+    if (parent.has(to)) this.#deleteKey(parent, to);
+    this.#renameKey(parent, from, to);
+  }
+
+  #renameKey(parent: YAMLMap, from: string, to: string): void {
+    const pair = parent.items.find((item) => valueOf(item.key) === from);
+    if (!pair) return;
+    if (isScalar(pair.key)) pair.key.value = to;
+    else pair.key = this.doc.createNode(to);
   }
 
   /** `undefined` leaves the key alone; `null` deletes it. */

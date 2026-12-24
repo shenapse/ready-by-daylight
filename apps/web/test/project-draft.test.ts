@@ -46,8 +46,13 @@ import {
   convertRuleList,
   exclusiveWithOf,
   hasCombo,
+  killerMapListEdit,
   limitPatch,
+  listableMaps,
   listableSlugs,
+  mapListState,
+  poolMapListEdit,
+  poolMapListState,
   poolPatch,
   poolState,
   previewRuleList,
@@ -379,6 +384,66 @@ describe('combination bans', () => {
   });
 });
 
+describe('lists of maps', () => {
+  const catalog = getCatalog();
+  const [one, two, three] = ['family_residence', 'dead_dawg_saloon', 'coal_tower_1'] as const;
+  const NONE: RuleListState = { list: null, slugs: [] };
+  const nurse = (files: BalancingFileMap) => compile(files).killers.the_nurse!;
+
+  it('switch the pool between kinds with the same effect', () => {
+    const blacklist = poolMapListEdit(poolMapListState(saved), { list: 'blacklist', slugs: [one] })(base);
+    const banned = compile(blacklist);
+    expect(poolMapListState(banned)).toEqual({ list: 'blacklist', slugs: [one] });
+    const current = poolMapListState(banned);
+    const next = convertRuleList(current, 'whitelist', listableMaps(banned, catalog, 'pool'));
+    const listed = compile(poolMapListEdit(current, next)(blacklist));
+    expect(listed.pool.mapList!.list).toBe('whitelist');
+    expect(listed.pool.outOfPool.maps).toEqual(banned.pool.outOfPool.maps);
+    expect(poolState(listed, 'maps', one)).toBe('unlisted');
+    expect(poolState(listed, 'maps', two)).toBe('in');
+    expect(listableMaps(listed, catalog, 'pool')).toContain(one);
+    expect(listableMaps(listed, catalog, 'killer')).not.toContain(one);
+  });
+
+  it('switch single maps of the pool off and on next to a whitelist', () => {
+    const files = poolMapListEdit(NONE, { list: 'whitelist', slugs: [one, two] })(base);
+    const off = mutatePoolEntries(files, poolPatch('maps', one, 'disable'));
+    expect(poolMapListState(compile(off))).toEqual({ list: 'whitelist', slugs: [two] });
+    expect(poolState(compile(off), 'maps', one)).toBe('unlisted');
+    expect(poolState(compile(mutatePoolEntries(off, poolPatch('maps', one, 'enable'))), 'maps', one)).toBe('in');
+  });
+
+  it('withdraw the adoption of maps that the new list leaves out', () => {
+    const adopted = mutatePoolEntries(base, poolPatch('maps', one, 'adopt'));
+    for (const after of [{ list: 'whitelist', slugs: [two] }, { list: 'blacklist', slugs: [one] }] as const) {
+      expect(compile(poolMapListEdit(NONE, { ...after, slugs: [...after.slugs] })(adopted)).pool.included.maps).toEqual([]);
+    }
+  });
+
+  it('write only the entries that differ, so that they fit a list somebody else extended', () => {
+    const start = mutateKillerSettings(base, 'the_nurse', { maps: { blacklist: [one] } });
+    const change = killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'blacklist', slugs: [two] });
+    const theirs = mutateKillerSettings(start, 'the_nurse', { removeMaps: [three] });
+    const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), change), theirs, 8);
+    expect(failed).toEqual([]);
+    expect(nurse(draftFiles(draft)).mapList!.slugs.toSorted()).toEqual([three, two].toSorted());
+  });
+
+  it('do not replace another kind of list that somebody else changed', () => {
+    const start = mutateKillerSettings(base, 'the_nurse', { maps: [one, two] });
+    const change = killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'blacklist', slugs: [three] });
+    const { failed } = rebaseDraft(edit(createDraft(start, 7), change), mutateKillerSettings(start, 'the_nurse', { addMaps: [three] }), 8);
+    expect(failed).toHaveLength(1);
+  });
+
+  it('ban every map when a killer whitelist is emptied, also a plain one', () => {
+    const start = mutateKillerSettings(base, 'the_nurse', { maps: [one, two] });
+    const emptied = killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'whitelist', slugs: [] })(start);
+    expect(nurse(emptied).maps.allowed).toEqual([]);
+    expect(nurse(killerMapListEdit('the_nurse', mapListState(nurse(emptied).mapList), NONE)(emptied)).mapsRestricted).toBe(false);
+  });
+});
+
 describe('team limits', () => {
   const set = (files: BalancingFileMap, scope: MutationScope, limit: TeamLimit, value: number | null) =>
     mutateTeamConstraints(files, { scope, patch: limitPatch(limit, value) });
@@ -533,6 +598,25 @@ describe('the preview in Edit Mode', () => {
     expect(killer(maps)).not.toContain(text('studio.edit.mapsLast'));
     expect(killer([maps[0]!])).not.toContain(unlist(maps[0]!));
     for (const key of ['studio.edit.mapsLast', 'studio.edit.mapsAll']) expect(killer([maps[0]!])).toContain(text(key));
+  });
+
+  it('edits blacklists of maps, for a killer and for the pool', () => {
+    const maps = ['family_residence', 'dead_dawg_saloon'];
+    const takeOff = (map: string) => text('studio.edit.list.removeEntry', { name: entityName(getCatalog(), 'map', map) });
+    const killer = (patch: { whitelist?: string[]; blacklist?: string[] }) => page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { maps: patch }));
+    const banned = killer({ blacklist: [maps[0]!] });
+    for (const shown of [takeOff(maps[0]!), text('studio.edit.mapList.killer.blacklist'), text('studio.edit.mapsAll')]) expect(banned).toContain(shown);
+    expect(banned).not.toContain(text('studio.edit.mapsLast'));
+    expect(killer({ whitelist: [] })).toContain(text('studio.edit.mapList.killer.empty'));
+    expect(killer({ blacklist: [] })).toContain(text('studio.edit.mapsAnyBlacklist'));
+
+    const pool = (patch: { whitelist?: string[]; blacklist?: string[] } | null) => page({}, mutatePoolCutoff(base, { maps: patch }));
+    expect(pool(null)).toContain(text('studio.edit.mapList.pool.none'));
+    expect(pool({ blacklist: maps })).toContain(text('studio.edit.mapList.pool.blacklist'));
+    expect(pool({ whitelist: [] })).toContain(text('studio.edit.mapList.pool.empty'));
+    const listed = pool({ whitelist: maps });
+    for (const map of maps) expect(listed).toContain(text('studio.edit.unlist', { name: entityName(getCatalog(), 'map', map) }));
+    for (const html of [banned, listed]) expect(html).not.toMatch(/(studio|explorer)\.[a-z]/);
   });
 
   it('explains why a project managed by GitHub is read-only, without any edit', () => {

@@ -3,13 +3,14 @@ import { resolveEntityName } from '@rbd/catalog';
 import { mutatePoolCutoff, mutatePoolEntries, POOL_CATEGORIES, type PoolCategory, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../../i18n';
 import { RULED_CATEGORIES } from '../../../lib/projectPreview';
-import { poolPatch } from '../../../lib/ruleEditing';
-import { Badge, Button } from '../../ui';
+import { poolMapListState, poolPatch } from '../../../lib/ruleEditing';
+import { Badge, Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, KillerChip, pooledRuleCategory, selectClass } from '../parts';
 import { CatalogEditor } from './CatalogEditor';
 import { EntityPicker, RemoveButton } from './fields';
 import { POOL_CATEGORY_OF, PoolRow } from './RuleEditor';
+import { MapListEditor } from './RuleListEditor';
 
 /** What the event has adopted: the cutoffs, and single entries switched off or adopted despite them. */
 export function PoolEditor(): React.JSX.Element | null {
@@ -19,6 +20,7 @@ export function PoolEditor(): React.JSX.Element | null {
   const [picked, setPicked] = useState<string | null>(null);
   if (!editing) return null;
   const { pool } = ruleset;
+  const mapList = poolMapListState(ruleset);
   const chapters = Object.values(editing.catalog.chapters).sort((a, b) => b.order - a.order);
   const chapterName = (slug: string) => {
     const chapter = Object.hasOwn(editing.catalog.chapters, slug) ? editing.catalog.chapters[slug] : undefined;
@@ -124,6 +126,35 @@ export function PoolEditor(): React.JSX.Element | null {
             <PoolRow category={poolCategory} slug={picked} name={nameIn(poolCategory, picked)} />
           </div>
         )}
+      </div>
+      <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+        <p className="text-xs font-semibold text-slate-300">{t('studio.edit.mapList.pool.heading')}</p>
+        <p className="text-xs text-slate-400">{t(`studio.edit.mapList.pool.${mapList.list ?? 'none'}`)}</p>
+        {mapList.list === 'whitelist' && mapList.slugs.length === 0 && <Notice tone="warning">{t('studio.edit.mapList.pool.empty')}</Notice>}
+        {mapList.list === 'whitelist' && mapList.slugs.length > 0 && (
+          <details open={mapList.slugs.length <= 12}>
+            <summary className="cursor-pointer text-xs font-semibold text-slate-300">
+              {t('studio.edit.mapList.pool.listed')} <Badge tone="good">{mapList.slugs.length}</Badge>
+            </summary>
+            <ul className="flex flex-wrap gap-1.5 pt-2">
+              {mapList.slugs.map((slug) => {
+                const name = nameOf('maps', slug);
+                return (
+                  <li key={slug} className="inline-flex items-center">
+                    <EntityChip category="maps" slug={slug} tone={pool.outOfPool.maps.includes(slug) ? undefined : 'allowed'} />
+                    <RemoveButton
+                      label={t('studio.edit.unlist', { name })}
+                      onClick={() =>
+                        editing.apply(t('studio.edit.did.pool.disable', { name }), (files) => mutatePoolEntries(files, poolPatch('maps', slug, 'disable'), editing.catalog))
+                      }
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        )}
+        <MapListEditor />
       </div>
       {lists.map(({ id, kind, slugs }) => (
         <details key={`${kind}-${id}`} open={slugs.length <= 12}>

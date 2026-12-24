@@ -155,6 +155,12 @@ export interface VisibilityPolicy {
 
 export type RuleListKind = 'blacklist' | 'whitelist';
 
+/** The maps a file lists: the only ones it lets through (`whitelist`), or the ones it rules out. */
+export interface MapList {
+  list: RuleListKind;
+  slugs: string[];
+}
+
 export const RULE_CATEGORIES = [
   'survivor_perks',
   'killer_perks',
@@ -263,8 +269,10 @@ export interface CompiledKiller extends EffectiveScope {
   groupSlugs?: string[];
   antiFacecampPermitted: boolean;
   notes?: LocalizedText;
-  /** True when the killer file restricts play to a specific map list. */
+  /** True when the killer file rules out maps: with a whitelist, or a blacklist that names any. */
   mapsRestricted: boolean;
+  /** The list of maps in the killer file. Absent without one, and in rulesets compiled before it was recorded. */
+  mapList?: MapList;
   maps: EffectiveRules;
   /** What `killers/<slug>.yaml` itself declares, if the file exists. */
   overrides?: ScopeRules;
@@ -288,6 +296,11 @@ export interface CompiledPool {
   disabled: Record<PoolCategory, string[]>;
   /** Entities explicitly adopted in `pool.yaml` (pool exceptions). */
   included: Record<PoolCategory, string[]>;
+  /**
+   * The list of maps in `pool.yaml`. A blacklist is written as `maps.blacklist` or `disabled_maps`, and is
+   * part of `disabled.maps` too. Absent without one, and in rulesets compiled before it was recorded.
+   */
+  mapList?: MapList;
   /** Every entity removed by any pool rule, including the explicit ones. */
   outOfPool: Record<PoolCategory, string[]>;
 }
