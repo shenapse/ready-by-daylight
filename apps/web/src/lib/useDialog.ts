@@ -43,7 +43,7 @@ export function useDialog(
 
 function keepFocusInside(e: KeyboardEvent, panel: HTMLElement): void {
   const focusable = [
-    ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'),
+    ...panel.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled)'),
   ];
   const first = focusable[0];
   const last = focusable.at(-1);
