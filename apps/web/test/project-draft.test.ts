@@ -20,6 +20,7 @@ import {
 } from '@rbd/core';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { EditBar } from '../src/components/preview/edit/EditBar.js';
+import { closesForms, createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import {
   applyEdit,
@@ -46,6 +47,7 @@ import {
   convertRuleList,
   exclusiveWithOf,
   hasCombo,
+  isFarReaching,
   killerMapListEdit,
   limitPatch,
   listableMaps,
@@ -54,6 +56,7 @@ import {
   poolMapListEdit,
   poolMapListState,
   poolPatch,
+  poolShifts,
   poolState,
   previewRuleList,
   ruleListEdit,
@@ -356,6 +359,79 @@ describe('whole lists', () => {
   });
 });
 
+describe('changes that are asked about first', () => {
+  it('names what an edit moves out of the pool and into it', () => {
+    const off = compile(mutatePoolEntries(base, poolPatch('killers', 'the_nurse', 'disable')));
+    expect(poolShifts(saved, off).find(({ category }) => category === 'killers')).toEqual({ category: 'killers', left: ['the_nurse'], joined: [] });
+    expect(poolShifts(off, saved).find(({ category }) => category === 'killers')).toEqual({ category: 'killers', left: [], joined: ['the_nurse'] });
+    expect(poolShifts(saved, saved)).toEqual([]);
+    const cut = poolShifts(saved, compile(mutatePoolCutoff(base, { untilDate: '2016-06-14' })));
+    expect(cut.map(({ category }) => category)).toEqual(expect.arrayContaining(['killers', 'perks', 'maps']));
+  });
+
+  it('are lists of another kind, long changes and empty whitelists, but not single entries', () => {
+    const slugs = Array.from({ length: 12 }, (_, index) => `perk_${index}`);
+    const list = (kind: 'whitelist' | 'blacklist' | null, count: number): RuleListState => ({ list: kind, slugs: slugs.slice(0, count) });
+    const none = { banned: [], lifted: [] };
+    expect(isFarReaching(list('blacklist', 3), list('blacklist', 4), { banned: [slugs[3]!], lifted: [] })).toBe(false);
+    expect(isFarReaching(list('blacklist', 1), list('blacklist', 11), { banned: slugs.slice(1, 11), lifted: [] })).toBe(true);
+    expect(isFarReaching(list('blacklist', 3), list('whitelist', 3), none)).toBe(true);
+    expect(isFarReaching(list('whitelist', 1), list('whitelist', 0), { banned: [slugs[0]!], lifted: [] })).toBe(true);
+  });
+
+  it('leave no trace when a new ban of a killer is lifted again', () => {
+    const banned = mutateKillerSettings(base, 'the_nurse', { disabled: true });
+    expect(compile(banned).killers.the_nurse!.status).toBe('banned');
+    expect(mutateKillerSettings(banned, 'the_nurse', { disabled: null })).toEqual(base);
+  });
+});
+
+describe('input that is not in the draft yet', () => {
+  const inputs = (answer: boolean) => {
+    const confirm = vi.fn(async () => answer);
+    return { confirm, pending: createPendingInputs(confirm, (key) => key) };
+  };
+
+  it('is asked about only while there is some, and kept when the person stays', async () => {
+    const { confirm, pending } = inputs(false);
+    expect(await pending.confirmLoss()).toBe(true);
+    expect(await pending.confirmOmission()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    const withdraw = pending.add('a', 'Notes');
+    expect(await pending.confirmLoss()).toBe(false);
+    expect(await pending.confirmOmission()).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ effects: [{ text: 'Notes' }] }));
+    expect(pending.labels()).toEqual(['Notes']);
+    withdraw();
+    expect(pending.labels()).toEqual([]);
+  });
+
+  it('is asked about once, and one form alone where only that one closes', async () => {
+    const { confirm, pending } = inputs(true);
+    pending.add('a', 'Notes');
+    pending.add('b', 'List');
+    expect(await pending.confirmLoss('Other')).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await pending.confirmLoss('List')).toBe(true);
+    expect(pending.labels()).toEqual(['Notes']);
+    // Saving goes on without the input, which stays in its form.
+    expect(await pending.confirmOmission()).toBe(true);
+    expect(pending.labels()).toEqual(['Notes']);
+    expect(await pending.confirmLoss()).toBe(true);
+    expect(await pending.confirmLoss()).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(3);
+  });
+
+  it('is closed by another tab, killer or group, but not by a filter', () => {
+    const killers = { tab: 'killers', killer: 'the_nurse', edit: 1 };
+    for (const next of [{ ...killers, tab: 'health' }, { ...killers, killer: 'the_blight' }, { ...killers, edit: undefined }, { ...killers, mode: 'player' }]) {
+      expect(closesForms(killers, next)).toBe(true);
+    }
+    expect(closesForms(killers, { ...killers, category: 'maps', base: 'saved' })).toBe(false);
+    expect(closesForms({ tab: 'equipment', entity: 'dead_hard' }, { tab: 'equipment', entity: 'lithe' })).toBe(true);
+  });
+});
+
 describe('combination bans', () => {
   const combo = [first, second] as const;
   const ban = (scope: MutationScope, kind: keyof typeof COMBO_TARGETS, perks: readonly [string, string]): FileMutation => (files) =>
@@ -526,7 +602,7 @@ function page(search: PreviewSearch, files = base, blocker: 'github' | null = nu
           comparisonError: null,
           gameLocale: 'en',
           go,
-          editing: blocker ? null : { catalog: getCatalog(), apply: () => true },
+          editing: blocker ? null : { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key) },
           editBlocker: blocker,
         },
         compareBases: ['saved', 'baseline'],
@@ -581,6 +657,12 @@ describe('the preview in Edit Mode', () => {
     const perk = page({ tab: 'equipment', category: 'survivor_perks', entity: 'will_to_live' });
     expect(perk).toContain(text('studio.edit.combo.heading', { name: getCatalog().perks.will_to_live!.names.en! }));
     expect(page({ tab: 'equipment', category: 'survivor_items', entity: 'ranger_med_kit' })).not.toContain(text('studio.edit.combo.note'));
+  });
+
+  it('keeps killers outside the pool within reach', () => {
+    const files = mutatePoolEntries(base, poolPatch('killers', 'the_nurse', 'disable'));
+    const html = page({ tab: 'killers', killer: 'the_blight' }, files);
+    expect(html).toMatch(new RegExp(`<optgroup label="${text('studio.membership.outOfPool')}">.*value="the_nurse"`));
   });
 
   it('marks a team limit that a broader file overrules', () => {
@@ -638,6 +720,8 @@ describe('the draft toolbar', () => {
       conflict: false,
       failed: [],
       dismissFailed: nothing,
+      notice: null,
+      dismissNotice: nothing,
       apply: () => true,
       undo: nothing,
       discard: nothing,
@@ -667,6 +751,15 @@ describe('the draft toolbar', () => {
     for (const key of ['studio.edit.conflict', 'studio.edit.rebase', 'studio.edit.download', 'studio.edit.discard']) expect(html).toContain(text(key));
     expect(html).toContain('Create group X');
     expect(saveButton(html)).toContain('disabled=""');
+  });
+
+  it('announces what each edit did, with a way back, and what was undone', () => {
+    const done = bar({ notice: { id: 1, label: 'Ban the killer X', undone: false } });
+    expect(done).toContain(text('studio.edit.notice.done', { label: 'Ban the killer X' }));
+    const undone = bar({ notice: { id: 2, label: 'Ban the killer X', undone: true } });
+    expect(undone).toContain(text('studio.edit.notice.undone', { label: 'Ban the killer X' }));
+    const undoButtons = (html: string) => html.split(`<span>${text('studio.edit.undo')}</span>`).length - 1;
+    expect([undoButtons(done), undoButtons(undone)]).toEqual([2, 1]);
   });
 
   it('says on every tab that the page does not show a draft with errors', () => {

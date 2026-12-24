@@ -3,6 +3,7 @@ import { AlertTriangle, Download, FilePenLine, RotateCcw, Save, Undo2 } from 'lu
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import type { ProjectDraft } from '../../lib/projectDraft';
+import { DraftNotice, type DraftNoticeState } from '../preview/edit/DraftNotice';
 import { Button } from '../ui';
 
 export interface TrialBarProps {
@@ -13,14 +14,18 @@ export interface TrialBarProps {
   /** Errors in the draft; the page then shows an earlier state, on every tab. */
   errors?: number;
   onErrors: () => void;
+  notice?: DraftNoticeState | null;
+  onDismissNotice?: () => void;
   onUndo: () => void;
   onReset: () => void;
   onDownload: () => void;
   onSave: () => void;
 }
 
+const ignore = () => undefined;
+
 /** What has been changed without an account, and the two ways to keep it. */
-export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, onUndo, onReset, onDownload, onSave }: TrialBarProps): React.JSX.Element {
+export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, notice = null, onDismissNotice = ignore, onUndo, onReset, onDownload, onSave }: TrialBarProps): React.JSX.Element {
   const { t } = useI18n();
   const { human } = useApp();
   const last = draft.steps.at(-1);
@@ -31,6 +36,7 @@ export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, onUndo, o
         stored ? 'border-sky-500/40 bg-[#111a2b]/95' : 'border-amber-500/60 bg-[#1b1a1e]/95'
       }`}
     >
+      <DraftNotice notice={notice} onUndo={onUndo} onDismiss={onDismissNotice} />
       {errors > 0 && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-100">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />

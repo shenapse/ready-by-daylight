@@ -19,6 +19,7 @@ import {
   mutatePoolEntries,
   mutateRuleList,
   type PoolEntriesPatch,
+  POOL_CATEGORIES,
   type PoolCategory,
   type PoolList,
   type RarityBan,
@@ -145,6 +146,13 @@ export function previewRuleList(block: RuleBlock | undefined, next: RuleListStat
     endedExceptions: excepted.length - keptExceptions,
   };
 }
+
+/** From this many entries on, a changed list is asked about once more. */
+const MANY = 10;
+
+/** Whether a changed list deserves a question of its own before it is written. */
+export const isFarReaching = (current: RuleListState, next: RuleListState, { banned, lifted }: Pick<RuleListPreview, 'banned' | 'lifted'>): boolean =>
+  current.list !== next.list || banned.length + lifted.length >= MANY || (next.list === 'whitelist' && next.slugs.length === 0);
 
 /**
  * Writes an edited list. While the kind stays, only the entries that differ are written, so that the
@@ -319,6 +327,22 @@ export function poolState({ pool }: Pick<CompiledRuleset, 'pool'>, category: Poo
 }
 
 export type PoolAction = 'disable' | 'enable' | 'adopt' | 'withdraw';
+
+/** What an edit moves out of the pool and into it, by category. */
+export interface PoolShift {
+  category: PoolCategory;
+  left: string[];
+  joined: string[];
+}
+
+export function poolShifts(before: Pick<CompiledRuleset, 'pool'>, after: Pick<CompiledRuleset, 'pool'>): PoolShift[] {
+  return POOL_CATEGORIES.flatMap((category) => {
+    const [out, next] = [new Set(before.pool.outOfPool[category]), new Set(after.pool.outOfPool[category])];
+    const left = [...next].filter((slug) => !out.has(slug));
+    const joined = [...out].filter((slug) => !next.has(slug));
+    return left.length + joined.length > 0 ? [{ category, left, joined }] : [];
+  });
+}
 
 /** Next to a whitelist of maps, disabling a map takes it off that list and enabling puts it there. */
 export function poolPatch(category: PoolCategory, slug: string, action: PoolAction): PoolEntriesPatch {

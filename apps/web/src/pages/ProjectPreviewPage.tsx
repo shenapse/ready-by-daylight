@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog } from '@rbd/catalog';
 import { type CompareTarget, lockCatalog } from '@rbd/core';
-import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import {
   Activity,
   AlertTriangle,
@@ -34,6 +34,7 @@ import {
   usePreviewModel,
 } from '../components/preview/context';
 import { EditBar, EditBlocked } from '../components/preview/edit/EditBar';
+import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { EquipmentTab } from '../components/preview/EquipmentTab';
 import { GroupsTab } from '../components/preview/GroupsTab';
 import { HealthTab } from '../components/preview/HealthTab';
@@ -65,7 +66,7 @@ import {
   pruneCompareSelection,
   targetKey,
 } from '../lib/projectPreview';
-import { compileDraft, draftComparison, draftPreview, isServerBase } from '../lib/projectDraft';
+import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase } from '../lib/projectDraft';
 import { editBlocker } from '../lib/projects';
 import { useProjectDraft } from '../lib/useProjectDraft';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
@@ -222,6 +223,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   const editable = loadedProject !== null && blocker === null;
   const controller = useProjectDraft(projectId, loadedProject, wantsEdit && editable && preview !== null, load);
   const { draft, dirty, apply } = controller;
+  const pending = usePendingInputs();
   const editing = wantsEdit && editable && draft !== null;
   const draftBase = draft?.base;
   const shownDraft = useMemo(
@@ -246,15 +248,17 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   );
   const catalogVersion = shownDraft?.ruleset.catalogVersion;
   const previewEditing = useMemo<PreviewEditing | null>(() => {
-    if (catalogVersion === undefined) return null;
-    return { catalog: lockCatalog(getCatalog(), catalogVersion) ?? getCatalog(), apply };
-  }, [catalogVersion, apply]);
+    if (catalogVersion === undefined || !loadedProject || !draft) return null;
+    return {
+      catalog: lockCatalog(getCatalog(), catalogVersion) ?? getCatalog(),
+      apply,
+      compile: (mutate) => compileDraft(loadedProject, mutate(draftFiles(draft))).ruleset ?? null,
+      pending,
+    };
+  }, [catalogVersion, apply, loadedProject, draft, pending]);
 
   // Moving between the tabs keeps the draft; leaving the page would lose it.
-  useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname && !window.confirm(t('studio.edit.leaveConfirm')),
-    enableBeforeUnload: () => dirty,
-  });
+  useLeaveGuard({ pending, unsaved: dirty, unsavedNote: t('studio.edit.leaveNote') });
 
   const go: PreviewNavigation = useMemo(() => {
     const update = (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean }) =>
@@ -334,6 +338,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
           fileName={project.slug}
           editing={wantsEdit && editable}
           editable={editable}
+          pending={pending}
           onEdit={() => go.select({ edit: 1, snapshot: undefined })}
           errors={shownDraft?.sourceSnapshot?.errorCount}
           onErrors={() => go.select({ tab: 'health', mode: undefined })}

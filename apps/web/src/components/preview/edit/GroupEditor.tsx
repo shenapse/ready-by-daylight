@@ -9,7 +9,9 @@ import { cleanText, exclusiveWithOf, sameText } from '../../../lib/ruleEditing';
 import { Button, inputClass, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { KillerChip } from '../parts';
+import { useConfirmedEdits } from './confirmed';
 import { chipToggleClass, EntityPicker, LocalizedTextField, RemoveButton, TargetSelect } from './fields';
+import { usePendingInput } from './pending';
 
 const toggled = (list: readonly string[], value: string): string[] => (list.includes(value) ? list.filter((other) => other !== value) : [...list, value]);
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
@@ -27,7 +29,6 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
   const [notes, setNotes] = useState<LocalizedText>(group?.notes ?? '');
   const [exclusiveWith, setExclusiveWith] = useState(exclusive);
   const [killers, setKillers] = useState<string[]>([]);
-  if (!editing) return null;
 
   const suggested = slugFromName(typeof name === 'string' ? name : (name.en ?? Object.values(name)[0] ?? ''));
   const slug = group?.slug ?? slugInput ?? suggested;
@@ -45,6 +46,9 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
   };
   const taken = !group && ruleset.groups.some((other) => other.slug === slug);
   const ready = group ? Object.keys(changes).length > 0 : SAFE_SLUG.test(slug) && slug !== 'assignment' && !taken;
+  const started = Object.keys(changes).length > 0 || slugInput !== null || killers.length > 0;
+  usePendingInput(editing?.pending, !started ? null : group ? t('studio.edit.pending.group', { name: groupName(group.slug) }) : t('studio.edit.newGroup'));
+  if (!editing) return null;
   const submit = () => {
     const label = t(group ? 'studio.edit.did.groupUpdate' : 'studio.edit.did.groupCreate', { name: group ? groupName(slug) : slug });
     const done = editing.apply(label, (files) =>
@@ -140,11 +144,11 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
 export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing, groupName, killerName, gameLocale } = usePreview();
+  const edits = useConfirmedEdits();
   if (!editing) return null;
-  const name = groupName(group.slug);
-  const change = (killer: string, patch: 'add' | 'remove') =>
-    editing.apply(t(`studio.edit.did.member.${patch}`, { killer: killerName(killer), group: name }), (files) =>
-      mutateKillerGroups(files, killer, { [patch]: [group.slug] }, editing.catalog),
+  const remove = (killer: string) =>
+    editing.apply(t('studio.edit.did.member.remove', { killer: killerName(killer), group: groupName(group.slug) }), (files) =>
+      mutateKillerGroups(files, killer, { remove: [group.slug] }, editing.catalog),
     );
   const others = Object.keys(ruleset.killers).filter((slug) => !group.killerSlugs.includes(slug));
   return (
@@ -153,11 +157,11 @@ export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Ele
         {sortKillerSlugs(group.killerSlugs, gameLocale).map((slug) => (
           <li key={slug} className="inline-flex items-center">
             <KillerChip slug={slug} />
-            <RemoveButton label={t('studio.edit.removeMember', { name: killerName(slug) })} onClick={() => change(slug, 'remove')} />
+            <RemoveButton label={t('studio.edit.removeMember', { name: killerName(slug) })} onClick={() => remove(slug)} />
           </li>
         ))}
       </ul>
-      <TargetSelect label={t('studio.edit.addMember')} killers={others} groups={[]} onPick={({ killer }) => killer && change(killer, 'add')} />
+      <TargetSelect label={t('studio.edit.addMember')} killers={others} groups={[]} onPick={({ killer }) => killer && void edits.joinGroup(killer, group.slug)} />
       {exclusiveWithOf(ruleset, group.slug).length > 0 && <p className="text-xs text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
     </div>
   );

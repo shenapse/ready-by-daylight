@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import { type BalancingFileMap, type CompareTarget, lockCatalog, packBundleZip, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
-import { useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { FilePenLine, RefreshCw, RotateCcw } from 'lucide-react';
+import { useConfirm } from '../components/ConfirmDialog';
 import { Diagnostics } from '../components/Diagnostics';
 import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import type { PreviewEditing, PreviewNavigation } from '../components/preview/context';
+import { useDraftNotice } from '../components/preview/edit/DraftNotice';
+import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { SaveTrialDialog } from '../components/try/SaveTrialDialog';
 import { TrialBar } from '../components/try/TrialBar';
 import { TrialGuide } from '../components/try/TrialGuide';
@@ -111,6 +114,9 @@ export function TryPage(): React.JSX.Element {
     setBuild((current) => ({ ...current, build: replaceDefaultKiller(current.build, DEFAULT_KILLER_SLUG, startRuleset) }));
   }, [startRuleset]);
 
+  const confirm = useConfirm();
+  const pending = usePendingInputs();
+  const { notice, announce, dismiss: dismissNotice } = useDraftNotice();
   const apply = useCallback<PreviewEditing['apply']>(
     (label, mutate) => {
       const current = latest.current;
@@ -118,19 +124,33 @@ export function TryPage(): React.JSX.Element {
       try {
         const next = applyEdit(current.draft, { label, mutate });
         if (next === current.draft) showToast(t('studio.edit.noChange'));
-        else change({ ...current, draft: next });
+        else {
+          change({ ...current, draft: next });
+          announce(label);
+        }
         return true;
       } catch (error) {
         showToast(error instanceof Error ? error.message : String(error), 'error');
         return false;
       }
     },
-    [change, showToast, t],
+    [announce, change, showToast, t],
   );
+  const undo = () => {
+    const last = latest.current?.draft.steps.at(-1);
+    if (!latest.current || !last) return;
+    change({ ...latest.current, draft: undoEdit(latest.current.draft) });
+    announce(last.label, true);
+  };
   const catalogVersion = preview?.ruleset.catalogVersion;
   const editing = useMemo<PreviewEditing>(
-    () => ({ catalog: (catalogVersion !== undefined && lockCatalog(getCatalog(), catalogVersion)) || getCatalog(), apply }),
-    [catalogVersion, apply],
+    () => ({
+      catalog: (catalogVersion !== undefined && lockCatalog(getCatalog(), catalogVersion)) || getCatalog(),
+      apply,
+      compile: (mutate) => (latest.current && compileDraft(TRIAL_PROJECT, mutate(draftFiles(latest.current.draft))).ruleset) ?? null,
+      pending,
+    }),
+    [catalogVersion, apply, pending],
   );
 
   const go: PreviewNavigation = useMemo(() => {
@@ -165,21 +185,20 @@ export function TryPage(): React.JSX.Element {
   // The browser keeps the draft, so leaving is safe unless it refused to.
   const atRisk = trial !== null && isWorthKeeping(trial) && !stored;
   const created = useRef(false);
-  useBlocker({
-    shouldBlockFn: ({ current, next }) =>
-      atRisk && !created.current && current.pathname !== next.pathname && !window.confirm(t('try.leaveConfirm')),
-    enableBeforeUnload: () => atRisk && !created.current,
-  });
+  useLeaveGuard({ pending, unsaved: atRisk, unsavedNote: t('try.leaveNote'), done: () => created.current });
 
   const name = preview ? resolveLocalizedText(preview.ruleset.name, gameLocale) || preview.ruleset.slug : '';
   const download = () => {
     if (trial) downloadZip(packBundleZip(draftFiles(trial.draft)), `${slugFromName(name) || 'ruleset'}.zip`);
   };
-  const restart = () => {
-    if (!trial || !isWorthKeeping(trial) || window.confirm(t('try.restartConfirm'))) void startSample();
+  const replaceFiles = (title: string, confirmLabel: string) => confirm({ title, body: t('studio.edit.discardNote'), confirm: confirmLabel, danger: true });
+  const restart = async () => {
+    if (trial && isWorthKeeping(trial) && !(await replaceFiles(t('try.restartConfirm'), t('try.restart')))) return;
+    dismissNotice();
+    void startSample();
   };
   const open = async (file: File) => {
-    if (dirty && !window.confirm(t('try.openConfirm'))) return;
+    if (dirty && !(await replaceFiles(t('try.openConfirm'), t('try.openAnyway')))) return;
     let files: BalancingFileMap;
     try {
       files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
@@ -195,6 +214,7 @@ export function TryPage(): React.JSX.Element {
     }
     setRejected(null);
     setRestored(false);
+    dismissNotice();
     change(createTrial('zip', files));
     showToast(t('try.opened', { name: file.name }), 'success');
   };
@@ -219,13 +239,17 @@ export function TryPage(): React.JSX.Element {
       stored={stored}
       errors={preview?.sourceSnapshot?.errorCount}
       onErrors={() => go.select({ tab: 'health', mode: undefined })}
-      onUndo={() => latest.current && change({ ...latest.current, draft: undoEdit(latest.current.draft) })}
-      onReset={() => {
+      notice={notice}
+      onDismissNotice={dismissNotice}
+      onUndo={undo}
+      onReset={async () => {
         const { origin, draft: current } = latest.current!;
-        if (window.confirm(t('try.resetConfirm', { count: current.steps.length }))) change({ origin, draft: createDraft(current.base, current.revision) });
+        if (!(await replaceFiles(t('try.resetConfirm', { count: current.steps.length }), t('try.reset')))) return;
+        dismissNotice();
+        change({ origin, draft: createDraft(current.base, current.revision) });
       }}
-      onDownload={download}
-      onSave={() => setSaving(true)}
+      onDownload={async () => (await pending.confirmOmission()) && download()}
+      onSave={async () => (await pending.confirmOmission()) && setSaving(true)}
     />
   );
   // Files kept from an earlier visit may not fit the game data of today. They can still be taken away.
@@ -235,7 +259,7 @@ export function TryPage(): React.JSX.Element {
         <Panel title={t('try.heading')} icon={FilePenLine}>
           <Notice tone="error" title={t('try.outdated')}>
             <p>{t('try.outdatedNote')}</p>
-            <Button icon={RotateCcw} onClick={restart}>
+            <Button icon={RotateCcw} onClick={() => void restart()}>
               {t('try.restart')}
             </Button>
           </Notice>
@@ -266,7 +290,7 @@ export function TryPage(): React.JSX.Element {
           editor.current?.scrollIntoView({ block: 'start' });
         }}
         onOpen={(file) => void open(file)}
-        onRestart={restart}
+        onRestart={() => void restart()}
       />
       <div ref={editor} className="scroll-mt-16">
         <LoadedPreview

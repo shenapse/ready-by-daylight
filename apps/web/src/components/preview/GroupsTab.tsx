@@ -15,7 +15,14 @@ export function GroupsTab(): React.JSX.Element {
   const { ruleset, search, go, groupName, groupColor, editing } = usePreview();
   const [creating, setCreating] = useState(false);
   const selected = ruleset.groups.find(({ slug }) => slug === search.group) ?? ruleset.groups[0];
+  const open = async (slug: string) => {
+    // Moving between groups asks by itself; closing the form for a new one does not.
+    if (creating && editing && !(await editing.pending.confirmLoss())) return;
+    setCreating(false);
+    go.select({ group: slug });
+  };
   const created = (slug: string) => {
+    editing?.pending.clear();
     setCreating(false);
     go.select({ group: slug });
   };
@@ -36,7 +43,7 @@ export function GroupsTab(): React.JSX.Element {
               <button
                 type="button"
                 aria-pressed={slug === selected.slug}
-                onClick={() => created(slug)}
+                onClick={() => void open(slug)}
                 className={`flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
                   slug === selected.slug ? 'border-sky-500 bg-sky-950/40 text-sky-100' : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
                 }`}
@@ -50,7 +57,7 @@ export function GroupsTab(): React.JSX.Element {
         </ul>
         {editing && (
           <div className="pt-2">
-            <Button tone="info" icon={Plus} aria-expanded={creating} onClick={() => setCreating(!creating)}>
+            <Button tone="info" icon={Plus} aria-expanded={creating} onClick={async () => (await editing.pending.confirmLoss()) && setCreating(!creating)}>
               {t('studio.edit.newGroup')}
             </Button>
           </div>

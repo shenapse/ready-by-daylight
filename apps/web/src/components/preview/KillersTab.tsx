@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { compareNames, resolveLocalizedText } from '@rbd/catalog';
 import {
   type CompiledKiller,
@@ -43,6 +43,11 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
   const { ruleset, search, go, health, killerName, groupName, gameLocale, base, comparison } = usePreview();
   const [section, setSection] = useState<Section>('rules');
   const killer = useMemo(() => shownKiller(ruleset.killers, search.killer), [ruleset, search.killer]);
+  const shown = killer?.killerSlug;
+  // The first allowed killer is only where the tab starts. Banning it must not bring up another one.
+  useEffect(() => {
+    if (shown !== undefined && search.killer !== shown) go.select({ killer: shown });
+  }, [shown, search.killer, go]);
   const delta = useMemo(() => killer && killerDelta(ruleset, killer.killerSlug), [ruleset, killer]);
   const diagnostics = useMemo(() => (killer ? killerHealth(health, killer.killerSlug) : []), [health, killer]);
   const before = useMemo(
@@ -66,7 +71,7 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
             <GroupChips slugs={killer.groupSlugs ?? []} />
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <KillerSelect value={slug} label={t('manage.killer')} onChange={(next) => go.select({ killer: next })} />
+            <KillerSelect all value={slug} label={t('manage.killer')} onChange={(next) => go.select({ killer: next })} />
             <Button tone="info" icon={GitCompareArrows} onClick={() => go.compareFrom({ kind: 'killer', killerSlug: slug } satisfies CompareSelection['base'])}>
               {t('studio.killers.compare')}
             </Button>

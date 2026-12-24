@@ -1,0 +1,118 @@
+import { type CompiledKiller, type CompiledRuleset, mutateKillerGroups, type PoolCategory } from '@rbd/core';
+import { useI18n } from '../../../i18n';
+import type { FileMutation } from '../../../lib/projectDraft';
+import { exclusiveWithOf, poolShifts } from '../../../lib/ruleEditing';
+import { type ConfirmEffect, type ConfirmRequest, useConfirm } from '../../ConfirmDialog';
+import { usePreview } from '../context';
+import { pooledRuleCategory } from '../parts';
+
+/** Names shown of a longer list of changes. */
+const NAMED = 8;
+
+/** "Dead Hard, Lithe +3" */
+export function useNameList(): (names: readonly string[]) => string {
+  const { t } = useI18n();
+  return (names) => names.slice(0, NAMED).join(t('common.listSeparator')) + (names.length > NAMED ? ` +${names.length - NAMED}` : '');
+}
+
+export interface Question extends Pick<ConfirmRequest, 'body' | 'confirm' | 'danger'> {
+  /** Defaults to the name of the edit. */
+  title?: string;
+}
+
+/**
+ * Edits with far-reaching effects. Each compiles the draft with the edit first, and asks with what it
+ * found. An edit that is not possible is left to `apply`, which reports it.
+ */
+export function useConfirmedEdits() {
+  const { t } = useI18n();
+  const { ruleset, editing, killerName, groupName, nameOf } = usePreview();
+  const confirm = useConfirm();
+  const listed = useNameList();
+
+  /** Asks when there are effects, or when they cannot be told because the draft has errors. */
+  const ask = async (label: string, mutate: FileMutation, effects: (after: CompiledRuleset) => ConfirmEffect[], question: Question): Promise<boolean> => {
+    if (!editing) return false;
+    let found: ConfirmEffect[] | null;
+    try {
+      const after = editing.compile(mutate);
+      found = after && effects(after);
+    } catch {
+      return editing.apply(label, mutate);
+    }
+    const { title = t('studio.edit.confirm.title', { label }), ...rest } = question;
+    if (found?.length !== 0 && !(await confirm({ title, effects: found ?? [{ text: t('studio.edit.confirm.unknown') }], ...rest }))) return false;
+    return editing.apply(label, mutate);
+  };
+
+  const nameIn = (category: PoolCategory, slug: string) => {
+    const ruled = pooledRuleCategory(category, slug);
+    return ruled ? nameOf(ruled, slug) : killerName(slug);
+  };
+
+  return {
+    /** An edit that may move content in or out of the pool. */
+    pool: (label: string, mutate: FileMutation, question: Partial<Question> = {}) =>
+      ask(
+        label,
+        mutate,
+        (after) =>
+          poolShifts(ruleset, after).flatMap(({ category, left, joined }) =>
+            (
+              [
+                ['left', 'bad', left],
+                ['joined', 'good', joined],
+              ] as const
+            ).flatMap(([side, tone, slugs]) =>
+              slugs.length === 0
+                ? []
+                : [
+                    {
+                      tone,
+                      text: t(`studio.edit.confirm.pool.${side}`, {
+                        category: t(`manage.poolCategory.${category}`),
+                        count: slugs.length,
+                        names: listed(slugs.map((slug) => nameIn(category, slug))),
+                      }),
+                    },
+                  ],
+            ),
+          ),
+        { body: t('studio.edit.confirm.pool.note'), confirm: t('studio.edit.confirm.pool.apply'), ...question },
+      ),
+
+    /** An edit that decides on the maps of one killer as a whole. */
+    killerMaps: (label: string, mutate: FileMutation, killer: CompiledKiller, question: Question) =>
+      ask(
+        label,
+        mutate,
+        (after) => {
+          const [before, next] = [killer.maps.allowed, after.killers[killer.killerSlug]?.maps.allowed ?? []];
+          const names = (slugs: string[]) => ({ count: slugs.length, names: listed(slugs.map((slug) => nameOf('maps', slug))) });
+          const banned = before.filter((slug) => !next.includes(slug));
+          const allowed = next.filter((slug) => !before.includes(slug));
+          return [
+            ...(banned.length > 0 ? [{ tone: 'bad' as const, text: t('studio.edit.confirm.maps.banned', names(banned)) }] : []),
+            ...(allowed.length > 0 ? [{ tone: 'good' as const, text: t('studio.edit.confirm.maps.allowed', names(allowed)) }] : []),
+          ];
+        },
+        question,
+      ),
+
+    /** Puts a killer in a group. Asks first when that takes it out of others. */
+    async joinGroup(killerSlug: string, groupSlug: string): Promise<boolean> {
+      if (!editing) return false;
+      const excluded = exclusiveWithOf(ruleset, groupSlug);
+      const left = (ruleset.killers[killerSlug]?.groupSlugs ?? []).filter((slug) => excluded.includes(slug)).map(groupName);
+      const names = { killer: killerName(killerSlug), group: groupName(groupSlug), left: left.join(t('common.listSeparator')) };
+      const mutate: FileMutation = (files) => mutateKillerGroups(files, killerSlug, { add: [groupSlug] }, editing.catalog);
+      if (left.length === 0) return editing.apply(t('studio.edit.did.member.add', { killer: names.killer, group: names.group }), mutate);
+      const confirmed = await confirm({
+        title: t('studio.edit.confirm.move.title', { killer: names.killer, group: names.group }),
+        body: t('studio.edit.confirm.move.note', names),
+        confirm: t('studio.edit.confirm.move.apply'),
+      });
+      return confirmed && editing.apply(t('studio.edit.did.member.move', names), mutate);
+    },
+  };
+}

@@ -20,6 +20,7 @@ import {
 } from '../../lib/projectPreview';
 import type { EditBlocker } from '../../lib/projects';
 import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
+import type { PendingInputs } from './edit/pending';
 
 /** Moves around the preview. Each leads to a tab and leaves the other selections alone. */
 export interface PreviewNavigation {
@@ -39,6 +40,10 @@ export interface PreviewEditing {
   catalog: GameCatalog;
   /** Runs one named edit of the files; `false` when it was refused, which has been reported. */
   apply: (label: string, mutate: FileMutation) => boolean;
+  /** The ruleset the draft would become with an edit; `null` when it would have errors. Throws like the edit itself. */
+  compile: (mutate: FileMutation) => CompiledRuleset | null;
+  /** What forms hold that is not in the draft yet. */
+  pending: PendingInputs;
 }
 
 export interface PreviewContextValue {

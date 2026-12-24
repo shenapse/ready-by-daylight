@@ -4,6 +4,7 @@ import { ListChecks } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import {
   convertRuleList,
+  isFarReaching,
   killerMapListEdit,
   listableMaps,
   listableSlugs,
@@ -17,15 +18,20 @@ import {
   type RuleListState,
   sameRuleList,
 } from '../../../lib/ruleEditing';
+import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
 import { Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, Segmented } from '../parts';
+import { useNameList } from './confirmed';
 import { EntityPicker, RemoveButton, useScopeLabel } from './fields';
+import { usePendingInput } from './pending';
 
 type Mode = RuleListKind | 'none';
 const MODES: readonly Mode[] = ['none', 'blacklist', 'whitelist'];
-/** Names shown of a longer list of changes. */
-const NAMED = 8;
+
+/** Names the unapplied form for a whole list. */
+export const listInputLabel = (t: (key: string, params?: Record<string, string>) => string, category: RuledCategory, scope: string): string =>
+  t('studio.edit.pending.list', { category: categoryLabel(t as Parameters<typeof categoryLabel>[0], category), scope });
 
 /** Changes the kind of list a file uses for a category, or many of its entries at once. */
 export function RuleListEditor({ scope, category }: { scope: MutationScope; category: RuleCategory }): React.JSX.Element {
@@ -38,7 +44,8 @@ export function RuleListEditor({ scope, category }: { scope: MutationScope; cate
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
-        <Button icon={ListChecks} aria-expanded={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, category)}`} onClick={() => setOpen(!open)}>
+        {/* Only the form's own buttons close it, so that prepared changes are not lost by a second click. */}
+        <Button icon={ListChecks} aria-expanded={open} disabled={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, category)}`} onClick={() => setOpen(true)}>
           {t('studio.edit.list.open')}
         </Button>
       </div>
@@ -76,6 +83,7 @@ export function RuleListForm({
       block={block}
       universe={listableSlugs(ruleset, editing.catalog, scope, category)}
       about={(mode) => t(`studio.edit.list.about.${mode}`)}
+      scopeName={scopeLabel(scope)}
       emptyWhitelist={t('studio.edit.list.emptyWhitelist')}
       others={t('studio.edit.list.others')}
       initial={initial}
@@ -102,7 +110,7 @@ export function MapListEditor({ killer }: { killer?: Pick<CompiledKiller, 'kille
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
-        <Button icon={ListChecks} aria-expanded={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, 'maps')}`} onClick={() => setOpen(!open)}>
+        <Button icon={ListChecks} aria-expanded={open} disabled={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, 'maps')}`} onClick={() => setOpen(true)}>
           {t('studio.edit.list.open')}
         </Button>
       </div>
@@ -136,6 +144,7 @@ export function MapListForm({
       category="maps"
       current={current}
       universe={listableMaps(ruleset, editing.catalog, owner)}
+      scopeName={scopeName}
       about={(mode) => t(`studio.edit.mapList.${owner}.${mode}`)}
       emptyWhitelist={t(`studio.edit.mapList.${owner}.empty`)}
       others={t(`studio.edit.mapList.${owner}.others`)}
@@ -154,6 +163,7 @@ export function MapListForm({
 function ListForm({
   category,
   killerSlug,
+  scopeName,
   current,
   block,
   universe,
@@ -167,6 +177,8 @@ function ListForm({
   category: RuledCategory;
   /** Limits power add-ons to one killer. */
   killerSlug?: string;
+  /** The file the list belongs to. */
+  scopeName: string;
   current: RuleListState;
   /** The rule block of the list, for its exceptions. */
   block?: RuleBlock;
@@ -181,20 +193,34 @@ function ListForm({
   onApply: (next: RuleListState) => boolean;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const { nameOf } = usePreview();
+  const { nameOf, editing } = usePreview();
+  const confirm = useConfirm();
+  const listed = useNameList();
   const [next, setNext] = useState<RuleListState>(initial ?? current);
   const { banned, lifted, keptExceptions, endedExceptions } = previewRuleList(block, next, universe, current);
   const changed = !sameRuleList(current, next);
-  const names = (slugs: readonly string[]) =>
-    slugs
-      .slice(0, NAMED)
-      .map((slug) => nameOf(category, slug))
-      .join(t('common.listSeparator')) + (slugs.length > NAMED ? ` +${slugs.length - NAMED}` : '');
-  const apply = () => {
+  const input = listInputLabel(t, category, scopeName);
+  usePendingInput(editing?.pending, changed ? input : null);
+  const names = (slugs: readonly string[]) => listed(slugs.map((slug) => nameOf(category, slug)));
+  const effects: ConfirmEffect[] = [
+    ...(banned.length > 0 ? [{ tone: 'bad' as const, text: t('studio.edit.list.banned', { count: banned.length, names: names(banned) }) }] : []),
+    ...(lifted.length > 0 ? [{ tone: 'good' as const, text: t('studio.edit.list.lifted', { count: lifted.length, names: names(lifted) }) }] : []),
+  ];
+  const apply = async () => {
+    if (isFarReaching(current, next, { banned, lifted })) {
+      const confirmed = await confirm({
+        title: t('studio.edit.confirm.list.title', { category: categoryLabel(t, category), scope: scopeName }),
+        body: about(next.list ?? 'none'),
+        effects: effects.length > 0 ? effects : [{ text: t('studio.edit.list.noEffect') }],
+        confirm: t('studio.edit.confirm.list.apply'),
+      });
+      if (!confirmed) return;
+    }
     if (onApply(next)) onClose();
   };
   return (
     <div className="space-y-3 rounded-xl border border-sky-500/30 bg-[#0b0f19] p-3 text-xs">
+      <p className="font-semibold text-sky-200">{t('studio.edit.list.trial')}</p>
       <Segmented
         label={t('studio.edit.list.kind')}
         options={MODES.map((mode) => ({ value: mode, label: t(`studio.edit.list.mode.${mode}`) }))}
@@ -236,15 +262,18 @@ function ListForm({
       {changed && (
         <Notice title={t('studio.edit.list.preview')}>
           {banned.length + lifted.length === 0 && <p>{t('studio.edit.list.noEffect')}</p>}
-          {banned.length > 0 && <p className="text-rose-200">{t('studio.edit.list.banned', { count: banned.length, names: names(banned) })}</p>}
-          {lifted.length > 0 && <p className="text-emerald-200">{t('studio.edit.list.lifted', { count: lifted.length, names: names(lifted) })}</p>}
+          {effects.map(({ text, tone }) => (
+            <p key={tone} className={tone === 'bad' ? 'text-rose-200' : 'text-emerald-200'}>
+              {text}
+            </p>
+          ))}
           {keptExceptions > 0 && <p>{t('studio.edit.list.kept', { count: keptExceptions })}</p>}
           {endedExceptions > 0 && <p>{t('studio.edit.list.ended', { count: endedExceptions })}</p>}
           <p className="text-slate-300">{others}</p>
         </Notice>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button tone="info" disabled={!changed} onClick={apply}>
+        <Button tone="info" disabled={!changed} onClick={() => void apply()}>
           {t('studio.edit.applyChanges')}
         </Button>
         <Button onClick={onClose}>{t('common.cancel')}</Button>
