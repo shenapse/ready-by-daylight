@@ -6,6 +6,7 @@ export const DISPLAY_SCALE_STORAGE_KEYS = {
   explorer: 'rbd:explorer:displayScale',
   loadout: 'rbd:crafter:loadoutScale',
   picker: 'rbd:crafter:pickerScale',
+  preview: 'rbd:preview:displayScale',
 } as const;
 export type DisplayScaleArea = keyof typeof DISPLAY_SCALE_STORAGE_KEYS;
 

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { type GameCatalog, getCatalog, resolveEntityName } from '@rbd/catalog';
 import { type CompiledKiller, type CompiledRuleset, POOL_CATEGORIES, type PoolCategory } from '@rbd/core';
 import { useI18n } from '../i18n';
-import { type ComboEntry, comboEntries } from '../lib/comboRules';
+import { type ComboEntry, comboEntries, type ComboKind } from '../lib/comboRules';
 
 function perkName(slug: string, locale: string): string {
   const perk = getCatalog().perks[slug];
@@ -16,15 +16,18 @@ export function ComboSection({
   locale,
   killerName,
   groupName,
+  kinds,
 }: {
   ruleset: CompiledRuleset;
   killer: CompiledKiller;
   locale: string;
   killerName: (slug: string) => string;
   groupName: (slug: string) => string;
+  /** Defaults to every kind. */
+  kinds?: readonly ComboKind[];
 }): React.JSX.Element {
   const { t } = useI18n();
-  const entries = useMemo(() => comboEntries(ruleset, killer), [ruleset, killer]);
+  const entries = useMemo(() => comboEntries(ruleset, killer).filter(({ kind }) => !kinds || kinds.includes(kind)), [ruleset, killer, kinds]);
   const separator = t('common.listSeparator');
   const comboName = (perks: string[]) => perks.map((perk) => perkName(perk, locale)).join(' + ');
   const target = ({ killer: exceptKiller, group }: { killer?: string; group?: string }) =>

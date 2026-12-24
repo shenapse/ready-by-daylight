@@ -11,7 +11,6 @@ import {
   groupExplanations,
   type LimitDifference,
   MAX_COMPARE_TARGETS,
-  type RuledCategory,
   splitComparison,
   type TargetComparison,
   type TargetPair,
@@ -43,7 +42,7 @@ export function CompareTab({ selection, onSelection }: CompareTabProps): React.J
   const { t, locale } = useI18n();
   const { showToast } = useApp();
   const { ruleset, gameLocale } = usePreview();
-  const [display, setDisplay] = useState<'icons' | 'text'>('icons');
+  const [display, setDisplay] = useState<'list' | 'text'>('list');
   const [view, setView] = useState<'pairs' | 'patterns'>('pairs');
   const { base, targets } = selection;
   const comparison = useMemo(
@@ -69,7 +68,7 @@ export function CompareTab({ selection, onSelection }: CompareTabProps): React.J
     <div className="space-y-4">
       <Panel title={t('studio.compare.heading')} description={t('studio.compare.note')}>
         <TargetPicker selection={selection} onSelection={onSelection} />
-        <p className="text-xs text-slate-400">{t('studio.compare.noPowerAddons')}</p>
+        <p className="text-xs text-slate-400">{t('studio.compare.leftOut')}</p>
         {hasStack && <p className="text-xs text-amber-200">{t('studio.compare.stackNote')}</p>}
       </Panel>
       {!comparison ? (
@@ -78,11 +77,11 @@ export function CompareTab({ selection, onSelection }: CompareTabProps): React.J
         <>
           <div className="flex flex-wrap items-center gap-2">
             <Segmented
-              label={t('common.view.label')}
+              label={t('studio.compare.format')}
               value={display}
               onChange={setDisplay}
               options={[
-                { value: 'icons', label: t('studio.compare.icons') },
+                { value: 'list', label: t('studio.compare.list') },
                 { value: 'text', label: t('studio.compare.text') },
               ]}
             />
@@ -340,12 +339,10 @@ export function DifferenceList({
   differences,
   base,
   targets,
-  categories = COMPARE_CATEGORIES,
 }: {
   differences: Differences | CommonDifferences;
   base: CompareTarget;
   targets: readonly CompareTarget[];
-  categories?: readonly RuledCategory[];
 }): React.JSX.Element {
   const { t } = useI18n();
   const { killerName, groupName } = usePreview();
@@ -374,7 +371,7 @@ export function DifferenceList({
   const limit = (value: number | null) => value ?? t('review.limit.none');
   return (
     <div className="space-y-3 text-xs">
-      {categories.map((category) => {
+      {COMPARE_CATEGORIES.map((category) => {
         const own = (differences.entities as EntityDifference[]).filter((difference) => difference.category === category);
         if (own.length === 0) return null;
         return (
@@ -394,7 +391,6 @@ export function DifferenceList({
                         category={category}
                         slug={difference.slug}
                         tone={status}
-                        iconOnly
                         detail={[...explain(difference, why), also(difference)].filter(Boolean).join('\n')}
                       />
                     </span>
@@ -478,7 +474,7 @@ function Patterns({ comparison }: { comparison: TargetComparison }): React.JSX.E
                 <h3 className="font-semibold text-slate-300">{categoryLabel(t, category)}</h3>
                 <div className="flex flex-wrap gap-1.5">
                   {own.map(({ slug }) => (
-                    <EntityChip key={slug} category={category} slug={slug} iconOnly />
+                    <EntityChip key={slug} category={category} slug={slug} />
                   ))}
                 </div>
               </div>

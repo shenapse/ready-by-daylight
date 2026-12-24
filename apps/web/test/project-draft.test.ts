@@ -22,6 +22,7 @@ import {
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { EditBar } from '../src/components/preview/edit/EditBar.js';
 import { closesForms, createPendingInputs } from '../src/components/preview/edit/pending.js';
+import { sectionOfChange } from '../src/components/preview/KillersTab.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { type DraftChange, draftChanges, takeBackChange } from '../src/lib/draftChanges.js';
 import {
@@ -38,7 +39,18 @@ import {
   redoEdit,
   undoEdit,
 } from '../src/lib/projectDraft.js';
-import { GENERAL_ONLY, parsePreviewSearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch, RULED_CATEGORIES } from '../src/lib/projectPreview.js';
+import {
+  GENERAL_ONLY,
+  KILLER_SECTIONS,
+  type KillerSection,
+  LOOKUP_CATEGORIES,
+  parsePreviewSearch,
+  pickCompareBase,
+  PREVIEW_TABS,
+  type PreviewSearch,
+  RULE_SIDES,
+  SIDE_CATEGORIES,
+} from '../src/lib/projectPreview.js';
 import { editBlocker } from '../src/lib/projects.js';
 import {
   authoredCombos,
@@ -526,9 +538,9 @@ describe('input that is not in the draft yet', () => {
     expect(confirm).toHaveBeenCalledTimes(3);
   });
 
-  it('is closed by another tab, killer or group, but not by a filter', () => {
+  it('is closed by another tab, killer, part of a killer or group, but not by a filter', () => {
     const killers = { tab: 'killers', killer: 'the_nurse', edit: 1 };
-    for (const next of [{ ...killers, tab: 'health' }, { ...killers, killer: 'the_blight' }, { ...killers, edit: undefined }, { ...killers, mode: 'player' }]) {
+    for (const next of [{ ...killers, tab: 'health' }, { ...killers, killer: 'the_blight' }, { ...killers, section: 'maps' }, { ...killers, edit: undefined }, { ...killers, mode: 'player' }]) {
       expect(closesForms(killers, next)).toBe(true);
     }
     expect(closesForms(killers, { ...killers, category: 'maps', base: 'saved' })).toBe(false);
@@ -740,21 +752,30 @@ describe('the preview in Edit Mode', () => {
     const groups = page({ tab: 'groups', group: 'tier-1' });
     expect(groups).toContain(text('studio.edit.newGroup'));
     expect(groups).toContain(text('studio.edit.groupHeading'));
-    const killer = page({ tab: 'killers', killer: 'the_nurse' });
-    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.rarities', 'studio.edit.maps', 'studio.edit.notes', 'studio.edit.availability']) expect(killer).toContain(text(key));
-    // General and group rules ban everything on display already: one more ban would change nothing.
-    expect(killer).not.toContain(text('studio.edit.banKiller'));
-    for (const category of RULED_CATEGORIES) {
+    const killer = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section });
+    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.notes']) expect(killer()).toContain(text(key));
+    expect(killer('killer')).toContain(text('studio.edit.rarities'));
+    for (const side of RULE_SIDES) {
+      for (const category of SIDE_CATEGORIES[side]) expect(killer(side)).toContain(`<section aria-label="${text(`explorer.category.${category}`)}"`);
+    }
+    for (const section of KILLER_SECTIONS) {
+      expect(killer(section)).toContain(text('studio.edit.availability'));
+      expect(killer(section)).not.toMatch(/studio\.[a-z]/);
+    }
+    // A power add-on has its place on the page of its killer.
+    expect(page({ tab: 'equipment', category: 'killer_power_addons' })).not.toContain(text('explorer.category.killer_power_addons'));
+    for (const category of LOOKUP_CATEGORIES) {
       const slug = (category === 'maps' ? saved.killers.the_nurse!.maps : saved.killers.the_nurse!.rules[category]).allowed[0]!;
       const html = page({ tab: 'equipment', category, entity: slug });
       expect(html).toContain(text('studio.edit.poolState.in'));
       expect(html).not.toMatch(/studio\.[a-z]/);
     }
-    expect(RULED_CATEGORIES).toHaveLength(RULE_CATEGORIES.length + 1);
+    expect(LOOKUP_CATEGORIES).toHaveLength(RULE_CATEGORIES.length);
   });
 
   it('offers lists, combinations and team limits in every scope, and the catalog version', () => {
-    const tabs = [page({}), page({ tab: 'groups', group: 'tier-5' }), page({ tab: 'killers', killer: 'the_wraith' })];
+    const wraith = KILLER_SECTIONS.map((section) => page({ tab: 'killers', killer: 'the_wraith', section })).join('');
+    const tabs = [page({}), page({ tab: 'groups', group: 'tier-5' }), wraith];
     for (const html of tabs) {
       for (const key of ['studio.edit.list.open', 'studio.edit.combo.new', 'studio.teamLimits', 'explorer.constraints.repetitionOverrides']) expect(html).toContain(text(key));
     }
@@ -778,6 +799,32 @@ describe('the preview in Edit Mode', () => {
     expect(page({ tab: 'killers', killer: 'the_wraith' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }))).not.toContain(mark);
   });
 
+  it('counts what is not saved on each part of a killer, which shows only its own', () => {
+    const slug = saved.killers.the_nurse!.rules.survivor_perks.allowed[0]!;
+    const files = mutateKillerSettings(mutateEntityRule(base, { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'survivor_perks', action: 'ban', slugs: [slug] }), 'the_nurse', { notes: 'Hello' });
+    const marks = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section }, files).split(`title="${text('studio.edit.unsavedHere', { count: 1 })}"`).length - 1;
+    expect(marks()).toBe(2);
+    const entry = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section }, files).includes(text('studio.edit.liftBan', { name: entityName(getCatalog(), 'survivor_perks', slug) }));
+    expect([entry(), entry('killer'), entry('survivor')]).toEqual([false, false, true]);
+    const change = (subject: DraftChange['subject'], killerSlug = 'the_nurse') => sectionOfChange({ scope: { kind: 'killer', killerSlug }, subject } as DraftChange, 'the_nurse');
+    expect(change({ kind: 'list', category: 'maps' })).toBe('maps');
+    expect(change({ kind: 'rarity', category: 'killer_power_addons', rarity: 'rare' })).toBe('killer');
+    expect(change({ kind: 'combo', combo: 'survivorTeamCombos', perks: [] })).toBe('survivor');
+    // Above the parts, and another killer's.
+    expect(change({ kind: 'status' })).toBeUndefined();
+    expect(change({ kind: 'notes' }, 'the_blight')).toBeUndefined();
+  });
+
+  it('lets a group ban power add-ons only as far as its file does already', () => {
+    const addon = Object.keys(getCatalog().powerAddons)[0]!;
+    const card = `<section aria-label="${text('explorer.category.killer_power_addons')}"`;
+    expect(page({ tab: 'groups', group: 'tier-1' })).not.toContain(card);
+    const html = page({ tab: 'groups', group: 'tier-1' }, mutateEntityRule(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', slugs: [addon] }));
+    expect(html).toContain(card);
+    expect(html).toContain(text('studio.edit.liftBan', { name: entityName(getCatalog(), 'killer_power_addons', addon) }));
+    expect(html).not.toContain(text('studio.edit.add.bans', { category: text('explorer.category.killer_power_addons') }));
+  });
+
   it('tells a state from what changes it', () => {
     const html = page({ tab: 'killers', killer: 'the_nurse' });
     const around = (key: string) => html.slice(0, html.indexOf(text(key))).split('<').at(-1)!;
@@ -798,13 +845,13 @@ describe('the preview in Edit Mode', () => {
   it('marks a team limit that a broader file overrules', () => {
     const files = mutateTeamConstraints(base, { scope: WRAITH, patch: { itemTypeCaps: { med_kit: 3 } } });
     const overruled = text('studio.edit.limit.overruled', { scope: resolveLocalizedText(saved.groups.find(({ slug }) => slug === 'tier-5')!.name, 'en'), value: 0 });
-    expect(page({ tab: 'killers', killer: 'the_wraith' }, files)).toContain(overruled);
-    expect(page({ tab: 'killers', killer: 'the_wraith' })).not.toContain(overruled);
+    expect(page({ tab: 'killers', killer: 'the_wraith', section: 'limits' }, files)).toContain(overruled);
+    expect(page({ tab: 'killers', killer: 'the_wraith', section: 'limits' })).not.toContain(overruled);
   });
 
   it('offers no button to remove the last allowed map', () => {
     const maps = ['family_residence', 'dead_dawg_saloon'];
-    const killer = (allowed: string[]) => page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { maps: allowed }));
+    const killer = (allowed: string[]) => page({ tab: 'killers', killer: 'the_nurse', section: 'maps' }, mutateKillerSettings(base, 'the_nurse', { maps: allowed }));
     const unlist = (map: string) => text('studio.edit.unlist', { name: entityName(getCatalog(), 'map', map) });
     for (const map of maps) expect(killer(maps)).toContain(unlist(map));
     expect(killer(maps)).not.toContain(text('studio.edit.mapsLast'));
@@ -815,7 +862,7 @@ describe('the preview in Edit Mode', () => {
   it('edits blacklists of maps, for a killer and for the pool', () => {
     const maps = ['family_residence', 'dead_dawg_saloon'];
     const takeOff = (map: string) => text('studio.edit.list.removeEntry', { name: entityName(getCatalog(), 'map', map) });
-    const killer = (patch: { whitelist?: string[]; blacklist?: string[] }) => page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { maps: patch }));
+    const killer = (patch: { whitelist?: string[]; blacklist?: string[] }) => page({ tab: 'killers', killer: 'the_nurse', section: 'maps' }, mutateKillerSettings(base, 'the_nurse', { maps: patch }));
     const banned = killer({ blacklist: [maps[0]!] });
     for (const shown of [takeOff(maps[0]!), text('studio.edit.mapList.killer.blacklist'), text('studio.edit.mapsAll')]) expect(banned).toContain(shown);
     expect(banned).not.toContain(text('studio.edit.mapsLast'));

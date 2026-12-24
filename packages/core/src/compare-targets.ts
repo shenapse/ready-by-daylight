@@ -28,11 +28,8 @@ export type CompareTarget = { kind: 'killer'; killerSlug: string } | { kind: 'gr
 
 export type RuledCategory = RuleCategory | 'maps';
 
-/** Power add-ons belong to one killer each, so there is nothing to compare between killers. */
-export const COMPARE_CATEGORIES: readonly RuledCategory[] = [
-  ...RULE_CATEGORIES.filter((category) => category !== 'killer_power_addons'),
-  'maps',
-];
+/** Power add-ons and maps are chosen for one killer each, so there is nothing to compare between killers. */
+export const COMPARE_CATEGORIES: readonly RuleCategory[] = RULE_CATEGORIES.filter((category) => category !== 'killer_power_addons');
 
 export const MAX_COMPARE_TARGETS = 3;
 
@@ -149,13 +146,13 @@ export function compareTargets(
 
 /**
  * What a killer's own file and the exceptions that name it change: the rules of its groups, then the
- * killer's. Includes the killer's own power add-ons and maps.
+ * killer's. Leaves out what the groups cannot be compared by: see `COMPARE_CATEGORIES`.
  */
 export function killerDelta(ruleset: CompiledRuleset, killerSlug: string, catalog: GameCatalog = getCatalog()): ScopeDifferences {
   const killer = lookup(ruleset.killers, killerSlug);
   if (!killer) throw new Error(`Unknown killer: ${killerSlug}`);
   const stack = composeGroupStack(ruleset, killer.groupSlugs ?? [], catalog);
-  return diffScopes(stack, killer, [...RULE_CATEGORIES, 'maps']);
+  return diffScopes(stack, killer, COMPARE_CATEGORIES);
 }
 
 const rulesOf = (scope: ComparedScope, category: RuledCategory): EffectiveRules | undefined =>
@@ -359,7 +356,6 @@ interface CompareLabels {
   statuses: Record<Ruling['status'], string>;
   becomes: Record<Ruling['status'], string>;
   exception: string;
-  maps: string;
   comboBanned: string;
   comboLifted: string;
   noLimit: string;
@@ -369,7 +365,7 @@ interface CompareLabels {
 const COMPARE_LABELS: Record<'en' | 'ja', CompareLabels> = {
   en: {
     title: 'Comparison',
-    excluded: 'Power add-ons are excluded from the comparison.',
+    excluded: 'Power add-ons and maps are excluded from the comparison.',
     hypothetical: 'Group combinations do not include exceptions that name a killer.',
     general: 'General rules',
     shared: 'Common to every target',
@@ -378,7 +374,6 @@ const COMPARE_LABELS: Record<'en' | 'ja', CompareLabels> = {
     statuses: { allowed: 'allowed', banned: 'banned', out_of_pool: 'out of pool', absent: 'unknown' },
     becomes: { allowed: 'Allowed', banned: 'Banned', out_of_pool: 'Out of pool', absent: 'Unknown' },
     exception: 'exception on',
-    maps: 'Maps',
     comboBanned: 'Combination banned',
     comboLifted: 'Combination not banned',
     noLimit: 'no limit',
@@ -386,7 +381,7 @@ const COMPARE_LABELS: Record<'en' | 'ja', CompareLabels> = {
   },
   ja: {
     title: '比較',
-    excluded: 'パワーアドオンは比較対象外です。',
+    excluded: 'パワーアドオンとマップは比較対象外です。',
     hypothetical: 'グループの組み合わせには、キラー名を指定した例外は適用されません。',
     general: '共通ルール',
     shared: 'すべての比較対象に共通',
@@ -395,7 +390,6 @@ const COMPARE_LABELS: Record<'en' | 'ja', CompareLabels> = {
     statuses: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
     becomes: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
     exception: '例外',
-    maps: 'マップ',
     comboBanned: 'コンボ禁止',
     comboLifted: 'コンボ禁止なし',
     noLimit: '制限なし',
@@ -435,7 +429,7 @@ export function formatTargetComparison(
   const rulebook = rulebookLabels(locale);
   const nameOf = (target: CompareTarget) => targetName(ruleset, target, { locale, entityLocale, catalog });
   const entity = (category: RuledCategory, slug: string) => entityName(catalog, category === 'maps' ? 'map' : category, slug, entityLocale);
-  const categoryName = (category: RuledCategory) => (category === 'maps' ? labels.maps : capitalize(rulebook.categories[category]));
+  const categoryName = (category: RuleCategory) => capitalize(rulebook.categories[category]);
   const comboName = (perks: readonly string[]) => perks.map((slug) => entityName(catalog, 'perk', slug, entityLocale)).join(' + ');
   const limitName = (limit: ReviewLimitKind, key?: string) =>
     limit === 'item_type_cap'

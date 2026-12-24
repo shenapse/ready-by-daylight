@@ -83,6 +83,23 @@
     line-height: 1.35;
   }
 
+  /* Entries of the project preview. --chip-scale (1 = 100%) is set by its display size slider. */
+  .chip-icon {
+    flex-shrink: 0;
+    width: calc(1.5rem * var(--chip-scale, 1));
+    height: calc(1.5rem * var(--chip-scale, 1));
+  }
+
+  .chip-icon-only {
+    width: calc(2.5rem * var(--chip-scale, 1));
+    height: calc(2.5rem * var(--chip-scale, 1));
+  }
+
+  .chip-name {
+    font-size: calc(0.75rem * var(--chip-scale, 1));
+    line-height: 1.35;
+  }
+
   /* Icon-only view: boxes as small as their icons. */
   .icon-row {
     display: flex;

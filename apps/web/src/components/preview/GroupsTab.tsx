@@ -7,7 +7,8 @@ import { Button, Notice, Panel } from '../ui';
 import { usePreview } from './context';
 import { GroupForm, GroupMembers, NewGroupPanel } from './edit/GroupEditor';
 import { ScopeRulesEditor } from './edit/RuleEditor';
-import { AuthoredRules, GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
+import { AuthoredRules } from './AuthoredRules';
+import { GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
 
 /** Each group: what it sets, what other rules make of it, and whom it covers. */
 export function GroupsTab(): React.JSX.Element {

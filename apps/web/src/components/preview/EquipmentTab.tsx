@@ -3,7 +3,7 @@ import { compareNames, getCatalog } from '@rbd/catalog';
 import { entitiesOf, lookupEntity, type RuledCategory, type RuleStatus } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { createSlugFilter } from '../../lib/entitySearch';
-import { changedStatus, RULED_CATEGORIES } from '../../lib/projectPreview';
+import { changedStatus, LOOKUP_CATEGORIES } from '../../lib/projectPreview';
 import { RuleChecks, StatusBadge } from '../RuleChecks';
 import { SearchInput } from '../SearchInput';
 import { Badge, Notice, Panel } from '../ui';
@@ -20,7 +20,7 @@ const LISTED = 200;
 export function EquipmentTab(): React.JSX.Element {
   const { t } = useI18n();
   const { search, go, gameLocale, nameOf } = usePreview();
-  const category: RuledCategory = search.category ?? DEFAULT_RULE_CATEGORY;
+  const category = LOOKUP_CATEGORIES.find((option) => option === search.category) ?? DEFAULT_RULE_CATEGORY;
   const [query, setQuery] = useState('');
   const slugs = useMemo(
     () =>
@@ -45,7 +45,7 @@ export function EquipmentTab(): React.JSX.Element {
             }}
             className={selectClass}
           >
-            {RULED_CATEGORIES.map((option) => (
+            {LOOKUP_CATEGORIES.map((option) => (
               <option key={option} value={option}>
                 {categoryLabel(t, option)}
               </option>
@@ -60,7 +60,7 @@ export function EquipmentTab(): React.JSX.Element {
         ) : (
           <div className={`flex flex-wrap gap-1.5 overflow-y-auto p-1 ${selected ? 'max-h-32' : 'max-h-80'}`}>
             {found.slice(0, LISTED).map((slug) => (
-              <EntityChip key={slug} category={category} slug={slug} iconOnly pressed={slug === selected} onClick={() => go.select({ category, entity: slug })} />
+              <EntityChip key={slug} category={category} slug={slug} pressed={slug === selected} onClick={() => go.select({ category, entity: slug })} />
             ))}
           </div>
         )}
@@ -104,7 +104,7 @@ function EntityRulings({ category, slug }: { category: RuledCategory; slug: stri
           <Badge tone="bad">{t('explorer.killer.bannedCount', { count: count('banned') })}</Badge>
           {count('out_of_pool') > 0 && <Badge>{t('review.status.out_of_pool')}</Badge>}
         </div>
-        {baseline && category !== 'killer_power_addons' && (
+        {baseline && (
           <div className="flex flex-wrap items-start gap-2 text-xs">
             <span className="text-slate-400">{t('explorer.tab.general')}:</span>
             <StatusBadge status={baseline.status} />

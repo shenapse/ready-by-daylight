@@ -60,7 +60,7 @@ A hotfix only ever changes the published version. Projects and repositories stay
 
 **Preview** on the project page (`/workspace/<project>/preview`) shows the newest version without errors, and says so when newer files have errors.
 
-- **Author view** is for everyone who may see the project. *Overview* and *Health* show what needs attention; *Groups*, *Killers* and *Equipment* show each ruling with the rule behind it, hidden groups included; *Compare* sets killers or group combinations of this version side by side; *Changes* compares it with the previous version without errors, the baseline or the published version: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect.
+- **Author view** is for everyone who may see the project. *Overview* and *Health* show what needs attention; *Groups*, *Killers* and *Equipment* show each ruling with the rule behind it, hidden groups included; *Compare* sets killers or group combinations of this version side by side, without power add-ons and maps, which are chosen for each killer; *Changes* compares it with the previous version without errors, the baseline or the published version: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect.
 - **Player view** is what the published page would show, under the same visibility settings.
 - A live hotfix is never part of the preview, which shows the rules as if the next publication discarded it. The page says so while one is live.
 - Group combinations no killer has are marked *hypothetical*. Exceptions that name a killer are not applied to a combination.
@@ -85,8 +85,8 @@ Each project can have one preview link (`/preview/<token>`), for people without 
 |---|---|
 | Overview | General rules; the locked catalog version; the pool: last chapter, last date, excluded chapters, single entries, the whitelist or blacklist of maps |
 | Groups | Create a group; name, color, notes, exclusive groups, members and rules |
-| Killers | Availability (ban, or take out of the pool), anti-facecamp, groups, allowed or banned maps, banned add-on rarities, notes and rules of one killer |
-| Equipment | Every file's rule on one perk, item, add-on or offering, with its exceptions; for perks, every file's combination bans |
+| Killers | One killer: availability (ban, or take out of the pool) at the top, then *Basics and notes* (groups, anti-facecamp, notes), *Killer side* (perks, power add-ons and their rarities, offerings, combinations), *Survivor side*, *Maps* and *Team limits* |
+| Equipment | Every file's rule on one perk, item, item add-on or offering, with its exceptions; for perks, every file's combination bans. Power add-ons are on their killer's page |
 
 The *rules* of the General file, a group or a killer are single bans, whole lists, combination bans and team limits, with the exceptions of General and group rules:
 
@@ -98,12 +98,14 @@ The *rules* of the General file, a group or a killer are single bans, whole list
 
 This covers every `mutate_*` tool of [Remote MCP](remote-mcp.md). General notes, the rest of the manifest (name, description, visibility) and changelogs are still changed by upload.
 
+- **Each category has a card of its own**, with what the file sets, how much that is, and the button that adds to it. On a killer's page the bans of other files are folded below, by file, with a list of the rulings and their reasons. The tabs of the page count the changes that are not saved yet. A group's file shows bans of power add-ons only when it has some; new ones belong to the killer.
+- **Entries are shown as icons, names or both**, in the size that the person chooses. This holds for every tab and stays in the browser (`localStorage`). Dialogs that change something always show names.
 - **Edits are a draft in the browser.** They use the same functions as the MCP tools, so comments and formatting stay. Every tab shows the draft at once, compared by default with the saved files. Each edit is announced with its name and an *Undo* button. *Undo* takes back one edit at a time, and *Redo* does it again until there is a new edit.
 - **States, buttons and additions look different.** How something is now is plain text with an icon; what changes it is a button. “…” on a button means that a dialog comes first. Entries are added in a dialog that takes several at once and changes nothing until it is confirmed. In an editor, the name of an entry is no link, so a slip next to a button does not lead away.
 - **Unsaved changes are marked where they are**, with the value before and after and a *Take back* button. The draft bar counts what differs from the saved files, not the edits: a ban that was lifted again is no change. *Take back* leaves out the edits that made the change, so comments and exceptions return as they were. It asks when other changes came from the same edit, and is refused when a later edit builds on it.
 - **Saving shows all changes first**, together with input that is not applied yet.
 - **Edits with a wide effect ask first** and list what they change: banning a killer, taking entries out of the pool, changing the pool's last chapter or date or its excluded chapters, allowing every map again for a killer, moving a killer between exclusive groups, and replacing, emptying or removing a whole list, or changing many of its entries. Discarding the draft asks as well.
-- **Input that is not applied yet is not lost silently.** Notes, a new group, a prepared list or a combination that has not been added asks before the tab, the killer or the page changes. A killer that is banned or out of the pool stays on screen and can still be selected.
+- **Input that is not applied yet is not lost silently.** Notes, a new group, a prepared list or a combination that has not been added asks before the tab, the killer, the part of the killer's page or the page changes. A killer that is banned or out of the pool stays on screen and can still be selected.
 - **Saving stores the whole draft as one version** and never publishes. It has the requirements, size limits and hourly limit of an upload. The version is stored as `via: upload` with the label `web_edit`, and the audit log has `project.edit` with the changed files.
 - **When somebody else saved first**, nothing is written (`409 project_changed`) and the draft stays. It can be applied again, edit by edit, to the newest files and checked before saving, downloaded as a `.zip`, or discarded. Edits that no longer fit are listed; so is replacing or removing a whole list that the other person changed.
 - A draft with errors can be saved like any other files. The page then shows the last state without errors, says so next to the save button on every tab, and lists the errors on the *Health* tab.

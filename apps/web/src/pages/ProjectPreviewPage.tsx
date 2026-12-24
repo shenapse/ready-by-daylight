@@ -33,6 +33,7 @@ import {
   usePreview,
   usePreviewModel,
 } from '../components/preview/context';
+import { DisplaySettings } from '../components/preview/DisplaySettings';
 import { EditBar, EditBlocked } from '../components/preview/edit/EditBar';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { EquipmentTab } from '../components/preview/EquipmentTab';
@@ -49,9 +50,11 @@ import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { usePreviewDisplay } from '../lib/previewDisplay';
 import {
   COMPARE_BASES,
   type CompareSelection,
+  entityPlace,
   GENERAL_ONLY,
   isSameVersion,
   liveHotfixes,
@@ -282,7 +285,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
       tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
       killer: (killer) => open({ tab: 'killers', killer }),
       group: (group) => open({ tab: 'groups', group }),
-      entity: (category, entity) => open({ tab: 'equipment', category, entity }),
+      entity: (category, entity) => open(entityPlace(category, entity)),
       compareFrom: (target: CompareTarget) => {
         setSelection(({ targets }) => ({ base: target, targets: targets.filter((other) => targetKey(other) !== targetKey(target)) }));
         open({ tab: 'compare' });
@@ -382,10 +385,11 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
+  const { scale } = usePreviewDisplay();
   const tab = search.tab ?? 'overview';
   return (
     <PreviewContext.Provider value={model}>
-      <div className="space-y-4">
+      <div className="space-y-4" style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
         <PreviewHeader loading={loading} onRefresh={onRefresh} compareBases={compareBases ?? input.preview.availableCompareBases} />
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
@@ -393,7 +397,10 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
           <PlayerView build={build} onBuild={onBuild} />
         ) : (
           <>
-            <TabBar tab={tab} />
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <TabBar tab={tab} />
+              <DisplaySettings />
+            </div>
             {tab === 'overview' && <OverviewTab />}
             {tab === 'health' && <HealthTab />}
             {tab === 'groups' && <GroupsTab />}
@@ -591,7 +598,7 @@ function TabBar({ tab }: { tab: PreviewTab }): React.JSX.Element {
   const { t } = useI18n();
   const { go } = usePreview();
   return (
-    <nav aria-label={t('studio.tabs')} className="flex gap-1.5 overflow-x-auto pb-1">
+    <nav aria-label={t('studio.tabs')} className="flex max-w-full gap-1.5 overflow-x-auto">
       {PREVIEW_TABS.map((id) => {
         const Icon = TAB_ICONS[id];
         return (

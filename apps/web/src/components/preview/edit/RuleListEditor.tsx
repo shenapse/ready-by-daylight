@@ -31,7 +31,7 @@ type Mode = RuleListKind | 'none';
 const MODES: readonly Mode[] = ['none', 'blacklist', 'whitelist'];
 
 /** Names the unapplied form for a whole list. */
-export const listInputLabel = (t: (key: string, params?: Record<string, string>) => string, category: RuledCategory, scope: string): string =>
+const listInputLabel = (t: (key: string, params?: Record<string, string>) => string, category: RuledCategory, scope: string): string =>
   t('studio.edit.pending.list', { category: categoryLabel(t as Parameters<typeof categoryLabel>[0], category), scope });
 
 /** Changes the kind of list a file uses for a category, or many of its entries at once. */
