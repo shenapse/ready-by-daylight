@@ -161,7 +161,7 @@ export function HumanGate({ compact = false, onVerified }: HumanGateProps): Reac
               type="button"
               disabled={submitting}
               onClick={() => (mode === 'test' ? void submitToken(CLOUDFLARE_DUMMY_TOKEN) : retry())}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

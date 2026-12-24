@@ -7,9 +7,10 @@ import type { ChangelogView } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { killerMapRule, type MapRule, poolMapRule } from '../lib/mapRules';
+import { defaultKillerSlug } from '../lib/buildState';
 import { createSlugFilter } from '../lib/entitySearch';
 import { useEntityView } from '../lib/entityView';
-import { ADDON_ITEM_TYPES, type AddonItemTypeFilter, GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
+import { ADDON_ITEM_TYPES, type AddonItemTypeFilter, DEFAULT_RULE_CATEGORY, GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
 import { ChangelogCard } from './ChangelogCard';
 import { CollapsibleNotes } from './CollapsibleNotes';
 import { ColorBadge } from './ColorBadge';
@@ -17,14 +18,15 @@ import { EntityIcon } from './EntityIcon';
 import { RuleCategoryPanel, type RuleCategoryPanelProps, type RuleListMode } from './RuleCategoryPanel';
 import { SearchInput } from './SearchInput';
 import { type SlotPickerConfig, SlotPickerModal } from './SlotPickerModal';
+import { SELECTED_TAB } from './ui';
 
 type ExplorerTab = 'killers' | 'general' | 'groups' | 'changelog';
 
 /** What is open and selected. Kept by the page, so that loading another ruleset does not reset it. */
 export function useExplorerState() {
   const [activeTab, setActiveTab] = useState<ExplorerTab>('killers');
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
-  const [selectedCategory, setSelectedCategory] = useState<RuleCategory>('survivor_perks');
+  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<RuleCategory>(DEFAULT_RULE_CATEGORY);
   const [addonItemType, setAddonItemType] = useState<AddonItemTypeFilter>(
     ADDON_ITEM_TYPES[0] ?? 'med_kit',
   );
@@ -127,7 +129,7 @@ export function RulesetExplorerView({
   const selectedKiller: CompiledKiller | null = useMemo(() => {
     if (!activeRuleset) return null;
     return (
-      activeRuleset.killers[selectedKillerSlug] ??
+      activeRuleset.killers[selectedKillerSlug ?? defaultKillerSlug(activeRuleset)] ??
       Object.values(activeRuleset.killers)[0] ??
       null
     );
@@ -231,7 +233,7 @@ export function RulesetExplorerView({
           onClick={() => setActiveTab('killers')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'killers'
-              ? 'border-rose-500 bg-rose-600 text-white'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
           }`}
         >
@@ -245,7 +247,7 @@ export function RulesetExplorerView({
             onClick={() => setActiveTab('general')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'general'
-                ? 'border-rose-500 bg-rose-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
             }`}
           >
@@ -260,7 +262,7 @@ export function RulesetExplorerView({
             onClick={() => setActiveTab('groups')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'groups'
-                ? 'border-rose-500 bg-rose-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
             }`}
           >
@@ -274,7 +276,7 @@ export function RulesetExplorerView({
           onClick={() => setActiveTab('changelog')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'changelog'
-              ? 'border-rose-500 bg-rose-600 text-white'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
           }`}
         >
@@ -294,7 +296,7 @@ export function RulesetExplorerView({
                   aria-haspopup="dialog"
                   title={t('explorer.killer.change')}
                   onClick={() => setKillerPickerOpen(true)}
-                  className="group flex max-w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0b0f19] p-2 pr-3 text-left transition hover:border-rose-500/70 hover:bg-[#161d2e]"
+                  className="group flex max-w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0b0f19] p-2 pr-3 text-left transition hover:border-sky-500/70 hover:bg-[#161d2e]"
                 >
                   <EntityIcon
                     category="killer"
@@ -307,12 +309,12 @@ export function RulesetExplorerView({
                     <span className="block break-words text-lg font-bold text-white">
                       {killerName}
                     </span>
-                    <span className="block text-xs font-normal text-slate-400 group-hover:text-rose-300">
+                    <span className="block text-xs font-normal text-slate-400 group-hover:text-sky-300">
                       {t('explorer.killer.change')}
                     </span>
                   </span>
                   <ChevronDown
-                    className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-rose-300"
+                    className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-sky-300"
                     aria-hidden="true"
                   />
                 </button>
@@ -469,7 +471,7 @@ export function RulesetExplorerView({
                           setSelectedKillerSlug(slug);
                           setActiveTab('killers');
                         }}
-                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-rose-500/60"
+                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-500/60"
                       >
                         {catalog.killers[slug]
                           ? resolveEntityName(catalog.killers[slug]!, gameLocale)

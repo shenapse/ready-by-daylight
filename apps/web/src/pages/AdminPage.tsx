@@ -54,6 +54,7 @@ import type {
   PlatformRole,
   RulesetModerationStatus,
 } from '../lib/types';
+import { SELECTED_TAB } from '../components/ui';
 
 type AdminTab = 'requests' | 'reports' | 'events' | 'moderation' | 'users' | 'audit';
 
@@ -356,7 +357,7 @@ export function AdminPage(): React.JSX.Element {
         <p className="mt-2 text-sm text-slate-400">{t('admin.accessDenied')}</p>
         <Link
           to="/organizer"
-          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500"
+          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-600"
         >
           {t('nav.organizer')}
         </Link>
@@ -399,7 +400,7 @@ export function AdminPage(): React.JSX.Element {
           onClick={() => setActiveTab('requests')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'requests'
-              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300'
           }`}
         >
@@ -412,7 +413,7 @@ export function AdminPage(): React.JSX.Element {
           onClick={() => setActiveTab('reports')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'reports'
-              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300'
           }`}
         >
@@ -426,7 +427,7 @@ export function AdminPage(): React.JSX.Element {
             onClick={() => setActiveTab('events')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'events'
-                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -441,7 +442,7 @@ export function AdminPage(): React.JSX.Element {
             onClick={() => setActiveTab('moderation')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'moderation'
-                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -456,7 +457,7 @@ export function AdminPage(): React.JSX.Element {
             onClick={() => setActiveTab('users')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'users'
-                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -470,7 +471,7 @@ export function AdminPage(): React.JSX.Element {
           onClick={() => setActiveTab('audit')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'audit'
-              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300'
           }`}
         >
@@ -491,7 +492,7 @@ export function AdminPage(): React.JSX.Element {
                 onClick={() => setStatusFilter(st)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize ${
                   statusFilter === st
-                    ? 'border-rose-500 bg-rose-600 text-white'
+                    ? SELECTED_TAB
                     : 'border-slate-800 bg-[#111623] text-slate-300'
                 }`}
               >
@@ -578,7 +579,7 @@ export function AdminPage(): React.JSX.Element {
                           setFeedbackById((prev) => ({ ...prev, [req.id]: e.target.value }))
                         }
                         placeholder={t('admin.requests.feedbackPlaceholder')}
-                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                       />
                       <div className="flex gap-2">
                         <button
@@ -624,7 +625,7 @@ export function AdminPage(): React.JSX.Element {
             value={moderationQuery}
             onChange={(e) => setModerationQuery(e.target.value)}
             placeholder={t('admin.moderation.searchPlaceholder')}
-            className="w-full rounded-xl border border-slate-700 bg-[#111623] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none sm:max-w-md"
+            className="w-full rounded-xl border border-slate-700 bg-[#111623] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none sm:max-w-md"
           />
 
           {loading ? (
@@ -687,7 +688,7 @@ export function AdminPage(): React.JSX.Element {
                           setOrgReasonById((prev) => ({ ...prev, [org.id]: e.target.value }))
                         }
                         placeholder={t('admin.moderation.reasonPlaceholder')}
-                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                       />
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -794,7 +795,7 @@ export function AdminPage(): React.JSX.Element {
                                     }))
                                   }
                                   placeholder={t('admin.moderation.reasonPlaceholder')}
-                                  className="flex-1 rounded-lg border border-slate-700 bg-[#111623] px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                                  className="flex-1 rounded-lg border border-slate-700 bg-[#111623] px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                                 />
                                 <div className="flex flex-wrap gap-1.5">
                                   {rs.moderationStatus !== 'active' && (
@@ -884,7 +885,7 @@ export function AdminPage(): React.JSX.Element {
                                                 }))
                                               }
                                               placeholder={t('admin.moderation.reasonPlaceholder')}
-                                              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                                              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                                             />
                                             <button
                                               type="button"
@@ -969,7 +970,7 @@ export function AdminPage(): React.JSX.Element {
                         disabled={busyId === u.id}
                         value={u.platformRole}
                         onChange={(e) => void handleRoleChange(u.id, e.target.value as PlatformRole)}
-                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                       >
                         <option value="user">user</option>
                         <option value="reviewer">reviewer</option>
@@ -986,7 +987,7 @@ export function AdminPage(): React.JSX.Element {
                               setUserReasonById((prev) => ({ ...prev, [u.id]: e.target.value }))
                             }
                             placeholder={t('admin.moderation.reasonPlaceholder')}
-                            className="w-40 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                            className="w-40 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                           />
                           {isSuspended ? (
                             <button

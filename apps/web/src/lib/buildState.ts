@@ -23,6 +23,13 @@ import type { BalancingSelection } from './types';
 export const DRAFT_STORAGE_KEY = 'rbd:crafter:draft:v1';
 export const DEFAULT_KILLER_SLUG = 'the_trapper';
 
+/** The killer to open a ruleset with: one that may be played, so that nobody starts with a violation. */
+export function defaultKillerSlug(ruleset: AnyRuleset | null): string {
+  const playable = (slug: string) => getEntityRuleStatus(ruleset, 'killers', slug).status === 'allowed';
+  if (playable(DEFAULT_KILLER_SLUG)) return DEFAULT_KILLER_SLUG;
+  return Object.keys(getCatalog().killers).find(playable) ?? DEFAULT_KILLER_SLUG;
+}
+
 export interface StoredDraft {
   title: string;
   build: BuildLoadout;
@@ -66,16 +73,16 @@ function createSquad(
   return [0, 1, 2, 3].map((i) => normalizeSurvivorSlot(survivors[i]));
 }
 
-export function createInitialBuild(mode: BuildMode = 'solo_killer'): BuildLoadout {
+export function createInitialBuild(mode: BuildMode = 'solo_killer', killerSlug?: string): BuildLoadout {
   switch (mode) {
     case 'solo_killer':
-      return { mode, killer: createDefaultKillerSlot() };
+      return { mode, killer: createDefaultKillerSlot(killerSlug) };
     case 'solo_survivor':
       return { mode, againstKillerSlug: null, survivor: createEmptySurvivorSlot() };
     case 'survivor_squad':
       return { mode, againstKillerSlug: null, survivors: createSquad() };
     case 'full_squad':
-      return { mode, killer: createDefaultKillerSlot(), survivors: createSquad() };
+      return { mode, killer: createDefaultKillerSlot(killerSlug), survivors: createSquad() };
   }
 }
 
@@ -175,11 +182,27 @@ export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
   };
 }
 
-/** Changes the mode. `roster` brings back the players that the current mode doesn't show. */
+/**
+ * Swaps the killer the page chose by itself for one the ruleset allows. A killer with a loadout, or
+ * any other killer than `chosen`, is the player's own choice and stays, violation or not.
+ */
+export function replaceDefaultKiller(build: BuildLoadout, chosen: string, ruleset: AnyRuleset | null): BuildLoadout {
+  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') return build;
+  const { killer } = build;
+  const untouched = killer.killerSlug === chosen && ![...killer.perks, ...killer.addons, killer.offering].some(Boolean);
+  if (!untouched || getEntityRuleStatus(ruleset, 'killers', chosen).status === 'allowed') return build;
+  return { ...build, killer: { ...killer, killerSlug: defaultKillerSlug(ruleset) } };
+}
+
+/**
+ * Changes the mode. `roster` brings back the players that the current mode doesn't show, and
+ * `killerSlug` is the Killer when there was none.
+ */
 export function switchBuildMode(
   current: BuildLoadout,
   nextMode: BuildMode,
   roster: Roster = normalizeRoster(null),
+  killerSlug?: string,
 ): BuildLoadout {
   if (current.mode === nextMode) return current;
 
@@ -191,13 +214,13 @@ export function switchBuildMode(
 
   switch (nextMode) {
     case 'solo_killer':
-      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot() };
+      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(killerSlug) };
     case 'solo_survivor':
       return { mode: nextMode, againstKillerSlug, survivor: survivors[0]! };
     case 'survivor_squad':
       return { mode: nextMode, againstKillerSlug, survivors };
     case 'full_squad':
-      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(), survivors };
+      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(killerSlug), survivors };
   }
 }
 

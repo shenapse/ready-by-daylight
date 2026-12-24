@@ -83,7 +83,7 @@ export function AdminEventsPanel(): React.JSX.Element {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('admin.events.searchPlaceholder')}
-          className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+          className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
         />
         <button
           type="submit"
@@ -159,7 +159,7 @@ export function AdminEventsPanel(): React.JSX.Element {
                     value={reasonById[ev.id] ?? ''}
                     onChange={(e) => setReasonById((prev) => ({ ...prev, [ev.id]: e.target.value }))}
                     placeholder={t('admin.moderation.reasonPlaceholder')}
-                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                   />
                   <div className="flex flex-wrap gap-2">
                     <button

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { compareNames } from '@rbd/catalog';
 import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope, mutateComboRule } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
@@ -150,7 +151,7 @@ export function PerkCombosEditor({ category, slug }: { category: 'survivor_perks
   const killers = Object.values(ruleset.killers)
     .filter(({ status }) => status !== 'out_of_pool')
     .map(({ killerSlug }) => killerSlug)
-    .sort((a, b) => killerName(a).localeCompare(killerName(b), gameLocale))
+    .sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale))
     .map((killerSlug): MutationScope => ({ kind: 'killer', killerSlug }));
   const scopes: MutationScope[] = [{ kind: 'general' }, ...groups, ...killers];
   const scope = scopes.find((option) => scopeId(option) === chosen) ?? scopes[0]!;

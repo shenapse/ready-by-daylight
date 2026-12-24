@@ -104,7 +104,7 @@ export function TemporaryEventCard({
 
       {hidden && event.moderationReason && <p className="text-xs text-rose-200">{event.moderationReason}</p>}
       {event.hotfix && (
-        <div className="rounded-lg border border-rose-500/35 bg-rose-950/20 p-2.5 text-rose-100">
+        <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 p-2.5 text-amber-100">
           <HotfixSummary hotfix={event.hotfix} />
         </div>
       )}
@@ -118,7 +118,7 @@ export function TemporaryEventCard({
           </Link>
         )}
         {!archived && !hidden && (
-          <Button tone="danger" icon={Flame} disabled={!canWrite} onClick={() => setHotfixOpen(true)}>
+          <Button tone="attention" icon={Flame} disabled={!canWrite} onClick={() => setHotfixOpen(true)}>
             {t('hotfix.event.open')}
           </Button>
         )}
@@ -244,15 +244,15 @@ function EventSettings({
         />
       </label>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} className="accent-violet-500" />
+        <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
         {t('events.manager.hideGroups')}
       </label>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} className="accent-violet-500" />
+        <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} />
         {t('organizer.visibility.showNotesInCrafter')}
       </label>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} className="accent-violet-500" />
+        <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
         {t('organizer.visibility.allowDownload')}
       </label>
       <Button type="submit" tone="primary" busy={busy !== null} disabled={Object.keys(patch).length === 0}>

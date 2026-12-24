@@ -37,6 +37,7 @@ import { ProjectPage } from './pages/ProjectPage';
 import { ProjectPreviewPage } from './pages/ProjectPreviewPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
+import { SELECTED_SEGMENT } from './components/ui';
 
 const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
   en: 'English (EN)',
@@ -134,7 +135,7 @@ function AppShell(): React.JSX.Element {
                   to={item.to}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-rose-600/20 text-rose-200 ring-1 ring-rose-500/40'
+                      ? SELECTED_SEGMENT
                       : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
                   }`}
                 >
@@ -157,7 +158,7 @@ function AppShell(): React.JSX.Element {
                 type="button"
                 onClick={() => setLocale('en')}
                 className={`rounded-md px-2 py-1 transition ${
-                  locale === 'en' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                  locale === 'en' ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 EN
@@ -166,7 +167,7 @@ function AppShell(): React.JSX.Element {
                 type="button"
                 onClick={() => setLocale('ja')}
                 className={`rounded-md px-2 py-1 transition ${
-                  locale === 'ja' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                  locale === 'ja' ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 日本語
@@ -262,7 +263,7 @@ function AppShell(): React.JSX.Element {
                 key={item.to}
                 to={item.to}
                 className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-semibold transition ${
-                  active ? 'text-rose-400' : 'text-slate-400 hover:text-slate-200'
+                  active ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <Icon className="h-5 w-5" />

@@ -340,18 +340,10 @@ export function LoadoutCard({
   return (
     <section
       aria-label={heading}
-      className={`@container rounded-2xl border bg-[#111623] p-3 shadow-lg shadow-black/30 sm:p-4 ${
-        isKiller ? 'border-rose-500/25' : 'border-sky-500/25'
-      }`}
+      className="@container rounded-2xl border border-slate-800 bg-[#111623] p-3 shadow-lg shadow-black/30 sm:p-4"
     >
       <div className="mb-2.5 flex items-center gap-2 sm:mb-3">
-        <span
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
-            isKiller
-              ? 'border-rose-500/35 bg-rose-500/15 text-rose-400'
-              : 'border-sky-500/35 bg-sky-500/15 text-sky-400'
-          }`}
-        >
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800/70 text-slate-200">
           {isKiller ? <Skull className="h-4 w-4" /> : <User className="h-4 w-4" />}
         </span>
         <h3 className="mr-auto shrink-0 text-sm font-bold tracking-wide text-slate-100">

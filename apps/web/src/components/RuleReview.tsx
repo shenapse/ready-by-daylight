@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
+import { compareNames, getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import { type CompiledRuleset, RULE_CATEGORIES, type RuleCategory, type RuleStatus } from '@rbd/core';
 import { useI18n } from '../i18n';
 import { createSlugFilter } from '../lib/entitySearch';
-import { resolveRuleEntity } from '../lib/ruleCategories';
+import { DEFAULT_RULE_CATEGORY, resolveRuleEntity, sortRuleSlugs } from '../lib/ruleCategories';
 import { RuleChecks, StatusBadge } from './RuleChecks';
 import { ComboSection, PoolSection } from './RuleReviewSections';
 import { SearchInput } from './SearchInput';
+import { SELECTED_TAB } from './ui';
 
 type StatusFilter = 'restricted' | 'all' | RuleStatus;
 type Section = 'entities' | 'combos' | 'pool';
@@ -32,11 +33,11 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
           const entity = catalog.killers[killer.killerSlug];
           return { killer, name: entity ? resolveEntityName(entity, locale) : killer.killerSlug };
         })
-        .sort((a, b) => a.name.localeCompare(b.name, locale)),
+        .sort((a, b) => compareNames(a.name, b.name, locale)),
     [ruleset, catalog, locale],
   );
   const [killerSlug, setKillerSlug] = useState(killers[0]?.killer.killerSlug ?? '');
-  const [category, setCategory] = useState<RuleCategory>('survivor_perks');
+  const [category, setCategory] = useState<RuleCategory>(DEFAULT_RULE_CATEGORY);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('restricted');
   const [section, setSection] = useState<Section>('entities');
@@ -60,9 +61,9 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
     if (!killer) return [];
     const rules = killer.rules[category];
     const all: { slug: string; status: RuleStatus }[] = [
-      ...rules.banned.map((slug) => ({ slug, status: 'banned' as const })),
-      ...rules.outOfPool.map((slug) => ({ slug, status: 'out_of_pool' as const })),
-      ...rules.allowed.map((slug) => ({ slug, status: 'allowed' as const })),
+      ...sortRuleSlugs(category, rules.banned, locale).map((slug) => ({ slug, status: 'banned' as const })),
+      ...sortRuleSlugs(category, rules.outOfPool, locale).map((slug) => ({ slug, status: 'out_of_pool' as const })),
+      ...sortRuleSlugs(category, rules.allowed, locale).map((slug) => ({ slug, status: 'allowed' as const })),
     ];
     const matches = createSlugFilter(
       query,
@@ -97,7 +98,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
             onClick={() => setSection(option)}
             className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${
               section === option
-                ? 'border-sky-500 bg-sky-950/40 text-sky-100'
+                ? SELECTED_TAB
                 : 'border-slate-700 bg-slate-900/60 text-slate-300 hover:border-slate-500'
             }`}
           >

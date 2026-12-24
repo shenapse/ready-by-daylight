@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { chooseLanguage, nativeLanguageName } from '../lib/changelog';
 import { LanguageTabs, languageTabId } from './LanguageTabs';
 import { Markdown } from './Markdown';
+import { SELECTED_SEGMENT } from './ui';
 
 export interface ChangelogEditorProps {
   /** Markdown drafts keyed by locale; blank drafts are allowed while editing. */
@@ -97,7 +98,7 @@ export function ChangelogEditor({ value, onChange }: ChangelogEditorProps): Reac
               onClick={() => setPreviewing(isPreview)}
               className={`rounded-md px-2.5 py-1 font-semibold ${
                 previewing === isPreview
-                  ? 'bg-sky-600 text-white'
+                  ? SELECTED_SEGMENT
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >

@@ -22,6 +22,7 @@ import { EntityIcon } from './EntityIcon';
 import { EntityViewSwitch } from './EntityViewSwitch';
 import { IconButton } from './IconButton';
 import { SearchInput } from './SearchInput';
+import { SELECTED_TAB } from './ui';
 
 export type RuleListMode = 'banned' | 'allowed';
 
@@ -202,7 +203,7 @@ export function RuleCategoryPanel({
               onClick={() => onCategoryChange(cat)}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                 current === cat
-                  ? 'border-rose-500/80 bg-rose-600 text-white'
+                  ? SELECTED_TAB
                   : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:border-slate-600'
               }`}
             >
@@ -247,7 +248,7 @@ export function RuleCategoryPanel({
                 tooltip={`${label} (${t('explorer.killer.bannedCount', { count: bannedCount })})`}
                 className={`rounded-xl border p-1.5 transition ${
                   active
-                    ? 'border-sky-400 bg-sky-950/55 ring-2 ring-sky-400/40'
+                    ? SELECTED_TAB
                     : 'border-slate-800 bg-[#111623] opacity-65 hover:border-slate-600 hover:bg-[#161d2e] hover:opacity-100'
                 }`}
               >
@@ -278,7 +279,7 @@ export function RuleCategoryPanel({
             tooltip={`${t('common.all')} (${t('explorer.killer.bannedCount', { count: rules.banned.length })})`}
             className={`flex items-center justify-center rounded-xl border p-1.5 transition ${
               activeAddonItemType === 'all'
-                ? 'border-sky-400 bg-sky-950/55 text-sky-200 ring-2 ring-sky-400/40'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 opacity-65 hover:border-slate-600 hover:bg-[#161d2e] hover:opacity-100'
             }`}
           >

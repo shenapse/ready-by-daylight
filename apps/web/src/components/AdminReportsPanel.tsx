@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { getAdminReports, updateAdminReport } from '../lib/api';
 import { useApp } from '../lib/context';
 import type { AbuseReportStatus, AdminAbuseReportItem } from '../lib/types';
+import { SELECTED_TAB } from './ui';
 
 export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.Element {
   const { t } = useI18n();
@@ -54,7 +55,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
             onClick={() => setStatusFilter(st)}
             className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize ${
               statusFilter === st
-                ? 'border-rose-500 bg-rose-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -82,8 +83,8 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Flag className="h-4 w-4 text-rose-400" />
-                    <span className="rounded bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold uppercase text-rose-200">
+                    <Flag className="h-4 w-4 text-amber-400" />
+                    <span className="rounded bg-amber-950/60 px-2 py-0.5 text-[11px] font-bold uppercase text-amber-200">
                       {t(`report.reason.${rep.reasonCategory}`)}
                     </span>
                     <span className="font-mono text-xs text-sky-300">{rep.targetLabel}</span>
@@ -139,7 +140,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                     value={noteById[rep.id] ?? ''}
                     onChange={(e) => setNoteById((prev) => ({ ...prev, [rep.id]: e.target.value }))}
                     placeholder={t('admin.reports.notePlaceholder')}
-                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                   />
                   <div className="flex gap-2">
                     <button

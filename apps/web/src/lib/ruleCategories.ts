@@ -1,4 +1,5 @@
 import {
+  compareNames,
   getCatalog,
   ITEM_TYPES,
   resolveEntityName,
@@ -42,6 +43,9 @@ export const RULE_CATEGORY_INFO: Record<
   survivor_offerings: { entityCategory: 'offering', role: 'survivor' },
   killer_offerings: { entityCategory: 'offering', role: 'killer' },
 };
+
+/** What a page opens with: the first category, so the first tab is the selected one. */
+export const DEFAULT_RULE_CATEGORY: RuleCategory = RULE_CATEGORIES[0];
 
 /** Power add-ons belong to one killer, so they are only meaningful under Per-Killer Rules. */
 export const GENERAL_RULE_CATEGORIES: readonly RuleCategory[] = RULE_CATEGORIES.filter(
@@ -114,7 +118,10 @@ export function searchRules(
   const bannedSlugs = sortRuleSlugs(category, banned.filter(matches), locale);
   const allowedSlugs = sortRuleSlugs(category, allowed.filter(matches), locale);
   const combos = groups
-    .map(({ kind, combos }) => ({ kind, combos: combos.filter((c) => c.perks.some(matches)) }))
+    .map(({ kind, combos }) => ({
+      kind,
+      combos: sortCombos(category, combos.filter((combo) => combo.perks.some(matches)), locale),
+    }))
     .filter((group) => group.combos.length > 0);
   const comboCount = combos.reduce((sum, group) => sum + group.combos.length, 0);
   return {
@@ -124,15 +131,12 @@ export function searchRules(
   };
 }
 
-/** Sorts items, add-ons and offerings by item type (if any), rarity (highest first) and name. */
+/** Sorts by item type and rarity (highest first), as far as the category has them, then by name in `locale`. */
 export function sortRuleSlugs(
   category: RuleCategory,
   slugs: readonly string[],
   locale: string,
 ): string[] {
-  if (category === 'survivor_perks' || category === 'killer_perks') {
-    return [...slugs];
-  }
   return [...slugs].sort((slugA, slugB) => {
     const entityA = resolveRuleEntity(category, slugA);
     const entityB = resolveRuleEntity(category, slugB);
@@ -145,10 +149,28 @@ export function sortRuleSlugs(
     return (
       itemTypeRank(typeA) - itemTypeRank(typeB) ||
       compareRarityDesc(rarityA, rarityB) ||
-      nameA.localeCompare(nameB) ||
+      compareNames(nameA, nameB, locale) ||
       slugA.localeCompare(slugB)
     );
   });
+}
+
+/** Sorts the perks of each combo, then the combos by their first perk. */
+function sortCombos(category: RuleCategory, combos: readonly ComboRule[], locale: string): ComboRule[] {
+  const name = (slug: string) => {
+    const entity = resolveRuleEntity(category, slug);
+    return entity ? resolveEntityName(entity, locale) : slug;
+  };
+  return combos
+    .map((combo) => ({ ...combo, perks: sortRuleSlugs(category, combo.perks, locale) }))
+    .sort((a, b) => {
+      for (const [i, slug] of a.perks.entries()) {
+        const other = b.perks[i];
+        const order = other === undefined ? 1 : compareNames(name(slug), name(other), locale);
+        if (order !== 0) return order;
+      }
+      return a.perks.length - b.perks.length;
+    });
 }
 
 /** Groups items and item add-ons by item type; returns null for other categories. */

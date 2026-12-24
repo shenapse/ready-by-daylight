@@ -245,8 +245,8 @@ export function TemporaryEventsPanel(): React.JSX.Element {
             <label className="mb-1 block text-xs font-semibold text-slate-300">
               {t('events.manager.zipLabel')}
             </label>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-700 bg-[#0b0f19] px-4 py-4 text-xs text-slate-300 transition hover:border-violet-500/70">
-              <Upload className="h-4 w-4 text-violet-400" />
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-700 bg-[#0b0f19] px-4 py-4 text-xs text-slate-300 transition hover:border-sky-500/70">
+              <Upload className="h-4 w-4 text-sky-300" />
               <span>{stagedFileName || t('events.manager.zipPlaceholder')}</span>
               <input
                 type="file"
@@ -265,7 +265,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           <div>
             <label className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-300">
               <span>{t('events.manager.durationLabel')}</span>
-              <span className="font-mono text-violet-300">
+              <span className="font-mono text-slate-100">
                 {t('events.manager.durationDays', { days: durationDays })}
               </span>
             </label>
@@ -275,7 +275,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
               max={limits.maxDurationDays}
               value={durationDays}
               onChange={(e) => setDurationDays(Number(e.target.value))}
-              className="w-full accent-violet-500"
+              className="w-full"
             />
           </div>
 
@@ -284,7 +284,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
               type="checkbox"
               checked={hideGroups}
               onChange={(e) => setHideGroups(e.target.checked)}
-              className="h-4 w-4 rounded accent-violet-500"
+              className="h-4 w-4 rounded"
             />
             <span>{t('events.manager.hideGroups')}</span>
           </label>
@@ -294,7 +294,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
               type="checkbox"
               checked={allowDownload}
               onChange={(e) => setAllowDownload(e.target.checked)}
-              className="h-4 w-4 rounded accent-violet-500"
+              className="h-4 w-4 rounded"
             />
             <span>{t('organizer.visibility.allowDownload')}</span>
           </label>
@@ -303,7 +303,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         <button
           type="submit"
           disabled={creating || !stagedFiles || isSuspended || quotaReached || ineligible}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-violet-500 disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-sky-600 disabled:opacity-50"
         >
           {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
           <span>{t('events.manager.createButton')}</span>
@@ -324,7 +324,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
 
         <p className="text-[11px] text-slate-400">
           {t('events.manager.sandboxTip')}{' '}
-          <Link to="/sandbox" className="font-semibold text-violet-300 underline decoration-dotted">
+          <Link to="/sandbox" className="font-semibold text-sky-300 underline decoration-dotted">
             {t('nav.sandbox')}
           </Link>
         </p>
@@ -389,7 +389,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           />
           <div className="flex flex-wrap gap-2">
             <Button
-              tone="publish"
+              tone="primary"
               busy={busyEventId !== null}
               disabled={pendingHotfix.resolution === null}
               onClick={() =>

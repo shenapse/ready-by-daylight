@@ -40,10 +40,13 @@ import {
   resetSandboxSnapshot,
   sandboxExportMarkdownUrl,
 } from '../lib/api';
+import { defaultKillerSlug } from '../lib/buildState';
 import { downloadText } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { createSlugFilter } from '../lib/entitySearch';
 import { DEMO_EXAMPLE } from '../lib/demoSandbox';
+import { SELECTED_TAB } from '../components/ui';
+import { DEFAULT_RULE_CATEGORY } from '../lib/ruleCategories';
 
 type SandboxTab = 'diagnostics' | 'rules' | 'provenance' | 'diff' | 'mcp';
 type ProvenanceCategory = RuleCategory | 'maps';
@@ -53,7 +56,7 @@ const LAYER_BADGE: Record<RuleLayer, string> = {
   pool: 'border-sky-500/40 bg-sky-950/50 text-sky-300',
   general: 'border-violet-500/40 bg-violet-950/50 text-violet-300',
   group: 'border-amber-500/40 bg-amber-950/50 text-amber-300',
-  killer: 'border-rose-500/40 bg-rose-950/50 text-rose-300',
+  killer: 'border-teal-500/40 bg-teal-950/50 text-teal-300',
   hotfix: 'border-fuchsia-500/40 bg-fuchsia-950/50 text-fuchsia-300',
 };
 
@@ -127,8 +130,8 @@ export function SandboxStudioPage(): React.JSX.Element {
   const [fileContent, setFileContent] = useState<string>('');
   const [fileLoading, setFileLoading] = useState(false);
 
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
-  const [selectedCategory, setSelectedCategory] = useState<ProvenanceCategory>('survivor_perks');
+  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<ProvenanceCategory>(DEFAULT_RULE_CATEGORY);
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [provQuery, setProvQuery] = useState('');
@@ -180,8 +183,9 @@ export function SandboxStudioPage(): React.JSX.Element {
     };
   }, [sandbox.active, selectedFile, state?.updatedAt]);
 
-  const shownKiller = ruleset?.killers[selectedKillerSlug] ?? Object.values(ruleset?.killers ?? {})[0];
-  const shownKillerSlug = shownKiller?.killerSlug ?? selectedKillerSlug;
+  const wantedKillerSlug = selectedKillerSlug ?? defaultKillerSlug(ruleset);
+  const shownKiller = ruleset?.killers[wantedKillerSlug] ?? Object.values(ruleset?.killers ?? {})[0];
+  const shownKillerSlug = shownKiller?.killerSlug ?? wantedKillerSlug;
   const killerEntity = catalog.killers[shownKillerSlug];
   const selectedKillerName = killerEntity
     ? resolveEntityName(killerEntity, gameLocale)
@@ -339,7 +343,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
       <button
         type="button"
         onClick={() => void navigate({ to: '/workspace' })}
-        className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+        className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600"
       >
         {t('sandbox.mcp.openOrganizer')}
       </button>
@@ -408,7 +412,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                     setCraftTarget({ kind: 'sandbox' });
                     void navigate({ to: '/', search: {} });
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600"
                 >
                   <Wrench className="h-4 w-4" />
                   <span>{t('explorer.export.craftWithThis')}</span>
@@ -464,10 +468,10 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               )}
               {state.ok ? 'Compile OK' : 'Compile Failed'}
             </span>
-            <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-rose-300">
+            <span className={`rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono ${errorCount > 0 ? 'text-rose-300' : 'text-slate-300'}`}>
               {errorCount} Errors
             </span>
-            <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-amber-300">
+            <span className={`rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono ${warningCount > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
               {warningCount} Warnings
             </span>
             <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-slate-300">
@@ -567,7 +571,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
                 active
-                  ? 'border-emerald-500 bg-emerald-600 text-white'
+                  ? SELECTED_TAB
                   : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
               }`}
             >
@@ -689,7 +693,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               aria-haspopup="dialog"
               aria-label={`${t('explorer.killer.change')}: ${selectedKillerName}`}
               onClick={() => setKillerPickerOpen(true)}
-              className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-left text-xs text-slate-100 hover:border-rose-500/70"
+              className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-left text-xs text-slate-100 hover:border-sky-500/70"
             >
               <span className="truncate">{selectedKillerName}</span>
               <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />

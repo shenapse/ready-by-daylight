@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog } from '@rbd/catalog';
+import { compareNames, getCatalog } from '@rbd/catalog';
 import { entitiesOf, lookupEntity, type RuledCategory, type RuleStatus } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { createSlugFilter } from '../../lib/entitySearch';
@@ -11,6 +11,7 @@ import { usePreview } from './context';
 import { PerkCombosEditor } from './edit/ComboEditor';
 import { EntityRulesEditor } from './edit/RuleEditor';
 import { categoryLabel, ComboChips, comboLabel, EntityChip, entityCategoryOf, FoldedKillers, GroupChips, KillerChip, selectClass } from './parts';
+import { DEFAULT_RULE_CATEGORY } from '../../lib/ruleCategories';
 
 /** More than this many are not worth scrolling through: searching is quicker. */
 const LISTED = 200;
@@ -19,13 +20,13 @@ const LISTED = 200;
 export function EquipmentTab(): React.JSX.Element {
   const { t } = useI18n();
   const { search, go, gameLocale, nameOf } = usePreview();
-  const category: RuledCategory = search.category ?? 'survivor_perks';
+  const category: RuledCategory = search.category ?? DEFAULT_RULE_CATEGORY;
   const [query, setQuery] = useState('');
   const slugs = useMemo(
     () =>
       entitiesOf(getCatalog(), category === 'maps' ? 'map' : category)
         .map(({ slug }) => slug)
-        .sort((a, b) => nameOf(category, a).localeCompare(nameOf(category, b), gameLocale)),
+        .sort((a, b) => compareNames(nameOf(category, a), nameOf(category, b), gameLocale)),
     [category, nameOf, gameLocale],
   );
   const matches = createSlugFilter(query, entityCategoryOf(category), slugs, gameLocale);
@@ -93,7 +94,7 @@ function EntityRulings({ category, slug }: { category: RuledCategory; slug: stri
         (status === '' || row.status === status) &&
         (!changedOnly || !comparison || changed(row.killerSlug)),
     )
-    .sort((a, b) => killerName(a.killerSlug).localeCompare(killerName(b.killerSlug), gameLocale));
+    .sort((a, b) => compareNames(killerName(a.killerSlug), killerName(b.killerSlug), gameLocale));
   const count = (wanted: RuleStatus) => verdicts.filter((row) => row.status === wanted).length;
   return (
     <>

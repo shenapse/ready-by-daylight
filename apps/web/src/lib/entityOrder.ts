@@ -1,4 +1,4 @@
-import { ITEM_TYPES, type ItemType, type Rarity } from '@rbd/catalog';
+import { compareNames, ITEM_TYPES, type ItemType, type Rarity } from '@rbd/catalog';
 
 /** Higher rarities first; seasonal event items come after standard tiers. */
 const RARITY_RANK: Record<Rarity, number> = {
@@ -62,6 +62,7 @@ export interface OrderablePickerItem {
 export function sortPickerItems<T extends OrderablePickerItem>(
   items: readonly T[],
   hasSearchQuery: boolean,
+  locale: string,
 ): T[] {
   return [...items].sort((a, b) => {
     if (hasSearchQuery && b.score !== a.score) {
@@ -71,7 +72,7 @@ export function sortPickerItems<T extends OrderablePickerItem>(
       itemTypeRank(a.itemType) - itemTypeRank(b.itemType) ||
       (!hasSearchQuery ? STATUS_RANK[a.status] - STATUS_RANK[b.status] : 0) ||
       compareRarityDesc(a.rarity, b.rarity) ||
-      a.displayName.localeCompare(b.displayName) ||
+      compareNames(a.displayName, b.displayName, locale) ||
       a.slug.localeCompare(b.slug)
     );
   });

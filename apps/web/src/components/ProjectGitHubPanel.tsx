@@ -369,7 +369,7 @@ export function AutoPublishStep({
       {!canContinue && <p>{t('organizer.github.autoPublish.needsPushSync')}</p>}
       <div className="flex flex-wrap gap-2">
         <Button
-          tone={decision === 'continue' ? 'publish' : 'primary'}
+          tone="primary"
           icon={CheckCircle2}
           busy={busy === 'confirm'}
           disabled={busy !== null || decision === null || (decision === 'continue' && !canContinue)}
@@ -753,7 +753,7 @@ function LinkCard({
             </Button>
             {link.publishMode === 'release' && (
               <Button
-                tone="publish"
+                tone="primary"
                 icon={Send}
                 busy={busy === 'release'}
                 disabled={busy !== null || !link.enabled || !allowed}

@@ -32,7 +32,7 @@ import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../co
 import { PublicationReviewPanel } from '../components/PublicationReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { TemporaryEventCard } from '../components/TemporaryEventCard';
-import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, ZipButton } from '../components/ui';
+import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, SELECTED_TAB, ZipButton } from '../components/ui';
 import { useI18n } from '../i18n';
 import {
   ApiClientError,
@@ -255,7 +255,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
             onClick={() => setTab(id)}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
               tab === id
-                ? 'border-sky-500 bg-sky-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
             }`}
           >

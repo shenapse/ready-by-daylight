@@ -258,15 +258,15 @@ export function ProjectPublishPanel({
                   max={30}
                   value={durationDays}
                   onChange={(e) => setDurationDays(Number(e.target.value))}
-                  className="mt-1 block w-full accent-violet-500 sm:max-w-md"
+                  className="mt-1 block w-full sm:max-w-md"
                 />
               </label>
               <label className="flex items-center gap-2">
-                <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} className="accent-violet-500" />
+                <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
                 {t('events.manager.hideGroups')}
               </label>
               <label className="flex items-center gap-2">
-                <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} className="accent-violet-500" />
+                <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
                 {t('organizer.visibility.allowDownload')}
               </label>
             </div>
@@ -278,7 +278,7 @@ export function ProjectPublishPanel({
             </p>
           )}
           <Button
-            tone="publish"
+            tone="primary"
             icon={Send}
             busy={busy === 'publish'}
             disabled={

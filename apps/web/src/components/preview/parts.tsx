@@ -1,5 +1,5 @@
 import React from 'react';
-import { getCatalog, type EntityCategory } from '@rbd/catalog';
+import { compareNames, getCatalog, type EntityCategory } from '@rbd/catalog';
 import {
   type AuthoredRestriction,
   COMBO_CATEGORIES,
@@ -19,6 +19,7 @@ import { ColorBadge } from '../ColorBadge';
 import { EntityIcon } from '../EntityIcon';
 import { IconButton } from '../IconButton';
 import { usePreview } from './context';
+import { SELECTED_SEGMENT } from '../ui';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -368,7 +369,7 @@ export function Segmented<T extends string>({
           disabled={option.disabled}
           onClick={() => onChange(option.value)}
           className={`rounded-lg px-2.5 py-1 font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-            option.value === value ? 'bg-sky-600/30 text-sky-100 ring-1 ring-sky-500/50' : 'text-slate-400 enabled:hover:text-slate-100'
+            option.value === value ? SELECTED_SEGMENT : 'text-slate-400 enabled:hover:text-slate-100'
           }`}
         >
           {option.label}
@@ -388,7 +389,7 @@ export function KillerSelect({ value, onChange, label, placeholder }: { value: s
   const killers = Object.values(ruleset.killers)
     .filter(({ killerSlug, status }) => status !== 'out_of_pool' || killerSlug === value)
     .map((killer) => ({ killer, name: killerName(killer.killerSlug) }))
-    .sort((a, b) => a.name.localeCompare(b.name, gameLocale));
+    .sort((a, b) => compareNames(a.name, b.name, gameLocale));
   return (
     <select aria-label={label} value={value} onChange={(e) => e.target.value && onChange(e.target.value)} className={selectClass}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}

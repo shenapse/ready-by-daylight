@@ -359,7 +359,7 @@ export function RulesetDiffView({
                 </span>
                 <span className="flex items-center gap-1.5 font-mono">
                   <span className="text-slate-400">{ac.from}</span>
-                  <ArrowRight className="h-3 w-3 text-rose-400" />
+                  <ArrowRight className="h-3 w-3 text-slate-400" />
                   <span className={ac.to === 'allowed' ? 'text-emerald-300' : 'text-rose-300'}>
                     {ac.to}
                   </span>
@@ -373,7 +373,7 @@ export function RulesetDiffView({
       {/* General baseline changes */}
       {hasGeneralChanges && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-violet-400">
+          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">
             General Rules Baseline
           </h4>
           {diff.general.notes && (
@@ -388,7 +388,7 @@ export function RulesetDiffView({
       {/* Per-killer effective diffs */}
       {diff.killers.length > 0 && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
-          <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-400">
+          <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
             <RefreshCw className="h-3.5 w-3.5" />
             Affected Killers ({diff.killers.length})
           </h4>

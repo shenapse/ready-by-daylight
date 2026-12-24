@@ -71,7 +71,7 @@ function CallToAction(): React.JSX.Element {
       <div className="flex flex-wrap justify-center gap-2.5">
         <Link
           to="/sandbox"
-          className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-violet-500"
+          className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-sky-600"
         >
           <FlaskConical className="h-4 w-4" />
           <span>{t('organizerGuide.ctaSandbox')}</span>
@@ -102,7 +102,7 @@ export function OrganizerGuide(): React.JSX.Element {
     <div className="mx-auto max-w-5xl space-y-8">
       {/* Hero */}
       <section className="rounded-2xl border border-slate-800 bg-gradient-to-b from-[#161b2b] to-[#111623] px-5 py-8 text-center shadow-xl shadow-black/40 sm:px-10">
-        <p className="text-xs font-bold uppercase tracking-wider text-rose-400">
+        <p className="text-xs font-bold uppercase tracking-wider text-sky-300">
           {t('organizerGuide.eyebrow')}
         </p>
         <h1 className="mt-2 text-xl font-black text-white sm:text-2xl">{t('organizerGuide.title')}</h1>
@@ -121,7 +121,7 @@ export function OrganizerGuide(): React.JSX.Element {
           {STEPS.map(({ key, icon: Icon }, index) => (
             <li key={key} className="rounded-2xl border border-slate-800 bg-[#111623] p-4">
               <div className="mb-2 flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-600/25 text-xs font-bold text-rose-300">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-700 text-xs font-bold text-slate-100">
                   {index + 1}
                 </span>
                 <Icon className="h-4 w-4 text-slate-400" aria-hidden="true" />
@@ -149,7 +149,7 @@ export function OrganizerGuide(): React.JSX.Element {
         </div>
         <Link
           to="/sandbox"
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-violet-300 underline decoration-dotted hover:text-white"
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline decoration-dotted hover:text-white"
         >
           <FlaskConical className="h-3.5 w-3.5" />
           {t('organizerGuide.yamlTry')}
@@ -200,7 +200,7 @@ export function OrganizerGuide(): React.JSX.Element {
         <section className="rounded-2xl border border-slate-800 bg-[#111623] p-5">
           <SectionHeading>
             <span className="inline-flex items-center gap-2">
-              <Bot className="h-5 w-5 text-violet-400" aria-hidden="true" />
+              <Bot className="h-5 w-5 text-sky-400" aria-hidden="true" />
               {t('organizerGuide.llmHeading')}
             </span>
           </SectionHeading>

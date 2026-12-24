@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import type { LocalizedText } from '@rbd/catalog';
+import { compareNames, type LocalizedText } from '@rbd/catalog';
 import { entitiesOf, type ExceptionTarget, type MutationScope, type RuledCategory, type RuleException } from '@rbd/core';
 import { Languages, X } from 'lucide-react';
 import { useI18n } from '../../../i18n';
@@ -8,7 +8,7 @@ import { createSlugFilter } from '../../../lib/entitySearch';
 import { blockedGroups } from '../../../lib/projectPreview';
 import { EntityIcon } from '../../EntityIcon';
 import { SearchInput } from '../../SearchInput';
-import { Button, inputClass } from '../../ui';
+import { Button, inputClass, SELECTED_TAB } from '../../ui';
 import { usePreview } from '../context';
 import { EntityChip, entityCategoryOf, selectClass } from '../parts';
 
@@ -18,7 +18,7 @@ const LANGUAGES = ['en', 'ja'];
 
 export const chipToggleClass = (pressed: boolean): string =>
   `rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-    pressed ? 'border-sky-500 bg-sky-600/30 text-sky-50' : 'border-slate-700 bg-[#0b0f19] text-slate-300 enabled:hover:border-slate-500'
+    pressed ? SELECTED_TAB : 'border-slate-700 bg-[#0b0f19] text-slate-300 enabled:hover:border-slate-500'
   }`;
 
 export function useScopeLabel(): (scope: MutationScope) => string {
@@ -110,7 +110,7 @@ export function TargetSelect({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { killerName, groupName, gameLocale } = usePreview();
-  const byName = [...killers].sort((a, b) => killerName(a).localeCompare(killerName(b), gameLocale));
+  const byName = [...killers].sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale));
   return (
     <select
       aria-label={label}

@@ -47,7 +47,7 @@ import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
 import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
-import { buttonClass, Loading, Panel } from '../components/ui';
+import { buttonClass, Loading, Panel, SELECTED_TAB } from '../components/ui';
 import { ProjectListItem } from './WorkspacePage';
 import { useI18n } from '../i18n';
 import {
@@ -641,7 +641,7 @@ export function OrganizerPage(): React.JSX.Element {
               className="h-10 w-10 rounded-full border border-slate-700"
             />
           ) : (
-            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-rose-500/40 bg-rose-950/50 text-sm font-bold text-rose-300">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-600 bg-slate-800 text-sm font-bold text-slate-200">
               {auth.user.username.slice(0, 2).toUpperCase()}
             </div>
           )}
@@ -672,7 +672,7 @@ export function OrganizerPage(): React.JSX.Element {
           <button
             type="button"
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-rose-500/60"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>{t('organizer.logout')}</span>
@@ -706,7 +706,7 @@ export function OrganizerPage(): React.JSX.Element {
         <button
           type="submit"
           disabled={acceptingInvite || !inviteTokenInput.trim()}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
         >
           {acceptingInvite ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
           <span>{t('organizer.invites.acceptButton')}</span>
@@ -720,7 +720,7 @@ export function OrganizerPage(): React.JSX.Element {
           onClick={() => setSelectedView('__events__')}
           className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition sm:text-sm ${
             selectedView === '__events__'
-              ? 'border-violet-500 bg-violet-600 text-white'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
           }`}
         >
@@ -735,7 +735,7 @@ export function OrganizerPage(): React.JSX.Element {
             onClick={() => setSelectedView(m.orgSlug)}
             className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition sm:text-sm ${
               selectedView === m.orgSlug
-                ? 'border-rose-500 bg-rose-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
             }`}
           >
@@ -752,7 +752,7 @@ export function OrganizerPage(): React.JSX.Element {
           onClick={() => setSelectedView('__register__')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition sm:text-sm ${
             selectedView === '__register__'
-              ? 'border-rose-500 bg-rose-600 text-white'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
           }`}
         >
@@ -902,7 +902,7 @@ export function OrganizerPage(): React.JSX.Element {
                 submittingReq ||
                 (reqForm.representativeMethod === 'discord_guild' && !reqForm.verificationId)
               }
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
             >
               {submittingReq ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               <span>{t('organizer.register.submit')}</span>
@@ -1001,7 +1001,7 @@ export function OrganizerPage(): React.JSX.Element {
                       onClick={() => setOrgTab(tab.id)}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
                         active
-                          ? 'border-sky-500 bg-sky-600 text-white'
+                          ? SELECTED_TAB
                           : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
                       }`}
                     >
@@ -1111,7 +1111,7 @@ export function OrganizerPage(): React.JSX.Element {
                         }
                         title={publishReviewReady ? undefined : t('review.required')}
                         onClick={() => void handlePublishBundle()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
                       >
                         {publishing ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -1191,7 +1191,7 @@ export function OrganizerPage(): React.JSX.Element {
                         const file = e.target.files?.[0];
                         if (file) void handleBbdJsonSelect(file);
                       }}
-                      className="w-full rounded-xl border border-dashed border-slate-700 bg-[#0b0f19] p-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-600/80 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
+                      className="w-full rounded-xl border border-dashed border-slate-700 bg-[#0b0f19] p-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-sky-700 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
                     />
 
                     {bbdError && (
@@ -1216,7 +1216,7 @@ export function OrganizerPage(): React.JSX.Element {
                           <button
                             type="button"
                             onClick={handleDownloadBbdZip}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-600"
                           >
                             <Download className="h-3.5 w-3.5" />
                             {t('organizer.bbd.downloadZip')}
@@ -1242,11 +1242,11 @@ export function OrganizerPage(): React.JSX.Element {
 
               {/* TAB 2: EMERGENCY QUICK HOTFIX */}
               {orgTab === 'hotfix' && (
-                <div className="space-y-4 rounded-2xl border border-rose-500/30 bg-[#111623] p-5">
+                <div className="space-y-4 rounded-2xl border border-amber-500/30 bg-[#111623] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="flex items-center gap-2 text-base font-bold text-slate-100">
-                        <Flame className="h-5 w-5 text-rose-400" />
+                        <Flame className="h-5 w-5 text-amber-400" />
                         {t('organizer.hotfix.heading')}
                       </h2>
                       <p className="mt-0.5 text-xs text-slate-400">
@@ -1292,7 +1292,7 @@ export function OrganizerPage(): React.JSX.Element {
                     type="button"
                     disabled={applyingHotfix || !hotfixRulesetSlug || !hotfixBansAnything(hotfixOverlay)}
                     onClick={() => void handleApplyHotfix()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
                   >
                     {applyingHotfix ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -1372,7 +1372,7 @@ export function OrganizerPage(): React.JSX.Element {
                             onChange={(e) =>
                               setVisPolicy((prev) => ({ ...prev, [field]: e.target.checked }))
                             }
-                            className="h-4 w-4 rounded accent-rose-500"
+                            className="h-4 w-4 rounded"
                           />
                           <span>{label}</span>
                         </label>
@@ -1383,7 +1383,7 @@ export function OrganizerPage(): React.JSX.Element {
                           type="checkbox"
                           checked={visListed}
                           onChange={(e) => setVisListed(e.target.checked)}
-                          className="h-4 w-4 rounded accent-rose-500"
+                          className="h-4 w-4 rounded"
                         />
                         <span>{t('organizer.visibility.isListed')}</span>
                       </label>
@@ -1423,7 +1423,6 @@ export function OrganizerPage(): React.JSX.Element {
                               name="lifecycleMode"
                               checked={visLifecycleMode === 'permanent'}
                               onChange={() => setVisLifecycleMode('permanent')}
-                              className="accent-rose-500"
                             />
                             <span>{t('organizer.lifecycle.permanent')}</span>
                           </label>
@@ -1433,7 +1432,6 @@ export function OrganizerPage(): React.JSX.Element {
                               name="lifecycleMode"
                               checked={visLifecycleMode === 'event'}
                               onChange={() => setVisLifecycleMode('event')}
-                              className="accent-rose-500"
                             />
                             <span>{t('organizer.lifecycle.event')}</span>
                           </label>
@@ -1448,7 +1446,7 @@ export function OrganizerPage(): React.JSX.Element {
                               type="datetime-local"
                               value={visEndsAtInput}
                               onChange={(e) => setVisEndsAtInput(e.target.value)}
-                              className="w-full rounded-lg border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100 focus:border-rose-500/70 focus:outline-none"
+                              className="w-full rounded-lg border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                             />
                             <p className="mt-1 text-[11px] text-slate-400">
                               {t('organizer.lifecycle.endsAtHelp')}
@@ -1473,7 +1471,7 @@ export function OrganizerPage(): React.JSX.Element {
                         type="button"
                         disabled={savingVis || !visRulesetSlug}
                         onClick={() => void handleSaveVisibility()}
-                        className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                        className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
                       >
                         {savingVis && <Loader2 className="h-4 w-4 animate-spin" />}
                         <span>{t('organizer.visibility.save')}</span>
@@ -1663,7 +1661,7 @@ export function OrganizerPage(): React.JSX.Element {
                           <button
                             type="submit"
                             disabled={creatingInvite}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-500"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-600"
                           >
                             <Link2 className="h-3.5 w-3.5" />
                             <span>{t('organizer.invites.create')}</span>
@@ -1687,7 +1685,7 @@ export function OrganizerPage(): React.JSX.Element {
                                   void navigator.clipboard.writeText(createdInviteUrl);
                                   showToast(t('common.copied'), 'success');
                                 }}
-                                className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                                className="rounded-lg bg-sky-700 px-2.5 py-1 font-semibold text-white hover:bg-sky-600"
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </button>

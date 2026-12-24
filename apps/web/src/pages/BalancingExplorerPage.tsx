@@ -51,6 +51,7 @@ import type {
   PublicRulesetDetailResponse,
   RulesetEffectiveStatus,
 } from '../lib/types';
+import { SELECTED_SEGMENT } from '../components/ui';
 
 /** The unpublished version a preview link shows. */
 interface PreviewDetail {
@@ -485,7 +486,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <BookOpen className="h-5 w-5 text-rose-400" />
+              <BookOpen className="h-5 w-5 text-sky-300" />
               <h1 className="text-lg font-bold text-slate-100 sm:text-xl">
                 {t('explorer.title')}
               </h1>
@@ -528,7 +529,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     onClick={() => setStatusFilter('active')}
                     className={`rounded-lg px-2.5 py-1 font-semibold transition ${
                       statusFilter === 'active'
-                        ? 'bg-rose-600/25 text-rose-200 ring-1 ring-rose-500/40'
+                        ? SELECTED_SEGMENT
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -539,7 +540,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                     onClick={() => setStatusFilter('archived')}
                     className={`rounded-lg px-2.5 py-1 font-semibold transition ${
                       statusFilter === 'archived'
-                        ? 'bg-amber-600/25 text-amber-200 ring-1 ring-amber-500/40'
+                        ? SELECTED_SEGMENT
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -583,7 +584,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                 aria-label={t('explorer.selectRuleset')}
                 value={sourceKey}
                 onChange={(e) => handleSourceChange(e.target.value)}
-                className="flex-1 rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-rose-500/70 focus:outline-none"
+                className="flex-1 rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
               >
                 {sandbox.state?.ruleset && (
                   <option value="sandbox">
@@ -683,7 +684,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                       nextTag,
                     );
                   }}
-                  className="rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100 focus:border-rose-500/70 focus:outline-none sm:w-36"
+                  className="rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none sm:w-36"
                 >
                   {publicDetail.versions.map((v) => (
                     <option key={v.versionTag} value={v.versionTag}>
@@ -701,7 +702,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
               type="button"
               disabled={!activeRuleset}
               onClick={handleCraftWithThis}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50 sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:opacity-50 sm:text-sm"
             >
               <Wrench className="h-4 w-4" />
               <span>{t('explorer.export.craftWithThis')}</span>
@@ -725,7 +726,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => setReportModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/60 hover:text-rose-200"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
                 >
                   <Flag className="h-3.5 w-3.5" />
                   <span>{t('report.button')}</span>
@@ -826,9 +827,9 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
         {/* Active hotfix notice */}
         {activeRuleset?.hotfix && (
-          <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-950/25 px-3.5 py-2 text-xs text-rose-200">
-            <span className="font-bold uppercase tracking-wider text-rose-400">Hotfix Active: </span>
-            {activeRuleset.hotfix.reason || 'Emergency balance overlay applied.'}
+          <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-950/25 px-3.5 py-2 text-xs text-amber-100">
+            <span className="font-bold text-amber-300">{t('hotfix.live')}</span>
+            {activeRuleset.hotfix.reason && <span className="ml-2">{activeRuleset.hotfix.reason}</span>}
           </div>
         )}
       </section>

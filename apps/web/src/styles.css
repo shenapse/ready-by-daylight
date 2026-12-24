@@ -6,6 +6,7 @@
 @layer base {
   :root {
     color-scheme: dark;
+    accent-color: var(--color-sky-500);
   }
 
   html,

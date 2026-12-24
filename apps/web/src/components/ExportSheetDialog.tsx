@@ -101,7 +101,7 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
         type="checkbox"
         checked={display[key]}
         onChange={(e) => change({ [key]: e.target.checked })}
-        className="h-4 w-4 cursor-pointer accent-rose-500"
+        className="h-4 w-4 cursor-pointer"
       />
       {label}
     </label>
@@ -204,7 +204,7 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
               type="button"
               disabled={!isCurrent || failed}
               onClick={download}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60 sm:text-sm"
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:opacity-60 sm:text-sm"
             >
               <Download className="h-4 w-4" />
               {t('crafter.export.download')}

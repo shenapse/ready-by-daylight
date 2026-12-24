@@ -134,7 +134,7 @@ export function SlotPickerModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-rose-500"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-sky-600"
               >
                 <Check className="h-4 w-4" />
                 {t('crafter.picker.done')}
@@ -242,7 +242,7 @@ function PickerList({
           : ('allowed' as const),
       }));
 
-    return sortPickerItems(enriched, query.trim() !== '');
+    return sortPickerItems(enriched, query.trim() !== '', gameLocale);
   }, [
     query,
     category,
@@ -394,7 +394,7 @@ function PickerList({
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t('crafter.picker.searchPlaceholder')}
             placeholder={t('crafter.picker.searchPlaceholder')}
-            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none focus:ring-2 focus:ring-rose-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
@@ -417,7 +417,7 @@ function PickerList({
               type="checkbox"
               checked={hideBanned}
               onChange={(e) => onToggleHideBanned(e.target.checked)}
-              className="h-3.5 w-3.5 accent-rose-500"
+              className="h-3.5 w-3.5"
             />
             <EyeOff className="h-3.5 w-3.5 text-slate-400 max-sm:hidden" />
             <span>{t('crafter.actions.hideBanned')}</span>

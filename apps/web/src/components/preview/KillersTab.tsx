@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { resolveLocalizedText } from '@rbd/catalog';
+import { compareNames, resolveLocalizedText } from '@rbd/catalog';
 import {
   type CompiledKiller,
   killerDelta,
@@ -28,6 +28,7 @@ import { KillerEditor } from './edit/KillerEditor';
 import { useRuleEdits } from './edit/RuleEditor';
 import { categoryLabel, EntityChip, entityCategoryOf, GroupChips, KillerSelect, Segmented, selectClass, useLimitLabel } from './parts';
 import { HealthCard } from './HealthTab';
+import { DEFAULT_RULE_CATEGORY, sortRuleSlugs } from '../../lib/ruleCategories';
 
 export interface KillersTabProps {
   build: TestBuild;
@@ -162,18 +163,23 @@ type Filter = 'restricted' | 'changed' | 'own' | 'all' | RuleStatus;
 
 function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDifferences }): React.JSX.Element {
   const { t } = useI18n();
-  const { search, go, changes, comparison, killerName, groupName, gameLocale, editing } = usePreview();
-  const category: RuledCategory = search.category ?? 'survivor_perks';
+  const { search, go, changes, comparison, killerName, groupName, nameOf, gameLocale, editing } = usePreview();
+  const category: RuledCategory = search.category ?? DEFAULT_RULE_CATEGORY;
   const [filter, setFilter] = useState<Filter>('restricted');
   const [query, setQuery] = useState('');
   const rules = category === 'maps' ? killer.maps : killer.rules[category];
   const own = useMemo(() => new Set(delta.entities.filter((difference) => difference.category === category).map(({ slug }) => slug)), [delta, category]);
   const changed = (slug: string) => changedStatus(changes, killer.killerSlug, category, slug) !== undefined;
 
+  const sorted = (slugs: readonly string[]) =>
+    category === 'maps'
+      ? [...slugs].sort((a, b) => compareNames(nameOf(category, a), nameOf(category, b), gameLocale))
+      : sortRuleSlugs(category, slugs, gameLocale);
+
   const all = [
-    ...rules.banned.map((slug) => ({ slug, status: 'banned' as const })),
-    ...rules.outOfPool.map((slug) => ({ slug, status: 'out_of_pool' as const })),
-    ...rules.allowed.map((slug) => ({ slug, status: 'allowed' as const })),
+    ...sorted(rules.banned).map((slug) => ({ slug, status: 'banned' as const })),
+    ...sorted(rules.outOfPool).map((slug) => ({ slug, status: 'out_of_pool' as const })),
+    ...sorted(rules.allowed).map((slug) => ({ slug, status: 'allowed' as const })),
   ];
   const matches = createSlugFilter(query, entityCategoryOf(category), all.map(({ slug }) => slug), gameLocale);
   const activeFilter = filter === 'changed' && !comparison ? 'restricted' : filter;

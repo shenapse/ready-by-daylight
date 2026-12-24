@@ -38,6 +38,8 @@ import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../li
 import {
   buildBalancingContext,
   createInitialBuild,
+  DEFAULT_KILLER_SLUG,
+  defaultKillerSlug,
   describeViolationSource,
   getDemoRuleset,
   getSlotViolations,
@@ -46,6 +48,7 @@ import {
   normalizeBuild,
   normalizeRoster,
   openBuild,
+  replaceDefaultKiller,
   saveDraftToStorage,
   switchBuildMode,
   updateRoster,
@@ -90,6 +93,7 @@ import type {
   PublicRulesetDetailResponse,
   RulesetEffectiveStatus,
 } from '../lib/types';
+import { SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
 const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
   { mode: 'solo_killer', icon: Skull },
@@ -397,6 +401,15 @@ export function BuildCrafterPage(): React.JSX.Element {
     return null;
   }, [selection, sandbox.state?.ruleset, publicDetail, eventDetail]);
 
+  // Another ruleset may not allow the killer that the page itself started with.
+  const defaultKillerRef = useRef<string | null>(DEFAULT_KILLER_SLUG);
+  useEffect(() => {
+    if (!activeRuleset) return;
+    const chosen = defaultKillerRef.current;
+    defaultKillerRef.current = defaultKillerSlug(activeRuleset);
+    if (chosen) setBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
+  }, [activeRuleset]);
+
   // Real-time <1ms validation
   const validation = useMemo(
     () => validateBuild(build, activeRuleset, catalog, { locale: gameLocale }),
@@ -496,6 +509,8 @@ export function BuildCrafterPage(): React.JSX.Element {
         }
         // Don't mix the previous team into the imported one.
         const opened = openBuild(normalizeBuild(metadata.build), normalizeRoster(null));
+        // The killer of a shared sheet is part of it, whatever its ruleset says.
+        defaultKillerRef.current = null;
         setBuild(opened.build);
         setRoster(opened.roster);
         setActiveSlot(null);
@@ -670,8 +685,8 @@ export function BuildCrafterPage(): React.JSX.Element {
       {/* Drag-and-drop full-screen overlay */}
       {isDraggingFile && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-xs">
-          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-rose-500/80 bg-[#111623] px-10 py-8 text-center shadow-2xl">
-            <FileImage className="h-12 w-12 text-rose-400" />
+          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-sky-500/80 bg-[#111623] px-10 py-8 text-center shadow-2xl">
+            <FileImage className="h-12 w-12 text-sky-300" />
             <p className="text-lg font-bold text-white">{t('crafter.actions.importPng')}</p>
             <p className="text-sm text-slate-400">{t('crafter.actions.dropHint')}</p>
           </div>
@@ -691,12 +706,12 @@ export function BuildCrafterPage(): React.JSX.Element {
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
-                    setBuild(switchBuildMode(build, mode, roster));
+                    setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
                     setRoster(updateRoster(roster, build));
                   }}
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm ${
                     active
-                      ? 'bg-rose-600 text-white shadow-sm shadow-rose-950/70'
+                      ? SELECTED_SEGMENT
                       : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
@@ -712,7 +727,7 @@ export function BuildCrafterPage(): React.JSX.Element {
             <button
               type="button"
               onClick={() => setIsExportOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 sm:text-sm"
+              className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 sm:text-sm"
             >
               <Download className="h-4 w-4" />
               <span>{t('crafter.actions.exportPng')}</span>
@@ -741,7 +756,7 @@ export function BuildCrafterPage(): React.JSX.Element {
             <button
               type="button"
               onClick={() => {
-                setBuild(createInitialBuild(build.mode));
+                setBuild(createInitialBuild(build.mode, defaultKillerSlug(activeRuleset)));
                 setTitle('');
               }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-slate-600 hover:text-slate-100 sm:text-sm"
@@ -771,7 +786,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                       onClick={() => setStatusFilter('active')}
                       className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
                         statusFilter === 'active'
-                          ? 'bg-rose-600/25 text-rose-200'
+                          ? SELECTED_SEGMENT
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -782,7 +797,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                       onClick={() => setStatusFilter('archived')}
                       className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
                         statusFilter === 'archived'
-                          ? 'bg-amber-600/25 text-amber-200'
+                          ? SELECTED_SEGMENT
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -817,7 +832,7 @@ export function BuildCrafterPage(): React.JSX.Element {
               <select
                 value={selectValue}
                 onChange={(e) => handleRulesetChange(e.target.value)}
-                className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-rose-500/70 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
               >
                 {pending && <option value="pending">{t('crafter.balancing.pending')}</option>}
                 <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
@@ -907,7 +922,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                       e.target.value,
                     )
                   }
-                  className="w-28 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2.5 py-2 font-mono text-xs text-slate-100 focus:border-rose-500/70 focus:outline-none"
+                  className="w-28 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2.5 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                 >
                   {publicDetail.versions.map((v) => (
                     <option key={v.versionTag} value={v.versionTag}>
@@ -928,7 +943,7 @@ export function BuildCrafterPage(): React.JSX.Element {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t('crafter.buildTitlePlaceholder')}
-              className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -1085,7 +1100,7 @@ export function BuildCrafterPage(): React.JSX.Element {
               onClick={toggleSwap}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                 swap.active
-                  ? 'border-sky-500/70 bg-sky-900/60 text-sky-100'
+                  ? SELECTED_TAB
                   : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:text-white'
               }`}
             >

@@ -41,9 +41,10 @@ import { KillersTab } from '../components/preview/KillersTab';
 import { OverviewTab } from '../components/preview/OverviewTab';
 import { Segmented, selectClass } from '../components/preview/parts';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
-import { Badge, Button, Loading, Notice, Panel } from '../components/ui';
+import { Badge, Button, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { useI18n } from '../i18n';
 import { compareProject, getProject, getProjectPreview } from '../lib/api';
+import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
@@ -208,6 +209,13 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   }, [base, loading, loadedBase, fetchComparison, preview, load, t]);
 
   // --- Editing ---------------------------------------------------------------------
+
+  // The killer that the build check starts with has to be one the rules allow.
+  const loadedRuleset = preview?.ruleset ?? null;
+  useEffect(() => {
+    if (!loadedRuleset) return;
+    setBuild((current) => ({ ...current, build: replaceDefaultKiller(current.build, DEFAULT_KILLER_SLUG, loadedRuleset) }));
+  }, [loadedRuleset]);
 
   const loadedProject = loaded?.project ?? null;
   const blocker = loadedProject && editBlocker(loadedProject, auth);
@@ -557,7 +565,7 @@ function TabBar({ tab }: { tab: PreviewTab }): React.JSX.Element {
             aria-current={id === tab ? 'page' : undefined}
             onClick={() => go.select({ tab: id === 'overview' ? undefined : id })}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              id === tab ? 'border-sky-500 bg-sky-600/30 text-sky-50' : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
+              id === tab ? SELECTED_TAB : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
             }`}
           >
             <Icon className="h-4 w-4" />
@@ -581,8 +589,10 @@ function PlayerView({ build, onBuild }: { build: TestBuild; onBuild: (build: Tes
   const state = {
     ...local,
     selectedKillerSlug: killer ?? local.selectedKillerSlug,
-    setSelectedKillerSlug: (next: React.SetStateAction<string>) =>
-      go.select({ killer: typeof next === 'function' ? next(killer ?? local.selectedKillerSlug) : next }),
+    setSelectedKillerSlug: (next: React.SetStateAction<string | null>) =>
+      go.select({
+        killer: (typeof next === 'function' ? next(killer ?? local.selectedKillerSlug) : next) ?? undefined,
+      }),
   };
   const changelog = useMemo(() => mergeChangelog(projection.changelog), [projection]);
   return (
