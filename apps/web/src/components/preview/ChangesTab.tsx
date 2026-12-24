@@ -14,7 +14,7 @@ const LISTED = 24;
 /** What the files changed since the reference, and what that amounts to for each killer. */
 export function ChangesTab(): React.JSX.Element {
   const { t } = useI18n();
-  const { preview, base, comparison, comparisonError, gameLocale, ruleset } = usePreview();
+  const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial } = usePreview();
   const authored = useMemo(() => (comparison ? analyzeChangeImpact(comparison.before, ruleset) : []), [comparison, ruleset]);
   if (!base) return <Notice>{t('workspace.compare.none')}</Notice>;
   if (comparisonError) return <Notice tone="warning">{comparisonError}</Notice>;
@@ -31,7 +31,7 @@ export function ChangesTab(): React.JSX.Element {
           review={comparison.review}
           locale={gameLocale}
           title={t('workspace.compare.title', { base: name })}
-          description={t('workspace.compare.note', { revision: preview.snapshot.revision })}
+          description={t(trial ? 'try.compareNote' : 'workspace.compare.note', { revision: preview.snapshot.revision })}
         />
         <RulesetDiffView diff={comparison.diff} locale={gameLocale} />
       </Panel>

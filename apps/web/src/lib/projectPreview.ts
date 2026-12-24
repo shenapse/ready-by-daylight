@@ -19,8 +19,11 @@ export const PREVIEW_TABS = ['overview', 'health', 'groups', 'compare', 'killers
 export type PreviewTab = (typeof PREVIEW_TABS)[number];
 
 export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline', 'published'];
-/** `saved`: the files a web draft started from. It exists only in the browser, while editing. */
-export type PreviewBase = CompareBase | 'saved';
+/**
+ * Two that exist only in the browser, while editing. `saved`: the saved files a draft started from.
+ * `start`: what somebody without an account started from (`/try`), where nothing is saved.
+ */
+export type PreviewBase = CompareBase | 'saved' | 'start';
 export const PREVIEW_BASES: readonly PreviewBase[] = ['saved', ...COMPARE_BASES];
 export const RULED_CATEGORIES: readonly RuledCategory[] = [...RULE_CATEGORIES, 'maps'];
 
@@ -66,10 +69,21 @@ export function parsePreviewSearch(search: Record<string, unknown>): PreviewSear
   };
 }
 
+export interface TrySearch extends PreviewSearch {
+  /** Set while the person is turning the draft into a project; survives the login. */
+  save?: 1;
+}
+
+/** The same places in the editor for visitors, which has one version and is always editing. */
+export function parseTrySearch(search: Record<string, unknown>): TrySearch {
+  const { mode, tab, killer, group, category, entity } = parsePreviewSearch(search);
+  return { mode, tab, killer, group, category, entity, save: search.save === 1 || search.save === '1' ? 1 : undefined };
+}
+
 /** The reference to compare with: the chosen one if there is one, else the version that is live. */
 export function pickCompareBase<B extends PreviewBase>(chosen: PreviewBase | undefined, available: readonly B[]): B | null {
   const find = (wanted: PreviewBase | undefined) => available.find((base) => base === wanted);
-  return find(chosen) ?? find('saved') ?? find('published') ?? find('baseline') ?? find('previous_good') ?? null;
+  return find(chosen) ?? find('start') ?? find('saved') ?? find('published') ?? find('baseline') ?? find('previous_good') ?? null;
 }
 
 /** Hotfixes on what the project has published: its ruleset, or its events that have not ended. */

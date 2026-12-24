@@ -1,0 +1,309 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import { type BalancingFileMap, type CompareTarget, lockCatalog, packBundleZip, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
+import { useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
+import { FilePenLine, RefreshCw, RotateCcw } from 'lucide-react';
+import { Diagnostics } from '../components/Diagnostics';
+import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
+import type { PreviewEditing, PreviewNavigation } from '../components/preview/context';
+import { SaveTrialDialog } from '../components/try/SaveTrialDialog';
+import { TrialBar } from '../components/try/TrialBar';
+import { TrialGuide } from '../components/try/TrialGuide';
+import { Button, Loading, Notice, Panel } from '../components/ui';
+import { useI18n } from '../i18n';
+import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
+import { useApp } from '../lib/context';
+import { downloadZip } from '../lib/download';
+import { applyEdit, compileDraft, createDraft, draftComparison, draftFiles, undoEdit } from '../lib/projectDraft';
+import { type CompareSelection, GENERAL_ONLY, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
+import { slugFromName } from '../lib/projects';
+import {
+  createTrial,
+  hasTrialEdits,
+  isWorthKeeping,
+  loadTrial,
+  sampleTrial,
+  storeTrial,
+  type Trial,
+  TRIAL_PROJECT,
+  TRIAL_STORAGE_KEY,
+  trialPreview,
+} from '../lib/trial';
+import { LoadedPreview } from './ProjectPreviewPage';
+
+/** The rules editor without an account: the sample league, or a person's own `.zip`, in the browser only. */
+export function TryPage(): React.JSX.Element {
+  const { t } = useI18n();
+  const { gameLocale, showToast } = useApp();
+  const navigate = useNavigate();
+  const rawSearch = useSearch({ strict: false }) as Record<string, unknown>;
+  const search = useMemo(() => parseTrySearch(rawSearch), [rawSearch]);
+
+  const [trial, setTrial] = useState<Trial | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [stored, setStored] = useState(true);
+  const [rejected, setRejected] = useState<{ name: string; diagnostics: ValidationDiagnostic[] } | null>(null);
+  const [selection, setSelection] = useState<CompareSelection>({ base: GENERAL_ONLY, targets: [] });
+  const [build, setBuild] = useState<TestBuild>(createTestBuild);
+
+  // Two clicks may come before the next render, so the newest draft is kept here too.
+  const latest = useRef<Trial | null>(null);
+  const show = useCallback((next: Trial) => {
+    latest.current = next;
+    setTrial(next);
+  }, []);
+  const change = useCallback(
+    (next: Trial) => {
+      show(next);
+      setStored(storeTrial(next));
+    },
+    [show],
+  );
+
+  const sampleName = t('try.sampleName');
+  const startSample = useCallback(async () => {
+    setLoadFailed(false);
+    try {
+      change(await sampleTrial(sampleName));
+      setRejected(null);
+      setRestored(false);
+    } catch {
+      setLoadFailed(true);
+    }
+  }, [change, sampleName]);
+
+  // Once: switching the language later must not replace the files.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const kept = loadTrial();
+    if (kept) {
+      show(kept);
+      setRestored(true);
+    } else {
+      void startSample();
+    }
+  }, [show, startSample]);
+
+  // A second tab shows the same draft instead of overwriting it with an older one.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== TRIAL_STORAGE_KEY) return;
+      const next = loadTrial();
+      if (next) show(next);
+      else void startSample();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [show, startSample]);
+
+  const draft = trial?.draft ?? null;
+  const base = draft?.base;
+  const preview = useMemo(() => draft && trialPreview(draft), [draft]);
+  const startRuleset = useMemo(() => (base ? compileDraft(TRIAL_PROJECT, base).ruleset : null), [base]);
+  const comparison = useMemo(() => (preview && startRuleset ? draftComparison(preview, startRuleset) : null), [preview, startRuleset]);
+  const dirty = hasTrialEdits(trial);
+
+  useEffect(() => {
+    if (!startRuleset) return;
+    setBuild((current) => ({ ...current, build: replaceDefaultKiller(current.build, DEFAULT_KILLER_SLUG, startRuleset) }));
+  }, [startRuleset]);
+
+  const apply = useCallback<PreviewEditing['apply']>(
+    (label, mutate) => {
+      const current = latest.current;
+      if (!current) return false;
+      try {
+        const next = applyEdit(current.draft, { label, mutate });
+        if (next === current.draft) showToast(t('studio.edit.noChange'));
+        else change({ ...current, draft: next });
+        return true;
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : String(error), 'error');
+        return false;
+      }
+    },
+    [change, showToast, t],
+  );
+  const catalogVersion = preview?.ruleset.catalogVersion;
+  const editing = useMemo<PreviewEditing>(
+    () => ({ catalog: (catalogVersion !== undefined && lockCatalog(getCatalog(), catalogVersion)) || getCatalog(), apply }),
+    [catalogVersion, apply],
+  );
+
+  const go: PreviewNavigation = useMemo(() => {
+    const update = (next: Partial<TrySearch>, options: { replace: boolean; resetScroll: boolean }) =>
+      void navigate({ to: '/try', search: (previous: Record<string, unknown>) => parseTrySearch({ ...previous, ...next }), ...options });
+    const open = (next: Partial<TrySearch>) => update(next, { replace: false, resetScroll: true });
+    return {
+      tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
+      killer: (killer) => open({ tab: 'killers', killer }),
+      group: (group) => open({ tab: 'groups', group }),
+      entity: (category, entity) => open({ tab: 'equipment', category, entity }),
+      compareFrom: (target: CompareTarget) => {
+        setSelection(({ targets }) => ({ base: target, targets: targets.filter((other) => targetKey(other) !== targetKey(target)) }));
+        open({ tab: 'compare' });
+      },
+      select: (next) => update(next, { replace: true, resetScroll: false }),
+    };
+  }, [navigate]);
+  const setSaving = useCallback(
+    (open: boolean) =>
+      void navigate({
+        to: '/try',
+        search: (previous: Record<string, unknown>) => parseTrySearch({ ...previous, save: open ? 1 : undefined }),
+        replace: true,
+        resetScroll: false,
+      }),
+    [navigate],
+  );
+  const editor = useRef<HTMLDivElement>(null);
+  const closeSaving = useCallback(() => setSaving(false), [setSaving]);
+
+  // The browser keeps the draft, so leaving is safe unless it refused to.
+  const atRisk = trial !== null && isWorthKeeping(trial) && !stored;
+  const created = useRef(false);
+  useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      atRisk && !created.current && current.pathname !== next.pathname && !window.confirm(t('try.leaveConfirm')),
+    enableBeforeUnload: () => atRisk && !created.current,
+  });
+
+  const name = preview ? resolveLocalizedText(preview.ruleset.name, gameLocale) || preview.ruleset.slug : '';
+  const download = () => {
+    if (trial) downloadZip(packBundleZip(draftFiles(trial.draft)), `${slugFromName(name) || 'ruleset'}.zip`);
+  };
+  const restart = () => {
+    if (!trial || !isWorthKeeping(trial) || window.confirm(t('try.restartConfirm'))) void startSample();
+  };
+  const open = async (file: File) => {
+    if (dirty && !window.confirm(t('try.openConfirm'))) return;
+    let files: BalancingFileMap;
+    try {
+      files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error');
+      return;
+    }
+    const { ruleset, diagnostics } = compileDraft(TRIAL_PROJECT, files);
+    if (!ruleset) {
+      setRejected({ name: file.name, diagnostics });
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    setRejected(null);
+    setRestored(false);
+    change(createTrial('zip', files));
+    showToast(t('try.opened', { name: file.name }), 'success');
+  };
+
+  if (!trial || !draft) {
+    return loadFailed ? (
+      <Notice tone="error">
+        <p>{t('sandbox.demo.loadFailed')}</p>
+        <Button icon={RefreshCw} onClick={() => void startSample()}>
+          {t('common.refresh')}
+        </Button>
+      </Notice>
+    ) : (
+      <Loading label={t('studio.edit.loading')} />
+    );
+  }
+
+  const bar = (
+    <TrialBar
+      draft={draft}
+      dirty={dirty}
+      stored={stored}
+      errors={preview?.sourceSnapshot?.errorCount}
+      onErrors={() => go.select({ tab: 'health', mode: undefined })}
+      onUndo={() => latest.current && change({ ...latest.current, draft: undoEdit(latest.current.draft) })}
+      onReset={() => {
+        const { origin, draft: current } = latest.current!;
+        if (window.confirm(t('try.resetConfirm', { count: current.steps.length }))) change({ origin, draft: createDraft(current.base, current.revision) });
+      }}
+      onDownload={download}
+      onSave={() => setSaving(true)}
+    />
+  );
+  // Files kept from an earlier visit may not fit the game data of today. They can still be taken away.
+  if (!preview || !startRuleset) {
+    return (
+      <div className="space-y-4">
+        <Panel title={t('try.heading')} icon={FilePenLine}>
+          <Notice tone="error" title={t('try.outdated')}>
+            <p>{t('try.outdatedNote')}</p>
+            <Button icon={RotateCcw} onClick={restart}>
+              {t('try.restart')}
+            </Button>
+          </Notice>
+          <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} />
+        </Panel>
+        {bar}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {rejected && (
+        <Notice tone="error" title={t('try.rejected', { name: rejected.name })}>
+          <p>{t('try.rejectedNote')}</p>
+          <Diagnostics items={rejected.diagnostics} />
+          <Button onClick={() => setRejected(null)}>{t('common.close')}</Button>
+        </Notice>
+      )}
+      <TrialGuide
+        origin={trial.origin}
+        edited={dirty}
+        restored={restored}
+        search={search}
+        onGo={(next) => {
+          go.select(next);
+          // The guide fills most of the first screen: bring what the step is about into view.
+          editor.current?.scrollIntoView({ block: 'start' });
+        }}
+        onOpen={(file) => void open(file)}
+        onRestart={restart}
+      />
+      <div ref={editor} className="scroll-mt-16">
+        <LoadedPreview
+          input={{
+            project: { ...TRIAL_PROJECT, name },
+            preview,
+            search: { ...search, edit: 1 },
+            base: 'start',
+            comparison,
+            comparisonError: null,
+            gameLocale,
+            go,
+            editing,
+            trial: true,
+          }}
+          compareBases={['start']}
+          editBar={bar}
+          loading={false}
+          onRefresh={() => undefined}
+          selection={selection}
+          onSelection={setSelection}
+          build={build}
+          onBuild={setBuild}
+        />
+      </div>
+      {search.save === 1 && (
+        <SaveTrialDialog
+          trial={trial}
+          name={name}
+          onClose={closeSaving}
+          onDownload={download}
+          onCreated={() => {
+            created.current = true;
+            storeTrial(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

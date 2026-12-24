@@ -143,4 +143,5 @@ export function draftComparison(
   };
 }
 
-export const isServerBase = (base: PreviewBase | null): base is Exclude<PreviewBase, 'saved'> => base !== null && base !== 'saved';
+export const isServerBase = (base: PreviewBase | null): base is Exclude<PreviewBase, 'saved' | 'start'> =>
+  base !== null && base !== 'saved' && base !== 'start';

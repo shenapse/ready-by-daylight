@@ -2,6 +2,7 @@ import React from 'react';
 import { packBundleZip } from '@rbd/core';
 import { AlertTriangle, Download, FilePenLine, GitMerge, Lock, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
+import { downloadZip } from '../../../lib/download';
 import { draftFiles } from '../../../lib/projectDraft';
 import type { EditBlocker } from '../../../lib/projects';
 import type { DraftController } from '../../../lib/useProjectDraft';
@@ -138,14 +139,4 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
       </div>
     </section>
   );
-}
-
-function downloadZip(bytes: Uint8Array, name: string): void {
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  // Some browsers read the address only after the click has been handled.
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

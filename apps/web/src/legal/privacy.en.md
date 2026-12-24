@@ -51,7 +51,7 @@ The Service uses only strictly necessary cookies. No tracking, advertising, or a
 | `rbd_oauth_state` | CSRF protection for Discord login | 10 minutes |
 | `rbd_github_state` | CSRF protection for GitHub linking | 10 minutes |
 
-For convenience, your UI language, display preferences, in-progress build draft, and recently opened rulesets are stored in your browser's `localStorage`. This data is never sent to our servers and can be cleared anytime via your browser settings.
+For convenience, your UI language, display preferences, in-progress build draft, and recently opened rulesets are stored in your browser's `localStorage`. This data is never sent to our servers and can be cleared anytime via your browser settings. The ruleset files you edit in the trial editor without an account are kept there too, and are sent to our servers only when you choose to save them as a project.
 
 ## 4. Service Providers, Third Parties, and International Transfers
 

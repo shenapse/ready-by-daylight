@@ -51,14 +51,14 @@ export function OverviewTab(): React.JSX.Element {
 /** The newest files cannot be shown: what is on display is an older version. */
 export function SourceError({ link = true }: { link?: boolean }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { project, preview, sourceHealth, go, editing } = usePreview();
+  const { project, preview, sourceHealth, go, editing, trial } = usePreview();
   const { snapshot, sourceSnapshot } = preview;
   if (!sourceHealth && !project.sourceErrorCode) return null;
   return (
     <Notice tone="error" title={t(!sourceHealth ? 'workspace.sourceUnreadable' : editing ? 'studio.edit.invalid' : 'workspace.sourceInvalid')}>
       {sourceHealth && sourceSnapshot && (
         <p>
-          {t(editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
+          {t(trial ? 'try.invalidNote' : editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
             newest: sourceSnapshot.revision,
             count: sourceSnapshot.errorCount,
             shown: snapshot.revision,

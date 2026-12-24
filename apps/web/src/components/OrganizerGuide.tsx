@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   EyeOff,
   FileCode2,
+  FilePenLine,
   FlaskConical,
   History,
   Image,
@@ -70,6 +71,13 @@ function CallToAction(): React.JSX.Element {
     <div className="flex flex-col items-center gap-2">
       <div className="flex flex-wrap justify-center gap-2.5">
         <Link
+          to="/try"
+          className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-sky-600"
+        >
+          <FilePenLine className="h-4 w-4" />
+          <span>{t('organizerGuide.ctaTry')}</span>
+        </Link>
+        <Link
           to="/sandbox"
           className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-sky-600"
         >
@@ -84,7 +92,7 @@ function CallToAction(): React.JSX.Element {
           <span>{t('organizer.loginDiscord')}</span>
         </a>
       </div>
-      <p className="text-xs text-slate-400">{t('organizerGuide.ctaSandboxNote')}</p>
+      <p className="max-w-2xl text-xs leading-relaxed text-slate-400">{t('organizerGuide.ctaDemoNote')}</p>
       <LoginTerms />
     </div>
   );
