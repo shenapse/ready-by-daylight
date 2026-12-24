@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compileProjectFiles,
   createStarterWorkspace,
+  mutateGroup,
   mutateKillerSettings,
   mutateManifest,
   mutatePoolEntries,
@@ -44,6 +45,38 @@ describe('mutateManifest', () => {
       '# Identity\nschema_version: 3\nslug: new-cup # the address\nname: "New: Cup"\n',
     );
     expect(() => mutateManifest(files, { slug: 'New Cup' })).toThrow(MutationError);
+  });
+});
+
+describe('single exclusive groups', () => {
+  const exclusiveOf = (files: Record<string, string>) => compileProjectFiles({ slug: 'cup', personal: true }, files).ruleset!.exclusiveGroups;
+
+  it('change without touching the others', () => {
+    let files = createStarterWorkspace({ slug: 'cup' });
+    for (const groupSlug of ['x', 'y']) files = mutateGroup(files, { groupSlug, action: 'create' });
+    const update = (exclusiveWith: { add?: string[]; remove?: string[] }) =>
+      (files = mutateGroup(files, { groupSlug: 'x', action: 'update', exclusiveWith }));
+    expect(exclusiveOf(update({ add: ['y'] }))).toEqual([['s-tier', 'a-tier', 'b-tier'], ['y', 'x']]);
+    expect(exclusiveOf(update({ add: ['s-tier'] }))?.slice(1).map((set) => set.toSorted())).toEqual(expect.arrayContaining([['x', 'y'], ['s-tier', 'x']]));
+    expect(exclusiveOf(update({ remove: ['y'] }))).toEqual([['s-tier', 'a-tier', 'b-tier'], ['s-tier', 'x']]);
+    expect(() => update({ add: ['x'] })).toThrow(/exclusive with itself/);
+    expect(() => update({ add: ['typo'] })).toThrow(MutationError);
+  });
+});
+
+describe('single banned rarities of a killer', () => {
+  it('are added and removed one by one, with the exceptions of the others', () => {
+    const file = 'killers/the_nurse.yaml';
+    const one = mutateKillerSettings({}, 'the_nurse', { addPowerAddonBanRarities: ['rare'] });
+    expect(one[file]).toContain('ban_rarities: [rare]');
+    const two = mutateKillerSettings(one, 'the_nurse', { addPowerAddonBanRarities: ['ultra_rare'] });
+    expect(two[file]).toContain('ban_rarities: [rare, ultra_rare]');
+    expect(mutateKillerSettings(two, 'the_nurse', { addPowerAddonBanRarities: ['rare'] })).toEqual(two);
+    expect(mutateKillerSettings(two, 'the_nurse', { removePowerAddonBanRarities: ['rare'] })[file]).toContain('ban_rarities: [ultra_rare]');
+    expect(mutateKillerSettings({}, 'the_nurse', { removePowerAddonBanRarities: ['rare'] })).toEqual({});
+    const commented = { [file]: 'killer: the_nurse\npower_addons:\n  ban_rarities:\n    - rarity: rare   # why\n      except:\n        - slug: spasmodic_breath\n' };
+    const added = mutateKillerSettings(commented, 'the_nurse', { addPowerAddonBanRarities: ['ultra_rare'] })[file];
+    expect(added).toBe(`${commented[file]}    - ultra_rare\n`);
   });
 });
 

@@ -157,6 +157,18 @@ describe('a draft', () => {
     expect(ruleset.killers.the_nurse!.groupSlugs).toEqual(['tier-5']);
   });
 
+  it('keeps the rarities and exclusive groups that somebody else set meanwhile', () => {
+    const rarity = (value: 'very_rare' | 'ultra_rare'): FileMutation => (files) => mutateKillerSettings(files, 'the_nurse', { addPowerAddonBanRarities: [value] });
+    const start = ['x', 'y', 'z'].reduce<BalancingFileMap>((files, groupSlug) => mutateGroup(files, { groupSlug, action: 'create' }), base);
+    const exclude = (other: string): FileMutation => (files) => mutateGroup(files, { groupSlug: 'x', action: 'update', exclusiveWith: { add: [other] } });
+    const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), rarity('very_rare'), exclude('y')), exclude('z')(rarity('ultra_rare')(start)), 8);
+    expect(failed).toEqual([]);
+    const ruleset = compile(draftFiles(draft));
+    const rarities = ruleset.killers.the_nurse!.overrides!.rules.killer_power_addons!.banRarities.map((ban) => ban.rarity);
+    expect(rarities).toEqual(expect.arrayContaining(['very_rare', 'ultra_rare']));
+    expect(exclusiveWithOf(ruleset, 'x').toSorted()).toEqual(['y', 'z']);
+  });
+
   it('is empty after its own save was applied but the answer got lost', () => {
     const draft = edit(createDraft(base, 7), banPerk(first));
     const { draft: next, failed } = rebaseDraft(draft, draftFiles(draft), 8);

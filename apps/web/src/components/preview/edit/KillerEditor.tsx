@@ -77,7 +77,7 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
                   type="button"
                   aria-pressed={banned}
                   onClick={() =>
-                    set(t('studio.edit.rarities'), { powerAddonBanRarities: banned ? rarities.filter((other) => other !== rarity) : [...rarities, rarity] })
+                    set(t('studio.edit.rarities'), { [banned ? 'removePowerAddonBanRarities' : 'addPowerAddonBanRarities']: [rarity] })
                   }
                   className={chipToggleClass(banned)}
                 >

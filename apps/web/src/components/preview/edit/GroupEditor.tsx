@@ -35,7 +35,12 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
     ...(!sameText(name, group?.name) && { name: cleanText(name) }),
     ...(color !== (group?.color ?? null) && { color }),
     ...(!sameText(notes, group?.notes) && { notes: cleanText(notes) }),
-    ...(!sameSet(exclusiveWith, exclusive) && { exclusiveWith }),
+    ...(!sameSet(exclusiveWith, exclusive) && {
+      exclusiveWith: {
+        add: exclusiveWith.filter((slug) => !exclusive.includes(slug)),
+        remove: exclusive.filter((slug) => !exclusiveWith.includes(slug)),
+      },
+    }),
   };
   const taken = !group && ruleset.groups.some((other) => other.slug === slug);
   const ready = group ? Object.keys(changes).length > 0 : SAFE_SLUG.test(slug) && slug !== 'assignment' && !taken;
