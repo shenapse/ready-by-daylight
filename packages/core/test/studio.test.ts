@@ -172,14 +172,15 @@ describe('composeGroupStack', () => {
 describe('compareTargets', () => {
   const slugs = (pair: { entities: { slug: string }[] }) => pair.entities.map(({ slug }) => slug);
 
-  it('lists what differs from the base, without power add-ons', () => {
+  it('lists what differs from the base, without power add-ons and maps', () => {
     const { pairs } = compareTargets(ruleset, killer('the_trapper'), [killer('the_nurse')], { catalog });
-    expect(COMPARE_CATEGORIES).not.toContain('killer_power_addons');
-    expect(pairs[0]!.entities.map(({ category }) => category)).not.toContain('killer_power_addons');
+    for (const category of ['killer_power_addons', 'maps'] as const) {
+      expect(COMPARE_CATEGORIES).not.toContain(category);
+      expect(pairs[0]!.entities.map((difference) => difference.category)).not.toContain(category);
+    }
     expect(pairs[0]!.entities).toContainEqual(
       expect.objectContaining({ category: 'killer_perks', slug: 'grim_embrace', from: expect.objectContaining({ status: 'allowed' }), to: expect.objectContaining({ status: 'banned', provenance: expect.objectContaining({ layer: 'killer' }) }) }),
     );
-    expect(pairs[0]!.entities.filter(({ category }) => category === 'maps')).toHaveLength(8);
     expect(pairs[0]!.combos.map(({ kind, from, to }) => [kind, !!from, !!to])).toEqual([
       ['survivorCombos', false, true],
       ['survivorTeamCombos', false, true],
@@ -220,7 +221,7 @@ describe('compareTargets', () => {
     const comparison = compareTargets(ruleset, groups('weak'), [killer('the_blight'), groups('mobile')], { catalog });
     const text = formatTargetComparison(ruleset, comparison, { catalog });
     expect(text).toContain('Comparison: General rules + Weak → The Blight / General rules + Mobile');
-    expect(text).toContain('Power add-ons are excluded from the comparison.');
+    expect(text).toContain('Power add-ons and maps are excluded from the comparison.');
     expect(text).toContain('exceptions that name a killer');
     expect(text.split('■ Common to every target')[1]!.split('■')[0]).toContain('- Banned: Dead Hard [general.yaml survivor.perks.blacklist: Too strong]');
     expect(text.split('■')).toHaveLength(4);
@@ -264,13 +265,11 @@ describe('compareTargets', () => {
 describe('killerDelta', () => {
   it('is what the killer file and exceptions by name add to the groups', () => {
     const delta = killerDelta(ruleset, 'the_nurse', catalog);
-    const changes = delta.entities.filter(({ category }) => category !== 'maps').map(({ slug, to }) => [slug, to.status]);
+    const changes = delta.entities.map(({ slug, to }) => [slug, to.status]);
     expect(changes).toEqual([
       ['grim_embrace', 'banned'],
-      ['matchbox', 'banned'],
       ['dead_hard', 'allowed'],
     ]);
-    expect(delta.entities.filter(({ category }) => category === 'maps')).toHaveLength(8);
     expect(killerDelta(ruleset, 'the_blight', catalog)).toEqual({ entities: [], combos: [], limits: [] });
   });
 });

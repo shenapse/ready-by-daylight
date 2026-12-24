@@ -8,13 +8,12 @@ import {
   type PoolCategory,
   type ReviewLimitKind,
   type RuledCategory,
-  type RuleException,
   type RuleStatus,
-  type ScopeRules,
 } from '@rbd/core';
 import { AlertTriangle, Info, type LucideIcon, OctagonAlert } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { sortKillerSlugs } from '../../lib/entityOrder';
+import { usePreviewDisplay } from '../../lib/previewDisplay';
 import { RULE_CATEGORY_INFO, resolveRuleEntity } from '../../lib/ruleCategories';
 import { ColorBadge } from '../ColorBadge';
 import { EntityIcon } from '../EntityIcon';
@@ -59,24 +58,34 @@ export const comboLabel = (t: Translate, kind: ComboKind): string => t(COMBO_LAB
 /** A killer's name and portrait; opens the killer. */
 export function KillerChip({
   slug,
-  note,
   muted = false,
   fixed = false,
 }: {
   slug: string;
-  note?: React.ReactNode;
   muted?: boolean;
   /** Only names the killer: next to the buttons of an editor, a slip must not lead away. */
   fixed?: boolean;
 }): React.JSX.Element {
   const { killerName, go } = usePreview();
   const name = killerName(slug);
-  const chip = `inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0b0f19] py-0.5 pl-0.5 pr-2 text-xs font-medium ${muted ? 'text-slate-400' : 'text-slate-200'}`;
+  const { style } = usePreviewDisplay();
+  const box = `border-slate-700 bg-[#0b0f19] ${muted ? 'text-slate-400' : 'text-slate-200'}`;
+  if (style === 'icons') {
+    return (
+      <IconButton
+        tooltip={name}
+        onClick={fixed ? undefined : () => go.killer(slug)}
+        className={`rounded-lg border p-0.5 transition hover:border-sky-500/60 ${box} ${muted ? 'opacity-60' : ''}`}
+      >
+        <EntityIcon category="killer" slug={slug} label={name} alt="" className="chip-icon-only" />
+      </IconButton>
+    );
+  }
+  const chip = `inline-flex items-center gap-1.5 rounded-lg border py-0.5 pr-2 font-medium ${style === 'names' ? 'pl-2' : 'pl-0.5'} ${box}`;
   const content = (
     <>
-      <EntityIcon category="killer" slug={slug} label={name} alt="" className="h-6 w-6" />
-      <span>{name}</span>
-      {note}
+      {style === 'both' && <EntityIcon category="killer" slug={slug} label={name} alt="" className="chip-icon" />}
+      <span className="chip-name">{name}</span>
     </>
   );
   if (fixed) return <span className={chip}>{content}</span>;
@@ -118,9 +127,10 @@ export function FoldedKillers({ slugs, open = 6 }: { slugs: readonly string[]; o
   );
 }
 
-/** A group's name in its color; opens the group. */
-export function GroupChip({ slug }: { slug: string }): React.JSX.Element {
+/** A group's name in its color; opens the group unless it is `fixed`. */
+export function GroupChip({ slug, fixed = false }: { slug: string; fixed?: boolean }): React.JSX.Element {
   const { groupName, groupColor, go } = usePreview();
+  if (fixed) return <ColorBadge label={groupName(slug)} color={groupColor(slug)} />;
   return (
     <button type="button" onClick={() => go.group(slug)} className="rounded transition hover:brightness-150">
       <ColorBadge label={groupName(slug)} color={groupColor(slug)} />
@@ -128,14 +138,14 @@ export function GroupChip({ slug }: { slug: string }): React.JSX.Element {
   );
 }
 
-export function GroupChips({ slugs }: { slugs: readonly string[] }): React.JSX.Element {
+export function GroupChips({ slugs, fixed }: { slugs: readonly string[]; fixed?: boolean }): React.JSX.Element {
   const { t } = useI18n();
   return slugs.length === 0 ? (
     <span className="text-xs text-slate-400">{t('studio.noGroup')}</span>
   ) : (
     <span className="flex flex-wrap items-center gap-1">
       {slugs.map((slug) => (
-        <GroupChip key={slug} slug={slug} />
+        <GroupChip key={slug} slug={slug} fixed={fixed} />
       ))}
     </span>
   );
@@ -152,11 +162,9 @@ export interface EntityChipProps {
   category: RuledCategory;
   slug: string;
   tone?: RuleStatus | 'plain';
-  /** Only the icon, with the name in a tooltip. Maps always show their name. */
-  iconOnly?: boolean;
-  /** More lines for the tooltip. */
+  /** Lines for a tooltip. */
   detail?: React.ReactNode;
-  /** Defaults to opening the Equipment tab. `null` only names the entity, where leaving would lose input. */
+  /** Defaults to opening the place that has everything about it. `null` only names the entity, where leaving would lose input. */
   onClick?: (() => void) | null;
   pressed?: boolean;
 }
@@ -179,43 +187,43 @@ export function RuledEntityIcon({ category, slug, className }: { category: Exclu
   );
 }
 
-/** An entity; opens where it is allowed. */
-export function EntityChip({ category, slug, tone = 'plain', iconOnly = false, detail, onClick, pressed }: EntityChipProps): React.JSX.Element {
+/** An entity, shown as the person chose: icon, name or both. Maps have only a name. */
+export function EntityChip({ category, slug, tone = 'plain', detail, onClick, pressed }: EntityChipProps): React.JSX.Element {
   const { nameOf, go } = usePreview();
   const name = nameOf(category, slug);
-  const open = onClick ?? (() => go.entity(category, slug));
-  const icon = category !== 'maps' && <RuledEntityIcon category={category} slug={slug} className={iconOnly ? 'h-10 w-10' : 'h-6 w-6'} />;
-  const ring = pressed ? ' ring-2 ring-sky-400' : '';
-  if (iconOnly && icon) {
+  const { style } = usePreviewDisplay();
+  const open = onClick === null ? undefined : (onClick ?? (() => go.entity(category, slug)));
+  const iconOnly = style === 'icons' && category !== 'maps';
+  const icon = category !== 'maps' && style !== 'names' && <RuledEntityIcon category={category} slug={slug} className={iconOnly ? 'chip-icon-only' : 'chip-icon'} />;
+  const box = `rounded-lg border ${ENTITY_TONES[tone]}${pressed ? ' ring-2 ring-sky-400' : ''}`;
+  const content = (
+    <>
+      {icon}
+      <span className="chip-name">{name}</span>
+    </>
+  );
+  const named = `inline-flex items-center gap-1.5 px-1.5 py-0.5 text-left font-medium text-slate-100 ${box}`;
+  if (iconOnly || detail) {
     return (
       <IconButton
         aria-pressed={pressed}
         onClick={open}
         tooltip={
           <>
-            <span className="block">{name}</span>
+            {iconOnly && <span className="block">{name}</span>}
             {detail && <span className="block whitespace-pre-line text-xs text-slate-400">{detail}</span>}
           </>
         }
-        className={`rounded-lg border p-0.5 transition hover:border-sky-400 ${ENTITY_TONES[tone]}${ring}`}
+        className={`transition hover:border-sky-400 ${iconOnly ? `p-0.5 ${box}` : named}`}
       >
-        {icon}
+        {iconOnly ? icon : content}
       </IconButton>
     );
   }
-  const chip = `inline-flex items-center gap-1.5 rounded-lg border px-1.5 py-0.5 text-left text-xs font-medium text-slate-100 ${ENTITY_TONES[tone]}`;
-  if (onClick === null) {
-    return (
-      <span className={chip}>
-        {icon}
-        <span>{name}</span>
-      </span>
-    );
-  }
+  if (!open) return <span className={named}>{content}</span>;
   return (
-    <button type="button" aria-pressed={pressed} onClick={open} className={`${chip} transition hover:border-sky-400${ring}`}>
-      {icon}
-      <span>{name}</span>
+    <button type="button" aria-pressed={pressed} onClick={open} className={`${named} transition hover:border-sky-400`}>
+      {content}
     </button>
   );
 }
@@ -269,96 +277,6 @@ export function useRestrictionLabel(): (restriction: AuthoredRestriction) => str
         return t('studio.rule.rarity', { category, rarity: t(`studio.rarity.${restriction.rarity}`) });
     }
   };
-}
-
-/** The rules one file sets, as written: what it bans, permits and limits, with its exceptions. */
-export function AuthoredRules({ rules }: { rules: ScopeRules }): React.JSX.Element {
-  const { t } = useI18n();
-  const { nameOf } = usePreview();
-  const targetLabel = useTargetLabel();
-  const limitLabel = useLimitLabel();
-  const separator = t('common.listSeparator');
-  const exceptions = (category: RuledCategory | undefined, list: readonly RuleException[]) =>
-    list.length > 0 && (
-      <span className="text-xs text-emerald-300">
-        {t('manage.combo.exceptions', {
-          targets: list
-            .map((exception) => (exception.slug && category ? `${nameOf(category, exception.slug)} (${targetLabel(exception)})` : targetLabel(exception)))
-            .join(separator),
-        })}
-      </span>
-    );
-  const { teamConstraints: limits } = rules;
-  const limitRows: [string, number][] = [
-    ...(limits?.maxPerkRepetition !== undefined ? [[limitLabel('max_perk_repetition'), limits.maxPerkRepetition] as [string, number]] : []),
-    ...Object.entries(limits?.perkRepetitionOverrides ?? {}).map(([perk, value]): [string, number] => [limitLabel('perk_repetition', perk), value]),
-    ...Object.entries(limits?.itemTypeCaps ?? {}).map(([type, value]): [string, number] => [limitLabel('item_type_cap', type), value]),
-  ];
-  const blocks = Object.entries(rules.rules) as [Exclude<RuledCategory, 'maps'>, NonNullable<ScopeRules['rules'][Exclude<RuledCategory, 'maps'>]>][];
-  const combos = (['survivorCombos', 'survivorTeamCombos', 'killerCombos'] as const).flatMap((kind) => rules[kind].map((combo) => ({ kind, ...combo })));
-  if (blocks.length + combos.length + limitRows.length === 0) {
-    return <p className="text-xs text-slate-400">{t('studio.noOwnRules')}</p>;
-  }
-  return (
-    <dl className="space-y-3 text-xs">
-      {blocks.map(([category, block]) => (
-        <div key={category} className="space-y-1.5">
-          <dt className="font-semibold text-slate-300">{categoryLabel(t, category)}</dt>
-          {block.list === 'whitelist' && (
-            <dd className="space-y-1">
-              <p className="text-xs text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
-              <div className="flex flex-wrap gap-1">
-                {block.whitelist.map((slug) => (
-                  <EntityChip key={slug} category={category} slug={slug} tone="allowed" />
-                ))}
-              </div>
-              {exceptions(category, block.whitelistExceptions)}
-            </dd>
-          )}
-          {block.blacklist.length > 0 && (
-            <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {block.blacklist.map((entry) => (
-                <span key={entry.slug} className="inline-flex flex-wrap items-center gap-1">
-                  <EntityChip category={category} slug={entry.slug} tone="banned" />
-                  {exceptions(undefined, entry.except)}
-                </span>
-              ))}
-            </dd>
-          )}
-          {block.banRarities.map(({ rarity, except }) => (
-            <dd key={rarity} className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded border border-rose-500/40 bg-rose-950/40 px-1.5 py-0.5 text-rose-200">
-                {t('studio.rarityBanned', { rarity: t(`studio.rarity.${rarity}`) })}
-              </span>
-              {exceptions(category, except)}
-            </dd>
-          ))}
-        </div>
-      ))}
-      {combos.length > 0 && (
-        <div className="space-y-1.5">
-          <dt className="font-semibold text-slate-300">{t('manage.section.combos')}</dt>
-          {combos.map(({ kind, perks, except }) => (
-            <dd key={`${kind}-${perks.join('+')}`} className="flex flex-wrap items-center gap-1.5">
-              <ComboChips kind={kind} perks={perks} tone="banned" />
-              <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
-              {exceptions(undefined, except)}
-            </dd>
-          ))}
-        </div>
-      )}
-      {limitRows.length > 0 && (
-        <div className="space-y-1">
-          <dt className="font-semibold text-slate-300">{t('studio.teamLimits')}</dt>
-          {limitRows.map(([label, value]) => (
-            <dd key={label} className="text-slate-300">
-              {label}: <strong className="text-slate-100">{value}</strong>
-            </dd>
-          ))}
-        </div>
-      )}
-    </dl>
-  );
 }
 
 export const SEVERITY_STYLE: Record<'error' | 'warning' | 'notice', { icon: LucideIcon; text: string; border: string }> = {

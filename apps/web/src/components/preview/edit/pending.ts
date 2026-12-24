@@ -72,7 +72,7 @@ type Search = Record<string, unknown>;
 /** Whether a move inside the editor closes the forms on display. */
 export function closesForms(current: Search, next: Search): boolean {
   const changed = (...keys: string[]) => keys.some((key) => current[key] !== next[key]);
-  return changed('tab', 'mode', 'edit', 'killer', 'group') || (current.tab === 'equipment' && changed('category', 'entity'));
+  return changed('tab', 'mode', 'edit', 'killer', 'section', 'group') || (current.tab === 'equipment' && changed('category', 'entity'));
 }
 
 /** Asks before the page, or a tab of it, is left with something that would be lost. */

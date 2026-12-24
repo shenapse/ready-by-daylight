@@ -75,39 +75,34 @@ export function LimitsEditor({ scope }: { scope: MutationScope }): React.JSX.Ele
   const constraints = rulesOfScope(ruleset, scope)?.teamConstraints;
   const perks = Object.keys(constraints?.perkRepetitionOverrides ?? {});
   const [added, setAdded] = useState<string | null>(null);
-  // Chosen once: the section stays as the person left it while the limits change.
-  const [open] = useState(constraints !== undefined);
   const pending = added !== null && !perks.includes(added) ? added : null;
   return (
-    <details open={open} className="border-t border-slate-800 pt-3">
-      <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.teamLimits')}</summary>
-      <div className="space-y-3 pt-2">
-        <p className="text-xs text-slate-400">{t(scope.kind === 'general' ? 'studio.edit.limit.noteGeneral' : 'studio.edit.limit.note')}</p>
-        <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'limit'} />
-        <ul className="divide-y divide-slate-800/70">
-          <LimitRow scope={scope} limit={{ limit: 'max_perk_repetition' }} />
-          {ITEM_TYPES.map((key) => (
-            <LimitRow key={key} scope={scope} limit={{ limit: 'item_type_cap', key }} />
-          ))}
-        </ul>
-        <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
-          <p className="text-xs font-semibold text-slate-300">{t('explorer.constraints.repetitionOverrides')}</p>
-          {(perks.length > 0 || pending) && (
-            <ul className="divide-y divide-slate-800/70">
-              {[...perks, ...(pending ? [pending] : [])].map((key) => (
-                <LimitRow key={key} scope={scope} limit={{ limit: 'perk_repetition', key }} onSet={() => setAdded(null)} onCancel={() => setAdded(null)} />
-              ))}
-            </ul>
-          )}
-          <AddPicker
-            label={t('studio.edit.limit.pick')}
-            category="survivor_perks"
-            slugs={editing ? listableSlugs(ruleset, editing.catalog, scope, 'survivor_perks').filter((slug) => !perks.includes(slug)) : []}
-            max={1}
-            onAdd={([slug]) => setAdded(slug!)}
-          />
-        </div>
+    <div className="space-y-3">
+      <p className="text-xs text-slate-400">{t(scope.kind === 'general' ? 'studio.edit.limit.noteGeneral' : 'studio.edit.limit.note')}</p>
+      <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'limit'} />
+      <ul className="divide-y divide-slate-800/70">
+        <LimitRow scope={scope} limit={{ limit: 'max_perk_repetition' }} />
+        {ITEM_TYPES.map((key) => (
+          <LimitRow key={key} scope={scope} limit={{ limit: 'item_type_cap', key }} />
+        ))}
+      </ul>
+      <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+        <p className="text-xs font-semibold text-slate-300">{t('explorer.constraints.repetitionOverrides')}</p>
+        {(perks.length > 0 || pending) && (
+          <ul className="divide-y divide-slate-800/70">
+            {[...perks, ...(pending ? [pending] : [])].map((key) => (
+              <LimitRow key={key} scope={scope} limit={{ limit: 'perk_repetition', key }} onSet={() => setAdded(null)} onCancel={() => setAdded(null)} />
+            ))}
+          </ul>
+        )}
+        <AddPicker
+          label={t('studio.edit.limit.pick')}
+          category="survivor_perks"
+          slugs={editing ? listableSlugs(ruleset, editing.catalog, scope, 'survivor_perks').filter((slug) => !perks.includes(slug)) : []}
+          max={1}
+          onAdd={([slug]) => setAdded(slug!)}
+        />
       </div>
-    </details>
+    </div>
   );
 }

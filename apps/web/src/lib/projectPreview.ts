@@ -1,12 +1,16 @@
+import { getCatalog } from '@rbd/catalog';
 import {
   type CompareTarget,
+  type CompiledKiller,
   type CompiledRuleset,
   exclusiveGroupConflicts,
   type HotfixOverlay,
   MAX_COMPARE_TARGETS,
   POOL_CATEGORIES,
   RULE_CATEGORIES,
+  type RuleCategory,
   type RuledCategory,
+  type RuleLayer,
   type RulesetDiff,
   type RuleStatus,
   type StatusChange,
@@ -26,6 +30,20 @@ export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline
 export type PreviewBase = CompareBase | 'saved' | 'start';
 export const PREVIEW_BASES: readonly PreviewBase[] = ['saved', ...COMPARE_BASES];
 export const RULED_CATEGORIES: readonly RuledCategory[] = [...RULE_CATEGORIES, 'maps'];
+/** What the Equipment tab looks up. A power add-on concerns a single killer, whose page has everything on it. */
+export const LOOKUP_CATEGORIES: readonly RuledCategory[] = RULED_CATEGORIES.filter((category) => category !== 'killer_power_addons');
+
+/** The parts of a killer's page. */
+export const KILLER_SECTIONS = ['basics', 'killer', 'survivor', 'maps', 'limits', 'build'] as const;
+export type KillerSection = (typeof KILLER_SECTIONS)[number];
+
+/** Whose equipment a category is, which is also how the rules are arranged. */
+export const SIDE_CATEGORIES = {
+  killer: ['killer_perks', 'killer_power_addons', 'killer_offerings'],
+  survivor: ['survivor_perks', 'survivor_items', 'survivor_item_addons', 'survivor_offerings'],
+} as const satisfies Record<string, readonly RuleCategory[]>;
+export type RuleSide = keyof typeof SIDE_CATEGORIES;
+export const RULE_SIDES = ['killer', 'survivor'] as const satisfies readonly RuleSide[];
 
 const SNAPSHOT_NAMES: readonly SnapshotName[] = ['source', 'good', 'previous_good', 'baseline'];
 
@@ -44,6 +62,8 @@ export interface PreviewSearch {
   /** Defaults to `overview`. */
   tab?: PreviewTab;
   killer?: string;
+  /** Defaults to `basics`. */
+  section?: KillerSection;
   group?: string;
   category?: RuledCategory;
   entity?: string;
@@ -63,10 +83,17 @@ export function parsePreviewSearch(search: Record<string, unknown>): PreviewSear
     mode: search.mode === 'player' ? 'player' : undefined,
     tab: oneOf(PREVIEW_TABS, search.tab),
     killer: slug(search.killer),
+    section: oneOf(KILLER_SECTIONS, search.section),
     group: slug(search.group),
     category: oneOf(RULED_CATEGORIES, search.category),
     entity: slug(search.entity),
   };
+}
+
+/** Where everything about one entity is. */
+export function entityPlace(category: RuledCategory, entity: string): Partial<PreviewSearch> {
+  const owner = category === 'killer_power_addons' ? getCatalog().powerAddons[entity]?.killerSlug : undefined;
+  return owner === undefined ? { tab: 'equipment', category, entity } : { tab: 'killers', killer: owner, section: 'killer' };
 }
 
 export interface TrySearch extends PreviewSearch {
@@ -76,8 +103,8 @@ export interface TrySearch extends PreviewSearch {
 
 /** The same places in the editor for visitors, which has one version and is always editing. */
 export function parseTrySearch(search: Record<string, unknown>): TrySearch {
-  const { mode, tab, killer, group, category, entity } = parsePreviewSearch(search);
-  return { mode, tab, killer, group, category, entity, save: search.save === 1 || search.save === '1' ? 1 : undefined };
+  const { mode, tab, killer, section, group, category, entity } = parsePreviewSearch(search);
+  return { mode, tab, killer, section, group, category, entity, save: search.save === 1 || search.save === '1' ? 1 : undefined };
 }
 
 /** The reference to compare with: the chosen one if there is one, else the version that is live. */
@@ -157,6 +184,32 @@ export function membershipMap(ruleset: CompiledRuleset): MembershipMap {
     return 0;
   });
   return map;
+}
+
+// --- Where bans come from -------------------------------------------------------
+
+export interface BanSource {
+  layer: RuleLayer;
+  file: string;
+  slugs: string[];
+}
+
+/**
+ * What files other than the killer's own ban against it, each entity once, under the first file that does.
+ * Leaves out what the killer's own file bans as well.
+ */
+export function inheritedBans(killer: Pick<CompiledKiller, 'rules' | 'maps'>, category: RuledCategory): BanSource[] {
+  const { banned, provenance } = category === 'maps' ? killer.maps : killer.rules[category];
+  const sources = new Map<string, BanSource>();
+  for (const entity of banned) {
+    const bans = provenance?.[entity]?.checks?.filter(({ outcome }) => outcome === 'banned') ?? [];
+    const [first] = bans;
+    if (!first || bans.some(({ layer }) => layer === 'killer')) continue;
+    const source = sources.get(first.file) ?? { layer: first.layer, file: first.file, slugs: [] };
+    source.slugs.push(entity);
+    sources.set(first.file, source);
+  }
+  return [...sources.values()];
 }
 
 // --- Comparing targets ---------------------------------------------------------
@@ -239,6 +292,9 @@ export function indexChanges(diff: RulesetDiff | null | undefined): ChangeIndex 
 
 export const changedStatus = (index: ChangeIndex, killerSlug: string, category: RuledCategory, entity: string): RuleStatus | undefined =>
   index.get(changeKey(killerSlug, category))?.get(entity);
+
+/** How many rulings of a category changed against one killer. */
+export const changedCount = (index: ChangeIndex, killerSlug: string, category: RuledCategory): number => index.get(changeKey(killerSlug, category))?.size ?? 0;
 
 export interface ChangeSummary {
   killers: number;

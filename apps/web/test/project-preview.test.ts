@@ -1,19 +1,21 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCatalog, resolveEntityName } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   buildHealthReport,
   compileRuleset,
   diffCompiledRulesets,
+  killerDelta,
   projectPublicRuleset,
   reviewPublication,
+  RULE_CATEGORIES,
   validateBuild,
 } from '@rbd/core';
 import { PreviewContext, type PreviewContextValue } from '../src/components/preview/context.js';
-import { KillerLimits } from '../src/components/preview/KillersTab.js';
+import { KillerLimits, Rulings } from '../src/components/preview/KillersTab.js';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import en from '../src/i18n/locales/en.json';
@@ -21,15 +23,21 @@ import ja from '../src/i18n/locales/ja.json';
 import { compareBuildValidity } from '../src/lib/buildCheck.js';
 import { createInitialBuild } from '../src/lib/buildState.js';
 import { DEMO_EXAMPLE, loadDemoFiles } from '../src/lib/demoSandbox.js';
+import { type EntityStyle, parseEntityStyle, setPreviewDisplay } from '../src/lib/previewDisplay.js';
 import {
   addCompareTarget,
   blockedGroups,
+  changedCount,
   changedStatus,
   type CompareSelection,
   GENERAL_ONLY,
   indexChanges,
+  entityPlace,
+  inheritedBans,
   isExistingStack,
+  KILLER_SECTIONS,
   liveHotfixes,
+  LOOKUP_CATEGORIES,
   loadSameVersion,
   membershipMap,
   parsePreviewSearch,
@@ -37,7 +45,6 @@ import {
   PREVIEW_TABS,
   type PreviewSearch,
   pruneCompareSelection,
-  RULED_CATEGORIES,
   summarizeChanges,
   swapCompareBase,
 } from '../src/lib/projectPreview.js';
@@ -73,6 +80,7 @@ describe('the address of the preview', () => {
       mode: 'player',
       tab: 'equipment',
       killer: 'the_nurse',
+      section: 'maps',
       group: 's-tier',
       category: 'maps',
       entity: 'dead_hard',
@@ -123,6 +131,56 @@ describe('the membership map', () => {
       expect(isExistingStack(membershipMap(ruleset), own)).toBe(true);
     }
     expect(isExistingStack(membershipMap(ruleset), groupSlugs)).toBe(patterns.some(({ groupSlugs: own }) => own.length === groupSlugs.length));
+  });
+});
+
+describe('the page of a killer', () => {
+  it('has the bans of other files once each, apart from its own', () => {
+    for (const shown of Object.values(after.ruleset.killers)) {
+      for (const category of RULE_CATEGORIES) {
+        const { banned, provenance } = shown.rules[category];
+        const sources = inheritedBans(shown, category);
+        const slugs = sources.flatMap((source) => source.slugs);
+        expect(new Set(slugs).size).toBe(slugs.length);
+        expect(sources.map(({ layer }) => layer)).not.toContain('killer');
+        const own = banned.filter((slug) => provenance![slug]!.checks!.some(({ layer, outcome }) => layer === 'killer' && outcome === 'banned'));
+        expect([...slugs, ...own].sort()).toEqual([...banned].sort());
+      }
+    }
+  });
+
+  it('is where a power add-on leads, while anything else is looked up', () => {
+    const addon = Object.values(getCatalog().powerAddons)[0]!;
+    expect(entityPlace('killer_power_addons', addon.slug)).toEqual({ tab: 'killers', killer: addon.killerSlug, section: 'killer' });
+    expect(entityPlace('maps', 'coal_tower')).toEqual({ tab: 'equipment', category: 'maps', entity: 'coal_tower' });
+  });
+});
+
+describe('how entries are shown', () => {
+  beforeEach(() => {
+    useApp.mockReturnValue({ gameLocale: 'en', showToast: nothing, auth: { authenticated: true } });
+  });
+  afterEach(() => setPreviewDisplay({ style: 'both', scale: 100 }));
+
+  it('is with icons, names or both on every tab, at one size', () => {
+    const perk = getCatalog().perks.dead_hard!;
+    const shown = (style: EntityStyle) => {
+      setPreviewDisplay({ style, scale: 150 });
+      const html = page({ tab: 'equipment', category: 'survivor_perks' });
+      const chip = html.slice(0, html.indexOf(perk.names.en!)).split('<button').at(-1)!;
+      expect(html).toContain('--chip-scale:1.5');
+      // The name is there in any case: an icon alone has it in its tooltip.
+      return { icon: chip.includes('<img'), name: chip.includes('chip-name'), tooltip: chip.includes('sr-only') };
+    };
+    expect(shown('both')).toEqual({ icon: true, name: true, tooltip: false });
+    expect(shown('names')).toEqual({ icon: false, name: true, tooltip: false });
+    expect(shown('icons')).toEqual({ icon: true, name: false, tooltip: true });
+    // Maps have no icon.
+    expect(page({ tab: 'equipment', category: 'maps' })).toContain('chip-name');
+  });
+
+  it('falls back to both for anything else that is stored', () => {
+    expect(['names', 'icons', 'x', null].map(parseEntityStyle)).toEqual(['names', 'icons', 'both', 'both']);
   });
 });
 
@@ -292,7 +350,7 @@ describe('the preview page', () => {
     const existing = membershipMap(ruleset);
     const pair = groupSlugs.flatMap((a, i) => groupSlugs.slice(i + 1).map((b) => [a, b])).find((slugs) => !isExistingStack(existing, slugs));
     const html = page({ tab: 'compare' }, { preview: { ...preview, ruleset } }, { base: GENERAL_ONLY, targets: [killer('the_nurse'), stack(...pair!)] });
-    expect(html).toContain(text('studio.compare.noPowerAddons'));
+    expect(html).toContain(text('studio.compare.leftOut'));
     expect(html).toContain(text('studio.compare.stackNote'));
     expect(html).toContain(name('the_nurse'));
     expect(html).toContain(text('studio.compare.hypothetical'));
@@ -301,17 +359,22 @@ describe('the preview page', () => {
 
   it('explains a killer and an entity, with what changed', () => {
     const { allowedAgainst, allowedPerk } = DEMO_EXAMPLE;
-    const ofKiller = page({ tab: 'killers', killer: allowedAgainst, category: 'survivor_perks' });
+    const ofKiller = page({ tab: 'killers', killer: allowedAgainst, section: 'survivor' });
     expect(ofKiller).toContain(name(allowedAgainst));
-    expect(ofKiller).toContain(text('studio.changed.allowed'));
-    expect(ofKiller).toContain(text('studio.killers.own'));
+    expect(ofKiller).toContain(text('studio.killers.changed', { count: changedCount(indexChanges(diff), allowedAgainst, 'survivor_perks') }));
+    // The reasons are a long list, which is there only once it was opened.
+    expect(ofKiller).not.toContain(text('studio.changed.allowed'));
+    const { ruleset } = after;
+    const value = { ruleset, comparison, changes: indexChanges(diff), editing: null, gameLocale: 'en', nameOf: (_: unknown, slug: string) => slug, killerName: String, groupName: String } as unknown as PreviewContextValue;
+    const rulings = createElement(Rulings, { killer: ruleset.killers[allowedAgainst]!, category: 'survivor_perks', delta: killerDelta(ruleset, allowedAgainst) });
+    const reasons = renderToStaticMarkup(createElement(I18nProvider, null, createElement(PreviewContext.Provider, { value }, rulings)));
+    expect(reasons).toContain(text('studio.changed.allowed'));
+    expect(reasons).toContain(text('studio.killers.own'));
     const ofPerk = page({ tab: 'equipment', category: 'survivor_perks', entity: allowedPerk });
     expect(ofPerk).toContain(text('studio.changed.allowed'));
     expect(ofPerk).toContain(text('studio.equipment.combos'));
-    for (const category of RULED_CATEGORIES) {
-      expect(page({ tab: 'killers', category })).not.toMatch(/studio\.[a-z]/);
-      expect(page({ tab: 'equipment', category })).not.toMatch(/studio\.[a-z]/);
-    }
+    for (const section of KILLER_SECTIONS) expect(page({ tab: 'killers', section })).not.toMatch(/studio\.[a-z]/);
+    for (const category of LOOKUP_CATEGORIES) expect(page({ tab: 'equipment', category })).not.toMatch(/studio\.[a-z]/);
   });
 
   it('lists the team limits of a killer, lifted ones included', () => {

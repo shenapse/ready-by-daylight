@@ -8,6 +8,7 @@ import { type AuthoredCombo, authoredCombos, COMBO_TARGETS, hasCombo, listableSl
 import { Button, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { ComboChips, comboLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
+import { RuleCard } from '../RuleCard';
 import { AddPicker } from './AddPicker';
 import { Unsaved } from './DraftChanges';
 import { ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
@@ -123,15 +124,14 @@ function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: Mutati
   );
 }
 
-/** The combination bans of one file. */
-export function ComboEditor({ scope }: { scope: MutationScope }): React.JSX.Element {
+/** The combination bans of one file, for one side of the match. */
+export function ComboEditor({ scope, kinds, children }: { scope: MutationScope; kinds: readonly ComboKind[]; children?: React.ReactNode }): React.JSX.Element {
   const { t } = useI18n();
   const { ruleset } = usePreview();
-  const combos = authoredCombos(rulesOfScope(ruleset, scope));
+  const combos = authoredCombos(rulesOfScope(ruleset, scope)).filter(({ kind }) => kinds.includes(kind));
   return (
-    <section className="space-y-2 border-t border-slate-800 pt-3">
-      <h3 className="text-xs font-semibold text-slate-300">{t('manage.section.combos')}</h3>
-      <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'combo'} />
+    <RuleCard title={t('manage.section.combos')} summary={combos.length > 0 ? t('studio.card.banned', { count: combos.length }) : t('studio.card.nothing')}>
+      <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'combo' && kinds.includes(change.subject.combo)} />
       {combos.length > 0 && (
         <ul className="divide-y divide-slate-800/70">
           {combos.map((combo) => (
@@ -142,10 +142,11 @@ export function ComboEditor({ scope }: { scope: MutationScope }): React.JSX.Elem
       <details className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
         <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.edit.combo.new')}</summary>
         <div className="pt-2">
-          <ComboForm scope={scope} />
+          <ComboForm scope={scope} kinds={kinds} />
         </div>
       </details>
-    </section>
+      {children}
+    </RuleCard>
   );
 }
 

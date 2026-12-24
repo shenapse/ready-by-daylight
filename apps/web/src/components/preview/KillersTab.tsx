@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { compareNames, resolveLocalizedText } from '@rbd/catalog';
 import {
+  COMPARE_CATEGORIES,
   type CompiledKiller,
+  groupPath,
+  type HealthEntry,
   killerDelta,
   killerHealth,
   limitValues,
@@ -12,8 +15,20 @@ import {
 } from '@rbd/core';
 import { Ban, Check, GitCompareArrows } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import type { ComboKind } from '../../lib/comboRules';
+import type { DraftChange } from '../../lib/draftChanges';
 import { createSlugFilter } from '../../lib/entitySearch';
-import { changedStatus, type CompareSelection, RULED_CATEGORIES } from '../../lib/projectPreview';
+import {
+  changedCount,
+  changedStatus,
+  type CompareSelection,
+  inheritedBans,
+  KILLER_SECTIONS,
+  type KillerSection,
+  type RuleSide,
+  SIDE_CATEGORIES,
+} from '../../lib/projectPreview';
+import { RULE_CATEGORY_INFO, sortRuleSlugs } from '../../lib/ruleCategories';
 import { authoredVerdict } from '../../lib/ruleEditing';
 import { CollapsibleNotes } from '../CollapsibleNotes';
 import { EntityIcon } from '../EntityIcon';
@@ -21,27 +36,52 @@ import { RuleChecks, StatusBadge } from '../RuleChecks';
 import { ComboSection } from '../RuleReviewSections';
 import { SearchInput } from '../SearchInput';
 import { Badge, Button, Notice, Panel } from '../ui';
+import { AuthoredBlock } from './AuthoredRules';
 import { againstKiller, BuildTester, type TestBuild } from './BuildTester';
 import { DifferenceList } from './CompareTab';
 import { usePreview } from './context';
-import { KillerEditor } from './edit/KillerEditor';
-import { useRuleEdits } from './edit/RuleEditor';
-import { categoryLabel, EntityChip, entityCategoryOf, GroupChips, KillerSelect, Segmented, selectClass, useLimitLabel } from './parts';
+import { KillerAvailability } from './edit/Availability';
+import { KillerBasicsEditor, KillerMapActions, KillerMaps } from './edit/KillerEditor';
+import { LimitsEditor } from './edit/LimitsEditor';
+import { SideRulesEditor, useRuleEdits } from './edit/RuleEditor';
 import { HealthCard } from './HealthTab';
-import { DEFAULT_RULE_CATEGORY, sortRuleSlugs } from '../../lib/ruleCategories';
+import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, Segmented, selectClass, SEVERITY_STYLE, useLimitLabel } from './parts';
+import { CategoryCard, RuleCard, SideSection, useBlockSummary } from './RuleCard';
 
 export interface KillersTabProps {
   build: TestBuild;
   onBuild: (build: TestBuild) => void;
 }
 
-type Section = 'rules' | 'limits' | 'build';
+/** The kinds of combination bans that belong to each side. */
+const COMBOS_OF: Record<RuleSide, readonly ComboKind[]> = { killer: ['killer'], survivor: ['survivor', 'survivor_team'] };
 
-/** One killer in full: every ruling with its reasons, what is special about it, and a build check. */
+/** The part of the page that shows a change of the draft; `undefined` for one the heading shows. */
+export function sectionOfChange({ scope, subject }: DraftChange, killerSlug: string): KillerSection | undefined {
+  if (scope.kind !== 'killer' || scope.killerSlug !== killerSlug) return undefined;
+  switch (subject.kind) {
+    case 'groups':
+    case 'antiFacecamp':
+    case 'notes':
+      return 'basics';
+    case 'limit':
+      return 'limits';
+    case 'combo':
+      return subject.combo === 'killerCombos' ? 'killer' : 'survivor';
+    case 'entry':
+    case 'list':
+    case 'rarity':
+      return subject.category === 'maps' ? 'maps' : RULE_CATEGORY_INFO[subject.category].role;
+    default:
+      return undefined;
+  }
+}
+
+/** One killer in full: what is set for it alone, what other rules make of it, and a build check. */
 export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, search, go, health, killerName, groupName, gameLocale, base, comparison } = usePreview();
-  const [section, setSection] = useState<Section>('rules');
+  const { ruleset, search, go, health, killerName, groupName, gameLocale, base, comparison, editing } = usePreview();
+  const section = search.section ?? 'basics';
   const killer = useMemo(() => shownKiller(ruleset.killers, search.killer), [ruleset, search.killer]);
   const shown = killer?.killerSlug;
   // The first allowed killer is only where the tab starts. Banning it must not bring up another one.
@@ -57,7 +97,7 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
   if (!killer || !delta) return <Notice>{t('common.none')}</Notice>;
   const slug = killer.killerSlug;
   const name = killerName(slug);
-  const added = delta.entities.length + delta.combos.length + delta.limits.length;
+  const unsaved = (id: KillerSection) => editing?.changes.filter((change) => sectionOfChange(change, slug) === id).length ?? 0;
 
   return (
     <div className="space-y-4">
@@ -66,9 +106,9 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
           <EntityIcon category="killer" slug={slug} label={name} alt="" className="h-14 w-14" />
           <div className="min-w-0 space-y-1">
             <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold text-white">
-              {name} <StatusBadge status={killer.status} />
+              {name} {!editing && <StatusBadge status={killer.status} />}
             </h2>
-            <GroupChips slugs={killer.groupSlugs ?? []} />
+            <GroupChips slugs={killer.groupSlugs ?? []} fixed={editing !== null} />
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <KillerSelect all value={slug} label={t('manage.killer')} onChange={(next) => go.select({ killer: next })} />
@@ -77,81 +117,216 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
             </Button>
           </div>
         </div>
-        {killer.status !== 'allowed' && (
-          <div className="text-xs">
-            <RuleChecks status={killer.status} provenance={killer.provenance} killerName={killerName} groupName={groupName} />
-          </div>
-        )}
-        <p className="text-xs text-slate-300">
-          {t('explorer.killer.antiFacecamp')}: {t(killer.antiFacecampPermitted ? 'explorer.killer.permitted' : 'explorer.killer.disabled')}
-        </p>
-        {killer.notes && <CollapsibleNotes key={slug} text={resolveLocalizedText(killer.notes, gameLocale)} />}
-      </section>
-
-      <KillerEditor killer={killer} />
-
-      {diagnostics.length > 0 && (
-        <details open={diagnostics.some(({ severity }) => severity !== 'notice')}>
-          <summary className="cursor-pointer text-sm font-bold text-slate-200">
-            {t('studio.killers.health', { count: diagnostics.reduce((sum, { items }) => sum + items.length, 0) })}
-          </summary>
-          <div className="space-y-3 pt-3">
-            {diagnostics.map((entry) => (
-              <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} killers={false} />
-            ))}
-          </div>
-        </details>
-      )}
-
-      <Panel title={t('studio.killers.delta')} description={t('studio.killers.deltaNote')}>
-        {added === 0 ? (
-          <p className="text-xs text-slate-400">{t('studio.killers.deltaNone')}</p>
+        {editing ? (
+          <KillerAvailability key={slug} killer={killer} />
         ) : (
-          <DifferenceList
-            differences={unshared(delta)}
-            base={{ kind: 'groups', groupSlugs: killer.groupSlugs ?? [] }}
-            targets={[]}
-            categories={RULED_CATEGORIES}
-          />
+          <>
+            {killer.status !== 'allowed' && (
+              <div className="text-xs">
+                <RuleChecks status={killer.status} provenance={killer.provenance} killerName={killerName} groupName={groupName} />
+              </div>
+            )}
+            <p className="text-xs text-slate-300">
+              {t('explorer.killer.antiFacecamp')}: {t(killer.antiFacecampPermitted ? 'explorer.killer.permitted' : 'explorer.killer.disabled')}
+            </p>
+            {killer.notes && <CollapsibleNotes key={slug} text={resolveLocalizedText(killer.notes, gameLocale)} />}
+          </>
         )}
-      </Panel>
+        {diagnostics.length > 0 && <Findings key={`${slug}-findings`} entries={diagnostics} />}
+      </section>
 
       <Segmented
         label={t('studio.killers.section')}
         value={section}
-        onChange={setSection}
-        options={[
-          { value: 'rules', label: t('studio.killers.rules') },
-          { value: 'limits', label: t('studio.killers.limits') },
-          { value: 'build', label: t('studio.killers.build') },
-        ]}
+        onChange={(next) => go.select({ section: next === 'basics' ? undefined : next })}
+        options={KILLER_SECTIONS.map((id) => {
+          const count = unsaved(id);
+          return {
+            value: id,
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                {t(`studio.killers.section.${id}`)}
+                {count > 0 && (
+                  <span title={t('studio.edit.unsavedHere', { count })} className="rounded-full bg-amber-400 px-1.5 text-xs font-bold leading-4 text-slate-950">
+                    <span aria-hidden="true">{count}</span>
+                    <span className="sr-only">{t('studio.edit.unsavedHere', { count })}</span>
+                  </span>
+                )}
+              </span>
+            ),
+          };
+        })}
       />
-      {section === 'rules' && <Rulings killer={killer} delta={delta} />}
-      {section === 'limits' && (
-        <div className="space-y-4">
-          <Panel title={t('studio.teamLimits')}>
-            <KillerLimits killer={killer} />
+      {editing && section !== 'build' && <p className="text-xs text-slate-400">{t('studio.edit.killerNote', { file: `killers/${slug}.yaml` })}</p>}
+
+      {/* Nothing opened or typed for one killer belongs to the next. */}
+      <div key={`${slug}-${section}`} className="space-y-3">
+        {section === 'basics' && (
+          <>
+            {editing && <KillerBasicsEditor killer={killer} />}
+            <Panel title={t('studio.killers.delta')} description={t('studio.killers.deltaNote')}>
+              {delta.entities.length + delta.combos.length + delta.limits.length === 0 ? (
+                <p className="text-xs text-slate-400">{t('studio.killers.deltaNone')}</p>
+              ) : (
+                <DifferenceList differences={unshared(delta)} base={{ kind: 'groups', groupSlugs: killer.groupSlugs ?? [] }} targets={[]} />
+              )}
+            </Panel>
+          </>
+        )}
+        {(section === 'killer' || section === 'survivor') && <SideRules side={section} killer={killer} delta={delta} />}
+        {section === 'maps' && (
+          <CategoryCard category="maps" summary={t('studio.card.mapsAllowed', { count: killer.maps.allowed.length })} actions={editing && <KillerMapActions killer={killer} />}>
+            <KillerMaps killer={killer} />
+            <Inherited killer={killer} category="maps" delta={delta} />
+          </CategoryCard>
+        )}
+        {section === 'limits' && (
+          <>
+            {editing && (
+              <RuleCard title={t('studio.killers.ownLimits')}>
+                <LimitsEditor scope={{ kind: 'killer', killerSlug: slug }} />
+              </RuleCard>
+            )}
+            <RuleCard title={t('studio.killers.limitsInForce')}>
+              <KillerLimits killer={killer} />
+            </RuleCard>
+          </>
+        )}
+        {section === 'build' && (
+          <Panel title={t('studio.killers.build')} description={t(before ? 'studio.build.noteBase' : 'studio.build.note', { killer: name, base: before?.label ?? '' })}>
+            <BuildTester
+              ruleset={ruleset}
+              value={againstKiller(build, slug)}
+              onChange={onBuild}
+              onKiller={(next) => next && go.select({ killer: next })}
+              killerRequired
+              before={before}
+            />
           </Panel>
-          <Panel title={t('manage.section.combos')}>
-            <ComboSection ruleset={ruleset} killer={killer} locale={gameLocale} killerName={killerName} groupName={groupName} />
-          </Panel>
-        </div>
-      )}
-      {section === 'build' && (
-        <Panel title={t('studio.killers.build')} description={t(before ? 'studio.build.noteBase' : 'studio.build.note', { killer: name, base: before?.label ?? '' })}>
-          <BuildTester
-            ruleset={ruleset}
-            value={againstKiller(build, slug)}
-            onChange={onBuild}
-            onKiller={(next) => next && go.select({ killer: next })}
-            killerRequired
-            before={before}
-          />
-        </Panel>
-      )}
+        )}
+      </div>
     </div>
   );
 }
+
+/** What the health report says about the killer, folded: the summary tells how bad it is. */
+function Findings({ entries }: { entries: HealthEntry[] }): React.JSX.Element {
+  const { t } = useI18n();
+  const worst = (['error', 'warning', 'notice'] as const).find((severity) => entries.some((entry) => entry.severity === severity))!;
+  const { icon: Icon, text } = SEVERITY_STYLE[worst];
+  return (
+    <details>
+      <summary className="cursor-pointer text-xs font-semibold text-slate-200">
+        <Icon className={`mr-1.5 inline h-4 w-4 align-text-bottom ${text}`} aria-label={t(`studio.severity.${worst}`)} />
+        {t('studio.killers.health', { count: entries.reduce((sum, { items }) => sum + items.length, 0) })}
+      </summary>
+      <div className="space-y-3 pt-3">
+        {entries.map((entry) => (
+          <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} killers={false} />
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** One side's rules: for each category what the killer's own file sets, then what other files do. */
+function SideRules({ side, killer, delta }: { side: RuleSide; killer: CompiledKiller; delta: ScopeDifferences }): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset, editing, gameLocale, killerName, groupName } = usePreview();
+  const summary = useBlockSummary();
+  const combos = <ComboSection ruleset={ruleset} killer={killer} locale={gameLocale} killerName={killerName} groupName={groupName} kinds={COMBOS_OF[side]} />;
+  const inherited = (category: RuleCategory) => <Inherited killer={killer} category={category} delta={delta} />;
+  if (editing) {
+    return (
+      <SideRulesEditor
+        side={side}
+        scope={{ kind: 'killer', killerSlug: killer.killerSlug }}
+        after={inherited}
+        afterCombos={
+          <details className="border-t border-slate-800 pt-3">
+            <summary className="cursor-pointer font-semibold text-sky-300 hover:text-sky-200">{t('studio.killers.allCombos')}</summary>
+            <div className="pt-2">{combos}</div>
+          </details>
+        }
+      />
+    );
+  }
+  return (
+    <SideSection quiet title={t(`studio.side.${side}`)}>
+      {SIDE_CATEGORIES[side].map((category) => {
+        const block = killer.overrides?.rules[category];
+        return (
+          <CategoryCard key={category} category={category} summary={`${t('studio.killers.ownFile')}: ${summary(block)}`}>
+            <AuthoredBlock category={category} block={block} />
+            {inherited(category)}
+          </CategoryCard>
+        );
+      })}
+      <RuleCard title={t('manage.section.combos')}>{combos}</RuleCard>
+    </SideSection>
+  );
+}
+
+/** What other files ban against the killer, by file, and every entry with its reasons. Folded: it is not set here. */
+function Inherited({ killer, category, delta }: { killer: CompiledKiller; category: RuledCategory; delta: ScopeDifferences }): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset, changes, go, editing, gameLocale, nameOf } = usePreview();
+  const [all, setAll] = useState(false);
+  const sources = useMemo(() => inheritedBans(killer, category), [killer, category]);
+  const count = sources.reduce((sum, { slugs }) => sum + slugs.length, 0);
+  const changed = changedCount(changes, killer.killerSlug, category);
+  const link = 'font-semibold text-sky-300 hover:text-sky-200';
+  return (
+    <div className="space-y-2 border-t border-slate-800 pt-3 first:border-t-0 first:pt-0">
+      {count > 0 && (
+        <details>
+          <summary className={`cursor-pointer ${link}`}>{t('studio.killers.inherited', { count })}</summary>
+          <ul className="space-y-3 pt-2">
+            {sources.map(({ layer, file, slugs }) => {
+              const group = layer === 'group' ? ruleset.groups.find(({ slug }) => groupPath(slug) === file) : undefined;
+              return (
+                <li key={file} className="space-y-1.5">
+                  <p className="flex flex-wrap items-center gap-2 text-slate-300">
+                    {group ? (
+                      <GroupChip slug={group.slug} />
+                    ) : layer === 'general' && editing ? (
+                      <button type="button" className={link} onClick={() => go.tab('overview')}>
+                        {t('explorer.tab.general')}
+                      </button>
+                    ) : (
+                      <span className="font-semibold">{layer === 'general' ? t('explorer.tab.general') : layer === 'hotfix' ? t('manage.hotfix') : file}</span>
+                    )}
+                    <span className="text-slate-400">{t('studio.card.banned', { count: slugs.length })}</span>
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sortEntities(category, slugs, nameOf, gameLocale).map((slug) => (
+                      <EntityChip key={slug} category={category} slug={slug} tone="banned" onClick={editing ? null : undefined} />
+                    ))}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+      <details onToggle={(e) => setAll(e.currentTarget.open)}>
+        <summary className={`cursor-pointer ${link}`}>
+          {t('studio.killers.rules')}
+          {changed > 0 && <span className="ml-2 text-amber-200">{t('studio.killers.changed', { count: changed })}</span>}
+        </summary>
+        {/* Hundreds of rows: only once they are asked for. */}
+        {all && (
+          <div className="pt-2">
+            <Rulings killer={killer} category={category} delta={delta} />
+          </div>
+        )}
+      </details>
+    </div>
+  );
+}
+
+const sortEntities = (category: RuledCategory, slugs: readonly string[], nameOf: (category: RuledCategory, slug: string) => string, locale: string): string[] =>
+  category === 'maps' ? [...slugs].sort((a, b) => compareNames(nameOf(category, a), nameOf(category, b), locale)) : sortRuleSlugs(category, slugs, locale);
 
 function shownKiller(killers: Record<string, CompiledKiller>, wanted: string | undefined): CompiledKiller | undefined {
   const chosen = wanted === undefined || !Object.hasOwn(killers, wanted) ? undefined : killers[wanted];
@@ -166,21 +341,19 @@ const unshared = ({ entities, combos, limits }: ScopeDifferences) => ({
 
 type Filter = 'restricted' | 'changed' | 'own' | 'all' | RuleStatus;
 
-function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDifferences }): React.JSX.Element {
+/** Every ruling of one category with the rules behind it. */
+export function Rulings({ killer, category, delta }: { killer: CompiledKiller; category: RuledCategory; delta: ScopeDifferences }): React.JSX.Element {
   const { t } = useI18n();
-  const { search, go, changes, comparison, killerName, groupName, nameOf, gameLocale, editing } = usePreview();
-  const category: RuledCategory = search.category ?? DEFAULT_RULE_CATEGORY;
+  const { changes, comparison, killerName, groupName, nameOf, gameLocale, editing } = usePreview();
   const [filter, setFilter] = useState<Filter>('restricted');
   const [query, setQuery] = useState('');
   const rules = category === 'maps' ? killer.maps : killer.rules[category];
   const own = useMemo(() => new Set(delta.entities.filter((difference) => difference.category === category).map(({ slug }) => slug)), [delta, category]);
   const changed = (slug: string) => changedStatus(changes, killer.killerSlug, category, slug) !== undefined;
 
-  const sorted = (slugs: readonly string[]) =>
-    category === 'maps'
-      ? [...slugs].sort((a, b) => compareNames(nameOf(category, a), nameOf(category, b), gameLocale))
-      : sortRuleSlugs(category, slugs, gameLocale);
-
+  // Only the killer's own file has rules for these, so there is nothing to tell apart.
+  const differs = COMPARE_CATEGORIES.some((compared) => compared === category);
+  const sorted = (slugs: readonly string[]) => sortEntities(category, slugs, nameOf, gameLocale);
   const all = [
     ...sorted(rules.banned).map((slug) => ({ slug, status: 'banned' as const })),
     ...sorted(rules.outOfPool).map((slug) => ({ slug, status: 'out_of_pool' as const })),
@@ -206,24 +379,9 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label={t('manage.category')}
-          value={category}
-          onChange={(e) => {
-            go.select({ category: e.target.value as RuledCategory, entity: undefined });
-            setQuery('');
-          }}
-          className={selectClass}
-        >
-          {RULED_CATEGORIES.map((option) => (
-            <option key={option} value={option}>
-              {categoryLabel(t, option)}
-            </option>
-          ))}
-        </select>
         <select aria-label={t('manage.show')} value={activeFilter} onChange={(e) => setFilter(e.target.value as Filter)} className={selectClass}>
           <option value="restricted">{t('manage.filter.restricted')}</option>
-          <option value="own">{t('studio.killers.ownOnly')}</option>
+          {differs && <option value="own">{t('studio.killers.ownOnly')}</option>}
           {comparison && <option value="changed">{t('studio.changedOnly')}</option>}
           <option value="banned">{t('review.status.banned')}</option>
           <option value="allowed">{t('review.status.allowed')}</option>
@@ -237,7 +395,7 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
           {query.trim() ? t('common.noMatches', { query: query.trim() }) : t('common.none')}
         </p>
       ) : (
-        <ul className="divide-y divide-slate-800/70 rounded-2xl border border-slate-800 bg-[#111623] text-xs">
+        <ul className="divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-[#0b0f19] text-xs">
           {rows.map(({ slug, status }) => (
             <li
               key={slug}
@@ -247,7 +405,7 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
               }`}
             >
               <div className="flex flex-wrap items-center gap-1.5">
-                <EntityChip category={category} slug={slug} />
+                <EntityChip category={category} slug={slug} onClick={editing || category === 'killer_power_addons' ? null : undefined} />
                 {own.has(slug) && <Badge tone="info">{t('studio.killers.own')}</Badge>}
                 {changed(slug) && <Badge tone="warning">{t(`studio.changed.${status}`)}</Badge>}
               </div>

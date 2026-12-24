@@ -18,7 +18,7 @@ import { useApp } from '../lib/context';
 import { downloadZip } from '../lib/download';
 import { draftChanges } from '../lib/draftChanges';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
-import { type CompareSelection, GENERAL_ONLY, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
+import { type CompareSelection, GENERAL_ONLY, entityPlace, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
 import { useDraftEdits } from '../lib/useDraftEdits';
 import {
@@ -142,7 +142,7 @@ export function TryPage(): React.JSX.Element {
       tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
       killer: (killer) => open({ tab: 'killers', killer }),
       group: (group) => open({ tab: 'groups', group }),
-      entity: (category, entity) => open({ tab: 'equipment', category, entity }),
+      entity: (category, entity) => open(entityPlace(category, entity)),
       compareFrom: (target: CompareTarget) => {
         setSelection(({ targets }) => ({ base: target, targets: targets.filter((other) => targetKey(other) !== targetKey(target)) }));
         open({ tab: 'compare' });

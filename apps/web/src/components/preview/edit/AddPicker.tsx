@@ -4,6 +4,7 @@ import type { RuledCategory } from '@rbd/core';
 import { Check, type LucideIcon, Plus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { createSlugFilter } from '../../../lib/entitySearch';
+import { usePreviewDisplay } from '../../../lib/previewDisplay';
 import { type ConfirmEffect, EffectList } from '../../ConfirmDialog';
 import { Dialog } from '../../Dialog';
 import { EntityIcon } from '../../EntityIcon';
@@ -68,6 +69,8 @@ export function AddDialog({
 }: AddPickerProps & { onClose: () => void; initial?: readonly string[] }): React.JSX.Element {
   const { t } = useI18n();
   const { killerName, nameOf, gameLocale } = usePreview();
+  // Names stay in any case: choosing the wrong icon would change the rules.
+  const icons = usePreviewDisplay().style !== 'names';
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<readonly string[]>(initial);
   const single = max === 1;
@@ -128,7 +131,7 @@ export function AddDialog({
                   onClick={() => choose(slug)}
                   className={`inline-flex min-h-8 items-center gap-1.5 text-left ${chipToggleClass(pressed)}`}
                 >
-                  {category === 'killers' ? (
+                  {!icons ? null : category === 'killers' ? (
                     <EntityIcon category="killer" slug={slug} label={nameIn(slug)} alt="" className="h-6 w-6" />
                   ) : (
                     category !== 'maps' && <RuledEntityIcon category={category} slug={slug} className="h-6 w-6" />
