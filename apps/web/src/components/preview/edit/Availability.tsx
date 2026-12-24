@@ -7,6 +7,7 @@ import { Dialog } from '../../Dialog';
 import { Button, StateText } from '../../ui';
 import { usePreview } from '../context';
 import { Unsaved } from './DraftChanges';
+import { ReasonEditor } from './ReasonEditor';
 
 const WAYS = ['ban', 'pool'] as const;
 type Way = (typeof WAYS)[number];
@@ -47,6 +48,7 @@ export function KillerAvailability({ killer }: { killer: CompiledKiller }): Reac
               {t('studio.edit.availability.banned')}
             </StateText>
             <Button onClick={() => setBanned(false)}>{t('studio.edit.unban')}</Button>
+            <ReasonEditor scope={{ kind: 'killer', killerSlug: slug }} ban={{ kind: 'killer' }} name={name} />
           </>
         ) : (
           <>

@@ -31,6 +31,7 @@ import { useConfirmedEdits, useNameList } from './confirmed';
 import { Unsaved } from './DraftChanges';
 import { ExceptionTag, ExemptSelect, RemoveButton, ToggleChip, useScopeLabel } from './fields';
 import { LimitsEditor } from './LimitsEditor';
+import { ReasonEditor } from './ReasonEditor';
 import { RuleListEditor } from './RuleListEditor';
 
 export const POOL_CATEGORY_OF: Record<RuledCategory, PoolCategory> = {
@@ -168,7 +169,7 @@ export function ExceptionEditor({
 /** What one file says about one entity, and the edits of that. */
 export function EntityScopeRow({ scope, category, slug, showEntity = false }: { scope: MutationScope; category: RuleCategory; slug: string; showEntity?: boolean }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset } = usePreview();
+  const { ruleset, nameOf } = usePreview();
   const scopeLabel = useScopeLabel();
   const edits = useRuleEdits();
   const { list, banned, exceptions, rarity } = authoredVerdict(rulesOfScope(ruleset, scope), category, slug);
@@ -183,6 +184,7 @@ export function EntityScopeRow({ scope, category, slug, showEntity = false }: { 
         {t(banned ? 'studio.edit.unban' : 'studio.edit.ban')}
       </Button>
       {banned && <ExceptionEditor scope={scope} category={category} restriction={{ kind: list === 'whitelist' ? 'whitelist' : 'blacklist', slug }} exceptions={exceptions} />}
+      {state === 'banned' && <ReasonEditor scope={scope} ban={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} />}
       {rarity && (
         <span className="flex w-full flex-wrap items-center gap-1.5 pl-2">
           <StateText tone="bad" icon={Ban}>
@@ -451,6 +453,7 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
                 <RemoveButton label={t('studio.edit.liftBan', { name: nameOf(category, slug) })} onClick={() => edits.rule(scope, category, slug, 'unban')} />
               </span>
               <ExceptionEditor scope={scope} category={category} restriction={{ kind: 'blacklist', slug }} exceptions={except} compact />
+              <ReasonEditor scope={scope} ban={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} compact />
             </li>
           ))}
         </ul>
@@ -460,6 +463,11 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
           <StateText tone="bad" icon={Ban}>
             {t('studio.rarityBanned', { rarity: t(`studio.rarity.${ban.rarity}`) })}
           </StateText>
+          <ReasonEditor
+            scope={scope}
+            ban={{ kind: 'rarity', category, rarity: ban.rarity }}
+            name={t('studio.rarityBanned', { rarity: t(`studio.rarity.${ban.rarity}`) })}
+          />
           <RarityExceptions scope={scope} category={category} ban={ban} />
         </div>
       ))}

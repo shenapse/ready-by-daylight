@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { unpackBundleZip } from '@rbd/core';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
@@ -52,6 +52,7 @@ import {
   uploadProject,
 } from '../lib/api';
 import { useApp } from '../lib/context';
+import { loadProjectDraft, storeProjectDraft } from '../lib/draftStorage';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
 import { editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
@@ -103,6 +104,8 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   );
   const [target, setTarget] = useState<PublishTarget | null>(null);
   useGitHubRedirectNotice();
+  const userId = auth.user?.id ?? '';
+  const unsaved = useMemo(() => loadProjectDraft(userId, projectId), [userId, projectId]);
 
   // Only the newest answer counts, so that a slow reload never hides a later change.
   const sequence = useRef(0);
@@ -209,6 +212,15 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           </div>
         </div>
         {blocker && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
+        {unsaved && project.good && (
+          <Notice tone="warning" title={t('workspace.keptDraft')}>
+            <p>{t('workspace.keptDraftNote', { count: unsaved.draft.steps.length })}</p>
+            <Link to="/workspace/$projectId/preview" params={{ projectId: project.id }} search={blocker ? {} : { edit: 1 }} className={buttonClass('info')}>
+              <FilePenLine className="h-3.5 w-3.5" />
+              {t(blocker ? 'workspace.preview' : 'studio.edit.resume')}
+            </Link>
+          </Notice>
+        )}
       </section>
 
       {inactive && project.inactivity && (
@@ -808,6 +820,7 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
               'delete',
               async () => {
                 await deleteProject(project.id);
+                storeProjectDraft(auth.user?.id ?? '', project.id, null);
                 await navigate({ to: '/workspace' });
               },
               { success: t('workspace.delete.done') },

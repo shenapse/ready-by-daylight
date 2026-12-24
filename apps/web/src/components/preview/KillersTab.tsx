@@ -43,6 +43,7 @@ import { usePreview } from './context';
 import { KillerAvailability } from './edit/Availability';
 import { KillerBasicsEditor, KillerMapActions, KillerMaps } from './edit/KillerEditor';
 import { LimitsEditor } from './edit/LimitsEditor';
+import { NotesEditor } from './edit/NotesEditor';
 import { SideRulesEditor, useRuleEdits } from './edit/RuleEditor';
 import { HealthCard } from './HealthTab';
 import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, Segmented, selectClass, SEVERITY_STYLE, useLimitLabel } from './parts';
@@ -62,7 +63,6 @@ export function sectionOfChange({ scope, subject }: DraftChange, killerSlug: str
   switch (subject.kind) {
     case 'groups':
     case 'antiFacecamp':
-    case 'notes':
       return 'basics';
     case 'limit':
       return 'limits';
@@ -118,7 +118,10 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
           </div>
         </div>
         {editing ? (
-          <KillerAvailability key={slug} killer={killer} />
+          <div key={slug} className="space-y-3">
+            <KillerAvailability killer={killer} />
+            <NotesEditor scope={{ kind: 'killer', killerSlug: slug }} />
+          </div>
         ) : (
           <>
             {killer.status !== 'allowed' && (

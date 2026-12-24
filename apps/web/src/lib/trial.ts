@@ -1,5 +1,6 @@
 import { type BalancingFileMap, mutateManifest, SAFE_SLUG } from '@rbd/core';
-import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, type FileMutation, isDirty, type ProjectDraft } from './projectDraft';
+import { decodeDraft, encodeDraft, isRecord, type StoredDraft } from './draftStorage';
+import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, isDirty, type ProjectDraft } from './projectDraft';
 import { slugFromName } from './projects';
 import { sampleStarterFiles } from './starters';
 import type { ProjectDetail, ProjectPreviewResponse } from './types';
@@ -54,61 +55,12 @@ export function trialProjectFiles({ origin, draft }: Trial, name: string, shownN
 
 // --- Browser storage -----------------------------------------------------------------
 
-interface StoredStep {
-  label: string;
-  /** Only the files that the edit changed; `null` for one it removed. */
-  changed: Record<string, string | null>;
-}
-
-interface StoredTrial {
+interface StoredTrial extends StoredDraft {
   v: 1;
   origin: TrialOrigin;
-  base: BalancingFileMap;
-  steps: StoredStep[];
 }
 
-function changedFiles(before: BalancingFileMap, after: BalancingFileMap): StoredStep['changed'] {
-  const changed: StoredStep['changed'] = {};
-  for (const [path, content] of Object.entries(after)) if (before[path] !== content) changed[path] = content;
-  for (const path of Object.keys(before)) if (!Object.hasOwn(after, path)) changed[path] = null;
-  return changed;
-}
-
-function applyChanged(files: BalancingFileMap, changed: StoredStep['changed']): BalancingFileMap {
-  const next = { ...files };
-  for (const [path, content] of Object.entries(changed)) {
-    if (content === null) delete next[path];
-    else next[path] = content;
-  }
-  return next;
-}
-
-/** What a stored edit did is known only as whole files, so it fits only files that nobody changed since. */
-const storedEdit =
-  (before: BalancingFileMap, changed: StoredStep['changed']): FileMutation =>
-  (files) => {
-    const stale = Object.keys(changed).find((path) => files[path] !== before[path]);
-    if (stale !== undefined) throw new Error(`Another edit changed ${stale} as well.`);
-    return applyChanged(files, changed);
-  };
-
-export function encodeTrial({ origin, draft }: Trial): string {
-  let before = draft.base;
-  const steps = draft.steps.map(({ label, files }) => {
-    const changed = changedFiles(before, files);
-    before = files;
-    return { label, changed };
-  });
-  return JSON.stringify({ v: 1, origin, base: draft.base, steps } satisfies StoredTrial);
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const isStep = (value: unknown): value is StoredStep =>
-  isRecord(value) &&
-  typeof value.label === 'string' &&
-  isRecord(value.changed) &&
-  Object.values(value.changed).every((content) => content === null || typeof content === 'string');
+export const encodeTrial = ({ origin, draft }: Trial): string => JSON.stringify({ v: 1, origin, ...encodeDraft(draft) } satisfies StoredTrial);
 
 /** Returns `null` for anything that this site did not write. */
 export function decodeTrial(raw: string | null): Trial | null {
@@ -116,21 +68,8 @@ export function decodeTrial(raw: string | null): Trial | null {
   try {
     const stored: unknown = JSON.parse(raw);
     if (!isRecord(stored) || stored.v !== 1 || (stored.origin !== 'sample' && stored.origin !== 'zip')) return null;
-    const { base, steps } = stored;
-    if (!isRecord(base) || !Object.values(base).every((content) => typeof content === 'string')) return null;
-    if (!Array.isArray(steps) || !steps.every(isStep)) return null;
-    let files = base as BalancingFileMap;
-    return {
-      origin: stored.origin,
-      draft: {
-        ...createDraft(files, 1),
-        steps: steps.map(({ label, changed }) => {
-          const before = files;
-          files = applyChanged(before, changed);
-          return { label, files, mutate: storedEdit(before, changed) };
-        }),
-      },
-    };
+    const draft = decodeDraft(stored, 1);
+    return draft && { origin: stored.origin, draft };
   } catch {
     return null;
   }
