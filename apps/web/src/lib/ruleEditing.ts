@@ -23,6 +23,7 @@ import {
   type PoolCategory,
   type PoolList,
   type RarityBan,
+  type ReasonedEntry,
   type ReviewLimitKind,
   type RuleBlock,
   type RuleCategory,
@@ -315,6 +316,20 @@ export const POOL_LIST_OF: Record<PoolCategory, { disabled: PoolList; included: 
   offerings: { disabled: 'disabledOfferings', included: 'includeOfferings' },
   maps: { disabled: 'disabledMaps', included: 'includeMaps' },
 };
+
+/** One entry of the pool's lists, as its reason is addressed. */
+export function poolListed(category: PoolCategory, kind: 'disabled' | 'included', slug: string): ReasonedEntry {
+  const list = POOL_LIST_OF[category][kind];
+  return list === 'disabledMaps' ? { kind: 'entry', category: 'maps', slug } : { kind: 'pool', list, slug };
+}
+
+/** The entry of the pool's lists that puts an entity in the state it has; `null` when none names it. */
+export function poolReasoned(ruleset: Pick<CompiledRuleset, 'pool'>, category: PoolCategory, slug: string): ReasonedEntry | null {
+  const state = poolState(ruleset, category, slug);
+  if (state === 'disabled' || state === 'included') return poolListed(category, state, slug);
+  const { mapList } = ruleset.pool;
+  return category === 'maps' && mapList?.list === 'whitelist' && mapList.slugs.includes(slug) ? { kind: 'entry', category, slug } : null;
+}
 
 /** `cutoff`: a chapter, date or catalog limit leaves it out. `unlisted`: it is not on the whitelist of maps. */
 export type PoolState = 'disabled' | 'included' | 'unlisted' | 'cutoff' | 'in';

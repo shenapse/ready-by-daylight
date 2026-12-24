@@ -1,24 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   type BalancingFileMap,
-  banReasons,
+  entryReasons,
   compileProjectFiles,
   createStarterWorkspace,
   deleteGroup,
-  mutateBanReason,
+  mutateReason,
   mutateComboRule,
   mutateEntityRule,
   mutateGeneralNotes,
   mutateGroup,
   MutationError,
+  mutatePoolEntries,
   mutateRuleException,
   type MutationScope,
-  type ReasonedBan,
+  type ReasonedEntry,
+  type ReasonScope,
   reasonKey,
 } from '../src/index.js';
 
 const GENERAL: MutationScope = { kind: 'general' };
-const entry = (slug: string): ReasonedBan => ({ kind: 'entry', category: 'survivor_perks', slug });
+const entry = (slug: string): ReasonedEntry => ({ kind: 'entry', category: 'survivor_perks', slug });
 
 const general = `# Rules for everyone
 survivor:
@@ -39,12 +41,12 @@ survivor:
 `;
 
 const files: BalancingFileMap = { 'general.yaml': general };
-const edited = (ban: ReasonedBan, reason: string | null, from = files, scope: MutationScope = GENERAL) => mutateBanReason(from, { scope, ban, reason });
-const reasonIn = (from: BalancingFileMap, ban: ReasonedBan, scope: MutationScope = GENERAL) => banReasons(from).get(reasonKey(scope, ban));
+const edited = (ban: ReasonedEntry, reason: string | null, from = files, scope: MutationScope = GENERAL) => mutateReason(from, { scope, entry: ban, reason });
+const reasonIn = (from: BalancingFileMap, ban: ReasonedEntry, scope: MutationScope = GENERAL) => entryReasons(from).get(reasonKey(scope, ban));
 
-describe('banReasons', () => {
+describe('entryReasons', () => {
   it('reads the comment beside each form of an entry', () => {
-    expect(Object.fromEntries(banReasons(files))).toEqual({
+    expect(Object.fromEntries(entryReasons(files))).toEqual({
       'general|survivor_perks|dead_hard': 'Too strong in chases',
       'general|survivor_perks|unbreakable': 'Ends slugging',
       'general|survivorCombos|overcome+vigil': 'Endless speed',
@@ -52,11 +54,11 @@ describe('banReasons', () => {
   });
 
   it('has nothing for files that cannot be read', () => {
-    expect(banReasons({ 'general.yaml': 'survivor: [ # broken', 'killers/the_nurse.yaml': '- a # list' }).size).toBe(0);
+    expect(entryReasons({ 'general.yaml': 'survivor: [ # broken', 'killers/the_nurse.yaml': '- a # list' }).size).toBe(0);
   });
 });
 
-describe('mutateBanReason', () => {
+describe('mutateReason', () => {
   it('adds, changes and removes the comment of one entry only', () => {
     const added = edited(entry('lithe'), 'Stacks with\n Dead Hard');
     expect(added['general.yaml']).toBe(general.replace('- lithe\n', '- lithe # Stacks with Dead Hard\n'));
@@ -67,7 +69,7 @@ describe('mutateBanReason', () => {
   });
 
   it('writes the reason where the compiler reads it, for every form', () => {
-    const bans: ReasonedBan[] = [
+    const bans: ReasonedEntry[] = [
       entry('dead_hard'),
       entry('unbreakable'),
       entry('adrenaline'),
@@ -78,7 +80,7 @@ describe('mutateBanReason', () => {
     for (const ban of bans) {
       const next = edited(ban, 'A reason: with #marks "quoted"');
       expect(reasonIn(next, ban)).toBe('A reason: with #marks "quoted"');
-      expect(banReasons(edited(ban, null, next)).has(reasonKey(GENERAL, ban))).toBe(false);
+      expect(entryReasons(edited(ban, null, next)).has(reasonKey(GENERAL, ban))).toBe(false);
     }
   });
 
@@ -98,7 +100,7 @@ describe('mutateBanReason', () => {
     const killer = {
       'killers/the_nurse.yaml': 'killer: the_nurse\ndisabled: true\nkiller_perks:\n  blacklist: [lethal_pursuer, corrupt_intervention]\npower_addons:\n  ban_rarities: [ultra_rare]\nkiller_combo_perks_ban:\n  - [barbecue_and_chilli, corrupt_intervention]\nmaps:\n  blacklist: [haddonfield]\n',
     };
-    const bans: ReasonedBan[] = [
+    const bans: ReasonedEntry[] = [
       { kind: 'killer' },
       { kind: 'entry', category: 'killer_perks', slug: 'lethal_pursuer' },
       { kind: 'rarity', category: 'killer_power_addons', rarity: 'ultra_rare' },
@@ -106,8 +108,43 @@ describe('mutateBanReason', () => {
       { kind: 'entry', category: 'maps', slug: 'haddonfield' },
     ];
     const all = bans.reduce((current, ban, index) => edited(ban, `Reason ${index}`, current, scope), killer as BalancingFileMap);
-    expect([...banReasons(all).values()].sort()).toEqual(['Reason 0', 'Reason 1', 'Reason 2', 'Reason 3', 'Reason 4']);
+    expect([...entryReasons(all).values()].sort()).toEqual(['Reason 0', 'Reason 1', 'Reason 2', 'Reason 3', 'Reason 4']);
     expect(all['killers/the_nurse.yaml']).toContain('  blacklist:\n    - lethal_pursuer # Reason 1\n    - corrupt_intervention\n');
+  });
+
+  it('covers whitelists and every list of the pool', () => {
+    const killer: MutationScope = { kind: 'killer', killerSlug: 'the_nurse' };
+    const start: BalancingFileMap = {
+      'general.yaml': 'survivor:\n  items:\n    whitelist: [commodious_toolbox, sport_flashlight]\n',
+      'killers/the_nurse.yaml': 'killer: the_nurse\nmaps: [haddonfield, dead_dawg_saloon]\n',
+      'pool.yaml': 'exclude_chapters: [chapter_1]\ndisabled_killers:\n  - the_trapper # Too weak\ndisabled_perks:\n  - Hex: Ruin # Old name\ninclude_perks:\n  - lithe\ndisabled_maps:\n  - haddonfield\n',
+    };
+    const pool: ReasonScope = { kind: 'pool' };
+    expect(Object.fromEntries(entryReasons(start))).toEqual({ 'pool|disabledKillers|the_trapper': 'Too weak', 'pool|disabledPerks|hex_ruin': 'Old name' });
+    const entries: [ReasonScope, ReasonedEntry][] = [
+      [GENERAL, { kind: 'entry', category: 'survivor_items', slug: 'sport_flashlight' }],
+      [killer, { kind: 'entry', category: 'maps', slug: 'haddonfield' }],
+      [pool, { kind: 'pool', list: 'excludeChapters', slug: 'chapter_1' }],
+      [pool, { kind: 'pool', list: 'disabledKillers', slug: 'the_trapper' }],
+      [pool, { kind: 'pool', list: 'disabledPerks', slug: 'hex_ruin' }],
+      [pool, { kind: 'pool', list: 'includePerks', slug: 'lithe' }],
+      [pool, { kind: 'entry', category: 'maps', slug: 'haddonfield' }],
+    ];
+    const all = entries.reduce((files, [scope, entry], index) => mutateReason(files, { scope, entry, reason: `Reason ${index}` }), start);
+    expect(entries.map(([scope, entry]) => entryReasons(all).get(reasonKey(scope, entry)))).toEqual(entries.map((_, index) => `Reason ${index}`));
+    expect(all['pool.yaml']).toContain('  - Hex: Ruin # Reason 4\n');
+    const none = entries.reduce((files, [scope, entry]) => mutateReason(files, { scope, entry, reason: null }), all);
+    expect(entryReasons(none).size).toBe(0);
+    for (const list of ['whitelist', 'blacklist']) {
+      const maps = mutateReason({ 'pool.yaml': `maps:\n  ${list}: [haddonfield]\n` }, { scope: pool, entry: { kind: 'entry', category: 'maps', slug: 'haddonfield' }, reason: 'Why' });
+      expect(maps['pool.yaml']).toBe(`maps:\n  ${list}:\n    - haddonfield # Why\n`);
+    }
+  });
+
+  it('keeps the other reasons of the pool while its lists change', () => {
+    const reasoned = mutateReason({ 'pool.yaml': 'disabled_killers:\n  - the_trapper\n  - the_pig\n' }, { scope: { kind: 'pool' }, entry: { kind: 'pool', list: 'disabledKillers', slug: 'the_trapper' }, reason: 'Why' });
+    const next = mutatePoolEntries(reasoned, { add: { disabledKillers: ['the_twins'] }, remove: { disabledKillers: ['the_pig'] } });
+    expect(next['pool.yaml']).toBe('disabled_killers:\n  - the_trapper # Why\n  - the_twins\n');
   });
 
   it('is quoted by the compiled ruleset', () => {
@@ -164,7 +201,7 @@ describe('deleteGroup', () => {
   before = mutateEntityRule(before, { scope: { kind: 'group', groupSlug: 'late' }, category: 'survivor_perks', action: 'ban', slugs: ['hope'] });
   before = mutateComboRule(before, { scope: GENERAL, role: 'survivor', action: 'add', combo: ['vigil', 'overcome'] });
   const bare = before;
-  before = mutateBanReason(before, { scope: GENERAL, ban: entry('dead_hard'), reason: 'Too strong' });
+  before = mutateReason(before, { scope: GENERAL, entry: entry('dead_hard'), reason: 'Too strong' });
   before = mutateRuleException(before, { scope: GENERAL, category: 'survivor_perks', restriction: { kind: 'blacklist', slug: 'dead_hard' }, target, action: 'add' });
   before = mutateRuleException(before, { scope: { kind: 'group', groupSlug: 'late' }, category: 'survivor_perks', restriction: { kind: 'blacklist', slug: 'hope' }, target, action: 'add' });
   before = mutateComboRule(before, { scope: GENERAL, role: 'survivor', action: 'add_exception', combo: ['vigil', 'overcome'], target });
@@ -175,7 +212,7 @@ describe('deleteGroup', () => {
     expect(after['groups/slow.yaml']).toBeUndefined();
     expect(before['groups/slow.yaml']).toBeDefined();
     // Entries go back to their short form, with their reasons.
-    expect(after['general.yaml']).toBe(mutateBanReason(bare, { scope: GENERAL, ban: entry('dead_hard'), reason: 'Too strong' })['general.yaml']);
+    expect(after['general.yaml']).toBe(mutateReason(bare, { scope: GENERAL, entry: entry('dead_hard'), reason: 'Too strong' })['general.yaml']);
     const { ruleset, diagnostics } = compileProjectFiles({ slug: 'cup', personal: true }, after);
     expect(diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
     expect(ruleset!.groups.map(({ slug }) => slug)).toEqual([...TIERS, 'fast', 'late']);

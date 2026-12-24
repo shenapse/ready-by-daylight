@@ -20,7 +20,7 @@ import { useI18n } from '../../../i18n';
 import { RULE_SIDES, type RuleSide, SIDE_CATEGORIES } from '../../../lib/projectPreview';
 import type { FileMutation } from '../../../lib/projectDraft';
 import { type ChangeScope, type DraftChange, sameScope } from '../../../lib/draftChanges';
-import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
+import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolReasoned, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
 import { Button, Panel, StateText } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, useTargetLabel } from '../parts';
@@ -184,7 +184,7 @@ export function EntityScopeRow({ scope, category, slug, showEntity = false }: { 
         {t(banned ? 'studio.edit.unban' : 'studio.edit.ban')}
       </Button>
       {banned && <ExceptionEditor scope={scope} category={category} restriction={{ kind: list === 'whitelist' ? 'whitelist' : 'blacklist', slug }} exceptions={exceptions} />}
-      {state === 'banned' && <ReasonEditor scope={scope} ban={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} />}
+      {(state === 'banned' || state === 'listed') && <ReasonEditor scope={scope} entry={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} />}
       {rarity && (
         <span className="flex w-full flex-wrap items-center gap-1.5 pl-2">
           <StateText tone="bad" icon={Ban}>
@@ -221,6 +221,7 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
   if (!editing) return null;
   const state = poolState(ruleset, category, slug);
   const inPool = isInPool(state);
+  const reasoned = poolReasoned(ruleset, category, slug);
   // Whatever leaves the pool is out of reach for every other rule.
   const run = (action: PoolAction) => {
     const label = t(`studio.edit.did.pool.${action}`, { name });
@@ -241,6 +242,7 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
           {asks(action) && '…'}
         </Button>
       ))}
+      {reasoned && <ReasonEditor scope={{ kind: 'pool' }} entry={reasoned} name={name} />}
       <div className="w-full empty:hidden">
         <Unsaved
           match={({ scope, subject }) =>
@@ -403,14 +405,15 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
       {whitelist && (
         <div className="space-y-1.5">
           <p className="text-slate-400">{t('studio.onlyThese', { count: whitelist.length })}</p>
-          <div className="flex flex-wrap gap-1.5">
+          <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
             {whitelist.map((slug) => (
-              <span key={slug} className="inline-flex items-center">
+              <li key={slug} className="inline-flex max-w-full flex-wrap items-center">
                 <EntityChip category={category} slug={slug} tone="allowed" onClick={null} />
                 <RemoveButton label={t('studio.edit.unlist', { name: nameOf(category, slug) })} onClick={() => edits.rule(scope, category, slug, 'ban')} />
-              </span>
+                <ReasonEditor scope={scope} entry={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} compact />
+              </li>
             ))}
-          </div>
+          </ul>
           {[...new Set(block!.whitelistExceptions.map(({ slug }) => slug!))].map((slug) => (
             <div key={slug} className="flex flex-wrap items-center gap-1.5">
               <EntityChip category={category} slug={slug} tone="banned" onClick={null} />
@@ -453,7 +456,7 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
                 <RemoveButton label={t('studio.edit.liftBan', { name: nameOf(category, slug) })} onClick={() => edits.rule(scope, category, slug, 'unban')} />
               </span>
               <ExceptionEditor scope={scope} category={category} restriction={{ kind: 'blacklist', slug }} exceptions={except} compact />
-              <ReasonEditor scope={scope} ban={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} compact />
+              <ReasonEditor scope={scope} entry={{ kind: 'entry', category, slug }} name={nameOf(category, slug)} compact />
             </li>
           ))}
         </ul>
@@ -465,7 +468,7 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
           </StateText>
           <ReasonEditor
             scope={scope}
-            ban={{ kind: 'rarity', category, rarity: ban.rarity }}
+            entry={{ kind: 'rarity', category, rarity: ban.rarity }}
             name={t('studio.rarityBanned', { rarity: t(`studio.rarity.${ban.rarity}`) })}
           />
           <RarityExceptions scope={scope} category={category} ban={ban} />

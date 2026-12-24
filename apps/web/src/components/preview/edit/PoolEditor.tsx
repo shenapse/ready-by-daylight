@@ -6,7 +6,7 @@ import { useI18n } from '../../../i18n';
 import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { RULED_CATEGORIES } from '../../../lib/projectPreview';
 import type { FileMutation } from '../../../lib/projectDraft';
-import { isInPool, type PoolAction, poolEntry, poolMapListState, poolPatch, poolPatches, poolState } from '../../../lib/ruleEditing';
+import { isInPool, type PoolAction, poolEntry, poolListed, poolMapListState, poolPatch, poolPatches, poolState } from '../../../lib/ruleEditing';
 import { Badge, Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, KillerChip, pooledRuleCategory, selectClass } from '../parts';
@@ -16,8 +16,11 @@ import { useConfirmedEdits, useNameList } from './confirmed';
 import { Unsaved } from './DraftChanges';
 import { RemoveButton } from './fields';
 import { usePendingInput } from './pending';
+import { ReasonEditor } from './ReasonEditor';
 import { POOL_CATEGORY_OF } from './RuleEditor';
 import { MapListEditor } from './RuleListEditor';
+
+const POOL = { kind: 'pool' } as const;
 
 /** What the event has adopted: the cutoffs, and single entries switched off or adopted despite them. */
 export function PoolEditor(): React.JSX.Element | null {
@@ -102,7 +105,7 @@ export function PoolEditor(): React.JSX.Element | null {
       {pool.excludeChapters.length > 0 && (
         <ul aria-label={t('studio.edit.excludedChapters')} className="flex flex-wrap gap-1.5">
           {pool.excludeChapters.map((slug) => (
-            <li key={slug} className="inline-flex items-center gap-0.5 rounded-lg border border-rose-500/40 bg-rose-950/30 pl-2 text-xs text-rose-100">
+            <li key={slug} className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-rose-500/40 bg-rose-950/30 pl-2 text-xs text-rose-100">
               {chapterName(slug)}
               <RemoveButton
                 label={t('studio.edit.includeChapter', { name: chapterName(slug) })}
@@ -112,6 +115,7 @@ export function PoolEditor(): React.JSX.Element | null {
                   )
                 }
               />
+              <ReasonEditor scope={POOL} entry={{ kind: 'pool', list: 'excludeChapters', slug }} name={chapterName(slug)} compact />
             </li>
           ))}
         </ul>
@@ -159,11 +163,11 @@ export function PoolEditor(): React.JSX.Element | null {
             <summary className="cursor-pointer text-xs font-semibold text-slate-300">
               {t('studio.edit.mapList.pool.listed')} <Badge tone="good">{mapList.slugs.length}</Badge>
             </summary>
-            <ul className="flex flex-wrap gap-1.5 pt-2">
+            <ul className="flex flex-wrap gap-x-3 gap-y-1.5 pt-2">
               {mapList.slugs.map((slug) => {
                 const name = nameOf('maps', slug);
                 return (
-                  <li key={slug} className="inline-flex items-center">
+                  <li key={slug} className="inline-flex max-w-full flex-wrap items-center">
                     <EntityChip category="maps" slug={slug} tone={pool.outOfPool.maps.includes(slug) ? undefined : 'allowed'} onClick={null} />
                     <RemoveButton
                       label={t('studio.edit.unlist', { name })}
@@ -171,6 +175,7 @@ export function PoolEditor(): React.JSX.Element | null {
                         edits.pool(t('studio.edit.did.pool.disable', { name }), (files) => mutatePoolEntries(files, poolPatch('maps', slug, 'disable'), editing.catalog), { danger: true })
                       }
                     />
+                    <ReasonEditor scope={POOL} entry={{ kind: 'entry', category: 'maps', slug }} name={name} compact />
                   </li>
                 );
               })}
@@ -184,7 +189,7 @@ export function PoolEditor(): React.JSX.Element | null {
           <summary className="cursor-pointer text-xs font-semibold text-slate-300">
             {t(`studio.edit.poolList.${kind}`, { category: t(`manage.poolCategory.${id}`) })} <Badge tone={kind === 'disabled' ? 'bad' : 'good'}>{slugs.length}</Badge>
           </summary>
-          <ul className="flex flex-wrap gap-1.5 pt-2">
+          <ul className="flex flex-wrap gap-x-3 gap-y-1.5 pt-2">
             {(id === 'killers' ? sortKillerSlugs(slugs, gameLocale) : slugs).map((slug) => {
               const ruled = pooledRuleCategory(id, slug);
               const action = kind === 'disabled' ? 'enable' : 'withdraw';
@@ -192,7 +197,7 @@ export function PoolEditor(): React.JSX.Element | null {
               const label = t(`studio.edit.did.pool.${action}`, { name });
               const mutate: FileMutation = (files) => mutatePoolEntries(files, poolPatch(id, slug, action), editing.catalog);
               return (
-                <li key={slug} className="inline-flex items-center">
+                <li key={slug} className="inline-flex max-w-full flex-wrap items-center">
                   {ruled ? <EntityChip category={ruled} slug={slug} onClick={null} /> : <KillerChip slug={slug} fixed />}
                   <RemoveButton
                     label={`${t(`studio.edit.poolAction.${action}`)}: ${name}`}
@@ -200,6 +205,7 @@ export function PoolEditor(): React.JSX.Element | null {
                       action === 'enable' ? editing.apply(label, mutate) : edits.pool(label, mutate, { confirm: t('studio.edit.poolAction.withdraw'), danger: true })
                     }
                   />
+                  <ReasonEditor scope={POOL} entry={poolListed(id, kind, slug)} name={name} compact />
                 </li>
               );
             })}

@@ -883,46 +883,53 @@ export function mutateKillerSettings(
 // Reasons
 // ---------------------------------------------------------------------------
 
-/** A ban that can carry a reason: the YAML comment beside it, which the compiler quotes. */
-export type ReasonedBan =
-  /** A blacklist entry. Maps have such a list in killer files only. */
+/** Something in the files that can carry a reason: the YAML comment beside it. */
+export type ReasonedEntry =
+  /** An entry of a blacklist or whitelist. Only killer files and the pool have such a list of maps. */
   | { kind: 'entry'; category: RuledCategory; slug: string }
+  /** An entry of any other list of `pool.yaml`. */
+  | { kind: 'pool'; list: Exclude<PoolList, 'disabledMaps'>; slug: string }
   | { kind: 'rarity'; category: RuleCategory; rarity: Rarity }
   | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
-  /** The killer of a killer file as a whole. */
+  /** The ban of the killer of a killer file as a whole. */
   | { kind: 'killer' };
 
-/** Identifies a ban among those of all files. */
-export function reasonKey(scope: MutationScope, ban: ReasonedBan): string {
+/** The file that holds the entry. */
+export type ReasonScope = MutationScope | { kind: 'pool' };
+
+/** Identifies an entry among those of all files. */
+export function reasonKey(scope: ReasonScope, entry: ReasonedEntry): string {
   const file = scope.kind === 'group' ? `group:${scope.groupSlug}` : scope.kind === 'killer' ? `killer:${scope.killerSlug}` : scope.kind;
-  switch (ban.kind) {
+  switch (entry.kind) {
     case 'entry':
-      return `${file}|${ban.category}|${ban.slug}`;
+      return `${file}|${entry.category}|${entry.slug}`;
+    case 'pool':
+      return `${file}|${entry.list}|${entry.slug}`;
     case 'rarity':
-      return `${file}|${ban.category}|rarity:${ban.rarity}`;
+      return `${file}|${entry.category}|rarity:${entry.rarity}`;
     case 'combo':
-      return `${file}|${ban.combo}|${comboKey(ban.perks)}`;
+      return `${file}|${entry.combo}|${comboKey(entry.perks)}`;
     case 'killer':
       return `${file}|killer`;
   }
 }
 
-/** The node of a ban, and for one written as a map the value that names what is banned. */
-interface BanNode {
-  ban: ReasonedBan;
+/** The node of an entry, and for one written as a map the value that names it. */
+interface EntryNode {
+  entry: ReasonedEntry;
   node: Node;
   named?: Node;
   seq?: YAMLSeq;
 }
 
 /** The comment that the compiler takes for the reason. */
-const reasonOf = ({ node, named }: BanNode): string | undefined => commentOf(node) ?? commentOf(named);
+const reasonOf = ({ node, named }: EntryNode): string | undefined => commentOf(node) ?? commentOf(named);
 
-/** Every ban that a file writes out, the first of repeated ones only. */
-function bansIn(editor: YamlEditor, scope: MutationScope, catalog: GameCatalog): Map<string, BanNode> {
-  const found = new Map<string, BanNode>();
-  const add = (entry: BanNode) => {
-    const key = reasonKey(scope, entry.ban);
+/** Every entry of a file that can carry a reason, the first of repeated ones only. */
+function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog): Map<string, EntryNode> {
+  const found = new Map<string, EntryNode>();
+  const add = (entry: EntryNode) => {
+    const key = reasonKey(scope, entry.entry);
     if (!found.has(key)) found.set(key, entry);
   };
   /** Blocks that cannot be edited here have no reasons either. */
@@ -934,19 +941,35 @@ function bansIn(editor: YamlEditor, scope: MutationScope, catalog: GameCatalog):
       throw error;
     }
   };
-  const collect = (seq: YAMLSeq | undefined, keyName: string, banOf: (item: Node) => ReasonedBan) => {
+  /** `perks`: the list may name perks in other ways than by slug. */
+  const collect = (seq: YAMLSeq | undefined, keyName: string, entryOf: (item: Node) => ReasonedEntry, perks?: GameCatalog) => {
     for (const item of seq?.items ?? []) {
       if (!isNode(item) || isAlias(item)) continue;
-      const named = isMap(item) ? item.get(keyName, true) : undefined;
-      add({ ban: banOf(item), node: item, seq, ...(isNode(named) && { named }) });
+      // `- Hex: Ruin` is a map as well.
+      const prefixed = perks && isMap(item) && writtenPerk(perks, item) !== undefined;
+      const named = !isMap(item) ? undefined : prefixed ? item.items[0]!.value : item.get(keyName, true);
+      add({ entry: entryOf(item), node: item, seq, ...(isNode(named) && { named }) });
     }
   };
+  const collectSlugs = (parent: YAMLMap, key: string, entryOf: (slug: string) => ReasonedEntry, perks?: GameCatalog) =>
+    collect(lenient(() => editor.seq(parent, key, false)), 'slug', (item) => entryOf(entryKey(item, perks)), perks);
+  const collectMaps = (maps: AuthoredMapList | undefined) => {
+    const parent = maps && (maps.path.length === 1 ? editor.root : lenient(() => editor.map(editor.root, 'maps', false)));
+    if (parent) collectSlugs(parent, String(maps.path.at(-1)), (slug) => ({ kind: 'entry', category: 'maps', slug }));
+  };
 
+  if (scope.kind === 'pool') {
+    for (const [list, key, kind] of POOL_LISTS) {
+      if (list !== 'disabledMaps') collectSlugs(editor.root, key, (slug) => ({ kind: 'pool', list, slug }), kind === 'perk' ? catalog : undefined);
+    }
+    collectMaps(lenient(() => poolMaps(editor)));
+    return found;
+  }
   for (const category of RULE_CATEGORIES) {
     const perks = isPerkCategory(category) ? catalog : undefined;
     const block = lenient(() => editor.mapAt(rulePath(editor, scope, category), false));
     if (!block) continue;
-    collect(lenient(() => editor.seq(block, 'blacklist', false)), 'slug', (item) => ({ kind: 'entry', category, slug: entryKey(item, perks) }));
+    for (const list of ['blacklist', 'whitelist']) collectSlugs(block, list, (slug) => ({ kind: 'entry', category, slug }), perks);
     collect(lenient(() => editor.seq(block, 'ban_rarities', false)), 'rarity', (item) => ({ kind: 'rarity', category, rarity: entryKey(item) as Rarity }));
   }
   for (const combo of COMBO_KINDS) {
@@ -957,11 +980,9 @@ function bansIn(editor: YamlEditor, scope: MutationScope, catalog: GameCatalog):
     collect(seq, 'perks', (item) => ({ kind: 'combo', combo, perks: comboPerks(item, catalog) }));
   }
   if (scope.kind === 'killer') {
-    const maps = lenient(() => killerMaps(editor));
-    const block = maps?.list === 'blacklist' ? lenient(() => editor.map(editor.root, 'maps', false)) : undefined;
-    if (block) collect(lenient(() => editor.seq(block, 'blacklist', false)), 'slug', (item) => ({ kind: 'entry', category: 'maps', slug: entryKey(item) }));
+    collectMaps(lenient(() => killerMaps(editor)));
     const disabled = editor.root.get('disabled', true);
-    if (isScalar(disabled) && disabled.value === true) add({ ban: { kind: 'killer' }, node: disabled });
+    if (isScalar(disabled) && disabled.value === true) add({ entry: { kind: 'killer' }, node: disabled });
   }
   return found;
 }
@@ -971,22 +992,22 @@ function comboPerks(item: Node, catalog: GameCatalog): string[] {
   return isSeq(perks) ? perks.items.map((perk) => entryKey(perk, catalog)) : [];
 }
 
-function scopeOfPath(path: string): MutationScope | undefined {
+function scopeOfPath(path: string): ReasonScope | undefined {
   const file = classifyPath(path);
-  if (file.kind === 'general') return { kind: 'general' };
+  if (file.kind === 'general' || file.kind === 'pool') return { kind: file.kind };
   if (file.kind === 'group') return { kind: 'group', groupSlug: file.slug };
   return file.kind === 'killer' ? { kind: 'killer', killerSlug: file.slug } : undefined;
 }
 
-/** The reasons that the files give for their bans, by {@link reasonKey}. Files that cannot be read have none. */
-export function banReasons(files: BalancingFileMap, catalog: GameCatalog = getCatalog()): Map<string, string> {
+/** The reasons that the files give for their entries, by {@link reasonKey}. Files that cannot be read have none. */
+export function entryReasons(files: BalancingFileMap, catalog: GameCatalog = getCatalog()): Map<string, string> {
   const reasons = new Map<string, string>();
   for (const [path, text] of Object.entries(normalizeFileMap(files))) {
     const scope = scopeOfPath(path);
     if (!scope || !text.includes('#')) continue;
     const doc = parseDocument(text);
     if (doc.errors.length > 0 || !isMap(doc.contents)) continue;
-    for (const [key, entry] of bansIn(new YamlEditor(doc as Document, path), scope, catalog)) {
+    for (const [key, entry] of entriesIn(new YamlEditor(doc as Document, path), scope, catalog)) {
       const reason = reasonOf(entry);
       if (reason !== undefined) reasons.set(key, reason);
     }
@@ -994,17 +1015,17 @@ export function banReasons(files: BalancingFileMap, catalog: GameCatalog = getCa
   return reasons;
 }
 
-export interface BanReasonMutation {
-  scope: MutationScope;
-  ban: ReasonedBan;
+export interface ReasonMutation {
+  scope: ReasonScope;
+  entry: ReasonedEntry;
   /** One line of text; `null` removes the reason. */
   reason: string | null;
 }
 
-/** Writes the reason of a ban as the YAML comment beside it, or removes that comment. */
-export function mutateBanReason(
+/** Writes the reason of an entry as the YAML comment beside it, or removes that comment. */
+export function mutateReason(
   files: BalancingFileMap,
-  { scope, ban, reason }: BanReasonMutation,
+  { scope, entry, reason }: ReasonMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   // A comment ends with its line.
@@ -1012,35 +1033,38 @@ export function mutateBanReason(
   if (text && text.length > TEXT_LIMITS.reason) {
     throw new MutationError('invalid_argument', `A reason can have at most ${TEXT_LIMITS.reason} characters.`);
   }
-  const canonical = (perk: string) => canonicalPerk(catalog, perk);
-  const wanted: ReasonedBan =
-    ban.kind === 'combo'
-      ? { ...ban, perks: ban.perks.map(canonical) }
-      : ban.kind === 'entry' && ban.category !== 'maps'
-        ? { ...ban, slug: canonicalFor(catalog, ban.category)(ban.slug) }
-        : ban;
-  const key = reasonKey(scope, wanted);
+  const key = reasonKey(scope, canonicalEntry(catalog, entry));
+  const find = (editor: YamlEditor) => entriesIn(editor, scope, catalog).get(key);
   const read = (editor: YamlEditor) => {
-    const entry = bansIn(editor, scope, catalog).get(key);
-    return entry && reasonOf(entry);
+    const found = find(editor);
+    return found && reasonOf(found);
   };
-  return editScope(
-    files,
-    scope,
-    catalog,
-    (editor) => {
-      const entry = bansIn(editor, scope, catalog).get(key);
-      if (!entry) {
-        if (!text) return;
-        throw new MutationError('invalid_argument', `This ban is not written in ${editor.path}; add it before giving its reason.`);
-      }
-      if (reasonOf(entry) !== text) writeReason(entry, text);
-    },
-    read,
-  );
+  const edit = (editor: YamlEditor) => {
+    const found = find(editor);
+    if (!found) {
+      if (!text) return;
+      throw new MutationError('invalid_argument', `This entry is not written in ${editor.path}; add it before giving its reason.`);
+    }
+    if (reasonOf(found) !== text) writeReason(found, text);
+  };
+  return scope.kind === 'pool' ? editFile(files, POOL_PATH, '', edit, read) : editScope(files, scope, catalog, edit, read);
 }
 
-function writeReason({ node, named, seq }: BanNode, text: string | undefined): void {
+/** The entry with its perks named by slug. */
+function canonicalEntry(catalog: GameCatalog, entry: ReasonedEntry): ReasonedEntry {
+  switch (entry.kind) {
+    case 'combo':
+      return { ...entry, perks: entry.perks.map((perk) => canonicalPerk(catalog, perk)) };
+    case 'entry':
+      return entry.category === 'maps' ? entry : { ...entry, slug: canonicalFor(catalog, entry.category)(entry.slug) };
+    case 'pool':
+      return entry.list === 'disabledPerks' || entry.list === 'includePerks' ? { ...entry, slug: canonicalPerk(catalog, entry.slug) } : entry;
+    default:
+      return entry;
+  }
+}
+
+function writeReason({ node, named, seq }: EntryNode, text: string | undefined): void {
   // Beside `- slug: ...`, the comment belongs to the value; below it, it would end the whole entry.
   const holder = named && isMap(node) && !node.flow ? named : node;
   node.comment = undefined;

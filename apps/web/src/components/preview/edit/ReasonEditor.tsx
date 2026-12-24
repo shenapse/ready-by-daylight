@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GENERAL_PATH, groupPath, killerPath, type MutationScope, mutateBanReason, type ReasonedBan, reasonKey, TEXT_LIMITS } from '@rbd/core';
+import { GENERAL_PATH, groupPath, killerPath, mutateReason, POOL_PATH, type ReasonedEntry, reasonKey, type ReasonScope, TEXT_LIMITS } from '@rbd/core';
 import { MessageSquarePlus, Pencil } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { inputClass } from '../../ui';
@@ -7,22 +7,32 @@ import { usePreview } from '../context';
 import { useScopeLabel } from './fields';
 import { TextDialog } from './TextDialog';
 
-const fileOf = (scope: MutationScope): string =>
-  scope.kind === 'general' ? GENERAL_PATH : scope.kind === 'group' ? groupPath(scope.groupSlug) : killerPath(scope.killerSlug);
+function fileOf(scope: ReasonScope): string {
+  switch (scope.kind) {
+    case 'general':
+      return GENERAL_PATH;
+    case 'pool':
+      return POOL_PATH;
+    case 'group':
+      return groupPath(scope.groupSlug);
+    case 'killer':
+      return killerPath(scope.killerSlug);
+  }
+}
 
-/** Why something is banned, and the button that says so. `name` is what is banned. */
-export function ReasonEditor({ scope, ban, name, compact = false }: { scope: MutationScope; ban: ReasonedBan; name: string; compact?: boolean }): React.JSX.Element | null {
+/** Why something is banned, allowed or in the pool, and the button that says so. `name` is what the entry names. */
+export function ReasonEditor({ scope, entry, name, compact = false }: { scope: ReasonScope; entry: ReasonedEntry; name: string; compact?: boolean }): React.JSX.Element | null {
   const { t } = useI18n();
   const { editing } = usePreview();
   const scopeLabel = useScopeLabel();
   const [open, setOpen] = useState(false);
   if (!editing) return null;
-  const reason = editing.reasons.get(reasonKey(scope, ban));
+  const reason = editing.reasons.get(reasonKey(scope, entry));
   // A killer's own ban is in the file of the same name.
-  const where = ban.kind === 'killer' ? name : t('studio.edit.reason.where', { name, scope: scopeLabel(scope) });
+  const where = entry.kind === 'killer' ? name : t('studio.edit.reason.where', { name, scope: scopeLabel(scope) });
   const write = (next: string | null) =>
     editing.apply(t(next === null ? 'studio.edit.did.reasonRemove' : 'studio.edit.did.reason', { name: where }), (files) =>
-      mutateBanReason(files, { scope, ban, reason: next }, editing.catalog),
+      mutateReason(files, { scope, entry, reason: next }, editing.catalog),
     );
   const label = t(reason === undefined ? 'studio.edit.reason.add' : 'studio.edit.reason.change');
   const Icon = reason === undefined ? MessageSquarePlus : Pencil;

@@ -49,7 +49,7 @@ function ComboRow({ scope, combo: { kind, perks, except } }: { scope: MutationSc
         <RemoveButton label={t('studio.edit.liftBan', { name: edits.names(kind, perks) })} onClick={() => edits.edit(scope, kind, perks, 'remove')} />
       </span>
       <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
-      <ReasonEditor scope={scope} ban={{ kind: 'combo', combo: kind, perks }} name={edits.names(kind, perks)} />
+      <ReasonEditor scope={scope} entry={{ kind: 'combo', combo: kind, perks }} name={edits.names(kind, perks)} />
       {except.map(({ killer, group }) => {
         const target = { killer, group };
         return <ExceptionTag key={`${killer}|${group}`} target={targetLabel(target)} onRemove={() => edits.edit(scope, kind, perks, 'remove_exception', target)} />;

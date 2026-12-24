@@ -81,7 +81,7 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
     }
   };
   return ({ scope, subject, before, after }) => ({
-    where: scope.kind === 'project' ? t('studio.edit.subject.project') : scope.kind === 'pool' ? t('studio.edit.pool') : scopeLabel(scope),
+    where: scope.kind === 'project' ? t('studio.edit.subject.project') : scopeLabel(scope),
     what: what(subject),
     before: value(subject, before),
     after: value(subject, after),
