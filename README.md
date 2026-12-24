@@ -150,6 +150,8 @@ pnpm run deploy:production
 
 This builds the web app, checks that the build includes the game icons and that `apps/api/wrangler.jsonc` names a real D1 database, and only then runs `wrangler deploy`. `pnpm --filter @rbd/api run deploy` does the same. Do not run `wrangler deploy` alone: it uploads whatever is in `apps/web/dist`.
 
+Set the secrets once with `pnpm --filter @rbd/api exec wrangler secret put <NAME>`. `SESSION_SECRET` must be a random value of at least 32 characters, for example from `openssl rand -base64 48`, and `TURNSTILE_SECRET_KEY` must be a real key. Outside development, the API answers `500 misconfigured` for a short or sample `SESSION_SECRET` and for Cloudflare's test key.
+
 GitHub Actions runs the type check, i18n check, tests, build and a deployment dry run for every pull request and push to `main`. It does not deploy.
 
 The terms and the privacy policy are `apps/web/src/legal/<document>.<locale>.md`. Update them when the data the site stores changes. The contact address is in `apps/web/src/lib/site.ts`.
@@ -161,3 +163,5 @@ The terms and the privacy policy are `apps/web/src/legal/<document>.<locale>.md`
 [MIT](LICENSE)
 
 Ready by Daylight is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Behaviour Interactive Inc. *Dead by Daylight*, its names and its images belong to Behaviour Interactive Inc. and their respective owners, and the MIT license does not cover them.
+
+The rules in [`examples/sample-league`](examples/sample-league) are adapted, with changes, from the public rules of DBD League S11. They are an example, not that league's official rules.

@@ -40,7 +40,7 @@ export const visibilityPatchSchema = z
   .strict();
 
 const bundleFieldsSchema = z.object({
-  files: z.record(z.string()).optional(),
+  files: z.record(z.string(), z.string()).optional(),
   zipBase64: z.string().optional(),
   /** Token of the publication review whose newly allowed list the owner acknowledged. */
   acknowledgeNewlyAllowed: acknowledgementSchema.optional(),

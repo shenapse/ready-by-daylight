@@ -2,6 +2,10 @@ import { RARITIES } from '@rbd/catalog';
 import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
 
+// The site's Content-Security-Policy and Cloudflare Workers forbid `new Function`, which Zod would
+// otherwise try first; the browser reports every such attempt.
+z.config({ jitless: true });
+
 /**
  * Zod schemas for the authored YAML (`schema_version: 3`). Keys are snake_case, exactly as written.
  * Entity slugs are only checked for shape here; the parser checks them against the catalog.
@@ -45,26 +49,27 @@ export function createLocalizedTextSchema(maxLength: number): z.ZodType<string |
     if (typeof value === 'string') {
       if (value.length > maxLength) {
         ctx.addIssue({
-          code: z.ZodIssueCode.too_big,
-          type: 'string',
+          code: 'too_big',
+          origin: 'string',
           maximum: maxLength,
           inclusive: true,
+          input: value,
         });
       }
       return;
     }
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: LOCALIZED_TEXT_ERROR });
+      ctx.addIssue({ code: 'custom', message: LOCALIZED_TEXT_ERROR });
       return;
     }
     const entries = Object.entries(value);
     if (entries.length === 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: LOCALIZED_TEXT_ERROR });
+      ctx.addIssue({ code: 'custom', message: LOCALIZED_TEXT_ERROR });
       return;
     }
     if (entries.length > MAX_LOCALIZED_TEXT_LOCALES) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: `Use at most ${MAX_LOCALIZED_TEXT_LOCALES} languages`,
       });
       return;
@@ -72,23 +77,24 @@ export function createLocalizedTextSchema(maxLength: number): z.ZodType<string |
     for (const [locale, text] of entries) {
       if (!isValidLocaleCode(locale)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: [locale],
           message: 'Expected a locale such as "en" or "pt-BR"',
         });
       }
       if (typeof text !== 'string') {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: [locale],
           message: LOCALIZED_TEXT_ERROR,
         });
       } else if (text.length > maxLength) {
         ctx.addIssue({
-          code: z.ZodIssueCode.too_big,
-          type: 'string',
+          code: 'too_big',
+          origin: 'string',
           maximum: maxLength,
           inclusive: true,
+          input: text,
           path: [locale],
         });
       }
@@ -155,8 +161,8 @@ const addonRuleBlock = ruleBlock.extend({ ban_rarities: z.array(rarityBan).optio
 const teamConstraints = z
   .object({
     max_perk_repetition: z.number().int().min(1).max(4).optional(),
-    perk_repetition_overrides: z.record(z.number().int().min(0).max(4)).optional(),
-    item_type_caps: z.record(z.number().int().min(0).max(4)).optional(),
+    perk_repetition_overrides: z.record(z.string(), z.number().int().min(0).max(4)).optional(),
+    item_type_caps: z.record(z.string(), z.number().int().min(0).max(4)).optional(),
   })
   .strict();
 
@@ -183,7 +189,7 @@ const killerRules = z
 export const manifestSchema = z
   .object({
     schema_version: z.literal(3, {
-      errorMap: () => ({ message: 'Expected 3; see docs/balancing-schema.md for the current format' }),
+      error: 'Expected 3; see docs/balancing-schema.md for the current format',
     }),
     slug: fileSlug,
     /** The catalog version (game data) the event is locked to. */
@@ -272,7 +278,7 @@ export const assignmentSchema = z
     /** Sets of groups a killer may belong to at most one of, such as the steps of a tier list. */
     exclusive: z.array(exclusiveSet).max(MAX_EXCLUSIVE_SETS).optional(),
     /** Group -> killers. A killer may be listed in several groups. */
-    assignments: z.record(slugList).optional(),
+    assignments: z.record(z.string(), slugList).optional(),
   })
   .strict();
 

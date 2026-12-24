@@ -387,7 +387,7 @@ class WorkspaceParser {
     const files = this.#normalize(rawFiles);
     const remainingFiles = new Set<string>(files.keys());
 
-    const read = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>) => {
+    const read = <T>(path: string, schema: z.ZodType<T>) => {
       remainingFiles.delete(path);
       return files.has(path) ? this.#readYaml(path, files.get(path)!, schema) : undefined;
     };
@@ -533,7 +533,7 @@ class WorkspaceParser {
   #readYaml<T>(
     file: string,
     text: string,
-    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    schema: z.ZodType<T>,
     lineOffset = 0,
   ): SourceDoc<T> | undefined {
     const source = new YamlSource(file, text, lineOffset);
@@ -564,7 +564,8 @@ class WorkspaceParser {
       return undefined;
     }
 
-    const parsed = schema.safeParse(json);
+    // The input is needed to suggest corrections for a misspelled value.
+    const parsed = schema.safeParse(json, { reportInput: true });
     if (parsed.success) return { file, data: parsed.data, source };
     for (let i = 0; i < parsed.error.issues.length; i++) {
       if (!this.#diagnostics.canEmitError(file)) {
@@ -576,18 +577,20 @@ class WorkspaceParser {
     return undefined;
   }
 
-  #reportSchemaIssue(source: YamlSource, schema: z.ZodTypeAny, issue: z.ZodIssue): void {
-    const path = issue.path;
+  #reportSchemaIssue(source: YamlSource, schema: z.ZodType, issue: z.core.$ZodIssue): void {
+    const path = issue.path as YamlPath;
     if (issue.code === 'invalid_union') {
       // Report the branch that got furthest into the value.
-      const depth = (error: z.ZodError) => Math.max(...error.issues.map((i) => i.path.length + Number(i.code === 'unrecognized_keys')));
-      const best = issue.unionErrors.reduce((a, b) => (depth(b) > depth(a) ? b : a));
-      for (let i = 0; i < best.issues.length; i++) {
+      const depth = (issues: z.core.$ZodIssue[]) =>
+        Math.max(...issues.map((i) => i.path.length + Number(i.code === 'unrecognized_keys')));
+      const best = issue.errors.reduce((a, b) => (depth(b) > depth(a) ? b : a));
+      for (let i = 0; i < best.length; i++) {
         if (!this.#diagnostics.canEmitError(source.file)) {
-          this.#diagnostics.recordOmittedErrors(source.file, best.issues.length - i, true);
+          this.#diagnostics.recordOmittedErrors(source.file, best.length - i, true);
           return;
         }
-        this.#reportSchemaIssue(source, schema, best.issues[i]!);
+        // Paths inside a union start at the union.
+        this.#reportSchemaIssue(source, schema, { ...best[i]!, path: [...path, ...best[i]!.path] });
       }
       return;
     }
@@ -636,16 +639,18 @@ class WorkspaceParser {
       return;
     }
     const suggestions =
-      issue.code === 'invalid_enum_value' && this.#diagnostics.consumeSuggestion(source.file)
-        ? suggestSlugs(String(issue.received), issue.options.map((slug) => ({ slug: String(slug) })))
+      issue.code === 'invalid_value' && typeof issue.input === 'string' && this.#diagnostics.consumeSuggestion(source.file)
+        ? suggestSlugs(issue.input, issue.values.map((slug) => ({ slug: String(slug) })))
         : [];
     const subject = path.length > 0 ? `${formatPath(path)}: ` : '';
+    const isMissing = issue.code === 'invalid_type' && issue.input === undefined;
+    const message = isMissing ? 'Required' : issue.message;
     this.#report(
       'error',
       'schema_violation',
       source,
       source.locate(path),
-      `${subject}${issue.message.replace(/\.$/, '')}.`,
+      `${subject}${message.replace(/\.$/, '')}.`,
       suggestions,
     );
   }
@@ -1278,18 +1283,17 @@ function formatPath(path: YamlPath): string {
 }
 
 /** Keys the schema accepts at `path`, for suggestions. */
-function knownKeys(schema: z.ZodTypeAny, path: YamlPath): string[] {
-  let options: z.ZodTypeAny[] = [schema];
-  const unwrap = (type: z.ZodTypeAny): z.ZodTypeAny[] => {
+function knownKeys(schema: z.core.$ZodType, path: YamlPath): string[] {
+  let options: z.core.$ZodType[] = [schema];
+  const unwrap = (type: z.core.$ZodType): z.core.$ZodType[] => {
     if (type instanceof z.ZodOptional || type instanceof z.ZodNullable) return unwrap(type.unwrap());
-    if (type instanceof z.ZodEffects) return unwrap(type.innerType());
-    if (type instanceof z.ZodUnion) return (type.options as z.ZodTypeAny[]).flatMap(unwrap);
+    if (type instanceof z.ZodUnion) return type.options.flatMap(unwrap);
     return [type];
   };
   for (const segment of path) {
     options = options.flatMap(unwrap).flatMap((type) => {
       if (type instanceof z.ZodObject) return type.shape[segment] ? [type.shape[segment]] : [];
-      if (type instanceof z.ZodRecord) return [type.valueSchema];
+      if (type instanceof z.ZodRecord) return [type.valueType];
       if (type instanceof z.ZodArray) return [type.element];
       return [];
     });

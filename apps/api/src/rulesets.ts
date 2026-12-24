@@ -102,7 +102,7 @@ const uploadMetaSchema = z.object({
 const uploadJsonSchema = uploadMetaSchema
   .extend({
     changelogMd: changelogSchema.optional(),
-    files: z.record(z.string()).optional(),
+    files: z.record(z.string(), z.string()).optional(),
     zipBase64: z.string().optional(),
   })
   .refine(({ files, zipBase64 }) => (files === undefined) !== (zipBase64 === undefined), {

@@ -236,7 +236,7 @@ const createSchema = z
     name: nameSchema,
     /** Organization projects: the slug of the ruleset it publishes. Optional for personal ones. */
     slug: slugSchema.optional(),
-    files: z.record(z.string()).optional(),
+    files: z.record(z.string(), z.string()).optional(),
     zipBase64: z.string().optional(),
   })
   .refine(({ files, zipBase64 }) => files === undefined || zipBase64 === undefined, {
@@ -248,7 +248,7 @@ const restoreSchema = z.object({
   from: z.enum(['good', 'previous_good', 'baseline', 'published']),
   expectedRevision: revisionSchema,
 });
-const saveFilesSchema = z.object({ files: z.record(z.string()), expectedRevision: revisionSchema }).strict();
+const saveFilesSchema = z.object({ files: z.record(z.string(), z.string()), expectedRevision: revisionSchema }).strict();
 /** Paths named in the audit entry of a web edit. */
 const MAX_AUDITED_PATHS = 50;
 const baselineSchema = z.discriminatedUnion('from', [

@@ -3,7 +3,7 @@ import { UI_LOCALES } from '../src/i18n';
 import { CLOUDFLARE_TEST_SITE_KEY } from '../src/lib/api';
 import { humanGateMode } from '../src/lib/humanGate';
 import { legalDocument } from '../src/lib/legal';
-import { CONTACT_URL, OPERATOR_DISCORD, OPERATOR_NAME } from '../src/lib/site';
+import { CONTACT_URL, OPERATOR_DISCORD, OPERATOR_NAME, SECURITY_URL } from '../src/lib/site';
 
 describe('humanGateMode', () => {
   const real = { loading: false, siteKey: '0x4AAAAAAA' };
@@ -34,6 +34,7 @@ describe('legalDocument', () => {
         expect(text).toContain(CONTACT_URL);
         expect(text).toContain(OPERATOR_NAME);
         expect(text).toContain(OPERATOR_DISCORD);
+        if (name === 'terms') expect(text).toContain(SECURITY_URL);
         expect(text).not.toContain('{{');
       }
     }

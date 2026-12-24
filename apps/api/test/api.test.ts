@@ -22,7 +22,7 @@ import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { AppDeps, Env } from '../src/types.js';
 import { createD1, createR2 } from './mocks.js';
 
-const SECRET = 'test-session-secret';
+const SECRET = 'test-session-secret-of-32-characters-or-more';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -281,12 +281,37 @@ describe('human gate', () => {
     await client.post('/api/public/human-verify', { token: 'good' });
   });
 
-  it('accepts the official test key offline, but fails closed without any key', async () => {
-    env.APP_ENV = 'production';
+  it('accepts the official test key offline in development only, and fails closed without a real key', async () => {
     const client = new Client();
-    await client.post('/api/public/human-verify', { token: 'x' }, 500);
     env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
     await client.post('/api/public/human-verify', { token: 'x' });
+
+    env.APP_ENV = 'production';
+    const verify = () => new Client().post('/api/public/human-verify', { token: 'x' }, 500);
+    expect(await verify()).toMatchObject({ error: 'misconfigured', message: expect.stringContaining('test key') });
+    delete env.TURNSTILE_SECRET_KEY;
+    expect(await verify()).toMatchObject({ error: 'misconfigured', message: expect.stringContaining('not set') });
+  });
+
+  it('refuses a missing, short or sample session secret outside development', async () => {
+    app = makeApp({ turnstileVerifier: async () => true });
+    const verify = (status?: number) =>
+      new Client().post('/api/public/human-verify', { token: 'x' }, status);
+    const weak = [undefined, '', 'x'.repeat(31), 'dev-only-replace-me-with-a-long-random-secret-key'];
+
+    env.APP_ENV = 'production';
+    for (const secret of weak) {
+      env.SESSION_SECRET = secret;
+      expect(await verify(500)).toMatchObject({ error: 'misconfigured' });
+    }
+    env.SESSION_SECRET = SECRET;
+    await verify();
+
+    env.APP_ENV = 'development';
+    for (const secret of weak) {
+      env.SESSION_SECRET = secret;
+      await verify();
+    }
   });
 
   it('lets logged-in users through without a challenge', async () => {

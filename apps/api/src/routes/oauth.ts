@@ -113,7 +113,7 @@ async function grantHolderActive(c: AppContext, userId: string, projectId: strin
   return user !== null && user.suspended_at === null && (await projectAccess(c, project, user)) !== null;
 }
 
-const formSchema = z.record(z.string());
+const formSchema = z.record(z.string(), z.string());
 
 async function readForm(c: AppContext): Promise<Record<string, string>> {
   const type = c.req.header('Content-Type') ?? '';

@@ -38,7 +38,7 @@ You must not engage in any of the following while using the Service:
 5. Bypassing rate limits, human verification (Turnstile), eligibility requirements, or account/organization suspensions
 6. Unauthorized automated data collection or scraping (using the Remote MCP feature within its documented limits is permitted)
 7. Abusing the Service as a general-purpose file hosting or distribution platform unrelated to ruleset management
-8. Attacking, overloading, or otherwise interfering with the operation of the Service (if you discover a security vulnerability, please report it privately to the Operator without publishing details)
+8. Attacking, overloading, or otherwise interfering with the operation of the Service (if you discover a security vulnerability, please report it privately through [GitHub]({{security}}) without publishing details)
 9. Providing benefits to, or otherwise being involved with, antisocial forces (organized crime groups)
 
 ## 6. Moderation and Rights Infringement Notices
@@ -68,4 +68,4 @@ The Operator may amend these Terms due to legal changes, service updates, or oth
 - **Severability:** If any provision of these Terms is held invalid or unenforceable, the remaining provisions remain in full force and effect.
 - **Governing law and jurisdiction:** These Terms are governed by and construed in accordance with the laws of Japan. Any dispute between you and the Operator arising out of or relating to the Service shall be subject to the exclusive jurisdiction of the Tokyo District Court in the first instance.
 - **Controlling language:** The Japanese version of these Terms is the authoritative original. This English translation is provided for convenience only; in the event of any discrepancy, the Japanese version prevails.
-- **Contact:** For inquiries regarding these Terms, moderation appeals, rights infringement notices, or security vulnerability reports, please contact the Operator on Discord ({{discord_contact}}). For general bug reports and feature requests, you may also use [GitHub Issues]({{contact}}).
+- **Contact:** For inquiries regarding these Terms, moderation appeals, or rights infringement notices, please contact the Operator on Discord ({{discord_contact}}). Please report security vulnerabilities through [GitHub's private vulnerability reporting]({{security}}) (GitHub account required), not in public Issues. For general bug reports and feature requests, you may also use [GitHub Issues]({{contact}}).

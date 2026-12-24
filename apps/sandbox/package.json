@@ -12,15 +12,15 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.8",
-    "@hono/node-ws": "^1.1.2",
+    "@hono/node-server": "^2.1.13",
+    "@hono/node-ws": "^1.3.2",
     "@rbd/catalog": "workspace:*",
     "@rbd/core": "workspace:*",
     "@rbd/mcp": "workspace:*",
     "chokidar": "^4.0.3",
     "fflate": "^0.8.2",
     "hono": "^4.7.2",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.4"

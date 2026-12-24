@@ -41,11 +41,23 @@ export const isDevAuthEnabled = (env: Env): boolean =>
 
 let developmentSecret: string | undefined;
 
+const MIN_SECRET_LENGTH = 32;
+/** The sample values in this public repository. Anyone could sign a login with them. */
+const SAMPLE_SECRET = /dev-only|replace-me/i;
+
 export function sessionSecret(env: Env): string {
-  if (env.SESSION_SECRET) return env.SESSION_SECRET;
+  const secret = env.SESSION_SECRET;
   if (!isDevelopment(env)) {
-    throw new ApiError(500, 'misconfigured', 'SESSION_SECRET is not set');
+    if (!secret) throw new ApiError(500, 'misconfigured', 'SESSION_SECRET is not set');
+    if (secret.length < MIN_SECRET_LENGTH || SAMPLE_SECRET.test(secret)) {
+      throw new ApiError(
+        500,
+        'misconfigured',
+        `SESSION_SECRET must be a random value of at least ${MIN_SECRET_LENGTH} characters`,
+      );
+    }
   }
+  if (secret) return secret;
   // Random rather than a constant: a deployment left in development mode must not be forgeable.
   developmentSecret ??= randomToken();
   return developmentSecret;
@@ -93,8 +105,13 @@ const TEST_SECRET_KEY = /^1x0+AA$/;
 
 export const verifyTurnstile: TurnstileVerifier = async (token, { env, ip }) => {
   const secret = env.TURNSTILE_SECRET_KEY;
-  if (secret ? TEST_SECRET_KEY.test(secret) : isDevelopment(env)) return token.length > 0;
+  const isTestKey = secret !== undefined && TEST_SECRET_KEY.test(secret);
+  if (isDevelopment(env) && (!secret || isTestKey)) return token.length > 0;
   if (!secret) throw new ApiError(500, 'misconfigured', 'TURNSTILE_SECRET_KEY is not set');
+  // It accepts every answer, so outside development it would silently switch the check off.
+  if (isTestKey) {
+    throw new ApiError(500, 'misconfigured', 'TURNSTILE_SECRET_KEY is a Cloudflare test key');
+  }
   const body = new URLSearchParams({ secret, response: token, ...(ip && { remoteip: ip }) });
   let result: { success?: boolean };
   try {
