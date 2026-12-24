@@ -19,6 +19,7 @@ import {
   POOL_PATH,
   WORKSPACE_FILE,
 } from './paths.js';
+import { canonicalizePerkRefs } from './perk-refs.js';
 import { compareCatalogVersions, knownCatalogVersions, lockCatalog } from './catalog-lock.js';
 import { type ResolvedPool, resolvePool } from './pool.js';
 import {
@@ -542,6 +543,15 @@ class WorkspaceParser {
     this.#diagnostics.recordOmittedErrors(file, syntax.omittedErrors, false);
     this.#diagnostics.recordOmittedWarnings(file, syntax.omittedWarnings);
     if (syntax.hasErrors) return undefined;
+
+    // Changes this in-memory document only: the rest of the parser reads perk slugs.
+    for (const { offset, written, slug } of canonicalizePerkRefs(this.catalog, source.doc)) {
+      if (!this.#diagnostics.canEmitError(file)) {
+        this.#diagnostics.recordOmittedErrors(file, 1, true);
+        break;
+      }
+      this.#report('error', 'duplicate_definition', source, source.positionAt(offset), `"${written}" names "${slug}", which already has a limit here; keep only one.`);
+    }
 
     let json: unknown;
     try {

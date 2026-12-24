@@ -1,0 +1,109 @@
+import { getCatalog, PERK_NAMES, perkNameKey, resolvePerkName } from '@rbd/catalog';
+import { describe, expect, it } from 'vitest';
+import { compileRuleset, mutateComboRule, mutateEntityRule, mutateRuleException, mutateTeamConstraints, validateWorkspace } from '../src/index.js';
+
+const catalog = getCatalog();
+
+const files = (general: string) => ({
+  'manifest.yaml': `schema_version: 3\nslug: names\nname: Names\ncatalog_version: "${catalog.version}"\n`,
+  'general.yaml': general,
+});
+const compile = (general: string) => {
+  const result = compileRuleset(files(general));
+  expect(result.diagnostics.filter((d: { severity: string }) => d.severity === 'error')).toEqual([]);
+  return result;
+};
+
+describe('recorded perk names', () => {
+  it('record the slug and current name of every perk, so that a later rename keeps them', () => {
+    for (const perk of Object.values(catalog.perks)) {
+      expect(PERK_NAMES[perk.slug], perk.slug).toEqual(expect.arrayContaining([perk.slug, perk.names.en]));
+    }
+  });
+
+  it('each mean exactly the perk they are recorded for', () => {
+    for (const [slug, names] of Object.entries(PERK_NAMES)) {
+      expect(catalog.perks[slug], slug).toBeDefined();
+      for (const name of names) expect(resolvePerkName(catalog, name), name).toBe(slug);
+    }
+  });
+
+  it('ignore case, spacing and punctuation, and accept only English', () => {
+    for (const text of ['better than new', 'BETTER-THAN-NEW', 'betterthannew']) {
+      expect(resolvePerkName(catalog, text)).toBe('better_than_new');
+    }
+    expect(resolvePerkName(catalog, 'decisive strike')).toBe('will_to_live');
+    expect(resolvePerkName(catalog, 'DS')).toBe('will_to_live');
+    expect(resolvePerkName(catalog, catalog.perks.will_to_live!.names.ja!)).toBeUndefined();
+    expect(perkNameKey('DS決死')).toBe('');
+  });
+});
+
+describe('perk names in balancing files', () => {
+  const general = `team_constraints:
+  perk_repetition_overrides:
+    decisive strike: 1
+survivor:
+  perks:
+    blacklist:
+      - better than new   # reason
+      - Boon: Circle of Healing
+      - slug: DS
+        except: [{ killer: the_nurse }]
+  combo_perks_ban:
+    - [dead hard, "Object of Obsession"]
+killer:
+  perks:
+    whitelist: [Hex: Ruin, deadlock]
+`;
+
+  it('compile to slugs', () => {
+    const { ruleset } = compile(general);
+    const survivor = ruleset!.baseline.rules.survivor_perks;
+    expect(survivor.banned).toEqual(['better_than_new', 'boon_circle_of_healing', 'will_to_live']);
+    expect(survivor.provenance!.better_than_new?.reason).toBe('reason');
+    expect(ruleset!.baseline.rules.killer_perks.allowed).toEqual(['hex_ruin', 'no_holds_barred']);
+    expect(ruleset!.baseline.survivorCombos.map((c: { perks: string[] }) => c.perks)).toEqual([['dead_hard', 'bound_by_obsession']]);
+    expect(ruleset!.baseline.teamConstraints.perkRepetitionOverrides).toEqual({ will_to_live: 1 });
+  });
+
+  it('report unknown names as written, and two limits for one perk', () => {
+    const messages = (text: string) => validateWorkspace(files(text)).map((d) => d.message).join('\n');
+    expect(messages('survivor:\n  perks:\n    blacklist: [Hex: Ruinn]\n')).toContain('"Hex: Ruinn"');
+    expect(messages('team_constraints:\n  perk_repetition_overrides: { DS: 1, will to live: 2 }\n')).toContain('keep only one');
+    expect(messages('survivor:\n  perks:\n    blacklist:\n      - slug: Hex: Ruin\n')).toContain('in quotes');
+    expect(messages('survivor:\n  combo_perks_ban:\n    - [DS, decisive strike]\n')).toContain('two different perks');
+  });
+
+  it('are matched by edits however they are written', () => {
+    const scope = { kind: 'general' } as const;
+    const text = (next: Record<string, string>) => next['general.yaml']!;
+
+    const same = mutateEntityRule(files(general), { scope, category: 'killer_perks', action: 'unban', slugs: ['No Holds Barred'] });
+    expect(text(same)).toBe(general);
+
+    const unbanned = mutateEntityRule(files(general), {
+      scope,
+      category: 'survivor_perks',
+      action: 'unban',
+      slugs: ['Better Than New', 'circle of healing', 'boon_circle_of_healing'],
+    });
+    expect(text(unbanned)).not.toMatch(/better than new|Circle of Healing/);
+
+    const excepted = mutateRuleException(files(general), {
+      scope,
+      category: 'survivor_perks',
+      restriction: { kind: 'blacklist', slug: 'boon_circle_of_healing' },
+      target: { killer: 'the_nurse' },
+      action: 'add',
+    });
+    expect(text(excepted)).toContain('slug: "Boon: Circle of Healing"');
+    compile(text(excepted));
+
+    const lifted = mutateComboRule(files(general), { scope, role: 'survivor', action: 'remove', combo: ['bound_by_obsession', 'dead_hard'] });
+    expect(text(lifted)).not.toContain('dead hard');
+
+    const limited = mutateTeamConstraints(files(general), { scope, patch: { perkRepetitionOverrides: { will_to_live: 2 } } });
+    expect(text(limited)).toContain('decisive strike: 2');
+  });
+});

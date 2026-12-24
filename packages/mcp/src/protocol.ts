@@ -45,7 +45,7 @@ export const LOCAL_MCP_PROFILE: McpServerProfile = {
 function instructions(profile: McpServerProfile): string {
   return [
     `Tools for editing a Dead by Daylight competitive ruleset stored as YAML files.
-Entities are identified by slugs such as "dead_hard" or "the_nurse": look them up with catalog_search (any language) instead of guessing.
+Entities are identified by slugs such as "dead_hard" or "the_nurse": look them up with catalog_search (any language) instead of guessing. Files may also write a perk by an English name, former name or alias such as "DS"; leave those as they are.
 Every applicable scope must allow an entity: the pool (pool.yaml, locked to manifest catalog_version), general.yaml, every group the killer belongs to (a killer may be in several), the killer's own file, and any emergency hotfix. One ban prohibits it. A ban is lifted only by an exception recorded on that restriction (mutate_rule_exception): general and group restrictions take killer or group targets; killer files take none, and hotfix bans none. Combination bans accumulate across scopes. Power add-on rules belong in group or killer files; general.yaml rejects them. Use explain_killer_rules to see every restriction that applies before changing one.`,
     profile.allowMutations
       ? `The mutate_* tools save ${profile.saves}, keep YAML comments, and return the resulting diagnostics. Finish with diff_workspace to review the overall effect, starting with content that becomes newly allowed.`

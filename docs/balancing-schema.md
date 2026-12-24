@@ -7,7 +7,7 @@ This document defines the human-readable, Git-manageable multi-file YAML schema 
 ## 1. Design Principles
 
 1. **One File = One Semantic Scope:** The locked catalog version, the pool, general rules, group assignments, individual group rules, per-killer rules, and changelog entries live in separate, small, diff-friendly files.
-2. **Human-Readable Canonical Slugs:** Entities are referenced by stable snake_case slugs (`dead_hard`, `sprint_burst`, `scourge_hook_pain_resonance`, `the_nurse`, `med_kit`, `gel_dressings`), never opaque numeric IDs. The compiler also provides fuzzy "did you mean" diagnostics if an organizer writes a display name or typo.
+2. **Human-Readable Canonical Slugs:** Entities are referenced by stable snake_case slugs (`dead_hard`, `sprint_burst`, `scourge_hook_pain_resonance`, `the_nurse`, `med_kit`, `gel_dressings`), never opaque numeric IDs. Perks may also be written by name (below). The compiler provides fuzzy "did you mean" diagnostics for typos.
 3. **Comment-Preserving Edits:** Organizers document *why* a rule or an exception exists with standard `# YAML comments`. Programmatic mutations via MCP use the YAML CST (`yaml.parseDocument`), so comments remain intact.
 4. **Every Applicable Restriction Must Pass:**
    ```text
@@ -15,6 +15,23 @@ This document defines the human-readable, Git-manageable multi-file YAML schema 
    ```
    An entity is usable in a matchup only if it is in the locked catalog and in the pool, and **every** applicable scope allows it. One active ban is enough to prohibit it. A later scope never lifts an earlier ban: a ban is lifted only by an **exception recorded on that ban**.
 5. **Optional Localization for Free Text:** Any note or text field (`LocalizedText`) accepts either a plain string (`"No facecamping."`) or a locale map (`{ en: "No facecamping.", ja: "フェイスキャンプ禁止。" }`).
+
+### Writing perk names
+
+Wherever a file names a perk (pool lists, blacklists, whitelists, exceptions, combination bans and `perk_repetition_overrides`), any of these English forms works:
+
+| Form | Example for `will_to_live` |
+| --- | --- |
+| Slug | `will_to_live` |
+| Name | `Will to Live` |
+| Former name | `Decisive Strike`, `decisive_strike` |
+| Alias or abbreviation from [dbd-assets](https://github.com/shenapse/dbd-assets) | `DS` |
+
+Case, spaces and punctuation do not matter (`better than new`, `Better-Than-New`). Other languages are not accepted. Your files keep what you wrote; the compiled ruleset uses slugs. MCP edits accept the same forms, match an entry however it is written, and write new entries as slugs.
+
+A name that contains `: `, such as `Hex: Ruin`, can stand alone in a list without quotes. After `slug:` or as a `perk_repetition_overrides` key it needs them: `slug: "Hex: Ruin"`.
+
+`pnpm catalog:sync` records the names in `packages/catalog/data/perk-names.json` and only adds to it, so a file keeps its meaning after a perk is renamed. The sync stops if one name would mean two perks. Other entities (killers, items, add-ons, offerings, maps) are written by slug.
 
 ---
 
