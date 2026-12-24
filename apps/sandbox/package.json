@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.8",
+    "@hono/node-server": "^2.1.6",
     "@hono/node-ws": "^1.1.2",
     "@rbd/catalog": "workspace:*",
     "@rbd/core": "workspace:*",
