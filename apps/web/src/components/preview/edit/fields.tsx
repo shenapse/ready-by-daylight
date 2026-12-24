@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 import { compareNames, type LocalizedText } from '@rbd/catalog';
-import type { ExceptionTarget, MutationScope, RuleException } from '@rbd/core';
+import type { ExceptionTarget, MutationScope, ReasonScope, RuleException } from '@rbd/core';
 import { Languages, Square, SquareCheck, X } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { nativeLanguageName } from '../../../lib/changelog';
@@ -16,11 +16,21 @@ export const chipToggleClass = (pressed: boolean): string =>
     pressed ? SELECTED_TAB : 'border-slate-700 bg-[#0b0f19] text-slate-300 enabled:hover:border-slate-500'
   }`;
 
-export function useScopeLabel(): (scope: MutationScope) => string {
+export function useScopeLabel(): (scope: ReasonScope) => string {
   const { t } = useI18n();
   const { killerName, groupName } = usePreview();
-  return (scope) =>
-    scope.kind === 'general' ? t('explorer.tab.general') : scope.kind === 'group' ? groupName(scope.groupSlug) : killerName(scope.killerSlug);
+  return (scope) => {
+    switch (scope.kind) {
+      case 'general':
+        return t('explorer.tab.general');
+      case 'pool':
+        return t('studio.edit.pool');
+      case 'group':
+        return groupName(scope.groupSlug);
+      case 'killer':
+        return killerName(scope.killerSlug);
+    }
+  };
 }
 
 export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }): React.JSX.Element {

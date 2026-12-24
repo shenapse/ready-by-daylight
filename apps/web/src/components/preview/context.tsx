@@ -8,7 +8,7 @@ import {
   type HealthReport,
   type RuledCategory,
 } from '@rbd/core';
-import type { BanReasons, DraftChange } from '../../lib/draftChanges';
+import type { DraftChange, EntryReasons } from '../../lib/draftChanges';
 import type { FileMutation } from '../../lib/projectDraft';
 import {
   type ChangeIndex,
@@ -44,7 +44,7 @@ export interface PreviewEditing {
   /** The ruleset the draft would become with an edit; `null` when it would have errors. Throws like the edit itself. */
   compile: (mutate: FileMutation) => CompiledRuleset | null;
   /** The reasons that the draft's files give for their bans. */
-  reasons: BanReasons;
+  reasons: EntryReasons;
   /** What forms hold that is not in the draft yet. */
   pending: PendingInputs;
   /** What the draft on display changes in the saved files. */

@@ -2,7 +2,7 @@ import React, { useId, useState } from 'react';
 import { type CompiledKiller, mutateKillerSettings, mutatePoolEntries } from '@rbd/core';
 import { Ban, CircleCheck, CircleMinus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { isInPool, poolEntry, poolPatch, poolState } from '../../../lib/ruleEditing';
+import { isInPool, poolEntry, poolPatch, poolReasoned, poolState } from '../../../lib/ruleEditing';
 import { Dialog } from '../../Dialog';
 import { Button, StateText } from '../../ui';
 import { usePreview } from '../context';
@@ -22,6 +22,7 @@ export function KillerAvailability({ killer }: { killer: CompiledKiller }): Reac
   const name = killerName(slug);
   const pool = poolState(ruleset, 'killers', slug);
   const inPool = isInPool(pool);
+  const reasoned = poolReasoned(ruleset, 'killers', slug);
   // `null` takes the setting out again, so that lifting a new ban leaves no trace in the file.
   const setBanned = (banned: boolean) =>
     editing.apply(t(banned ? 'studio.edit.did.killerBan' : 'studio.edit.did.killerUnban', { name }), (files) =>
@@ -48,7 +49,7 @@ export function KillerAvailability({ killer }: { killer: CompiledKiller }): Reac
               {t('studio.edit.availability.banned')}
             </StateText>
             <Button onClick={() => setBanned(false)}>{t('studio.edit.unban')}</Button>
-            <ReasonEditor scope={{ kind: 'killer', killerSlug: slug }} ban={{ kind: 'killer' }} name={name} />
+            <ReasonEditor scope={{ kind: 'killer', killerSlug: slug }} entry={{ kind: 'killer' }} name={name} />
           </>
         ) : (
           <>
@@ -60,6 +61,7 @@ export function KillerAvailability({ killer }: { killer: CompiledKiller }): Reac
             </Button>
           </>
         )}
+        {reasoned && status !== 'banned' && <ReasonEditor scope={{ kind: 'pool' }} entry={reasoned} name={name} />}
       </div>
       <Unsaved
         match={({ scope, subject }) =>

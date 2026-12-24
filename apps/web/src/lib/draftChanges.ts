@@ -1,15 +1,15 @@
 import { type LocalizedText, RARITIES, type Rarity } from '@rbd/catalog';
 import {
   type BalancingFileMap,
-  banReasons,
   COMBO_KINDS,
   type ComboKind,
   type CompiledRuleset,
-  type MutationScope,
+  entryReasons,
   POOL_CATEGORIES,
   type PoolCategory,
-  type ReasonedBan,
+  type ReasonedEntry,
   reasonKey,
+  type ReasonScope,
   RULE_CATEGORIES,
   type RuleBlock,
   type RuleCategory,
@@ -19,12 +19,12 @@ import {
   type ScopeRules,
 } from '@rbd/core';
 import { compileDraft, draftFiles, type DraftProject, type ProjectDraft, withoutEdits } from './projectDraft';
-import { authoredLimit, exclusiveWithOf, mapListState, poolMapListState, type RuleListState, ruleListState, sameText, type TeamLimit } from './ruleEditing';
+import { authoredLimit, exclusiveWithOf, mapListState, poolListed, poolMapListState, type RuleListState, ruleListState, sameText, type TeamLimit } from './ruleEditing';
 
 // What an unsaved draft changes in the files, entry by entry: banning something and lifting the ban
 // again is no change. What this amounts to for each killer is on the Changes tab.
 
-export type ChangeScope = MutationScope | { kind: 'project' } | { kind: 'pool' };
+export type ChangeScope = ReasonScope | { kind: 'project' };
 
 export type ChangeSubject =
   | { kind: 'catalog' | 'untilChapter' | 'untilDate' }
@@ -73,22 +73,22 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 const union = <T>(...lists: readonly (readonly T[])[]): T[] => [...new Set(lists.flat())];
 const comboId = (perks: readonly string[]) => [...perks].sort().join('+');
 
-/** What the files give as the reasons of their bans, by `reasonKey`. */
-export type BanReasons = ReadonlyMap<string, string>;
+/** What the files give as the reasons of their entries, by `reasonKey`. */
+export type EntryReasons = ReadonlyMap<string, string>;
 
-const NO_REASONS: BanReasons = new Map();
-const readReasons = new WeakMap<BalancingFileMap, BanReasons>();
+const NO_REASONS: EntryReasons = new Map();
+const readReasons = new WeakMap<BalancingFileMap, EntryReasons>();
 
 /** The reasons in one state of the files, which are read only once. */
-export function reasonsIn(files: BalancingFileMap): BanReasons {
+export function reasonsIn(files: BalancingFileMap): EntryReasons {
   let reasons = readReasons.get(files);
-  if (!reasons) readReasons.set(files, (reasons = banReasons(files)));
+  if (!reasons) readReasons.set(files, (reasons = entryReasons(files)));
   return reasons;
 }
 
 type Side = 'before' | 'after';
-/** The reason of a ban in the file that is being compared. */
-type ReasonOn = (side: Side, ban: ReasonedBan) => string | undefined;
+/** The reason of an entry in the file that is being compared. */
+type ReasonOn = (side: Side, entry: ReasonedEntry) => string | undefined;
 
 type Found = Omit<DraftChange, 'id' | 'scope'> & { key: string };
 type Compared = Pick<CompiledRuleset, 'catalogVersion' | 'pool' | 'general' | 'groups' | 'exclusiveGroups' | 'killers'>;
@@ -111,7 +111,7 @@ function listChanges(
   const [on, off] = after.list === 'whitelist' || before.list === 'whitelist' ? (['listed', 'unlisted'] as const) : ([banned, 'none'] as const);
   const value = (side: Side, slug: string) => {
     const listed = (side === 'before' ? was : now).has(slug);
-    return state(listed ? on : off, exceptions(side, slug), listed && on === 'banned' ? reason(side, { kind: 'entry', category, slug }) : undefined);
+    return state(listed ? on : off, exceptions(side, slug), listed ? reason(side, { kind: 'entry', category, slug }) : undefined);
   };
   return union(before.slugs, after.slugs, excepted).map((slug) => ({
     key: `entry:${category}:${slug}`,
@@ -166,27 +166,33 @@ function rulesChanges(before: ScopeRules | undefined, after: ScopeRules | undefi
   ];
 }
 
-function poolChanges({ pool: before, ...was }: Compared, { pool: after, ...now }: Compared): Found[] {
-  const chapter = (pool: typeof before, slug: string) => state(pool.excludeChapters.includes(slug) ? 'excluded' : 'none');
-  const entry = (pool: typeof before, category: PoolCategory, slug: string) =>
+function poolChanges(was: Compared, now: Compared, reason: ReasonOn): Found[] {
+  const [before, after] = [was.pool, now.pool];
+  const poolOn = (side: Side) => (side === 'before' ? before : after);
+  const chapter = (side: Side, slug: string) =>
+    poolOn(side).excludeChapters.includes(slug) ? state('excluded', [], reason(side, { kind: 'pool', list: 'excludeChapters', slug })) : state('none');
+  const entry = (side: Side, category: PoolCategory, slug: string) => {
+    const pool = poolOn(side);
     // Maps that are switched off make up the pool's blacklist of maps.
-    state(category !== 'maps' && pool.disabled[category].includes(slug) ? 'disabled' : pool.included[category].includes(slug) ? 'included' : 'none');
+    const kind = category !== 'maps' && pool.disabled[category].includes(slug) ? 'disabled' : pool.included[category].includes(slug) ? 'included' : null;
+    return kind ? state(kind, [], reason(side, poolListed(category, kind, slug))) : state('none');
+  };
   return [
     { key: 'untilChapter', subject: { kind: 'untilChapter' }, before: text(before.untilChapter), after: text(after.untilChapter) },
     { key: 'untilDate', subject: { kind: 'untilDate' }, before: text(before.untilDate), after: text(after.untilDate) },
     ...union(before.excludeChapters, after.excludeChapters).map((slug): Found => ({
       key: `chapter:${slug}`,
       subject: { kind: 'chapter', slug },
-      before: chapter(before, slug),
-      after: chapter(after, slug),
+      before: chapter('before', slug),
+      after: chapter('after', slug),
     })),
-    ...listChanges('maps', poolMapListState({ ...was, pool: before }), poolMapListState({ ...now, pool: after }), 'disabled'),
+    ...listChanges('maps', poolMapListState(was), poolMapListState(now), 'disabled', undefined, undefined, reason),
     ...POOL_CATEGORIES.flatMap((category) =>
       union(before.disabled[category], before.included[category], after.disabled[category], after.included[category]).map((slug): Found => ({
         key: `pool:${category}:${slug}`,
         subject: { kind: 'poolEntry', category, slug },
-        before: entry(before, category, slug),
-        after: entry(after, category, slug),
+        before: entry('before', category, slug),
+        after: entry('after', category, slug),
       })),
     ),
   ];
@@ -240,16 +246,16 @@ const isSame = ({ before, after }: Found): boolean =>
   before.is === 'text' && after.is === 'text' ? sameText(before.text, after.text) : same(before, after);
 
 /** Every difference between two states of the same files, in the order of the files. */
-export function draftChanges(before: Compared, after: Compared, reasons: Record<Side, BanReasons> = { before: NO_REASONS, after: NO_REASONS }): DraftChange[] {
+export function draftChanges(before: Compared, after: Compared, reasons: Record<Side, EntryReasons> = { before: NO_REASONS, after: NO_REASONS }): DraftChange[] {
   const reasonsOf =
-    (scope: MutationScope): ReasonOn =>
-    (side, ban) =>
-      reasons[side].get(reasonKey(scope, ban));
+    (scope: ReasonScope): ReasonOn =>
+    (side, entry) =>
+      reasons[side].get(reasonKey(scope, entry));
   const scoped = (scope: ChangeScope, found: readonly Found[]) =>
     found.filter((change) => !isSame(change)).map(({ key, ...change }): DraftChange => ({ id: `${scopeKey(scope)}|${key}`, scope, ...change }));
   return [
     ...scoped({ kind: 'project' }, [{ key: 'catalog', subject: { kind: 'catalog' }, before: text(before.catalogVersion), after: text(after.catalogVersion) }]),
-    ...scoped({ kind: 'pool' }, poolChanges(before, after)),
+    ...scoped({ kind: 'pool' }, poolChanges(before, after, reasonsOf({ kind: 'pool' }))),
     ...scoped({ kind: 'general' }, [
       { key: 'notes', subject: { kind: 'notes' }, before: text(before.general.notes), after: text(after.general.notes) },
       ...rulesChanges(before.general, after.general, reasonsOf({ kind: 'general' })),

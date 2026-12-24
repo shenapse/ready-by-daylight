@@ -107,7 +107,7 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
                     onClick={() => change(blacklist ? 'allow' : 'ban', map)}
                   />
                 )}
-                {blacklist && <ReasonEditor scope={{ kind: 'killer', killerSlug: slug }} ban={{ kind: 'entry', category: 'maps', slug: map }} name={nameOf('maps', map)} compact />}
+                {editing && <ReasonEditor scope={{ kind: 'killer', killerSlug: slug }} entry={{ kind: 'entry', category: 'maps', slug: map }} name={nameOf('maps', map)} compact />}
               </li>
             ))}
           </ul>

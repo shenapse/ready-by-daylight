@@ -35,7 +35,7 @@ export const TEXT_LIMITS = {
   description: 2_000,
   notes: 10_000,
   hotfixReason: 2_000,
-  /** The comment that gives the reason of a single ban. */
+  /** The comment that gives the reason of a single entry. */
   reason: 300,
   changelogTitle: 200,
 } as const;

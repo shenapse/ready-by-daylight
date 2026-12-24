@@ -8,7 +8,6 @@ import {
   deleteGroup,
   entityName,
   type MutationScope,
-  mutateBanReason,
   mutateComboRule,
   mutateEntityRule,
   mutateGeneralNotes,
@@ -17,9 +16,12 @@ import {
   mutateKillerSettings,
   mutatePoolCutoff,
   mutatePoolEntries,
+  mutateReason,
   mutateRuleException,
   mutateRuleList,
   mutateTeamConstraints,
+  type ReasonedEntry,
+  type ReasonScope,
   RULE_CATEGORIES,
 } from '@rbd/core';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
@@ -75,6 +77,7 @@ import {
   poolMapListEdit,
   poolEntry,
   poolMapListState,
+  poolListed,
   poolPatch,
   poolPatches,
   poolShifts,
@@ -514,7 +517,7 @@ describe('what a draft changes', () => {
   describe('in notes, reasons and deleted groups', () => {
     const GENERAL: MutationScope = { kind: 'general' };
     const reasoned = (slug: string, reason: string | null): FileMutation => (files) =>
-      mutateBanReason(files, { scope: GENERAL, ban: { kind: 'entry', category: 'survivor_perks', slug }, reason });
+      mutateReason(files, { scope: GENERAL, entry: { kind: 'entry', category: 'survivor_perks', slug }, reason });
     const changesOf = (draft: ProjectDraft) => {
       const files = draftFiles(draft);
       return draftChanges(compile(draft.base), compile(files), { before: reasonsIn(draft.base), after: reasonsIn(files) });
@@ -532,6 +535,31 @@ describe('what a draft changes', () => {
       const taken = takeBackChange(project, draft, id)!;
       expect(taken).toMatchObject({ labels: ['edit 1', 'edit 2'], others: 0 });
       expect(draftFiles(taken.draft)).toEqual(banPerk(second)(base));
+    });
+
+    it('covers the reasons of the pool and of whitelists', () => {
+      const pool: ReasonScope = { kind: 'pool' };
+      const why = (scope: ReasonScope, entry: ReasonedEntry): FileMutation => (files) => mutateReason(files, { scope, entry, reason: 'Why' });
+      const saved = createDraft(
+        [
+          (files: BalancingFileMap) => mutatePoolEntries(files, { add: { excludeChapters: ['chapter_1'], disabledKillers: ['the_nurse'], includePerks: [first] } }),
+          (files: BalancingFileMap) => mutatePoolCutoff(files, { maps: { whitelist: ['family_residence', 'dead_dawg_saloon'] } }),
+          (files: BalancingFileMap) => mutateRuleList(files, { scope: GENERAL, category: 'survivor_items', list: 'whitelist', slugs: ['chinese_firecracker'] }),
+        ].reduce((files, change) => change(files), base),
+        7,
+      );
+      const reasons: [string, string, FileMutation][] = [
+        ['pool|chapter:chapter_1', 'excluded', why(pool, { kind: 'pool', list: 'excludeChapters', slug: 'chapter_1' })],
+        ['pool|entry:maps:family_residence', 'listed', why(pool, { kind: 'entry', category: 'maps', slug: 'family_residence' })],
+        ['pool|pool:killers:the_nurse', 'disabled', why(pool, poolListed('killers', 'disabled', 'the_nurse'))],
+        [`pool|pool:perks:${first}`, 'included', why(pool, poolListed('perks', 'included', first))],
+        ['general|entry:survivor_items:chinese_firecracker', 'listed', why(GENERAL, { kind: 'entry', category: 'survivor_items', slug: 'chinese_firecracker' })],
+      ];
+      const draft = edit(saved, ...reasons.map(([, , write]) => write));
+      const changes = changesOf(draft);
+      expect(changes.map(({ id }) => id).sort()).toEqual(reasons.map(([id]) => id).sort());
+      for (const [id, state] of reasons) expect(changes.find((change) => change.id === id)).toMatchObject({ before: { state }, after: { state, reason: 'Why' } });
+      expect(takeBackChange(project, draft, reasons[0]![0])).toMatchObject({ others: 0 });
     });
 
     it('takes back a reason alone where the ban was saved before', () => {
@@ -934,7 +962,7 @@ describe('the preview in Edit Mode', () => {
 
   it('shows the reason beside a ban, or a way to give one', () => {
     const name = (slug: string) => escape(entityName(getCatalog(), 'perk', slug));
-    const files = mutateBanReason(banPerk(second)(banPerk(first)(base)), { scope: { kind: 'general' }, ban: { kind: 'entry', category: 'survivor_perks', slug: first }, reason: 'Too strong' });
+    const files = mutateReason(banPerk(second)(banPerk(first)(base)), { scope: { kind: 'general' }, entry: { kind: 'entry', category: 'survivor_perks', slug: first }, reason: 'Too strong' });
     for (const html of [page({}, files), page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)]) {
       expect(html).toContain('Too strong');
       expect(html).toContain(`aria-label="${text('studio.edit.reason.change')}: ${name(first)}"`);
@@ -943,6 +971,25 @@ describe('the preview in Edit Mode', () => {
     expect(page({}, files)).toContain(text('studio.edit.value.reason', { state: text('studio.edit.value.banned'), reason: 'Too strong' }));
     const banned = page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }));
     expect(banned).toContain(`${text('studio.edit.reason.add')}…`);
+  });
+
+  it('offers a reason beside the entries of whitelists and of the pool', () => {
+    const files = mutateReason(
+      mutatePoolEntries(mutateRuleList(base, { scope: { kind: 'general' }, category: 'survivor_items', list: 'whitelist', slugs: ['chinese_firecracker'] }), {
+        add: { disabledKillers: ['the_nurse'], excludeChapters: ['chapter_1'], includePerks: [first] },
+      }),
+      { scope: { kind: 'pool' }, entry: poolListed('killers', 'disabled', 'the_nurse'), reason: 'Not this time' },
+    );
+    const label = (key: string, name: string) => `aria-label="${text(key)}: ${escape(name)}"`;
+    const nurse = label('studio.edit.reason.change', entityName(getCatalog(), 'killer', 'the_nurse'));
+    const overview = page({}, files);
+    expect(overview).toContain(nurse);
+    expect(overview).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'item', 'chinese_firecracker')));
+    expect(overview).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
+    const killer = page({ tab: 'killers', killer: 'the_nurse' }, files);
+    expect(killer).toContain(nurse);
+    expect(killer).toContain('Not this time');
+    expect(page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
   });
 
   it('offers to delete a group, and says that one is gone', () => {
