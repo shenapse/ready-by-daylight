@@ -39,7 +39,7 @@ describe('exportRulesetText', () => {
         'Play fair.',
         '- **Copies of one perk per Survivor team:** 1',
         '- **Items per team:** Med-Kit ×2',
-        '- **Banned Survivor perks:** Dead Hard, Adrenaline (except against S Tier)',
+        '- **Banned Survivor perks:** Adrenaline (except against S Tier), Dead Hard',
         '- **Only these items are allowed:** Camping Aid Kit',
         '- **Banned combinations:** Eruption + Deadlock (except against A Tier)',
       ].join('\n'),
@@ -63,10 +63,17 @@ describe('exportRulesetText', () => {
   it('localizes labels, names and notes, falling back to English names', () => {
     const text = exportRulesetText(ruleset, { catalog, locale: 'ja' });
     expect(text.startsWith('# カップ (v1.2.0)\n')).toBe(true);
-    expect(text).toContain('- **禁止サバイバーパーク：**デッド・ハード、アドレナリン');
+    expect(text).toContain('- **禁止サバイバーパーク：**アドレナリン (Sティア戦を除く)、デッド・ハード');
     expect(text).toContain('### ナース\n茶のみ。\n- **グループ：**Sティア');
     expect(text).toContain('医療キット ×2');
     expect(text).toContain('### The Wraith');
+  });
+
+  it('lists Killers by name in the language of the text', () => {
+    const text = exportRulesetText(ruleset, { catalog, locale: 'ja' });
+    expect(text.indexOf('### トラッパー')).toBeLessThan(text.indexOf('### ナース'));
+    const english = exportRulesetText(ruleset, { catalog });
+    expect(english.indexOf('### The Nurse')).toBeLessThan(english.indexOf('### The Trapper'));
   });
 
   it('writes plain text without Markdown', () => {
