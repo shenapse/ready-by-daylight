@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { LocalizedText } from '@rbd/catalog';
-import { COMBO_KINDS, type CompiledGroup, deleteGroup, groupDetail, mutateGroup, mutateKillerGroups, RULE_CATEGORIES, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
+import { type CompiledGroup, deleteGroup, groupContents, mutateGroup, mutateKillerGroups, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
 import { Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sortKillerSlugs } from '../../../lib/entityOrder';
@@ -197,21 +197,14 @@ export function DeleteGroup({ group, onDone }: { group: CompiledGroup; onDone: (
   const confirm = useConfirm();
   const listed = useNameList();
   if (!editing) return null;
-  const { slug, killerSlugs, rules, teamConstraints: limits } = group;
+  const { slug } = group;
   const name = groupName(slug);
   const remove = async () => {
-    const own =
-      RULE_CATEGORIES.reduce((sum, category) => {
-        const block = rules[category];
-        return sum + (block ? Number(block.list === 'whitelist') + block.blacklist.length + block.banRarities.length : 0);
-      }, 0) +
-      COMBO_KINDS.reduce((sum, kind) => sum + group[kind].length, 0) +
-      (limits ? Number(limits.maxPerkRepetition !== undefined) + Object.keys(limits.perkRepetitionOverrides).length + Object.keys(limits.itemTypeCaps).length : 0);
-    const { exceptions } = groupDetail(ruleset, slug);
+    const { killers, rules, notes, exceptions } = groupContents(ruleset, slug);
     const effects: ConfirmEffect[] = [
-      ...(killerSlugs.length > 0 ? [{ text: t('studio.edit.deleteGroup.members', { count: killerSlugs.length, names: listed(killerSlugs.map(killerName)) }) }] : []),
-      ...(own > 0 ? [{ text: t('studio.edit.deleteGroup.rules', { count: own }) }] : []),
-      ...(group.notes ? [{ text: t('studio.edit.deleteGroup.notes') }] : []),
+      ...(killers.length > 0 ? [{ text: t('studio.edit.deleteGroup.members', { count: killers.length, names: listed(killers.map(killerName)) }) }] : []),
+      ...(rules > 0 ? [{ text: t('studio.edit.deleteGroup.rules', { count: rules }) }] : []),
+      ...(notes ? [{ text: t('studio.edit.deleteGroup.notes') }] : []),
       ...(exceptions.length > 0 ? [{ tone: 'bad' as const, text: t('studio.edit.deleteGroup.exceptions', { count: exceptions.length }) }] : []),
     ];
     const confirmed = await confirm({

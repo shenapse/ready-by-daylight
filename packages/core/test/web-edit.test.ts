@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type BalancingFileMap,
   compileProjectFiles,
   createStarterWorkspace,
   mutateGroup,
   mutateKillerSettings,
   mutateManifest,
   mutatePoolEntries,
+  mutateRarityBan,
   MutationError,
 } from '../src/index.js';
 
@@ -75,19 +77,32 @@ describe('single exclusive groups', () => {
   });
 });
 
-describe('single banned rarities of a killer', () => {
+describe('single banned rarities', () => {
+  const nurse = (files: BalancingFileMap, action: 'ban' | 'unban', rarity: 'rare' | 'ultra_rare') =>
+    mutateRarityBan(files, { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'killer_power_addons', action, rarities: [rarity] });
+
   it('are added and removed one by one, with the exceptions of the others', () => {
     const file = 'killers/the_nurse.yaml';
-    const one = mutateKillerSettings({}, 'the_nurse', { addPowerAddonBanRarities: ['rare'] });
+    const one = nurse({}, 'ban', 'rare');
     expect(one[file]).toContain('ban_rarities: [rare]');
-    const two = mutateKillerSettings(one, 'the_nurse', { addPowerAddonBanRarities: ['ultra_rare'] });
+    const two = nurse(one, 'ban', 'ultra_rare');
     expect(two[file]).toContain('ban_rarities: [rare, ultra_rare]');
-    expect(mutateKillerSettings(two, 'the_nurse', { addPowerAddonBanRarities: ['rare'] })).toEqual(two);
-    expect(mutateKillerSettings(two, 'the_nurse', { removePowerAddonBanRarities: ['rare'] })[file]).toContain('ban_rarities: [ultra_rare]');
-    expect(mutateKillerSettings({}, 'the_nurse', { removePowerAddonBanRarities: ['rare'] })).toEqual({});
+    expect(nurse(two, 'ban', 'rare')).toEqual(two);
+    expect(nurse(two, 'unban', 'rare')[file]).toContain('ban_rarities: [ultra_rare]');
+    expect(nurse({}, 'unban', 'rare')).toEqual({});
     const commented = { [file]: 'killer: the_nurse\npower_addons:\n  ban_rarities:\n    - rarity: rare   # why\n      except:\n        - slug: spasmodic_breath\n' };
-    const added = mutateKillerSettings(commented, 'the_nurse', { addPowerAddonBanRarities: ['ultra_rare'] })[file];
+    const added = nurse(commented, 'ban', 'ultra_rare')[file];
     expect(added).toBe(`${commented[file]}    - ultra_rare\n`);
+  });
+
+  it('hold for item add-ons in any file, and go with their exceptions', () => {
+    const scope = { kind: 'general' } as const;
+    const category = 'survivor_item_addons';
+    const start = { 'general.yaml': 'survivor:\n  item_addons:\n    ban_rarities:\n      - uncommon # Cheap\n      - rarity: ultra_rare\n        except:\n          - slug: gel_dressings\n' };
+    const more = mutateRarityBan(start, { scope, category, action: 'ban', rarities: ['uncommon', 'rare'] });
+    expect(more['general.yaml']).toBe(`${start['general.yaml']}      - rare\n`);
+    expect(mutateRarityBan(more, { scope, category, action: 'unban', rarities: ['ultra_rare', 'rare'] })['general.yaml']).toBe('survivor:\n  item_addons:\n    ban_rarities:\n      - uncommon # Cheap\n');
+    expect(() => mutateRarityBan({}, { scope, category: 'killer_power_addons', action: 'ban', rarities: ['rare'] })).toThrow(MutationError);
   });
 });
 

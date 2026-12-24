@@ -173,6 +173,10 @@ export const RULE_CATEGORIES = [
 ] as const;
 export type RuleCategory = (typeof RULE_CATEGORIES)[number];
 
+/** The categories whose entries can be banned by rarity. */
+export const RARITY_CATEGORIES = ['killer_power_addons', 'survivor_item_addons'] as const satisfies readonly RuleCategory[];
+export type RarityCategory = (typeof RARITY_CATEGORIES)[number];
+
 /**
  * An exception recorded on a restriction. It names a killer or a group (`target`), an entity (`slug`),
  * or both:

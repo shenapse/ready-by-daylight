@@ -2,13 +2,14 @@ import { type AuthoredException, authoredFiles, listExceptions } from './authore
 import type { RuledCategory } from './compare-targets.js';
 import { groupPath } from './paths.js';
 import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind } from './scope.js';
-import type {
-  CompiledGroup,
-  CompiledRuleset,
-  EffectiveRules,
-  EffectiveScope,
-  RuleProvenance,
-  RuleStatus,
+import {
+  type CompiledGroup,
+  type CompiledRuleset,
+  type EffectiveRules,
+  type EffectiveScope,
+  RULE_CATEGORIES,
+  type RuleProvenance,
+  type RuleStatus,
 } from './types.js';
 import { comboKey, compareStrings, lookup, statusIndex } from './util.js';
 
@@ -118,6 +119,28 @@ export interface GroupDetail {
   overlaps: { groupSlug: string; killers: string[] }[];
   /** Groups none of whose members may be in this one, per declared set. */
   exclusive: string[][];
+}
+
+/** What {@link deleteGroup} takes away with a group. */
+export interface GroupContents {
+  killers: string[];
+  /** Bans, whitelists and limits in the group's own file. */
+  rules: number;
+  notes: boolean;
+  /** Exceptions for the group in other files. */
+  exceptions: AuthoredException[];
+}
+
+export function groupContents(ruleset: CompiledRuleset, groupSlug: string): GroupContents {
+  const { group, exceptions } = groupDetail(ruleset, groupSlug);
+  const { killerSlugs, notes, rules, teamConstraints: limits } = group;
+  const blocks = RULE_CATEGORIES.reduce((sum, category) => {
+    const block = rules[category];
+    return sum + (block ? Number(block.list === 'whitelist') + block.blacklist.length + block.banRarities.length : 0);
+  }, 0);
+  const combos = COMBO_KINDS.reduce((sum, kind) => sum + group[kind].length, 0);
+  const limited = limits ? Number(limits.maxPerkRepetition !== undefined) + Object.keys(limits.perkRepetitionOverrides).length + Object.keys(limits.itemTypeCaps).length : 0;
+  return { killers: killerSlugs, rules: blocks + combos + limited, notes: Boolean(notes), exceptions };
 }
 
 /** Everything that concerns one group. Throws when the ruleset does not have it. */

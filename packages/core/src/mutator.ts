@@ -33,7 +33,7 @@ import { type AuthoredMapList, killerMapList, poolMapList } from './map-list.js'
 import { canonicalPerk, plainPerkEntry, writtenPerk } from './perk-refs.js';
 import { COMBO_KINDS, type ComboKind, SHARED_COMBO_PATHS } from './scope.js';
 import { commentOf } from './source.js';
-import { type BalancingFileMap, type ExceptionTarget, type MapList, RULE_CATEGORIES, type RuleCategory, type RuleListKind } from './types.js';
+import { type BalancingFileMap, type ExceptionTarget, type MapList, type RarityCategory, RULE_CATEGORIES, type RuleCategory, type RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
 
 /*
@@ -479,6 +479,32 @@ export function mutateEntityRule(
   });
 }
 
+export interface RarityBanMutation {
+  scope: MutationScope;
+  category: RarityCategory;
+  action: 'ban' | 'unban';
+  rarities: readonly Rarity[];
+}
+
+/**
+ * Bans every add-on of some rarities in one scope, or lifts those bans together with the exceptions
+ * recorded on them. Other rarities stay as they are.
+ */
+export function mutateRarityBan(
+  files: BalancingFileMap,
+  { scope, category, action, rarities }: RarityBanMutation,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  requireRuleScope(scope, category);
+  return editScope(files, scope, catalog, (editor) => {
+    const block = editor.mapAt(rulePath(editor, scope, category), action === 'ban');
+    if (!block) return;
+    const current = editor.seqIn(block, 'ban_rarities').map((item) => entryKey(item));
+    const next = action === 'ban' ? [...new Set([...current, ...rarities])] : current.filter((rarity) => !(rarities as readonly string[]).includes(rarity));
+    if (next.length !== current.length) editor.syncList(block, 'ban_rarities', next, undefined, { flow: true });
+  });
+}
+
 export interface RuleListMutation {
   scope: MutationScope;
   category: RuleCategory;
@@ -819,10 +845,8 @@ export interface KillerSettingsPatch {
   removeMaps?: string[];
   notes?: LocalizedText | null;
   antiFacecampPermitted?: boolean | null;
+  /** The complete list. {@link mutateRarityBan} changes single ones. */
   powerAddonBanRarities?: Rarity[] | null;
-  /** Single rarities to ban or permit again. The others stay as they are. */
-  addPowerAddonBanRarities?: Rarity[];
-  removePowerAddonBanRarities?: Rarity[];
 }
 
 export function mutateKillerSettings(
@@ -868,14 +892,11 @@ export function mutateKillerSettings(
         );
       }
     }
-    const { powerAddonBanRarities: rarities, addPowerAddonBanRarities: added = [], removePowerAddonBanRarities: removed = [] } = patch;
-    if (rarities === undefined && added.length + removed.length === 0) return;
-    const block = editor.mapAt(rulePath(editor, scope, 'killer_power_addons'), Boolean(rarities) || added.length > 0);
-    if (!block) return;
-    if (rarities === null) editor.set(block, 'ban_rarities', null);
-    const current = rarities ?? editor.seqIn(block, 'ban_rarities').map((item) => entryKey(item));
-    const next = [...new Set([...current, ...added])].filter((rarity) => !(removed as string[]).includes(rarity));
-    if (rarities || added.length > 0 || next.length < current.length) editor.syncList(block, 'ban_rarities', next, undefined, { flow: true });
+    const { powerAddonBanRarities: rarities } = patch;
+    if (rarities === undefined) return;
+    const block = editor.mapAt(rulePath(editor, scope, 'killer_power_addons'), rarities !== null);
+    if (rarities) editor.syncList(block!, 'ban_rarities', rarities, undefined, { flow: true });
+    else if (block) editor.set(block, 'ban_rarities', null);
   });
 }
 
