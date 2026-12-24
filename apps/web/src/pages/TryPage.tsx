@@ -16,7 +16,7 @@ import { useI18n } from '../i18n';
 import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { downloadZip } from '../lib/download';
-import { draftChanges } from '../lib/draftChanges';
+import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
 import { type CompareSelection, GENERAL_ONLY, entityPlace, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
@@ -120,18 +120,26 @@ export function TryPage(): React.JSX.Element {
   const read = useCallback(() => latest.current?.draft ?? null, []);
   const write = useCallback((next: ProjectDraft) => latest.current && change({ ...latest.current, draft: next }), [change]);
   const { notice, dismissNotice, apply, undo, redo, takeBack } = useDraftEdits({ project: TRIAL_PROJECT, read, write });
-  const changes = useMemo(() => (preview && startRuleset ? draftChanges(startRuleset, preview.ruleset) : []), [preview, startRuleset]);
+  const changes = useMemo(
+    () =>
+      preview && startRuleset && draft
+        ? draftChanges(startRuleset, preview.ruleset, { before: reasonsIn(draft.base), after: reasonsIn(draftFiles(draft)) })
+        : [],
+    [preview, startRuleset, draft],
+  );
+  const reasons = useMemo(() => reasonsIn(draft ? draftFiles(draft) : {}), [draft]);
   const catalogVersion = preview?.ruleset.catalogVersion;
   const editing = useMemo<PreviewEditing>(
     () => ({
       catalog: (catalogVersion !== undefined && lockCatalog(getCatalog(), catalogVersion)) || getCatalog(),
       apply,
       compile: (mutate) => (latest.current && compileDraft(TRIAL_PROJECT, mutate(draftFiles(latest.current.draft))).ruleset) ?? null,
+      reasons,
       pending,
       changes,
       takeBack,
     }),
-    [catalogVersion, apply, pending, changes, takeBack],
+    [catalogVersion, apply, reasons, pending, changes, takeBack],
   );
 
   const go: PreviewNavigation = useMemo(() => {

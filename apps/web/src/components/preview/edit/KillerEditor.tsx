@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import type { LocalizedText } from '@rbd/catalog';
-import { type CompiledKiller, type KillerSettingsPatch, mutateKillerGroups, mutateKillerSettings, type RuleListKind, TEXT_LIMITS } from '@rbd/core';
+import { type CompiledKiller, type KillerSettingsPatch, mutateKillerGroups, mutateKillerSettings, type RuleListKind } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import type { DraftChange } from '../../../lib/draftChanges';
-import { cleanText, killerMapListEdit, listableMaps, mapListState, sameText } from '../../../lib/ruleEditing';
+import { killerMapListEdit, listableMaps, mapListState } from '../../../lib/ruleEditing';
 import { Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { EntityChip } from '../parts';
@@ -12,11 +11,11 @@ import { RuleCard } from '../RuleCard';
 import { AddPicker } from './AddPicker';
 import { useConfirmedEdits, useNameList } from './confirmed';
 import { Unsaved } from './DraftChanges';
-import { LocalizedTextField, RemoveButton, ToggleChip } from './fields';
-import { usePendingInput } from './pending';
+import { RemoveButton, ToggleChip } from './fields';
+import { ReasonEditor } from './ReasonEditor';
 import { MapListEditor } from './RuleListEditor';
 
-/** The settings of a killer that are not rules, its groups and its notes. */
+/** The settings of a killer that are not rules, and its groups. */
 export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing, killerName, groupName } = usePreview();
@@ -26,7 +25,6 @@ export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): Reac
   const name = killerName(slug);
   const set = (label: string, patch: KillerSettingsPatch) => editing.apply(label, (files) => mutateKillerSettings(files, slug, patch, editing.catalog));
   const groups = killer.groupSlugs ?? [];
-  const notes = killer.overrides?.notes;
   const mine = (kind: DraftChange['subject']['kind']) => ({ scope, subject }: DraftChange) =>
     scope.kind === 'killer' && scope.killerSlug === slug && kind === subject.kind;
   return (
@@ -68,10 +66,6 @@ export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): Reac
         </label>
         <Unsaved match={mine('antiFacecamp')} />
       </RuleCard>
-      <RuleCard title={t('studio.edit.notes')} summary={t('studio.edit.notesNote')}>
-        <NotesForm key={`${slug}-${JSON.stringify(notes)}`} name={name} current={notes} onApply={(next) => set(t('studio.edit.did.notes', { name }), { notes: next })} />
-        <Unsaved match={mine('notes')} />
-      </RuleCard>
     </>
   );
 }
@@ -103,9 +97,9 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
           <p className="text-slate-400">{t(`studio.edit.mapList.killer.${list}`)}</p>
           {maps.length === 0 && <Notice tone="warning">{t('studio.edit.mapList.killer.empty')}</Notice>}
           {maps.length > 0 && killer.maps.allowed.length === 0 && <Notice tone="warning">{t('studio.edit.mapsNone')}</Notice>}
-          <ul className="flex flex-wrap gap-1.5">
+          <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
             {maps.map((map) => (
-              <li key={map} className="inline-flex items-center">
+              <li key={map} className="inline-flex max-w-full flex-wrap items-center">
                 <EntityChip category="maps" slug={map} tone={blacklist ? 'banned' : 'allowed'} onClick={editing ? null : undefined} />
                 {editing && (blacklist || maps.length > 1) && (
                   <RemoveButton
@@ -113,6 +107,7 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
                     onClick={() => change(blacklist ? 'allow' : 'ban', map)}
                   />
                 )}
+                {blacklist && <ReasonEditor scope={{ kind: 'killer', killerSlug: slug }} ban={{ kind: 'entry', category: 'maps', slug: map }} name={nameOf('maps', map)} compact />}
               </li>
             ))}
           </ul>
@@ -183,34 +178,5 @@ function AddMaps({ killer, kind }: { killer: CompiledKiller; kind: RuleListKind 
         )
       }
     />
-  );
-}
-
-function NotesForm({
-  name,
-  current,
-  onApply,
-}: {
-  name: string;
-  current: LocalizedText | undefined;
-  onApply: (notes: LocalizedText | null) => void;
-}): React.JSX.Element {
-  const { t } = useI18n();
-  const { editing } = usePreview();
-  const [notes, setNotes] = useState<LocalizedText>(current ?? '');
-  usePendingInput(editing?.pending, sameText(notes, current) ? null : t('studio.edit.pending.notes', { name }));
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        onApply(cleanText(notes));
-      }}
-      className="space-y-2"
-    >
-      <LocalizedTextField label={t('studio.edit.notes')} value={notes} onChange={setNotes} maxLength={TEXT_LIMITS.notes} multiline />
-      <Button type="submit" tone="info" disabled={sameText(notes, current)}>
-        {t('studio.edit.applyChanges')}
-      </Button>
-    </form>
   );
 }

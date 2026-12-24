@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import type { LocalizedText } from '@rbd/catalog';
-import { type CompiledGroup, mutateGroup, mutateKillerGroups, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
-import { Plus } from 'lucide-react';
+import { COMBO_KINDS, type CompiledGroup, deleteGroup, groupDetail, mutateGroup, mutateKillerGroups, RULE_CATEGORIES, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
+import { Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { slugFromName } from '../../../lib/projects';
 import { cleanText, exclusiveWithOf, sameText } from '../../../lib/ruleEditing';
+import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
 import { Button, inputClass, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { KillerChip } from '../parts';
-import { useConfirmedEdits } from './confirmed';
+import { useConfirmedEdits, useNameList } from './confirmed';
 import { AddPicker } from './AddPicker';
 import { Unsaved } from './DraftChanges';
 import { LocalizedTextField, RemoveButton, ToggleChip } from './fields';
@@ -28,7 +29,7 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
   const [name, setName] = useState<LocalizedText>(group?.name ?? '');
   const [slugInput, setSlug] = useState<string | null>(null);
   const [color, setColor] = useState(group?.color ?? null);
-  const [notes, setNotes] = useState<LocalizedText>(group?.notes ?? '');
+  const [notes, setNotes] = useState<LocalizedText>('');
   const [exclusiveWith, setExclusiveWith] = useState(exclusive);
   const [killers, setKillers] = useState<string[]>([]);
 
@@ -38,7 +39,7 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
   const changes = {
     ...(!sameText(name, group?.name) && { name: cleanText(name) }),
     ...(color !== (group?.color ?? null) && { color }),
-    ...(!sameText(notes, group?.notes) && { notes: cleanText(notes) }),
+    ...(!group && !sameText(notes, undefined) && { notes: cleanText(notes) }),
     ...(!sameSet(exclusiveWith, exclusive) && {
       exclusiveWith: {
         add: exclusiveWith.filter((slug) => !exclusive.includes(slug)),
@@ -69,7 +70,7 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
       {group && (
         <Unsaved
           match={({ scope, subject }) =>
-            scope.kind === 'group' && scope.groupSlug === group.slug && ['group', 'name', 'color', 'notes', 'exclusive'].includes(subject.kind)
+            scope.kind === 'group' && scope.groupSlug === group.slug && ['group', 'name', 'color', 'exclusive'].includes(subject.kind)
           }
         />
       )}
@@ -105,7 +106,8 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
           </div>
         </div>
       </div>
-      <LocalizedTextField label={t('studio.edit.notes')} value={notes} onChange={setNotes} maxLength={TEXT_LIMITS.notes} multiline />
+      {/* An existing group has its notes at the top of its page. */}
+      {!group && <LocalizedTextField label={t('studio.edit.notes')} value={notes} onChange={setNotes} maxLength={TEXT_LIMITS.notes} multiline />}
       {ruleset.groups.some((other) => other.slug !== group?.slug) && (
         <fieldset className="space-y-1.5">
           <legend className="text-xs font-semibold text-slate-400">{t('studio.edit.exclusiveWith')}</legend>
@@ -185,6 +187,46 @@ export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Ele
         }
       />
     </div>
+  );
+}
+
+/** Deletes a group once it was shown what goes with it. */
+export function DeleteGroup({ group, onDone }: { group: CompiledGroup; onDone: () => void }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, groupName, killerName } = usePreview();
+  const confirm = useConfirm();
+  const listed = useNameList();
+  if (!editing) return null;
+  const { slug, killerSlugs, rules, teamConstraints: limits } = group;
+  const name = groupName(slug);
+  const remove = async () => {
+    const own =
+      RULE_CATEGORIES.reduce((sum, category) => {
+        const block = rules[category];
+        return sum + (block ? Number(block.list === 'whitelist') + block.blacklist.length + block.banRarities.length : 0);
+      }, 0) +
+      COMBO_KINDS.reduce((sum, kind) => sum + group[kind].length, 0) +
+      (limits ? Number(limits.maxPerkRepetition !== undefined) + Object.keys(limits.perkRepetitionOverrides).length + Object.keys(limits.itemTypeCaps).length : 0);
+    const { exceptions } = groupDetail(ruleset, slug);
+    const effects: ConfirmEffect[] = [
+      ...(killerSlugs.length > 0 ? [{ text: t('studio.edit.deleteGroup.members', { count: killerSlugs.length, names: listed(killerSlugs.map(killerName)) }) }] : []),
+      ...(own > 0 ? [{ text: t('studio.edit.deleteGroup.rules', { count: own }) }] : []),
+      ...(group.notes ? [{ text: t('studio.edit.deleteGroup.notes') }] : []),
+      ...(exceptions.length > 0 ? [{ tone: 'bad' as const, text: t('studio.edit.deleteGroup.exceptions', { count: exceptions.length }) }] : []),
+    ];
+    const confirmed = await confirm({
+      title: t('studio.edit.deleteGroup.title', { name }),
+      body: t('studio.edit.deleteGroup.note'),
+      effects,
+      confirm: t('studio.edit.deleteGroup'),
+      danger: true,
+    });
+    if (confirmed && editing.apply(t('studio.edit.did.groupDelete', { name }), (files) => deleteGroup(files, slug))) onDone();
+  };
+  return (
+    <Button tone="danger" icon={Trash2} aria-haspopup="dialog" onClick={() => void remove()}>
+      {t('studio.edit.deleteGroup')}…
+    </Button>
   );
 }
 

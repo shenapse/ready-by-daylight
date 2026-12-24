@@ -60,7 +60,8 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
   const value = (subject: ChangeSubject, shown: ChangeValue): string => {
     switch (shown.is) {
       case 'state': {
-        const said = t(`studio.edit.value.${shown.state}`);
+        const state = t(`studio.edit.value.${shown.state}`);
+        const said = shown.reason === undefined ? state : t('studio.edit.value.reason', { state, reason: shown.reason });
         if (!shown.except) return said;
         const targets = shown.except.map((exception) =>
           exception.slug !== undefined && subject.kind === 'rarity' ? `${nameOf(subject.category, exception.slug)} (${targetLabel(exception)})` : targetLabel(exception),

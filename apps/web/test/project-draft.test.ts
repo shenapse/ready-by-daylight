@@ -1,14 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type CompiledRuleset,
+  deleteGroup,
   entityName,
   type MutationScope,
+  mutateBanReason,
   mutateComboRule,
   mutateEntityRule,
+  mutateGeneralNotes,
   mutateGroup,
   mutateKillerGroups,
   mutateKillerSettings,
@@ -24,7 +27,8 @@ import { EditBar } from '../src/components/preview/edit/EditBar.js';
 import { closesForms, createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { sectionOfChange } from '../src/components/preview/KillersTab.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
-import { type DraftChange, draftChanges, takeBackChange } from '../src/lib/draftChanges.js';
+import { type DraftChange, draftChanges, reasonsIn, takeBackChange } from '../src/lib/draftChanges.js';
+import { loadProjectDraft, projectDraftKey, storeProjectDraft } from '../src/lib/draftStorage.js';
 import {
   applyEdit,
   compileDraft,
@@ -244,6 +248,63 @@ describe('the preview of a draft', () => {
   });
 });
 
+describe('a draft kept in the browser', () => {
+  const items = new Map<string, string>();
+  let full = false;
+  beforeEach(() => {
+    items.clear();
+    full = false;
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          if (full) throw new Error('QuotaExceededError');
+          items.set(key, value);
+        },
+        removeItem: (key: string) => items.delete(key),
+      },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const draft = edit(createDraft(base, 7), banPerk(first), (files) => deleteGroup(files, 'tier-1'));
+
+  it('is back after a reload with its steps and revision, for the same account and project only', () => {
+    expect(storeProjectDraft('u1', 'p1', draft)).toBe(true);
+    const kept = loadProjectDraft('u1', 'p1')!;
+    expect(kept.draft.revision).toBe(7);
+    expect(kept.draft.steps.map(({ label }) => label)).toEqual(['edit 1', 'edit 2']);
+    expect(draftFiles(kept.draft)).toEqual(draftFiles(draft));
+    expect(draftFiles(undoEdit(kept.draft))).toEqual(banPerk(first)(base));
+    expect([loadProjectDraft('u2', 'p1'), loadProjectDraft('u1', 'p2')]).toEqual([null, null]);
+  });
+
+  it('fits newer files as far as nobody changed the same ones', () => {
+    storeProjectDraft('u1', 'p1', draft);
+    const { draft: back } = loadProjectDraft('u1', 'p1')!;
+    const elsewhere = mutateKillerSettings(base, 'the_nurse', { notes: 'Theirs' });
+    const merged = rebaseDraft(back, elsewhere, 8);
+    expect(merged.failed).toEqual([]);
+    expect(draftFiles(merged.draft)['killers/the_nurse.yaml']).toBe(elsewhere['killers/the_nurse.yaml']);
+    // The second edit changed the same file as the first, which did not fit.
+    const clash = rebaseDraft(back, banPerk(second)(base), 8);
+    expect(clash.failed.map(({ label }) => label)).toContain('edit 1');
+    expect(clash.draft.base).toEqual(banPerk(second)(base));
+  });
+
+  it('is forgotten once there is nothing to save, and says when the browser refuses', () => {
+    storeProjectDraft('u1', 'p1', draft);
+    expect(storeProjectDraft('u1', 'p1', createDraft(base, 8))).toBe(true);
+    expect(items.size).toBe(0);
+    full = true;
+    expect(storeProjectDraft('u1', 'p1', draft)).toBe(false);
+    expect(storeProjectDraft('u1', 'p1', null)).toBe(true);
+    items.set(projectDraftKey('u1', 'p1'), '{"v":1,"revision":7,"savedAt":1,"base":[],"steps":[]}');
+    expect(loadProjectDraft('u1', 'p1')).toBeNull();
+    items.set(projectDraftKey('u1', 'p1'), 'nonsense');
+    expect(loadProjectDraft('u1', 'p1')).toBeNull();
+  });
+});
+
 describe('who may edit', () => {
   const auth = (eligible: boolean) =>
     ({ eligibility: { personalProject: { eligible }, personalGithub: { eligible }, orgCollaborator: { eligible } } }) as unknown as AuthMeResponse;
@@ -448,6 +509,47 @@ describe('what a draft changes', () => {
     expect(kinds((files) => mutateTeamConstraints(files, { scope: WRAITH, patch: { itemTypeCaps: { med_kit: 1 } } }))).toEqual(['killer:limit']);
     expect(kinds((files) => mutatePoolEntries(files, poolPatch('killers', 'the_nurse', 'disable')))).toEqual(['pool:poolEntry']);
     expect(kinds((files) => mutatePoolCutoff(files, { untilDate: '2016-06-14' }))).toEqual(['pool:untilDate']);
+  });
+
+  describe('in notes, reasons and deleted groups', () => {
+    const GENERAL: MutationScope = { kind: 'general' };
+    const reasoned = (slug: string, reason: string | null): FileMutation => (files) =>
+      mutateBanReason(files, { scope: GENERAL, ban: { kind: 'entry', category: 'survivor_perks', slug }, reason });
+    const changesOf = (draft: ProjectDraft) => {
+      const files = draftFiles(draft);
+      return draftChanges(compile(draft.base), compile(files), { before: reasonsIn(draft.base), after: reasonsIn(files) });
+    };
+    const start = createDraft(base, 7);
+
+    it('covers the notes of the General rules', () => {
+      expect(changesOf(edit(start, (files) => mutateGeneralNotes(files, 'Be on time')))).toMatchObject([{ id: 'general|notes', after: { is: 'text', text: 'Be on time' } }]);
+    });
+
+    it('makes the reason a part of its ban, which is taken back with it', () => {
+      const draft = edit(start, banPerk(first), reasoned(first, 'Too strong'), banPerk(second));
+      const id = `general|entry:survivor_perks:${first}`;
+      expect(changesOf(draft).find((change) => change.id === id)).toMatchObject({ before: { state: 'none' }, after: { state: 'banned', reason: 'Too strong' } });
+      const taken = takeBackChange(project, draft, id)!;
+      expect(taken).toMatchObject({ labels: ['edit 1', 'edit 2'], others: 0 });
+      expect(draftFiles(taken.draft)).toEqual(banPerk(second)(base));
+    });
+
+    it('takes back a reason alone where the ban was saved before', () => {
+      const banned = createDraft(banPerk(first)(base), 7);
+      const draft = edit(banned, reasoned(first, 'Too strong'));
+      const [change, ...others] = changesOf(draft);
+      expect(others).toEqual([]);
+      expect(change).toMatchObject({ before: { state: 'banned' }, after: { state: 'banned', reason: 'Too strong' } });
+      expect(draftFiles(takeBackChange(project, draft, change!.id)!.draft)).toEqual(banned.base);
+      expect(changesOf(edit(draft, reasoned(first, null)))).toEqual([]);
+    });
+
+    it('is one change for a deleted group, and comes back with everything that went with it', () => {
+      const draft = edit(start, (files) => deleteGroup(files, 'tier-1'), banPerk(first));
+      const own = changesOf(draft).filter(({ scope }) => scope.kind === 'group' && scope.groupSlug === 'tier-1');
+      expect(own).toMatchObject([{ id: 'group:tier-1|group', before: { is: 'text' }, after: { is: 'state', state: 'deleted' } }]);
+      expect(draftFiles(takeBackChange(project, draft, own[0]!.id)!.draft)).toEqual(banPerk(first)(base));
+    });
   });
 
   describe('taking one change back', () => {
@@ -718,7 +820,7 @@ function page(search: PreviewSearch, files = base, blocker: 'github' | null = nu
           comparisonError: null,
           gameLocale: 'en',
           go,
-          editing: blocker ? null : { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), changes: draftChanges(saved, preview.ruleset), takeBack: async () => undefined },
+          editing: blocker ? null : { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), reasons: reasonsIn(files), changes: draftChanges(saved, preview.ruleset, { before: reasonsIn(base), after: reasonsIn(files) }), takeBack: async () => undefined },
           editBlocker: blocker,
         },
         compareBases: ['saved', 'baseline'],
@@ -753,7 +855,7 @@ describe('the preview in Edit Mode', () => {
     expect(groups).toContain(text('studio.edit.newGroup'));
     expect(groups).toContain(text('studio.edit.groupHeading'));
     const killer = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section });
-    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.notes']) expect(killer()).toContain(text(key));
+    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.notes.add']) expect(killer()).toContain(text(key));
     expect(killer('killer')).toContain(text('studio.edit.rarities'));
     for (const side of RULE_SIDES) {
       for (const category of SIDE_CATEGORIES[side]) expect(killer(side)).toContain(`<section aria-label="${text(`explorer.category.${category}`)}"`);
@@ -803,7 +905,9 @@ describe('the preview in Edit Mode', () => {
     const slug = saved.killers.the_nurse!.rules.survivor_perks.allowed[0]!;
     const files = mutateKillerSettings(mutateEntityRule(base, { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'survivor_perks', action: 'ban', slugs: [slug] }), 'the_nurse', { notes: 'Hello' });
     const marks = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section }, files).split(`title="${text('studio.edit.unsavedHere', { count: 1 })}"`).length - 1;
-    expect(marks()).toBe(2);
+    // The notes are above the parts, and marked there.
+    expect(marks()).toBe(1);
+    expect(page({ tab: 'killers', killer: 'the_nurse' }, files)).toContain(`${text('studio.edit.subject.notes')}:`);
     const entry = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section }, files).includes(text('studio.edit.liftBan', { name: entityName(getCatalog(), 'survivor_perks', slug) }));
     expect([entry(), entry('killer'), entry('survivor')]).toEqual([false, false, true]);
     const change = (subject: DraftChange['subject'], killerSlug = 'the_nurse') => sectionOfChange({ scope: { kind: 'killer', killerSlug }, subject } as DraftChange, 'the_nurse');
@@ -813,6 +917,42 @@ describe('the preview in Edit Mode', () => {
     // Above the parts, and another killer's.
     expect(change({ kind: 'status' })).toBeUndefined();
     expect(change({ kind: 'notes' }, 'the_blight')).toBeUndefined();
+  });
+
+  it('has the notes at the top of the General rules, a group and a killer', () => {
+    const places: [PreviewSearch, FileMutation][] = [
+      [{}, (files) => mutateGeneralNotes(files, 'Hello')],
+      [{ tab: 'groups', group: 'tier-5' }, (files) => mutateGroup(files, { groupSlug: 'tier-5', action: 'update', notes: 'Hello' })],
+      [{ tab: 'killers', killer: 'the_nurse', section: 'maps' }, (files) => mutateKillerSettings(files, 'the_nurse', { notes: 'Hello' })],
+    ];
+    for (const [search, write] of places) {
+      const html = page(search, write(base));
+      expect(html).toContain('Hello');
+      expect(html).toContain(text('studio.edit.notes.change'));
+    }
+  });
+
+  it('shows the reason beside a ban, or a way to give one', () => {
+    const name = (slug: string) => escape(entityName(getCatalog(), 'perk', slug));
+    const files = mutateBanReason(banPerk(second)(banPerk(first)(base)), { scope: { kind: 'general' }, ban: { kind: 'entry', category: 'survivor_perks', slug: first }, reason: 'Too strong' });
+    for (const html of [page({}, files), page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)]) {
+      expect(html).toContain('Too strong');
+      expect(html).toContain(`aria-label="${text('studio.edit.reason.change')}: ${name(first)}"`);
+    }
+    expect(page({}, files)).toContain(`aria-label="${text('studio.edit.reason.add')}: ${name(second)}"`);
+    expect(page({}, files)).toContain(text('studio.edit.value.reason', { state: text('studio.edit.value.banned'), reason: 'Too strong' }));
+    const banned = page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }));
+    expect(banned).toContain(`${text('studio.edit.reason.add')}…`);
+  });
+
+  it('offers to delete a group, and says that one is gone', () => {
+    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(`${text('studio.edit.deleteGroup')}…`);
+    const html = page({ tab: 'groups', group: 'tier-1' }, deleteGroup(base, 'tier-1'));
+    expect(html).toContain(text('studio.edit.value.deleted'));
+    expect(html).not.toContain('groups/tier-1.yaml');
+    const all = page({ tab: 'groups' }, saved.groups.reduce((files, { slug }) => deleteGroup(files, slug), base));
+    expect(all).toContain(text('studio.groups.none'));
+    expect(all).toContain(text('studio.edit.value.deleted'));
   });
 
   it('lets a group ban power add-ons only as far as its file does already', () => {
@@ -892,6 +1032,9 @@ describe('the draft toolbar', () => {
     const controller: DraftController = {
       draft,
       dirty: true,
+      kept: true,
+      restoredAt: null,
+      dismissRestored: nothing,
       loadError: null,
       busy: null,
       conflict: false,
@@ -952,6 +1095,15 @@ describe('the draft toolbar', () => {
     expect(undone).toContain(text('studio.edit.notice.undone', { label: 'Ban the killer X' }));
     const undoButtons = (html: string) => html.split(`<span>${text('studio.edit.undo')}</span>`).length - 1;
     expect([undoButtons(done), undoButtons(undone)]).toEqual([2, 1]);
+  });
+
+  it('says whether the browser keeps the edits, and when they are back from an earlier visit', () => {
+    expect(bar({})).toContain(text('studio.edit.kept'));
+    expect(bar({ kept: false })).toContain(text('studio.edit.notKept'));
+    const back = text('studio.edit.restored', { date: '|' }).split('|')[0]!;
+    expect(bar({})).not.toContain(back);
+    expect(bar({ restoredAt: 0 })).toContain(back);
+    expect(bar({ restoredAt: 0, draft: createDraft(base, 7), dirty: false })).not.toContain(back);
   });
 
   it('says on every tab that the page does not show a draft with errors', () => {

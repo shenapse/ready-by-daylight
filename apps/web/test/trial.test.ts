@@ -173,7 +173,7 @@ describe('the trial page', () => {
             comparisonError: null,
             gameLocale: 'en',
             go: { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing },
-            editing: { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), changes: [], takeBack: async () => undefined },
+            editing: { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), reasons: new Map(), changes: [], takeBack: async () => undefined },
             trial: true,
           },
           compareBases: ['start'],

@@ -5,7 +5,9 @@ import { resolveLocalizedText } from '@rbd/catalog';
 import { useI18n } from '../../i18n';
 import { Button, Notice, Panel } from '../ui';
 import { usePreview } from './context';
-import { GroupForm, GroupMembers, NewGroupPanel } from './edit/GroupEditor';
+import { Unsaved } from './edit/DraftChanges';
+import { DeleteGroup, GroupForm, GroupMembers, NewGroupPanel } from './edit/GroupEditor';
+import { NotesEditor } from './edit/NotesEditor';
 import { ScopeRulesEditor } from './edit/RuleEditor';
 import { AuthoredRules } from './AuthoredRules';
 import { GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
@@ -27,16 +29,21 @@ export function GroupsTab(): React.JSX.Element {
     setCreating(false);
     go.select({ group: slug });
   };
+  // A deleted group has no page left to say so.
+  const deleted = <Unsaved showScope match={({ subject, after }) => subject.kind === 'group' && after.is === 'state' && after.state === 'deleted'} />;
   if (!selected) {
     return (
       <div className="space-y-4">
         <Notice>{t('studio.groups.none')}</Notice>
+        {deleted}
         {editing && <NewGroupPanel onDone={created} />}
       </div>
     );
   }
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+    <div className="space-y-4">
+      {deleted}
+      <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
       <nav aria-label={t('explorer.tab.groups')}>
         <ul className="flex flex-wrap gap-1.5 lg:flex-col">
           {ruleset.groups.map(({ slug, killerSlugs }) => (
@@ -65,6 +72,7 @@ export function GroupsTab(): React.JSX.Element {
         )}
       </nav>
       {creating && editing ? <NewGroupPanel onDone={created} /> : <GroupView key={selected.slug} slug={selected.slug} />}
+      </div>
     </div>
   );
 }
@@ -79,13 +87,14 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
     <div className="space-y-4">
       <Panel
         title={groupName(slug)}
-        description={notes || undefined}
+        description={(!editing && notes) || undefined}
         actions={
           <Button tone="info" icon={GitCompareArrows} onClick={() => go.compareFrom({ kind: 'groups', groupSlugs: [slug] })}>
             {t('studio.groups.compare')}
           </Button>
         }
       >
+        <NotesEditor scope={{ kind: 'group', groupSlug: slug }} />
         <div className="space-y-1.5">
           <h3 className="text-xs font-semibold text-slate-300">
             {t('studio.groups.members')} ({group.killerSlugs.length})
@@ -115,9 +124,20 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
         )}
       </Panel>
       {editing && (
-        <Panel title={t('studio.edit.groupHeading')}>
+        <Panel
+          title={t('studio.edit.groupHeading')}
+          actions={
+            <DeleteGroup
+              group={group}
+              onDone={() => {
+                editing.pending.clear();
+                go.select({ group: undefined });
+              }}
+            />
+          }
+        >
           {/* Starts over once its own values changed, for example by undoing. */}
-          <GroupForm key={JSON.stringify([group.name, group.color, group.notes, exclusive])} group={group} />
+          <GroupForm key={JSON.stringify([group.name, group.color, exclusive])} group={group} />
         </Panel>
       )}
       <Panel title={t('studio.groups.rules')} description={t('studio.groups.rulesNote', { file: `groups/${slug}.yaml` })}>

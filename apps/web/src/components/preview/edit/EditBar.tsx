@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { packBundleZip } from '@rbd/core';
-import { AlertTriangle, Download, FilePenLine, GitMerge, Lock, Redo2, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
+import { AlertTriangle, Download, FilePenLine, GitMerge, History, Lock, Redo2, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { downloadZip } from '../../../lib/download';
 import type { DraftChange } from '../../../lib/draftChanges';
@@ -43,10 +43,10 @@ export interface EditBarProps {
 
 /** The state of the draft, always in view while there is something to edit or save. */
 export function EditBar({ controller, fileName, editing, editable, onEdit, errors = 0, onErrors, pending, changes = [] }: EditBarProps): React.JSX.Element | null {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const confirm = useConfirm();
   const [reviewing, setReviewing] = useState(false);
-  const { draft, dirty, loadError, busy, conflict, failed, notice, dismissNotice, dismissFailed, undo, redo, discard, save, rebase, retry } = controller;
+  const { draft, dirty, kept, restoredAt, dismissRestored, loadError, busy, conflict, failed, notice, dismissNotice, dismissFailed, undo, redo, discard, save, rebase, retry } = controller;
   if (!editing && !dirty) return null;
   if (!draft) {
     return loadError ? (
@@ -78,6 +78,13 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
         }`}
       >
         <DraftNotice notice={notice} onUndo={undo} onDismiss={dismissNotice} />
+        {restoredAt !== null && dirty && (
+          <div role="status" className="flex items-start gap-2 text-xs text-sky-100">
+            <History className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
+            <p className="min-w-0 flex-1">{t('studio.edit.restored', { date: new Date(restoredAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
+            <RemoveButton label={t('common.close')} onClick={dismissRestored} />
+          </div>
+        )}
         {conflict && (
           <div role="alert" className="space-y-2 text-xs text-rose-100">
             <p className="font-bold">{t('studio.edit.conflict')}</p>
@@ -123,6 +130,7 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
               {dirty ? <ReviewLink onClick={() => setReviewing(true)}>{t('studio.edit.unsaved', { count })}</ReviewLink> : t('studio.edit.clean')}
             </p>
             <p className="truncate text-slate-400">{last && dirty ? t('studio.edit.last', { label: last.label }) : t('studio.edit.hint')}</p>
+            {dirty && <p className={kept ? 'text-slate-400' : 'text-amber-200'}>{t(kept ? 'studio.edit.kept' : 'studio.edit.notKept')}</p>}
           </div>
           {!editable && dirty && (
             <Badge tone="warning">

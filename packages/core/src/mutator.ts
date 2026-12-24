@@ -15,10 +15,12 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
-import { isRealDate } from './schema.js';
+import { isRealDate, TEXT_LIMITS } from './schema.js';
+import type { RuledCategory } from './compare-targets.js';
 import { checkEntity, type EntityKind, entityLabel } from './entities.js';
 import {
   ASSIGNMENT_PATH,
+  classifyPath,
   GENERAL_PATH,
   killerPath,
   MANIFEST_PATH,
@@ -29,7 +31,9 @@ import {
 } from './paths.js';
 import { type AuthoredMapList, killerMapList, poolMapList } from './map-list.js';
 import { canonicalPerk, plainPerkEntry, writtenPerk } from './perk-refs.js';
-import type { BalancingFileMap, ExceptionTarget, MapList, RuleCategory, RuleListKind } from './types.js';
+import { COMBO_KINDS, type ComboKind, SHARED_COMBO_PATHS } from './scope.js';
+import { commentOf } from './source.js';
+import { type BalancingFileMap, type ExceptionTarget, type MapList, RULE_CATEGORIES, type RuleCategory, type RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
 
 /*
@@ -295,6 +299,32 @@ export function mutateGroup(
   if (notes === undefined || (notes === null && !Object.hasOwn(result, groupPath(groupSlug)))) return result;
   return editScope(result, { kind: 'group', groupSlug }, catalog, (editor) => editor.setText(editor.root, 'notes', notes));
 }
+
+/**
+ * Removes a group: its declaration, members, exclusive sets and rules, and every exception that other
+ * files record for it. Without its exceptions, what those had permitted is prohibited again.
+ */
+export function deleteGroup(files: BalancingFileMap, groupSlug: string): BalancingFileMap {
+  const result = editFile(files, ASSIGNMENT_PATH, '', (editor) => {
+    requireDeclaredGroup(groupSlug, declaredGroups(editor.doc.toJS()).groups);
+    const groups = editor.seq(editor.root, 'groups', false)!;
+    editor.removeAt(groups, groups.items.findIndex((item) => isMap(item) && item.get('slug') === groupSlug));
+    editor.setExclusive(groupSlug, []);
+    const assignments = editor.map(editor.root, 'assignments', false);
+    if (assignments) editor.set(assignments, groupSlug, null);
+  });
+  delete result[groupPath(groupSlug)];
+  return Object.keys(result)
+    .filter((path) => path === GENERAL_PATH || classifyPath(path).kind === 'group')
+    .reduce((current, path) => editFile(current, path, '', (editor) => editor.withdrawGroup(groupSlug)), result);
+}
+
+/** Sets the notes in `general.yaml`, which apply to every match. `null` removes them. */
+export const mutateGeneralNotes = (
+  files: BalancingFileMap,
+  notes: LocalizedText | null,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap => editScope(files, { kind: 'general' }, catalog, (editor) => editor.setText(editor.root, 'notes', notes));
 
 export interface KillerGroupsPatch {
   /** Groups to join. Joining a group leaves the groups that are exclusive with it. */
@@ -850,6 +880,178 @@ export function mutateKillerSettings(
 }
 
 // ---------------------------------------------------------------------------
+// Reasons
+// ---------------------------------------------------------------------------
+
+/** A ban that can carry a reason: the YAML comment beside it, which the compiler quotes. */
+export type ReasonedBan =
+  /** A blacklist entry. Maps have such a list in killer files only. */
+  | { kind: 'entry'; category: RuledCategory; slug: string }
+  | { kind: 'rarity'; category: RuleCategory; rarity: Rarity }
+  | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
+  /** The killer of a killer file as a whole. */
+  | { kind: 'killer' };
+
+/** Identifies a ban among those of all files. */
+export function reasonKey(scope: MutationScope, ban: ReasonedBan): string {
+  const file = scope.kind === 'group' ? `group:${scope.groupSlug}` : scope.kind === 'killer' ? `killer:${scope.killerSlug}` : scope.kind;
+  switch (ban.kind) {
+    case 'entry':
+      return `${file}|${ban.category}|${ban.slug}`;
+    case 'rarity':
+      return `${file}|${ban.category}|rarity:${ban.rarity}`;
+    case 'combo':
+      return `${file}|${ban.combo}|${comboKey(ban.perks)}`;
+    case 'killer':
+      return `${file}|killer`;
+  }
+}
+
+/** The node of a ban, and for one written as a map the value that names what is banned. */
+interface BanNode {
+  ban: ReasonedBan;
+  node: Node;
+  named?: Node;
+  seq?: YAMLSeq;
+}
+
+/** The comment that the compiler takes for the reason. */
+const reasonOf = ({ node, named }: BanNode): string | undefined => commentOf(node) ?? commentOf(named);
+
+/** Every ban that a file writes out, the first of repeated ones only. */
+function bansIn(editor: YamlEditor, scope: MutationScope, catalog: GameCatalog): Map<string, BanNode> {
+  const found = new Map<string, BanNode>();
+  const add = (entry: BanNode) => {
+    const key = reasonKey(scope, entry.ban);
+    if (!found.has(key)) found.set(key, entry);
+  };
+  /** Blocks that cannot be edited here have no reasons either. */
+  const lenient = <T>(find: () => T): T | undefined => {
+    try {
+      return find();
+    } catch (error) {
+      if (error instanceof MutationError) return undefined;
+      throw error;
+    }
+  };
+  const collect = (seq: YAMLSeq | undefined, keyName: string, banOf: (item: Node) => ReasonedBan) => {
+    for (const item of seq?.items ?? []) {
+      if (!isNode(item) || isAlias(item)) continue;
+      const named = isMap(item) ? item.get(keyName, true) : undefined;
+      add({ ban: banOf(item), node: item, seq, ...(isNode(named) && { named }) });
+    }
+  };
+
+  for (const category of RULE_CATEGORIES) {
+    const perks = isPerkCategory(category) ? catalog : undefined;
+    const block = lenient(() => editor.mapAt(rulePath(editor, scope, category), false));
+    if (!block) continue;
+    collect(lenient(() => editor.seq(block, 'blacklist', false)), 'slug', (item) => ({ kind: 'entry', category, slug: entryKey(item, perks) }));
+    collect(lenient(() => editor.seq(block, 'ban_rarities', false)), 'rarity', (item) => ({ kind: 'rarity', category, rarity: entryKey(item) as Rarity }));
+  }
+  for (const combo of COMBO_KINDS) {
+    const [side, key] = SHARED_COMBO_PATHS[combo] as [string, string];
+    const shorthand = combo === 'killerCombos' && scope.kind === 'killer' && !editor.hasKillerBlock();
+    const parent = shorthand ? editor.root : lenient(() => editor.mapAt([side], false));
+    const seq = parent && lenient(() => editor.seq(parent, shorthand ? `killer_${key}` : key, false));
+    collect(seq, 'perks', (item) => ({ kind: 'combo', combo, perks: comboPerks(item, catalog) }));
+  }
+  if (scope.kind === 'killer') {
+    const maps = lenient(() => killerMaps(editor));
+    const block = maps?.list === 'blacklist' ? lenient(() => editor.map(editor.root, 'maps', false)) : undefined;
+    if (block) collect(lenient(() => editor.seq(block, 'blacklist', false)), 'slug', (item) => ({ kind: 'entry', category: 'maps', slug: entryKey(item) }));
+    const disabled = editor.root.get('disabled', true);
+    if (isScalar(disabled) && disabled.value === true) add({ ban: { kind: 'killer' }, node: disabled });
+  }
+  return found;
+}
+
+function comboPerks(item: Node, catalog: GameCatalog): string[] {
+  const perks = isMap(item) ? item.get('perks', true) : item;
+  return isSeq(perks) ? perks.items.map((perk) => entryKey(perk, catalog)) : [];
+}
+
+function scopeOfPath(path: string): MutationScope | undefined {
+  const file = classifyPath(path);
+  if (file.kind === 'general') return { kind: 'general' };
+  if (file.kind === 'group') return { kind: 'group', groupSlug: file.slug };
+  return file.kind === 'killer' ? { kind: 'killer', killerSlug: file.slug } : undefined;
+}
+
+/** The reasons that the files give for their bans, by {@link reasonKey}. Files that cannot be read have none. */
+export function banReasons(files: BalancingFileMap, catalog: GameCatalog = getCatalog()): Map<string, string> {
+  const reasons = new Map<string, string>();
+  for (const [path, text] of Object.entries(normalizeFileMap(files))) {
+    const scope = scopeOfPath(path);
+    if (!scope || !text.includes('#')) continue;
+    const doc = parseDocument(text);
+    if (doc.errors.length > 0 || !isMap(doc.contents)) continue;
+    for (const [key, entry] of bansIn(new YamlEditor(doc as Document, path), scope, catalog)) {
+      const reason = reasonOf(entry);
+      if (reason !== undefined) reasons.set(key, reason);
+    }
+  }
+  return reasons;
+}
+
+export interface BanReasonMutation {
+  scope: MutationScope;
+  ban: ReasonedBan;
+  /** One line of text; `null` removes the reason. */
+  reason: string | null;
+}
+
+/** Writes the reason of a ban as the YAML comment beside it, or removes that comment. */
+export function mutateBanReason(
+  files: BalancingFileMap,
+  { scope, ban, reason }: BanReasonMutation,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  // A comment ends with its line.
+  const text = reason?.replace(/[\s\p{Cc}]+/gu, ' ').trim() || undefined;
+  if (text && text.length > TEXT_LIMITS.reason) {
+    throw new MutationError('invalid_argument', `A reason can have at most ${TEXT_LIMITS.reason} characters.`);
+  }
+  const canonical = (perk: string) => canonicalPerk(catalog, perk);
+  const wanted: ReasonedBan =
+    ban.kind === 'combo'
+      ? { ...ban, perks: ban.perks.map(canonical) }
+      : ban.kind === 'entry' && ban.category !== 'maps'
+        ? { ...ban, slug: canonicalFor(catalog, ban.category)(ban.slug) }
+        : ban;
+  const key = reasonKey(scope, wanted);
+  const read = (editor: YamlEditor) => {
+    const entry = bansIn(editor, scope, catalog).get(key);
+    return entry && reasonOf(entry);
+  };
+  return editScope(
+    files,
+    scope,
+    catalog,
+    (editor) => {
+      const entry = bansIn(editor, scope, catalog).get(key);
+      if (!entry) {
+        if (!text) return;
+        throw new MutationError('invalid_argument', `This ban is not written in ${editor.path}; add it before giving its reason.`);
+      }
+      if (reasonOf(entry) !== text) writeReason(entry, text);
+    },
+    read,
+  );
+}
+
+function writeReason({ node, named, seq }: BanNode, text: string | undefined): void {
+  // Beside `- slug: ...`, the comment belongs to the value; below it, it would end the whole entry.
+  const holder = named && isMap(node) && !node.flow ? named : node;
+  node.comment = undefined;
+  if (named) named.comment = undefined;
+  if (!text) return;
+  holder.comment = ` ${text}`;
+  if (isSeq(holder)) holder.flow = true;
+  if (seq?.flow) seq.flow = false;
+}
+
+// ---------------------------------------------------------------------------
 // Lists of maps
 // ---------------------------------------------------------------------------
 
@@ -967,15 +1169,16 @@ function editScope(
   scope: MutationScope,
   catalog: GameCatalog,
   edit: (editor: YamlEditor) => void,
+  comment?: (editor: YamlEditor) => string | undefined,
 ): BalancingFileMap {
-  if (scope.kind === 'general') return editFile(files, GENERAL_PATH, '', edit);
+  if (scope.kind === 'general') return editFile(files, GENERAL_PATH, '', edit, comment);
   const slug = scope.kind === 'group' ? scope.groupSlug : scope.killerSlug;
   if (!SAFE_SLUG.test(slug)) {
     throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ${scope.kind} slug.`);
   }
-  if (scope.kind === 'group') return editFile(files, groupPath(slug), stringify({ group: slug }), edit);
+  if (scope.kind === 'group') return editFile(files, groupPath(slug), stringify({ group: slug }), edit, comment);
   requireEntities(catalog, 'killer', [slug]);
-  return editFile(files, killerPath(slug), `killer: ${slug}\n`, edit);
+  return editFile(files, killerPath(slug), `killer: ${slug}\n`, edit, comment);
 }
 
 const RULE_PATHS: Record<RuleCategory, [string, string]> = {
@@ -1012,6 +1215,8 @@ function editFile(
   path: string,
   initialText: string,
   edit: (editor: YamlEditor) => void,
+  /** Reads the comment that the edit is about. Other edits only change data. */
+  comment: (editor: YamlEditor) => string | undefined = () => undefined,
 ): BalancingFileMap {
   const normalized = normalizeFileMap(files);
   const original = normalized[path] ?? initialText;
@@ -1025,10 +1230,18 @@ function editFile(
   if (!isMap(doc.contents)) {
     throw new MutationError('invalid_yaml', `Expected ${path} to contain a YAML mapping.`);
   }
-  const before = JSON.stringify(doc.toJS());
-  edit(new YamlEditor(doc as Document, path));
-  if (JSON.stringify(doc.toJS()) === before) return normalized;
-  return { ...normalized, [path]: renderPreservingFormat(original, doc as Document) };
+  const editor = new YamlEditor(doc as Document, path);
+  const state = () => JSON.stringify([doc.toJS(), comment(editor)]);
+  const before = state();
+  edit(editor);
+  if (state() === before) return normalized;
+  const written = comment(editor);
+  const keepsComment = (text: string) => comment(new YamlEditor(parseDocument(text) as unknown as Document, path)) === written;
+  const text = renderPreservingFormat(original, doc as Document, keepsComment);
+  if (!keepsComment(text)) {
+    throw new MutationError('invalid_yaml', `The comment cannot be written into ${path} the way the file is laid out; edit it by hand.`);
+  }
+  return { ...normalized, [path]: text };
 }
 
 const valueOf = (node: unknown): unknown => (isScalar(node) ? node.value : node);
@@ -1237,11 +1450,42 @@ class YamlEditor {
     keyName: 'slug' | 'rarity' | 'perks',
   ): void {
     this.removeValues(entry, 'except', [exception]);
-    if (entry.items.length !== 1) return;
+    this.#shorten(seq, entry, [keyName]);
+  }
+
+  #shorten(seq: YAMLSeq, entry: YAMLMap, keyNames: readonly string[]): void {
     const [only] = entry.items;
-    if (String(valueOf(only!.key)) !== keyName) return;
+    if (entry.items.length !== 1 || !keyNames.includes(String(valueOf(only!.key))) || !isNode(only!.value)) return;
     const index = seq.items.indexOf(entry);
-    if (index >= 0 && isNode(only!.value)) seq.items[index] = only!.value;
+    if (index < 0) return;
+    // `- { slug: ... } # reason` has the comment on the map.
+    only!.value.comment = joinComments(only!.value.comment, entry.comment);
+    only!.value.commentBefore ??= entry.commentBefore;
+    seq.items[index] = only!.value;
+  }
+
+  /** Withdraws every exception for a group, on whichever rule the file records it. */
+  withdrawGroup(group: string): void {
+    const visit = (node: unknown): void => {
+      if (isSeq(node)) {
+        for (const item of [...node.items]) {
+          const had = isMap(item) && item.has('except');
+          visit(item);
+          if (had && !item.has('except')) this.#shorten(node, item, ['slug', 'rarity', 'perks']);
+        }
+      } else if (isMap(node)) {
+        const except = node.get('except', true);
+        if (isSeq(except) && except.items.some((item) => isMap(item) && item.get('group') === group)) {
+          for (let i = except.items.length - 1; i >= 0; i--) {
+            const item = except.items[i];
+            if (isMap(item) && item.get('group') === group) this.removeAt(except, i);
+          }
+          if (except.items.length === 0) this.#deleteKey(node, 'except');
+        }
+        for (const { value } of [...node.items]) visit(value);
+      }
+    };
+    visit(this.root);
   }
 
   /**
@@ -1401,13 +1645,13 @@ const joinComments = (
  * The YAML serializer keeps comments but normalizes spacing (comment alignment, padding in `[a, b]`,
  * repeated blank lines). Lines that differ only in whitespace are therefore taken from the original.
  */
-function renderPreservingFormat(original: string, doc: Document): string {
+function renderPreservingFormat(original: string, doc: Document, accepts: (text: string) => boolean): string {
   const rendered = doc.toString(detectStyle(original));
   if (original.trim() === '') return rendered;
   const usesCrlf = original.includes('\r\n');
   const merged = mergeUnchangedLines(original.replaceAll('\r\n', '\n'), rendered);
   // Mixed indentation styles can make the merge change meaning; the plain rendering never does.
-  const text = isEquivalent(merged, doc) ? merged : rendered;
+  const text = isEquivalent(merged, doc) && accepts(merged) ? merged : rendered;
   return usesCrlf ? text.replaceAll('\n', '\r\n') : text;
 }
 
@@ -1429,11 +1673,23 @@ function isEquivalent(text: string, doc: Document): boolean {
   );
 }
 
+/** The serializer moves the comment in `perks: # Why` below its key. Puts it back where the original has it so. */
+function rejoinKeyComments(lines: string[], original: ReadonlySet<string>): string[] {
+  const result: string[] = [];
+  for (const line of lines) {
+    const key = result.at(-1);
+    const joined = key?.endsWith(':') && line.trimStart().startsWith('#') ? `${key} ${line.trimStart()}` : undefined;
+    if (joined !== undefined && original.has(joined.replace(/\s+/g, ''))) result[result.length - 1] = joined;
+    else result.push(line);
+  }
+  return result;
+}
+
 /** Line-based diff (longest common subsequence) that ignores whitespace within lines. */
 function mergeUnchangedLines(original: string, rendered: string): string {
-  const before = original.split('\n');
-  const after = rendered.split('\n');
   const keys = (lines: string[]) => lines.map((line) => line.replace(/\s+/g, ''));
+  const before = original.split('\n');
+  const after = rejoinKeyComments(rendered.split('\n'), new Set(keys(before)));
   const [a, b] = [keys(before), keys(after)];
 
   let start = 0;

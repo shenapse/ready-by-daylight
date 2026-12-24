@@ -1,13 +1,18 @@
 import { type LocalizedText, RARITIES, type Rarity } from '@rbd/catalog';
 import {
+  type BalancingFileMap,
+  banReasons,
   COMBO_KINDS,
   type ComboKind,
   type CompiledRuleset,
   type MutationScope,
   POOL_CATEGORIES,
   type PoolCategory,
+  type ReasonedBan,
+  reasonKey,
   RULE_CATEGORIES,
   type RuleBlock,
+  type RuleCategory,
   type RuledCategory,
   type RuleException,
   type RuleListKind,
@@ -34,10 +39,10 @@ export type ChangeSubject =
   | { kind: 'status' | 'antiFacecamp' | 'groups' | 'notes' }
   | { kind: 'group' | 'name' | 'color' | 'exclusive' };
 
-export type ChangeState = 'none' | 'banned' | 'allowed' | 'listed' | 'unlisted' | 'disabled' | 'included' | 'excluded' | 'created';
+export type ChangeState = 'none' | 'banned' | 'allowed' | 'listed' | 'unlisted' | 'disabled' | 'included' | 'excluded' | 'created' | 'deleted';
 
 export type ChangeValue =
-  | { is: 'state'; state: ChangeState; except?: readonly RuleException[] }
+  | { is: 'state'; state: ChangeState; except?: readonly RuleException[]; reason?: string }
   | { is: 'text'; text: LocalizedText | undefined }
   | { is: 'number'; value: number | undefined }
   | { is: 'groups'; slugs: readonly string[] }
@@ -57,11 +62,33 @@ const scopeKey = (scope: ChangeScope): string =>
 
 export const sameScope = (a: ChangeScope, b: ChangeScope): boolean => scopeKey(a) === scopeKey(b);
 
-const state = (value: ChangeState, except?: readonly RuleException[]): ChangeValue => ({ is: 'state', state: value, ...(except?.length && { except }) });
+const state = (value: ChangeState, except?: readonly RuleException[], reason?: string): ChangeValue => ({
+  is: 'state',
+  state: value,
+  ...(except?.length && { except }),
+  ...(reason !== undefined && { reason }),
+});
 const text = (value: LocalizedText | undefined): ChangeValue => ({ is: 'text', text: value });
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const union = <T>(...lists: readonly (readonly T[])[]): T[] => [...new Set(lists.flat())];
 const comboId = (perks: readonly string[]) => [...perks].sort().join('+');
+
+/** What the files give as the reasons of their bans, by `reasonKey`. */
+export type BanReasons = ReadonlyMap<string, string>;
+
+const NO_REASONS: BanReasons = new Map();
+const readReasons = new WeakMap<BalancingFileMap, BanReasons>();
+
+/** The reasons in one state of the files, which are read only once. */
+export function reasonsIn(files: BalancingFileMap): BanReasons {
+  let reasons = readReasons.get(files);
+  if (!reasons) readReasons.set(files, (reasons = banReasons(files)));
+  return reasons;
+}
+
+type Side = 'before' | 'after';
+/** The reason of a ban in the file that is being compared. */
+type ReasonOn = (side: Side, ban: ReasonedBan) => string | undefined;
 
 type Found = Omit<DraftChange, 'id' | 'scope'> & { key: string };
 type Compared = Pick<CompiledRuleset, 'catalogVersion' | 'pool' | 'general' | 'groups' | 'exclusiveGroups' | 'killers'>;
@@ -72,8 +99,9 @@ function listChanges(
   before: RuleListState,
   after: RuleListState,
   banned: ChangeState,
-  exceptions: (side: 'before' | 'after', slug: string) => readonly RuleException[] = () => [],
+  exceptions: (side: Side, slug: string) => readonly RuleException[] = () => [],
   excepted: readonly string[] = [],
+  reason: ReasonOn = () => undefined,
 ): Found[] {
   if ((before.list ?? 'blacklist') !== (after.list ?? 'blacklist')) {
     const value = ({ list, slugs }: RuleListState): ChangeValue => ({ is: 'list', list, count: slugs.length });
@@ -81,39 +109,43 @@ function listChanges(
   }
   const [was, now] = [new Set(before.slugs), new Set(after.slugs)];
   const [on, off] = after.list === 'whitelist' || before.list === 'whitelist' ? (['listed', 'unlisted'] as const) : ([banned, 'none'] as const);
+  const value = (side: Side, slug: string) => {
+    const listed = (side === 'before' ? was : now).has(slug);
+    return state(listed ? on : off, exceptions(side, slug), listed && on === 'banned' ? reason(side, { kind: 'entry', category, slug }) : undefined);
+  };
   return union(before.slugs, after.slugs, excepted).map((slug) => ({
     key: `entry:${category}:${slug}`,
     subject: { kind: 'entry', category, slug },
-    before: state(was.has(slug) ? on : off, exceptions('before', slug)),
-    after: state(now.has(slug) ? on : off, exceptions('after', slug)),
+    before: value('before', slug),
+    after: value('after', slug),
   }));
 }
 
-function blockChanges(category: RuledCategory, before: RuleBlock | undefined, after: RuleBlock | undefined): Found[] {
+function blockChanges(category: RuleCategory, before: RuleBlock | undefined, after: RuleBlock | undefined, reason: ReasonOn): Found[] {
   const exceptionsOf = (block: RuleBlock | undefined, slug: string) =>
     block?.list === 'whitelist'
       ? block.whitelistExceptions.filter((exception) => exception.slug === slug)
       : (block?.blacklist.find((entry) => entry.slug === slug)?.except ?? []);
   const excepted = [before, after].flatMap((block) => (block?.whitelistExceptions ?? []).map(({ slug }) => slug!));
-  const rarityOf = (block: RuleBlock | undefined, rarity: Rarity) => {
-    const ban = block?.banRarities.find((candidate) => candidate.rarity === rarity);
-    return ban ? state('banned', ban.except) : state('none');
+  const rarityOf = (side: Side, rarity: Rarity) => {
+    const ban = (side === 'before' ? before : after)?.banRarities.find((candidate) => candidate.rarity === rarity);
+    return ban ? state('banned', ban.except, reason(side, { kind: 'rarity', category, rarity })) : state('none');
   };
   return [
-    ...listChanges(category, ruleListState(before), ruleListState(after), 'banned', (side, slug) => exceptionsOf(side === 'before' ? before : after, slug), excepted),
-    ...RARITIES.map((rarity): Found => ({ key: `rarity:${category}:${rarity}`, subject: { kind: 'rarity', category, rarity }, before: rarityOf(before, rarity), after: rarityOf(after, rarity) })),
+    ...listChanges(category, ruleListState(before), ruleListState(after), 'banned', (side, slug) => exceptionsOf(side === 'before' ? before : after, slug), excepted, reason),
+    ...RARITIES.map((rarity): Found => ({ key: `rarity:${category}:${rarity}`, subject: { kind: 'rarity', category, rarity }, before: rarityOf('before', rarity), after: rarityOf('after', rarity) })),
   ];
 }
 
-function rulesChanges(before: ScopeRules | undefined, after: ScopeRules | undefined): Found[] {
+function rulesChanges(before: ScopeRules | undefined, after: ScopeRules | undefined, reason: ReasonOn): Found[] {
   const combos = COMBO_KINDS.flatMap((combo) => {
     const [was, now] = [before?.[combo] ?? [], after?.[combo] ?? []];
     const all = new Map([...was, ...now].map(({ perks }) => [comboId(perks), perks]));
-    const value = (list: typeof was, id: string) => {
-      const found = list.find(({ perks }) => comboId(perks) === id);
-      return found ? state('banned', found.except) : state('none');
+    const value = (side: Side, id: string) => {
+      const found = (side === 'before' ? was : now).find(({ perks }) => comboId(perks) === id);
+      return found ? state('banned', found.except, reason(side, { kind: 'combo', combo, perks: found.perks })) : state('none');
     };
-    return [...all].map(([id, perks]): Found => ({ key: `combo:${combo}:${id}`, subject: { kind: 'combo', combo, perks }, before: value(was, id), after: value(now, id) }));
+    return [...all].map(([id, perks]): Found => ({ key: `combo:${combo}:${id}`, subject: { kind: 'combo', combo, perks }, before: value('before', id), after: value('after', id) }));
   });
   const [was, now] = [before?.teamConstraints, after?.teamConstraints];
   const keys = (field: 'perkRepetitionOverrides' | 'itemTypeCaps') => union(Object.keys(was?.[field] ?? {}), Object.keys(now?.[field] ?? {}));
@@ -123,7 +155,7 @@ function rulesChanges(before: ScopeRules | undefined, after: ScopeRules | undefi
     ...keys('itemTypeCaps').map((key): TeamLimit => ({ limit: 'item_type_cap', key })),
   ];
   return [
-    ...RULE_CATEGORIES.flatMap((category) => blockChanges(category, before?.rules[category], after?.rules[category])),
+    ...RULE_CATEGORIES.flatMap((category) => blockChanges(category, before?.rules[category], after?.rules[category], reason)),
     ...combos,
     ...limits.map((limit): Found => ({
       key: `limit:${limit.limit}:${limit.key ?? ''}`,
@@ -160,8 +192,10 @@ function poolChanges({ pool: before, ...was }: Compared, { pool: after, ...now }
   ];
 }
 
-function groupChanges(before: Compared, after: Compared, slug: string): Found[] {
+function groupChanges(before: Compared, after: Compared, slug: string, reason: ReasonOn): Found[] {
   const [was, now] = [before, after].map(({ groups }) => groups.find((group) => group.slug === slug));
+  // Its rules and notes went with it: one change, which can only be taken back as a whole.
+  if (was && !now) return [{ key: 'group', subject: { kind: 'group' }, before: text(was.name ?? slug), after: state('deleted') }];
   const about: Found[] =
     was && now
       ? [
@@ -175,19 +209,20 @@ function groupChanges(before: Compared, after: Compared, slug: string): Found[] 
             after: { is: 'groups', slugs: exclusiveWithOf(after, slug).sort() },
           },
         ]
-      : [{ key: 'group', subject: { kind: 'group' }, before: state(was ? 'created' : 'none'), after: state(now ? 'created' : 'none') }];
-  return [...about, ...rulesChanges(was, now)];
+      : [{ key: 'group', subject: { kind: 'group' }, before: state('none'), after: state('created') }];
+  return [...about, ...rulesChanges(was, now, reason)];
 }
 
-function killerChanges(before: Compared, after: Compared, slug: string): Found[] {
+function killerChanges(before: Compared, after: Compared, slug: string, reason: ReasonOn): Found[] {
   const [was, now] = [before.killers[slug], after.killers[slug]];
   if (!was || !now) return [];
+  const status = (side: Side, value: string) => state(value as ChangeState, [], value === 'banned' ? reason(side, { kind: 'killer' }) : undefined);
   const permitted = (killer: typeof was) => state(killer.antiFacecampPermitted ? 'allowed' : 'none');
   return [
     // Outside the pool, the ruleset does not tell whether the killer's file bans it too.
     ...(was.status === 'out_of_pool' || now.status === 'out_of_pool'
       ? []
-      : [{ key: 'status', subject: { kind: 'status' as const }, before: state(was.status as ChangeState), after: state(now.status as ChangeState) }]),
+      : [{ key: 'status', subject: { kind: 'status' as const }, before: status('before', was.status), after: status('after', now.status) }]),
     { key: 'antiFacecamp', subject: { kind: 'antiFacecamp' }, before: permitted(was), after: permitted(now) },
     {
       key: 'groups',
@@ -196,8 +231,8 @@ function killerChanges(before: Compared, after: Compared, slug: string): Found[]
       after: { is: 'groups', slugs: [...(now.groupSlugs ?? [])].sort() },
     },
     { key: 'notes', subject: { kind: 'notes' }, before: text(was.overrides?.notes), after: text(now.overrides?.notes) },
-    ...listChanges('maps', mapListState(was.mapList), mapListState(now.mapList), 'banned'),
-    ...rulesChanges(was.overrides, now.overrides),
+    ...listChanges('maps', mapListState(was.mapList), mapListState(now.mapList), 'banned', undefined, undefined, reason),
+    ...rulesChanges(was.overrides, now.overrides, reason),
   ];
 }
 
@@ -205,17 +240,24 @@ const isSame = ({ before, after }: Found): boolean =>
   before.is === 'text' && after.is === 'text' ? sameText(before.text, after.text) : same(before, after);
 
 /** Every difference between two states of the same files, in the order of the files. */
-export function draftChanges(before: Compared, after: Compared): DraftChange[] {
+export function draftChanges(before: Compared, after: Compared, reasons: Record<Side, BanReasons> = { before: NO_REASONS, after: NO_REASONS }): DraftChange[] {
+  const reasonsOf =
+    (scope: MutationScope): ReasonOn =>
+    (side, ban) =>
+      reasons[side].get(reasonKey(scope, ban));
   const scoped = (scope: ChangeScope, found: readonly Found[]) =>
     found.filter((change) => !isSame(change)).map(({ key, ...change }): DraftChange => ({ id: `${scopeKey(scope)}|${key}`, scope, ...change }));
   return [
     ...scoped({ kind: 'project' }, [{ key: 'catalog', subject: { kind: 'catalog' }, before: text(before.catalogVersion), after: text(after.catalogVersion) }]),
     ...scoped({ kind: 'pool' }, poolChanges(before, after)),
-    ...scoped({ kind: 'general' }, rulesChanges(before.general, after.general)),
+    ...scoped({ kind: 'general' }, [
+      { key: 'notes', subject: { kind: 'notes' }, before: text(before.general.notes), after: text(after.general.notes) },
+      ...rulesChanges(before.general, after.general, reasonsOf({ kind: 'general' })),
+    ]),
     ...union(before.groups.map(({ slug }) => slug), after.groups.map(({ slug }) => slug)).flatMap((groupSlug) =>
-      scoped({ kind: 'group', groupSlug }, groupChanges(before, after, groupSlug)),
+      scoped({ kind: 'group', groupSlug }, groupChanges(before, after, groupSlug, reasonsOf({ kind: 'group', groupSlug }))),
     ),
-    ...Object.keys(after.killers).flatMap((killerSlug) => scoped({ kind: 'killer', killerSlug }, killerChanges(before, after, killerSlug))),
+    ...Object.keys(after.killers).flatMap((killerSlug) => scoped({ kind: 'killer', killerSlug }, killerChanges(before, after, killerSlug, reasonsOf({ kind: 'killer', killerSlug })))),
   ];
 }
 
@@ -236,7 +278,7 @@ export function takeBackChange(project: DraftProject, draft: ProjectDraft, id: s
   if (!base) return null;
   const changesIn = (files: ProjectDraft['base']) => {
     const { ruleset } = compileDraft(project, files);
-    return ruleset && draftChanges(base, ruleset);
+    return ruleset && draftChanges(base, ruleset, { before: reasonsIn(draft.base), after: reasonsIn(files) });
   };
   const valueIn = (changes: readonly DraftChange[]) => JSON.stringify(changes.find((change) => change.id === id)?.after ?? null);
   const dropped = new Set<number>();

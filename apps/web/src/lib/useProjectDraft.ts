@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { ApiClientError, getProjectFiles, saveProjectFiles } from './api';
 import { useApp } from './context';
+import { loadProjectDraft, projectDraftKey, storeProjectDraft } from './draftStorage';
 import { useErrorMessage } from './eligibility';
 import { createDraft, draftFiles, type DraftProject, isDirty, type ProjectDraft, rebaseDraft, type RebasedDraft } from './projectDraft';
 import type { ProjectDetail } from './types';
@@ -10,6 +11,11 @@ import { type DraftEdits, useDraftEdits } from './useDraftEdits';
 export interface DraftController extends DraftEdits {
   draft: ProjectDraft | null;
   dirty: boolean;
+  /** The browser keeps the unsaved edits for the next visit. */
+  kept: boolean;
+  /** When the edits of an earlier visit, which are back, were made; `null` without any. */
+  restoredAt: number | null;
+  dismissRestored: () => void;
   /** Why the files could not be loaded. */
   loadError: string | null;
   busy: 'save' | 'rebase' | null;
@@ -24,7 +30,10 @@ export interface DraftController extends DraftEdits {
   retry: () => void;
 }
 
-/** Loads the files once `active`, and keeps the edits until they are saved or discarded. */
+/**
+ * Loads the files once `active`, and keeps the edits until they are saved or discarded: also in the
+ * browser, so that they are back after a reload.
+ */
 export function useProjectDraft(
   projectId: string,
   project: (DraftProject & Pick<ProjectDetail, 'revision'>) | null,
@@ -32,9 +41,13 @@ export function useProjectDraft(
   onReload: () => Promise<void>,
 ): DraftController {
   const { t } = useI18n();
-  const { showToast } = useApp();
+  const { auth, showToast } = useApp();
+  const userId = auth.user?.id ?? '';
   const errorMessage = useErrorMessage();
-  const [draft, setDraft] = useState<ProjectDraft | null>(null);
+  const [found] = useState(() => loadProjectDraft(userId, projectId));
+  const [draft, setDraft] = useState<ProjectDraft | null>(found?.draft ?? null);
+  const [restoredAt, setRestoredAt] = useState<number | null>(found?.savedAt ?? null);
+  const [kept, setKept] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<DraftController['busy']>(null);
   const [refused, setRefused] = useState(false);
@@ -48,10 +61,20 @@ export function useProjectDraft(
     latest.current = next;
     setDraft(next);
   }, []);
+  /** Loading files alone is no reason to touch what the browser keeps: another tab may have edits. */
+  const change = useCallback(
+    (next: ProjectDraft | null) => {
+      replace(next);
+      setRestoredAt(null);
+      setKept(storeProjectDraft(userId, projectId, next));
+    },
+    [replace, userId, projectId],
+  );
   const read = useCallback(() => latest.current, []);
   const isBusy = useCallback(() => working.current, []);
-  const edits = useDraftEdits({ project, read, write: replace, isBusy });
+  const edits = useDraftEdits({ project, read, write: change, isBusy });
   const { dismissNotice } = edits;
+  const dismissRestored = useCallback(() => setRestoredAt(null), []);
 
   const dirty = isDirty(draft);
   const saved = project?.revision;
@@ -79,14 +102,27 @@ export function useProjectDraft(
     };
   }, [needsFiles, attempt, projectId, saved, replace, onReload, errorMessage, t]);
 
+  // Two tabs with the same project show the same draft, rather than overwrite each other's.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== projectDraftKey(userId, projectId) || working.current) return;
+      dismissNotice();
+      replace(loadProjectDraft(userId, projectId)?.draft ?? null);
+      // Saved or discarded there.
+      if (event.newValue === null) void onReload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [userId, projectId, replace, dismissNotice, onReload]);
+
   const discard = useCallback(() => {
     if (!latest.current || working.current) return;
     setFailed([]);
     dismissNotice();
     // Without edits, a newer version is loaded by itself.
-    replace(refused ? null : createDraft(latest.current.base, latest.current.revision));
+    change(refused ? null : createDraft(latest.current.base, latest.current.revision));
     setRefused(false);
-  }, [refused, replace, dismissNotice]);
+  }, [refused, change, dismissNotice]);
 
   const during = useCallback(async (kind: 'save' | 'rebase', work: (draft: ProjectDraft) => Promise<void>) => {
     if (!latest.current || working.current) return;
@@ -112,12 +148,12 @@ export function useProjectDraft(
       during('save', async (current) => {
         const files = draftFiles(current);
         const { revision } = await saveProjectFiles(projectId, { files, expectedRevision: current.revision });
-        replace(createDraft(files, revision));
+        change(createDraft(files, revision));
         setFailed([]);
         showToast(t('studio.edit.saved', { revision }), 'success');
         await onReload();
       }),
-    [during, projectId, replace, onReload, showToast, t],
+    [during, projectId, change, onReload, showToast, t],
   );
 
   const rebase = useCallback(
@@ -125,16 +161,16 @@ export function useProjectDraft(
       during('rebase', async (current) => {
         const { files, revision } = await getProjectFiles(projectId);
         const result = rebaseDraft(current, files, revision);
-        replace(result.draft);
+        change(result.draft);
         setFailed(result.failed);
         setRefused(false);
         await onReload();
       }),
-    [during, projectId, replace, onReload],
+    [during, projectId, change, onReload],
   );
 
   const dismissFailed = useCallback(() => setFailed([]), []);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
-  return { draft, dirty, loadError, busy, conflict: dirty && (outdated || refused), failed, dismissFailed, ...edits, discard, save, rebase, retry };
+  return { draft, dirty, kept, restoredAt, dismissRestored, loadError, busy, conflict: dirty && (outdated || refused), failed, dismissFailed, ...edits, discard, save, rebase, retry };
 }

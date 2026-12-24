@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n';
 import { summarizeChanges } from '../../lib/projectPreview';
 import { Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
+import { NotesEditor } from './edit/NotesEditor';
 import { PoolEditor } from './edit/PoolEditor';
 import { ScopeRulesEditor } from './edit/RuleEditor';
 import { GroupChips, KillerChips, SEVERITY_STYLE } from './parts';
@@ -34,6 +35,7 @@ export function OverviewTab(): React.JSX.Element {
       {editing && (
         <>
           <Panel title={t('studio.edit.generalHeading')} icon={ScrollText} description={t('studio.edit.generalNote')}>
+            <NotesEditor scope={{ kind: 'general' }} />
             <ScopeRulesEditor scope={{ kind: 'general' }} />
           </Panel>
           <Panel title={t('studio.edit.poolHeading')} icon={Library} description={t('studio.edit.poolNote')}>
