@@ -60,6 +60,8 @@ export interface PreviewContextValue {
   editing: PreviewEditing | null;
   /** Why this project cannot be edited here, if so. */
   editBlocker: EditBlocker | null;
+  /** Editing without an account: there is no project, and so no revision, behind the files. */
+  trial: boolean;
   killerName: (slug: string) => string;
   groupName: (slug: string) => string;
   groupColor: (slug: string) => string | undefined;
@@ -70,7 +72,7 @@ export type PreviewInput = Pick<
   PreviewContextValue,
   'project' | 'preview' | 'search' | 'base' | 'comparison' | 'comparisonError' | 'gameLocale' | 'go'
 > &
-  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker'>>;
+  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker' | 'trial'>>;
 
 /** Derives everything the tabs share. */
 export function usePreviewModel(input: PreviewInput): PreviewContextValue {
@@ -94,7 +96,7 @@ export function usePreviewModel(input: PreviewInput): PreviewContextValue {
         entityName(catalog, category === 'maps' ? 'map' : category, slug, gameLocale),
     };
   }, [ruleset, gameLocale]);
-  return { ...input, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, ruleset, health, sourceHealth, membership, changes, ...names };
+  return { ...input, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, trial: input.trial ?? false, ruleset, health, sourceHealth, membership, changes, ...names };
 }
 
 export const PreviewContext = createContext<PreviewContextValue | null>(null);

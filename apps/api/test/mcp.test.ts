@@ -874,6 +874,8 @@ describe('Remote MCP OAuth', () => {
     expect(start.status).toBe(302);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('https://evil.example/')}`)).status).toBe(400);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/workspace/0a1b-2c3d?tab=github')}`)).status).toBe(302);
+    expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/try?tab=equipment&save=1')}`)).status).toBe(302);
+    expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/try/evil')}`)).status).toBe(400);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/workspace//evil.example')}`)).status).toBe(400);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('//evil.example/')}`)).status).toBe(400);
   });

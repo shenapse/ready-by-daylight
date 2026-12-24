@@ -26,7 +26,7 @@ import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
-import { parsePreviewSearch } from './lib/projectPreview';
+import { parsePreviewSearch, parseTrySearch } from './lib/projectPreview';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
@@ -37,6 +37,7 @@ import { ProjectPage } from './pages/ProjectPage';
 import { ProjectPreviewPage } from './pages/ProjectPreviewPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
+import { TryPage } from './pages/TryPage';
 import { SELECTED_SEGMENT } from './components/ui';
 
 const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
@@ -366,6 +367,14 @@ const sandboxRoute = createRoute({
   component: SandboxStudioPage,
 });
 
+/** The editor for visitors: no login, and nothing leaves the browser. */
+const tryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/try',
+  validateSearch: parseTrySearch,
+  component: TryPage,
+});
+
 const organizerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/organizer',
@@ -429,6 +438,7 @@ const routeTree = rootRoute.addChildren([
   eventExplorerRoute,
   eventCrafterRoute,
   sandboxRoute,
+  tryRoute,
   organizerRoute,
   workspaceRoute,
   projectRoute,

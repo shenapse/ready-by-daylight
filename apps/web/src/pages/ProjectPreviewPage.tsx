@@ -404,6 +404,16 @@ function BackLink({ projectId }: { projectId: string }): React.JSX.Element {
   );
 }
 
+function TrialBackLink(): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <Link to="/organizer" className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200">
+      <ArrowLeft className="h-3.5 w-3.5" />
+      {t('try.back')}
+    </Link>
+  );
+}
+
 function PreviewHeader({
   loading,
   onRefresh,
@@ -414,16 +424,21 @@ function PreviewHeader({
   compareBases: readonly PreviewBase[];
 }): React.JSX.Element {
   const { t } = useI18n();
-  const { project, preview, search, base, go, editing, editBlocker: blocker } = usePreview();
+  const { project, preview, search, base, go, editing, editBlocker: blocker, trial } = usePreview();
   const { snapshot, isLatest, sourceSnapshot } = preview;
   const author = search.mode !== 'player';
   // Below the site's own header, which is 3.5rem high.
   return (
     <header className="z-30 space-y-2.5 rounded-2xl border border-slate-800 bg-[#111623]/95 p-3 shadow-lg shadow-black/30 backdrop-blur-md md:sticky md:top-14 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <BackLink projectId={project.id} />
+        {trial ? <TrialBackLink /> : <BackLink projectId={project.id} />}
         <h1 className="min-w-0 break-words text-base font-bold text-slate-100">{project.name}</h1>
-        {editing ? (
+        {trial ? (
+          <Badge tone="info">
+            <FilePenLine className="h-3 w-3" />
+            {t('try.badge')}
+          </Badge>
+        ) : editing ? (
           <Badge tone="info">
             <FilePenLine className="h-3 w-3" />
             {t('studio.edit.badge', { revision: snapshot.revision })}
@@ -459,37 +474,43 @@ function PreviewHeader({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
-          {t('common.refresh')}
-        </Button>
-        <Button
-          tone={editing ? 'primary' : 'info'}
-          icon={blocker ? Lock : FilePenLine}
-          aria-pressed={editing !== null}
-          disabled={blocker !== null}
-          title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
-          onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
-        >
-          {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
-        </Button>
+        {!trial && (
+          <>
+            <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
+              {t('common.refresh')}
+            </Button>
+            <Button
+              tone={editing ? 'primary' : 'info'}
+              icon={blocker ? Lock : FilePenLine}
+              aria-pressed={editing !== null}
+              disabled={blocker !== null}
+              title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
+              onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
+            >
+              {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
+            </Button>
+          </>
+        )}
         {author && (
           <>
-            <label className="inline-flex items-center gap-2 text-xs text-slate-400">
-              {t('studio.base')}
-              <select
-                value={base ?? ''}
-                disabled={compareBases.length === 0}
-                onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
-                className={`${selectClass} py-1.5 disabled:opacity-50`}
-              >
-                {!base && <option value="">{t('common.none')}</option>}
-                {(compareBases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
-                  <option key={option} value={option} disabled={!compareBases.includes(option)}>
-                    {t(`workspace.snapshot.${option}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!trial && (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-400">
+                {t('studio.base')}
+                <select
+                  value={base ?? ''}
+                  disabled={compareBases.length === 0}
+                  onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
+                  className={`${selectClass} py-1.5 disabled:opacity-50`}
+                >
+                  {!base && <option value="">{t('common.none')}</option>}
+                  {(compareBases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
+                    <option key={option} value={option} disabled={!compareBases.includes(option)}>
+                      {t(`workspace.snapshot.${option}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <StatusBadges />
           </>
         )}
