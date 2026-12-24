@@ -6,8 +6,8 @@ name:
   ja: "サンプルリーグ"
 catalog_version: "2026.9.30"      # The game data this season is locked to
 description:
-  en: "Five tiers, from The Nurse and The Blight in Tier 1 to The Wraith, The Ghost Face and The Dredge in Tier 5. One copy of each perk per team."
-  ja: "ティア1（ナース、ブライト）からティア5（レイス、ゴーストフェイス、ドレッジ）までの5段階。同じパークはチームで1つまで。"
+  en: "Five tiers, from The Nurse and The Blight in Tier 1 to The Wraith, The Ghost Face and The Dredge in Tier 5. One copy of each perk per team. Adapted, with changes, from the public rules of DBD League S11."
+  ja: "ティア1（ナース、ブライト）からティア5（レイス、ゴーストフェイス、ドレッジ）までの5段階。同じパークはチームで1つまで。公開されている DBD League S11 のルールをもとに改変したものです。"
 
 # What visitors can see. Without groups, players just see the flattened rules for each killer.
 visibility:
