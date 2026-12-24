@@ -17,12 +17,12 @@ import {
   Languages,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Terminal,
   Wrench,
   X,
 } from 'lucide-react';
 import { HumanGate } from './components/HumanGate';
+import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
@@ -110,14 +110,11 @@ function AppShell(): React.JSX.Element {
       <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0b0e16]/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-5">
           {/* Brand */}
-          <Link to="/" className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-rose-500/40 bg-gradient-to-br from-rose-600/30 to-rose-950/80 text-rose-400 shadow-inner shadow-rose-500/20">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 leading-tight">
-              <div className="truncate text-sm font-black tracking-tight text-white">
-                {t('app.title')}
-              </div>
+          <Link to="/" aria-label={t('app.title')} className="flex min-w-0 items-center gap-2.5">
+            <LogoMark className="h-8 w-8 shrink-0" />
+            {/* The name does not fit beside the controls on the narrowest phones. */}
+            <div className="hidden min-w-0 min-[420px]:block">
+              <LogoWordmark className="h-[18px] w-auto text-white" />
               <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
                 {t('app.subtitle')}
               </div>
