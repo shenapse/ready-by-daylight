@@ -95,8 +95,7 @@ survivor:
       - wicked
       - wiretap
       - iron_will
-  combo_perks_ban:
-    # Illegal together on the same survivor
+  combo_perks_ban:               # Illegal together on the same survivor
     - [parental_guidance, will_to_live]
     - [plot_twist, will_to_live]
   items:

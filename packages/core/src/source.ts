@@ -15,6 +15,16 @@ import type { ValidationDiagnostic } from './types.js';
 
 export type YamlPath = readonly (string | number)[];
 
+/** The comment beside a node, as one line. */
+export function commentOf(node: Node | null | undefined): string | undefined {
+  const comment = node?.comment
+    ?.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ');
+  return comment || undefined;
+}
+
 const keyOf = (key: unknown): unknown => (isScalar(key) ? key.value : key);
 
 export interface SyntaxDiagnosticsResult {
@@ -169,12 +179,7 @@ export class YamlSource {
       raw = this.#child(node, segment)?.value;
       node = this.#resolve(raw);
     }
-    const comment = raw?.comment
-      ?.split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .join(' ');
-    return comment || undefined;
+    return commentOf(raw);
   }
 
   #nodeAt(path: YamlPath): Node | null {
