@@ -2,11 +2,15 @@ import React, { useState } from 'react';
 import { type LocalizedText, RARITIES } from '@rbd/catalog';
 import { type CompiledKiller, type KillerSettingsPatch, mutateKillerGroups, mutateKillerSettings, TEXT_LIMITS } from '@rbd/core';
 import { useI18n } from '../../../i18n';
+import type { FileMutation } from '../../../lib/projectDraft';
 import { cleanText, mapListState, sameText } from '../../../lib/ruleEditing';
+import { useConfirm } from '../../ConfirmDialog';
 import { Button, Notice, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { EntityChip } from '../parts';
+import { useConfirmedEdits } from './confirmed';
 import { chipToggleClass, EntityPicker, LocalizedTextField, RemoveButton } from './fields';
+import { usePendingInput } from './pending';
 import { PoolRow, ScopeRulesEditor } from './RuleEditor';
 import { MapListEditor } from './RuleListEditor';
 
@@ -14,16 +18,43 @@ import { MapListEditor } from './RuleListEditor';
 export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing, killerName, groupName, nameOf } = usePreview();
+  const confirm = useConfirm();
+  const edits = useConfirmedEdits();
   if (!editing) return null;
   const slug = killer.killerSlug;
   const name = killerName(slug);
-  const set = (what: string, patch: KillerSettingsPatch) =>
-    editing.apply(t('studio.edit.did.killer', { name, what }), (files) => mutateKillerSettings(files, slug, patch, editing.catalog));
+  const settings =
+    (patch: KillerSettingsPatch): FileMutation =>
+    (files) =>
+      mutateKillerSettings(files, slug, patch, editing.catalog);
+  const set = (label: string, patch: KillerSettingsPatch) => editing.apply(label, settings(patch));
+  /** `null` takes the setting out again, so that lifting a new ban leaves no trace in the file. */
+  const setBanned = async (banned: boolean) => {
+    if (!banned) return set(t('studio.edit.did.killerUnban', { name }), { disabled: null });
+    const confirmed = await confirm({
+      title: t('studio.edit.confirm.killer.title', { name }),
+      body: t('studio.edit.confirm.killer.note'),
+      confirm: t('studio.edit.ban'),
+      danger: true,
+    });
+    return confirmed && set(t('studio.edit.did.killerBan', { name }), { disabled: true });
+  };
   const groups = killer.groupSlugs ?? [];
   const rarities = (killer.overrides?.rules.killer_power_addons?.banRarities ?? []).map(({ rarity }) => rarity);
   const notes = killer.overrides?.notes;
   const { list, slugs: maps } = mapListState(killer.mapList);
   const blacklist = list === 'blacklist';
+  const allowMap = (map: string) => {
+    const label = t('studio.edit.did.map.allow', { name, map: nameOf('maps', map) });
+    const patch: KillerSettingsPatch = { addMaps: [map] };
+    if (list !== null) return void set(label, patch);
+    // The first map starts a whitelist, which bans every other one.
+    void edits.killerMaps(label, settings(patch), killer, {
+      title: t('studio.edit.confirm.maps.only', { name, map: nameOf('maps', map) }),
+      confirm: t('studio.edit.confirm.maps.onlyApply'),
+    });
+  };
+  const banMap = (map: string) => void set(t('studio.edit.did.map.ban', { name, map: nameOf('maps', map) }), { removeMaps: [map] });
   return (
     <>
       <Panel title={t('studio.edit.killerHeading', { name })} description={t('studio.edit.killerNote', { file: `killers/${slug}.yaml` })}>
@@ -34,12 +65,12 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
               type="checkbox"
               checked={killer.status === 'banned'}
               disabled={killer.status === 'out_of_pool'}
-              onChange={(e) => set(t('studio.edit.killerDisabled'), { disabled: e.target.checked })}
+              onChange={(e) => void setBanned(e.target.checked)}
             />
             {t('studio.edit.killerDisabled')}
           </label>
           <label className="inline-flex items-center gap-2">
-            <input type="checkbox" checked={killer.antiFacecampPermitted} onChange={(e) => set(t('studio.edit.antiFacecamp'), { antiFacecampPermitted: e.target.checked })} />
+            <input type="checkbox" checked={killer.antiFacecampPermitted} onChange={(e) => set(t(`studio.edit.did.antiFacecamp.${e.target.checked ? 'on' : 'off'}`, { name }), { antiFacecampPermitted: e.target.checked || null })} />
             {t('studio.edit.antiFacecamp')}
           </label>
         </div>
@@ -48,16 +79,17 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
             <div className="flex flex-wrap gap-1.5">
               {ruleset.groups.map((group) => {
                 const member = groups.includes(group.slug);
-                const change = member ? 'remove' : 'add';
                 return (
                   <button
                     key={group.slug}
                     type="button"
                     aria-pressed={member}
                     onClick={() =>
-                      editing.apply(t(`studio.edit.did.member.${change}`, { killer: name, group: groupName(group.slug) }), (files) =>
-                        mutateKillerGroups(files, slug, { [change]: [group.slug] }, editing.catalog),
-                      )
+                      member
+                        ? editing.apply(t('studio.edit.did.member.remove', { killer: name, group: groupName(group.slug) }), (files) =>
+                            mutateKillerGroups(files, slug, { remove: [group.slug] }, editing.catalog),
+                          )
+                        : void edits.joinGroup(slug, group.slug)
                     }
                     className={chipToggleClass(member)}
                   >
@@ -79,7 +111,7 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
                   type="button"
                   aria-pressed={banned}
                   onClick={() =>
-                    set(t('studio.edit.rarities'), { [banned ? 'removePowerAddonBanRarities' : 'addPowerAddonBanRarities']: [rarity] })
+                    set(t(`studio.edit.did.rarity.${banned ? 'lift' : 'ban'}`, { name, rarity: t(`studio.rarity.${rarity}`) }), { [banned ? 'removePowerAddonBanRarities' : 'addPowerAddonBanRarities']: [rarity] })
                   }
                   className={chipToggleClass(banned)}
                 >
@@ -104,20 +136,29 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
                     {(blacklist || maps.length > 1) && (
                       <RemoveButton
                         label={t(blacklist ? 'studio.edit.list.removeEntry' : 'studio.edit.unlist', { name: nameOf('maps', map) })}
-                        onClick={() => set(t('studio.edit.maps'), blacklist ? { addMaps: [map] } : { removeMaps: [map] })}
+                        onClick={() => (blacklist ? allowMap(map) : banMap(map))}
                       />
                     )}
                   </li>
                 ))}
               </ul>
               {!blacklist && maps.length === 1 && <p className="text-xs text-slate-400">{t('studio.edit.mapsLast')}</p>}
-              <Button onClick={() => set(t('studio.edit.mapsAll'), { maps: null })}>{t('studio.edit.mapsAll')}</Button>
+              <Button
+                onClick={() =>
+                  void edits.killerMaps(t('studio.edit.did.mapsAll', { name }), settings({ maps: null }), killer, {
+                    body: t('studio.edit.confirm.maps.allNote', { count: maps.length }),
+                    confirm: t('studio.edit.mapsAll'),
+                  })
+                }
+              >
+                {t('studio.edit.mapsAll')}
+              </Button>
             </>
           )}
-          <EntityPicker category="maps" exclude={maps} onPick={(map) => set(t('studio.edit.maps'), blacklist ? { removeMaps: [map] } : { addMaps: [map] })} />
+          <EntityPicker category="maps" exclude={maps} onPick={blacklist ? banMap : allowMap} />
           <MapListEditor key={slug} killer={killer} />
         </Section>
-        <NotesForm key={`${slug}-${JSON.stringify(notes)}`} current={notes} onApply={(next) => set(t('studio.edit.notes'), { notes: next })} />
+        <NotesForm key={`${slug}-${JSON.stringify(notes)}`} name={name} current={notes} onApply={(next) => set(t('studio.edit.did.notes', { name }), { notes: next })} />
       </Panel>
       <Panel title={t('studio.edit.killerRules', { name })} description={t('studio.edit.killerNote', { file: `killers/${slug}.yaml` })}>
         <ScopeRulesEditor key={slug} scope={{ kind: 'killer', killerSlug: slug }} />
@@ -135,9 +176,19 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function NotesForm({ current, onApply }: { current: LocalizedText | undefined; onApply: (notes: LocalizedText | null) => void }): React.JSX.Element {
+function NotesForm({
+  name,
+  current,
+  onApply,
+}: {
+  name: string;
+  current: LocalizedText | undefined;
+  onApply: (notes: LocalizedText | null) => void;
+}): React.JSX.Element {
   const { t } = useI18n();
+  const { editing } = usePreview();
   const [notes, setNotes] = useState<LocalizedText>(current ?? '');
+  usePendingInput(editing?.pending, sameText(notes, current) ? null : t('studio.edit.pending.notes', { name }));
   return (
     <form
       onSubmit={(e) => {

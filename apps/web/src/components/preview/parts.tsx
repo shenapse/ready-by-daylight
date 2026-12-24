@@ -384,24 +384,40 @@ export function Segmented<T extends string>({
 export const selectClass =
   'rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-none';
 
-/** A `<select>` with every killer in the pool, by name. */
-export function KillerSelect({ value, onChange, label, placeholder }: { value: string; onChange: (slug: string) => void; label: string; placeholder?: string }): React.JSX.Element {
+/** A `<select>` with every killer in the pool, by name; with `all`, the others follow in a section of their own. */
+export function KillerSelect({
+  value,
+  onChange,
+  label,
+  placeholder,
+  all = false,
+}: {
+  value: string;
+  onChange: (slug: string) => void;
+  label: string;
+  placeholder?: string;
+  all?: boolean;
+}): React.JSX.Element {
   const { ruleset, killerName, groupName, gameLocale } = usePreview();
   const { t } = useI18n();
   const killers = Object.values(ruleset.killers)
-    .filter(({ killerSlug, status }) => status !== 'out_of_pool' || killerSlug === value)
+    .filter(({ killerSlug, status }) => all || status !== 'out_of_pool' || killerSlug === value)
     .map((killer) => ({ killer, name: killerName(killer.killerSlug) }))
     .sort((a, b) => compareNames(a.name, b.name, gameLocale));
+  const options = (shown: typeof killers) =>
+    shown.map(({ killer, name }) => (
+      <option key={killer.killerSlug} value={killer.killerSlug}>
+        {name}
+        {killer.groupSlugs?.length ? ` (${killer.groupSlugs.map(groupName).join(', ')})` : ''}
+        {killer.status === 'banned' ? ` — ${t('review.status.banned')}` : ''}
+      </option>
+    ));
+  const outside = all ? killers.filter(({ killer }) => killer.status === 'out_of_pool') : [];
   return (
     <select aria-label={label} value={value} onChange={(e) => e.target.value && onChange(e.target.value)} className={selectClass}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}
-      {killers.map(({ killer, name }) => (
-        <option key={killer.killerSlug} value={killer.killerSlug}>
-          {name}
-          {killer.groupSlugs?.length ? ` (${killer.groupSlugs.map(groupName).join(', ')})` : ''}
-          {killer.status === 'banned' ? ` — ${t('review.status.banned')}` : ''}
-        </option>
-      ))}
+      {options(killers.filter((entry) => !outside.includes(entry)))}
+      {outside.length > 0 && <optgroup label={t('studio.membership.outOfPool')}>{options(outside)}</optgroup>}
     </select>
   );
 }

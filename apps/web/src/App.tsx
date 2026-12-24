@@ -21,6 +21,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { ConfirmProvider } from './components/ConfirmDialog';
 import { HumanGate } from './components/HumanGate';
 import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
@@ -465,7 +466,9 @@ export function App(): React.JSX.Element {
   return (
     <I18nProvider>
       <AppProvider>
-        <RouterProvider router={router} />
+        <ConfirmProvider>
+          <RouterProvider router={router} />
+        </ConfirmProvider>
       </AppProvider>
     </I18nProvider>
   );

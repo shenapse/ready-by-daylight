@@ -8,6 +8,7 @@ import { Button, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { ComboChips, comboLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
 import { EntityPicker, ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
+import { usePendingInput } from './pending';
 
 function useComboEdits() {
   const { t } = useI18n();
@@ -57,13 +58,14 @@ function ComboRow({ scope, combo: { kind, perks, except } }: { scope: MutationSc
 /** Collects the perks of a new combination ban. */
 function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: MutationScope; kinds?: readonly ComboKind[]; initial?: readonly string[] }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, nameOf } = usePreview();
+  const { ruleset, editing, nameOf } = usePreview();
   const edits = useComboEdits();
   const [kind, setKind] = useState<ComboKind>(kinds[0]!);
   const [perks, setPerks] = useState<readonly string[]>(initial);
   const category = COMBO_CATEGORIES[kind];
   const max = maxComboPerks(kind);
   const exists = hasCombo(rulesOfScope(ruleset, scope), kind, perks);
+  usePendingInput(editing?.pending, perks.length > initial.length ? t('studio.edit.pending.combo', { names: edits.names(kind, perks) }) : null);
   const choose = (next: ComboKind) => {
     // Perks belong to one side; between the two kinds for Survivors they can stay.
     if (COMBO_CATEGORIES[next] !== category) setPerks(initial);

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCatalog } from '@rbd/catalog';
 import { type BalancingFileMap, mutateEntityRule, packBundleZip, unpackBundleZip } from '@rbd/core';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
+import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { TrialBar, type TrialBarProps } from '../src/components/try/TrialBar.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
@@ -161,7 +162,7 @@ describe('the trial page', () => {
             comparisonError: null,
             gameLocale: 'en',
             go: { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing },
-            editing: { catalog: getCatalog(), apply: () => true },
+            editing: { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key) },
             trial: true,
           },
           compareBases: ['start'],

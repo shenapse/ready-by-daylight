@@ -3,6 +3,7 @@ import { type GameCatalog, getCatalog } from '@rbd/catalog';
 import { mutateCatalogVersion } from '@rbd/core';
 import { useI18n } from '../../../i18n';
 import { catalogChoices } from '../../../lib/ruleEditing';
+import { useConfirm } from '../../ConfirmDialog';
 import { usePreview } from '../context';
 import { selectClass } from '../parts';
 
@@ -10,6 +11,7 @@ import { selectClass } from '../parts';
 export function CatalogEditor({ catalog = getCatalog() }: { catalog?: GameCatalog }): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing } = usePreview();
+  const confirm = useConfirm();
   if (!editing) return null;
   const { catalogVersion, pool } = ruleset;
   // All versions of the software, not of `editing.catalog`, which ends at the locked one.
@@ -22,7 +24,10 @@ export function CatalogEditor({ catalog = getCatalog() }: { catalog?: GameCatalo
           value={catalogVersion}
           onChange={(e) => {
             const version = e.target.value;
-            editing.apply(t('studio.edit.did.catalog', { version }), (files) => mutateCatalogVersion(files, version, catalog));
+            const label = t('studio.edit.did.catalog', { version });
+            void confirm({ title: t('studio.edit.confirm.title', { label }), body: t('studio.edit.catalog.note'), confirm: t('studio.edit.confirm.catalog') }).then(
+              (confirmed) => confirmed && editing.apply(label, (files) => mutateCatalogVersion(files, version, catalog)),
+            );
           }}
           className={`${selectClass} py-1`}
         >

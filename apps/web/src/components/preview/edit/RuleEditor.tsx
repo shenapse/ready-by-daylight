@@ -16,14 +16,16 @@ import {
 import { Ban, Check, UserPlus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { DEFAULT_RULE_CATEGORY, GENERAL_RULE_CATEGORIES } from '../../../lib/ruleCategories';
+import type { FileMutation } from '../../../lib/projectDraft';
 import { authoredVerdict, poolPatch, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
 import { Badge, Button, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
 import { ComboEditor } from './ComboEditor';
+import { useConfirmedEdits } from './confirmed';
 import { EntityPicker, ExceptionTag, ExemptSelect, RemoveButton, TargetSelect, useScopeLabel } from './fields';
 import { LimitsEditor } from './LimitsEditor';
-import { RuleListEditor } from './RuleListEditor';
+import { listInputLabel, RuleListEditor } from './RuleListEditor';
 
 export const POOL_CATEGORY_OF: Record<RuledCategory, PoolCategory> = {
   survivor_perks: 'perks',
@@ -171,8 +173,16 @@ const POOL_ACTIONS: Record<ReturnType<typeof poolState>, PoolAction[]> = {
 export function PoolRow({ category, slug, name }: { category: PoolCategory; slug: string; name: string }): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing } = usePreview();
+  const edits = useConfirmedEdits();
   if (!editing) return null;
   const state = poolState(ruleset, category, slug);
+  // Whatever leaves the pool is out of reach for every other rule.
+  const run = (action: PoolAction) => {
+    const label = t(`studio.edit.did.pool.${action}`, { name });
+    const mutate: FileMutation = (files) => mutatePoolEntries(files, poolPatch(category, slug, action), editing.catalog);
+    if (action === 'enable' || action === 'adopt') editing.apply(label, mutate);
+    else void edits.pool(label, mutate, { confirm: t(`studio.edit.poolAction.${action}`), danger: true });
+  };
   return (
     <div className="flex flex-wrap items-center gap-2 py-2 text-xs">
       <span className="min-w-28 font-semibold text-slate-200">{t('studio.edit.pool')}</span>
@@ -181,9 +191,7 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
         <Button
           key={action}
           tone={action === 'disable' ? 'danger' : 'plain'}
-          onClick={() =>
-            editing.apply(t(`studio.edit.did.pool.${action}`, { name }), (files) => mutatePoolEntries(files, poolPatch(category, slug, action), editing.catalog))
-          }
+          onClick={() => run(action)}
         >
           {t(`studio.edit.poolAction.${action}`)}
         </Button>
@@ -272,8 +280,11 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
           <select
             aria-label={t('manage.category')}
             value={category}
-            onChange={(e) => {
-              setCategory(e.target.value as RuleCategory);
+            onChange={async (e) => {
+              const next = e.target.value as RuleCategory;
+              // The form for the whole list belongs to the category.
+              if (!(await editing.pending.confirmLoss(listInputLabel(t, category, scopeLabel(scope))))) return;
+              setCategory(next);
               setPicked(null);
             }}
             className={selectClass}

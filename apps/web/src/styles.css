@@ -442,3 +442,16 @@
     }
   }
 }
+
+/* A new notice above the draft bar catches the eye once. */
+@media (prefers-reduced-motion: no-preference) {
+  .draft-notice {
+    animation: draft-notice-in 220ms ease-out;
+  }
+  @keyframes draft-notice-in {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+  }
+}

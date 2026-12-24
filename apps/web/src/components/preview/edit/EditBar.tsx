@@ -6,8 +6,11 @@ import { downloadZip } from '../../../lib/download';
 import { draftFiles } from '../../../lib/projectDraft';
 import type { EditBlocker } from '../../../lib/projects';
 import type { DraftController } from '../../../lib/useProjectDraft';
+import { useConfirm } from '../../ConfirmDialog';
 import { Badge, Button, Loading, Notice } from '../../ui';
+import { DraftNotice } from './DraftNotice';
 import { RemoveButton } from './fields';
+import type { PendingInputs } from './pending';
 
 /** Why the files cannot be edited here. */
 export function EditBlocked({ blocker }: { blocker: EditBlocker }): React.JSX.Element {
@@ -30,12 +33,15 @@ export interface EditBarProps {
   /** Errors in the draft; the page then shows an earlier state, on every tab. */
   errors?: number;
   onErrors?: () => void;
+  /** What forms hold that saving would leave out. */
+  pending?: PendingInputs;
 }
 
 /** The state of the draft, always in view while there is something to edit or save. */
-export function EditBar({ controller, fileName, editing, editable, onEdit, errors = 0, onErrors }: EditBarProps): React.JSX.Element | null {
+export function EditBar({ controller, fileName, editing, editable, onEdit, errors = 0, onErrors, pending }: EditBarProps): React.JSX.Element | null {
   const { t } = useI18n();
-  const { draft, dirty, loadError, busy, conflict, failed, dismissFailed, undo, discard, save, rebase, retry } = controller;
+  const confirm = useConfirm();
+  const { draft, dirty, loadError, busy, conflict, failed, notice, dismissNotice, dismissFailed, undo, discard, save, rebase, retry } = controller;
   if (!editing && !dirty) return null;
   if (!draft) {
     return loadError ? (
@@ -51,8 +57,12 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
   }
   const last = draft.steps.at(-1);
   const count = dirty ? draft.steps.length : 0;
-  const confirmDiscard = () => {
-    if (window.confirm(t('studio.edit.discardConfirm', { count }))) discard();
+  const confirmDiscard = async () => {
+    const confirmed = await confirm({ title: t('studio.edit.discardConfirm', { count }), body: t('studio.edit.discardNote'), confirm: t('studio.edit.discard'), danger: true });
+    if (confirmed) discard();
+  };
+  const confirmSave = async () => {
+    if (!pending || (await pending.confirmOmission())) await save();
   };
   return (
     <section
@@ -61,6 +71,7 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
         conflict ? 'border-rose-500/60 bg-[#1f1220]/95' : dirty ? 'border-amber-500/60 bg-[#1b1a1e]/95' : 'border-sky-500/40 bg-[#111a2b]/95'
       }`}
     >
+      <DraftNotice notice={notice} onUndo={undo} onDismiss={dismissNotice} />
       {conflict && (
         <div role="alert" className="space-y-2 text-xs text-rose-100">
           <p className="font-bold">{t('studio.edit.conflict')}</p>
@@ -128,11 +139,11 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
             {t('studio.edit.undo')}
           </Button>
         )}
-        <Button icon={Trash2} disabled={busy !== null || !dirty} onClick={confirmDiscard}>
+        <Button icon={Trash2} disabled={busy !== null || !dirty} onClick={() => void confirmDiscard()}>
           {t('studio.edit.discard')}
         </Button>
         {editable && (
-          <Button tone="primary" icon={Save} busy={busy === 'save'} disabled={busy !== null || !dirty || conflict} onClick={() => void save()}>
+          <Button tone="primary" icon={Save} busy={busy === 'save'} disabled={busy !== null || !dirty || conflict} onClick={() => void confirmSave()}>
             {t('studio.edit.save')}
           </Button>
         )}
