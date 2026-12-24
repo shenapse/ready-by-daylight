@@ -48,6 +48,17 @@ describe('mutateManifest', () => {
   });
 });
 
+describe('mutateManifest for a copied sample', () => {
+  it('drops the description and the permission to download, with their comments', () => {
+    const files = {
+      'manifest.yaml': 'slug: old\ndescription:\n  en: "Old"\n\n# What visitors see\nvisibility:\n  show_groups: true\n  allow_data_download: true   # anyone may copy it\n',
+    };
+    const text = mutateManifest(files, { description: null, allowDataDownload: null })['manifest.yaml']!;
+    expect(text).toBe('slug: old\n\n# What visitors see\nvisibility:\n  show_groups: true\n');
+    expect(mutateManifest({ 'manifest.yaml': 'slug: old\n' }, { description: null, allowDataDownload: null })['manifest.yaml']).toBe('slug: old\n');
+  });
+});
+
 describe('single exclusive groups', () => {
   const exclusiveOf = (files: Record<string, string>) => compileProjectFiles({ slug: 'cup', personal: true }, files).ruleset!.exclusiveGroups;
 

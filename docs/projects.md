@@ -104,7 +104,7 @@ This covers every `mutate_*` tool of [Remote MCP](remote-mcp.md). General notes,
 - A draft with errors can be saved like any other files. The page then shows the last state without errors, and the errors on the *Health* tab.
 - **Edit Mode is unavailable**, and says why, while GitHub manages the project, while the project is inactive or its organization suspended, and for people who miss the requirements. It also needs one version without errors to start from.
 
-A new project starts from the starter ruleset (or the live version, for an organization's published ruleset), from the sample league, or from a `.zip`. The first two open in Edit Mode.
+A new project starts from the starter ruleset (or the live version, for an organization's published ruleset), from the sample league, or from a `.zip`. The first two open in Edit Mode. The sample league is copied without its description and without the permission to download the files, which hold for the public example only.
 
 ## 6. Temporary events
 

@@ -157,10 +157,19 @@ export function mutatePoolEntries(
   });
 }
 
+export interface ManifestPatch {
+  slug?: string;
+  name?: LocalizedText;
+  /** `null` removes it. */
+  description?: LocalizedText | null;
+  /** `null` goes back to the default, which hides the source files. */
+  allowDataDownload?: boolean | null;
+}
+
 /** Changes the identity in `manifest.yaml`, for example of a copied sample. Omitted fields stay. */
 export function mutateManifest(
   files: BalancingFileMap,
-  { slug, name }: { slug?: string; name?: LocalizedText },
+  { slug, name, description, allowDataDownload }: ManifestPatch,
 ): BalancingFileMap {
   if (slug !== undefined && !SAFE_SLUG.test(slug)) {
     throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ruleset slug; use lowercase words joined by "-".`);
@@ -168,6 +177,10 @@ export function mutateManifest(
   return editFile(files, MANIFEST_PATH, '', (editor) => {
     editor.set(editor.root, 'slug', slug);
     editor.setText(editor.root, 'name', name);
+    editor.setText(editor.root, 'description', description);
+    if (allowDataDownload === undefined) return;
+    const visibility = editor.map(editor.root, 'visibility', allowDataDownload !== null);
+    if (visibility) editor.set(visibility, 'allow_data_download', allowDataDownload);
   });
 }
 

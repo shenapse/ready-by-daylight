@@ -428,6 +428,10 @@ describe('the sample league as a starter', () => {
     const files = await sampleStarterFiles('Friday "Night": Cup', 'friday');
     const { ruleset, diagnostics } = compileDraft({ slug: 'friday', owner: { kind: 'org' } as ProjectDetail['owner'] }, files);
     expect(ruleset).toMatchObject({ slug: 'friday', name: 'Friday "Night": Cup' });
+    // True of the public example only.
+    expect(ruleset!.description).toBeUndefined();
+    expect(ruleset!.visibility.allowDataDownload).toBe(false);
+    expect(files['manifest.yaml']).not.toContain('public example');
     expect(diagnostics.map(({ code }) => code)).not.toContain('file_name_mismatch');
     // A name without Latin letters gives no slug: the sample's stays, which personal projects may do.
     expect((await sampleStarterFiles('金曜カップ'))['manifest.yaml']).toContain('slug: sample-league');
