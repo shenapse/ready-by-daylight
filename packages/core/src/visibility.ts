@@ -136,6 +136,7 @@ export function projectPublicRuleset(
     antiFacecampPermitted: source.antiFacecampPermitted,
     notes: text(source.notes),
     mapsRestricted: source.mapsRestricted,
+    ...(visibility.showKillerOverrides && source.mapList && { mapList: source.mapList }),
     maps: effectiveRules(source.maps),
     ...(showGroups && { groupSlugs: source.groupSlugs }),
     ...(showGroups && visibility.showKillerOverrides && { overrides: source.overrides }),

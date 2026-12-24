@@ -1,5 +1,6 @@
 import { type GameCatalog, getCatalog, type Rarity } from '@rbd/catalog';
 import { type EntityKind, entitiesOf, entityPool } from './entities.js';
+import { killerMapList } from './map-list.js';
 import { CATALOG_FILE, HOTFIX_FILE } from './paths.js';
 import { hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
 import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind } from './scope.js';
@@ -181,6 +182,7 @@ export class Compiler {
     const killer = this.workspace.killers.get(slug);
     const layers = [general, ...groups, killer?.scope].filter((layer) => layer !== undefined);
     const provenance = this.#killerProvenance(slug);
+    const mapList = killerMapList(killer?.doc.data.maps);
     return {
       killerSlug: slug,
       status: provenance.status,
@@ -188,7 +190,8 @@ export class Compiler {
       groupSlugs,
       antiFacecampPermitted: killer?.doc.data.anti_facecamp_permitted ?? false,
       notes: killer?.doc.data.notes,
-      mapsRestricted: (killer?.doc.data.maps?.length ?? 0) > 0,
+      mapsRestricted: mapList !== undefined && (mapList.list === 'whitelist' || mapList.slugs.length > 0),
+      ...(mapList && { mapList: { list: mapList.list, slugs: mapList.slugs } }),
       maps: this.#maps(slug),
       overrides: killer?.scope.rules,
       ...this.#effectiveScope(layers, { killer: slug, groups: groupSlugs }),
@@ -216,26 +219,29 @@ export class Compiler {
 
   #maps(killerSlug?: string): EffectiveRules {
     const doc = killerSlug === undefined ? undefined : this.workspace.killers.get(killerSlug)?.doc;
-    const listed = doc?.data.maps ?? [];
+    const mapList = killerMapList(doc?.data.maps);
     const listedIndex = new Map<string, number>();
-    listed.forEach((slug, i) => {
+    mapList?.slugs.forEach((slug, i) => {
       if (!listedIndex.has(slug)) listedIndex.set(slug, i);
     });
     const banned = new Set(this.hotfix?.bannedMaps);
     return this.#resolve('map', undefined, (slug) => {
       const checks: RestrictionCheck[] = [];
-      if (doc && listed.length > 0) {
-        const index = listedIndex.get(slug);
+      const index = listedIndex.get(slug);
+      // A blacklist says nothing about the maps it does not name.
+      if (doc && mapList && (mapList.list === 'whitelist' || index !== undefined)) {
+        const { list, path } = mapList;
+        const entryPath = index !== undefined ? [...path, index] : [...path];
         checks.push({
           kind: 'maps',
-          outcome: index !== undefined ? 'listed' : 'banned',
+          outcome: list === 'whitelist' && index !== undefined ? 'listed' : 'banned',
           layer: 'killer',
           file: doc.file,
-          path: index !== undefined ? ['maps', index] : ['maps'],
+          path: entryPath,
           reason:
             index !== undefined
-              ? (doc.source.commentAt(['maps', index]) ?? 'Listed in maps')
-              : 'Not listed in maps',
+              ? (doc.source.commentAt(entryPath) ?? `Listed in ${path.join('.')}`)
+              : `Not listed in ${path.join('.')}`,
         });
       }
       if (banned.has(slug)) checks.push(this.#hotfixCheck('bannedMaps'));

@@ -1,8 +1,22 @@
 import React, { useState } from 'react';
-import type { MutationScope, RuleBlock, RuleCategory, RuleListKind } from '@rbd/core';
+import type { CompiledKiller, MutationScope, RuleBlock, RuleCategory, RuledCategory, RuleListKind } from '@rbd/core';
 import { ListChecks } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { convertRuleList, listableSlugs, previewRuleList, ruleListEdit, ruleListState, rulesOfScope, type RuleListState, sameRuleList } from '../../../lib/ruleEditing';
+import {
+  convertRuleList,
+  killerMapListEdit,
+  listableMaps,
+  listableSlugs,
+  mapListState,
+  poolMapListEdit,
+  poolMapListState,
+  previewRuleList,
+  ruleListEdit,
+  ruleListState,
+  rulesOfScope,
+  type RuleListState,
+  sameRuleList,
+} from '../../../lib/ruleEditing';
 import { Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, Segmented } from '../parts';
@@ -50,13 +64,126 @@ export function RuleListForm({
   initial?: RuleListState;
 }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { ruleset, editing, nameOf } = usePreview();
+  const { ruleset, editing } = usePreview();
   const scopeLabel = useScopeLabel();
-  const current = ruleListState(block);
-  const [next, setNext] = useState<RuleListState>(initial ?? current);
   if (!editing) return null;
-  const universe = listableSlugs(ruleset, editing.catalog, scope, category);
-  const { banned, lifted, keptExceptions, endedExceptions } = previewRuleList(block, next, universe);
+  const current = ruleListState(block);
+  return (
+    <ListForm
+      category={category}
+      killerSlug={scope.kind === 'killer' ? scope.killerSlug : undefined}
+      current={current}
+      block={block}
+      universe={listableSlugs(ruleset, editing.catalog, scope, category)}
+      about={(mode) => t(`studio.edit.list.about.${mode}`)}
+      emptyWhitelist={t('studio.edit.list.emptyWhitelist')}
+      others={t('studio.edit.list.others')}
+      initial={initial}
+      onClose={onClose}
+      onApply={(next) =>
+        editing.apply(
+          t('studio.edit.did.list', { category: categoryLabel(t, category), mode: t(`studio.edit.list.mode.${next.list ?? 'none'}`), scope: scopeLabel(scope) }),
+          ruleListEdit(scope, category, current, next, editing.catalog),
+        )
+      }
+    />
+  );
+}
+
+/** The list of maps of the pool, or of one killer. */
+export function MapListEditor({ killer }: { killer?: Pick<CompiledKiller, 'killerSlug' | 'mapList'> }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, killerName } = usePreview();
+  const [open, setOpen] = useState(false);
+  if (!editing) return null;
+  const owner = killer ? 'killer' : 'pool';
+  const current = killer ? mapListState(killer.mapList) : poolMapListState(ruleset);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+        <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
+        <Button icon={ListChecks} aria-expanded={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, 'maps')}`} onClick={() => setOpen(!open)}>
+          {t('studio.edit.list.open')}
+        </Button>
+      </div>
+      {open && <MapListForm key={JSON.stringify(current)} owner={owner} killerSlug={killer?.killerSlug} current={current} scopeName={killer ? killerName(killer.killerSlug) : t('studio.edit.pool')} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+export function MapListForm({
+  owner,
+  killerSlug,
+  current,
+  scopeName,
+  onClose,
+  initial,
+}: {
+  owner: 'pool' | 'killer';
+  /** Required for `killer`. */
+  killerSlug?: string;
+  current: RuleListState;
+  /** Names the file in the undo list. */
+  scopeName: string;
+  onClose: () => void;
+  initial?: RuleListState;
+}): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing } = usePreview();
+  if (!editing) return null;
+  return (
+    <ListForm
+      category="maps"
+      current={current}
+      universe={listableMaps(ruleset, editing.catalog, owner)}
+      about={(mode) => t(`studio.edit.mapList.${owner}.${mode}`)}
+      emptyWhitelist={t(`studio.edit.mapList.${owner}.empty`)}
+      others={t(`studio.edit.mapList.${owner}.others`)}
+      initial={initial}
+      onClose={onClose}
+      onApply={(next) =>
+        editing.apply(
+          t('studio.edit.did.list', { category: categoryLabel(t, 'maps'), mode: t(`studio.edit.list.mode.${next.list ?? 'none'}`), scope: scopeName }),
+          killerSlug === undefined ? poolMapListEdit(current, next, editing.catalog) : killerMapListEdit(killerSlug, current, next, editing.catalog),
+        )
+      }
+    />
+  );
+}
+
+function ListForm({
+  category,
+  killerSlug,
+  current,
+  block,
+  universe,
+  about,
+  emptyWhitelist,
+  others,
+  initial,
+  onClose,
+  onApply,
+}: {
+  category: RuledCategory;
+  /** Limits power add-ons to one killer. */
+  killerSlug?: string;
+  current: RuleListState;
+  /** The rule block of the list, for its exceptions. */
+  block?: RuleBlock;
+  /** Everything the list can decide on. */
+  universe: readonly string[];
+  about: (mode: Mode) => string;
+  emptyWhitelist: string;
+  /** What else still applies. */
+  others: string;
+  initial?: RuleListState;
+  onClose: () => void;
+  onApply: (next: RuleListState) => boolean;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const { nameOf } = usePreview();
+  const [next, setNext] = useState<RuleListState>(initial ?? current);
+  const { banned, lifted, keptExceptions, endedExceptions } = previewRuleList(block, next, universe, current);
   const changed = !sameRuleList(current, next);
   const names = (slugs: readonly string[]) =>
     slugs
@@ -64,8 +191,7 @@ export function RuleListForm({
       .map((slug) => nameOf(category, slug))
       .join(t('common.listSeparator')) + (slugs.length > NAMED ? ` +${slugs.length - NAMED}` : '');
   const apply = () => {
-    const label = t('studio.edit.did.list', { category: categoryLabel(t, category), mode: t(`studio.edit.list.mode.${next.list ?? 'none'}`), scope: scopeLabel(scope) });
-    if (editing.apply(label, ruleListEdit(scope, category, current, next, editing.catalog))) onClose();
+    if (onApply(next)) onClose();
   };
   return (
     <div className="space-y-3 rounded-xl border border-sky-500/30 bg-[#0b0f19] p-3 text-xs">
@@ -75,7 +201,7 @@ export function RuleListForm({
         value={next.list ?? 'none'}
         onChange={(mode) => setNext(convertRuleList(current, mode === 'none' ? null : mode, universe))}
       />
-      <p className="text-[11px] text-slate-400">{t(`studio.edit.list.about.${next.list ?? 'none'}`)}</p>
+      <p className="text-[11px] text-slate-400">{about(next.list ?? 'none')}</p>
       {next.list !== null && (
         <>
           <div className="flex flex-wrap gap-1.5">
@@ -86,7 +212,7 @@ export function RuleListForm({
           </div>
           <EntityPicker
             category={category}
-            killerSlug={scope.kind === 'killer' ? scope.killerSlug : undefined}
+            killerSlug={killerSlug}
             exclude={next.slugs}
             onPick={(slug) => setNext({ ...next, slugs: [...next.slugs, slug] })}
           />
@@ -106,7 +232,7 @@ export function RuleListForm({
           )}
         </>
       )}
-      {next.list === 'whitelist' && next.slugs.length === 0 && <Notice tone="warning">{t('studio.edit.list.emptyWhitelist')}</Notice>}
+      {next.list === 'whitelist' && next.slugs.length === 0 && <Notice tone="warning">{emptyWhitelist}</Notice>}
       {changed && (
         <Notice title={t('studio.edit.list.preview')}>
           {banned.length + lifted.length === 0 && <p>{t('studio.edit.list.noEffect')}</p>}
@@ -114,7 +240,7 @@ export function RuleListForm({
           {lifted.length > 0 && <p className="text-emerald-200">{t('studio.edit.list.lifted', { count: lifted.length, names: names(lifted) })}</p>}
           {keptExceptions > 0 && <p>{t('studio.edit.list.kept', { count: keptExceptions })}</p>}
           {endedExceptions > 0 && <p>{t('studio.edit.list.ended', { count: endedExceptions })}</p>}
-          <p className="text-slate-300">{t('studio.edit.list.others')}</p>
+          <p className="text-slate-300">{others}</p>
         </Notice>
       )}
       <div className="flex flex-wrap gap-2">

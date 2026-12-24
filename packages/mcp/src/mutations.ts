@@ -36,6 +36,10 @@ const target = z
 const slugs = z.array(z.string());
 const localizedText = z.union([z.string(), z.record(z.string(), z.string())]);
 const replacedList = slugs.optional().describe('Replaces the whole current list.');
+const mapList = [
+  z.strictObject({ whitelist: slugs.describe('The only maps let through. [] rules out every map.') }),
+  z.strictObject({ blacklist: slugs.describe('The maps ruled out. [] restricts nothing.') }),
+] as const;
 const limit = (min: number, max: number) => z.number().int().min(min).max(max).nullable();
 
 interface Mutation<S extends z.ZodObject = z.ZodObject> {
@@ -59,7 +63,16 @@ export const MUTATIONS = {
       disabledItems: replacedList,
       disabledAddons: replacedList,
       disabledOfferings: replacedList,
-      disabledMaps: replacedList,
+      disabledMaps: replacedList.describe(
+        'Maps out of the pool. Replaces the whole current list, also where the file writes it as maps.blacklist. Refused next to a maps whitelist: pass maps instead.',
+      ),
+      maps: z
+        .union(mapList)
+        .nullable()
+        .optional()
+        .describe(
+          'The complete list of maps in the pool: {"whitelist": [...]} keeps only these maps, {"blacklist": [...]} takes these out (the same rule as disabledMaps). Replaces the current list of either kind; null removes it. A whitelist does not lift the cutoffs: use includeMaps as well for a newer map, and list every includeMaps entry on it. workspace_status shows the current list as pool.mapList.',
+        ),
       includeKillers: replacedList.describe('Pool exceptions: adopted despite the cutoffs. Replaces the whole current list.'),
       includePerks: replacedList,
       includeItems: replacedList,
@@ -193,7 +206,13 @@ export const MUTATIONS = {
     schema: z.strictObject({
       killerSlug: z.string(),
       disabled: z.boolean().nullable().optional().describe('true forbids playing this killer.'),
-      maps: slugs.nullable().optional().describe('The only maps allowed. Empty or null allows every map.'),
+      maps: z
+        .union([slugs, ...mapList])
+        .nullable()
+        .optional()
+        .describe(
+          'The complete list of maps: {"whitelist": [...]} allows only these ([] bans every map), {"blacklist": [...]} bans these. A plain list is a whitelist, except that an empty one allows every map, like null. Maps outside the pool stay unavailable. explain_killer_rules shows the current list.',
+        ),
       notes: localizedText
         .nullable()
         .optional()

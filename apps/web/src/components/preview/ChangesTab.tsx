@@ -104,14 +104,15 @@ function Entries({ rule, side, slugs }: { rule: AuthoredChange['rule']; side: 'a
   }
   const categoryOf = (slug: string): RuledCategory | undefined =>
     rule.kind === 'whitelist' ? rule.category : rule.kind === 'maps' ? 'maps' : rule.kind === 'pool' ? pooledRuleCategory(rule.category, slug) : undefined;
+  const blacklist = rule.kind === 'maps' && rule.list === 'blacklist';
   const chips = slugs.map((slug) => {
     const category = categoryOf(slug);
-    return category && <EntityChip key={slug} category={category} slug={slug} tone={side === 'added' ? 'allowed' : 'banned'} />;
+    return category && <EntityChip key={slug} category={category} slug={slug} tone={(side === 'added') === blacklist ? 'banned' : 'allowed'} />;
   });
   const label =
     rule.kind === 'pool'
       ? t(`studio.pool.${side}`)
-      : t(`studio.whitelist.${side}`, { category: categoryLabel(t, rule.kind === 'whitelist' ? rule.category : 'maps') });
+      : t(`studio.${blacklist ? 'blacklist' : 'whitelist'}.${side}`, { category: categoryLabel(t, rule.kind === 'whitelist' ? rule.category : 'maps') });
   if (slugs.length <= LISTED) {
     return (
       <div className="flex flex-wrap items-center gap-1">
@@ -143,7 +144,7 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
       case 'assignment':
         return t('studio.rule.assignment', { group: groupName(rule.group) });
       case 'maps':
-        return t('studio.rule.maps');
+        return t(rule.list === 'blacklist' ? 'studio.rule.mapsBanned' : 'studio.rule.maps');
       case 'killer_disabled':
         return t('studio.rule.killerDisabled');
       case 'pool':

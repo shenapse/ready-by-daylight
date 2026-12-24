@@ -5,6 +5,7 @@ import {
   SUPPORTED_GAME_LOCALES,
 } from '@rbd/catalog';
 import {
+  compiledPoolMapList,
   type BuildLoadout,
   type BuildValidationResult,
   type ComboRule,
@@ -155,6 +156,8 @@ export function workspaceStatus(snapshot: WorkspaceSnapshot) {
         untilDate: ruleset.pool.untilDate,
         excludeChapters: ruleset.pool.excludeChapters,
         disabled: ruleset.pool.disabled,
+        /** A blacklist repeats `disabled.maps`; a whitelist names the only maps the pool can have. */
+        mapList: compiledPoolMapList(ruleset.pool) ?? null,
         outOfPoolCounts: Object.fromEntries(
           POOL_CATEGORIES.map((category) => [category, ruleset.pool.outOfPool[category].length]),
         ),
@@ -241,6 +244,7 @@ export function explainKiller(
       ...(oneByOne ? { entities } : { groups: groupByProvenance(entities) }),
     };
   }
+  const mapNames = (slugs: readonly string[]) => slugs.map((slug) => ({ slug, name: entityName(slug, locale, 'maps') }));
   const combos = (list: ComboRule[]) =>
     list.map(({ perks, provenance }) => ({
       perks,
@@ -259,7 +263,10 @@ export function explainKiller(
     notes: { general: text(ruleset.general.notes), killer: text(killer.notes) },
     maps: {
       restricted: killer.mapsRestricted,
-      allowed: killer.maps.allowed.map((slug) => ({ slug, name: entityName(slug, locale, 'maps') })),
+      /** What the killer's file lists. `null`: it has no list of maps. */
+      list: killer.mapList ? { kind: killer.mapList.list, maps: mapNames(killer.mapList.slugs) } : null,
+      allowed: mapNames(killer.maps.allowed),
+      banned: mapNames(killer.maps.banned),
     },
     teamConstraints: killer.teamConstraints,
     comboBans: {

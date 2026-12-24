@@ -83,9 +83,9 @@ Each project can have one preview link (`/preview/<token>`), for people without 
 
 | Tab | Edits |
 |---|---|
-| Overview | General rules; the locked catalog version; the pool: last chapter, last date, excluded chapters, single entries |
+| Overview | General rules; the locked catalog version; the pool: last chapter, last date, excluded chapters, single entries, the whitelist or blacklist of maps |
 | Groups | Create a group; name, color, notes, exclusive groups, members and rules |
-| Killers | Ban, anti-facecamp, groups, allowed maps, banned add-on rarities, notes and rules of one killer |
+| Killers | Ban, anti-facecamp, groups, allowed or banned maps, banned add-on rarities, notes and rules of one killer |
 | Equipment | Every file's rule on one perk, item, add-on or offering, with its exceptions; for perks, every file's combination bans |
 
 The *rules* of the General file, a group or a killer are single bans, whole lists, combination bans and team limits, with the exceptions of General and group rules:
@@ -93,7 +93,7 @@ The *rules* of the General file, a group or a killer are single bans, whole list
 - **Whole lists:** switches a category between no list, a blacklist and a whitelist, or changes many entries at once. A new kind of list starts with the same effect as the old one. The page shows what becomes banned or allowed, and which exceptions carry over, before anything is applied. General rules have no list for power add-ons.
 - **Combination bans:** for one Survivor, the whole Survivor team, or the killer.
 - **Team limits:** copies of one perk, limits for single perks, and items of one type. They only tighten, so a group or killer value that is looser than a broader file's is marked as having no effect.
-- **Allowed maps of a killer:** the last map cannot be removed, because an empty list allows every map. *Allow every map* lifts the restriction.
+- **Maps:** the pool and each killer have a whitelist or a blacklist of maps, edited like any other whole list. Single maps of a killer can also be added and removed directly, except the last one on a whitelist: *Allow every map* lifts the restriction, and emptying the whole list bans every map. Switching a map off in the pool takes it off the pool’s whitelist.
 - **Catalog version:** any version this site knows that is not older than the one the pool was selected from. The pool keeps its selection; content that a newer catalog adds stays out until it is adopted.
 
 This covers every `mutate_*` tool of [Remote MCP](remote-mcp.md). General notes, the rest of the manifest (name, description, visibility) and changelogs are still changed by upload.

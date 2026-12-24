@@ -13,11 +13,13 @@ import {
   type EffectiveRules,
   type EffectiveScope,
   type ExceptionTarget,
+  type MapList,
   POOL_CATEGORIES,
   type PoolCategory,
   RULE_CATEGORIES,
   type RuleBlock,
   type RuleCategory,
+  type RuleListKind,
   type TeamConstraintValues,
 } from './types.js';
 import { comboKey, compareStrings, coversMatchup, lookup, sortedRecord, statusIndex } from './util.js';
@@ -34,8 +36,8 @@ export type AuthoredRule =
   | { kind: 'limit'; limit: ReviewLimitKind; key?: string }
   /** Which killers `groups/assignment.yaml` puts in a group. */
   | { kind: 'assignment'; group: string }
-  /** The list of maps in a killer's file. */
-  | { kind: 'maps' }
+  /** The list of maps in a killer's file. Another kind of list is one list removed and one added. */
+  | { kind: 'maps'; list: RuleListKind }
   /** `disabled: true` in a killer's file. */
   | { kind: 'killer_disabled' }
   /** What `pool.yaml` leaves out: `added` came back into the pool, `removed` left it. */
@@ -65,7 +67,7 @@ export interface AuthoredChange {
   /** `changed`: a list with other entries, or a limit with another value. */
   change: 'added' | 'removed' | 'changed';
   rule: AuthoredRule;
-  /** For whitelists, map lists, assignments and the pool: what was added and removed. */
+  /** For whitelists, map lists (also blacklists), assignments and the pool: what was added and removed. */
   entries?: { added: string[]; removed: string[] };
   /** For limits. `null`: the file sets none. */
   values?: { before: number | null; after: number | null };
@@ -164,23 +166,35 @@ function killerFileChanges(context: Context, slug: string): FileChange[] {
     changes.push({ change: turnedOff ? 'added' : 'removed', rule: { kind: 'killer_disabled' }, impact: availabilityImpact(context, [slug]) });
   }
 
-  if (was.mapsRestricted || now.mapsRestricted) {
-    // A listed map that the pool or a hotfix takes away looks like one that is not listed.
-    const hidden = new Set([before, after].flatMap(({ pool, hotfix }) => [...pool.outOfPool.maps, ...(hotfix?.bannedMaps ?? [])]));
-    const listed = ({ mapsRestricted, maps }: CompiledKiller) => (mapsRestricted ? maps.allowed.filter((map) => !hidden.has(map)) : []);
-    const entries = listChange(listed(was), listed(now));
-    if (was.mapsRestricted !== now.mapsRestricted || entries.added.length + entries.removed.length > 0) {
-      const same = was.mapsRestricted === now.mapsRestricted;
-      const concerned = same ? [...entries.added, ...entries.removed] : Object.keys(context.catalog.maps);
-      changes.push({
-        change: same ? 'changed' : now.mapsRestricted ? 'added' : 'removed',
-        rule: { kind: 'maps' },
-        entries,
-        impact: entityImpact(context, now.status === 'allowed' ? [slug] : [], ['maps'], concerned),
-      });
-    }
+  const [listed, lists] = mapLists(context, was, now);
+  for (const list of ['whitelist', 'blacklist'] as const) {
+    const [old, next] = [listed, lists].map((mapList) => (mapList?.list === list ? mapList.slugs : undefined));
+    if (!old && !next) continue;
+    const entries = listChange(old ?? [], next ?? []);
+    const moved = [...entries.added, ...entries.removed];
+    // An empty blacklist restricts nothing; an empty whitelist does.
+    if (moved.length === 0 && (list === 'blacklist' || (old && next))) continue;
+    changes.push({
+      change: old && next ? 'changed' : next ? 'added' : 'removed',
+      rule: { kind: 'maps', list },
+      entries,
+      // A whitelist that appears or goes away concerns every map.
+      impact: entityImpact(context, now.status === 'allowed' ? [slug] : [], ['maps'], list === 'blacklist' || (old && next) ? moved : Object.keys(context.catalog.maps)),
+    });
   }
   return changes;
+}
+
+/** The lists of maps in both versions of a killer's file. */
+function mapLists({ before, after }: Context, was: CompiledKiller, now: CompiledKiller): (MapList | undefined)[] {
+  if ([was, now].every(({ mapsRestricted, mapList }) => mapList || !mapsRestricted)) return [was.mapList, now.mapList];
+  // An older version records only what its list came to, where a listed map that the pool or a hotfix
+  // takes away looks like one that is not listed. Such maps are left out of the comparison.
+  const hidden = new Set([before, after].flatMap(({ pool, hotfix }) => [...pool.outOfPool.maps, ...(hotfix?.bannedMaps ?? [])]));
+  return [was, now].map(({ mapsRestricted, mapList, maps }) => {
+    const list = mapList ?? (mapsRestricted ? { list: 'whitelist' as const, slugs: maps.allowed } : undefined);
+    return list && { ...list, slugs: list.slugs.filter((slug) => !hidden.has(slug)) };
+  });
 }
 
 /** Without provenance, a killer that a hotfix disables counts as disabled by the hotfix alone. */

@@ -71,6 +71,42 @@ describe('@rbd/mcp', () => {
     expect(diffTool.description).toContain(LOCAL_MCP_PROFILE.baseline);
   });
 
+  it('edits and reports whitelists and blacklists of maps', async () => {
+    const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+    const call = async (name: string, args: unknown) => {
+      const { result } = await rpc(workspace, 'tools/call', { name, arguments: args });
+      return result.isError ? { error: result.content[0].text as string } : JSON.parse(result.content[0].text);
+    };
+    const maps = async () => (await call('explain_killer_rules', { killerSlug: 'the_nurse', category: 'maps' })).maps;
+    const slugs = (list: { slug: string }[]) => list.map(({ slug }) => slug);
+    expect((await call('workspace_status', {})).ruleset.pool.mapList).toBeNull();
+    expect(await maps()).toMatchObject({ restricted: false, list: null, banned: [] });
+
+    const whitelist = ['coal_tower_1', 'dead_dawg_saloon', 'family_residence'];
+    expect(await call('mutate_pool', { maps: { whitelist } })).toMatchObject({ ok: true, changedFiles: ['pool.yaml'] });
+    expect((await call('workspace_status', {})).ruleset.pool).toMatchObject({ mapList: { list: 'whitelist', slugs: whitelist }, disabled: { maps: [] } });
+    expect(await call('mutate_killer_settings', { killerSlug: 'the_nurse', maps: { blacklist: ['family_residence'] } })).toMatchObject({ ok: true });
+    const blacklisted = await maps();
+    expect(blacklisted).toMatchObject({ restricted: true, list: { kind: 'blacklist', maps: [{ slug: 'family_residence' }] } });
+    expect(slugs(blacklisted.allowed)).toEqual(['coal_tower_1', 'dead_dawg_saloon']);
+    expect(slugs(blacklisted.banned)).toEqual(['family_residence']);
+
+    await call('mutate_killer_settings', { killerSlug: 'the_nurse', maps: { whitelist: ['coal_tower_1'] } });
+    expect(await maps()).toMatchObject({ list: { kind: 'whitelist' }, allowed: [{ slug: 'coal_tower_1' }] });
+    await call('mutate_killer_settings', { killerSlug: 'the_nurse', maps: [] });
+    expect(await maps()).toMatchObject({ restricted: false, list: null });
+
+    expect(await call('mutate_pool', { maps: { blacklist: ['coal_tower_1'] } })).toMatchObject({ ok: true });
+    expect((await call('workspace_status', {})).ruleset.pool).toMatchObject({ mapList: { list: 'blacklist' }, disabled: { maps: ['coal_tower_1'] } });
+    expect(await call('mutate_pool', { maps: null })).toMatchObject({ ok: true });
+    expect((await call('workspace_status', {})).ruleset.pool.mapList).toBeNull();
+
+    const before = workspace.files();
+    const both = await rpc(workspace, 'tools/call', { name: 'mutate_pool', arguments: { maps: { whitelist: [], blacklist: [] } } });
+    expect(both.error ?? both.result.isError).toBeTruthy();
+    expect(workspace.files()).toEqual(before);
+  });
+
   it('hides and refuses mutations for a read-only profile', async () => {
     const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
     const init = await rpc(workspace, 'initialize', { protocolVersion: '2025-06-18' }, READ_ONLY);

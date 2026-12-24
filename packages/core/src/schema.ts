@@ -203,6 +203,14 @@ export const manifestSchema = z
   })
   .strict();
 
+/** `maps` in pool.yaml and killer files. The parser reports a block with both lists. */
+const mapListBlock = z
+  .object({
+    whitelist: slugList.optional(),
+    blacklist: slugList.optional(),
+  })
+  .strict();
+
 export const poolSchema = z
   .object({
     /** Catalog content added after this version stays out of the pool unless it is included. */
@@ -216,6 +224,8 @@ export const poolSchema = z
     disabled_addons: slugList.optional(),
     disabled_offerings: slugList.optional(),
     disabled_maps: slugList.optional(),
+    /** The only maps in the pool, or the maps out of it (the same as `disabled_maps`). */
+    maps: mapListBlock.optional(),
     include_killers: slugList.optional(),
     include_perks: slugList.optional(),
     include_items: slugList.optional(),
@@ -285,7 +295,8 @@ export const killerSchema = z
     disabled: z.boolean().optional(),
     anti_facecamp_permitted: z.boolean().optional(),
     notes: localizedNotesSchema.optional(),
-    maps: slugList.optional(),
+    /** A plain list is a whitelist, except that an empty one allows every map. */
+    maps: z.union([slugList, mapListBlock]).optional(),
     team_constraints: teamConstraints.optional(),
     // Shorthands for the matching `killer.*` keys, usable while `killer` is a plain slug.
     power_addons: addonRuleBlock.optional(),
@@ -328,4 +339,5 @@ export type TeamConstraintsDoc = z.infer<typeof teamConstraints>;
 export type SurvivorRulesDoc = z.infer<typeof survivorRules>;
 export type KillerRulesDoc = z.infer<typeof killerRules>;
 export type RuleBlockDoc = z.infer<typeof addonRuleBlock>;
+export type MapListDoc = z.infer<typeof mapListBlock>;
 export type ComboDoc = z.infer<typeof combo>;

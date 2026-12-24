@@ -21,6 +21,7 @@ import {
 } from './paths.js';
 import { canonicalizePerkRefs } from './perk-refs.js';
 import { compareCatalogVersions, knownCatalogVersions, lockCatalog } from './catalog-lock.js';
+import { poolMapList } from './map-list.js';
 import { type ResolvedPool, resolvePool } from './pool.js';
 import {
   type AssignmentDoc,
@@ -427,6 +428,7 @@ class WorkspaceParser {
       if (pool) {
         this.#checkPool(pool);
         this.#pool = resolvePool(this.catalog, pool.data, pool.source);
+        this.#checkPoolWhitelist(pool);
       }
     }
     if (checkBudget()) {
@@ -701,7 +703,7 @@ class WorkspaceParser {
     }
     const scope = killerScope(doc);
     if (!this.#diagnostics.isFileErrorTruncated(source.file)) {
-      if (this.#checkReferences(source, ['maps'], 'map', data.maps)) return { doc, scope };
+      if (this.#checkMapList(source, data.maps, 'every map for this killer')) return { doc, scope };
       this.#checkScope(scope, { killerSlug: slug });
     }
     return { doc, scope };
@@ -835,7 +837,8 @@ class WorkspaceParser {
     }
   }
 
-  #checkPool({ data, source }: SourceDoc<PoolDoc>): void {
+  #checkPool(pool: SourceDoc<PoolDoc>): void {
+    const { data, source } = pool;
     const selected = data.selected_from_catalog;
     if (
       selected !== undefined &&
@@ -868,6 +871,69 @@ class WorkspaceParser {
         this.#report('error', 'conflicting_rule', source, source.locate([`include_${category}`, index]), `"${slug}" is both included and listed in disabled_${category}; keep only one.`);
       }
     }
+    this.#checkPoolMaps(pool);
+  }
+
+  /** Checks `maps` in pool.yaml or a killer file. Returns `true` when the file's error cap was exceeded. */
+  #checkMapList(source: YamlSource, maps: KillerDoc['maps'], prohibited: string): boolean {
+    if (!maps) return false;
+    if (Array.isArray(maps)) return this.#checkReferences(source, ['maps'], 'map', maps);
+    if (maps.whitelist && maps.blacklist) {
+      if (!this.#diagnostics.canEmitError(source.file)) {
+        this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+        return true;
+      }
+      this.#report('error', 'conflicting_rule', source, source.locateKey(['maps'], 'whitelist'), 'maps has both a blacklist and a whitelist. Keep only one.');
+    }
+    if (this.#checkReferences(source, ['maps', 'blacklist'], 'map', maps.blacklist)) return true;
+    if (this.#checkReferences(source, ['maps', 'whitelist'], 'map', maps.whitelist)) return true;
+    if (maps.whitelist?.length === 0) {
+      this.#warn(source, ['maps', 'whitelist'], 'empty_whitelist', `The maps whitelist is empty, so it prohibits ${prohibited}. Confirm that this is intended.`);
+    }
+    return false;
+  }
+
+  /** `maps` of pool.yaml against the other map lists there. */
+  #checkPoolMaps({ data, source }: SourceDoc<PoolDoc>): void {
+    if (this.#checkMapList(source, data.maps, 'every map of the pool')) return;
+    const { whitelist, blacklist } = data.maps ?? {};
+    const problems: [ValidationDiagnostic['code'], { line: number; column: number }, string][] = [];
+    if (data.disabled_maps?.length && (whitelist || blacklist)) {
+      problems.push(
+        whitelist
+          ? ['conflicting_rule', source.locateKey([], 'disabled_maps'), '"disabled_maps" and "maps.whitelist" both decide which maps are in the pool; keep only one. A map that is not on the whitelist is already out of the pool.']
+          : ['duplicate_definition', source.locateKey([], 'disabled_maps'), '"disabled_maps" and "maps.blacklist" define the same rule; keep only one.'],
+      );
+    }
+    (data.include_maps ?? []).forEach((slug, index) => {
+      const at = () => source.locate(['include_maps', index]);
+      if (blacklist?.includes(slug)) problems.push(['conflicting_rule', at(), `"${slug}" is both included and listed in maps.blacklist; keep only one.`]);
+      else if (whitelist && !whitelist.includes(slug)) {
+        problems.push(['conflicting_rule', at(), `"${slug}" is included but not listed in maps.whitelist, which keeps it out of the pool; list it there or remove the inclusion.`]);
+      }
+    });
+    for (const [code, position, message] of problems) {
+      if (!this.#diagnostics.canEmitError(source.file)) {
+        this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+        return;
+      }
+      this.#report('error', code, source, position, message);
+    }
+  }
+
+  /** The pool's own whitelist does not adopt anything, so a listed map can still be left out by a cutoff. */
+  #checkPoolWhitelist({ data, source }: SourceDoc<PoolDoc>): void {
+    const mapList = poolMapList(data);
+    if (mapList?.list !== 'whitelist') return;
+    mapList.slugs.forEach((slug, index) => {
+      const removed = this.#pool.removed.maps.get(slug);
+      if (!removed) return;
+      if (!this.#diagnostics.canEmitWarning(source.file)) {
+        this.#diagnostics.recordOmittedWarnings(source.file, 1);
+        return;
+      }
+      this.#report('warning', 'out_of_pool_reference', source, source.locate([...mapList.path, index]), `Map "${slug}" is on the maps whitelist, but a cutoff keeps it out of the pool (${removed.reason}). Add it to include_maps to adopt it.`, [], subjectOf('map', slug));
+    });
   }
 
   #checkAssignment(

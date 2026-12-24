@@ -49,6 +49,26 @@ For example, if General blacklists only Adrenaline and Unbreakable, Bond passes 
 
 The same reasoning applies to a group restriction such as a ban on a rarity of add-ons. To permit one add-on covered by that ban, record the exception on the rarity ban itself. Including the add-on on another list cannot lift the ban.
 
+### Maps
+
+Maps follow the same choice of list, in two places only: the Pool and each killer. General and Group rules do not restrict maps.
+
+| List | In the Pool | For one killer |
+| --- | --- | --- |
+| Blacklist | The listed maps are out of the pool | The listed maps are banned |
+| Whitelist | Only the listed maps can be in the pool | Only the listed maps are allowed |
+| Empty blacklist, or no list | Restricts nothing | Restricts nothing |
+| Empty whitelist | No map is in the pool (warning) | Every map is banned (warning) |
+
+- **The Pool comes first.** A map outside the pool cannot be played with any killer, even if that killer’s whitelist names it or its blacklist does not.
+- **A Pool whitelist does not adopt newer maps.** A listed map that a cutoff leaves out also needs a Pool exception.
+- An emergency hotfix ban on a map overrides both lists.
+- Neither list takes exceptions. Change the list itself.
+
+For example, the Pool whitelists Coal Tower, Blood Lodge and Family Residence, and The Nurse blacklists Blood Lodge. The Nurse is played on Coal Tower or Family Residence, and every other killer on any of the three.
+
+An older killer file may write its whitelist as a plain list. An *empty* plain list allows every map, so use an empty whitelist block to ban them all.
+
 ## Managing exceptions
 
 **Record an exception on the restriction it changes.** A reviewer reading that restriction should be able to see everyone it affects and every exception to it.
@@ -127,6 +147,8 @@ Start with **newly allowed content**. For each affected matchup, compare the pre
 | A whitelist includes content banned at another scope | **Warning.** The ban remains in force. Check whether an exception was intended. |
 | An exception leaves another prohibition in force | **Warning.** The entry remains prohibited. Review the other restrictions. |
 | A whitelist is empty | **Warning.** Confirm that the organizer intends to prohibit the entire category. |
+| One file has both a whitelist and a blacklist of maps | **Error.** Keep the list that states the intent more clearly. |
+| The Pool whitelists a map that a cutoff leaves out | **Warning.** The map remains out of pool. Add a Pool exception to adopt it. |
 | Lists of several scopes leave nothing to choose from | **Warning.** Each list is reasonable alone, but together they prohibit the category. Align the lists or record exceptions. |
 | A killer is in two groups of an exclusive set | **Error.** Remove the killer from one of them. |
 | A Group or Per-killer team limit is looser than a limit that also applies | **Warning.** The stricter limit holds. Remove the looser value or change the stricter one. |
