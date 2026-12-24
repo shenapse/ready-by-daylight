@@ -26,6 +26,7 @@ export interface DraftController {
   conflict: boolean;
   /** Edits that could not be applied again to the newer version. */
   failed: RebasedDraft['failed'];
+  dismissFailed: () => void;
   /** Runs one edit; an edit that is not possible is reported and changes nothing. */
   apply: (label: string, mutate: FileMutation) => boolean;
   undo: () => void;
@@ -88,7 +89,11 @@ export function useProjectDraft(
 
   const apply = useCallback<DraftController['apply']>(
     (label, mutate) => {
-      if (!latest.current || working.current) return false;
+      if (!latest.current) return false;
+      if (working.current) {
+        showToast(t('studio.edit.busy'));
+        return false;
+      }
       try {
         const next = applyEdit(latest.current, { label, mutate });
         if (next === latest.current) showToast(t('studio.edit.noChange'));
@@ -158,7 +163,8 @@ export function useProjectDraft(
     [during, projectId, replace, onReload],
   );
 
+  const dismissFailed = useCallback(() => setFailed([]), []);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
-  return { draft, dirty, loadError, busy, conflict: dirty && (outdated || refused), failed, apply, undo, discard, save, rebase, retry };
+  return { draft, dirty, loadError, busy, conflict: dirty && (outdated || refused), failed, dismissFailed, apply, undo, discard, save, rebase, retry };
 }

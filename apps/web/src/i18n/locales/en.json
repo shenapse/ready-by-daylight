@@ -1195,6 +1195,8 @@
   "studio.edit.rebaseFailed": "Changes that no longer fit the newest files: {{count}}",
   "studio.edit.invalid": "The draft has errors",
   "studio.edit.invalidNote": "The unsaved draft of revision #{{newest}} has {{count}} error(s), so this page shows the last state of #{{shown}} without any. Undo the last change or correct it.",
+  "studio.edit.invalidBar": "The draft has {{count}} error(s). The page shows the last state without any, so further edits may not appear until they are corrected or undone.",
+  "studio.edit.busy": "The draft is being saved or updated. Try again in a moment.",
   "studio.edit.apply": "Apply",
   "studio.edit.applyChanges": "Apply to draft",
   "studio.edit.choose": "Choose…",

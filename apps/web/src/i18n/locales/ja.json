@@ -1195,6 +1195,8 @@
   "studio.edit.rebaseFailed": "最新のファイルに適用できなかった変更：{{count}} 件",
   "studio.edit.invalid": "下書きにエラーがあります",
   "studio.edit.invalidNote": "リビジョン #{{newest}} の未保存の下書きにエラーが {{count}} 件あるため、このページには #{{shown}} のエラーのない直前の状態を表示しています。直前の変更を元に戻すか、修正してください。",
+  "studio.edit.invalidBar": "下書きにエラーが {{count}} 件あります。画面にはエラーのない直前の状態を表示しているため、修正するか元に戻すまで、以降の変更が表示に反映されないことがあります。",
+  "studio.edit.busy": "下書きを保存または更新しています。少し待ってからもう一度お試しください。",
   "studio.edit.apply": "適用",
   "studio.edit.applyChanges": "下書きに適用",
   "studio.edit.choose": "選択…",

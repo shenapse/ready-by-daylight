@@ -544,7 +544,7 @@ describe('the preview in Edit Mode', () => {
 });
 
 describe('the draft toolbar', () => {
-  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean } = {}) => {
+  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean; errors?: number } = {}) => {
     const draft = edit(createDraft(base, 7), banPerk(first));
     const controller: DraftController = {
       draft,
@@ -553,6 +553,7 @@ describe('the draft toolbar', () => {
       busy: null,
       conflict: false,
       failed: [],
+      dismissFailed: nothing,
       apply: () => true,
       undo: nothing,
       discard: nothing,
@@ -582,6 +583,11 @@ describe('the draft toolbar', () => {
     for (const key of ['studio.edit.conflict', 'studio.edit.rebase', 'studio.edit.download', 'studio.edit.discard']) expect(html).toContain(text(key));
     expect(html).toContain('Create group X');
     expect(saveButton(html)).toContain('disabled=""');
+  });
+
+  it('says on every tab that the page does not show a draft with errors', () => {
+    expect(bar({}, { errors: 2 })).toContain(text('studio.edit.invalidBar', { count: 2 }));
+    expect(bar({})).not.toContain('role="alert"');
   });
 
   it('reminds of unsaved edits outside Edit Mode, and keeps them reachable once editing is refused', () => {

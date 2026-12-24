@@ -327,6 +327,8 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
           editing={wantsEdit && editable}
           editable={editable}
           onEdit={() => go.select({ edit: 1, snapshot: undefined })}
+          errors={shownDraft?.sourceSnapshot?.errorCount}
+          onErrors={() => go.select({ tab: 'health', mode: undefined })}
         />
       }
       loading={loading}

@@ -1,11 +1,12 @@
 import React from 'react';
 import { packBundleZip } from '@rbd/core';
-import { Download, FilePenLine, GitMerge, Lock, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
+import { AlertTriangle, Download, FilePenLine, GitMerge, Lock, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { draftFiles } from '../../../lib/projectDraft';
 import type { EditBlocker } from '../../../lib/projects';
 import type { DraftController } from '../../../lib/useProjectDraft';
 import { Badge, Button, Loading, Notice } from '../../ui';
+import { RemoveButton } from './fields';
 
 /** Why the files cannot be edited here. */
 export function EditBlocked({ blocker }: { blocker: EditBlocker }): React.JSX.Element {
@@ -25,12 +26,15 @@ export interface EditBarProps {
   /** Unsaved edits can go on being edited. */
   editable: boolean;
   onEdit: () => void;
+  /** Errors in the draft; the page then shows an earlier state, on every tab. */
+  errors?: number;
+  onErrors?: () => void;
 }
 
 /** The state of the draft, always in view while there is something to edit or save. */
-export function EditBar({ controller, fileName, editing, editable, onEdit }: EditBarProps): React.JSX.Element | null {
+export function EditBar({ controller, fileName, editing, editable, onEdit, errors = 0, onErrors }: EditBarProps): React.JSX.Element | null {
   const { t } = useI18n();
-  const { draft, dirty, loadError, busy, conflict, failed, undo, discard, save, rebase, retry } = controller;
+  const { draft, dirty, loadError, busy, conflict, failed, dismissFailed, undo, discard, save, rebase, retry } = controller;
   if (!editing && !dirty) return null;
   if (!draft) {
     return loadError ? (
@@ -72,9 +76,19 @@ export function EditBar({ controller, fileName, editing, editable, onEdit }: Edi
           </div>
         </div>
       )}
+      {errors > 0 && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-100">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+          <p className="min-w-0 flex-1 basis-48">{t('studio.edit.invalidBar', { count: errors })}</p>
+          {onErrors && <Button onClick={onErrors}>{t('studio.source.show')}</Button>}
+        </div>
+      )}
       {failed.length > 0 && (
         <div role="alert" className="max-h-32 space-y-1 overflow-y-auto text-xs text-amber-100">
-          <p className="font-bold">{t('studio.edit.rebaseFailed', { count: failed.length })}</p>
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-bold">{t('studio.edit.rebaseFailed', { count: failed.length })}</p>
+            <RemoveButton label={t('common.close')} onClick={dismissFailed} />
+          </div>
           <ul className="list-disc space-y-0.5 pl-4">
             {failed.map(({ label, reason }, index) => (
               <li key={index}>
