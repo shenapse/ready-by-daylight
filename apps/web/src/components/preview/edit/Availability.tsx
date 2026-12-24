@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { type CompiledKiller, mutateKillerSettings, mutatePoolEntries } from '@rbd/core';
+import type { CompiledKiller } from '@rbd/core';
 import { Ban, CircleCheck, CircleMinus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { isInPool, poolEntry, poolPatch, poolReasoned, poolState } from '../../../lib/ruleEditing';
@@ -25,12 +25,12 @@ export function KillerAvailability({ killer }: { killer: CompiledKiller }): Reac
   const reasoned = poolReasoned(ruleset, 'killers', slug);
   // `null` takes the setting out again, so that lifting a new ban leaves no trace in the file.
   const setBanned = (banned: boolean) =>
-    editing.apply(t(banned ? 'studio.edit.did.killerBan' : 'studio.edit.did.killerUnban', { name }), (files) =>
-      mutateKillerSettings(files, slug, { disabled: banned || null }, editing.catalog),
-    );
+    editing.apply(t(banned ? 'studio.edit.did.killerBan' : 'studio.edit.did.killerUnban', { name }), [
+      { op: 'killerSettings', args: { killerSlug: slug, disabled: banned || null } },
+    ]);
   const setInPool = (joins: boolean) => {
     const action = joins ? poolEntry(pool) : 'disable';
-    return editing.apply(t(`studio.edit.did.pool.${action}`, { name }), (files) => mutatePoolEntries(files, poolPatch('killers', slug, action), editing.catalog));
+    return editing.apply(t(`studio.edit.did.pool.${action}`, { name }), [{ op: 'poolEntries', args: poolPatch('killers', slug, action) }]);
   };
   return (
     <div className="space-y-2">

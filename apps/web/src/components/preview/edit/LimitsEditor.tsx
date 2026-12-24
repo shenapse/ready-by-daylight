@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ITEM_TYPES } from '@rbd/catalog';
-import { type MutationScope, mutateTeamConstraints } from '@rbd/core';
+import type { MutationScope } from '@rbd/core';
 import { AlertTriangle } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sameScope } from '../../../lib/draftChanges';
@@ -29,9 +29,9 @@ function LimitRow({ scope, limit, onSet, onCancel }: { scope: MutationScope; lim
     value === 0 ? `0 (${t('explorer.constraints.notAllowed')})` : value === TEAM ? `${TEAM} (${t('explorer.constraints.noLimit')})` : String(value);
   const set = (value: number | null) => {
     const what = value === null ? t('studio.edit.limit.unset') : text(value);
-    const done = editing.apply(t('studio.edit.did.limit', { name: label, value: what, scope: scopeLabel(scope) }), (files) =>
-      mutateTeamConstraints(files, { scope, patch: limitPatch(limit, value) }, editing.catalog),
-    );
+    const done = editing.apply(t('studio.edit.did.limit', { name: label, value: what, scope: scopeLabel(scope) }), [
+      { op: 'teamConstraints', args: { scope, patch: limitPatch(limit, value) } },
+    ]);
     if (done) onSet?.();
   };
   const isPerk = limit.limit === 'perk_repetition';

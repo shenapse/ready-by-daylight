@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GENERAL_PATH, groupPath, killerPath, mutateReason, POOL_PATH, type ReasonedEntry, reasonKey, type ReasonScope, TEXT_LIMITS } from '@rbd/core';
+import { GENERAL_PATH, groupPath, killerPath, POOL_PATH, type ReasonedEntry, reasonKey, type ReasonScope, TEXT_LIMITS } from '@rbd/core';
 import { MessageSquarePlus, Pencil } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { inputClass } from '../../ui';
@@ -31,9 +31,9 @@ export function ReasonEditor({ scope, entry, name, compact = false }: { scope: R
   // A killer's own ban is in the file of the same name.
   const where = entry.kind === 'killer' ? name : t('studio.edit.reason.where', { name, scope: scopeLabel(scope) });
   const write = (next: string | null) =>
-    editing.apply(t(next === null ? 'studio.edit.did.reasonRemove' : 'studio.edit.did.reason', { name: where }), (files) =>
-      mutateReason(files, { scope, entry, reason: next }, editing.catalog),
-    );
+    editing.apply(t(next === null ? 'studio.edit.did.reasonRemove' : 'studio.edit.did.reason', { name: where }), [
+      { op: 'reason', args: { scope, entry, reason: next } },
+    ]);
   const label = t(reason === undefined ? 'studio.edit.reason.add' : 'studio.edit.reason.change');
   const Icon = reason === undefined ? MessageSquarePlus : Pencil;
   return (

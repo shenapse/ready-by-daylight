@@ -16,6 +16,7 @@ import {
   YAMLSeq,
 } from 'yaml';
 import { isRealDate, TEXT_LIMITS } from './schema.js';
+import { lockCatalog } from './catalog-lock.js';
 import type { RuledCategory } from './compare-targets.js';
 import { checkEntity, type EntityKind, entityLabel } from './entities.js';
 import {
@@ -412,6 +413,17 @@ export function mutateKillerGroups(
   });
 }
 
+function writtenCatalogVersion(files: BalancingFileMap): string | undefined {
+  const manifest = parseDocument(files[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
+  return typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+}
+
+/** The catalog as the files are locked to it, or all of it when they name no version that it knows. */
+export function catalogOfFiles(files: BalancingFileMap, catalog: GameCatalog = getCatalog()): GameCatalog {
+  const version = writtenCatalogVersion(normalizeFileMap(files));
+  return (version !== undefined && lockCatalog(catalog, version)) || catalog;
+}
+
 /**
  * Locks the workspace to another catalog version. The pool keeps its selection: content that the new
  * catalog adds stays out of the pool until it is included.
@@ -429,8 +441,7 @@ export function mutateCatalogVersion(
     );
   }
   const normalized = normalizeFileMap(files);
-  const manifest = parseDocument(normalized[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
-  const previous = typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+  const previous = writtenCatalogVersion(normalized);
   const pool = parseDocument(normalized[POOL_PATH] ?? '').toJS() as { selected_from_catalog?: unknown } | null;
   let next = normalized;
   if (previous && previous !== version && pool?.selected_from_catalog === undefined) {

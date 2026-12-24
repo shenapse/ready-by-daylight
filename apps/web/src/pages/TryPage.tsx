@@ -17,6 +17,7 @@ import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { downloadZip } from '../lib/download';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
+import { runOperations } from '../lib/draftOperations';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
 import { type CompareSelection, GENERAL_ONLY, entityPlace, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
@@ -133,7 +134,7 @@ export function TryPage(): React.JSX.Element {
     () => ({
       catalog: (catalogVersion !== undefined && lockCatalog(getCatalog(), catalogVersion)) || getCatalog(),
       apply,
-      compile: (mutate) => (latest.current && compileDraft(TRIAL_PROJECT, mutate(draftFiles(latest.current.draft))).ruleset) ?? null,
+      compile: (operations) => (latest.current && compileDraft(TRIAL_PROJECT, runOperations(draftFiles(latest.current.draft), operations)).ruleset) ?? null,
       reasons,
       pending,
       changes,

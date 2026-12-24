@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { type LocalizedText, resolveLocalizedText } from '@rbd/catalog';
-import { type MutationScope, mutateGeneralNotes, mutateGroup, mutateKillerSettings, TEXT_LIMITS } from '@rbd/core';
+import { type MutationScope, TEXT_LIMITS } from '@rbd/core';
 import { NotebookPen, Plus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sameScope } from '../../../lib/draftChanges';
-import type { FileMutation } from '../../../lib/projectDraft';
+import type { DraftOperation } from '../../../lib/draftOperations';
 import { cleanText, rulesOfScope, sameText } from '../../../lib/ruleEditing';
 import { CollapsibleNotes } from '../../CollapsibleNotes';
 import { Button } from '../../ui';
@@ -24,13 +24,13 @@ export function NotesEditor({ scope }: { scope: MutationScope }): React.JSX.Elem
   const shown = resolveLocalizedText(notes, gameLocale);
   const name = scopeLabel(scope);
   const write = (next: LocalizedText | null) => {
-    const mutate: FileMutation = (files) =>
+    const operation: DraftOperation =
       scope.kind === 'general'
-        ? mutateGeneralNotes(files, next, editing.catalog)
+        ? { op: 'generalNotes', args: { notes: next } }
         : scope.kind === 'group'
-          ? mutateGroup(files, { groupSlug: scope.groupSlug, action: 'update', notes: next }, editing.catalog)
-          : mutateKillerSettings(files, scope.killerSlug, { notes: next }, editing.catalog);
-    editing.apply(t(next === null ? 'studio.edit.did.notesRemove' : 'studio.edit.did.notes', { name }), mutate);
+          ? { op: 'group', args: { groupSlug: scope.groupSlug, action: 'update', notes: next } }
+          : { op: 'killerSettings', args: { killerSlug: scope.killerSlug, notes: next } };
+    editing.apply(t(next === null ? 'studio.edit.did.notesRemove' : 'studio.edit.did.notes', { name }), [operation]);
   };
   return (
     <div className="space-y-2">

@@ -9,7 +9,7 @@ import {
   type RuledCategory,
 } from '@rbd/core';
 import type { DraftChange, EntryReasons } from '../../lib/draftChanges';
-import type { FileMutation } from '../../lib/projectDraft';
+import type { DraftOperation } from '../../lib/draftOperations';
 import {
   type ChangeIndex,
   indexChanges,
@@ -40,9 +40,9 @@ export interface PreviewEditing {
   /** The game data the ruleset is locked to: only what it knows can be added. */
   catalog: GameCatalog;
   /** Runs one named edit of the files; `false` when it was refused, which has been reported. */
-  apply: (label: string, mutate: FileMutation) => boolean;
+  apply: (label: string, operations: readonly DraftOperation[]) => boolean;
   /** The ruleset the draft would become with an edit; `null` when it would have errors. Throws like the edit itself. */
-  compile: (mutate: FileMutation) => CompiledRuleset | null;
+  compile: (operations: readonly DraftOperation[]) => CompiledRuleset | null;
   /** The reasons that the draft's files give for their bans. */
   reasons: EntryReasons;
   /** What forms hold that is not in the draft yet. */

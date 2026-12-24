@@ -91,7 +91,7 @@ export function RuleListForm({
       onApply={(next) =>
         editing.apply(
           t('studio.edit.did.list', { category: categoryLabel(t, category), mode: t(`studio.edit.list.mode.${next.list ?? 'none'}`), scope: scopeLabel(scope) }),
-          ruleListEdit(scope, category, current, next, editing.catalog),
+          ruleListEdit(scope, category, current, next),
         )
       }
     />
@@ -153,7 +153,7 @@ export function MapListForm({
       onApply={(next) =>
         editing.apply(
           t('studio.edit.did.list', { category: categoryLabel(t, 'maps'), mode: t(`studio.edit.list.mode.${next.list ?? 'none'}`), scope: scopeName }),
-          killerSlug === undefined ? poolMapListEdit(current, next, editing.catalog) : killerMapListEdit(killerSlug, current, next, editing.catalog),
+          killerSlug === undefined ? poolMapListEdit(current, next, editing.catalog) : killerMapListEdit(killerSlug, current, next),
         )
       }
     />

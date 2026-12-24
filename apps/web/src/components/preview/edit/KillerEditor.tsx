@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { type CompiledKiller, type KillerSettingsPatch, mutateKillerGroups, mutateKillerSettings, type RuleListKind } from '@rbd/core';
+import type { CompiledKiller, KillerSettingsPatch, RuleListKind } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import type { DraftChange } from '../../../lib/draftChanges';
@@ -23,7 +23,7 @@ export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): Reac
   if (!editing) return null;
   const slug = killer.killerSlug;
   const name = killerName(slug);
-  const set = (label: string, patch: KillerSettingsPatch) => editing.apply(label, (files) => mutateKillerSettings(files, slug, patch, editing.catalog));
+  const set = (label: string, patch: KillerSettingsPatch) => editing.apply(label, [{ op: 'killerSettings', args: { killerSlug: slug, ...patch } }]);
   const groups = killer.groupSlugs ?? [];
   const mine = (kind: DraftChange['subject']['kind']) => ({ scope, subject }: DraftChange) =>
     scope.kind === 'killer' && scope.killerSlug === slug && kind === subject.kind;
@@ -40,9 +40,9 @@ export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): Reac
                   pressed={member}
                   onClick={() =>
                     member
-                      ? editing.apply(t('studio.edit.did.member.remove', { killer: name, group: groupName(group.slug) }), (files) =>
-                          mutateKillerGroups(files, slug, { remove: [group.slug] }, editing.catalog),
-                        )
+                      ? editing.apply(t('studio.edit.did.member.remove', { killer: name, group: groupName(group.slug) }), [
+                          { op: 'killerGroups', args: { killerSlug: slug, remove: [group.slug] } },
+                        ])
                       : void edits.joinGroup(slug, group.slug)
                   }
                 >
@@ -80,9 +80,9 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
   const { list, slugs: maps } = mapListState(killer.mapList);
   const blacklist = list === 'blacklist';
   const change = (what: 'allow' | 'ban', map: string) =>
-    editing?.apply(t(`studio.edit.did.map.${what}`, { name, map: nameOf('maps', map) }), (files) =>
-      mutateKillerSettings(files, slug, what === 'allow' ? { addMaps: [map] } : { removeMaps: [map] }, editing.catalog),
-    );
+    editing?.apply(t(`studio.edit.did.map.${what}`, { name, map: nameOf('maps', map) }), [
+      { op: 'killerSettings', args: { killerSlug: slug, ...(what === 'allow' ? { addMaps: [map] } : { removeMaps: [map] }) } },
+    ]);
   return (
     <>
       <Unsaved
@@ -117,7 +117,7 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
               onClick={() =>
                 void edits.killerMaps(
                   t('studio.edit.did.mapsAll', { name }),
-                  (files) => mutateKillerSettings(files, slug, { maps: null }, editing.catalog),
+                  [{ op: 'killerSettings', args: { killerSlug: slug, maps: null } }],
                   killer,
                   { body: t('studio.edit.confirm.maps.allNote', { count: maps.length }), confirm: t('studio.edit.mapsAll') },
                 )
@@ -174,7 +174,7 @@ function AddMaps({ killer, kind }: { killer: CompiledKiller; kind: RuleListKind 
       onAdd={(slugs) =>
         editing.apply(
           t(starts ? 'studio.edit.did.map.only' : kind === 'whitelist' ? 'studio.edit.did.map.allow' : 'studio.edit.did.map.ban', { name, map: names(slugs) }),
-          killerMapListEdit(killer.killerSlug, current, { list: kind, slugs: current.list === kind ? [...current.slugs, ...slugs] : slugs }, editing.catalog),
+          killerMapListEdit(killer.killerSlug, current, { list: kind, slugs: current.list === kind ? [...current.slugs, ...slugs] : slugs }),
         )
       }
     />

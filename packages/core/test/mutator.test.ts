@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  type BalancingFileMap,
   MutationError,
+  catalogOfFiles,
   mutateCatalogVersion,
   mutateComboRule,
   mutateEntityRule,
@@ -365,6 +367,15 @@ describe('mutateCatalogVersion', () => {
     expect(result['manifest.yaml']).toContain('catalog_version: "2026.12.2"');
     expect(result['pool.yaml']).toBe('selected_from_catalog: 2026.12.1\n');
     expect(() => mutateCatalogVersion(workspace(), '2031.1.1', versioned)).toThrow(/not available/);
+  });
+
+  it('decides which game data later edits know', () => {
+    const lithe = { ...catalog.perks.lithe!, catalogSince: '2026.12.2' };
+    const versioned = { ...catalog, version: '2026.12.2', versions: ['2026.12.1', '2026.12.2'], perks: { ...catalog.perks, lithe } };
+    const knows = (files: BalancingFileMap) => Object.hasOwn(catalogOfFiles(files, versioned).perks, 'lithe');
+    expect(knows(workspace())).toBe(false);
+    expect(knows(mutateCatalogVersion(workspace(), '2026.12.2', versioned))).toBe(true);
+    for (const manifest of ['', 'catalog_version: "2031.1.1"\n']) expect(catalogOfFiles({ 'manifest.yaml': manifest }, versioned)).toBe(versioned);
   });
 });
 

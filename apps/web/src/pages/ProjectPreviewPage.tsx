@@ -70,6 +70,7 @@ import {
   targetKey,
 } from '../lib/projectPreview';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
+import { runOperations } from '../lib/draftOperations';
 import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase } from '../lib/projectDraft';
 import { editBlocker } from '../lib/projects';
 import { useProjectDraft } from '../lib/useProjectDraft';
@@ -262,7 +263,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
     return {
       catalog: lockCatalog(getCatalog(), catalogVersion) ?? getCatalog(),
       apply,
-      compile: (mutate) => compileDraft(loadedProject, mutate(draftFiles(draft))).ruleset ?? null,
+      compile: (operations) => compileDraft(loadedProject, runOperations(draftFiles(draft), operations)).ruleset ?? null,
       reasons: reasonsIn(draftFiles(draft)),
       pending,
       changes,
