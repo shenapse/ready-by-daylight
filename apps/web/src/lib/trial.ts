@@ -1,5 +1,5 @@
 import { type BalancingFileMap, mutateManifest, SAFE_SLUG } from '@rbd/core';
-import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, isDirty, type ProjectDraft } from './projectDraft';
+import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, type FileMutation, isDirty, type ProjectDraft } from './projectDraft';
 import { slugFromName } from './projects';
 import { sampleStarterFiles } from './starters';
 import type { ProjectDetail, ProjectPreviewResponse } from './types';
@@ -83,6 +83,15 @@ function applyChanged(files: BalancingFileMap, changed: StoredStep['changed']): 
   return next;
 }
 
+/** What a stored edit did is known only as whole files, so it fits only files that nobody changed since. */
+const storedEdit =
+  (before: BalancingFileMap, changed: StoredStep['changed']): FileMutation =>
+  (files) => {
+    const stale = Object.keys(changed).find((path) => files[path] !== before[path]);
+    if (stale !== undefined) throw new Error(`Another edit changed ${stale} as well.`);
+    return applyChanged(files, changed);
+  };
+
 export function encodeTrial({ origin, draft }: Trial): string {
   let before = draft.base;
   const steps = draft.steps.map(({ label, files }) => {
@@ -116,9 +125,9 @@ export function decodeTrial(raw: string | null): Trial | null {
       draft: {
         ...createDraft(files, 1),
         steps: steps.map(({ label, changed }) => {
-          const after = applyChanged(files, changed);
-          files = after;
-          return { label, files: after, mutate: () => after };
+          const before = files;
+          files = applyChanged(before, changed);
+          return { label, files, mutate: storedEdit(before, changed) };
         }),
       },
     };

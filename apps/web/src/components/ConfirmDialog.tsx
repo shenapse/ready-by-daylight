@@ -1,6 +1,6 @@
-import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import { useDialog } from '../lib/useDialog';
+import { Dialog } from './Dialog';
 import { Button } from './ui';
 
 export interface ConfirmRequest {
@@ -53,50 +53,44 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }): Re
 
 const EFFECT_TONES = { bad: 'text-rose-200', good: 'text-emerald-200' } as const;
 
+/** What an action changes, one line each. */
+export function EffectList({ effects }: { effects: readonly ConfirmEffect[] }): React.JSX.Element | null {
+  if (effects.length === 0) return null;
+  return (
+    <ul className="space-y-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
+      {effects.map(({ text, tone }, index) => (
+        <li key={index} className={tone && EFFECT_TONES[tone]}>
+          {text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ConfirmDialog({ request, onAnswer }: { request: ConfirmRequest; onAnswer: (confirmed: boolean) => void }): React.JSX.Element {
   const { t } = useI18n();
   const { title, body, effects = [], confirm, danger = false } = request;
-  const id = useId();
-  const panel = useRef<HTMLDivElement>(null);
-  const cancel = useCallback(() => onAnswer(false), [onAnswer]);
-  // Pressing Enter right away must not confirm.
-  useDialog(panel, true, cancel, '[data-cancel]');
+  const cancel = () => onAnswer(false);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs" onClick={cancel}>
-      <div
-        ref={panel}
-        tabIndex={-1}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={`${id}-title`}
-        aria-describedby={`${id}-text`}
-        className="max-h-full w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-700 bg-[#111623] p-5 shadow-2xl focus:outline-none"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 id={`${id}-title`} className="wrap-anywhere text-base font-bold text-slate-100">
-          {title}
-        </h2>
-        <div id={`${id}-text`} className="space-y-3 text-sm leading-relaxed text-slate-300">
-          {body && <p>{body}</p>}
-          {effects.length > 0 && (
-            <ul className="space-y-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
-              {effects.map(({ text, tone }, index) => (
-                <li key={index} className={tone && EFFECT_TONES[tone]}>
-                  {text}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
+    <Dialog
+      role="alertdialog"
+      title={title}
+      onClose={cancel}
+      // Pressing Enter right away must not confirm.
+      initialFocus="[data-cancel]"
+      footer={
+        <>
           <Button data-cancel="" onClick={cancel}>
             {t('common.cancel')}
           </Button>
           <Button tone={danger ? 'danger' : 'primary'} onClick={() => onAnswer(true)}>
             {confirm}
           </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      {body && <p>{body}</p>}
+      <EffectList effects={effects} />
+    </Dialog>
   );
 }

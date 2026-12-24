@@ -7,7 +7,6 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { Diagnostics } from '../components/Diagnostics';
 import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import type { PreviewEditing, PreviewNavigation } from '../components/preview/context';
-import { useDraftNotice } from '../components/preview/edit/DraftNotice';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { SaveTrialDialog } from '../components/try/SaveTrialDialog';
 import { TrialBar } from '../components/try/TrialBar';
@@ -17,9 +16,11 @@ import { useI18n } from '../i18n';
 import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { downloadZip } from '../lib/download';
-import { applyEdit, compileDraft, createDraft, draftComparison, draftFiles, undoEdit } from '../lib/projectDraft';
+import { draftChanges } from '../lib/draftChanges';
+import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
 import { type CompareSelection, GENERAL_ONLY, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
+import { useDraftEdits } from '../lib/useDraftEdits';
 import {
   createTrial,
   hasTrialEdits,
@@ -116,32 +117,10 @@ export function TryPage(): React.JSX.Element {
 
   const confirm = useConfirm();
   const pending = usePendingInputs();
-  const { notice, announce, dismiss: dismissNotice } = useDraftNotice();
-  const apply = useCallback<PreviewEditing['apply']>(
-    (label, mutate) => {
-      const current = latest.current;
-      if (!current) return false;
-      try {
-        const next = applyEdit(current.draft, { label, mutate });
-        if (next === current.draft) showToast(t('studio.edit.noChange'));
-        else {
-          change({ ...current, draft: next });
-          announce(label);
-        }
-        return true;
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : String(error), 'error');
-        return false;
-      }
-    },
-    [announce, change, showToast, t],
-  );
-  const undo = () => {
-    const last = latest.current?.draft.steps.at(-1);
-    if (!latest.current || !last) return;
-    change({ ...latest.current, draft: undoEdit(latest.current.draft) });
-    announce(last.label, true);
-  };
+  const read = useCallback(() => latest.current?.draft ?? null, []);
+  const write = useCallback((next: ProjectDraft) => latest.current && change({ ...latest.current, draft: next }), [change]);
+  const { notice, dismissNotice, apply, undo, redo, takeBack } = useDraftEdits({ project: TRIAL_PROJECT, read, write });
+  const changes = useMemo(() => (preview && startRuleset ? draftChanges(startRuleset, preview.ruleset) : []), [preview, startRuleset]);
   const catalogVersion = preview?.ruleset.catalogVersion;
   const editing = useMemo<PreviewEditing>(
     () => ({
@@ -149,8 +128,10 @@ export function TryPage(): React.JSX.Element {
       apply,
       compile: (mutate) => (latest.current && compileDraft(TRIAL_PROJECT, mutate(draftFiles(latest.current.draft))).ruleset) ?? null,
       pending,
+      changes,
+      takeBack,
     }),
-    [catalogVersion, apply, pending],
+    [catalogVersion, apply, pending, changes, takeBack],
   );
 
   const go: PreviewNavigation = useMemo(() => {
@@ -242,6 +223,9 @@ export function TryPage(): React.JSX.Element {
       notice={notice}
       onDismissNotice={dismissNotice}
       onUndo={undo}
+      onRedo={redo}
+      changes={preview && startRuleset ? changes : undefined}
+      pending={pending}
       onReset={async () => {
         const { origin, draft: current } = latest.current!;
         if (!(await replaceFiles(t('try.resetConfirm', { count: current.steps.length }), t('try.reset')))) return;

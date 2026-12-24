@@ -8,6 +8,7 @@ import {
   type HealthReport,
   type RuledCategory,
 } from '@rbd/core';
+import type { DraftChange } from '../../lib/draftChanges';
 import type { FileMutation } from '../../lib/projectDraft';
 import {
   type ChangeIndex,
@@ -44,6 +45,10 @@ export interface PreviewEditing {
   compile: (mutate: FileMutation) => CompiledRuleset | null;
   /** What forms hold that is not in the draft yet. */
   pending: PendingInputs;
+  /** What the draft on display changes in the saved files. */
+  changes: readonly DraftChange[];
+  /** Takes one of these changes back. */
+  takeBack: (id: string) => Promise<void>;
 }
 
 export interface PreviewContextValue {

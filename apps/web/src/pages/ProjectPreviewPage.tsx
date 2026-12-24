@@ -66,6 +66,7 @@ import {
   pruneCompareSelection,
   targetKey,
 } from '../lib/projectPreview';
+import { draftChanges } from '../lib/draftChanges';
 import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase } from '../lib/projectDraft';
 import { editBlocker } from '../lib/projects';
 import { useProjectDraft } from '../lib/useProjectDraft';
@@ -222,7 +223,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   const blocker = loadedProject && editBlocker(loadedProject, auth);
   const editable = loadedProject !== null && blocker === null;
   const controller = useProjectDraft(projectId, loadedProject, wantsEdit && editable && preview !== null, load);
-  const { draft, dirty, apply } = controller;
+  const { draft, dirty, apply, takeBack } = controller;
   const pending = usePendingInputs();
   const editing = wantsEdit && editable && draft !== null;
   const draftBase = draft?.base;
@@ -231,9 +232,15 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
     [editing, loadedProject, preview, draft],
   );
   const savedRuleset = useMemo(
-    () => (editing && loadedProject && draftBase ? compileDraft(loadedProject, draftBase).ruleset : null),
-    [editing, loadedProject, draftBase],
+    () => (loadedProject && draftBase ? compileDraft(loadedProject, draftBase).ruleset : null),
+    [loadedProject, draftBase],
   );
+  // Also outside Edit Mode, where unsaved edits can still be looked through and saved.
+  const changes = useMemo(() => {
+    if (!savedRuleset || !loadedProject || !draft || !dirty) return [];
+    const now = shownDraft?.ruleset ?? compileDraft(loadedProject, draftFiles(draft)).ruleset;
+    return now ? draftChanges(savedRuleset, now) : [];
+  }, [savedRuleset, loadedProject, draft, dirty, shownDraft]);
   // What was saved is one more reference while there is a draft, and the first choice.
   const draftBases = useMemo<PreviewBase[]>(
     () => (preview ? [...(savedRuleset ? (['saved'] as const) : []), ...preview.availableCompareBases] : []),
@@ -254,8 +261,10 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
       apply,
       compile: (mutate) => compileDraft(loadedProject, mutate(draftFiles(draft))).ruleset ?? null,
       pending,
+      changes,
+      takeBack,
     };
-  }, [catalogVersion, apply, loadedProject, draft, pending]);
+  }, [catalogVersion, apply, loadedProject, draft, pending, changes, takeBack]);
 
   // Moving between the tabs keeps the draft; leaving the page would lose it.
   useLeaveGuard({ pending, unsaved: dirty, unsavedNote: t('studio.edit.leaveNote') });
@@ -339,6 +348,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
           editing={wantsEdit && editable}
           editable={editable}
           pending={pending}
+          changes={changes}
           onEdit={() => go.select({ edit: 1, snapshot: undefined })}
           errors={shownDraft?.sourceSnapshot?.errorCount}
           onErrors={() => go.select({ tab: 'health', mode: undefined })}

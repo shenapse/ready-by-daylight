@@ -7,23 +7,27 @@ import {
   mutatePoolEntries,
   mutateRuleException,
   type PoolCategory,
+  type RarityBan,
   type RestrictionRef,
   RULE_CATEGORIES,
   type RuleCategory,
   type RuledCategory,
   type RuleException,
 } from '@rbd/core';
-import { Ban, Check, UserPlus } from 'lucide-react';
+import { Ban, Check, CircleCheck, CircleMinus, ListChecks, Plus, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { DEFAULT_RULE_CATEGORY, GENERAL_RULE_CATEGORIES } from '../../../lib/ruleCategories';
 import type { FileMutation } from '../../../lib/projectDraft';
-import { authoredVerdict, poolPatch, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
-import { Badge, Button, Panel } from '../../ui';
+import { type ChangeScope, type DraftChange, sameScope } from '../../../lib/draftChanges';
+import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
+import { Button, Panel, StateText } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
+import { AddPicker } from './AddPicker';
 import { ComboEditor } from './ComboEditor';
-import { useConfirmedEdits } from './confirmed';
-import { EntityPicker, ExceptionTag, ExemptSelect, RemoveButton, TargetSelect, useScopeLabel } from './fields';
+import { useConfirmedEdits, useNameList } from './confirmed';
+import { Unsaved } from './DraftChanges';
+import { ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
 import { LimitsEditor } from './LimitsEditor';
 import { listInputLabel, RuleListEditor } from './RuleListEditor';
 
@@ -46,10 +50,35 @@ export function useRuleEdits() {
   const { editing, nameOf } = usePreview();
   const scopeLabel = useScopeLabel();
   const targetLabel = useTargetLabel();
+  const listed = useNameList();
+  const rules = (scope: MutationScope, category: RuleCategory, slugs: readonly string[], action: 'ban' | 'unban') =>
+    editing?.apply(t(`studio.edit.did.${action}`, { name: listed(slugs.map((slug) => nameOf(category, slug))), scope: scopeLabel(scope) }), (files) =>
+      mutateEntityRule(files, { scope, category, action, slugs: [...slugs] }, editing.catalog),
+    );
   return {
-    rule: (scope: MutationScope, category: RuleCategory, slug: string, action: 'ban' | 'unban') =>
-      editing?.apply(t(`studio.edit.did.${action}`, { name: nameOf(category, slug), scope: scopeLabel(scope) }), (files) =>
-        mutateEntityRule(files, { scope, category, action, slugs: [slug] }, editing.catalog),
+    rules,
+    rule: (scope: MutationScope, category: RuleCategory, slug: string, action: 'ban' | 'unban') => rules(scope, category, [slug], action),
+    /** Bans one entity in the files of several killers. */
+    forKillers: (killers: readonly string[], category: RuleCategory, slug: string) =>
+      editing?.apply(t('studio.edit.did.ban', { name: nameOf(category, slug), scope: listed(killers.map((killerSlug) => scopeLabel({ kind: 'killer', killerSlug }))) }), (files) =>
+        killers.reduce(
+          (current, killerSlug) => mutateEntityRule(current, { scope: { kind: 'killer', killerSlug }, category, action: 'ban', slugs: [slug] }, editing.catalog),
+          files,
+        ),
+      ),
+    /** Exempts entities from the ban of their rarity, for everybody the file covers. */
+    exempt: (scope: MutationScope, category: RuleCategory, rarity: RarityBan['rarity'], slugs: readonly string[]) =>
+      editing?.apply(
+        t('studio.edit.did.exception.add', {
+          name: t('studio.rarityBanned', { rarity: t(`studio.rarity.${rarity}`) }),
+          target: listed(slugs.map((slug) => nameOf(category, slug))),
+          scope: scopeLabel(scope),
+        }),
+        (files) =>
+          slugs.reduce(
+            (current, slug) => mutateRuleException(current, { scope, category, restriction: { kind: 'rarity', rarity, slug }, action: 'add' }, editing.catalog),
+            files,
+          ),
       ),
     exception: (scope: MutationScope, category: RuleCategory, restriction: RestrictionRef, target: ExceptionTarget | undefined, action: 'add' | 'remove') => {
       const rule =
@@ -141,25 +170,36 @@ export function EntityScopeRow({ scope, category, slug, showEntity = false }: { 
   const scopeLabel = useScopeLabel();
   const edits = useRuleEdits();
   const { list, banned, exceptions, rarity } = authoredVerdict(rulesOfScope(ruleset, scope), category, slug);
+  const state = banned ? (list === 'whitelist' ? 'unlisted' : 'banned') : list === 'whitelist' ? 'listed' : 'none';
   return (
-    <div className="flex flex-wrap items-center gap-2 py-2 text-xs">
-      {showEntity ? <EntityChip category={category} slug={slug} /> : <span className="min-w-28 font-semibold text-slate-200">{scopeLabel(scope)}</span>}
-      <Badge tone={banned ? 'bad' : 'neutral'}>
-        {t(banned ? (list === 'whitelist' ? 'studio.edit.state.unlisted' : 'studio.edit.state.banned') : list === 'whitelist' ? 'studio.edit.state.listed' : 'studio.edit.state.none')}
-      </Badge>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2 text-xs">
+      {showEntity ? <EntityChip category={category} slug={slug} onClick={null} /> : <span className="min-w-28 font-semibold text-slate-200">{scopeLabel(scope)}</span>}
+      <StateText tone={banned ? 'bad' : list === 'whitelist' ? 'good' : 'neutral'} icon={banned ? Ban : list === 'whitelist' ? CircleCheck : CircleMinus}>
+        {t(`studio.edit.state.${state}`)}
+      </StateText>
       <Button tone={banned ? 'plain' : 'danger'} icon={banned ? Check : Ban} onClick={() => edits.rule(scope, category, slug, banned ? 'unban' : 'ban')}>
         {t(banned ? 'studio.edit.unban' : 'studio.edit.ban')}
       </Button>
       {banned && <ExceptionEditor scope={scope} category={category} restriction={{ kind: list === 'whitelist' ? 'whitelist' : 'blacklist', slug }} exceptions={exceptions} />}
       {rarity && (
         <span className="flex w-full flex-wrap items-center gap-1.5 pl-2">
-          <Badge tone="bad">{t('studio.rarityBanned', { rarity: t(`studio.rarity.${rarity.rarity}`) })}</Badge>
+          <StateText tone="bad" icon={Ban}>
+            {t('studio.rarityBanned', { rarity: t(`studio.rarity.${rarity.rarity}`) })}
+          </StateText>
           <ExceptionEditor scope={scope} category={category} restriction={{ kind: 'rarity', rarity: rarity.rarity, slug }} exceptions={rarity.except} />
         </span>
+      )}
+      {!showEntity && (
+        <div className="w-full empty:hidden">
+          <Unsaved match={(change) => aboutEntity(change, scope, category, slug)} />
+        </div>
       )}
     </div>
   );
 }
+
+const aboutEntity = ({ scope, subject }: DraftChange, wanted: ChangeScope, category: RuledCategory, slug: string): boolean =>
+  sameScope(scope, wanted) && subject.kind === 'entry' && subject.category === category && subject.slug === slug;
 
 const POOL_ACTIONS: Record<ReturnType<typeof poolState>, PoolAction[]> = {
   in: ['disable'],
@@ -176,6 +216,7 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
   const edits = useConfirmedEdits();
   if (!editing) return null;
   const state = poolState(ruleset, category, slug);
+  const inPool = isInPool(state);
   // Whatever leaves the pool is out of reach for every other rule.
   const run = (action: PoolAction) => {
     const label = t(`studio.edit.did.pool.${action}`, { name });
@@ -183,19 +224,28 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
     if (action === 'enable' || action === 'adopt') editing.apply(label, mutate);
     else void edits.pool(label, mutate, { confirm: t(`studio.edit.poolAction.${action}`), danger: true });
   };
+  const asks = (action: PoolAction) => action === 'disable' || action === 'withdraw';
   return (
-    <div className="flex flex-wrap items-center gap-2 py-2 text-xs">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2 text-xs">
       <span className="min-w-28 font-semibold text-slate-200">{t('studio.edit.pool')}</span>
-      <Badge tone={state === 'in' || state === 'included' ? 'good' : 'bad'}>{t(`studio.edit.poolState.${state}`)}</Badge>
+      <StateText tone={inPool ? 'good' : 'bad'} icon={inPool ? CircleCheck : CircleMinus}>
+        {t(`studio.edit.poolState.${state}`)}
+      </StateText>
       {POOL_ACTIONS[state].map((action) => (
-        <Button
-          key={action}
-          tone={action === 'disable' ? 'danger' : 'plain'}
-          onClick={() => run(action)}
-        >
+        <Button key={action} tone={action === 'disable' ? 'danger' : 'plain'} onClick={() => run(action)}>
           {t(`studio.edit.poolAction.${action}`)}
+          {asks(action) && '…'}
         </Button>
       ))}
+      <div className="w-full empty:hidden">
+        <Unsaved
+          match={({ scope, subject }) =>
+            scope.kind === 'pool' &&
+            ((subject.kind === 'poolEntry' && subject.category === category) || (subject.kind === 'entry' && category === 'maps')) &&
+            subject.slug === slug
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -244,14 +294,24 @@ export function EntityRulesEditor({ category, slug }: { category: RuledCategory;
 
 function BanForKiller({ category, slug, killers }: { category: RuleCategory; slug: string; killers: string[] }): React.JSX.Element {
   const { t } = useI18n();
+  const { ruleset, nameOf } = usePreview();
   const edits = useRuleEdits();
   return (
-    <div className="py-2">
-      <TargetSelect
-        label={t('studio.edit.banForKiller')}
-        killers={killers}
-        groups={[]}
-        onPick={({ killer }) => killer && edits.rule({ kind: 'killer', killerSlug: killer }, category, slug, 'ban')}
+    <div className="space-y-2 py-2">
+      <AddPicker
+        label={t('studio.edit.banForKiller', { name: nameOf(category, slug) })}
+        category="killers"
+        slugs={killers}
+        icon={Ban}
+        tone="danger"
+        confirm={(count) => t('studio.edit.add.ban', { count })}
+        hint={(killer) => (ruleset.killers[killer]?.rules[category].banned.includes(slug) ? t('studio.edit.add.bannedElsewhere') : undefined)}
+        onAdd={(chosen) => edits.forKillers(chosen, category, slug)}
+      />
+      {/* A ban that was lifted has no row of its own any more. */}
+      <Unsaved
+        showScope
+        match={(change) => change.scope.kind === 'killer' && killers.includes(change.scope.killerSlug) && aboutEntity(change, change.scope, category, slug)}
       />
     </div>
   );
@@ -272,11 +332,16 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
     const block = rules?.rules[id];
     return block && (block.list || block.banRarities.length > 0) ? [{ id, block }] : [];
   });
+  const shown = new Set<RuledCategory>(blocks.map(({ id }) => id));
+  const unsaved = ({ scope: changed, subject }: DraftChange, wanted: (category: RuledCategory) => boolean) =>
+    sameScope(changed, scope) &&
+    ((subject.kind === 'entry' && subject.category !== 'maps') || (subject.kind === 'list' && subject.category !== 'maps') || (subject.kind === 'rarity' && !(scope.kind === 'killer' && subject.category === 'killer_power_addons'))) &&
+    wanted(subject.category);
   return (
     <div className="space-y-4">
       <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
         <p className="text-xs font-semibold text-slate-300">{t('studio.edit.addRule', { scope: scopeLabel(scope) })}</p>
-        <div className="flex flex-wrap items-start gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={t('manage.category')}
             value={category}
@@ -295,31 +360,53 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
               </option>
             ))}
           </select>
-          <EntityPicker key={category} category={category} killerSlug={scope.kind === 'killer' ? scope.killerSlug : undefined} onPick={setPicked} />
+          <AddRules key={category} scope={scope} category={category} />
+          <AddPicker
+            label={t('studio.edit.pickOne')}
+            category={category}
+            icon={SlidersHorizontal}
+            tone="plain"
+            slugs={listableSlugs(ruleset, editing.catalog, scope, category)}
+            max={1}
+            note={t('studio.edit.pickOneNote')}
+            onAdd={([slug]) => setPicked(slug!)}
+          />
         </div>
-        {picked && <EntityScopeRow scope={scope} category={category} slug={picked} showEntity />}
+        {picked && (
+          <div className="flex items-start justify-between gap-2 rounded-lg border border-sky-500/30 px-3">
+            <EntityScopeRow scope={scope} category={category} slug={picked} showEntity />
+            <span className="pt-2">
+              <RemoveButton label={t('common.close')} onClick={() => setPicked(null)} />
+            </span>
+          </div>
+        )}
         <RuleListEditor key={category} scope={scope} category={category} />
       </div>
+      {/* Where the last ban of a category was lifted, no list is left to say so. */}
+      <Unsaved match={(change) => unsaved(change, (changed) => !shown.has(changed))} />
       {blocks.length === 0 && <p className="text-xs text-slate-400">{t('studio.noOwnRules')}</p>}
       {blocks.length > 0 && (
         <dl className="space-y-3 text-xs">
           {blocks.map(({ id, block }) => (
             <div key={id} className="space-y-1.5">
               <dt className="font-semibold text-slate-300">{categoryLabel(t, id)}</dt>
+              <dd className="empty:hidden">
+                <Unsaved match={(change) => unsaved(change, (changed) => changed === id)} />
+              </dd>
               {block.list === 'whitelist' && (
                 <dd className="space-y-1.5">
                   <p className="text-xs text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {block.whitelist.map((slug) => (
                       <span key={slug} className="inline-flex items-center">
-                        <EntityChip category={id} slug={slug} tone="allowed" />
+                        <EntityChip category={id} slug={slug} tone="allowed" onClick={null} />
                         <RemoveButton label={t('studio.edit.unlist', { name: nameOf(id, slug) })} onClick={() => edits.rule(scope, id, slug, 'ban')} />
                       </span>
                     ))}
                   </div>
                   {[...new Set(block.whitelistExceptions.map(({ slug }) => slug!))].map((slug) => (
                     <div key={slug} className="flex flex-wrap items-center gap-1.5">
-                      <EntityChip category={id} slug={slug} tone="banned" />
+                      <EntityChip category={id} slug={slug} tone="banned" onClick={null} />
                       <ExceptionEditor
                         scope={scope}
                         category={id}
@@ -336,7 +423,7 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
                     {block.blacklist.map(({ slug, except }) => (
                       <li key={slug} className="inline-flex max-w-full flex-wrap items-center">
                         <span className="inline-flex items-center">
-                          <EntityChip category={id} slug={slug} tone="banned" />
+                          <EntityChip category={id} slug={slug} tone="banned" onClick={null} />
                           <RemoveButton label={t('studio.edit.liftBan', { name: nameOf(id, slug) })} onClick={() => edits.rule(scope, id, slug, 'unban')} />
                         </span>
                         <ExceptionEditor scope={scope} category={id} restriction={{ kind: 'blacklist', slug }} exceptions={except} compact />
@@ -345,14 +432,12 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
                   </ul>
                 </dd>
               )}
-              {block.banRarities.map(({ rarity, except }) => (
-                <dd key={rarity} className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone="bad">{t('studio.rarityBanned', { rarity: t(`studio.rarity.${rarity}`) })}</Badge>
-                  {scope.kind === 'killer' ? (
-                    except.map(({ slug }) => slug && <EntityChip key={slug} category={id} slug={slug} tone="allowed" />)
-                  ) : (
-                    <ExceptionEditor scope={scope} category={id} restriction={{ kind: 'rarity', rarity }} exceptions={except} />
-                  )}
+              {block.banRarities.map((ban) => (
+                <dd key={ban.rarity} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <StateText tone="bad" icon={Ban}>
+                    {t('studio.rarityBanned', { rarity: t(`studio.rarity.${ban.rarity}`) })}
+                  </StateText>
+                  <RarityExceptions scope={scope} category={id} ban={ban} />
                 </dd>
               ))}
               <dd>
@@ -365,5 +450,72 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
       <ComboEditor scope={scope} />
       <LimitsEditor scope={scope} />
     </div>
+  );
+}
+
+/** Adds entries to the list one file uses for a category: bans, or what a whitelist allows. */
+function AddRules({ scope, category }: { scope: MutationScope; category: RuleCategory }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing } = usePreview();
+  const edits = useRuleEdits();
+  if (!editing) return null;
+  const rules = rulesOfScope(ruleset, scope);
+  const whitelist = rules?.rules[category]?.list === 'whitelist';
+  const slugs = listableSlugs(ruleset, editing.catalog, scope, category).filter((slug) => authoredVerdict(rules, category, slug).banned === whitelist);
+  // One more ban changes nothing for what another file bans already.
+  const broader = scope.kind === 'killer' ? ruleset.killers[scope.killerSlug]?.rules[category] : scope.kind === 'group' && category !== 'killer_power_addons' ? ruleset.baseline.rules[category] : undefined;
+  const banned = new Set(broader?.banned);
+  const params = { category: categoryLabel(t, category) };
+  return whitelist ? (
+    <AddPicker label={t('studio.edit.add.toWhitelist', params)} category={category} slugs={slugs} icon={ListChecks} onAdd={(chosen) => edits.rules(scope, category, chosen, 'unban')} />
+  ) : (
+    <AddPicker
+      label={t('studio.edit.add.bans', params)}
+      category={category}
+      slugs={slugs}
+      icon={Ban}
+      tone="danger"
+      confirm={(count) => t('studio.edit.add.ban', { count })}
+      hint={(slug) => (banned.has(slug) ? t('studio.edit.add.bannedElsewhere') : undefined)}
+      onAdd={(chosen) => edits.rules(scope, category, chosen, 'ban')}
+    />
+  );
+}
+
+/** Who and what the ban of a rarity leaves out. */
+function RarityExceptions({ scope, category, ban: { rarity, except } }: { scope: MutationScope; category: RuleCategory; ban: RarityBan }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, nameOf } = usePreview();
+  const edits = useRuleEdits();
+  if (!editing) return null;
+  const exempt = new Set(except.filter(({ killer, group }) => !killer && !group).map(({ slug }) => slug));
+  const slugs = listableSlugs(ruleset, editing.catalog, scope, category).filter(
+    (slug) => !exempt.has(slug) && authoredVerdict(rulesOfScope(ruleset, scope), category, slug).rarity?.rarity === rarity,
+  );
+  return (
+    <>
+      {scope.kind === 'killer' ? (
+        except.map(
+          ({ slug }) =>
+            slug && (
+              <ExceptionTag
+                key={slug}
+                target={nameOf(category, slug)}
+                onRemove={() => edits.exception(scope, category, { kind: 'rarity', rarity, slug }, undefined, 'remove')}
+              />
+            ),
+        )
+      ) : (
+        <ExceptionEditor scope={scope} category={category} restriction={{ kind: 'rarity', rarity }} exceptions={except} />
+      )}
+      <AddPicker
+        label={t('studio.edit.add.exempt', { rarity: t(`studio.rarity.${rarity}`) })}
+        category={category}
+        slugs={slugs}
+        icon={Plus}
+        tone="plain"
+        onAdd={(chosen) => edits.exempt(scope, category, rarity, chosen)}
+      />
+    </>
   );
 }

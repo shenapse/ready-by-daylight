@@ -99,6 +99,26 @@ export function useConfirmedEdits() {
         question,
       ),
 
+    /** Puts killers in a group, once {@link leaving} has shown what that takes them out of. */
+    joinGroups(killerSlugs: readonly string[], groupSlug: string): boolean {
+      if (!editing) return false;
+      const label = t('studio.edit.did.member.add', { killer: listed(killerSlugs.map(killerName)), group: groupName(groupSlug) });
+      return editing.apply(label, (files) =>
+        killerSlugs.reduce((current, killerSlug) => mutateKillerGroups(current, killerSlug, { add: [groupSlug] }, editing.catalog), files),
+      );
+    },
+
+    /** Which groups the killers would leave by joining one. */
+    leaving(killerSlugs: readonly string[], groupSlug: string): ConfirmEffect[] {
+      const excluded = exclusiveWithOf(ruleset, groupSlug);
+      return killerSlugs.flatMap((slug) => {
+        const left = (ruleset.killers[slug]?.groupSlugs ?? []).filter((other) => excluded.includes(other));
+        return left.length === 0
+          ? []
+          : [{ tone: 'bad' as const, text: t('studio.edit.confirm.move.leaves', { killer: killerName(slug), left: left.map(groupName).join(t('common.listSeparator')) }) }];
+      });
+    },
+
     /** Puts a killer in a group. Asks first when that takes it out of others. */
     async joinGroup(killerSlug: string, groupSlug: string): Promise<boolean> {
       if (!editing) return false;

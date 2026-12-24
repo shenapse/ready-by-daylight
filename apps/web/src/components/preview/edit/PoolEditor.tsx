@@ -1,19 +1,22 @@
 import React, { useState } from 'react';
 import { resolveEntityName } from '@rbd/catalog';
-import { mutatePoolCutoff, mutatePoolEntries, POOL_CATEGORIES, type PoolCategory, type RuledCategory } from '@rbd/core';
+import { entitiesOf, mutatePoolCutoff, mutatePoolEntries, POOL_CATEGORIES, type PoolCategory, type RuledCategory } from '@rbd/core';
+import { CircleMinus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { RULED_CATEGORIES } from '../../../lib/projectPreview';
 import type { FileMutation } from '../../../lib/projectDraft';
-import { poolMapListState, poolPatch } from '../../../lib/ruleEditing';
+import { isInPool, type PoolAction, poolEntry, poolMapListState, poolPatch, poolPatches, poolState } from '../../../lib/ruleEditing';
 import { Badge, Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, KillerChip, pooledRuleCategory, selectClass } from '../parts';
 import { CatalogEditor } from './CatalogEditor';
-import { useConfirmedEdits } from './confirmed';
-import { EntityPicker, RemoveButton } from './fields';
+import { AddPicker } from './AddPicker';
+import { useConfirmedEdits, useNameList } from './confirmed';
+import { Unsaved } from './DraftChanges';
+import { RemoveButton } from './fields';
 import { usePendingInput } from './pending';
-import { POOL_CATEGORY_OF, PoolRow } from './RuleEditor';
+import { POOL_CATEGORY_OF } from './RuleEditor';
 import { MapListEditor } from './RuleListEditor';
 
 /** What the event has adopted: the cutoffs, and single entries switched off or adopted despite them. */
@@ -21,8 +24,8 @@ export function PoolEditor(): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing, killerName, nameOf, gameLocale } = usePreview();
   const [category, setCategory] = useState<RuledCategory | 'killers'>('killers');
-  const [picked, setPicked] = useState<string | null>(null);
   const edits = useConfirmedEdits();
+  const listed = useNameList();
   if (!editing) return null;
   const { pool } = ruleset;
   const mapList = poolMapListState(ruleset);
@@ -36,12 +39,20 @@ export function PoolEditor(): React.JSX.Element | null {
     const ruled = pooledRuleCategory(id, slug);
     return ruled ? nameOf(ruled, slug) : killerName(slug);
   };
+  const categoryName = category === 'killers' ? t('studio.tab.killers') : categoryLabel(t, category);
+  const slugs = entitiesOf(editing.catalog, category === 'killers' ? 'killer' : category === 'maps' ? 'map' : category).map(({ slug }) => slug);
+  const stateOf = (slug: string) => poolState(ruleset, poolCategory, slug);
+  const move = (chosen: readonly string[], action: (slug: string) => PoolAction, did: 'disable' | 'join') =>
+    editing.apply(t(`studio.edit.did.pool.${did}`, { name: listed(chosen.map((slug) => nameIn(poolCategory, slug))) }), (files) =>
+      mutatePoolEntries(files, poolPatches(poolCategory, chosen.map((slug) => ({ slug, action: action(slug) }))), editing.catalog),
+    );
   const lists = POOL_CATEGORIES.flatMap((id) =>
     (['disabled', 'included'] as const).flatMap((kind) => (pool[kind][id].length > 0 ? [{ id, kind, slugs: pool[kind][id] }] : [])),
   );
   return (
     <div className="space-y-4">
       <CatalogEditor />
+      <Unsaved showScope match={({ scope }) => scope.kind === 'pool' || scope.kind === 'project'} />
       <div className="grid gap-3 md:grid-cols-3">
         <label className="min-w-0 space-y-1 text-xs font-semibold text-slate-400">
           <span className="block">{t('studio.edit.untilChapter')}</span>
@@ -107,14 +118,11 @@ export function PoolEditor(): React.JSX.Element | null {
       )}
       <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
         <p className="text-xs font-semibold text-slate-300">{t('studio.edit.poolEntry')}</p>
-        <div className="flex flex-wrap items-start gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={t('manage.category')}
             value={category}
-            onChange={(e) => {
-              setCategory(e.target.value as RuledCategory | 'killers');
-              setPicked(null);
-            }}
+            onChange={(e) => setCategory(e.target.value as RuledCategory | 'killers')}
             className={selectClass}
           >
             {(['killers', ...RULED_CATEGORIES] as const).map((option) => (
@@ -123,14 +131,24 @@ export function PoolEditor(): React.JSX.Element | null {
               </option>
             ))}
           </select>
-          <EntityPicker key={category} category={category} onPick={setPicked} />
+          <AddPicker
+            label={t('studio.edit.add.poolOut', { category: categoryName })}
+            category={category}
+            slugs={slugs.filter((slug) => isInPool(stateOf(slug)))}
+            icon={CircleMinus}
+            tone="danger"
+            note={t('studio.edit.confirm.pool.note')}
+            confirm={(count) => t('studio.edit.add.takeOut', { count })}
+            onAdd={(chosen) => move(chosen, () => 'disable', 'disable')}
+          />
+          <AddPicker
+            label={t('studio.edit.add.poolIn', { category: categoryName })}
+            category={category}
+            slugs={slugs.filter((slug) => !isInPool(stateOf(slug)))}
+            hint={(slug) => t(`studio.edit.poolState.${stateOf(slug)}`)}
+            onAdd={(chosen) => move(chosen, (slug) => poolEntry(stateOf(slug)), 'join')}
+          />
         </div>
-        {picked && (
-          <div className="flex flex-wrap items-center gap-2">
-            {category === 'killers' ? <KillerChip slug={picked} /> : <EntityChip category={category} slug={picked} />}
-            <PoolRow category={poolCategory} slug={picked} name={nameIn(poolCategory, picked)} />
-          </div>
-        )}
       </div>
       <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
         <p className="text-xs font-semibold text-slate-300">{t('studio.edit.mapList.pool.heading')}</p>
@@ -146,7 +164,7 @@ export function PoolEditor(): React.JSX.Element | null {
                 const name = nameOf('maps', slug);
                 return (
                   <li key={slug} className="inline-flex items-center">
-                    <EntityChip category="maps" slug={slug} tone={pool.outOfPool.maps.includes(slug) ? undefined : 'allowed'} />
+                    <EntityChip category="maps" slug={slug} tone={pool.outOfPool.maps.includes(slug) ? undefined : 'allowed'} onClick={null} />
                     <RemoveButton
                       label={t('studio.edit.unlist', { name })}
                       onClick={() =>
@@ -175,7 +193,7 @@ export function PoolEditor(): React.JSX.Element | null {
               const mutate: FileMutation = (files) => mutatePoolEntries(files, poolPatch(id, slug, action), editing.catalog);
               return (
                 <li key={slug} className="inline-flex items-center">
-                  {ruled ? <EntityChip category={ruled} slug={slug} /> : <KillerChip slug={slug} />}
+                  {ruled ? <EntityChip category={ruled} slug={slug} onClick={null} /> : <KillerChip slug={slug} fixed />}
                   <RemoveButton
                     label={`${t(`studio.edit.poolAction.${action}`)}: ${name}`}
                     onClick={() =>

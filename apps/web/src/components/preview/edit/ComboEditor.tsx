@@ -3,11 +3,14 @@ import { compareNames } from '@rbd/catalog';
 import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope, mutateComboRule } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { type AuthoredCombo, authoredCombos, COMBO_TARGETS, hasCombo, maxComboPerks, rulesOfScope } from '../../../lib/ruleEditing';
+import { sameScope } from '../../../lib/draftChanges';
+import { type AuthoredCombo, authoredCombos, COMBO_TARGETS, hasCombo, listableSlugs, maxComboPerks, rulesOfScope } from '../../../lib/ruleEditing';
 import { Button, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { ComboChips, comboLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
-import { EntityPicker, ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
+import { AddPicker } from './AddPicker';
+import { Unsaved } from './DraftChanges';
+import { ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
 import { usePendingInput } from './pending';
 
 function useComboEdits() {
@@ -40,7 +43,7 @@ function ComboRow({ scope, combo: { kind, perks, except } }: { scope: MutationSc
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-2 text-xs">
       <span className="inline-flex max-w-full items-center">
-        <ComboChips kind={kind} perks={perks} tone="banned" />
+        <ComboChips kind={kind} perks={perks} tone="banned" fixed />
         <RemoveButton label={t('studio.edit.liftBan', { name: edits.names(kind, perks) })} onClick={() => edits.edit(scope, kind, perks, 'remove')} />
       </span>
       <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
@@ -91,7 +94,13 @@ function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: Mutati
         </ul>
       )}
       {perks.length < max ? (
-        <EntityPicker key={category} category={category} exclude={perks} onPick={(perk) => setPerks([...perks, perk])} />
+        <AddPicker
+          label={t('studio.edit.combo.pick')}
+          category={category}
+          slugs={editing ? listableSlugs(ruleset, editing.catalog, scope, category).filter((slug) => !perks.includes(slug)) : []}
+          max={max - perks.length}
+          onAdd={(chosen) => setPerks([...perks, ...chosen])}
+        />
       ) : (
         <p className="text-xs text-slate-400">{t(perks.length > max ? 'studio.edit.combo.tooMany' : 'studio.edit.combo.full', { max })}</p>
       )}
@@ -122,6 +131,7 @@ export function ComboEditor({ scope }: { scope: MutationScope }): React.JSX.Elem
   return (
     <section className="space-y-2 border-t border-slate-800 pt-3">
       <h3 className="text-xs font-semibold text-slate-300">{t('manage.section.combos')}</h3>
+      <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'combo'} />
       {combos.length > 0 && (
         <ul className="divide-y divide-slate-800/70">
           {combos.map((combo) => (
@@ -165,6 +175,7 @@ export function PerkCombosEditor({ category, slug }: { category: 'survivor_perks
     ));
   return (
     <Panel title={t('studio.edit.combo.heading', { name: nameOf(category, slug) })} description={t('studio.edit.combo.note')}>
+      <Unsaved showScope match={({ subject }) => subject.kind === 'combo' && subject.perks.includes(slug)} />
       {scopes.map((option) => {
         const combos = authoredCombos(rulesOfScope(ruleset, option), slug);
         return (

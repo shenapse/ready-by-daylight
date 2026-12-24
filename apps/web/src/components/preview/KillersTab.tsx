@@ -239,7 +239,13 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
       ) : (
         <ul className="divide-y divide-slate-800/70 rounded-2xl border border-slate-800 bg-[#111623] text-xs">
           {rows.map(({ slug, status }) => (
-            <li key={slug} className="grid gap-x-3 gap-y-1.5 px-3 py-2 md:grid-cols-[minmax(12rem,1fr)_auto_minmax(0,2fr)] md:items-start">
+            <li
+              key={slug}
+              className={`grid gap-x-3 gap-y-1.5 px-3 py-2 md:items-start ${
+                // Only some rows have a button: the column is as wide for the others.
+                editing ? 'md:grid-cols-[minmax(12rem,1fr)_16rem_minmax(0,2fr)]' : 'md:grid-cols-[minmax(12rem,1fr)_auto_minmax(0,2fr)]'
+              }`}
+            >
               <div className="flex flex-wrap items-center gap-1.5">
                 <EntityChip category={category} slug={slug} />
                 {own.has(slug) && <Badge tone="info">{t('studio.killers.own')}</Badge>}
@@ -247,7 +253,7 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <StatusBadge status={status} />
-                {editing && category !== 'maps' && <KillerRuleButton killer={killer} category={category} slug={slug} />}
+                {editing && category !== 'maps' && <KillerRuleButton killer={killer} category={category} slug={slug} status={status} />}
               </div>
               <div className="min-w-0 pt-0.5">
                 <RuleChecks status={status} provenance={rules.provenance?.[slug]} killerName={killerName} groupName={groupName} />
@@ -261,10 +267,12 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
 }
 
 /** Bans the entity in the killer's own file, or lifts that ban. Bans of other files stay. */
-function KillerRuleButton({ killer, category, slug }: { killer: CompiledKiller; category: RuleCategory; slug: string }): React.JSX.Element {
+function KillerRuleButton({ killer, category, slug, status }: { killer: CompiledKiller; category: RuleCategory; slug: string; status: RuleStatus }): React.JSX.Element | null {
   const { t } = useI18n();
   const edits = useRuleEdits();
   const { banned } = authoredVerdict(killer.overrides, category, slug);
+  // One more ban would change nothing.
+  if (!banned && status !== 'allowed') return null;
   return (
     <Button
       tone={banned ? 'plain' : 'danger'}

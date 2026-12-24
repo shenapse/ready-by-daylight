@@ -56,3 +56,12 @@ export function DraftNotice({ notice, onUndo, onDismiss }: { notice: DraftNotice
     </div>
   );
 }
+
+/** The count of changes, which opens the list of them. */
+export function ReviewLink({ onClick, children }: { onClick: () => void; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <button type="button" aria-haspopup="dialog" onClick={onClick} className="text-left text-sky-300 underline decoration-sky-500/60 underline-offset-2 hover:text-sky-200">
+      {children}
+    </button>
+  );
+}

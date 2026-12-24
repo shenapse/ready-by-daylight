@@ -1,20 +1,14 @@
-import React, { useId, useState } from 'react';
+import React, { useId } from 'react';
 import { compareNames, type LocalizedText } from '@rbd/catalog';
-import { entitiesOf, type ExceptionTarget, type MutationScope, type RuledCategory, type RuleException } from '@rbd/core';
-import { Languages, X } from 'lucide-react';
+import type { ExceptionTarget, MutationScope, RuleException } from '@rbd/core';
+import { Languages, Square, SquareCheck, X } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { nativeLanguageName } from '../../../lib/changelog';
-import { sortKillerSlugs } from '../../../lib/entityOrder';
-import { createSlugFilter } from '../../../lib/entitySearch';
 import { blockedGroups } from '../../../lib/projectPreview';
-import { EntityIcon } from '../../EntityIcon';
-import { SearchInput } from '../../SearchInput';
 import { Button, inputClass, SELECTED_TAB } from '../../ui';
 import { usePreview } from '../context';
-import { EntityChip, entityCategoryOf, selectClass } from '../parts';
+import { selectClass } from '../parts';
 
-/** More matches than this ask for a longer search. */
-const SHOWN = 24;
 const LANGUAGES = ['en', 'ja'];
 
 export const chipToggleClass = (pressed: boolean): string =>
@@ -43,58 +37,14 @@ export function RemoveButton({ label, onClick }: { label: string; onClick: () =>
   );
 }
 
-/** Finds an entity by name. Results appear only while something is typed. */
-export function EntityPicker({
-  category,
-  killerSlug,
-  onPick,
-  exclude = [],
-}: {
-  category: RuledCategory | 'killers';
-  /** Limits power add-ons to one killer. */
-  killerSlug?: string;
-  onPick: (slug: string) => void;
-  exclude?: readonly string[];
-}): React.JSX.Element | null {
-  const { t } = useI18n();
-  const { editing, killerName, gameLocale } = usePreview();
-  const [query, setQuery] = useState('');
-  if (!editing) return null;
-  const kind = category === 'killers' ? 'killer' : category === 'maps' ? 'map' : category;
-  const slugs = entitiesOf(editing.catalog, kind, { killerSlug })
-    .map(({ slug }) => slug)
-    .filter((slug) => !exclude.includes(slug));
-  const matches = createSlugFilter(query, category === 'killers' ? 'killer' : entityCategoryOf(category), slugs, gameLocale);
-  const matching = matches ? slugs.filter(matches) : [];
-  const found = category === 'killers' ? sortKillerSlugs(matching, gameLocale) : matching;
-  const pick = (slug: string) => {
-    onPick(slug);
-    setQuery('');
-  };
+/** One of several things that can be on or off, with a mark that tells it from an ordinary button. */
+export function ToggleChip({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: React.ReactNode }): React.JSX.Element {
+  const Icon = pressed ? SquareCheck : Square;
   return (
-    <div className="min-w-0 flex-1 basis-56 space-y-2">
-      <SearchInput value={query} onChange={setQuery} className="sm:max-w-sm" />
-      {matches && found.length === 0 && (
-        <p role="status" className="text-xs text-slate-400">
-          {t('common.noMatches', { query: query.trim() })}
-        </p>
-      )}
-      {found.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {found.slice(0, SHOWN).map((slug) =>
-            category === 'killers' ? (
-              <button key={slug} type="button" onClick={() => pick(slug)} className={`inline-flex items-center gap-1.5 ${chipToggleClass(false)}`}>
-                <EntityIcon category="killer" slug={slug} label={killerName(slug)} alt="" className="h-6 w-6" />
-                {killerName(slug)}
-              </button>
-            ) : (
-              <EntityChip key={slug} category={category} slug={slug} onClick={() => pick(slug)} />
-            ),
-          )}
-          {found.length > SHOWN && <span className="self-center text-xs text-slate-400">{t('studio.edit.moreMatches', { count: found.length - SHOWN })}</span>}
-        </div>
-      )}
-    </div>
+    <button type="button" aria-pressed={pressed} onClick={onClick} className={`inline-flex items-center gap-1.5 ${chipToggleClass(pressed)}`}>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {children}
+    </button>
   );
 }
 

@@ -57,20 +57,32 @@ const COMBO_LABELS: Record<ComboKind, string> = {
 export const comboLabel = (t: Translate, kind: ComboKind): string => t(COMBO_LABELS[kind]);
 
 /** A killer's name and portrait; opens the killer. */
-export function KillerChip({ slug, note, muted = false }: { slug: string; note?: React.ReactNode; muted?: boolean }): React.JSX.Element {
+export function KillerChip({
+  slug,
+  note,
+  muted = false,
+  fixed = false,
+}: {
+  slug: string;
+  note?: React.ReactNode;
+  muted?: boolean;
+  /** Only names the killer: next to the buttons of an editor, a slip must not lead away. */
+  fixed?: boolean;
+}): React.JSX.Element {
   const { killerName, go } = usePreview();
   const name = killerName(slug);
-  return (
-    <button
-      type="button"
-      onClick={() => go.killer(slug)}
-      className={`inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0b0f19] py-0.5 pl-0.5 pr-2 text-xs font-medium transition hover:border-sky-500/60 ${
-        muted ? 'text-slate-400' : 'text-slate-200'
-      }`}
-    >
+  const chip = `inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0b0f19] py-0.5 pl-0.5 pr-2 text-xs font-medium ${muted ? 'text-slate-400' : 'text-slate-200'}`;
+  const content = (
+    <>
       <EntityIcon category="killer" slug={slug} label={name} alt="" className="h-6 w-6" />
       <span>{name}</span>
       {note}
+    </>
+  );
+  if (fixed) return <span className={chip}>{content}</span>;
+  return (
+    <button type="button" onClick={() => go.killer(slug)} className={`${chip} transition hover:border-sky-500/60`}>
+      {content}
     </button>
   );
 }
@@ -149,24 +161,30 @@ export interface EntityChipProps {
   pressed?: boolean;
 }
 
-/** An entity; opens where it is allowed. */
-export function EntityChip({ category, slug, tone = 'plain', iconOnly = false, detail, onClick, pressed }: EntityChipProps): React.JSX.Element {
-  const { nameOf, go } = usePreview();
-  const name = nameOf(category, slug);
-  const open = onClick ?? (() => go.entity(category, slug));
-  const entity = category === 'maps' ? getCatalog().maps[slug] : resolveRuleEntity(category, slug);
-  const icon = category !== 'maps' && (
+/** The icon of anything but a map, which has none. */
+export function RuledEntityIcon({ category, slug, className }: { category: Exclude<RuledCategory, 'maps'>; slug: string; className: string }): React.JSX.Element {
+  const { nameOf } = usePreview();
+  const entity = resolveRuleEntity(category, slug);
+  return (
     <EntityIcon
       category={entityCategoryOf(category)}
       slug={slug}
       role={RULE_CATEGORY_INFO[category].role}
       rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
       itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
-      label={name}
+      label={nameOf(category, slug)}
       alt=""
-      className={iconOnly ? 'h-10 w-10' : 'h-6 w-6'}
+      className={className}
     />
   );
+}
+
+/** An entity; opens where it is allowed. */
+export function EntityChip({ category, slug, tone = 'plain', iconOnly = false, detail, onClick, pressed }: EntityChipProps): React.JSX.Element {
+  const { nameOf, go } = usePreview();
+  const name = nameOf(category, slug);
+  const open = onClick ?? (() => go.entity(category, slug));
+  const icon = category !== 'maps' && <RuledEntityIcon category={category} slug={slug} className={iconOnly ? 'h-10 w-10' : 'h-6 w-6'} />;
   const ring = pressed ? ' ring-2 ring-sky-400' : '';
   if (iconOnly && icon) {
     return (
@@ -203,13 +221,13 @@ export function EntityChip({ category, slug, tone = 'plain', iconOnly = false, d
 }
 
 /** Perks that may not be used together. */
-export function ComboChips({ kind, perks, tone }: { kind: ComboKind; perks: readonly string[]; tone?: RuleStatus }): React.JSX.Element {
+export function ComboChips({ kind, perks, tone, fixed = false }: { kind: ComboKind; perks: readonly string[]; tone?: RuleStatus; fixed?: boolean }): React.JSX.Element {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {perks.map((perk, index) => (
         <React.Fragment key={perk}>
           {index > 0 && <span className="text-slate-400">+</span>}
-          <EntityChip category={COMBO_CATEGORIES[kind]} slug={perk} tone={tone} />
+          <EntityChip category={COMBO_CATEGORIES[kind]} slug={perk} tone={tone} onClick={fixed ? null : undefined} />
         </React.Fragment>
       ))}
     </span>
