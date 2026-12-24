@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { compareNames } from '@rbd/catalog';
-import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope, mutateComboRule } from '@rbd/core';
+import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sameScope } from '../../../lib/draftChanges';
@@ -32,7 +32,7 @@ function useComboEdits() {
             ? t('studio.edit.did.unban', params)
             : t(`studio.edit.did.exception.${action === 'add_exception' ? 'add' : 'remove'}`, { ...params, target: targetLabel(target ?? {}) });
       const combo = [...perks] as unknown as ComboRuleMutation['combo'];
-      return editing.apply(label, (files) => mutateComboRule(files, { scope, ...COMBO_TARGETS[kind], action, combo, target }, editing.catalog));
+      return editing.apply(label, [{ op: 'comboRule', args: { scope, ...COMBO_TARGETS[kind], action, combo, target } }]);
     },
   };
 }

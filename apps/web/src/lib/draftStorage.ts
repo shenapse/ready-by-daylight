@@ -1,5 +1,6 @@
 import type { BalancingFileMap } from '@rbd/core';
-import { createDraft, type FileMutation, isDirty, type ProjectDraft } from './projectDraft';
+import { type DraftOperation, runOperations } from './draftOperations';
+import { createDraft, type FileMutation, isDirty, type ProjectDraft, sameFiles } from './projectDraft';
 
 // Drafts in the browser's own storage, so that closing the page or a crash loses no edit.
 
@@ -7,6 +8,8 @@ interface StoredStep {
   label: string;
   /** Only the files that the edit changed; `null` for one it removed. */
   changed: Record<string, string | null>;
+  /** What the edit did. Missing in drafts from before it was kept. */
+  operations?: readonly DraftOperation[];
 }
 
 export interface StoredDraft {
@@ -30,8 +33,8 @@ function applyChanged(files: BalancingFileMap, changed: StoredStep['changed']): 
   return next;
 }
 
-/** What a stored edit did is known only as whole files, so it fits only files that nobody changed since. */
-const storedEdit =
+/** An edit known only by the files it led to fits only files that nobody changed since. */
+const wholeFiles =
   (before: BalancingFileMap, changed: StoredStep['changed']): FileMutation =>
   (files) => {
     const stale = Object.keys(changed).find((path) => files[path] !== before[path]);
@@ -39,14 +42,34 @@ const storedEdit =
     return applyChanged(files, changed);
   };
 
+/**
+ * A stored edit. On the files it was made for, it leads to the ones that were stored with it. On any
+ * others its operations run again, provided that they still do what they did then: this software may
+ * be newer than the draft.
+ */
+function restoredEdit(before: BalancingFileMap, { changed, operations }: StoredStep): FileMutation {
+  let proven: boolean | undefined;
+  const isProven = (known: readonly DraftOperation[]) => {
+    try {
+      return sameFiles(runOperations(before, known), applyChanged(before, changed));
+    } catch {
+      return false;
+    }
+  };
+  return (files) => {
+    if (operations && !sameFiles(files, before) && (proven ??= isProven(operations))) return runOperations(files, operations);
+    return wholeFiles(before, changed)(files);
+  };
+}
+
 export function encodeDraft({ base, steps }: ProjectDraft): StoredDraft {
   let before = base;
   return {
     base,
-    steps: steps.map(({ label, files }) => {
+    steps: steps.map(({ label, files, operations }) => {
       const changed = changedFiles(before, files);
       before = files;
-      return { label, changed };
+      return { label, changed, operations };
     }),
   };
 }
@@ -58,7 +81,8 @@ const isStep = (value: unknown): value is StoredStep =>
   isRecord(value) &&
   typeof value.label === 'string' &&
   isRecord(value.changed) &&
-  Object.values(value.changed).every((content) => content === null || typeof content === 'string');
+  Object.values(value.changed).every((content) => content === null || typeof content === 'string') &&
+  (value.operations === undefined || (Array.isArray(value.operations) && value.operations.every((operation) => isRecord(operation) && typeof operation.op === 'string')));
 
 /** Returns `null` for anything that {@link encodeDraft} did not write. */
 export function decodeDraft({ base, steps }: Record<string, unknown>, revision: number): ProjectDraft | null {
@@ -67,10 +91,10 @@ export function decodeDraft({ base, steps }: Record<string, unknown>, revision: 
   let files = base as BalancingFileMap;
   return {
     ...createDraft(files, revision),
-    steps: steps.map(({ label, changed }) => {
+    steps: steps.map((step) => {
       const before = files;
-      files = applyChanged(before, changed);
-      return { label, files, mutate: storedEdit(before, changed) };
+      files = applyChanged(before, step.changed);
+      return { label: step.label, operations: step.operations, files, mutate: restoredEdit(before, step) };
     }),
   };
 }

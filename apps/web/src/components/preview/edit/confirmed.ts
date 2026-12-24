@@ -1,6 +1,6 @@
-import { type CompiledKiller, type CompiledRuleset, mutateKillerGroups, type PoolCategory } from '@rbd/core';
+import type { CompiledKiller, CompiledRuleset, PoolCategory } from '@rbd/core';
 import { useI18n } from '../../../i18n';
-import type { FileMutation } from '../../../lib/projectDraft';
+import type { DraftOperation } from '../../../lib/draftOperations';
 import { exclusiveWithOf, poolShifts } from '../../../lib/ruleEditing';
 import { type ConfirmEffect, type ConfirmRequest, useConfirm } from '../../ConfirmDialog';
 import { usePreview } from '../context';
@@ -31,18 +31,18 @@ export function useConfirmedEdits() {
   const listed = useNameList();
 
   /** Asks when there are effects, or when they cannot be told because the draft has errors. */
-  const ask = async (label: string, mutate: FileMutation, effects: (after: CompiledRuleset) => ConfirmEffect[], question: Question): Promise<boolean> => {
+  const ask = async (label: string, operations: readonly DraftOperation[], effects: (after: CompiledRuleset) => ConfirmEffect[], question: Question): Promise<boolean> => {
     if (!editing) return false;
     let found: ConfirmEffect[] | null;
     try {
-      const after = editing.compile(mutate);
+      const after = editing.compile(operations);
       found = after && effects(after);
     } catch {
-      return editing.apply(label, mutate);
+      return editing.apply(label, operations);
     }
     const { title = t('studio.edit.confirm.title', { label }), ...rest } = question;
     if (found?.length !== 0 && !(await confirm({ title, effects: found ?? [{ text: t('studio.edit.confirm.unknown') }], ...rest }))) return false;
-    return editing.apply(label, mutate);
+    return editing.apply(label, operations);
   };
 
   const nameIn = (category: PoolCategory, slug: string) => {
@@ -52,10 +52,10 @@ export function useConfirmedEdits() {
 
   return {
     /** An edit that may move content in or out of the pool. */
-    pool: (label: string, mutate: FileMutation, question: Partial<Question> = {}) =>
+    pool: (label: string, operations: readonly DraftOperation[], question: Partial<Question> = {}) =>
       ask(
         label,
-        mutate,
+        operations,
         (after) =>
           poolShifts(ruleset, after).flatMap(({ category, left, joined }) =>
             (
@@ -82,10 +82,10 @@ export function useConfirmedEdits() {
       ),
 
     /** An edit that decides on the maps of one killer as a whole. */
-    killerMaps: (label: string, mutate: FileMutation, killer: CompiledKiller, question: Question) =>
+    killerMaps: (label: string, operations: readonly DraftOperation[], killer: CompiledKiller, question: Question) =>
       ask(
         label,
-        mutate,
+        operations,
         (after) => {
           const [before, next] = [killer.maps.allowed, after.killers[killer.killerSlug]?.maps.allowed ?? []];
           const names = (slugs: string[]) => ({ count: slugs.length, names: listed(slugs.map((slug) => nameOf('maps', slug))) });
@@ -103,8 +103,9 @@ export function useConfirmedEdits() {
     joinGroups(killerSlugs: readonly string[], groupSlug: string): boolean {
       if (!editing) return false;
       const label = t('studio.edit.did.member.add', { killer: listed(killerSlugs.map(killerName)), group: groupName(groupSlug) });
-      return editing.apply(label, (files) =>
-        killerSlugs.reduce((current, killerSlug) => mutateKillerGroups(current, killerSlug, { add: [groupSlug] }, editing.catalog), files),
+      return editing.apply(
+        label,
+        killerSlugs.map((killerSlug) => ({ op: 'killerGroups', args: { killerSlug, add: [groupSlug] } })),
       );
     },
 
@@ -125,14 +126,14 @@ export function useConfirmedEdits() {
       const excluded = exclusiveWithOf(ruleset, groupSlug);
       const left = (ruleset.killers[killerSlug]?.groupSlugs ?? []).filter((slug) => excluded.includes(slug)).map(groupName);
       const names = { killer: killerName(killerSlug), group: groupName(groupSlug), left: left.join(t('common.listSeparator')) };
-      const mutate: FileMutation = (files) => mutateKillerGroups(files, killerSlug, { add: [groupSlug] }, editing.catalog);
-      if (left.length === 0) return editing.apply(t('studio.edit.did.member.add', { killer: names.killer, group: names.group }), mutate);
+      const operations: DraftOperation[] = [{ op: 'killerGroups', args: { killerSlug, add: [groupSlug] } }];
+      if (left.length === 0) return editing.apply(t('studio.edit.did.member.add', { killer: names.killer, group: names.group }), operations);
       const confirmed = await confirm({
         title: t('studio.edit.confirm.move.title', { killer: names.killer, group: names.group }),
         body: t('studio.edit.confirm.move.note', names),
         confirm: t('studio.edit.confirm.move.apply'),
       });
-      return confirmed && editing.apply(t('studio.edit.did.member.move', names), mutate);
+      return confirmed && editing.apply(t('studio.edit.did.member.move', names), operations);
     },
   };
 }

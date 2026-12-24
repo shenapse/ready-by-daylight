@@ -9,6 +9,7 @@ import {
   type ValidationDiagnostic,
   withoutProvenance,
 } from '@rbd/core';
+import type { DraftOperation } from './draftOperations';
 import type { PreviewBase } from './projectPreview';
 import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse, ProjectSnapshot } from './types';
 
@@ -21,6 +22,8 @@ export interface DraftEdit {
   label: string;
   /** Kept, so that the edit can be applied again to files that changed meanwhile. */
   mutate: FileMutation;
+  /** What `mutate` does, for the browser to keep. Without them, it keeps only the files they led to. */
+  operations?: readonly DraftOperation[];
 }
 
 export interface ProjectDraft {
@@ -48,10 +51,10 @@ export const isDirty = (draft: ProjectDraft | null): draft is ProjectDraft =>
   draft !== null && draft.steps.length > 0 && !sameFiles(draft.base, draftFiles(draft));
 
 /** Adds an edit. Returns the same draft when it changes nothing; errors of the mutation pass through. */
-export function applyEdit(draft: ProjectDraft, { label, mutate }: DraftEdit): ProjectDraft {
+export function applyEdit(draft: ProjectDraft, edit: DraftEdit): ProjectDraft {
   const before = draftFiles(draft);
-  const files = mutate(before);
-  return sameFiles(before, files) ? draft : { ...draft, steps: [...draft.steps, { label, mutate, files }], undone: [] };
+  const files = edit.mutate(before);
+  return sameFiles(before, files) ? draft : { ...draft, steps: [...draft.steps, { ...edit, files }], undone: [] };
 }
 
 export const undoEdit = (draft: ProjectDraft): ProjectDraft => ({
@@ -76,11 +79,11 @@ export interface RebasedDraft {
 export function rebaseDraft(draft: ProjectDraft, base: BalancingFileMap, revision: number): RebasedDraft {
   const failed: RebasedDraft['failed'] = [];
   let next = createDraft(base, revision);
-  for (const { label, mutate } of draft.steps) {
+  for (const edit of draft.steps) {
     try {
-      next = applyEdit(next, { label, mutate });
+      next = applyEdit(next, edit);
     } catch (error) {
-      failed.push({ label, reason: error instanceof Error ? error.message : String(error) });
+      failed.push({ label: edit.label, reason: error instanceof Error ? error.message : String(error) });
     }
   }
   return { draft: next, failed };

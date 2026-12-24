@@ -4,10 +4,6 @@ import {
   type ComboKind,
   type ExceptionTarget,
   type MutationScope,
-  mutateEntityRule,
-  mutatePoolEntries,
-  mutateRarityBan,
-  mutateRuleException,
   type PoolCategory,
   RARITY_CATEGORIES,
   type RarityBan,
@@ -20,7 +16,7 @@ import {
 import { Ban, Check, CircleCheck, CircleMinus, ListChecks, Plus, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { RULE_SIDES, type RuleSide, SIDE_CATEGORIES } from '../../../lib/projectPreview';
-import type { FileMutation } from '../../../lib/projectDraft';
+import type { DraftOperation } from '../../../lib/draftOperations';
 import { type ChangeScope, type DraftChange, sameScope } from '../../../lib/draftChanges';
 import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolReasoned, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
 import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
@@ -60,19 +56,17 @@ export function useRuleEdits() {
   const targetLabel = useTargetLabel();
   const listed = useNameList();
   const rules = (scope: MutationScope, category: RuleCategory, slugs: readonly string[], action: 'ban' | 'unban') =>
-    editing?.apply(t(`studio.edit.did.${action}`, { name: listed(slugs.map((slug) => nameOf(category, slug))), scope: scopeLabel(scope) }), (files) =>
-      mutateEntityRule(files, { scope, category, action, slugs: [...slugs] }, editing.catalog),
-    );
+    editing?.apply(t(`studio.edit.did.${action}`, { name: listed(slugs.map((slug) => nameOf(category, slug))), scope: scopeLabel(scope) }), [
+      { op: 'entityRule', args: { scope, category, action, slugs: [...slugs] } },
+    ]);
   return {
     rules,
     rule: (scope: MutationScope, category: RuleCategory, slug: string, action: 'ban' | 'unban') => rules(scope, category, [slug], action),
     /** Bans one entity in the files of several killers. */
     forKillers: (killers: readonly string[], category: RuleCategory, slug: string) =>
-      editing?.apply(t('studio.edit.did.ban', { name: nameOf(category, slug), scope: listed(killers.map((killerSlug) => scopeLabel({ kind: 'killer', killerSlug }))) }), (files) =>
-        killers.reduce(
-          (current, killerSlug) => mutateEntityRule(current, { scope: { kind: 'killer', killerSlug }, category, action: 'ban', slugs: [slug] }, editing.catalog),
-          files,
-        ),
+      editing?.apply(
+        t('studio.edit.did.ban', { name: nameOf(category, slug), scope: listed(killers.map((killerSlug) => scopeLabel({ kind: 'killer', killerSlug }))) }),
+        killers.map((killerSlug) => ({ op: 'entityRule', args: { scope: { kind: 'killer', killerSlug }, category, action: 'ban', slugs: [slug] } })),
       ),
     /** Exempts entities from the ban of their rarity, for everybody the file covers. */
     exempt: (scope: MutationScope, category: RuleCategory, rarity: RarityBan['rarity'], slugs: readonly string[]) =>
@@ -82,21 +76,16 @@ export function useRuleEdits() {
           target: listed(slugs.map((slug) => nameOf(category, slug))),
           scope: scopeLabel(scope),
         }),
-        (files) =>
-          slugs.reduce(
-            (current, slug) => mutateRuleException(current, { scope, category, restriction: { kind: 'rarity', rarity, slug }, action: 'add' }, editing.catalog),
-            files,
-          ),
+        slugs.map((slug) => ({ op: 'ruleException', args: { scope, category, restriction: { kind: 'rarity', rarity, slug }, action: 'add' } })),
       ),
     exception: (scope: MutationScope, category: RuleCategory, restriction: RestrictionRef, target: ExceptionTarget | undefined, action: 'add' | 'remove') => {
       const rule =
         restriction.kind === 'rarity' && restriction.slug === undefined
           ? t('studio.rarityBanned', { rarity: t(`studio.rarity.${restriction.rarity}`) })
           : nameOf(category, restriction.slug!);
-      return editing?.apply(
-        t(`studio.edit.did.exception.${action}`, { name: rule, target: targetLabel(target ?? {}), scope: scopeLabel(scope) }),
-        (files) => mutateRuleException(files, { scope, category, restriction, target, action }, editing.catalog),
-      );
+      return editing?.apply(t(`studio.edit.did.exception.${action}`, { name: rule, target: targetLabel(target ?? {}), scope: scopeLabel(scope) }), [
+        { op: 'ruleException', args: { scope, category, restriction, target, action } },
+      ]);
     },
   };
 }
@@ -230,9 +219,9 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
   // Whatever leaves the pool is out of reach for every other rule.
   const run = (action: PoolAction) => {
     const label = t(`studio.edit.did.pool.${action}`, { name });
-    const mutate: FileMutation = (files) => mutatePoolEntries(files, poolPatch(category, slug, action), editing.catalog);
-    if (action === 'enable' || action === 'adopt') editing.apply(label, mutate);
-    else void edits.pool(label, mutate, { confirm: t(`studio.edit.poolAction.${action}`), danger: true });
+    const operations: DraftOperation[] = [{ op: 'poolEntries', args: poolPatch(category, slug, action) }];
+    if (action === 'enable' || action === 'adopt') editing.apply(label, operations);
+    else void edits.pool(label, operations, { confirm: t(`studio.edit.poolAction.${action}`), danger: true });
   };
   const asks = (action: PoolAction) => action === 'disable' || action === 'withdraw';
   return (
@@ -524,7 +513,7 @@ function useRarityToggle(scope: MutationScope, category: RarityCategory): (rarit
       }))
     )
       return;
-    editing.apply(t(`studio.edit.did.rarity.${ban ? 'lift' : 'ban'}`, names), (files) => mutateRarityBan(files, { scope, category, action, rarities: [rarity] }, editing.catalog));
+    editing.apply(t(`studio.edit.did.rarity.${ban ? 'lift' : 'ban'}`, names), [{ op: 'rarityBan', args: { scope, category, action, rarities: [rarity] } }]);
   };
 }
 

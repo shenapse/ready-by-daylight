@@ -4,14 +4,15 @@ import { type DraftNoticeState, useDraftNotice } from '../components/preview/edi
 import { useI18n } from '../i18n';
 import { useApp } from './context';
 import { takeBackChange } from './draftChanges';
-import { applyEdit, type DraftProject, type FileMutation, type ProjectDraft, redoEdit, undoEdit } from './projectDraft';
+import { type DraftOperation, editOf } from './draftOperations';
+import { applyEdit, type DraftProject, type ProjectDraft, redoEdit, undoEdit } from './projectDraft';
 
 export interface DraftEdits {
   /** What the last action did to the draft, for a moment. */
   notice: DraftNoticeState | null;
   dismissNotice: () => void;
   /** Runs one edit; an edit that is not possible is reported and changes nothing. */
-  apply: (label: string, mutate: FileMutation) => boolean;
+  apply: (label: string, operations: readonly DraftOperation[]) => boolean;
   undo: () => void;
   redo: () => void;
   /** Takes one change back, whenever it was made. Asks when others would go with it. */
@@ -59,8 +60,8 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
   );
 
   const apply = useCallback<DraftEdits['apply']>(
-    (label, mutate) => {
-      const result = attempt((draft) => applyEdit(draft, { label, mutate }));
+    (label, operations) => {
+      const result = attempt((draft) => applyEdit(draft, editOf(label, operations)));
       if (!result) return false;
       if (result.after === result.before) showToast(t('studio.edit.noChange'));
       else {

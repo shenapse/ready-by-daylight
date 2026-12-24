@@ -13,11 +13,6 @@ import {
   type MapList,
   type MapListPatch,
   type MutationScope,
-  mutateEntityRule,
-  mutateKillerSettings,
-  mutatePoolCutoff,
-  mutatePoolEntries,
-  mutateRuleList,
   type PoolEntriesPatch,
   POOL_CATEGORIES,
   type PoolCategory,
@@ -33,7 +28,7 @@ import {
   type TeamConstraintsPatch,
   type TeamConstraintValues,
 } from '@rbd/core';
-import type { FileMutation } from './projectDraft';
+import type { DraftOperation } from './draftOperations';
 import { resolveRuleEntity } from './ruleCategories';
 
 // What the structured editor needs to know about the authored rules, without any rendering.
@@ -155,23 +150,25 @@ const MANY = 10;
 export const isFarReaching = (current: RuleListState, next: RuleListState, { banned, lifted }: Pick<RuleListPreview, 'banned' | 'lifted'>): boolean =>
   current.list !== next.list || banned.length + lifted.length >= MANY || (next.list === 'whitelist' && next.slugs.length === 0);
 
+/** What an edited list decides differently, while its kind stays. */
+const listChanges = (before: RuleListState, after: RuleListState) => {
+  const added = after.slugs.filter((slug) => !before.slugs.includes(slug));
+  const removed = before.slugs.filter((slug) => !after.slugs.includes(slug));
+  return after.list === 'whitelist' ? { allowed: added, banned: removed } : { allowed: removed, banned: added };
+};
+
 /**
  * Writes an edited list. While the kind stays, only the entries that differ are written, so that the
  * edit can be applied again to a list that somebody else extended. Another kind replaces the list
  * that was on display, and is refused when the file holds a different one by then.
  */
-export const ruleListEdit =
-  (scope: MutationScope, category: RuleCategory, before: RuleListState, after: RuleListState, catalog: GameCatalog = getCatalog()): FileMutation =>
-  (files) => {
-    if (before.list !== after.list) return mutateRuleList(files, { scope, category, ...after, replaces: before }, catalog);
-    const added = after.slugs.filter((slug) => !before.slugs.includes(slug));
-    const removed = before.slugs.filter((slug) => !after.slugs.includes(slug));
-    const [ban, unban] = after.list === 'whitelist' ? [removed, added] : [added, removed];
-    let next = files;
-    if (unban.length > 0) next = mutateEntityRule(next, { scope, category, action: 'unban', slugs: unban }, catalog);
-    if (ban.length > 0) next = mutateEntityRule(next, { scope, category, action: 'ban', slugs: ban }, catalog);
-    return next;
-  };
+export function ruleListEdit(scope: MutationScope, category: RuleCategory, before: RuleListState, after: RuleListState): DraftOperation[] {
+  if (before.list !== after.list) return [{ op: 'ruleList', args: { scope, category, ...after, replaces: before } }];
+  const { allowed, banned } = listChanges(before, after);
+  return ([['unban', allowed], ['ban', banned]] as const)
+    .filter(([, slugs]) => slugs.length > 0)
+    .map(([action, slugs]) => ({ op: 'entityRule', args: { scope, category, action, slugs } }));
+}
 
 // --- Lists of maps -----------------------------------------------------------------
 
@@ -188,34 +185,25 @@ export function listableMaps(ruleset: Pick<CompiledRuleset, 'pool'>, catalog: Ga
 
 const mapListPatch = ({ list, slugs }: RuleListState): MapListPatch | null => (list === null ? null : { [list]: slugs });
 
-const listChanges = (before: RuleListState, after: RuleListState) => {
-  const added = after.slugs.filter((slug) => !before.slugs.includes(slug));
-  const removed = before.slugs.filter((slug) => !after.slugs.includes(slug));
-  return after.list === 'whitelist' ? { allowed: added, banned: removed } : { allowed: removed, banned: added };
-};
-
 /** Writes the edited list of maps of a killer, entry by entry while its kind stays: see {@link ruleListEdit}. */
-export const killerMapListEdit =
-  (killerSlug: string, before: RuleListState, after: RuleListState, catalog: GameCatalog = getCatalog()): FileMutation =>
-  (files) => {
-    const emptied = after.list === 'whitelist' && after.slugs.length === 0;
-    if (before.list !== after.list || emptied) return mutateKillerSettings(files, killerSlug, { maps: mapListPatch(after), replacesMaps: before }, catalog);
-    const { allowed, banned } = listChanges(before, after);
-    return mutateKillerSettings(files, killerSlug, { addMaps: allowed, removeMaps: banned }, catalog);
-  };
+export function killerMapListEdit(killerSlug: string, before: RuleListState, after: RuleListState): DraftOperation[] {
+  const emptied = after.list === 'whitelist' && after.slugs.length === 0;
+  if (before.list !== after.list || emptied) return [{ op: 'killerSettings', args: { killerSlug, maps: mapListPatch(after), replacesMaps: before } }];
+  const { allowed, banned } = listChanges(before, after);
+  return [{ op: 'killerSettings', args: { killerSlug, addMaps: allowed, removeMaps: banned } }];
+}
 
 /** The same for the pool. A map that the list leaves out can no longer be adopted individually. */
-export const poolMapListEdit =
-  (before: RuleListState, after: RuleListState, catalog: GameCatalog = getCatalog()): FileMutation =>
-  (files) => {
-    if (before.list !== after.list) {
-      const includeMaps = Object.keys(catalog.maps).filter(prohibits(after));
-      const next = mutatePoolCutoff(files, { maps: mapListPatch(after), replacesMaps: before }, catalog);
-      return mutatePoolEntries(next, { remove: { includeMaps } }, catalog);
-    }
-    const { allowed, banned } = listChanges(before, after);
-    return mutatePoolEntries(files, { add: { disabledMaps: banned }, remove: { disabledMaps: allowed, includeMaps: banned } }, catalog);
-  };
+export function poolMapListEdit(before: RuleListState, after: RuleListState, catalog: GameCatalog = getCatalog()): DraftOperation[] {
+  if (before.list !== after.list) {
+    return [
+      { op: 'poolCutoff', args: { maps: mapListPatch(after), replacesMaps: before } },
+      { op: 'poolEntries', args: { remove: { includeMaps: Object.keys(catalog.maps).filter(prohibits(after)) } } },
+    ];
+  }
+  const { allowed, banned } = listChanges(before, after);
+  return [{ op: 'poolEntries', args: { add: { disabledMaps: banned }, remove: { disabledMaps: allowed, includeMaps: banned } } }];
+}
 
 // --- Combinations ------------------------------------------------------------------
 

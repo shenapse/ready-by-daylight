@@ -1,6 +1,5 @@
 import React from 'react';
 import { type GameCatalog, getCatalog } from '@rbd/catalog';
-import { mutateCatalogVersion } from '@rbd/core';
 import { useI18n } from '../../../i18n';
 import { catalogChoices } from '../../../lib/ruleEditing';
 import { useConfirm } from '../../ConfirmDialog';
@@ -26,7 +25,7 @@ export function CatalogEditor({ catalog = getCatalog() }: { catalog?: GameCatalo
             const version = e.target.value;
             const label = t('studio.edit.did.catalog', { version });
             void confirm({ title: t('studio.edit.confirm.title', { label }), body: t('studio.edit.catalog.note'), confirm: t('studio.edit.confirm.catalog') }).then(
-              (confirmed) => confirmed && editing.apply(label, (files) => mutateCatalogVersion(files, version, catalog)),
+              (confirmed) => confirmed && editing.apply(label, [{ op: 'catalogVersion', args: { version } }]),
             );
           }}
           className={`${selectClass} py-1`}

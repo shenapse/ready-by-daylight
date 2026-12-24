@@ -31,6 +31,7 @@ import { closesForms, createPendingInputs } from '../src/components/preview/edit
 import { sectionOfChange } from '../src/components/preview/KillersTab.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { type DraftChange, draftChanges, reasonsIn, takeBackChange } from '../src/lib/draftChanges.js';
+import { type DraftOperation, editOf, runOperations } from '../src/lib/draftOperations.js';
 import { loadProjectDraft, projectDraftKey, storeProjectDraft } from '../src/lib/draftStorage.js';
 import {
   applyEdit,
@@ -127,6 +128,7 @@ const unbanPerk = (perk: string): FileMutation => (files) =>
   mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'unban', slugs: [perk] });
 const edit = (draft: ProjectDraft, ...mutations: FileMutation[]) =>
   mutations.reduce((current, mutate, index) => applyEdit(current, { label: `edit ${index + 1}`, mutate }), draft);
+const running = (operations: readonly DraftOperation[]): FileMutation => (files) => runOperations(files, operations);
 const compile = (files: BalancingFileMap): CompiledRuleset => {
   const { ruleset, diagnostics } = compileDraft(project, files);
   if (!ruleset) throw new Error(JSON.stringify(diagnostics));
@@ -283,7 +285,7 @@ describe('a draft kept in the browser', () => {
     expect([loadProjectDraft('u2', 'p1'), loadProjectDraft('u1', 'p2')]).toEqual([null, null]);
   });
 
-  it('fits newer files as far as nobody changed the same ones', () => {
+  it('fits newer files only where nobody changed the same ones, when just its files are known', () => {
     storeProjectDraft('u1', 'p1', draft);
     const { draft: back } = loadProjectDraft('u1', 'p1')!;
     const elsewhere = mutateKillerSettings(base, 'the_nurse', { notes: 'Theirs' });
@@ -294,6 +296,98 @@ describe('a draft kept in the browser', () => {
     const clash = rebaseDraft(back, banPerk(second)(base), 8);
     expect(clash.failed.map(({ label }) => label)).toContain('edit 1');
     expect(clash.draft.base).toEqual(banPerk(second)(base));
+  });
+
+  describe('with what its edits do', () => {
+    const banOf = (slug: string): DraftOperation => ({ op: 'entityRule', args: { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: [slug] } });
+    const made = (...edits: DraftOperation[][]) => edits.reduce((current, operations, index) => applyEdit(current, editOf(`edit ${index + 1}`, operations)), createDraft(base, 7));
+    /** Stored, changed by `rewrite` as an older or newer version of the site would have written it, and loaded. */
+    const reload = (made: ProjectDraft, rewrite: (steps: { operations?: unknown }[]) => void = () => undefined) => {
+      const key = projectDraftKey('u1', 'p1');
+      expect(storeProjectDraft('u1', 'p1', made)).toBe(true);
+      const stored = JSON.parse(items.get(key)!) as { steps: { operations?: unknown }[] };
+      rewrite(stored.steps);
+      items.set(key, JSON.stringify(stored));
+      return loadProjectDraft('u1', 'p1')!.draft;
+    };
+    const both = made([banOf(first)], [banOf(second)]);
+
+    it('gives up one edit from under a later one in the same file, also after another visit', () => {
+      const back = reload(reload(both));
+      expect(draftFiles(back)).toEqual(draftFiles(both));
+      const change = draftChanges(saved, compile(draftFiles(back))).find(({ subject }) => subject.kind === 'entry' && subject.slug === first)!;
+      const taken = takeBackChange(project, back, change.id)!;
+      expect(taken).toMatchObject({ labels: ['edit 1'], others: 0 });
+      expect(draftFiles(taken.draft)).toEqual(banPerk(second)(base));
+      expect(compile(draftFiles(redoEdit(taken.draft))).baseline.rules.survivor_perks.banned).toEqual(expect.arrayContaining([first, second]));
+    });
+
+    it('fits newer files in which somebody else changed the same one', () => {
+      const [third] = free.slice(2) as [string];
+      const theirs = banPerk(third)(base);
+      const { draft: next, failed } = rebaseDraft(reload(both), theirs, 8);
+      expect(failed).toEqual([]);
+      expect(draftFiles(next)).toEqual(banPerk(second)(banPerk(first)(theirs)));
+      // Still refused where the two really disagree.
+      const group = made([{ op: 'group', args: { groupSlug: 'tier-1', action: 'update', notes: 'Ours' } }]);
+      expect(rebaseDraft(reload(group), deleteGroup(base, 'tier-1'), 8).failed).toHaveLength(1);
+    });
+
+    it('trusts the stored files over operations that are missing, unknown or do something else by now', () => {
+      const rewrites: ((steps: { operations?: unknown }[]) => void)[] = [
+        ([step]) => delete step!.operations,
+        ([step]) => (step!.operations = [{ op: 'toString', args: {} }]),
+        ([step]) => (step!.operations = [banOf('no_such_perk')]),
+        ([step]) => (step!.operations = [banOf(second)]),
+      ];
+      for (const rewrite of rewrites) {
+        const back = reload(both, rewrite);
+        expect(draftFiles(back)).toEqual(draftFiles(both));
+        expect(draftFiles(redoEdit(redoEdit(undoEdit(undoEdit(back)))))).toEqual(draftFiles(both));
+        // The second edit is known, so it still fits by itself.
+        const { draft: next, failed } = rebaseDraft(back, banPerk('lithe')(base), 8);
+        expect(failed.map(({ label }) => label)).toEqual(['edit 1']);
+        expect(draftFiles(next)).toEqual(banPerk(second)(banPerk('lithe')(base)));
+      }
+    });
+
+    it('can keep and repeat every kind of edit', () => {
+      const NURSE_FILE: MutationScope = { kind: 'killer', killerSlug: 'the_nurse' };
+      const operations: { [Name in DraftOperation['op']]: Extract<DraftOperation, { op: Name }>['args'] } = {
+        poolCutoff: { untilDate: '2024-01-01' },
+        poolEntries: { add: { disabledMaps: ['family_residence'] } },
+        group: { groupSlug: 'extra', action: 'create', name: { en: 'Extra', ja: '追加' }, color: null, addKillers: ['the_nurse'] },
+        deleteGroup: { groupSlug: 'tier-1' },
+        generalNotes: { notes: 'Line 1\nLine 2' },
+        killerGroups: { killerSlug: 'the_nurse', add: ['tier-5'] },
+        killerSettings: { killerSlug: 'the_nurse', disabled: true },
+        catalogVersion: { version: getCatalog().version },
+        entityRule: { scope: NURSE_FILE, category: 'survivor_perks', action: 'ban', slugs: [first] },
+        rarityBan: { scope: NURSE_FILE, category: 'survivor_item_addons', action: 'ban', rarities: ['ultra_rare'] },
+        ruleList: { scope: NURSE_FILE, category: 'survivor_perks', list: 'whitelist', slugs: [first] },
+        ruleException: { scope: { kind: 'general' }, category: 'survivor_perks', restriction: { kind: 'blacklist', slug: 'alert' }, target: { killer: 'the_nurse', group: undefined }, action: 'add' },
+        comboRule: { scope: NURSE_FILE, role: 'survivor', action: 'add', combo: [first, second], target: undefined },
+        teamConstraints: { scope: NURSE_FILE, patch: { maxPerkRepetition: 2 } },
+        reason: { scope: { kind: 'general' }, entry: { kind: 'entry', category: 'survivor_perks', slug: 'alert' }, reason: 'Why' },
+      };
+      const elsewhere: BalancingFileMap = { ...base, 'changelog/v9.9.9.md': 'New' };
+      for (const [op, args] of Object.entries(operations)) {
+        const operation = { op, args } as DraftOperation;
+        // The sample is locked to the newest version already.
+        if (op === 'catalogVersion') {
+          expect(runOperations(base, [operation])).toEqual(base);
+          continue;
+        }
+        const done = made([operation]);
+        expect(done.steps, op).toHaveLength(1);
+        const back = reload(done);
+        const [step] = back.steps;
+        // A change to one of the same files, so that the stored files alone would not do.
+        const touched = Object.fromEntries(Object.entries(elsewhere).map(([path, text]) => [path, path.endsWith('.yaml') ? `${text}# theirs\n` : text]));
+        expect(step!.mutate(touched), op).toEqual(runOperations(touched, [operation]));
+        expect(draftFiles(rebaseDraft(back, touched, 8).draft), op).not.toEqual(touched);
+      }
+    });
   });
 
   it('is forgotten once there is nothing to save, and says when the browser refuses', () => {
@@ -389,12 +483,12 @@ describe('whole lists', () => {
     const whitelist = convertRuleList(before, 'whitelist', universe);
     const block = compile(start).general.rules[category];
     expect(previewRuleList(block, whitelist, universe)).toEqual({ banned: [], lifted: [], keptExceptions: 1, endedExceptions: 0 });
-    const files = ruleListEdit(GENERAL, category, before, whitelist)(start);
+    const files = runOperations(start, ruleListEdit(GENERAL, category, before, whitelist));
     expect(listOf(files)).toEqual(whitelist);
     expect(bannedNow(files)).toEqual(bannedNow(start));
     expect(files['general.yaml']).toContain('# Each perk once per team');
     expect(authoredVerdict(compile(files).general, category, 'alert').exceptions).toEqual([{ slug: 'alert', killer: 'the_nurse' }]);
-    const back = ruleListEdit(GENERAL, category, whitelist, convertRuleList(whitelist, 'blacklist', universe))(files);
+    const back = runOperations(files, ruleListEdit(GENERAL, category, whitelist, convertRuleList(whitelist, 'blacklist', universe)));
     expect(sameRuleList(listOf(back), before)).toBe(true);
     expect(authoredVerdict(compile(back).general, category, 'alert').exceptions).toEqual([{ killer: 'the_nurse' }]);
   });
@@ -404,7 +498,7 @@ describe('whole lists', () => {
     const before = ruleListState(block);
     expect(previewRuleList(block, { list: null, slugs: [] }, universe)).toMatchObject({ banned: [], lifted: expect.arrayContaining(before.slugs) });
     expect(previewRuleList(block, { list: 'whitelist', slugs: [] }, universe).banned.toSorted()).toEqual(free.filter((slug) => universe.includes(slug)).toSorted());
-    const cleared = ruleListEdit(GENERAL, category, before, { list: null, slugs: [] })(base);
+    const cleared = runOperations(base, ruleListEdit(GENERAL, category, before, { list: null, slugs: [] }));
     expect(listOf(cleared)).toEqual({ list: null, slugs: [] });
     expect(bannedNow(cleared)).toEqual([]);
   });
@@ -414,10 +508,10 @@ describe('whole lists', () => {
     const extended: RuleListState = { list: 'blacklist', slugs: [...before.slugs.slice(1), first] };
     const switched = convertRuleList(before, 'whitelist', universe);
     const theirs = banPerk(second)(base);
-    const bulk = rebaseDraft(edit(createDraft(base, 7), ruleListEdit(GENERAL, category, before, extended)), theirs, 8);
+    const bulk = rebaseDraft(edit(createDraft(base, 7), running(ruleListEdit(GENERAL, category, before, extended))), theirs, 8);
     expect(bulk.failed).toEqual([]);
     expect(sameRuleList(listOf(draftFiles(bulk.draft)), { list: 'blacklist', slugs: [...extended.slugs, second] })).toBe(true);
-    const replacing = rebaseDraft(edit(createDraft(base, 7), ruleListEdit(GENERAL, category, before, switched)), theirs, 8);
+    const replacing = rebaseDraft(edit(createDraft(base, 7), running(ruleListEdit(GENERAL, category, before, switched))), theirs, 8);
     expect(replacing.failed).toHaveLength(1);
     expect(draftFiles(replacing.draft)).toEqual(theirs);
   });
@@ -426,7 +520,7 @@ describe('whole lists', () => {
     const before = ruleListState(saved.general.rules.survivor_items);
     expect(before.list).toBe('whitelist');
     const after: RuleListState = { list: 'whitelist', slugs: [...before.slugs.slice(1), 'camping_aid_kit'] };
-    const files = ruleListEdit(GENERAL, 'survivor_items', before, after)(base);
+    const files = runOperations(base, ruleListEdit(GENERAL, 'survivor_items', before, after));
     expect(sameRuleList(ruleListState(compile(files).general.rules.survivor_items), after)).toBe(true);
   });
 
@@ -438,7 +532,7 @@ describe('whole lists', () => {
     expect(group).toEqual(expect.arrayContaining(own));
     expect(group.some((slug) => getCatalog().powerAddons[slug]!.killerSlug === 'the_trapper')).toBe(false);
     const none: RuleListState = { list: null, slugs: [] };
-    expect(() => ruleListEdit(GENERAL, 'killer_power_addons', none, { list: 'blacklist', slugs: own })(base)).toThrow(/group or killer scope/);
+    expect(() => runOperations(base, ruleListEdit(GENERAL, 'killer_power_addons', none, { list: 'blacklist', slugs: own }))).toThrow(/group or killer scope/);
   });
 });
 
@@ -715,12 +809,12 @@ describe('lists of maps', () => {
   const nurse = (files: BalancingFileMap) => compile(files).killers.the_nurse!;
 
   it('switch the pool between kinds with the same effect', () => {
-    const blacklist = poolMapListEdit(poolMapListState(saved), { list: 'blacklist', slugs: [one] })(base);
+    const blacklist = runOperations(base, poolMapListEdit(poolMapListState(saved), { list: 'blacklist', slugs: [one] }));
     const banned = compile(blacklist);
     expect(poolMapListState(banned)).toEqual({ list: 'blacklist', slugs: [one] });
     const current = poolMapListState(banned);
     const next = convertRuleList(current, 'whitelist', listableMaps(banned, catalog, 'pool'));
-    const listed = compile(poolMapListEdit(current, next)(blacklist));
+    const listed = compile(runOperations(blacklist, poolMapListEdit(current, next)));
     expect(listed.pool.mapList!.list).toBe('whitelist');
     expect(listed.pool.outOfPool.maps).toEqual(banned.pool.outOfPool.maps);
     expect(poolState(listed, 'maps', one)).toBe('unlisted');
@@ -730,7 +824,7 @@ describe('lists of maps', () => {
   });
 
   it('switch single maps of the pool off and on next to a whitelist', () => {
-    const files = poolMapListEdit(NONE, { list: 'whitelist', slugs: [one, two] })(base);
+    const files = runOperations(base, poolMapListEdit(NONE, { list: 'whitelist', slugs: [one, two] }));
     const off = mutatePoolEntries(files, poolPatch('maps', one, 'disable'));
     expect(poolMapListState(compile(off))).toEqual({ list: 'whitelist', slugs: [two] });
     expect(poolState(compile(off), 'maps', one)).toBe('unlisted');
@@ -740,13 +834,13 @@ describe('lists of maps', () => {
   it('withdraw the adoption of maps that the new list leaves out', () => {
     const adopted = mutatePoolEntries(base, poolPatch('maps', one, 'adopt'));
     for (const after of [{ list: 'whitelist', slugs: [two] }, { list: 'blacklist', slugs: [one] }] as const) {
-      expect(compile(poolMapListEdit(NONE, { ...after, slugs: [...after.slugs] })(adopted)).pool.included.maps).toEqual([]);
+      expect(compile(runOperations(adopted, poolMapListEdit(NONE, { ...after, slugs: [...after.slugs] }))).pool.included.maps).toEqual([]);
     }
   });
 
   it('write only the entries that differ, so that they fit a list somebody else extended', () => {
     const start = mutateKillerSettings(base, 'the_nurse', { maps: { blacklist: [one] } });
-    const change = killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'blacklist', slugs: [two] });
+    const change = running(killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'blacklist', slugs: [two] }));
     const theirs = mutateKillerSettings(start, 'the_nurse', { removeMaps: [three] });
     const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), change), theirs, 8);
     expect(failed).toEqual([]);
@@ -755,16 +849,16 @@ describe('lists of maps', () => {
 
   it('do not replace another kind of list that somebody else changed', () => {
     const start = mutateKillerSettings(base, 'the_nurse', { maps: [one, two] });
-    const change = killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'blacklist', slugs: [three] });
+    const change = running(killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'blacklist', slugs: [three] }));
     const { failed } = rebaseDraft(edit(createDraft(start, 7), change), mutateKillerSettings(start, 'the_nurse', { addMaps: [three] }), 8);
     expect(failed).toHaveLength(1);
   });
 
   it('ban every map when a killer whitelist is emptied, also a plain one', () => {
     const start = mutateKillerSettings(base, 'the_nurse', { maps: [one, two] });
-    const emptied = killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'whitelist', slugs: [] })(start);
+    const emptied = runOperations(start, killerMapListEdit('the_nurse', mapListState(nurse(start).mapList), { list: 'whitelist', slugs: [] }));
     expect(nurse(emptied).maps.allowed).toEqual([]);
-    expect(nurse(killerMapListEdit('the_nurse', mapListState(nurse(emptied).mapList), NONE)(emptied)).mapsRestricted).toBe(false);
+    expect(nurse(runOperations(emptied, killerMapListEdit('the_nurse', mapListState(nurse(emptied).mapList), NONE))).mapsRestricted).toBe(false);
   });
 });
 

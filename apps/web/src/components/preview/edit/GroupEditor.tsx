@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { LocalizedText } from '@rbd/catalog';
-import { type CompiledGroup, deleteGroup, groupContents, mutateGroup, mutateKillerGroups, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
+import { type CompiledGroup, deleteGroup, groupContents, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
 import { Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { sortKillerSlugs } from '../../../lib/entityOrder';
@@ -54,9 +54,9 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
   if (!editing) return null;
   const submit = () => {
     const label = t(group ? 'studio.edit.did.groupUpdate' : 'studio.edit.did.groupCreate', { name: group ? groupName(slug) : slug });
-    const done = editing.apply(label, (files) =>
-      mutateGroup(files, { groupSlug: slug, action: group ? 'update' : 'create', ...changes, ...(killers.length > 0 && { addKillers: killers }) }, editing.catalog),
-    );
+    const done = editing.apply(label, [
+      { op: 'group', args: { groupSlug: slug, action: group ? 'update' : 'create', ...changes, ...(killers.length > 0 && { addKillers: killers }) } },
+    ]);
     if (done) onDone?.(slug);
   };
   return (
@@ -157,9 +157,9 @@ export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Ele
   const edits = useConfirmedEdits();
   if (!editing) return null;
   const remove = (killer: string) =>
-    editing.apply(t('studio.edit.did.member.remove', { killer: killerName(killer), group: groupName(group.slug) }), (files) =>
-      mutateKillerGroups(files, killer, { remove: [group.slug] }, editing.catalog),
-    );
+    editing.apply(t('studio.edit.did.member.remove', { killer: killerName(killer), group: groupName(group.slug) }), [
+      { op: 'killerGroups', args: { killerSlug: killer, remove: [group.slug] } },
+    ]);
   const others = Object.keys(ruleset.killers).filter((slug) => !group.killerSlugs.includes(slug));
   return (
     <div className="space-y-2">
@@ -214,7 +214,7 @@ export function DeleteGroup({ group, onDone }: { group: CompiledGroup; onDone: (
       confirm: t('studio.edit.deleteGroup'),
       danger: true,
     });
-    if (confirmed && editing.apply(t('studio.edit.did.groupDelete', { name }), (files) => deleteGroup(files, slug))) onDone();
+    if (confirmed && editing.apply(t('studio.edit.did.groupDelete', { name }), [{ op: 'deleteGroup', args: { groupSlug: slug } }])) onDone();
   };
   return (
     <Button tone="danger" icon={Trash2} aria-haspopup="dialog" onClick={() => void remove()}>
