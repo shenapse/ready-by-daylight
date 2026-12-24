@@ -3,8 +3,7 @@ import type { LocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type CompiledRuleset,
-  type CompileResult,
-  compileRuleset,
+  compileFor,
   diffCompiledRulesets,
   exportRulesetText,
   type HotfixOverlay,
@@ -224,31 +223,6 @@ export const loadSourceZip = async (
 // ---------------------------------------------------------------------------
 // Compile and publish
 // ---------------------------------------------------------------------------
-
-/**
- * Compiles for a specific ruleset. The result carries that ruleset's slug rather than the manifest's,
- * because builds refer to rulesets by it.
- */
-export function compileFor(
-  rulesetSlug: string,
-  files: BalancingFileMap,
-  hotfix?: HotfixOverlay,
-): CompileResult {
-  const result = compileRuleset(files, { hotfix });
-  if (!result.ruleset || result.ruleset.slug === rulesetSlug) return result;
-  const mismatch: ValidationDiagnostic = {
-    severity: 'warning',
-    code: 'file_name_mismatch',
-    file: 'manifest.yaml',
-    message: `The manifest slug is "${result.ruleset.slug}", but this upload targets "${rulesetSlug}"`,
-    suggestions: [rulesetSlug],
-  };
-  return {
-    ...result,
-    ruleset: { ...result.ruleset, slug: rulesetSlug },
-    diagnostics: [...result.diagnostics, mismatch],
-  };
-}
 
 export interface PublishRequest extends BundleUpload {
   org: OrgRow;

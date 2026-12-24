@@ -533,7 +533,7 @@ export interface ProjectSnapshot {
   fileCount: number;
   diagnostics: ValidationDiagnostic[];
   via: 'create' | 'upload' | 'mcp' | 'github' | 'restore' | 'copy' | 'baseline' | 'publish';
-  /** The commit, version or event the files came from, if any. */
+  /** The commit, version or event the files came from, if any; `web_edit` for an edit on the website. */
   label: string | null;
   createdAt: number;
 }

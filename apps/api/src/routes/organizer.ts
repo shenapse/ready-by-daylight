@@ -1,4 +1,5 @@
 import {
+  compileFor,
   diffCompiledRulesets,
   type HotfixOverlay,
   localizedDescriptionSchema,
@@ -44,7 +45,6 @@ import {
 import {
   acknowledgementSchema,
   changelogSchema,
-  compileFor,
   effectiveHotfixSchema,
   exportResponse,
   findRuleset,

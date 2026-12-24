@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import {
+  compileProjectFiles,
+  createStarterWorkspace,
+  mutateKillerSettings,
+  mutateManifest,
+  mutatePoolEntries,
+  MutationError,
+} from '../src/index.js';
+
+describe('mutatePoolEntries', () => {
+  const files = {
+    'pool.yaml': `# Our pool
+disabled_killers:
+  - the_nurse      # too strong
+  - the_trapper
+
+include_perks: [dead_hard]
+`,
+  };
+
+  it('changes single entries and keeps the others with their comments', () => {
+    const next = mutatePoolEntries(files, {
+      add: { disabledKillers: ['the_blight'] },
+      remove: { disabledKillers: ['the_trapper'], includePerks: ['dead_hard'] },
+    });
+    expect(next['pool.yaml']).toContain('# Our pool');
+    expect(next['pool.yaml']).toContain('  - the_nurse      # too strong\n  - the_blight');
+    expect(next['pool.yaml']).not.toContain('the_trapper');
+    expect(next['pool.yaml']).not.toContain('dead_hard');
+    expect(files['pool.yaml']).toContain('the_trapper');
+  });
+
+  it('changes nothing when the entries are as wanted already, and checks added slugs only', () => {
+    expect(mutatePoolEntries(files, { add: { disabledKillers: ['the_nurse'] }, remove: { disabledMaps: ['typo'] } })).toEqual(files);
+    expect(() => mutatePoolEntries(files, { add: { disabledKillers: ['the_nurze'] } })).toThrow(MutationError);
+  });
+});
+
+describe('mutateManifest', () => {
+  it('renames a copied ruleset and keeps the rest of the manifest', () => {
+    const files = { 'manifest.yaml': '# Identity\nschema_version: 3\nslug: old # the address\nname: { en: "Old", ja: "旧" }\n' };
+    expect(mutateManifest(files, { slug: 'new-cup', name: 'New: Cup' })['manifest.yaml']).toBe(
+      '# Identity\nschema_version: 3\nslug: new-cup # the address\nname: "New: Cup"\n',
+    );
+    expect(() => mutateManifest(files, { slug: 'New Cup' })).toThrow(MutationError);
+  });
+});
+
+describe('single maps of a killer', () => {
+  const file = 'killers/the_nurse.yaml';
+  const catalogMaps = ['family_residence', 'dead_dawg_saloon'];
+
+  it('start, extend and end the list', () => {
+    const one = mutateKillerSettings({}, 'the_nurse', { addMaps: [catalogMaps[0]!] });
+    const two = mutateKillerSettings(one, 'the_nurse', { addMaps: [catalogMaps[1]!] });
+    expect(two[file]).toMatch(new RegExp(`maps:\\n\\s*- ${catalogMaps[0]}\\n\\s*- ${catalogMaps[1]}`));
+    const none = mutateKillerSettings(two, 'the_nurse', { removeMaps: catalogMaps });
+    expect(none[file]).not.toContain('maps');
+  });
+});
+
+describe('compileProjectFiles', () => {
+  it('reports another slug in the manifest for organizations only', () => {
+    const files = createStarterWorkspace({ slug: 'other', name: 'Cup' });
+    const codes = (personal: boolean) => compileProjectFiles({ slug: 'cup', personal }, files).diagnostics.map(({ code }) => code);
+    expect(codes(false)).toContain('file_name_mismatch');
+    expect(codes(true)).not.toContain('file_name_mismatch');
+    expect(compileProjectFiles({ slug: 'cup', personal: true }, files).ruleset?.slug).toBe('cup');
+  });
+});

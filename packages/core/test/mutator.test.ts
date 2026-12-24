@@ -332,6 +332,32 @@ describe('mutateRuleList', () => {
   });
 });
 
+describe('mutateRuleList for a list that was on display', () => {
+  const category = 'survivor_perks';
+  const start = workspace({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [bond, lithe]\n' });
+  const seen = { list: 'blacklist', slugs: ['lithe', 'bond'] } as const;
+
+  it('replaces that list, in whatever order it was read', () => {
+    const next = mutateRuleList(start, { scope: general, category, list: 'whitelist', slugs: ['alert'], replaces: seen }, catalog);
+    expect(compile(next).general.rules.survivor_perks).toMatchObject({ list: 'whitelist', whitelist: ['alert'] });
+    // Applied twice, for example after the answer to a save got lost.
+    expect(mutateRuleList(next, { scope: general, category, list: 'whitelist', slugs: ['alert'], replaces: seen }, catalog)).toEqual(next);
+  });
+
+  it('refuses when somebody else changed it, and starts only where there is none', () => {
+    const extended = mutateEntityRule(start, { scope: general, category, action: 'ban', slugs: ['kindred'] }, catalog);
+    for (const list of ['whitelist', null] as const) {
+      expect(() => mutateRuleList(extended, { scope: general, category, list, slugs: ['alert'], replaces: seen }, catalog)).toThrow(/not the one this edit was made for/);
+    }
+    const none = { list: null, slugs: [] };
+    expect(() => mutateRuleList(start, { scope: general, category, list: 'whitelist', slugs: ['alert'], replaces: none }, catalog)).toThrow(MutationError);
+    const fresh = mutateRuleList(workspace(), { scope: general, category, list: 'whitelist', slugs: ['alert'], replaces: none }, catalog);
+    expect(compile(fresh).general.rules.survivor_perks!.whitelist).toEqual(['alert']);
+    // Gone already: nothing is left to remove.
+    expect(mutateRuleList(workspace(), { scope: general, category, list: null, replaces: seen }, catalog)).toEqual(workspace());
+  });
+});
+
 describe('mutateCatalogVersion', () => {
   it('locks a new version and keeps the pool selection', () => {
     const versioned = { ...catalog, version: '2026.12.2', versions: ['2026.12.1', '2026.12.2'] };

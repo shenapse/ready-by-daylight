@@ -92,26 +92,30 @@ export interface PoolPatch {
   selectedFromCatalog?: string | null;
 }
 
+/** The lists of `pool.yaml`, as {@link PoolPatch} names them. */
+export type PoolList = Exclude<keyof PoolPatch, 'untilChapter' | 'untilDate' | 'selectedFromCatalog'>;
+
+const POOL_LISTS: readonly [PoolList, string, EntityKind][] = [
+  ['excludeChapters', 'exclude_chapters', 'chapter'],
+  ['disabledKillers', 'disabled_killers', 'killer'],
+  ['disabledPerks', 'disabled_perks', 'perk'],
+  ['disabledItems', 'disabled_items', 'item'],
+  ['disabledAddons', 'disabled_addons', 'addon'],
+  ['disabledOfferings', 'disabled_offerings', 'offering'],
+  ['disabledMaps', 'disabled_maps', 'map'],
+  ['includeKillers', 'include_killers', 'killer'],
+  ['includePerks', 'include_perks', 'perk'],
+  ['includeItems', 'include_items', 'item'],
+  ['includeAddons', 'include_addons', 'addon'],
+  ['includeOfferings', 'include_offerings', 'offering'],
+  ['includeMaps', 'include_maps', 'map'],
+];
+
 export function mutatePoolCutoff(
   files: BalancingFileMap,
   patch: PoolPatch,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
-  const lists: [keyof PoolPatch, string, EntityKind][] = [
-    ['excludeChapters', 'exclude_chapters', 'chapter'],
-    ['disabledKillers', 'disabled_killers', 'killer'],
-    ['disabledPerks', 'disabled_perks', 'perk'],
-    ['disabledItems', 'disabled_items', 'item'],
-    ['disabledAddons', 'disabled_addons', 'addon'],
-    ['disabledOfferings', 'disabled_offerings', 'offering'],
-    ['disabledMaps', 'disabled_maps', 'map'],
-    ['includeKillers', 'include_killers', 'killer'],
-    ['includePerks', 'include_perks', 'perk'],
-    ['includeItems', 'include_items', 'item'],
-    ['includeAddons', 'include_addons', 'addon'],
-    ['includeOfferings', 'include_offerings', 'offering'],
-    ['includeMaps', 'include_maps', 'map'],
-  ];
   if (typeof patch.untilDate === 'string' && !isRealDate(patch.untilDate)) {
     throw new MutationError('invalid_argument', `"${patch.untilDate}" is not a calendar date in YYYY-MM-DD form.`);
   }
@@ -120,12 +124,50 @@ export function mutatePoolCutoff(
     editor.set(editor.root, 'selected_from_catalog', patch.selectedFromCatalog, { first: true });
     editor.set(editor.root, 'until_chapter', patch.untilChapter);
     editor.set(editor.root, 'until_date', patch.untilDate);
-    for (const [field, key, kind] of lists) {
-      let slugs = patch[field] as string[] | undefined;
+    for (const [field, key, kind] of POOL_LISTS) {
+      let slugs = patch[field];
       editor.perks = kind === 'perk' ? catalog : undefined;
       if (kind === 'perk') slugs = slugs?.map((slug) => canonicalPerk(catalog, slug));
       if (slugs) editor.syncList(editor.root, key, slugs, (added) => requireEntities(catalog, kind, added));
     }
+  });
+}
+
+export interface PoolEntriesPatch {
+  add?: Partial<Record<PoolList, readonly string[]>>;
+  remove?: Partial<Record<PoolList, readonly string[]>>;
+}
+
+/** Adds and removes single entries of the pool's lists. The rest of each list stays as it is. */
+export function mutatePoolEntries(
+  files: BalancingFileMap,
+  { add = {}, remove = {} }: PoolEntriesPatch,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  return editFile(files, POOL_PATH, '', (editor) => {
+    for (const [field, key, kind] of POOL_LISTS) {
+      editor.perks = kind === 'perk' ? catalog : undefined;
+      const read = (slugs: readonly string[] = []) =>
+        kind === 'perk' ? slugs.map((slug) => canonicalPerk(catalog, slug)) : [...slugs];
+      const [added, removed] = [read(add[field]), read(remove[field])];
+      requireEntities(catalog, kind, added);
+      if (removed.length > 0) editor.removeValues(editor.root, key, removed);
+      if (added.length > 0) editor.addValues(editor.root, key, added);
+    }
+  });
+}
+
+/** Changes the identity in `manifest.yaml`, for example of a copied sample. Omitted fields stay. */
+export function mutateManifest(
+  files: BalancingFileMap,
+  { slug, name }: { slug?: string; name?: LocalizedText },
+): BalancingFileMap {
+  if (slug !== undefined && !SAFE_SLUG.test(slug)) {
+    throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ruleset slug; use lowercase words joined by "-".`);
+  }
+  return editFile(files, MANIFEST_PATH, '', (editor) => {
+    editor.set(editor.root, 'slug', slug);
+    editor.setText(editor.root, 'name', name);
   });
 }
 
@@ -335,6 +377,11 @@ export interface RuleListMutation {
   list: RuleListKind | null;
   /** The complete list. Ignored when `list` is `null`. */
   slugs?: string[];
+  /**
+   * The list the caller means to replace. When the file holds another one by now, the edit is refused,
+   * so that entries somebody else added meanwhile are not dropped unseen.
+   */
+  replaces?: { list: RuleListKind | null; slugs: readonly string[] };
 }
 
 /**
@@ -343,7 +390,7 @@ export interface RuleListMutation {
  */
 export function mutateRuleList(
   files: BalancingFileMap,
-  { scope, category, list, slugs: given = [] }: RuleListMutation,
+  { scope, category, list, slugs: given = [], replaces }: RuleListMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   requireRuleScope(scope, category);
@@ -354,6 +401,18 @@ export function mutateRuleList(
     const block = editor.mapAt(rulePath(editor, scope, category), list !== null);
     if (!block) return;
     const current = block.get('whitelist') != null ? 'whitelist' : block.get('blacklist') != null ? 'blacklist' : undefined;
+    if (replaces) {
+      const written = current ? editor.seqIn(block, current).map((item) => entryKey(item, editor.perks)) : [];
+      const holds = (kind: RuleListKind | null, entries: readonly string[]) =>
+        (current ?? null) === kind && (kind === null || comboKey(written) === comboKey(entries));
+      if (holds(list, slugs)) return;
+      if (!holds(replaces.list, replaces.slugs.map(canonical))) {
+        throw new MutationError(
+          'invalid_argument',
+          `The list in ${RULE_PATHS[category].join('.')} of this scope is not the one this edit was made for; review the current list and change it again.`,
+        );
+      }
+    }
     // Exceptions as (entity, target) pairs, so that they can move between list kinds.
     const carried: { slug: string; target: ExceptionTarget }[] = [];
     for (const item of editor.seq(block, 'blacklist', false)?.items ?? []) {
@@ -639,6 +698,9 @@ export function mutateTeamConstraints(
 export interface KillerSettingsPatch {
   disabled?: boolean | null;
   maps?: string[] | null;
+  /** Single maps to allow or withdraw. Without a list yet, the first one starts it; the last one ends it. */
+  addMaps?: string[];
+  removeMaps?: string[];
   notes?: LocalizedText | null;
   antiFacecampPermitted?: boolean | null;
   powerAddonBanRarities?: Rarity[] | null;
@@ -659,6 +721,14 @@ export function mutateKillerSettings(
     if (patch.maps === null) editor.set(root, 'maps', null);
     else if (patch.maps) {
       editor.syncList(root, 'maps', patch.maps, (added) => requireEntities(catalog, 'map', added));
+    }
+    if (patch.removeMaps?.length) {
+      editor.removeValues(root, 'maps', patch.removeMaps);
+      if (editor.seq(root, 'maps', false)?.items.length === 0) editor.set(root, 'maps', null);
+    }
+    if (patch.addMaps?.length) {
+      requireEntities(catalog, 'map', patch.addMaps);
+      editor.addValues(root, 'maps', patch.addMaps);
     }
     const rarities = patch.powerAddonBanRarities;
     if (rarities === undefined) return;

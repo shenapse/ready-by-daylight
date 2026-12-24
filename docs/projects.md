@@ -1,11 +1,11 @@
 # Projects
 
-A **project** keeps the files of one ruleset on the server, apart from anything that is published. It is where people upload files, connect an agent or a GitHub repository, preview, compare and publish. Everything is on the **Projects** pages (`/workspace`, `/workspace/<id>`).
+A **project** keeps the files of one ruleset on the server, apart from anything that is published. It is where people edit the rules, upload files, connect an agent or a GitHub repository, preview, compare and publish. Everything is on the **Projects** pages (`/workspace`, `/workspace/<id>`).
 
 | | Personal project | Organization project |
 |---|---|---|
 | Owner | One person; nobody else can open it | The organization; every member can open it |
-| Publishes | Any number of [temporary events](#5-temporary-events) | Exactly one ruleset, the one with the project's slug |
+| Publishes | Any number of [temporary events](#6-temporary-events) | Exactly one ruleset, the one with the project's slug |
 | Limits | 5 projects, 2 MiB each | Published rulesets plus 10 unpublished projects, 8 MiB each |
 | Unused | Inactive after 180 days, deleted 30 days later | Kept |
 | Requirements | `personal_project`: Discord account of 180 days, verified e-mail, confirmation within six months; MFA for GitHub | Those of the member's role ([eligibility](organizer-eligibility.md)) |
@@ -29,13 +29,13 @@ The published version belongs to the ruleset or event, not to the project. The p
 
 Files with errors are stored and shown with their diagnostics, and the last version without errors stays available. Publishing by hand is refused until the **newest** files are valid (`409 source_invalid`); an older version is never published in their place.
 
-The website has no file editor. Any version can be exported as a `.zip`, whoever manages the project and even while it is inactive.
+Rules can be [edited on the website](#5-editing-on-the-website), though not as raw YAML. Any version can be exported as a `.zip`, whoever manages the project and even while it is inactive.
 
 ## 2. Who manages the files
 
-A project is managed either by Ready by Daylight (web upload and [Remote MCP](remote-mcp.md)) or by [GitHub](github-app-sync.md).
+A project is managed either by Ready by Daylight (web editor, web upload and [Remote MCP](remote-mcp.md)) or by [GitHub](github-app-sync.md).
 
-- **While GitHub manages it, only the repository changes the files.** Uploads and restores are refused (`409 project_github_managed`), and MCP is read-only.
+- **While GitHub manages it, only the repository changes the files.** Web edits, uploads and restores are refused (`409 project_github_managed`), and MCP is read-only.
 - **Moving to GitHub** takes two steps. The first reads and checks the branch and shows the differences; a repository version with errors is refused. The second confirms exactly that version. A failure at any point leaves the project as it was.
 - **Returning to Ready by Daylight** is always an explicit step. Pausing, removing or breaking the GitHub link never does it. The files stay as last synced.
 - **A new source ends what was handed out for the old one.** Moving to GitHub, changing the GitHub repository, branch or directory, and returning to Ready by Daylight revoke the preview link and every MCP token, connection and pending code, `read` ones included. Issue a new link and authorize agents again. Ordinary edits, pushes, syncs, pauses and mode changes keep them, and so does connecting the same source again.
@@ -77,20 +77,48 @@ Each project can have one preview link (`/preview/<token>`), for people without 
 - It is not listed or searchable, is marked `noindex`, and is sent with `Referrer-Policy: no-referrer`.
 - It stops working when the project becomes inactive or is deleted, when the project's source changes (§2), when the person who issued it is suspended or removed from the organization (rejoining does not bring it back), and when the organization is suspended.
 
-## 5. Temporary events
+## 5. Editing on the website
+
+**Edit rules** on the project page, or **Edit** in the preview, opens Edit Mode (`/workspace/<project>/preview?edit=1`). It is part of the author view, so each edit is made next to the rule it concerns.
+
+| Tab | Edits |
+|---|---|
+| Overview | General rules; the locked catalog version; the pool: last chapter, last date, excluded chapters, single entries |
+| Groups | Create a group; name, color, notes, exclusive groups, members and rules |
+| Killers | Ban, anti-facecamp, groups, allowed maps, banned add-on rarities, notes and rules of one killer |
+| Equipment | Every file's rule on one perk, item, add-on or offering, with its exceptions; for perks, every file's combination bans |
+
+The *rules* of the General file, a group or a killer are single bans, whole lists, combination bans and team limits, with the exceptions of General and group rules:
+
+- **Whole lists:** switches a category between no list, a blacklist and a whitelist, or changes many entries at once. A new kind of list starts with the same effect as the old one. The page shows what becomes banned or allowed, and which exceptions carry over, before anything is applied. General rules have no list for power add-ons.
+- **Combination bans:** for one Survivor, the whole Survivor team, or the killer.
+- **Team limits:** copies of one perk, limits for single perks, and items of one type. They only tighten, so a group or killer value that is looser than a broader file's is marked as having no effect.
+- **Catalog version:** any version this site knows that is not older than the one the pool was selected from. The pool keeps its selection; content that a newer catalog adds stays out until it is adopted.
+
+This covers every `mutate_*` tool of [Remote MCP](remote-mcp.md). General notes, the rest of the manifest (name, description, visibility) and changelogs are still changed by upload.
+
+- **Edits are a draft in the browser.** They use the same functions as the MCP tools, so comments and formatting stay. Every tab shows the draft at once, compared by default with the saved files. *Undo* takes back one edit; leaving the page asks first.
+- **Saving stores the whole draft as one version** and never publishes. It has the requirements, size limits and hourly limit of an upload. The version is stored as `via: upload` with the label `web_edit`, and the audit log has `project.edit` with the changed files.
+- **When somebody else saved first**, nothing is written (`409 project_changed`) and the draft stays. It can be applied again, edit by edit, to the newest files and checked before saving, downloaded as a `.zip`, or discarded. Edits that no longer fit are listed; so is replacing or removing a whole list that the other person changed.
+- A draft with errors can be saved like any other files. The page then shows the last state without errors, and the errors on the *Health* tab.
+- **Edit Mode is unavailable**, and says why, while GitHub manages the project, while the project is inactive or its organization suspended, and for people who miss the requirements. It also needs one version without errors to start from.
+
+A new project starts from the starter ruleset (or the live version, for an organization's published ruleset), from the sample league, or from a `.zip`. The first two open in Edit Mode.
+
+## 6. Temporary events
 
 - At most 3 at once per person, 14 days by default, 30 at most, then 14 days read-only before deletion; 2 MiB (`EPHEMERAL_*` settings).
 - There is no limit on the number of updates. Formal updates of one event are at least **5 minutes** apart (`429 update_too_soon` with `nextUpdateAt`). The first update after creation does not wait.
 - **Hotfixes** do not wait for that interval. They have their own limit of 20 per hour and person.
 - An event published from a project is updated from that project. An event uploaded directly, or whose project was deleted, can still be updated by upload.
 
-## 6. Inactive personal projects
+## 7. Inactive personal projects
 
 A project is *used* when its owner opens, previews, exports, edits or publishes it, asks for a sync, or an agent they authorized calls MCP. **Automatic GitHub syncs do not count**, and neither does the status polling of the GitHub tab.
 
 After 180 days without use a project is inactive: writes, MCP, syncs and the preview link stop, while viewing, export and deletion still work. The owner can reactivate it within 30 days. A GitHub link then stays paused until it is resumed, and a new preview link has to be issued. After those 30 days the hourly job deletes the project; its published events stay until their own end.
 
-## 7. API
+## 8. API
 
 All under `/api/projects`, for a logged-in person. Projects that the person cannot open answer `404`.
 
@@ -98,12 +126,13 @@ All under `/api/projects`, for a logged-in person. Projects that the person cann
 |---|---|
 | `GET /`, `POST /` | List; create (starter files, `files` or `zipBase64`; `orgSlug` for an organization) |
 | `GET`, `PATCH`, `DELETE /:id` | Details; rename; delete (organizations: owner or manager) |
+| `GET`, `PUT /:id/files` | The newest files with their `revision`; save web edits as one version, needs `expectedRevision` |
 | `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |
 | `GET /:id/export`, `/preview`, `/compare` | ZIP; author and player view; differences from a reference. Members only |
 | `PUT`, `DELETE /:id/baseline` | Choose or clear the baseline |
 | `POST /:id/review`, `/publish` | See §3 |
 | `POST /:id/copy` | Copy to an organization |
-| `POST /:id/reactivate` | See §6 |
+| `POST /:id/reactivate` | See §7 |
 | `POST`, `DELETE /:id/share` | Issue or revoke the preview link; read at `GET /api/shared/:token` |
 | `POST /:id/management/rbd` | Return from GitHub; needs `expectedEpoch` |
 | `GET`, `POST /:id/mcp-tokens`, `DELETE /:id/mcp-tokens/:tokenId` | [Remote MCP](remote-mcp.md) |

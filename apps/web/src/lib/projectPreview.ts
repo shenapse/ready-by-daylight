@@ -19,6 +19,9 @@ export const PREVIEW_TABS = ['overview', 'health', 'groups', 'compare', 'killers
 export type PreviewTab = (typeof PREVIEW_TABS)[number];
 
 export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline', 'published'];
+/** `saved`: the files a web draft started from. It exists only in the browser, while editing. */
+export type PreviewBase = CompareBase | 'saved';
+export const PREVIEW_BASES: readonly PreviewBase[] = ['saved', ...COMPARE_BASES];
 export const RULED_CATEGORIES: readonly RuledCategory[] = [...RULE_CATEGORIES, 'maps'];
 
 const SNAPSHOT_NAMES: readonly SnapshotName[] = ['source', 'good', 'previous_good', 'baseline'];
@@ -30,7 +33,9 @@ const SNAPSHOT_NAMES: readonly SnapshotName[] = ['source', 'good', 'previous_goo
 export interface PreviewSearch {
   /** Defaults to `good`. */
   snapshot?: SnapshotName;
-  base?: CompareBase;
+  base?: PreviewBase;
+  /** Set while the files are being edited. */
+  edit?: 1;
   /** Defaults to the author view. */
   mode?: 'player';
   /** Defaults to `overview`. */
@@ -50,7 +55,8 @@ const slug = (value: unknown): string | undefined =>
 export function parsePreviewSearch(search: Record<string, unknown>): PreviewSearch {
   return {
     snapshot: oneOf(SNAPSHOT_NAMES, search.snapshot),
-    base: oneOf(COMPARE_BASES, search.base),
+    base: oneOf(PREVIEW_BASES, search.base),
+    edit: search.edit === 1 || search.edit === '1' || search.edit === true ? 1 : undefined,
     mode: search.mode === 'player' ? 'player' : undefined,
     tab: oneOf(PREVIEW_TABS, search.tab),
     killer: slug(search.killer),
@@ -61,9 +67,9 @@ export function parsePreviewSearch(search: Record<string, unknown>): PreviewSear
 }
 
 /** The reference to compare with: the chosen one if there is one, else the version that is live. */
-export function pickCompareBase(chosen: CompareBase | undefined, available: readonly CompareBase[]): CompareBase | null {
-  if (chosen && available.includes(chosen)) return chosen;
-  return (['published', 'baseline', 'previous_good'] as const).find((base) => available.includes(base)) ?? null;
+export function pickCompareBase<B extends PreviewBase>(chosen: PreviewBase | undefined, available: readonly B[]): B | null {
+  const find = (wanted: PreviewBase | undefined) => available.find((base) => base === wanted);
+  return find(chosen) ?? find('saved') ?? find('published') ?? find('baseline') ?? find('previous_good') ?? null;
 }
 
 /** Hotfixes on what the project has published: its ruleset, or its events that have not ended. */

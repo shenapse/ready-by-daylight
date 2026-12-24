@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CompareTarget } from '@rbd/core';
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { getCatalog } from '@rbd/catalog';
+import { type CompareTarget, lockCatalog } from '@rbd/core';
+import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import {
   Activity,
   AlertTriangle,
@@ -8,10 +9,12 @@ import {
   Backpack,
   CheckCircle2,
   Eye,
+  FilePenLine,
   GitCompare,
   GitCompareArrows,
   Layers,
   LayoutDashboard,
+  Lock,
   OctagonAlert,
   RefreshCw,
   Skull,
@@ -22,7 +25,15 @@ import { LoginPrompt } from '../components/LoginPrompt';
 import { againstKiller, BuildTester, createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import { ChangesTab } from '../components/preview/ChangesTab';
 import { CompareTab } from '../components/preview/CompareTab';
-import { PreviewContext, type PreviewContextValue, type PreviewNavigation, usePreview, usePreviewModel } from '../components/preview/context';
+import {
+  PreviewContext,
+  type PreviewContextValue,
+  type PreviewEditing,
+  type PreviewNavigation,
+  usePreview,
+  usePreviewModel,
+} from '../components/preview/context';
+import { EditBar, EditBlocked } from '../components/preview/edit/EditBar';
 import { EquipmentTab } from '../components/preview/EquipmentTab';
 import { GroupsTab } from '../components/preview/GroupsTab';
 import { HealthTab } from '../components/preview/HealthTab';
@@ -45,12 +56,17 @@ import {
   loadSameVersion,
   parsePreviewSearch,
   pickCompareBase,
+  PREVIEW_BASES,
+  type PreviewBase,
   PREVIEW_TABS,
   type PreviewSearch,
   type PreviewTab,
   pruneCompareSelection,
   targetKey,
 } from '../lib/projectPreview';
+import { compileDraft, draftComparison, draftPreview, isServerBase } from '../lib/projectDraft';
+import { editBlocker } from '../lib/projects';
+import { useProjectDraft } from '../lib/useProjectDraft';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
 
 /** The rules of a project before they are published: for its authors, and as players would see them. */
@@ -84,12 +100,14 @@ interface LoadedComparison {
 
 function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element {
   const { t } = useI18n();
-  const { gameLocale, showToast } = useApp();
+  const { auth, gameLocale, showToast } = useApp();
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const rawSearch = useSearch({ strict: false }) as Record<string, unknown>;
   const search = useMemo(() => parsePreviewSearch(rawSearch), [rawSearch]);
-  const snapshot = search.snapshot ?? 'good';
+  const wantsEdit = search.edit === 1;
+  // Edits start from the newest files; what the server shows of them is the newest version without errors.
+  const snapshot = wantsEdit ? 'good' : (search.snapshot ?? 'good');
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [comparison, setComparison] = useState<LoadedComparison | null>(null);
@@ -171,7 +189,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   }, [loaded]);
 
   const preview = loaded?.preview ?? null;
-  const base = preview && pickCompareBase(chosenBase, preview.availableCompareBases);
+  const base: CompareBase | null = preview && pickCompareBase(chosenBase, preview.availableCompareBases);
   const loadedBase = comparison?.base ?? null;
   useEffect(() => {
     if (!base || loading || loadedBase === base) return;
@@ -188,6 +206,47 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
       current = false;
     };
   }, [base, loading, loadedBase, fetchComparison, preview, load, t]);
+
+  // --- Editing ---------------------------------------------------------------------
+
+  const loadedProject = loaded?.project ?? null;
+  const blocker = loadedProject && editBlocker(loadedProject, auth);
+  const editable = loadedProject !== null && blocker === null;
+  const controller = useProjectDraft(projectId, loadedProject, wantsEdit && editable && preview !== null, load);
+  const { draft, dirty, apply } = controller;
+  const editing = wantsEdit && editable && draft !== null;
+  const draftBase = draft?.base;
+  const shownDraft = useMemo(
+    () => (editing && loadedProject && preview ? draftPreview(loadedProject, draft, preview) : null),
+    [editing, loadedProject, preview, draft],
+  );
+  const savedRuleset = useMemo(
+    () => (editing && loadedProject && draftBase ? compileDraft(loadedProject, draftBase).ruleset : null),
+    [editing, loadedProject, draftBase],
+  );
+  // What was saved is one more reference while there is a draft, and the first choice.
+  const draftBases = useMemo<PreviewBase[]>(
+    () => (preview ? [...(savedRuleset ? (['saved'] as const) : []), ...preview.availableCompareBases] : []),
+    [preview, savedRuleset],
+  );
+  const shownBase: PreviewBase | null = shownDraft ? pickCompareBase(chosenBase, draftBases) : base;
+  const serverComparison = isServerBase(shownBase) && comparison?.base === shownBase ? comparison : null;
+  const reference = shownBase === 'saved' ? savedRuleset : (serverComparison?.data?.before ?? null);
+  const shownComparison = useMemo(
+    () => (shownDraft ? reference && draftComparison(shownDraft, reference) : null),
+    [shownDraft, reference],
+  );
+  const catalogVersion = shownDraft?.ruleset.catalogVersion;
+  const previewEditing = useMemo<PreviewEditing | null>(() => {
+    if (catalogVersion === undefined) return null;
+    return { catalog: lockCatalog(getCatalog(), catalogVersion) ?? getCatalog(), apply };
+  }, [catalogVersion, apply]);
+
+  // Moving between the tabs keeps the draft; leaving the page would lose it.
+  useBlocker({
+    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname && !window.confirm(t('studio.edit.leaveConfirm')),
+    enableBeforeUnload: () => dirty,
+  });
 
   const go: PreviewNavigation = useMemo(() => {
     const update = (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean }) =>
@@ -241,6 +300,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
             </Button>
           </div>
         </Notice>
+        {wantsEdit && <Notice tone="warning">{t('studio.edit.needsValid')}</Notice>}
         {project.source && <Diagnostics items={project.source.diagnostics} />}
       </Panel>
     );
@@ -249,14 +309,26 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
     <LoadedPreview
       input={{
         project,
-        preview,
+        preview: shownDraft ?? preview,
         search,
-        base,
-        comparison: comparison?.base === base ? comparison.data : null,
-        comparisonError: comparison?.base === base && !loading ? comparison.error : null,
+        base: shownBase,
+        comparison: shownDraft ? shownComparison : (serverComparison?.data ?? null),
+        comparisonError: serverComparison && !loading ? serverComparison.error : null,
         gameLocale,
         go,
+        editing: previewEditing,
+        editBlocker: blocker,
       }}
+      compareBases={shownDraft ? draftBases : preview.availableCompareBases}
+      editBar={
+        <EditBar
+          controller={controller}
+          fileName={project.slug}
+          editing={wantsEdit && editable}
+          editable={editable}
+          onEdit={() => go.select({ edit: 1, snapshot: undefined })}
+        />
+      }
       loading={loading}
       onRefresh={() => void load()}
       selection={selection}
@@ -269,6 +341,9 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
 
 export interface LoadedPreviewProps {
   input: Parameters<typeof usePreviewModel>[0];
+  /** The references on offer; defaults to those of the server. */
+  compareBases?: readonly PreviewBase[];
+  editBar?: React.ReactNode;
   loading: boolean;
   onRefresh: () => void;
   selection: CompareSelection;
@@ -278,7 +353,7 @@ export interface LoadedPreviewProps {
 }
 
 /** The page once everything it shows has arrived. */
-export function LoadedPreview({ input, loading, onRefresh, selection, onSelection, build, onBuild }: LoadedPreviewProps): React.JSX.Element {
+export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh, selection, onSelection, build, onBuild }: LoadedPreviewProps): React.JSX.Element {
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
@@ -286,7 +361,8 @@ export function LoadedPreview({ input, loading, onRefresh, selection, onSelectio
   return (
     <PreviewContext.Provider value={model}>
       <div className="space-y-4">
-        <PreviewHeader loading={loading} onRefresh={onRefresh} />
+        <PreviewHeader loading={loading} onRefresh={onRefresh} compareBases={compareBases ?? input.preview.availableCompareBases} />
+        {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
         {search.mode === 'player' ? (
           <PlayerView build={build} onBuild={onBuild} />
@@ -302,6 +378,7 @@ export function LoadedPreview({ input, loading, onRefresh, selection, onSelectio
             {tab === 'changes' && <ChangesTab />}
           </>
         )}
+        {editBar}
       </div>
     </PreviewContext.Provider>
   );
@@ -317,10 +394,18 @@ function BackLink({ projectId }: { projectId: string }): React.JSX.Element {
   );
 }
 
-function PreviewHeader({ loading, onRefresh }: { loading: boolean; onRefresh: () => void }): React.JSX.Element {
+function PreviewHeader({
+  loading,
+  onRefresh,
+  compareBases,
+}: {
+  loading: boolean;
+  onRefresh: () => void;
+  compareBases: readonly PreviewBase[];
+}): React.JSX.Element {
   const { t } = useI18n();
-  const { project, preview, search, base, go } = usePreview();
-  const { snapshot, isLatest, sourceSnapshot, availableCompareBases } = preview;
+  const { project, preview, search, base, go, editing, editBlocker: blocker } = usePreview();
+  const { snapshot, isLatest, sourceSnapshot } = preview;
   const author = search.mode !== 'player';
   // Below the site's own header, which is 3.5rem high.
   return (
@@ -328,11 +413,18 @@ function PreviewHeader({ loading, onRefresh }: { loading: boolean; onRefresh: ()
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <BackLink projectId={project.id} />
         <h1 className="min-w-0 break-words text-base font-bold text-slate-100">{project.name}</h1>
-        <Badge tone="good">
-          <CheckCircle2 className="h-3 w-3" />
-          {t(`workspace.snapshot.${search.snapshot ?? 'good'}`)} #{snapshot.revision}
-        </Badge>
-        {!isLatest && sourceSnapshot && (
+        {editing ? (
+          <Badge tone="info">
+            <FilePenLine className="h-3 w-3" />
+            {t('studio.edit.badge', { revision: snapshot.revision })}
+          </Badge>
+        ) : (
+          <Badge tone="good">
+            <CheckCircle2 className="h-3 w-3" />
+            {t(`workspace.snapshot.${search.snapshot ?? 'good'}`)} #{snapshot.revision}
+          </Badge>
+        )}
+        {!editing && !isLatest && sourceSnapshot && (
           <Badge tone={sourceSnapshot.valid ? 'warning' : 'bad'}>
             <OctagonAlert className="h-3 w-3" />
             {t(sourceSnapshot.valid ? 'studio.source.newer' : 'studio.source.badge', { revision: sourceSnapshot.revision })}
@@ -360,19 +452,29 @@ function PreviewHeader({ loading, onRefresh }: { loading: boolean; onRefresh: ()
         <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
           {t('common.refresh')}
         </Button>
+        <Button
+          tone={editing ? 'primary' : 'info'}
+          icon={blocker ? Lock : FilePenLine}
+          aria-pressed={editing !== null}
+          disabled={blocker !== null}
+          title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
+          onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
+        >
+          {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
+        </Button>
         {author && (
           <>
             <label className="inline-flex items-center gap-2 text-xs text-slate-400">
               {t('studio.base')}
               <select
                 value={base ?? ''}
-                disabled={availableCompareBases.length === 0}
-                onChange={(e) => go.select({ base: e.target.value as CompareBase })}
+                disabled={compareBases.length === 0}
+                onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
                 className={`${selectClass} py-1.5 disabled:opacity-50`}
               >
                 {!base && <option value="">{t('common.none')}</option>}
-                {COMPARE_BASES.map((option) => (
-                  <option key={option} value={option} disabled={!availableCompareBases.includes(option)}>
+                {(compareBases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
+                  <option key={option} value={option} disabled={!compareBases.includes(option)}>
                     {t(`workspace.snapshot.${option}`)}
                   </option>
                 ))}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react';
-import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import {
   buildHealthReport,
   type CompareTarget,
@@ -8,8 +8,18 @@ import {
   type HealthReport,
   type RuledCategory,
 } from '@rbd/core';
-import { type ChangeIndex, indexChanges, type MembershipMap, membershipMap, type PreviewSearch, type PreviewTab } from '../../lib/projectPreview';
-import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
+import type { FileMutation } from '../../lib/projectDraft';
+import {
+  type ChangeIndex,
+  indexChanges,
+  type MembershipMap,
+  membershipMap,
+  type PreviewBase,
+  type PreviewSearch,
+  type PreviewTab,
+} from '../../lib/projectPreview';
+import type { EditBlocker } from '../../lib/projects';
+import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
 
 /** Moves around the preview. Each leads to a tab and leaves the other selections alone. */
 export interface PreviewNavigation {
@@ -23,6 +33,14 @@ export interface PreviewNavigation {
   select: (next: Partial<PreviewSearch>) => void;
 }
 
+/** Present while the files are being edited; everything on display is then the unsaved draft. */
+export interface PreviewEditing {
+  /** The game data the ruleset is locked to: only what it knows can be added. */
+  catalog: GameCatalog;
+  /** Runs one named edit of the files; `false` when it was refused, which has been reported. */
+  apply: (label: string, mutate: FileMutation) => boolean;
+}
+
 export interface PreviewContextValue {
   project: ProjectDetail;
   preview: ProjectPreviewResponse;
@@ -32,13 +50,16 @@ export interface PreviewContextValue {
   /** What is wrong with the newest files, when the displayed version is an older one. */
   sourceHealth: HealthReport | null;
   membership: MembershipMap;
-  base: CompareBase | null;
+  base: PreviewBase | null;
   /** `null` while it loads, when it failed, and when there is nothing to compare with. */
   comparison: ProjectComparison | null;
   comparisonError: string | null;
   changes: ChangeIndex;
   gameLocale: string;
   go: PreviewNavigation;
+  editing: PreviewEditing | null;
+  /** Why this project cannot be edited here, if so. */
+  editBlocker: EditBlocker | null;
   killerName: (slug: string) => string;
   groupName: (slug: string) => string;
   groupColor: (slug: string) => string | undefined;
@@ -48,7 +69,8 @@ export interface PreviewContextValue {
 export type PreviewInput = Pick<
   PreviewContextValue,
   'project' | 'preview' | 'search' | 'base' | 'comparison' | 'comparisonError' | 'gameLocale' | 'go'
->;
+> &
+  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker'>>;
 
 /** Derives everything the tabs share. */
 export function usePreviewModel(input: PreviewInput): PreviewContextValue {
@@ -72,7 +94,7 @@ export function usePreviewModel(input: PreviewInput): PreviewContextValue {
         entityName(catalog, category === 'maps' ? 'map' : category, slug, gameLocale),
     };
   }, [ruleset, gameLocale]);
-  return { ...input, ruleset, health, sourceHealth, membership, changes, ...names };
+  return { ...input, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, ruleset, health, sourceHealth, membership, changes, ...names };
 }
 
 export const PreviewContext = createContext<PreviewContextValue | null>(null);

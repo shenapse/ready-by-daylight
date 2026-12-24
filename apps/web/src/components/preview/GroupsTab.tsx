@@ -1,18 +1,32 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { groupDetail } from '@rbd/core';
-import { GitCompareArrows } from 'lucide-react';
+import { GitCompareArrows, Plus } from 'lucide-react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { useI18n } from '../../i18n';
 import { Button, Notice, Panel } from '../ui';
 import { usePreview } from './context';
+import { GroupForm, GroupMembers, NewGroupPanel } from './edit/GroupEditor';
+import { ScopeRulesEditor } from './edit/RuleEditor';
 import { AuthoredRules, GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
 
 /** Each group: what it sets, what other rules make of it, and whom it covers. */
 export function GroupsTab(): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, search, go, groupName, groupColor } = usePreview();
+  const { ruleset, search, go, groupName, groupColor, editing } = usePreview();
+  const [creating, setCreating] = useState(false);
   const selected = ruleset.groups.find(({ slug }) => slug === search.group) ?? ruleset.groups[0];
-  if (!selected) return <Notice>{t('studio.groups.none')}</Notice>;
+  const created = (slug: string) => {
+    setCreating(false);
+    go.select({ group: slug });
+  };
+  if (!selected) {
+    return (
+      <div className="space-y-4">
+        <Notice>{t('studio.groups.none')}</Notice>
+        {editing && <NewGroupPanel onDone={created} />}
+      </div>
+    );
+  }
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
       <nav aria-label={t('explorer.tab.groups')}>
@@ -22,7 +36,7 @@ export function GroupsTab(): React.JSX.Element {
               <button
                 type="button"
                 aria-pressed={slug === selected.slug}
-                onClick={() => go.select({ group: slug })}
+                onClick={() => created(slug)}
                 className={`flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
                   slug === selected.slug ? 'border-sky-500 bg-sky-950/40 text-sky-100' : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
                 }`}
@@ -34,15 +48,22 @@ export function GroupsTab(): React.JSX.Element {
             </li>
           ))}
         </ul>
+        {editing && (
+          <div className="pt-2">
+            <Button tone="info" icon={Plus} aria-expanded={creating} onClick={() => setCreating(!creating)}>
+              {t('studio.edit.newGroup')}
+            </Button>
+          </div>
+        )}
       </nav>
-      <GroupView key={selected.slug} slug={selected.slug} />
+      {creating && editing ? <NewGroupPanel onDone={created} /> : <GroupView key={selected.slug} slug={selected.slug} />}
     </div>
   );
 }
 
 function GroupView({ slug }: { slug: string }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, groupName, killerName, nameOf, gameLocale, go } = usePreview();
+  const { ruleset, groupName, killerName, nameOf, gameLocale, go, editing } = usePreview();
   const restrictionLabel = useRestrictionLabel();
   const { group, exceptions, overlaps, exclusive } = useMemo(() => groupDetail(ruleset, slug), [ruleset, slug]);
   const notes = resolveLocalizedText(group.notes, gameLocale);
@@ -61,7 +82,7 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
           <h3 className="text-xs font-semibold text-slate-300">
             {t('studio.groups.members')} ({group.killerSlugs.length})
           </h3>
-          <KillerChips slugs={group.killerSlugs} />
+          {editing ? <GroupMembers group={group} /> : <KillerChips slugs={group.killerSlugs} />}
         </div>
         {exclusive.length > 0 && (
           <div className="space-y-1.5">
@@ -85,8 +106,14 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
           </div>
         )}
       </Panel>
+      {editing && (
+        <Panel title={t('studio.edit.groupHeading')}>
+          {/* Starts over once its own values changed, for example by undoing. */}
+          <GroupForm key={JSON.stringify([group.name, group.color, group.notes, exclusive])} group={group} />
+        </Panel>
+      )}
       <Panel title={t('studio.groups.rules')} description={t('studio.groups.rulesNote', { file: `groups/${slug}.yaml` })}>
-        <AuthoredRules rules={group} />
+        {editing ? <ScopeRulesEditor scope={{ kind: 'group', groupSlug: slug }} /> : <AuthoredRules rules={group} />}
       </Panel>
       <Panel title={t('studio.groups.exceptions')} description={t('studio.groups.exceptionsNote')}>
         {exceptions.length === 0 ? (

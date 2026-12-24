@@ -1,0 +1,191 @@
+import React, { useState } from 'react';
+import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope, mutateComboRule } from '@rbd/core';
+import { Ban } from 'lucide-react';
+import { useI18n } from '../../../i18n';
+import { type AuthoredCombo, authoredCombos, COMBO_TARGETS, hasCombo, maxComboPerks, rulesOfScope } from '../../../lib/ruleEditing';
+import { Button, Panel } from '../../ui';
+import { usePreview } from '../context';
+import { ComboChips, comboLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
+import { EntityPicker, ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
+
+function useComboEdits() {
+  const { t } = useI18n();
+  const { editing, nameOf } = usePreview();
+  const scopeLabel = useScopeLabel();
+  const targetLabel = useTargetLabel();
+  return {
+    names: (kind: ComboKind, perks: readonly string[]) => perks.map((perk) => nameOf(COMBO_CATEGORIES[kind], perk)).join(' + '),
+    edit(scope: MutationScope, kind: ComboKind, perks: readonly string[], action: ComboRuleMutation['action'], target?: ExceptionTarget): boolean {
+      if (!editing) return false;
+      const params = { name: this.names(kind, perks), scope: scopeLabel(scope) };
+      const label =
+        action === 'add'
+          ? t('studio.edit.did.ban', params)
+          : action === 'remove'
+            ? t('studio.edit.did.unban', params)
+            : t(`studio.edit.did.exception.${action === 'add_exception' ? 'add' : 'remove'}`, { ...params, target: targetLabel(target ?? {}) });
+      const combo = [...perks] as unknown as ComboRuleMutation['combo'];
+      return editing.apply(label, (files) => mutateComboRule(files, { scope, ...COMBO_TARGETS[kind], action, combo, target }, editing.catalog));
+    },
+  };
+}
+
+/** One combination ban of one file, with its exceptions. */
+function ComboRow({ scope, combo: { kind, perks, except } }: { scope: MutationScope; combo: AuthoredCombo }): React.JSX.Element {
+  const { t } = useI18n();
+  const targetLabel = useTargetLabel();
+  const edits = useComboEdits();
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-2 text-xs">
+      <span className="inline-flex max-w-full items-center">
+        <ComboChips kind={kind} perks={perks} tone="banned" />
+        <RemoveButton label={t('studio.edit.liftBan', { name: edits.names(kind, perks) })} onClick={() => edits.edit(scope, kind, perks, 'remove')} />
+      </span>
+      <span className="text-[11px] text-slate-400">{comboLabel(t, kind)}</span>
+      {except.map(({ killer, group }) => {
+        const target = { killer, group };
+        return <ExceptionTag key={`${killer}|${group}`} target={targetLabel(target)} onRemove={() => edits.edit(scope, kind, perks, 'remove_exception', target)} />;
+      })}
+      {scope.kind !== 'killer' && (
+        <ExemptSelect scope={scope} exceptions={except} label={t('studio.edit.addException')} onPick={(target) => edits.edit(scope, kind, perks, 'add_exception', target)} />
+      )}
+    </li>
+  );
+}
+
+/** Collects the perks of a new combination ban. */
+function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: MutationScope; kinds?: readonly ComboKind[]; initial?: readonly string[] }): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset, nameOf } = usePreview();
+  const edits = useComboEdits();
+  const [kind, setKind] = useState<ComboKind>(kinds[0]!);
+  const [perks, setPerks] = useState<readonly string[]>(initial);
+  const category = COMBO_CATEGORIES[kind];
+  const max = maxComboPerks(kind);
+  const exists = hasCombo(rulesOfScope(ruleset, scope), kind, perks);
+  const choose = (next: ComboKind) => {
+    // Perks belong to one side; between the two kinds for Survivors they can stay.
+    if (COMBO_CATEGORIES[next] !== category) setPerks(initial);
+    setKind(next);
+  };
+  return (
+    <div className="space-y-2">
+      <select aria-label={t('studio.edit.combo.kind')} value={kind} onChange={(e) => choose(e.target.value as ComboKind)} className={`${selectClass} max-w-full`}>
+        {kinds.map((option) => (
+          <option key={option} value={option}>
+            {comboLabel(t, option)}
+          </option>
+        ))}
+      </select>
+      {perks.length > 0 && (
+        <ul aria-label={t('studio.edit.combo.chosen')} className="flex flex-wrap gap-1.5">
+          {perks.map((perk) => (
+            <li key={perk} className="inline-flex items-center">
+              <EntityChip category={category} slug={perk} onClick={null} />
+              <RemoveButton label={t('studio.edit.removeMember', { name: nameOf(category, perk) })} onClick={() => setPerks(perks.filter((other) => other !== perk))} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {perks.length < max ? (
+        <EntityPicker key={category} category={category} exclude={perks} onPick={(perk) => setPerks([...perks, perk])} />
+      ) : (
+        <p className="text-[11px] text-slate-400">{t(perks.length > max ? 'studio.edit.combo.tooMany' : 'studio.edit.combo.full', { max })}</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          tone="danger"
+          icon={Ban}
+          disabled={perks.length < 2 || perks.length > max || exists}
+          onClick={() => {
+            if (edits.edit(scope, kind, perks, 'add')) setPerks(initial);
+          }}
+        >
+          {t('studio.edit.combo.add')}
+        </Button>
+        <span role="status" className="text-[11px] text-slate-400">
+          {exists ? t('studio.edit.combo.exists') : perks.length < 2 ? t('studio.edit.combo.hint') : ''}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** The combination bans of one file. */
+export function ComboEditor({ scope }: { scope: MutationScope }): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset } = usePreview();
+  const combos = authoredCombos(rulesOfScope(ruleset, scope));
+  return (
+    <section className="space-y-2 border-t border-slate-800 pt-3">
+      <h3 className="text-xs font-semibold text-slate-300">{t('manage.section.combos')}</h3>
+      {combos.length > 0 && (
+        <ul className="divide-y divide-slate-800/70">
+          {combos.map((combo) => (
+            <ComboRow key={`${combo.kind}-${combo.perks.join('+')}`} scope={scope} combo={combo} />
+          ))}
+        </ul>
+      )}
+      <details className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+        <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.edit.combo.new')}</summary>
+        <div className="pt-2">
+          <ComboForm scope={scope} />
+        </div>
+      </details>
+    </section>
+  );
+}
+
+const scopeId = (scope: MutationScope): string =>
+  scope.kind === 'general' ? 'general' : scope.kind === 'group' ? `group:${scope.groupSlug}` : `killer:${scope.killerSlug}`;
+
+/** Every file's combination bans with one perk, for the Equipment tab. */
+export function PerkCombosEditor({ category, slug }: { category: 'survivor_perks' | 'killer_perks'; slug: string }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, nameOf, killerName, gameLocale } = usePreview();
+  const scopeLabel = useScopeLabel();
+  const [chosen, setChosen] = useState('general');
+  if (!editing) return null;
+  const groups = ruleset.groups.map(({ slug: groupSlug }): MutationScope => ({ kind: 'group', groupSlug }));
+  const killers = Object.values(ruleset.killers)
+    .filter(({ status }) => status !== 'out_of_pool')
+    .map(({ killerSlug }) => killerSlug)
+    .sort((a, b) => killerName(a).localeCompare(killerName(b), gameLocale))
+    .map((killerSlug): MutationScope => ({ kind: 'killer', killerSlug }));
+  const scopes: MutationScope[] = [{ kind: 'general' }, ...groups, ...killers];
+  const scope = scopes.find((option) => scopeId(option) === chosen) ?? scopes[0]!;
+  const options = (list: readonly MutationScope[]) =>
+    list.map((option) => (
+      <option key={scopeId(option)} value={scopeId(option)}>
+        {scopeLabel(option)}
+      </option>
+    ));
+  return (
+    <Panel title={t('studio.edit.combo.heading', { name: nameOf(category, slug) })} description={t('studio.edit.combo.note')}>
+      {scopes.map((option) => {
+        const combos = authoredCombos(rulesOfScope(ruleset, option), slug);
+        return (
+          combos.length > 0 && (
+            <div key={scopeId(option)}>
+              <h3 className="text-xs font-semibold text-slate-200">{scopeLabel(option)}</h3>
+              <ul className="divide-y divide-slate-800/70">
+                {combos.map((combo) => (
+                  <ComboRow key={`${combo.kind}-${combo.perks.join('+')}`} scope={option} combo={combo} />
+                ))}
+              </ul>
+            </div>
+          )
+        );
+      })}
+      <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+        <p className="text-xs font-semibold text-slate-300">{t('studio.edit.combo.new')}</p>
+        <select aria-label={t('studio.edit.combo.scope')} value={scopeId(scope)} onChange={(e) => setChosen(e.target.value)} className={`${selectClass} max-w-full`}>
+          {options([scopes[0]!])}
+          {groups.length > 0 && <optgroup label={t('explorer.tab.groups')}>{options(groups)}</optgroup>}
+          <optgroup label={t('studio.tab.killers')}>{options(killers)}</optgroup>
+        </select>
+        <ComboForm key={slug} scope={scope} kinds={COMBO_KINDS.filter((kind) => COMBO_CATEGORIES[kind] === category)} initial={[slug]} />
+      </div>
+    </Panel>
+  );
+}

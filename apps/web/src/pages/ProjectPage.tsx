@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   Eye,
+  FilePenLine,
   FileStack,
   GitBranch,
   GitCompare,
@@ -52,7 +53,7 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
-import { PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
+import { editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
 
@@ -154,6 +155,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const unmet = unmetForProject(project, auth);
   const suspended = project.owner.kind === 'org' && project.owner.suspended;
   const canAuthor = !inactive && !unmet && !suspended;
+  const blocker = editBlocker(project, auth);
   const props: PanelProps = { project, canAuthor, onProject: update, onReload: load };
   const tabs = TABS.filter(({ id }) => id !== 'events' || project.owner.kind === 'personal');
   const unpublished =
@@ -195,11 +197,18 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
                 {t('workspace.preview')}
               </Link>
             )}
+            {project.good && !blocker && (
+              <Link to="/workspace/$projectId/preview" params={{ projectId: project.id }} search={{ edit: 1 }} className={buttonClass('primary')}>
+                <FilePenLine className="h-3.5 w-3.5" />
+                {t('studio.edit.open')}
+              </Link>
+            )}
             <Button icon={RefreshCw} onClick={() => void load()}>
               {t('common.refresh')}
             </Button>
           </div>
         </div>
+        {blocker && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
       </section>
 
       {inactive && project.inactivity && (
@@ -490,10 +499,11 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
 
 function SnapshotLine({ snapshot }: { snapshot: ProjectSnapshot }): React.JSX.Element {
   const { t } = useI18n();
-  const label = snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
+  const webEdit = snapshot.via === 'upload' && snapshot.label === 'web_edit';
+  const label = webEdit ? null : snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
   return (
     <p className="text-slate-400">
-      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${snapshot.via}`)}
+      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${webEdit ? 'web_edit' : snapshot.via}`)}
       {label && <span className="font-mono"> {label}</span>} · {new Date(snapshot.createdAt).toLocaleString()} ·{' '}
       <span className={snapshot.valid ? 'text-emerald-300' : 'text-rose-300'}>
         {t('workspace.diagnostics', { errors: snapshot.errorCount, warnings: snapshot.warningCount })}

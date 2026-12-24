@@ -1,0 +1,146 @@
+import {
+  type BalancingFileMap,
+  compileProjectFiles,
+  type CompiledRuleset,
+  type CompileResult,
+  diffCompiledRulesets,
+  projectPublicRuleset,
+  reviewPublication,
+  type ValidationDiagnostic,
+  withoutProvenance,
+} from '@rbd/core';
+import type { PreviewBase } from './projectPreview';
+import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse, ProjectSnapshot } from './types';
+
+// Unsaved edits of a project's files, kept in the browser until they are saved as one version.
+
+export type FileMutation = (files: BalancingFileMap) => BalancingFileMap;
+
+export interface DraftEdit {
+  /** What the edit does, in the person's language. */
+  label: string;
+  /** Kept, so that the edit can be applied again to files that changed meanwhile. */
+  mutate: FileMutation;
+}
+
+export interface ProjectDraft {
+  /** The saved files the draft starts from, and their revision. */
+  base: BalancingFileMap;
+  revision: number;
+  /** Every edit with the files it led to, oldest first. */
+  steps: readonly (DraftEdit & { files: BalancingFileMap })[];
+}
+
+export const createDraft = (base: BalancingFileMap, revision: number): ProjectDraft => ({ base, revision, steps: [] });
+
+export const draftFiles = ({ base, steps }: ProjectDraft): BalancingFileMap => steps.at(-1)?.files ?? base;
+
+export function sameFiles(a: BalancingFileMap, b: BalancingFileMap): boolean {
+  if (a === b) return true;
+  const paths = Object.keys(a);
+  return paths.length === Object.keys(b).length && paths.every((path) => Object.hasOwn(b, path) && a[path] === b[path]);
+}
+
+/** Edits that cancel each other out leave nothing to save. */
+export const isDirty = (draft: ProjectDraft | null): draft is ProjectDraft =>
+  draft !== null && draft.steps.length > 0 && !sameFiles(draft.base, draftFiles(draft));
+
+/** Adds an edit. Returns the same draft when it changes nothing; errors of the mutation pass through. */
+export function applyEdit(draft: ProjectDraft, { label, mutate }: DraftEdit): ProjectDraft {
+  const before = draftFiles(draft);
+  const files = mutate(before);
+  return sameFiles(before, files) ? draft : { ...draft, steps: [...draft.steps, { label, mutate, files }] };
+}
+
+export const undoEdit = (draft: ProjectDraft): ProjectDraft => ({ ...draft, steps: draft.steps.slice(0, -1) });
+
+export interface RebasedDraft {
+  draft: ProjectDraft;
+  /** Edits that the newer files no longer allow. */
+  failed: { label: string; reason: string }[];
+}
+
+/** Applies the same edits, one by one, to files that somebody else saved in the meantime. */
+export function rebaseDraft(draft: ProjectDraft, base: BalancingFileMap, revision: number): RebasedDraft {
+  const failed: RebasedDraft['failed'] = [];
+  let next = createDraft(base, revision);
+  for (const { label, mutate } of draft.steps) {
+    try {
+      next = applyEdit(next, { label, mutate });
+    } catch (error) {
+      failed.push({ label, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { draft: next, failed };
+}
+
+// --- What the preview shows of a draft --------------------------------------------
+
+export type DraftProject = Pick<ProjectDetail, 'slug' | 'owner'>;
+
+export const compileDraft = ({ slug, owner }: DraftProject, files: BalancingFileMap): CompileResult =>
+  compileProjectFiles({ slug, personal: owner.kind === 'personal' }, files);
+
+const countErrors = (diagnostics: readonly ValidationDiagnostic[]) =>
+  diagnostics.filter(({ severity }) => severity === 'error').length;
+
+function draftSnapshot({ revision }: ProjectDraft, files: BalancingFileMap, diagnostics: ValidationDiagnostic[], valid: boolean): ProjectSnapshot {
+  const errorCount = countErrors(diagnostics);
+  return {
+    id: 'draft',
+    revision,
+    valid,
+    errorCount,
+    warningCount: diagnostics.length - errorCount,
+    fileCount: Object.keys(files).length,
+    diagnostics,
+    via: 'upload',
+    label: null,
+    createdAt: Date.now(),
+  };
+}
+
+/**
+ * The preview of a draft in the form the server gives for saved files. While the draft has errors, it
+ * shows the newest edit without any (or the server's version), and lists the errors beside it.
+ */
+export function draftPreview(project: DraftProject, draft: ProjectDraft, server: ProjectPreviewResponse): ProjectPreviewResponse {
+  const files = draftFiles(draft);
+  const compiled = compileDraft(project, files);
+  const view = (ruleset: CompiledRuleset, diagnostics: ValidationDiagnostic[], own: BalancingFileMap) => ({
+    ruleset,
+    diagnostics,
+    snapshot: draftSnapshot(draft, own, diagnostics, true),
+    // The published page's own settings, where there are any, are known to the server only.
+    projection: projectPublicRuleset(ruleset, server.projection.visibility),
+    availableCompareBases: server.availableCompareBases,
+  });
+  if (compiled.ruleset) {
+    return { ...view(compiled.ruleset, compiled.diagnostics, files), isLatest: true, sourceSnapshot: null, sourceDiagnostics: [] };
+  }
+  const invalid = {
+    isLatest: false,
+    sourceSnapshot: draftSnapshot(draft, files, compiled.diagnostics, false),
+    sourceDiagnostics: compiled.diagnostics.filter(({ severity }) => severity === 'error'),
+  };
+  for (const earlier of [...draft.steps.slice(0, -1).map((step) => step.files).reverse(), draft.base]) {
+    const { ruleset, diagnostics } = compileDraft(project, earlier);
+    if (ruleset) return { ...view(ruleset, diagnostics, earlier), ...invalid };
+  }
+  return { ...server, ...invalid };
+}
+
+/** The effect of a draft since a reference, computed as the server does for saved versions. */
+export function draftComparison(
+  { ruleset, diagnostics, snapshot }: Pick<ProjectPreviewResponse, 'ruleset' | 'diagnostics' | 'snapshot'>,
+  before: CompiledRuleset,
+): ProjectComparison {
+  return {
+    snapshot,
+    diff: diffCompiledRulesets(before, { ...ruleset, version: before.version }),
+    review: reviewPublication(before, ruleset, { diagnostics }),
+    before: withoutProvenance(before),
+  };
+}
+
+export const isServerBase = (base: PreviewBase | null): base is Exclude<PreviewBase, 'saved'> => base !== null && base !== 'saved';

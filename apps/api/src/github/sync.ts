@@ -19,6 +19,7 @@ import {
   BUNDLE_LIMITS,
   BundleError,
   type BalancingFileMap,
+  compileFor,
   type CompiledRuleset,
   diffCompiledRulesets,
   packBundleZip,
@@ -42,7 +43,6 @@ import {
   writeSource,
 } from '../projects.js';
 import {
-  compileFor,
   findRuleset,
   latestVersion,
   listVersions,
