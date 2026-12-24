@@ -93,6 +93,7 @@ The *rules* of the General file, a group or a killer are single bans, whole list
 - **Whole lists:** switches a category between no list, a blacklist and a whitelist, or changes many entries at once. A new kind of list starts with the same effect as the old one. The page shows what becomes banned or allowed, and which exceptions carry over, before anything is applied. General rules have no list for power add-ons.
 - **Combination bans:** for one Survivor, the whole Survivor team, or the killer.
 - **Team limits:** copies of one perk, limits for single perks, and items of one type. They only tighten, so a group or killer value that is looser than a broader file's is marked as having no effect.
+- **Allowed maps of a killer:** the last map cannot be removed, because an empty list allows every map. *Allow every map* lifts the restriction.
 - **Catalog version:** any version this site knows that is not older than the one the pool was selected from. The pool keeps its selection; content that a newer catalog adds stays out until it is adopted.
 
 This covers every `mutate_*` tool of [Remote MCP](remote-mcp.md). General notes, the rest of the manifest (name, description, visibility) and changelogs are still changed by upload.

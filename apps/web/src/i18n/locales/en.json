@@ -1265,6 +1265,7 @@
   "studio.edit.mapsAny": "Every map in the pool. Choose one to allow only selected maps.",
   "studio.edit.mapsAll": "Allow every map",
   "studio.edit.mapsNone": "None of the listed maps is in the pool.",
+  "studio.edit.mapsLast": "The last map cannot be removed. Add another map first, or use “Allow every map” to lift the restriction.",
   "studio.edit.did.ban": "Ban {{name}} ({{scope}})",
   "studio.edit.did.unban": "Unban {{name}} ({{scope}})",
   "studio.edit.did.exception.add": "Exception on {{name}} for {{target}} ({{scope}})",

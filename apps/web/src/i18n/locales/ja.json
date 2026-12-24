@@ -1265,6 +1265,7 @@
   "studio.edit.mapsAny": "プール内のすべてのマップです。1 つ選ぶと、選んだマップだけが許可されます。",
   "studio.edit.mapsAll": "すべてのマップを許可",
   "studio.edit.mapsNone": "記載されたマップはどれもプールにありません。",
+  "studio.edit.mapsLast": "最後の 1 つは外せません。先に別のマップを追加するか、制限をなくす場合は「すべてのマップを許可」を使ってください。",
   "studio.edit.did.ban": "「{{name}}」を禁止（{{scope}}）",
   "studio.edit.did.unban": "「{{name}}」の禁止を解除（{{scope}}）",
   "studio.edit.did.exception.add": "「{{name}}」に例外を追加：{{target}}（{{scope}}）",

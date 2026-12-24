@@ -84,12 +84,19 @@ describe('single maps of a killer', () => {
   const file = 'killers/the_nurse.yaml';
   const catalogMaps = ['family_residence', 'dead_dawg_saloon'];
 
-  it('start, extend and end the list', () => {
+  it('start and extend the list, but never end it', () => {
     const one = mutateKillerSettings({}, 'the_nurse', { addMaps: [catalogMaps[0]!] });
     const two = mutateKillerSettings(one, 'the_nurse', { addMaps: [catalogMaps[1]!] });
     expect(two[file]).toMatch(new RegExp(`maps:\\n\\s*- ${catalogMaps[0]}\\n\\s*- ${catalogMaps[1]}`));
-    const none = mutateKillerSettings(two, 'the_nurse', { removeMaps: catalogMaps });
-    expect(none[file]).not.toContain('maps');
+    expect(mutateKillerSettings(two, 'the_nurse', { removeMaps: [catalogMaps[1]!] })).toEqual(one);
+    expect(() => mutateKillerSettings(two, 'the_nurse', { removeMaps: catalogMaps })).toThrow(/last allowed map/);
+    expect(mutateKillerSettings(one, 'the_nurse', { addMaps: [catalogMaps[1]!], removeMaps: [catalogMaps[0]!] })[file]).toContain(catalogMaps[1]);
+    expect(mutateKillerSettings(two, 'the_nurse', { maps: null })[file]).not.toContain('maps');
+  });
+
+  it('leave a killer without a list alone', () => {
+    const files = mutateKillerSettings({}, 'the_nurse', { disabled: true });
+    expect(mutateKillerSettings(files, 'the_nurse', { removeMaps: catalogMaps })).toEqual(files);
   });
 });
 

@@ -709,7 +709,10 @@ export function mutateTeamConstraints(
 export interface KillerSettingsPatch {
   disabled?: boolean | null;
   maps?: string[] | null;
-  /** Single maps to allow or withdraw. Without a list yet, the first one starts it; the last one ends it. */
+  /**
+   * Single maps to allow or withdraw. Without a list yet, the first one starts it. The last one cannot be
+   * withdrawn, because an empty list allows every map; `maps: null` says that explicitly.
+   */
   addMaps?: string[];
   removeMaps?: string[];
   notes?: LocalizedText | null;
@@ -736,13 +739,18 @@ export function mutateKillerSettings(
     else if (patch.maps) {
       editor.syncList(root, 'maps', patch.maps, (added) => requireEntities(catalog, 'map', added));
     }
-    if (patch.removeMaps?.length) {
-      editor.removeValues(root, 'maps', patch.removeMaps);
-      if (editor.seq(root, 'maps', false)?.items.length === 0) editor.set(root, 'maps', null);
-    }
     if (patch.addMaps?.length) {
       requireEntities(catalog, 'map', patch.addMaps);
       editor.addValues(root, 'maps', patch.addMaps);
+    }
+    if (patch.removeMaps?.length && editor.seqIn(root, 'maps').length > 0) {
+      editor.removeValues(root, 'maps', patch.removeMaps);
+      if (editor.seqIn(root, 'maps').length === 0) {
+        throw new MutationError(
+          'invalid_argument',
+          `The last allowed map of "${killerSlug}" cannot be removed, because an empty list allows every map. Allow another map first, or allow every map.`,
+        );
+      }
     }
     const { powerAddonBanRarities: rarities, addPowerAddonBanRarities: added = [], removePowerAddonBanRarities: removed = [] } = patch;
     if (rarities === undefined && added.length + removed.length === 0) return;

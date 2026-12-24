@@ -95,10 +95,13 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
                 {maps.map((map) => (
                   <li key={map} className="inline-flex items-center">
                     <EntityChip category="maps" slug={map} tone="allowed" />
-                    <RemoveButton label={t('studio.edit.unlist', { name: nameOf('maps', map) })} onClick={() => set(t('studio.edit.maps'), { removeMaps: [map] })} />
+                    {maps.length > 1 && (
+                      <RemoveButton label={t('studio.edit.unlist', { name: nameOf('maps', map) })} onClick={() => set(t('studio.edit.maps'), { removeMaps: [map] })} />
+                    )}
                   </li>
                 ))}
               </ul>
+              {maps.length === 1 && <p className="text-[11px] text-slate-400">{t('studio.edit.mapsLast')}</p>}
               <Button onClick={() => set(t('studio.edit.mapsAll'), { maps: null })}>{t('studio.edit.mapsAll')}</Button>
             </>
           ) : (

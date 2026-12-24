@@ -5,6 +5,7 @@ import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   type CompiledRuleset,
+  entityName,
   type MutationScope,
   mutateComboRule,
   mutateEntityRule,
@@ -167,6 +168,14 @@ describe('a draft', () => {
     const rarities = ruleset.killers.the_nurse!.overrides!.rules.killer_power_addons!.banRarities.map((ban) => ban.rarity);
     expect(rarities).toEqual(expect.arrayContaining(['very_rare', 'ultra_rare']));
     expect(exclusiveWithOf(ruleset, 'x').toSorted()).toEqual(['y', 'z']);
+  });
+
+  it('does not lift a map restriction when both sides removed a different map', () => {
+    const start = mutateKillerSettings(base, 'the_nurse', { maps: ['family_residence', 'dead_dawg_saloon'] });
+    const remove = (map: string): FileMutation => (files) => mutateKillerSettings(files, 'the_nurse', { removeMaps: [map] });
+    const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), remove('family_residence')), remove('dead_dawg_saloon')(start), 8);
+    expect(failed).toHaveLength(1);
+    expect(compile(draftFiles(draft)).killers.the_nurse!).toMatchObject({ mapsRestricted: true, maps: { allowed: ['family_residence'] } });
   });
 
   it('is empty after its own save was applied but the answer got lost', () => {
@@ -510,6 +519,16 @@ describe('the preview in Edit Mode', () => {
     const overruled = text('studio.edit.limit.overruled', { scope: resolveLocalizedText(saved.groups.find(({ slug }) => slug === 'tier-5')!.name, 'en'), value: 0 });
     expect(page({ tab: 'killers', killer: 'the_wraith' }, files)).toContain(overruled);
     expect(page({ tab: 'killers', killer: 'the_wraith' })).not.toContain(overruled);
+  });
+
+  it('offers no button to remove the last allowed map', () => {
+    const maps = ['family_residence', 'dead_dawg_saloon'];
+    const killer = (allowed: string[]) => page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { maps: allowed }));
+    const unlist = (map: string) => text('studio.edit.unlist', { name: entityName(getCatalog(), 'map', map) });
+    for (const map of maps) expect(killer(maps)).toContain(unlist(map));
+    expect(killer(maps)).not.toContain(text('studio.edit.mapsLast'));
+    expect(killer([maps[0]!])).not.toContain(unlist(maps[0]!));
+    for (const key of ['studio.edit.mapsLast', 'studio.edit.mapsAll']) expect(killer([maps[0]!])).toContain(text(key));
   });
 
   it('explains why a project managed by GitHub is read-only, without any edit', () => {
