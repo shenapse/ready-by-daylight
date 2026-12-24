@@ -1,15 +1,17 @@
 import React from 'react';
-import { Activity, GitCompare, Layers } from 'lucide-react';
+import { Activity, GitCompare, Layers, Library, ScrollText } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { summarizeChanges } from '../../lib/projectPreview';
 import { Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
+import { PoolEditor } from './edit/PoolEditor';
+import { ScopeRulesEditor } from './edit/RuleEditor';
 import { GroupChips, KillerChips, SEVERITY_STYLE } from './parts';
 
 /** Where to look first: what is wrong, what changed, and which killers share which groups. */
 export function OverviewTab(): React.JSX.Element {
   const { t } = useI18n();
-  const { go } = usePreview();
+  const { go, editing } = usePreview();
   return (
     <div className="space-y-4">
       <SourceError />
@@ -29,6 +31,16 @@ export function OverviewTab(): React.JSX.Element {
           <ChangeSummary />
         </Panel>
       </div>
+      {editing && (
+        <>
+          <Panel title={t('studio.edit.generalHeading')} icon={ScrollText} description={t('studio.edit.generalNote')}>
+            <ScopeRulesEditor scope={{ kind: 'general' }} />
+          </Panel>
+          <Panel title={t('studio.edit.poolHeading')} icon={Library} description={t('studio.edit.poolNote')}>
+            <PoolEditor />
+          </Panel>
+        </>
+      )}
       <Panel title={t('studio.overview.membership')} icon={Layers} description={t('studio.overview.membershipNote')}>
         <Membership />
       </Panel>
@@ -39,14 +51,14 @@ export function OverviewTab(): React.JSX.Element {
 /** The newest files cannot be shown: what is on display is an older version. */
 export function SourceError({ link = true }: { link?: boolean }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { project, preview, sourceHealth, go } = usePreview();
+  const { project, preview, sourceHealth, go, editing } = usePreview();
   const { snapshot, sourceSnapshot } = preview;
   if (!sourceHealth && !project.sourceErrorCode) return null;
   return (
-    <Notice tone="error" title={t(sourceHealth ? 'workspace.sourceInvalid' : 'workspace.sourceUnreadable')}>
+    <Notice tone="error" title={t(!sourceHealth ? 'workspace.sourceUnreadable' : editing ? 'studio.edit.invalid' : 'workspace.sourceInvalid')}>
       {sourceHealth && sourceSnapshot && (
         <p>
-          {t('studio.source.invalid', {
+          {t(editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
             newest: sourceSnapshot.revision,
             count: sourceSnapshot.errorCount,
             shown: snapshot.revision,

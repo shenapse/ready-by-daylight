@@ -141,8 +141,8 @@ export interface EntityChipProps {
   iconOnly?: boolean;
   /** More lines for the tooltip. */
   detail?: React.ReactNode;
-  /** Defaults to opening the Equipment tab. */
-  onClick?: () => void;
+  /** Defaults to opening the Equipment tab. `null` only names the entity, where leaving would lose input. */
+  onClick?: (() => void) | null;
   pressed?: boolean;
 }
 
@@ -182,13 +182,17 @@ export function EntityChip({ category, slug, tone = 'plain', iconOnly = false, d
       </IconButton>
     );
   }
+  const chip = `inline-flex items-center gap-1.5 rounded-lg border px-1.5 py-0.5 text-left text-xs font-medium text-slate-100 ${ENTITY_TONES[tone]}`;
+  if (onClick === null) {
+    return (
+      <span className={chip}>
+        {icon}
+        <span>{name}</span>
+      </span>
+    );
+  }
   return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={open}
-      className={`inline-flex items-center gap-1.5 rounded-lg border px-1.5 py-0.5 text-left text-xs font-medium text-slate-100 transition hover:border-sky-400 ${ENTITY_TONES[tone]}${ring}`}
-    >
+    <button type="button" aria-pressed={pressed} onClick={open} className={`${chip} transition hover:border-sky-400${ring}`}>
       {icon}
       <span>{name}</span>
     </button>

@@ -1,0 +1,172 @@
+import React, { useState } from 'react';
+import type { LocalizedText } from '@rbd/catalog';
+import { type CompiledGroup, mutateGroup, mutateKillerGroups, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
+import { Plus } from 'lucide-react';
+import { useI18n } from '../../../i18n';
+import { slugFromName } from '../../../lib/projects';
+import { cleanText, exclusiveWithOf, sameText } from '../../../lib/ruleEditing';
+import { Button, inputClass, Panel } from '../../ui';
+import { usePreview } from '../context';
+import { KillerChip } from '../parts';
+import { chipToggleClass, EntityPicker, LocalizedTextField, RemoveButton, TargetSelect } from './fields';
+
+const toggled = (list: readonly string[], value: string): string[] => (list.includes(value) ? list.filter((other) => other !== value) : [...list, value]);
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
+/** The color field knows only the long form. */
+const longHex = (color: string): string => (/^#[0-9a-f]{3}$/i.test(color) ? `#${[...color.slice(1)].map((digit) => digit + digit).join('')}` : color);
+
+/** Creates a group, or changes how an existing one is described. */
+export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (slug: string) => void }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, groupName, killerName } = usePreview();
+  const exclusive = group ? exclusiveWithOf(ruleset, group.slug) : [];
+  const [name, setName] = useState<LocalizedText>(group?.name ?? '');
+  const [slugInput, setSlug] = useState<string | null>(null);
+  const [color, setColor] = useState(group?.color ?? null);
+  const [notes, setNotes] = useState<LocalizedText>(group?.notes ?? '');
+  const [exclusiveWith, setExclusiveWith] = useState(exclusive);
+  const [killers, setKillers] = useState<string[]>([]);
+  if (!editing) return null;
+
+  const suggested = slugFromName(typeof name === 'string' ? name : (name.en ?? Object.values(name)[0] ?? ''));
+  const slug = group?.slug ?? slugInput ?? suggested;
+  // Only what the person changed is written, so that other edits of the group survive.
+  const changes = {
+    ...(!sameText(name, group?.name) && { name: cleanText(name) }),
+    ...(color !== (group?.color ?? null) && { color }),
+    ...(!sameText(notes, group?.notes) && { notes: cleanText(notes) }),
+    ...(!sameSet(exclusiveWith, exclusive) && {
+      exclusiveWith: {
+        add: exclusiveWith.filter((slug) => !exclusive.includes(slug)),
+        remove: exclusive.filter((slug) => !exclusiveWith.includes(slug)),
+      },
+    }),
+  };
+  const taken = !group && ruleset.groups.some((other) => other.slug === slug);
+  const ready = group ? Object.keys(changes).length > 0 : SAFE_SLUG.test(slug) && slug !== 'assignment' && !taken;
+  const submit = () => {
+    const label = t(group ? 'studio.edit.did.groupUpdate' : 'studio.edit.did.groupCreate', { name: group ? groupName(slug) : slug });
+    const done = editing.apply(label, (files) =>
+      mutateGroup(files, { groupSlug: slug, action: group ? 'update' : 'create', ...changes, ...(killers.length > 0 && { addKillers: killers }) }, editing.catalog),
+    );
+    if (done) onDone?.(slug);
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) submit();
+      }}
+      className="space-y-4"
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        <LocalizedTextField label={t('studio.edit.groupName')} value={name} onChange={setName} maxLength={TEXT_LIMITS.name} />
+        <div className="space-y-4">
+          {!group && (
+            <label className="block space-y-1 text-xs font-semibold text-slate-400">
+              <span>{t('studio.edit.groupSlug')}</span>
+              <input
+                required
+                value={slug}
+                maxLength={64}
+                placeholder="tier-1"
+                aria-invalid={taken}
+                onChange={(e) => setSlug(e.target.value.toLowerCase())}
+                className={`${inputClass} font-mono`}
+              />
+              {taken && <span className="block text-rose-300">{t('studio.edit.groupTaken')}</span>}
+            </label>
+          )}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-400">
+              {t('studio.edit.groupColor')}
+              <input
+                type="color"
+                value={longHex(color ?? '#94a3b8')}
+                onChange={(e) => setColor(e.target.value)}
+                className="h-8 w-12 cursor-pointer rounded border border-slate-700 bg-transparent"
+              />
+            </label>
+            {color ? <Button onClick={() => setColor(null)}>{t('studio.edit.noColor')}</Button> : <span className="text-slate-500">{t('common.none')}</span>}
+          </div>
+        </div>
+      </div>
+      <LocalizedTextField label={t('studio.edit.notes')} value={notes} onChange={setNotes} maxLength={TEXT_LIMITS.notes} multiline />
+      {ruleset.groups.some((other) => other.slug !== group?.slug) && (
+        <fieldset className="space-y-1.5">
+          <legend className="text-xs font-semibold text-slate-400">{t('studio.edit.exclusiveWith')}</legend>
+          <div className="flex flex-wrap gap-1.5">
+            {ruleset.groups
+              .filter((other) => other.slug !== group?.slug)
+              .map((other) => (
+                <button
+                  key={other.slug}
+                  type="button"
+                  aria-pressed={exclusiveWith.includes(other.slug)}
+                  onClick={() => setExclusiveWith(toggled(exclusiveWith, other.slug))}
+                  className={chipToggleClass(exclusiveWith.includes(other.slug))}
+                >
+                  {groupName(other.slug)}
+                </button>
+              ))}
+          </div>
+        </fieldset>
+      )}
+      {!group && (
+        <fieldset className="space-y-1.5">
+          <legend className="text-xs font-semibold text-slate-400">{t('studio.edit.initialKillers')}</legend>
+          {killers.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5">
+              {killers.map((killer) => (
+                <li key={killer} className="inline-flex items-center rounded-lg border border-slate-700 pl-2 text-xs text-slate-200">
+                  {killerName(killer)}
+                  <RemoveButton label={t('studio.edit.removeMember', { name: killerName(killer) })} onClick={() => setKillers(toggled(killers, killer))} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <EntityPicker category="killers" exclude={killers} onPick={(killer) => setKillers([...killers, killer])} />
+        </fieldset>
+      )}
+      <Button type="submit" tone="info" icon={group ? undefined : Plus} disabled={!ready}>
+        {t(group ? 'studio.edit.applyChanges' : 'studio.edit.createGroup')}
+      </Button>
+    </form>
+  );
+}
+
+/** Puts killers in a group and takes them out. Joining one leaves the groups that exclude it. */
+export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, groupName, killerName } = usePreview();
+  if (!editing) return null;
+  const name = groupName(group.slug);
+  const change = (killer: string, patch: 'add' | 'remove') =>
+    editing.apply(t(`studio.edit.did.member.${patch}`, { killer: killerName(killer), group: name }), (files) =>
+      mutateKillerGroups(files, killer, { [patch]: [group.slug] }, editing.catalog),
+    );
+  const others = Object.keys(ruleset.killers).filter((slug) => !group.killerSlugs.includes(slug));
+  return (
+    <div className="space-y-2">
+      <ul className="flex flex-wrap gap-1.5">
+        {group.killerSlugs.map((slug) => (
+          <li key={slug} className="inline-flex items-center">
+            <KillerChip slug={slug} />
+            <RemoveButton label={t('studio.edit.removeMember', { name: killerName(slug) })} onClick={() => change(slug, 'remove')} />
+          </li>
+        ))}
+      </ul>
+      <TargetSelect label={t('studio.edit.addMember')} killers={others} groups={[]} onPick={({ killer }) => killer && change(killer, 'add')} />
+      {exclusiveWithOf(ruleset, group.slug).length > 0 && <p className="text-[11px] text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
+    </div>
+  );
+}
+
+export function NewGroupPanel({ onDone }: { onDone: (slug: string) => void }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <Panel title={t('studio.edit.newGroup')} description={t('studio.edit.newGroupNote')}>
+      <GroupForm onDone={onDone} />
+    </Panel>
+  );
+}

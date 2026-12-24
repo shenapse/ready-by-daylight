@@ -1,0 +1,600 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import {
+  type BalancingFileMap,
+  type CompiledRuleset,
+  entityName,
+  type MutationScope,
+  mutateComboRule,
+  mutateEntityRule,
+  mutateGroup,
+  mutateKillerGroups,
+  mutateKillerSettings,
+  mutatePoolCutoff,
+  mutatePoolEntries,
+  mutateRuleException,
+  mutateTeamConstraints,
+  RULE_CATEGORIES,
+} from '@rbd/core';
+import { createTestBuild } from '../src/components/preview/BuildTester.js';
+import { EditBar } from '../src/components/preview/edit/EditBar.js';
+import { formatMessage, I18nProvider } from '../src/i18n/index.js';
+import {
+  applyEdit,
+  compileDraft,
+  createDraft,
+  draftComparison,
+  draftFiles,
+  draftPreview,
+  type FileMutation,
+  isDirty,
+  type ProjectDraft,
+  rebaseDraft,
+  undoEdit,
+} from '../src/lib/projectDraft.js';
+import { GENERAL_ONLY, parsePreviewSearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch, RULED_CATEGORIES } from '../src/lib/projectPreview.js';
+import { editBlocker } from '../src/lib/projects.js';
+import {
+  authoredCombos,
+  authoredVerdict,
+  broaderLimit,
+  catalogChoices,
+  cleanText,
+  COMBO_TARGETS,
+  convertRuleList,
+  exclusiveWithOf,
+  hasCombo,
+  limitPatch,
+  listableSlugs,
+  poolPatch,
+  poolState,
+  previewRuleList,
+  ruleListEdit,
+  ruleListState,
+  type RuleListState,
+  rulesOfScope,
+  sameRuleList,
+  sameText,
+  type TeamLimit,
+} from '../src/lib/ruleEditing.js';
+import { SAMPLE_LEAGUE_FILES } from '../src/lib/sampleLeagueFiles.js';
+import { sampleStarterFiles } from '../src/lib/starters.js';
+import type { AuthMeResponse, ProjectDetail, ProjectPreviewResponse } from '../src/lib/types.js';
+import type { DraftController } from '../src/lib/useProjectDraft.js';
+import { LoadedPreview } from '../src/pages/ProjectPreviewPage.js';
+
+const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
+vi.mock('../src/lib/context', () => ({ useApp }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children?: unknown }) => children ?? null,
+  useBlocker: () => undefined,
+  useNavigate: () => () => undefined,
+  useParams: () => ({}),
+  useSearch: () => ({}),
+}));
+
+const base: BalancingFileMap = { ...SAMPLE_LEAGUE_FILES };
+const project = {
+  id: 'p1',
+  slug: 'my-cup',
+  name: 'My cup',
+  owner: { kind: 'personal' },
+  management: 'rbd',
+  revision: 7,
+  sourceErrorCode: null,
+  published: null,
+  events: [],
+} as unknown as ProjectDetail;
+
+const banPerk = (perk: string): FileMutation => (files) =>
+  mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: [perk] });
+const unbanPerk = (perk: string): FileMutation => (files) =>
+  mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'unban', slugs: [perk] });
+const edit = (draft: ProjectDraft, ...mutations: FileMutation[]) =>
+  mutations.reduce((current, mutate, index) => applyEdit(current, { label: `edit ${index + 1}`, mutate }), draft);
+const compile = (files: BalancingFileMap): CompiledRuleset => {
+  const { ruleset, diagnostics } = compileDraft(project, files);
+  if (!ruleset) throw new Error(JSON.stringify(diagnostics));
+  return ruleset;
+};
+const saved = compile(base);
+const server = {
+  snapshot: { id: 's7', revision: 7, valid: true },
+  isLatest: true,
+  ruleset: saved,
+  projection: { visibility: { ...saved.visibility, showGroups: false } },
+  diagnostics: [],
+  sourceSnapshot: null,
+  sourceDiagnostics: [],
+  availableCompareBases: ['baseline'],
+} as unknown as ProjectPreviewResponse;
+/** Not banned in the sample's General rules. */
+const free = Object.values(getCatalog().perks)
+  .filter(({ slug, role }) => role === 'survivor' && !authoredVerdict(saved.general, 'survivor_perks', slug).banned)
+  .map(({ slug }) => slug);
+const [first, second] = free as [string, string];
+
+describe('a draft', () => {
+  it('collects edits, undoes them one by one and keeps the comments', () => {
+    const clean = createDraft(base, 7);
+    expect(isDirty(clean)).toBe(false);
+    const draft = edit(clean, banPerk(first), banPerk(second));
+    expect(draft.steps).toHaveLength(2);
+    expect(isDirty(draft)).toBe(true);
+    const text = draftFiles(draft)['general.yaml']!;
+    for (const comment of base['general.yaml']!.match(/#.*$/gm) ?? []) expect(text).toContain(comment);
+    expect(draftFiles(undoEdit(draft))).toEqual(banPerk(first)(base));
+    expect(isDirty(undoEdit(undoEdit(draft)))).toBe(false);
+    expect(base).toEqual(SAMPLE_LEAGUE_FILES);
+  });
+
+  it('ignores edits that change nothing, and has nothing to save when edits cancel out', () => {
+    const draft = createDraft(base, 7);
+    expect(edit(draft, unbanPerk(first))).toBe(draft);
+    const pool = (action: 'disable' | 'enable'): FileMutation => (files) => mutatePoolEntries(files, poolPatch('perks', first, action));
+    const back = edit(draft, pool('disable'), pool('enable'));
+    expect(back.steps).toHaveLength(2);
+    expect(isDirty(back)).toBe(false);
+  });
+
+  it('is applied again to files that somebody else changed, without undoing their work', () => {
+    const temporary: FileMutation = (files) => mutateGroup(files, { groupSlug: 'extra', action: 'create', name: 'Extra' });
+    const withGroup = edit(createDraft(base, 7), temporary);
+    const intoGroup: FileMutation = (files) => mutateKillerGroups(files, 'the_nurse', { add: ['tier-5'] });
+    const draft = edit(withGroup, banPerk(first), intoGroup, (files) => mutatePoolEntries(files, poolPatch('maps', 'family_residence', 'disable')));
+    // The other person banned another perk, disabled another map and created the same group.
+    const theirs = [banPerk(second), temporary, (files: BalancingFileMap) => mutatePoolEntries(files, poolPatch('maps', 'dead_dawg_saloon', 'disable'))].reduce(
+      (files, mutate) => mutate(files),
+      base,
+    );
+    const { draft: next, failed } = rebaseDraft(draft, theirs, 9);
+    expect(next).toMatchObject({ revision: 9, base: theirs });
+    expect(failed).toEqual([{ label: 'edit 1', reason: expect.stringContaining('already exists') }]);
+    const ruleset = compile(draftFiles(next));
+    for (const perk of [first, second]) expect(authoredVerdict(ruleset.general, 'survivor_perks', perk).banned).toBe(true);
+    expect(ruleset.pool.disabled.maps).toEqual(expect.arrayContaining(['family_residence', 'dead_dawg_saloon']));
+    expect(ruleset.killers.the_nurse!.groupSlugs).toEqual(['tier-5']);
+  });
+
+  it('keeps the rarities and exclusive groups that somebody else set meanwhile', () => {
+    const rarity = (value: 'very_rare' | 'ultra_rare'): FileMutation => (files) => mutateKillerSettings(files, 'the_nurse', { addPowerAddonBanRarities: [value] });
+    const start = ['x', 'y', 'z'].reduce<BalancingFileMap>((files, groupSlug) => mutateGroup(files, { groupSlug, action: 'create' }), base);
+    const exclude = (other: string): FileMutation => (files) => mutateGroup(files, { groupSlug: 'x', action: 'update', exclusiveWith: { add: [other] } });
+    const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), rarity('very_rare'), exclude('y')), exclude('z')(rarity('ultra_rare')(start)), 8);
+    expect(failed).toEqual([]);
+    const ruleset = compile(draftFiles(draft));
+    const rarities = ruleset.killers.the_nurse!.overrides!.rules.killer_power_addons!.banRarities.map((ban) => ban.rarity);
+    expect(rarities).toEqual(expect.arrayContaining(['very_rare', 'ultra_rare']));
+    expect(exclusiveWithOf(ruleset, 'x').toSorted()).toEqual(['y', 'z']);
+  });
+
+  it('does not lift a map restriction when both sides removed a different map', () => {
+    const start = mutateKillerSettings(base, 'the_nurse', { maps: ['family_residence', 'dead_dawg_saloon'] });
+    const remove = (map: string): FileMutation => (files) => mutateKillerSettings(files, 'the_nurse', { removeMaps: [map] });
+    const { draft, failed } = rebaseDraft(edit(createDraft(start, 7), remove('family_residence')), remove('dead_dawg_saloon')(start), 8);
+    expect(failed).toHaveLength(1);
+    expect(compile(draftFiles(draft)).killers.the_nurse!).toMatchObject({ mapsRestricted: true, maps: { allowed: ['family_residence'] } });
+  });
+
+  it('is empty after its own save was applied but the answer got lost', () => {
+    const draft = edit(createDraft(base, 7), banPerk(first));
+    const { draft: next, failed } = rebaseDraft(draft, draftFiles(draft), 8);
+    expect(failed).toEqual([]);
+    expect(isDirty(next)).toBe(false);
+  });
+});
+
+describe('the preview of a draft', () => {
+  it('shows the edited rules, under the visibility of the published page', () => {
+    const preview = draftPreview(project, edit(createDraft(base, 7), banPerk(first)), server);
+    expect(preview).toMatchObject({ isLatest: true, sourceSnapshot: null, snapshot: { revision: 7, valid: true } });
+    expect(preview.ruleset.slug).toBe('my-cup');
+    expect(preview.ruleset.baseline.rules.survivor_perks.banned).toContain(first);
+    expect(preview.projection.groups).toBeUndefined();
+    const { diff, review, before } = draftComparison(preview, saved);
+    expect(diff.hasChanges).toBe(true);
+    expect(review.newlyProhibited.length).toBeGreaterThan(0);
+    expect(before.baseline.rules.survivor_perks.provenance).toBeUndefined();
+  });
+
+  it('keeps the last state without errors on display and lists the errors', () => {
+    const breaking: FileMutation = (files) => ({ ...files, 'general.yaml': 'survivor: [' });
+    const preview = draftPreview(project, edit(createDraft(base, 7), banPerk(first), breaking), server);
+    expect(preview.isLatest).toBe(false);
+    expect(preview.sourceSnapshot).toMatchObject({ valid: false });
+    expect(preview.sourceDiagnostics.length).toBeGreaterThan(0);
+    expect(preview.ruleset.baseline.rules.survivor_perks.banned).toContain(first);
+    // The saved files had errors from the start: the server's version stays.
+    expect(draftPreview(project, createDraft(breaking(base), 7), server).ruleset).toBe(saved);
+  });
+
+  it('is compared with the saved files first', () => {
+    expect(pickCompareBase(undefined, ['saved', 'published'])).toBe('saved');
+    expect(pickCompareBase('published', ['saved', 'published'])).toBe('published');
+    expect(pickCompareBase('saved', ['published', 'baseline'])).toBe('published');
+    expect(parsePreviewSearch({ edit: '1', base: 'saved' })).toMatchObject({ edit: 1, base: 'saved' });
+    expect(parsePreviewSearch({ edit: 0 }).edit).toBeUndefined();
+  });
+});
+
+describe('who may edit', () => {
+  const auth = (eligible: boolean) =>
+    ({ eligibility: { personalProject: { eligible }, personalGithub: { eligible }, orgCollaborator: { eligible } } }) as unknown as AuthMeResponse;
+  const of = (changes: object) => editBlocker({ ...project, inactivity: null, ...changes } as ProjectDetail, auth(true));
+
+  it('depends on the management, the activity, the organization and the person', () => {
+    expect(of({})).toBeNull();
+    expect(of({ management: 'github' })).toBe('github');
+    expect(of({ inactivity: { inactive: true } })).toBe('inactive');
+    expect(of({ owner: { kind: 'org', role: 'editor', suspended: true } })).toBe('suspended');
+    expect(editBlocker({ ...project, inactivity: null }, auth(false))).toBe('requirements');
+  });
+});
+
+describe('reading the authored rules', () => {
+  it('tells what one scope says, with its exceptions', () => {
+    const banned = banPerk(first)(base);
+    const excepted = mutateRuleException(banned, {
+      scope: { kind: 'general' },
+      category: 'survivor_perks',
+      restriction: { kind: 'blacklist', slug: first },
+      target: { killer: 'the_nurse' },
+      action: 'add',
+    });
+    expect(authoredVerdict(compile(excepted).general, 'survivor_perks', first)).toMatchObject({ list: 'blacklist', banned: true, exceptions: [{ killer: 'the_nurse' }] });
+    expect(authoredVerdict(undefined, 'survivor_perks', first)).toEqual({ list: undefined, banned: false, exceptions: [] });
+  });
+
+  it('treats a whitelist as a ban of everything else', () => {
+    const files = { ...base, 'general.yaml': `survivor:\n  perks:\n    whitelist: [${first}]\n    except:\n      - { slug: ${second}, killer: the_nurse }\n` };
+    const { general } = compile(files);
+    expect(authoredVerdict(general, 'survivor_perks', first)).toMatchObject({ list: 'whitelist', banned: false });
+    expect(authoredVerdict(general, 'survivor_perks', second)).toMatchObject({ banned: true, exceptions: [{ killer: 'the_nurse' }] });
+  });
+
+  it('finds the ban of an add-on by its rarity', () => {
+    const addon = Object.values(getCatalog().powerAddons).find(({ killerSlug, rarity }) => killerSlug === 'the_nurse' && rarity === 'ultra_rare')!;
+    const { killers } = compile(mutateKillerSettings(base, 'the_nurse', { powerAddonBanRarities: ['ultra_rare'] }));
+    expect(authoredVerdict(killers.the_nurse!.overrides, 'killer_power_addons', addon.slug).rarity).toEqual({ rarity: 'ultra_rare', except: [] });
+  });
+
+  it('moves entries in and out of the pool', () => {
+    const state = (files: BalancingFileMap) => poolState(compile(files), 'perks', first);
+    expect(state(base)).toBe('in');
+    const off = mutatePoolEntries(base, poolPatch('perks', first, 'disable'));
+    expect(state(off)).toBe('disabled');
+    expect(state(mutatePoolEntries(off, poolPatch('perks', first, 'enable')))).toBe('in');
+    const cut = mutatePoolCutoff(base, { untilDate: '2016-06-14' });
+    const late = saved.baseline.rules.survivor_perks.allowed.find((slug) => poolState(compile(cut), 'perks', slug) === 'cutoff')!;
+    const adopted = mutatePoolEntries(cut, poolPatch('perks', late, 'adopt'));
+    expect(poolState(compile(adopted), 'perks', late)).toBe('included');
+    expect(poolState(compile(mutatePoolEntries(adopted, poolPatch('perks', late, 'withdraw'))), 'perks', late)).toBe('cutoff');
+  });
+
+  it('knows the groups that exclude each other, and texts without content', () => {
+    expect(exclusiveWithOf(saved, 'tier-1')).toEqual(['tier-2', 'tier-3', 'tier-4', 'tier-5']);
+    expect(cleanText({ en: 'x', ja: ' ' })).toEqual({ en: 'x' });
+    expect(cleanText({ en: '' })).toBeNull();
+    expect(sameText('', undefined)).toBe(true);
+  });
+});
+
+const GENERAL: MutationScope = { kind: 'general' };
+const TIER_5: MutationScope = { kind: 'group', groupSlug: 'tier-5' };
+const WRAITH: MutationScope = { kind: 'killer', killerSlug: 'the_wraith' };
+
+describe('whole lists', () => {
+  const category = 'survivor_perks';
+  const listOf = (files: BalancingFileMap, scope = GENERAL) => ruleListState(rulesOfScope(compile(files), scope)?.rules[category]);
+  const universe = listableSlugs(saved, getCatalog(), GENERAL, category);
+  const bannedNow = (files: BalancingFileMap) => compile(files).baseline.rules.survivor_perks.banned.toSorted();
+
+  it('change their kind without changing what is allowed, and keep comments and exceptions', () => {
+    const except = { scope: GENERAL, category, restriction: { kind: 'blacklist', slug: 'alert' }, target: { killer: 'the_nurse' }, action: 'add' } as const;
+    const start = mutateRuleException(base, except);
+    const before = listOf(start);
+    const whitelist = convertRuleList(before, 'whitelist', universe);
+    const block = compile(start).general.rules[category];
+    expect(previewRuleList(block, whitelist, universe)).toEqual({ banned: [], lifted: [], keptExceptions: 1, endedExceptions: 0 });
+    const files = ruleListEdit(GENERAL, category, before, whitelist)(start);
+    expect(listOf(files)).toEqual(whitelist);
+    expect(bannedNow(files)).toEqual(bannedNow(start));
+    expect(files['general.yaml']).toContain('# Each perk once per team');
+    expect(authoredVerdict(compile(files).general, category, 'alert').exceptions).toEqual([{ slug: 'alert', killer: 'the_nurse' }]);
+    const back = ruleListEdit(GENERAL, category, whitelist, convertRuleList(whitelist, 'blacklist', universe))(files);
+    expect(sameRuleList(listOf(back), before)).toBe(true);
+    expect(authoredVerdict(compile(back).general, category, 'alert').exceptions).toEqual([{ killer: 'the_nurse' }]);
+  });
+
+  it('say beforehand what becomes banned or allowed', () => {
+    const block = saved.general.rules[category];
+    const before = ruleListState(block);
+    expect(previewRuleList(block, { list: null, slugs: [] }, universe)).toMatchObject({ banned: [], lifted: expect.arrayContaining(before.slugs) });
+    expect(previewRuleList(block, { list: 'whitelist', slugs: [] }, universe).banned.toSorted()).toEqual(free.filter((slug) => universe.includes(slug)).toSorted());
+    const cleared = ruleListEdit(GENERAL, category, before, { list: null, slugs: [] })(base);
+    expect(listOf(cleared)).toEqual({ list: null, slugs: [] });
+    expect(bannedNow(cleared)).toEqual([]);
+  });
+
+  it('are merged with entries that somebody else added, but never replace a list unseen', () => {
+    const before = listOf(base);
+    const extended: RuleListState = { list: 'blacklist', slugs: [...before.slugs.slice(1), first] };
+    const switched = convertRuleList(before, 'whitelist', universe);
+    const theirs = banPerk(second)(base);
+    const bulk = rebaseDraft(edit(createDraft(base, 7), ruleListEdit(GENERAL, category, before, extended)), theirs, 8);
+    expect(bulk.failed).toEqual([]);
+    expect(sameRuleList(listOf(draftFiles(bulk.draft)), { list: 'blacklist', slugs: [...extended.slugs, second] })).toBe(true);
+    const replacing = rebaseDraft(edit(createDraft(base, 7), ruleListEdit(GENERAL, category, before, switched)), theirs, 8);
+    expect(replacing.failed).toHaveLength(1);
+    expect(draftFiles(replacing.draft)).toEqual(theirs);
+  });
+
+  it('edit a whitelist by its entries', () => {
+    const before = ruleListState(saved.general.rules.survivor_items);
+    expect(before.list).toBe('whitelist');
+    const after: RuleListState = { list: 'whitelist', slugs: [...before.slugs.slice(1), 'camping_aid_kit'] };
+    const files = ruleListEdit(GENERAL, 'survivor_items', before, after)(base);
+    expect(sameRuleList(ruleListState(compile(files).general.rules.survivor_items), after)).toBe(true);
+  });
+
+  it('offer power add-ons of the scope only, and never in the General rules', () => {
+    const own = listableSlugs(saved, getCatalog(), WRAITH, 'killer_power_addons');
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((slug) => getCatalog().powerAddons[slug]!.killerSlug === 'the_wraith')).toBe(true);
+    const group = listableSlugs(saved, getCatalog(), TIER_5, 'killer_power_addons');
+    expect(group).toEqual(expect.arrayContaining(own));
+    expect(group.some((slug) => getCatalog().powerAddons[slug]!.killerSlug === 'the_trapper')).toBe(false);
+    const none: RuleListState = { list: null, slugs: [] };
+    expect(() => ruleListEdit(GENERAL, 'killer_power_addons', none, { list: 'blacklist', slugs: own })(base)).toThrow(/group or killer scope/);
+  });
+});
+
+describe('combination bans', () => {
+  const combo = [first, second] as const;
+  const ban = (scope: MutationScope, kind: keyof typeof COMBO_TARGETS, perks: readonly [string, string]): FileMutation => (files) =>
+    mutateComboRule(files, { scope, ...COMBO_TARGETS[kind], action: 'add', combo: perks });
+
+  it('are found in the file that sets them, in any order of the perks', () => {
+    const draft = edit(createDraft(base, 7), ban(GENERAL, 'survivorTeamCombos', [first, second]), ban(WRAITH, 'killerCombos', ['agitation', 'hex_ruin']));
+    const ruleset = compile(draftFiles(draft));
+    expect(hasCombo(ruleset.general, 'survivorTeamCombos', [second, first])).toBe(true);
+    expect(hasCombo(ruleset.general, 'survivorCombos', combo)).toBe(false);
+    expect(hasCombo(ruleset.general, 'survivorTeamCombos', [first])).toBe(false);
+    expect(authoredCombos(ruleset.general, first)).toEqual([{ kind: 'survivorTeamCombos', perks: [first, second], except: [] }]);
+    expect(authoredCombos(rulesOfScope(ruleset, WRAITH), 'agitation')).toMatchObject([{ kind: 'killerCombos' }]);
+    expect(draftFiles(undoEdit(undoEdit(draft)))).toEqual(base);
+  });
+
+  it('take exceptions, except in a killer file and for the group itself', () => {
+    const except = (scope: MutationScope, target: { killer: string } | { group: string }): FileMutation => (files) =>
+      mutateComboRule(files, { scope, ...COMBO_TARGETS.survivorCombos, action: 'add_exception', combo, target });
+    const files = except(GENERAL, { group: 'tier-5' })(ban(GENERAL, 'survivorCombos', [first, second])(base));
+    expect(authoredCombos(compile(files).general, first)[0]!.except).toEqual([{ group: 'tier-5' }]);
+    expect(() => except(TIER_5, { group: 'tier-5' })(ban(TIER_5, 'survivorCombos', [first, second])(base))).toThrow(/exempting the whole group/);
+    expect(() => except(WRAITH, { killer: 'the_wraith' })(ban(WRAITH, 'survivorCombos', [first, second])(base))).toThrow(/one killer only/);
+    // The ban is gone from the newer files: the exception no longer fits.
+    expect(rebaseDraft(edit(createDraft(files, 7), except(GENERAL, { killer: 'the_nurse' })), base, 8).failed).toHaveLength(1);
+  });
+});
+
+describe('team limits', () => {
+  const set = (files: BalancingFileMap, scope: MutationScope, limit: TeamLimit, value: number | null) =>
+    mutateTeamConstraints(files, { scope, patch: limitPatch(limit, value) });
+  const medKits: TeamLimit = { limit: 'item_type_cap', key: 'med_kit' };
+  const copies: TeamLimit = { limit: 'max_perk_repetition' };
+  const perk: TeamLimit = { limit: 'perk_repetition', key: first };
+
+  it('come from the strictest broader file', () => {
+    expect(broaderLimit(saved, GENERAL, medKits)).toBeUndefined();
+    expect(broaderLimit(saved, TIER_5, medKits)).toEqual({ value: 1, scope: GENERAL });
+    expect(broaderLimit(saved, WRAITH, medKits)).toEqual({ value: 0, scope: TIER_5 });
+    // A perk without a limit of its own follows the number of copies of its file.
+    expect(broaderLimit(saved, TIER_5, perk)).toEqual({ value: 1, scope: GENERAL });
+    const raised = compile(set(base, GENERAL, perk, 2));
+    expect(broaderLimit(raised, TIER_5, perk)).toEqual({ value: 2, scope: GENERAL });
+  });
+
+  it('agree with the compiler about a looser value without effect', () => {
+    const files = set(base, WRAITH, medKits, 3);
+    const { ruleset, diagnostics } = compileDraft(project, files);
+    expect(diagnostics.filter(({ code, file }) => code === 'overruled_team_limit' && file === 'killers/the_wraith.yaml')).toHaveLength(1);
+    expect(ruleset!.killers.the_wraith!.teamConstraints.itemTypeCaps.med_kit).toBe(broaderLimit(ruleset!, WRAITH, medKits)!.value);
+  });
+
+  it('are set and cleared one by one', () => {
+    const files = set(set(base, GENERAL, perk, 0), GENERAL, copies, 2);
+    expect(compile(files).general.teamConstraints).toMatchObject({ maxPerkRepetition: 2, perkRepetitionOverrides: { [first]: 0 }, itemTypeCaps: { med_kit: 1 } });
+    const cleared = compile(set(set(files, GENERAL, perk, null), GENERAL, copies, null)).general.teamConstraints!;
+    expect(cleared.maxPerkRepetition).toBeUndefined();
+    expect(cleared.perkRepetitionOverrides).toEqual({});
+  });
+});
+
+describe('the catalog version', () => {
+  it('can be any known one that the pool selection allows, newest first', () => {
+    const catalog = { ...getCatalog(), version: '2026.12.10', versions: ['2026.1.1', '2026.9.30', '2026.12.10'] };
+    expect(catalogChoices(catalog, saved)).toEqual([
+      { version: '2026.12.10', available: true },
+      { version: '2026.9.30', available: true },
+      { version: '2026.1.1', available: false },
+    ]);
+  });
+});
+
+describe('the sample league as a starter', () => {
+  it('takes the name and slug of the project and still compiles', async () => {
+    const files = await sampleStarterFiles('Friday "Night": Cup', 'friday');
+    const { ruleset, diagnostics } = compileDraft({ slug: 'friday', owner: { kind: 'org' } as ProjectDetail['owner'] }, files);
+    expect(ruleset).toMatchObject({ slug: 'friday', name: 'Friday "Night": Cup' });
+    // True of the public example only.
+    expect(ruleset!.description).toBeUndefined();
+    expect(ruleset!.visibility.allowDataDownload).toBe(false);
+    expect(files['manifest.yaml']).not.toContain('public example');
+    expect(diagnostics.map(({ code }) => code)).not.toContain('file_name_mismatch');
+    // A name without Latin letters gives no slug: the sample's stays, which personal projects may do.
+    expect((await sampleStarterFiles('金曜カップ'))['manifest.yaml']).toContain('slug: sample-league');
+  });
+});
+
+// --- Rendering -------------------------------------------------------------------
+
+const nothing = () => undefined;
+const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll("'", '&#x27;').replaceAll('"', '&quot;');
+const text = (key: string, params?: Record<string, string | number>) => escape(formatMessage('en', key, params));
+const go = { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing };
+
+function page(search: PreviewSearch, files = base, blocker: 'github' | null = null) {
+  const preview = draftPreview(project, createDraft(files, 7), server);
+  return renderToStaticMarkup(
+    createElement(
+      I18nProvider,
+      null,
+      createElement(LoadedPreview, {
+        input: {
+          project,
+          preview,
+          search: { edit: 1, ...search },
+          base: 'saved',
+          comparison: draftComparison(preview, saved),
+          comparisonError: null,
+          gameLocale: 'en',
+          go,
+          editing: blocker ? null : { catalog: getCatalog(), apply: () => true },
+          editBlocker: blocker,
+        },
+        compareBases: ['saved', 'baseline'],
+        loading: false,
+        onRefresh: nothing,
+        selection: { base: GENERAL_ONLY, targets: [] },
+        onSelection: nothing,
+        build: createTestBuild(),
+        onBuild: nothing,
+      }),
+    ),
+  );
+}
+
+describe('the preview in Edit Mode', () => {
+  beforeEach(() => {
+    useApp.mockReturnValue({ gameLocale: 'en', showToast: nothing, auth: { authenticated: true } });
+  });
+
+  it.each(PREVIEW_TABS)('renders the %s tab of the draft', (tab) => {
+    const html = page({ tab });
+    expect(html).toContain(text('studio.edit.badge', { revision: 7 }));
+    expect(html).toContain(text('workspace.snapshot.saved'));
+    expect(html).not.toMatch(/studio\.[a-z]/);
+  });
+
+  it('offers the edits of each tab', () => {
+    const overview = page({});
+    expect(overview).toContain(text('studio.edit.generalHeading'));
+    expect(overview).toContain(text('studio.edit.poolHeading'));
+    const groups = page({ tab: 'groups', group: 'tier-1' });
+    expect(groups).toContain(text('studio.edit.newGroup'));
+    expect(groups).toContain(text('studio.edit.groupHeading'));
+    const killer = page({ tab: 'killers', killer: 'the_nurse' });
+    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.rarities', 'studio.edit.maps', 'studio.edit.notes', 'studio.edit.banKiller']) expect(killer).toContain(text(key));
+    for (const category of RULED_CATEGORIES) {
+      const slug = (category === 'maps' ? saved.killers.the_nurse!.maps : saved.killers.the_nurse!.rules[category]).allowed[0]!;
+      const html = page({ tab: 'equipment', category, entity: slug });
+      expect(html).toContain(text('studio.edit.poolState.in'));
+      expect(html).not.toMatch(/studio\.[a-z]/);
+    }
+    expect(RULED_CATEGORIES).toHaveLength(RULE_CATEGORIES.length + 1);
+  });
+
+  it('offers lists, combinations and team limits in every scope, and the catalog version', () => {
+    const tabs = [page({}), page({ tab: 'groups', group: 'tier-5' }), page({ tab: 'killers', killer: 'the_wraith' })];
+    for (const html of tabs) {
+      for (const key of ['studio.edit.list.open', 'studio.edit.combo.new', 'studio.teamLimits', 'explorer.constraints.repetitionOverrides']) expect(html).toContain(text(key));
+    }
+    expect(tabs[0]).toContain(text('studio.edit.catalog.note'));
+    expect(tabs[0]).toContain(text('studio.edit.catalog.newest', { version: getCatalog().version }));
+    const perk = page({ tab: 'equipment', category: 'survivor_perks', entity: 'will_to_live' });
+    expect(perk).toContain(text('studio.edit.combo.heading', { name: getCatalog().perks.will_to_live!.names.en! }));
+    expect(page({ tab: 'equipment', category: 'survivor_items', entity: 'ranger_med_kit' })).not.toContain(text('studio.edit.combo.note'));
+  });
+
+  it('marks a team limit that a broader file overrules', () => {
+    const files = mutateTeamConstraints(base, { scope: WRAITH, patch: { itemTypeCaps: { med_kit: 3 } } });
+    const overruled = text('studio.edit.limit.overruled', { scope: resolveLocalizedText(saved.groups.find(({ slug }) => slug === 'tier-5')!.name, 'en'), value: 0 });
+    expect(page({ tab: 'killers', killer: 'the_wraith' }, files)).toContain(overruled);
+    expect(page({ tab: 'killers', killer: 'the_wraith' })).not.toContain(overruled);
+  });
+
+  it('offers no button to remove the last allowed map', () => {
+    const maps = ['family_residence', 'dead_dawg_saloon'];
+    const killer = (allowed: string[]) => page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { maps: allowed }));
+    const unlist = (map: string) => text('studio.edit.unlist', { name: entityName(getCatalog(), 'map', map) });
+    for (const map of maps) expect(killer(maps)).toContain(unlist(map));
+    expect(killer(maps)).not.toContain(text('studio.edit.mapsLast'));
+    expect(killer([maps[0]!])).not.toContain(unlist(maps[0]!));
+    for (const key of ['studio.edit.mapsLast', 'studio.edit.mapsAll']) expect(killer([maps[0]!])).toContain(text(key));
+  });
+
+  it('explains why a project managed by GitHub is read-only, without any edit', () => {
+    const html = page({}, base, 'github');
+    expect(html).toContain(text('studio.edit.blocked.github'));
+    expect(html).toContain(text('studio.edit.readOnly'));
+    expect(html).not.toContain(text('studio.edit.generalHeading'));
+  });
+});
+
+describe('the draft toolbar', () => {
+  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean; errors?: number } = {}) => {
+    const draft = edit(createDraft(base, 7), banPerk(first));
+    const controller: DraftController = {
+      draft,
+      dirty: true,
+      loadError: null,
+      busy: null,
+      conflict: false,
+      failed: [],
+      dismissFailed: nothing,
+      apply: () => true,
+      undo: nothing,
+      discard: nothing,
+      save: async () => undefined,
+      rebase: async () => undefined,
+      retry: nothing,
+      ...changes,
+    };
+    return renderToStaticMarkup(
+      createElement(I18nProvider, null, createElement(EditBar, { controller, fileName: 'my-cup', editing: true, editable: true, onEdit: nothing, ...props })),
+    );
+  };
+  const saveButton = (html: string) => html.slice(0, html.indexOf(text('studio.edit.save'))).split('<button').at(-1)!;
+
+  it('counts the changes, and saves only when there are any', () => {
+    const html = bar({});
+    expect(html).toContain(text('studio.edit.unsaved', { count: 1 }));
+    expect(html).toContain('edit 1');
+    expect(saveButton(html)).not.toContain('disabled=""');
+    const clean = bar({ draft: createDraft(base, 7), dirty: false });
+    expect(clean).toContain(text('studio.edit.clean'));
+    expect(saveButton(clean)).toContain('disabled=""');
+  });
+
+  it('holds back the save while somebody else has changed the project, and offers what to do', () => {
+    const html = bar({ conflict: true, failed: [{ label: 'Create group X', reason: 'exists' }] });
+    for (const key of ['studio.edit.conflict', 'studio.edit.rebase', 'studio.edit.download', 'studio.edit.discard']) expect(html).toContain(text(key));
+    expect(html).toContain('Create group X');
+    expect(saveButton(html)).toContain('disabled=""');
+  });
+
+  it('says on every tab that the page does not show a draft with errors', () => {
+    expect(bar({}, { errors: 2 })).toContain(text('studio.edit.invalidBar', { count: 2 }));
+    expect(bar({})).not.toContain('role="alert"');
+  });
+
+  it('reminds of unsaved edits outside Edit Mode, and keeps them reachable once editing is refused', () => {
+    expect(bar({}, { editing: false })).toContain(text('studio.edit.resume'));
+    expect(bar({ dirty: false }, { editing: false })).toBe('');
+    const refused = bar({}, { editing: false, editable: false });
+    expect(refused).toContain(text('studio.edit.download'));
+    expect(refused).not.toContain(text('studio.edit.save'));
+  });
+});

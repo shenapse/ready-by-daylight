@@ -614,3 +614,88 @@ describe('preview links', () => {
     await player.get(`/api/shared/${token}`, 404);
   });
 });
+
+describe('editing on the website', () => {
+  const edited = (content: BalancingFileMap, banned: string[]) => ({ ...content, 'general.yaml': files(banned)['general.yaml']! });
+
+  it('hands out the newest files and saves a batch as one unpublished version', async () => {
+    const client = await host();
+    const { path } = await personalProject(client);
+    const { files: loaded, revision } = await client.get(`${path}/files`);
+    expect(loaded).toEqual(files());
+    expect(revision).toBe(1);
+
+    const next = edited(loaded, ['lithe', 'dead_hard']);
+    const { project } = await client.put(`${path}/files`, { files: next, expectedRevision: revision });
+    expect(project).toMatchObject({ revision: 2, events: [], source: { via: 'upload', label: 'web_edit', valid: true }, previousGood: { revision: 1 } });
+    expect((await client.get(`${path}/files`)).files).toEqual(next);
+
+    const audit = sqlite.prepare("SELECT metadata_json FROM audit_logs WHERE action = 'project.edit'").all() as { metadata_json: string }[];
+    expect(audit).toHaveLength(1);
+    expect(JSON.parse(audit[0]!.metadata_json)).toMatchObject({ revision: 2, changedFiles: ['general.yaml'], changedFileCount: 1 });
+  });
+
+  it('keeps an unchanged project as it is', async () => {
+    const client = await host();
+    const { path } = await personalProject(client);
+    const { project } = await client.put(`${path}/files`, { files: files(), expectedRevision: 1 });
+    expect(project.revision).toBe(1);
+  });
+
+  it('refuses a stale save and writes nothing', async () => {
+    const client = await host();
+    const { path } = await personalProject(client);
+    await client.post(`${path}/upload`, { files: files(['dead_hard']), expectedRevision: 1 });
+    expect((await client.put(`${path}/files`, { files: files(['iron_will']), expectedRevision: 1 }, 409)).error).toBe('project_changed');
+    expect(await client.get(`${path}/files`)).toEqual({ revision: 2, files: files(['dead_hard']) });
+  });
+
+  it('stores files with errors as a draft, like an upload', async () => {
+    const client = await host();
+    const { path } = await personalProject(client);
+    const { project } = await client.put(`${path}/files`, { files: BROKEN, expectedRevision: 1 });
+    expect(project).toMatchObject({ sourceValid: false, good: { revision: 1 } });
+    expect((await client.get(`${path}/files`)).files).toEqual(BROKEN);
+  });
+
+  it('checks the input and the size limit', async () => {
+    const client = await host();
+    const { path } = await personalProject(client);
+    await client.put(`${path}/files`, { files: files() }, 400);
+    await client.put(`${path}/files`, { files: { '../general.yaml': '' }, expectedRevision: 1 }, 400);
+    const tooLong = files([], { 'changelog/v1.0.0.md': 'x'.repeat(MIB) });
+    expect(await client.put(`${path}/files`, { files: tooLong, expectedRevision: 1 }, 400)).toMatchObject({ error: 'invalid_bundle', reason: 'file_too_large' });
+    const large = files([], Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`changelog/v${n}.0.0.md`, 'x'.repeat(MIB / 2 - 1)])));
+    expect((await client.put(`${path}/files`, { files: large, expectedRevision: 1 }, 413)).error).toBe('project_too_large');
+  });
+
+  it('is closed to strangers, while GitHub manages the files, and once the project is inactive', async () => {
+    const client = await host();
+    const { project, path } = await personalProject(client);
+    const stranger = await login('applicant', 'stranger');
+    await stranger.get(`${path}/files`, 404);
+    await stranger.put(`${path}/files`, { files: files([]), expectedRevision: 1 }, 404);
+
+    const body = { files: files([]), expectedRevision: 1 };
+    sqlite.prepare("UPDATE projects SET management = 'github' WHERE id = ?").run(project.id);
+    const secured = await host({ mfaEnabled: true });
+    expect((await secured.put(`${path}/files`, body, 409)).error).toBe('project_github_managed');
+    sqlite.prepare("UPDATE projects SET management = 'rbd' WHERE id = ?").run(project.id);
+
+    clock += 181 * DAY;
+    const later = await host();
+    expect((await later.put(`${path}/files`, body, 409)).error).toBe('project_inactive');
+    expect((await later.get(`${path}/files`)).revision).toBe(1);
+  });
+
+  it('saves organization projects, but not once the organization is suspended', async () => {
+    const owner = await createOrg('night-league', 'owner');
+    const { project } = await owner.post('/api/projects', { orgSlug: 'night-league', slug: 'main', name: 'Main', files: files() }, 201);
+    const path = `/api/projects/${project.id}`;
+    const saved = await owner.put(`${path}/files`, { files: files(['dead_hard']), expectedRevision: 1 });
+    expect(saved.project).toMatchObject({ revision: 2, published: null });
+    sqlite.prepare('UPDATE organizations SET suspended_at = ?').run(clock);
+    await owner.put(`${path}/files`, { files: files(['iron_will']), expectedRevision: 2 }, 403);
+    expect((await owner.get(`${path}/files`)).revision).toBe(2);
+  });
+});

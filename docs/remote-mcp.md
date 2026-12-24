@@ -60,7 +60,7 @@ The endpoint is `<PUBLIC_BASE_URL>/api/mcp` (the request's origin when `PUBLIC_B
 
 - A connection reaches exactly one project. Members of an organization with `edit` access to the same project edit the same files.
 - Each edit reads the newest revision, applies the comment-preserving `@rbd/core` mutator, stores a new snapshot and advances the revision only if nobody else did meanwhile. A losing edit is retried from the new revision (up to three times), so simultaneous edits are all kept.
-- There is no limit on the number of edits, and organization projects do not expire. Each call counts as use of a personal project ([inactivity](projects.md#6-inactive-personal-projects)).
+- There is no limit on the number of edits, and organization projects do not expire. Each call counts as use of a personal project ([inactivity](projects.md#7-inactive-personal-projects)).
 - Edits may leave errors. The project page shows them and keeps the last version without errors for previews; publishing waits until the newest files are valid.
 - **While GitHub manages the project, MCP is read-only**, whatever the token says. Moving a project to GitHub, changing its GitHub repository, branch or directory, and returning it to Ready by Daylight revoke **every** token, connection and pending authorization code, `read` included: authorize agents again. Pushes and syncs keep them.
 

@@ -5,14 +5,16 @@ import {
   killerDelta,
   killerHealth,
   limitValues,
+  type RuleCategory,
   type RuledCategory,
   type RuleStatus,
   type ScopeDifferences,
 } from '@rbd/core';
-import { GitCompareArrows } from 'lucide-react';
+import { Ban, Check, GitCompareArrows } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { createSlugFilter } from '../../lib/entitySearch';
 import { changedStatus, type CompareSelection, RULED_CATEGORIES } from '../../lib/projectPreview';
+import { authoredVerdict } from '../../lib/ruleEditing';
 import { CollapsibleNotes } from '../CollapsibleNotes';
 import { EntityIcon } from '../EntityIcon';
 import { RuleChecks, StatusBadge } from '../RuleChecks';
@@ -22,6 +24,8 @@ import { Badge, Button, Notice, Panel } from '../ui';
 import { againstKiller, BuildTester, type TestBuild } from './BuildTester';
 import { DifferenceList } from './CompareTab';
 import { usePreview } from './context';
+import { KillerEditor } from './edit/KillerEditor';
+import { useRuleEdits } from './edit/RuleEditor';
 import { categoryLabel, EntityChip, entityCategoryOf, GroupChips, KillerSelect, Segmented, selectClass, useLimitLabel } from './parts';
 import { HealthCard } from './HealthTab';
 
@@ -77,6 +81,8 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
         </p>
         {killer.notes && <CollapsibleNotes key={slug} text={resolveLocalizedText(killer.notes, gameLocale)} />}
       </section>
+
+      <KillerEditor killer={killer} />
 
       {diagnostics.length > 0 && (
         <details open={diagnostics.some(({ severity }) => severity !== 'notice')}>
@@ -156,7 +162,7 @@ type Filter = 'restricted' | 'changed' | 'own' | 'all' | RuleStatus;
 
 function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDifferences }): React.JSX.Element {
   const { t } = useI18n();
-  const { search, go, changes, comparison, killerName, groupName, gameLocale } = usePreview();
+  const { search, go, changes, comparison, killerName, groupName, gameLocale, editing } = usePreview();
   const category: RuledCategory = search.category ?? 'survivor_perks';
   const [filter, setFilter] = useState<Filter>('restricted');
   const [query, setQuery] = useState('');
@@ -228,8 +234,9 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
                 {own.has(slug) && <Badge tone="info">{t('studio.killers.own')}</Badge>}
                 {changed(slug) && <Badge tone="warning">{t(`studio.changed.${status}`)}</Badge>}
               </div>
-              <div className="pt-0.5">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <StatusBadge status={status} />
+                {editing && category !== 'maps' && <KillerRuleButton killer={killer} category={category} slug={slug} />}
               </div>
               <div className="min-w-0 pt-0.5">
                 <RuleChecks status={status} provenance={rules.provenance?.[slug]} killerName={killerName} groupName={groupName} />
@@ -239,6 +246,22 @@ function Rulings({ killer, delta }: { killer: CompiledKiller; delta: ScopeDiffer
         </ul>
       )}
     </div>
+  );
+}
+
+/** Bans the entity in the killer's own file, or lifts that ban. Bans of other files stay. */
+function KillerRuleButton({ killer, category, slug }: { killer: CompiledKiller; category: RuleCategory; slug: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const edits = useRuleEdits();
+  const { banned } = authoredVerdict(killer.overrides, category, slug);
+  return (
+    <Button
+      tone={banned ? 'plain' : 'danger'}
+      icon={banned ? Check : Ban}
+      onClick={() => edits.rule({ kind: 'killer', killerSlug: killer.killerSlug }, category, slug, banned ? 'unban' : 'ban')}
+    >
+      {t(banned ? 'studio.edit.unbanKiller' : 'studio.edit.banKiller')}
+    </Button>
   );
 }
 

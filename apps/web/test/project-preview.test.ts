@@ -399,7 +399,9 @@ describe('translations of the preview', () => {
   it('exist for everything the page asks for', () => {
     const folder = new URL('../src/components/preview/', import.meta.url);
     const sources = [
-      ...readdirSync(folder).map((file) => new URL(file, folder)),
+      ...readdirSync(folder, { recursive: true, encoding: 'utf8' })
+        .filter((file) => file.endsWith('.tsx'))
+        .map((file) => new URL(file, folder)),
       new URL('../src/pages/ProjectPreviewPage.tsx', import.meta.url),
     ].map((url) => readFileSync(url, 'utf8'));
     const keys = new Set(sources.flatMap((source) => [...source.matchAll(/'((?:studio|workspace|review|manage|explorer|crafter|preview|common|diff)\.[\w.]+)'/g)].map((match) => match[1]!)));

@@ -7,6 +7,7 @@ export {
   describeCheck,
   UNRESTRICTED_PERK_REPETITION,
 } from './compiler.js';
+export * from './compile-for.js';
 export * from './diff.js';
 export * from './exporter.js';
 export * from './mutator.js';
@@ -26,5 +27,5 @@ export * from './compare-targets.js';
 export * from './health.js';
 export * from './lookup.js';
 export * from './changes.js';
-export { entitiesOf, entityName, type EntityKind } from './entities.js';
+export { entitiesOf, entityName, entityPool, type EntityKind } from './entities.js';
 export { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind } from './scope.js';

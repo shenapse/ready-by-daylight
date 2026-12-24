@@ -38,6 +38,19 @@ export function unmetForProject(
   return needed.eligible ? null : needed;
 }
 
+export type EditBlocker = 'github' | 'inactive' | 'suspended' | 'requirements';
+
+/** Why the person cannot change the files on the website, if so. The server decides. */
+export function editBlocker(
+  project: Pick<ProjectSummary, 'owner' | 'management' | 'inactivity'>,
+  auth: Pick<AuthMeResponse, 'eligibility'>,
+): EditBlocker | null {
+  if (project.management === 'github') return 'github';
+  if (project.inactivity?.inactive) return 'inactive';
+  if (project.owner.kind === 'org' && project.owner.suspended) return 'suspended';
+  return unmetForProject(project, auth) ? 'requirements' : null;
+}
+
 /** The same for issuing a preview link, which reaches outsiders: organization editors need MFA too. */
 export function unmetForSharing(
   project: Pick<ProjectSummary, 'owner' | 'management'>,

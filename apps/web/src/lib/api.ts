@@ -529,6 +529,22 @@ export const uploadProject = (
   payload: { files: BalancingFileMap; expectedRevision: number },
 ): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/upload`, 'POST', payload));
 
+export interface ProjectFiles {
+  /** The revision the files belong to; sent back when saving. */
+  revision: number;
+  files: BalancingFileMap;
+}
+
+/** The newest files, which may have errors. */
+export const getProjectFiles = (projectId: string): Promise<ProjectFiles> =>
+  requestJson(`${projectBase(projectId)}/files`);
+
+/** Saves edited files as one new version. It stays unpublished. */
+export const saveProjectFiles = (
+  projectId: string,
+  payload: { files: BalancingFileMap; expectedRevision: number },
+): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/files`, 'PUT', payload));
+
 export const restoreProject = (
   projectId: string,
   payload: { from: Exclude<SnapshotName, 'source'> | 'published'; expectedRevision: number },

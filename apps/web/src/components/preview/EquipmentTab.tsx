@@ -8,6 +8,8 @@ import { RuleChecks, StatusBadge } from '../RuleChecks';
 import { SearchInput } from '../SearchInput';
 import { Badge, Notice, Panel } from '../ui';
 import { usePreview } from './context';
+import { PerkCombosEditor } from './edit/ComboEditor';
+import { EntityRulesEditor } from './edit/RuleEditor';
 import { categoryLabel, ComboChips, comboLabel, EntityChip, entityCategoryOf, FoldedKillers, GroupChips, KillerChip, selectClass } from './parts';
 
 /** More than this many are not worth scrolling through: searching is quicker. */
@@ -63,7 +65,15 @@ export function EquipmentTab(): React.JSX.Element {
         )}
         {found.length > LISTED && <p className="text-[11px] text-slate-400">{t('studio.equipment.more', { count: found.length - LISTED })}</p>}
       </Panel>
-      {selected ? <EntityRulings key={`${category}-${selected}`} category={category} slug={selected} /> : <Notice>{t('studio.equipment.choose')}</Notice>}
+      {selected ? (
+        <>
+          <EntityRulesEditor category={category} slug={selected} />
+          {(category === 'survivor_perks' || category === 'killer_perks') && <PerkCombosEditor key={selected} category={category} slug={selected} />}
+          <EntityRulings key={`${category}-${selected}`} category={category} slug={selected} />
+        </>
+      ) : (
+        <Notice>{t('studio.equipment.choose')}</Notice>
+      )}
     </div>
   );
 }

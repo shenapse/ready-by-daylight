@@ -1,4 +1,5 @@
 import {
+  compileFor,
   diffCompiledRulesets,
   type HotfixOverlay,
   localizedDescriptionSchema,
@@ -11,6 +12,7 @@ import {
   type VisibilityPolicy,
   withoutProvenance,
 } from '@rbd/core';
+import { changedPaths } from '@rbd/mcp';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
@@ -53,6 +55,7 @@ import {
   type ProjectAccess,
   projectAccess,
   projectConflict,
+  readProjectSource,
   requireAuthoring,
   requireOrgForProjects,
   requireProject,
@@ -62,13 +65,13 @@ import {
   startingFiles,
   stillAccessible,
   touchProject,
+  WEB_EDIT_LABEL,
   writeBaseline,
   writeSource,
 } from '../projects.js';
 import {
   acknowledgementSchema,
   changelogSchema,
-  compileFor,
   findRuleset,
   getVersion,
   hotfixResolutionSchema,
@@ -245,6 +248,9 @@ const restoreSchema = z.object({
   from: z.enum(['good', 'previous_good', 'baseline', 'published']),
   expectedRevision: revisionSchema,
 });
+const saveFilesSchema = z.object({ files: z.record(z.string()), expectedRevision: revisionSchema }).strict();
+/** Paths named in the audit entry of a web edit. */
+const MAX_AUDITED_PATHS = 50;
 const baselineSchema = z.discriminatedUnion('from', [
   z.object({ from: z.literal('good') }),
   z.object({ from: z.literal('previous_good') }),
@@ -544,6 +550,43 @@ export const projectRoutes = new Hono<AppEnv>()
     const updated = await writeSource(c, project, upload.files, { via: 'upload', actorUserId: user.id });
     if (!updated) throw projectConflict();
     await projectAudit(c, access, updated, 'project.upload', { revision: updated.revision }).run();
+    return respond(c, access, updated);
+  })
+
+  /** The newest files, for the website's editor. Whoever may export them may read them. */
+  .get('/:projectId/files', async (c) => {
+    const { project } = await requireProject(c, c.req.param('projectId'));
+    await touchProject(c, project);
+    const current = await readProjectSource(c, project.id);
+    if (!current) throw notFound('Project');
+    return c.json({ revision: current.project.revision, files: await loadSnapshotFiles(c, current.source) });
+  })
+
+  /** Saves a batch of web edits as one snapshot, if nobody changed the project since. Never publishes. */
+  .put('/:projectId/files', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
+    await requireAuthoring(c, access);
+    requireRbdManaged(project);
+    await accountRateLimit(c, 'project-upload', user.id, 60);
+    const input = await readJson(c, saveFilesSchema);
+    const files = uploadedFiles(input)!;
+    if (input.expectedRevision !== project.revision) throw projectConflict();
+    const before = await loadSnapshotFiles(c, await sourceSnapshot(c, project));
+    const changed = changedPaths(before, files);
+    // An empty batch would only push the previous version without errors out of the history.
+    if (changed.length === 0) return respond(c, access);
+    const updated = await writeSource(c, project, files, {
+      via: 'upload',
+      label: WEB_EDIT_LABEL,
+      actorUserId: user.id,
+    });
+    if (!updated) throw projectConflict();
+    await projectAudit(c, access, updated, 'project.edit', {
+      revision: updated.revision,
+      changedFiles: changed.slice(0, MAX_AUDITED_PATHS),
+      changedFileCount: changed.length,
+    }).run();
     return respond(c, access, updated);
   })
 

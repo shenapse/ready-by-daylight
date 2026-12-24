@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import { type BalancingFileMap, unpackBundleZip } from '@rbd/core';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Building2, FolderKanban, GitBranch, Plus, RefreshCw, Upload, UserRound } from 'lucide-react';
@@ -12,6 +12,7 @@ import { useApp } from '../lib/context';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
 import { PROJECT_SLUG, projectState, slugFromName } from '../lib/projects';
 import type { ProjectListResponse, ProjectSummary } from '../lib/types';
+import { sampleStarterFiles, STARTER_TEMPLATES, type StarterTemplate } from '../lib/starters';
 import { useAction } from '../lib/useAction';
 
 const MIB = 1024 * 1024;
@@ -168,9 +169,11 @@ function CreateProjectForm({ orgSlug, disabled }: { orgSlug?: string; disabled: 
   const { t } = useI18n();
   const navigate = useNavigate();
   const { busy, run } = useAction();
+  const radioName = useId();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [slugInput, setSlug] = useState<string | null>(null);
+  const [template, setTemplate] = useState<StarterTemplate>('blank');
   const [upload, setUpload] = useState<{ files: BalancingFileMap; name: string } | null>(null);
   const slug = slugInput ?? slugFromName(name);
 
@@ -186,12 +189,23 @@ function CreateProjectForm({ orgSlug, disabled }: { orgSlug?: string; disabled: 
       onSubmit={(e) => {
         e.preventDefault();
         void run('create', async () => {
+          const files =
+            template === 'zip'
+              ? upload!.files
+              : template === 'sample'
+                ? await sampleStarterFiles(name.trim(), orgSlug === undefined ? undefined : slug)
+                : undefined;
           const project = await createProject({
             name: name.trim(),
             ...(orgSlug !== undefined && { orgSlug, slug }),
-            ...(upload && { files: upload.files }),
+            ...(files && { files }),
           });
-          await navigate({ to: '/workspace/$projectId', params: { projectId: project.id } });
+          // Somebody who starts from a template wants to change it; an upload is looked over first.
+          if (template !== 'zip' && project.good) {
+            await navigate({ to: '/workspace/$projectId/preview', params: { projectId: project.id }, search: { edit: 1 } });
+          } else {
+            await navigate({ to: '/workspace/$projectId', params: { projectId: project.id } });
+          }
         });
       }}
       className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4"
@@ -215,27 +229,50 @@ function CreateProjectForm({ orgSlug, disabled }: { orgSlug?: string; disabled: 
           </label>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-        <ZipButton
-          label={t('workspace.chooseZip')}
-          icon={Upload}
-          busy={busy === 'unpack'}
-          onFile={(file) =>
-            void run('unpack', async () => {
-              setUpload(null);
-              setUpload({ files: unpackBundleZip(new Uint8Array(await file.arrayBuffer())), name: file.name });
-            })
-          }
-        />
-        <span>{upload ? upload.name : t(orgSlug === undefined ? 'workspace.startsWithStarter' : 'workspace.startsWithLive')}</span>
-      </div>
+      <fieldset className="space-y-2">
+        <legend className="text-xs font-semibold text-slate-400">{t('workspace.template.label')}</legend>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {STARTER_TEMPLATES.map((option) => (
+            <label
+              key={option}
+              className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-xs transition focus-within:ring-2 focus-within:ring-sky-500/60 ${
+                option === template ? 'border-sky-500 bg-sky-950/40' : 'border-slate-800 hover:border-slate-600'
+              }`}
+            >
+              <input type="radio" name={`${radioName}-template`} checked={option === template} onChange={() => setTemplate(option)} className="mt-0.5" />
+              <span className="min-w-0 space-y-1">
+                <span className="block font-bold text-slate-100">{t(`workspace.template.${option}`)}</span>
+                <span className="block leading-relaxed text-slate-400">
+                  {t(option === 'blank' && orgSlug !== undefined ? 'workspace.template.blankOrgNote' : `workspace.template.${option}Note`)}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {template === 'zip' && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+          <ZipButton
+            label={t('workspace.chooseZip')}
+            icon={Upload}
+            busy={busy === 'unpack'}
+            onFile={(file) =>
+              void run('unpack', async () => {
+                setUpload(null);
+                setUpload({ files: unpackBundleZip(new Uint8Array(await file.arrayBuffer())), name: file.name });
+              })
+            }
+          />
+          <span>{upload ? upload.name : t('workspace.template.noZip')}</span>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
           tone="primary"
           icon={Plus}
           busy={busy === 'create'}
-          disabled={disabled || busy !== null || !name.trim() || (orgSlug !== undefined && !PROJECT_SLUG.test(slug))}
+          disabled={disabled || busy !== null || !name.trim() || (template === 'zip' && !upload) || (orgSlug !== undefined && !PROJECT_SLUG.test(slug))}
         >
           {t('workspace.create')}
         </Button>

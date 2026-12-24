@@ -2,12 +2,12 @@ import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types'
 import {
   type BalancingFileMap,
   type CompiledRuleset,
+  compileProjectFiles,
   createStarterWorkspace,
   normalizeFileMap,
   packBundleZip,
   SAFE_SLUG,
   unpackBundleZip,
-  type ValidationDiagnostic,
 } from '@rbd/core';
 import {
   changedPaths,
@@ -30,7 +30,6 @@ import {
 } from './middleware.js';
 import {
   type BundleUpload,
-  compileFor,
   findRuleset,
   latestVersion,
   loadCompiled,
@@ -216,7 +215,7 @@ export async function sourceSnapshot(c: ServiceContext, project: ProjectRow): Pr
 }
 
 /** A project and its newest source, read in one transaction so that they belong together. */
-async function readProjectSource(
+export async function readProjectSource(
   c: ServiceContext,
   projectId: string,
 ): Promise<{ project: ProjectRow; source: SnapshotRow } | null> {
@@ -242,15 +241,8 @@ export const loadSnapshotFiles = async (c: ServiceContext, snapshot: SnapshotRow
   unpackBundleZip(await loadStoredZip(c, snapshot.source_r2_key));
 
 /** The slug that compiled rulesets carry; for personal projects it is only a label. */
-export const compileProject = (project: Pick<ProjectRow, 'slug' | 'org_id'>, files: BalancingFileMap) => {
-  const result = compileFor(project.slug, files);
-  if (project.org_id !== null) return result;
-  // A personal project publishes under event IDs, so its manifest may use any slug.
-  return { ...result, diagnostics: result.diagnostics.filter((d) => !isSlugMismatch(d, project.slug)) };
-};
-
-const isSlugMismatch = (d: ValidationDiagnostic, slug: string): boolean =>
-  d.code === 'file_name_mismatch' && d.file === 'manifest.yaml' && d.suggestions?.[0] === slug;
+export const compileProject = (project: Pick<ProjectRow, 'slug' | 'org_id'>, files: BalancingFileMap) =>
+  compileProjectFiles({ slug: project.slug, personal: project.org_id === null }, files);
 
 export async function compileSnapshot(c: ServiceContext, project: ProjectRow, snapshot: SnapshotRow) {
   const files = await loadSnapshotFiles(c, snapshot);
@@ -318,6 +310,9 @@ async function prepareSnapshot(
     diagnosticsJson: JSON.stringify(errors.slice(0, MAX_STORED_DIAGNOSTICS)),
   };
 }
+
+/** The label of an `upload` snapshot that was made with the website's editor. */
+export const WEB_EDIT_LABEL = 'web_edit';
 
 export interface SnapshotOrigin {
   via: SnapshotVia;

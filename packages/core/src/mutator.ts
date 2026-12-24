@@ -92,26 +92,30 @@ export interface PoolPatch {
   selectedFromCatalog?: string | null;
 }
 
+/** The lists of `pool.yaml`, as {@link PoolPatch} names them. */
+export type PoolList = Exclude<keyof PoolPatch, 'untilChapter' | 'untilDate' | 'selectedFromCatalog'>;
+
+const POOL_LISTS: readonly [PoolList, string, EntityKind][] = [
+  ['excludeChapters', 'exclude_chapters', 'chapter'],
+  ['disabledKillers', 'disabled_killers', 'killer'],
+  ['disabledPerks', 'disabled_perks', 'perk'],
+  ['disabledItems', 'disabled_items', 'item'],
+  ['disabledAddons', 'disabled_addons', 'addon'],
+  ['disabledOfferings', 'disabled_offerings', 'offering'],
+  ['disabledMaps', 'disabled_maps', 'map'],
+  ['includeKillers', 'include_killers', 'killer'],
+  ['includePerks', 'include_perks', 'perk'],
+  ['includeItems', 'include_items', 'item'],
+  ['includeAddons', 'include_addons', 'addon'],
+  ['includeOfferings', 'include_offerings', 'offering'],
+  ['includeMaps', 'include_maps', 'map'],
+];
+
 export function mutatePoolCutoff(
   files: BalancingFileMap,
   patch: PoolPatch,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
-  const lists: [keyof PoolPatch, string, EntityKind][] = [
-    ['excludeChapters', 'exclude_chapters', 'chapter'],
-    ['disabledKillers', 'disabled_killers', 'killer'],
-    ['disabledPerks', 'disabled_perks', 'perk'],
-    ['disabledItems', 'disabled_items', 'item'],
-    ['disabledAddons', 'disabled_addons', 'addon'],
-    ['disabledOfferings', 'disabled_offerings', 'offering'],
-    ['disabledMaps', 'disabled_maps', 'map'],
-    ['includeKillers', 'include_killers', 'killer'],
-    ['includePerks', 'include_perks', 'perk'],
-    ['includeItems', 'include_items', 'item'],
-    ['includeAddons', 'include_addons', 'addon'],
-    ['includeOfferings', 'include_offerings', 'offering'],
-    ['includeMaps', 'include_maps', 'map'],
-  ];
   if (typeof patch.untilDate === 'string' && !isRealDate(patch.untilDate)) {
     throw new MutationError('invalid_argument', `"${patch.untilDate}" is not a calendar date in YYYY-MM-DD form.`);
   }
@@ -120,12 +124,63 @@ export function mutatePoolCutoff(
     editor.set(editor.root, 'selected_from_catalog', patch.selectedFromCatalog, { first: true });
     editor.set(editor.root, 'until_chapter', patch.untilChapter);
     editor.set(editor.root, 'until_date', patch.untilDate);
-    for (const [field, key, kind] of lists) {
-      let slugs = patch[field] as string[] | undefined;
+    for (const [field, key, kind] of POOL_LISTS) {
+      let slugs = patch[field];
       editor.perks = kind === 'perk' ? catalog : undefined;
       if (kind === 'perk') slugs = slugs?.map((slug) => canonicalPerk(catalog, slug));
       if (slugs) editor.syncList(editor.root, key, slugs, (added) => requireEntities(catalog, kind, added));
     }
+  });
+}
+
+export interface PoolEntriesPatch {
+  add?: Partial<Record<PoolList, readonly string[]>>;
+  remove?: Partial<Record<PoolList, readonly string[]>>;
+}
+
+/** Adds and removes single entries of the pool's lists. The rest of each list stays as it is. */
+export function mutatePoolEntries(
+  files: BalancingFileMap,
+  { add = {}, remove = {} }: PoolEntriesPatch,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  return editFile(files, POOL_PATH, '', (editor) => {
+    for (const [field, key, kind] of POOL_LISTS) {
+      editor.perks = kind === 'perk' ? catalog : undefined;
+      const read = (slugs: readonly string[] = []) =>
+        kind === 'perk' ? slugs.map((slug) => canonicalPerk(catalog, slug)) : [...slugs];
+      const [added, removed] = [read(add[field]), read(remove[field])];
+      requireEntities(catalog, kind, added);
+      if (removed.length > 0) editor.removeValues(editor.root, key, removed);
+      if (added.length > 0) editor.addValues(editor.root, key, added);
+    }
+  });
+}
+
+export interface ManifestPatch {
+  slug?: string;
+  name?: LocalizedText;
+  /** `null` removes it. */
+  description?: LocalizedText | null;
+  /** `null` goes back to the default, which hides the source files. */
+  allowDataDownload?: boolean | null;
+}
+
+/** Changes the identity in `manifest.yaml`, for example of a copied sample. Omitted fields stay. */
+export function mutateManifest(
+  files: BalancingFileMap,
+  { slug, name, description, allowDataDownload }: ManifestPatch,
+): BalancingFileMap {
+  if (slug !== undefined && !SAFE_SLUG.test(slug)) {
+    throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ruleset slug; use lowercase words joined by "-".`);
+  }
+  return editFile(files, MANIFEST_PATH, '', (editor) => {
+    editor.set(editor.root, 'slug', slug);
+    editor.setText(editor.root, 'name', name);
+    editor.setText(editor.root, 'description', description);
+    if (allowDataDownload === undefined) return;
+    const visibility = editor.map(editor.root, 'visibility', allowDataDownload !== null);
+    if (visibility) editor.set(visibility, 'allow_data_download', allowDataDownload);
   });
 }
 
@@ -139,8 +194,11 @@ export interface GroupMutation {
   color?: string | null;
   /** Written to the group's own file. */
   notes?: LocalizedText | null;
-  /** The complete list of groups that cannot be combined with this one; empty allows every combination. */
-  exclusiveWith?: readonly string[];
+  /**
+   * The complete list of groups that cannot be combined with this one; empty allows every combination.
+   * With `add` and `remove`, only the groups named there change.
+   */
+  exclusiveWith?: readonly string[] | { add?: readonly string[]; remove?: readonly string[] };
   /** Killers to add, as {@link mutateKillerGroups} does. */
   addKillers?: readonly string[];
 }
@@ -154,23 +212,29 @@ export function mutateGroup(
   if (!SAFE_SLUG.test(groupSlug) || groupPath(groupSlug) === ASSIGNMENT_PATH) {
     throw new MutationError('invalid_slug', `${JSON.stringify(groupSlug)} is not a valid group slug; use lowercase words joined by "-".`);
   }
-  if (exclusiveWith?.includes(groupSlug)) {
+  const exclusivePatch = exclusiveWith && ('length' in exclusiveWith ? { add: exclusiveWith } : exclusiveWith);
+  if (exclusivePatch?.add?.includes(groupSlug)) {
     throw new MutationError('invalid_argument', `Group "${groupSlug}" cannot be exclusive with itself.`);
   }
   let result = editFile(files, ASSIGNMENT_PATH, '', (editor) => {
-    const { groups: declared } = declaredGroups(editor.doc.toJS());
+    const { groups: declared, exclusive } = declaredGroups(editor.doc.toJS());
     if (action === 'update') requireDeclaredGroup(groupSlug, declared);
     else if (declared.includes(groupSlug)) {
       throw new MutationError('invalid_argument', `Group "${groupSlug}" already exists; update it instead.`);
     }
-    for (const slug of exclusiveWith ?? []) requireDeclaredGroup(slug, declared);
+    for (const slug of exclusivePatch?.add ?? []) requireDeclaredGroup(slug, declared);
 
     const groups = editor.seq(editor.root, 'groups', true)!;
     if (action === 'create') editor.append(groups, { slug: groupSlug });
     const entry = groups.items.find((item) => isMap(item) && item.get('slug') === groupSlug) as YAMLMap;
     editor.setText(entry, 'name', name);
     editor.set(entry, 'color', color);
-    if (exclusiveWith) editor.setExclusive(groupSlug, exclusiveWith);
+    if (!exclusiveWith) return;
+    if ('length' in exclusiveWith) return editor.setExclusive(groupSlug, exclusiveWith);
+    const { add = [], remove = [] } = exclusiveWith;
+    const others = new Set([...exclusiveGroupsOf(exclusive, groupSlug), ...add]);
+    for (const slug of remove) others.delete(slug);
+    editor.setExclusive(groupSlug, [...others]);
   });
   for (const killer of addKillers) result = mutateKillerGroups(result, killer, { add: [groupSlug] }, catalog);
   if (notes === undefined || (notes === null && !Object.hasOwn(result, groupPath(groupSlug)))) return result;
@@ -192,6 +256,10 @@ function declaredGroups(assignment: unknown): { groups: string[]; exclusive: str
     exclusive: (Array.isArray(exclusive) ? exclusive : []).filter((set) => Array.isArray(set)),
   };
 }
+
+/** The groups that share an exclusive set with this one. */
+const exclusiveGroupsOf = (exclusive: readonly string[][], slug: string): Set<string> =>
+  new Set(exclusive.filter((set) => set.includes(slug)).flat().filter((other) => other !== slug));
 
 function requireDeclaredGroup(slug: string, declared: readonly string[]): void {
   if (declared.includes(slug)) return;
@@ -224,11 +292,9 @@ export function mutateKillerGroups(
   return editFile(files, ASSIGNMENT_PATH, '', (editor) => {
     const { groups: declared, exclusive } = declaredGroups(editor.doc.toJS());
     for (const slug of add) requireDeclaredGroup(slug, declared);
-    const exclusiveWith = (slug: string) =>
-      new Set(exclusive.filter((set) => set.includes(slug)).flat().filter((other) => other !== slug));
     const leave = new Set(remove);
     for (const slug of add) {
-      for (const other of exclusiveWith(slug)) {
+      for (const other of exclusiveGroupsOf(exclusive, slug)) {
         if (add.includes(other)) {
           throw new MutationError('invalid_argument', `Groups "${slug}" and "${other}" are exclusive; a killer can join only one of them.`);
         }
@@ -335,6 +401,11 @@ export interface RuleListMutation {
   list: RuleListKind | null;
   /** The complete list. Ignored when `list` is `null`. */
   slugs?: string[];
+  /**
+   * The list the caller means to replace. When the file holds another one by now, the edit is refused,
+   * so that entries somebody else added meanwhile are not dropped unseen.
+   */
+  replaces?: { list: RuleListKind | null; slugs: readonly string[] };
 }
 
 /**
@@ -343,7 +414,7 @@ export interface RuleListMutation {
  */
 export function mutateRuleList(
   files: BalancingFileMap,
-  { scope, category, list, slugs: given = [] }: RuleListMutation,
+  { scope, category, list, slugs: given = [], replaces }: RuleListMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   requireRuleScope(scope, category);
@@ -354,6 +425,18 @@ export function mutateRuleList(
     const block = editor.mapAt(rulePath(editor, scope, category), list !== null);
     if (!block) return;
     const current = block.get('whitelist') != null ? 'whitelist' : block.get('blacklist') != null ? 'blacklist' : undefined;
+    if (replaces) {
+      const written = current ? editor.seqIn(block, current).map((item) => entryKey(item, editor.perks)) : [];
+      const holds = (kind: RuleListKind | null, entries: readonly string[]) =>
+        (current ?? null) === kind && (kind === null || comboKey(written) === comboKey(entries));
+      if (holds(list, slugs)) return;
+      if (!holds(replaces.list, replaces.slugs.map(canonical))) {
+        throw new MutationError(
+          'invalid_argument',
+          `The list in ${RULE_PATHS[category].join('.')} of this scope is not the one this edit was made for; review the current list and change it again.`,
+        );
+      }
+    }
     // Exceptions as (entity, target) pairs, so that they can move between list kinds.
     const carried: { slug: string; target: ExceptionTarget }[] = [];
     for (const item of editor.seq(block, 'blacklist', false)?.items ?? []) {
@@ -639,9 +722,18 @@ export function mutateTeamConstraints(
 export interface KillerSettingsPatch {
   disabled?: boolean | null;
   maps?: string[] | null;
+  /**
+   * Single maps to allow or withdraw. Without a list yet, the first one starts it. The last one cannot be
+   * withdrawn, because an empty list allows every map; `maps: null` says that explicitly.
+   */
+  addMaps?: string[];
+  removeMaps?: string[];
   notes?: LocalizedText | null;
   antiFacecampPermitted?: boolean | null;
   powerAddonBanRarities?: Rarity[] | null;
+  /** Single rarities to ban or permit again. The others stay as they are. */
+  addPowerAddonBanRarities?: Rarity[];
+  removePowerAddonBanRarities?: Rarity[];
 }
 
 export function mutateKillerSettings(
@@ -660,12 +752,27 @@ export function mutateKillerSettings(
     else if (patch.maps) {
       editor.syncList(root, 'maps', patch.maps, (added) => requireEntities(catalog, 'map', added));
     }
-    const rarities = patch.powerAddonBanRarities;
-    if (rarities === undefined) return;
-    const block = editor.mapAt(rulePath(editor, scope, 'killer_power_addons'), rarities !== null);
+    if (patch.addMaps?.length) {
+      requireEntities(catalog, 'map', patch.addMaps);
+      editor.addValues(root, 'maps', patch.addMaps);
+    }
+    if (patch.removeMaps?.length && editor.seqIn(root, 'maps').length > 0) {
+      editor.removeValues(root, 'maps', patch.removeMaps);
+      if (editor.seqIn(root, 'maps').length === 0) {
+        throw new MutationError(
+          'invalid_argument',
+          `The last allowed map of "${killerSlug}" cannot be removed, because an empty list allows every map. Allow another map first, or allow every map.`,
+        );
+      }
+    }
+    const { powerAddonBanRarities: rarities, addPowerAddonBanRarities: added = [], removePowerAddonBanRarities: removed = [] } = patch;
+    if (rarities === undefined && added.length + removed.length === 0) return;
+    const block = editor.mapAt(rulePath(editor, scope, 'killer_power_addons'), Boolean(rarities) || added.length > 0);
     if (!block) return;
     if (rarities === null) editor.set(block, 'ban_rarities', null);
-    else editor.syncList(block, 'ban_rarities', rarities, undefined, { flow: true });
+    const current = rarities ?? editor.seqIn(block, 'ban_rarities').map((item) => entryKey(item));
+    const next = [...new Set([...current, ...added])].filter((rarity) => !(removed as string[]).includes(rarity));
+    if (rarities || added.length > 0 || next.length < current.length) editor.syncList(block, 'ban_rarities', next, undefined, { flow: true });
   });
 }
 
