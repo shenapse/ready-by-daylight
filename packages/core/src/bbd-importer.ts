@@ -59,7 +59,7 @@ const legacyPresetSchema = z.object({
       AddonTiersBanned: z.array(z.coerce.number()).default([]),
       IndividualAddonBans: ids,
       ItemWhitelist: z.array(legacyId).optional(),
-      AddonWhitelist: z.record(z.object({ Addons: ids })).optional(),
+      AddonWhitelist: z.record(z.string(), z.object({ Addons: ids })).optional(),
       SurvivorOfferings: z.array(legacyId).optional(),
       KillerOfferings: z.array(legacyId).optional(),
     }),

@@ -93,6 +93,16 @@ describe('diagnostics', () => {
     ]);
   });
 
+  it('locates problems inside entries that take several forms, and says when a key is missing', () => {
+    const diagnostics = check({
+      'general.yaml': 'survivor:\n  perks:\n    blacklist:\n      - { slug: alert, exept: [] }\n      - { except: [] }\n',
+    });
+    expect(diagnostics).toMatchObject([
+      { code: 'unknown_key', line: 4, column: 24, suggestions: ['except'] },
+      { code: 'schema_violation', line: 5, message: 'survivor.perks.blacklist[1].slug: Required.' },
+    ]);
+  });
+
   it.each([
     ['killer:\n  perks: {}\n  power_addons:\n    ban_rarities: [ultra_rare]\n', 3, 3],
     ['power_addons: { blacklist: [matchbox] }\n', 1, 1],
