@@ -8,6 +8,8 @@ import type {
 } from './types.js';
 import { CATALOG } from './data/catalog.js';
 import { ENTITY_ALIASES, normalizeLookupKey } from './legacy-bbd.js';
+import { compareNames } from './name-order.js';
+import { PERK_FORMER_NAMES } from './perk-names.js';
 
 interface SearchableEntity {
   category: EntityCategory;
@@ -274,7 +276,7 @@ export function searchCatalog(
           itemType: entity.itemType,
         } satisfies CatalogSearchResult;
       })
-      .sort((a, b) => a.displayName.localeCompare(b.displayName))
+      .sort((a, b) => compareNames(a.displayName, b.displayName, locale))
       .slice(0, limit);
   }
 
@@ -314,7 +316,18 @@ export function searchCatalog(
       }
     }
 
-    // 3. All localized names (boost requested locale and English slightly)
+    // 3. Former names of perks, in any language
+    if (entity.category === 'perk' && Object.hasOwn(PERK_FORMER_NAMES, entity.slug)) {
+      for (const name of Object.values(PERK_FORMER_NAMES[entity.slug]!).flat()) {
+        const fScore = Math.round(scoreCandidate(queryNorm, queryCompact, queryTokens, name) * 0.92);
+        if (fScore > bestScore) {
+          bestScore = fScore;
+          bestLocale = 'alias';
+        }
+      }
+    }
+
+    // 4. All localized names (boost requested locale and English slightly)
     for (const [loc, name] of Object.entries(entity.names)) {
       let s = scoreCandidate(queryNorm, queryCompact, queryTokens, name);
       if (s > 0) {
@@ -345,7 +358,7 @@ export function searchCatalog(
 
   scored.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    return a.slug.localeCompare(b.slug);
+    return compareNames(a.displayName, b.displayName, locale) || a.slug.localeCompare(b.slug);
   });
 
   return scored.slice(0, limit);

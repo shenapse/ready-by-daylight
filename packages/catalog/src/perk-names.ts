@@ -1,4 +1,5 @@
 import type { GameCatalog } from './types.js';
+import formerNames from '../data/perk-former-names.json' with { type: 'json' };
 import recorded from '../data/perk-names.json' with { type: 'json' };
 
 /**
@@ -7,6 +8,15 @@ import recorded from '../data/perk-names.json' with { type: 'json' };
  * only ever adds to it, so that a file written once keeps meaning the same perk.
  */
 export const PERK_NAMES: Readonly<Record<string, readonly string[]>> = recorded;
+
+/** Perk slug -> language -> former names, oldest first. Written by `pnpm catalog:sync`. */
+export const PERK_FORMER_NAMES: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = formerNames;
+
+/** The names a perk had before, oldest first: in `locale` if known, otherwise in English. */
+export function getFormerPerkNames(slug: string, locale = 'en'): readonly string[] {
+  const names = Object.hasOwn(PERK_FORMER_NAMES, slug) ? PERK_FORMER_NAMES[slug]! : {};
+  return names[locale] ?? names[locale.split('-')[0]!] ?? names.en ?? [];
+}
 
 /**
  * Ignores case, accents, spaces and punctuation. Empty for text with letters outside English, so that

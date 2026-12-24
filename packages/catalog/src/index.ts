@@ -29,7 +29,9 @@ export {
   ENTITY_ALIASES,
 } from './legacy-bbd.js';
 
-export { PERK_NAMES, perkNameKey, resolvePerkName } from './perk-names.js';
+export { getFormerPerkNames, PERK_FORMER_NAMES, PERK_NAMES, perkNameKey, resolvePerkName } from './perk-names.js';
+
+export { compareNames } from './name-order.js';
 
 export { renderEntityIconSvg, getEntitySvgDataUri } from './icons.js';
 
