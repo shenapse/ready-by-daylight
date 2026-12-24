@@ -40,10 +40,13 @@ import {
   resetSandboxSnapshot,
   sandboxExportMarkdownUrl,
 } from '../lib/api';
-import { downloadText } from '../lib/buildState';
+import { defaultKillerSlug, downloadText } from '../lib/buildState';
 import { useApp } from '../lib/context';
+import { useErrorMessage } from '../lib/eligibility';
 import { createSlugFilter } from '../lib/entitySearch';
 import { DEMO_EXAMPLE } from '../lib/demoSandbox';
+import { SELECTED_TAB } from '../components/ui';
+import { DEFAULT_RULE_CATEGORY, sortRuleSlugs } from '../lib/ruleCategories';
 
 type SandboxTab = 'diagnostics' | 'rules' | 'provenance' | 'diff' | 'mcp';
 type ProvenanceCategory = RuleCategory | 'maps';
@@ -53,14 +56,11 @@ const LAYER_BADGE: Record<RuleLayer, string> = {
   pool: 'border-sky-500/40 bg-sky-950/50 text-sky-300',
   general: 'border-violet-500/40 bg-violet-950/50 text-violet-300',
   group: 'border-amber-500/40 bg-amber-950/50 text-amber-300',
-  killer: 'border-rose-500/40 bg-rose-950/50 text-rose-300',
+  killer: 'border-teal-500/40 bg-teal-950/50 text-teal-300',
   hotfix: 'border-fuchsia-500/40 bg-fuchsia-950/50 text-fuchsia-300',
 };
 
-const PROVENANCE_CATEGORIES: { id: ProvenanceCategory; label: string }[] = [
-  ...RULE_CATEGORIES.map((c) => ({ id: c as ProvenanceCategory, label: c.replace(/_/g, ' ') })),
-  { id: 'maps', label: 'maps' },
-];
+const PROVENANCE_CATEGORIES: readonly ProvenanceCategory[] = [...RULE_CATEGORIES, 'maps'];
 
 function CopyCodeBlock({
   title,
@@ -107,6 +107,7 @@ function CopyCodeBlock({
 
 export function SandboxStudioPage(): React.JSX.Element {
   const { t } = useI18n();
+  const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const {
     gameLocale,
@@ -127,8 +128,8 @@ export function SandboxStudioPage(): React.JSX.Element {
   const [fileContent, setFileContent] = useState<string>('');
   const [fileLoading, setFileLoading] = useState(false);
 
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string>('the_trapper');
-  const [selectedCategory, setSelectedCategory] = useState<ProvenanceCategory>('survivor_perks');
+  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<ProvenanceCategory>(DEFAULT_RULE_CATEGORY);
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [provQuery, setProvQuery] = useState('');
@@ -180,8 +181,9 @@ export function SandboxStudioPage(): React.JSX.Element {
     };
   }, [sandbox.active, selectedFile, state?.updatedAt]);
 
-  const shownKiller = ruleset?.killers[selectedKillerSlug] ?? Object.values(ruleset?.killers ?? {})[0];
-  const shownKillerSlug = shownKiller?.killerSlug ?? selectedKillerSlug;
+  const wantedKillerSlug = selectedKillerSlug ?? defaultKillerSlug(ruleset);
+  const shownKiller = ruleset?.killers[wantedKillerSlug] ?? Object.values(ruleset?.killers ?? {})[0];
+  const shownKillerSlug = shownKiller?.killerSlug ?? wantedKillerSlug;
   const killerEntity = catalog.killers[shownKillerSlug];
   const selectedKillerName = killerEntity
     ? resolveEntityName(killerEntity, gameLocale)
@@ -213,10 +215,12 @@ export function SandboxStudioPage(): React.JSX.Element {
       selectedCategory === 'maps' ? shownKiller.maps : shownKiller.rules[selectedCategory];
     if (!eff) return [];
 
+    const sorted = (slugs: readonly string[]) =>
+      selectedCategory === 'maps' ? slugs : sortRuleSlugs(selectedCategory, slugs, gameLocale);
     const allSlugs: Array<{ slug: string; status: RuleStatus }> = [
-      ...eff.banned.map((slug) => ({ slug, status: 'banned' as const })),
-      ...eff.outOfPool.map((slug) => ({ slug, status: 'out_of_pool' as const })),
-      ...eff.allowed.map((slug) => ({ slug, status: 'allowed' as const })),
+      ...sorted(eff.banned).map((slug) => ({ slug, status: 'banned' as const })),
+      ...sorted(eff.outOfPool).map((slug) => ({ slug, status: 'out_of_pool' as const })),
+      ...sorted(eff.allowed).map((slug) => ({ slug, status: 'allowed' as const })),
     ];
 
     const q = provQuery.trim().toLowerCase();
@@ -263,9 +267,9 @@ export function SandboxStudioPage(): React.JSX.Element {
     try {
       await resetSandboxSnapshot();
       await refreshSandbox();
-      showToast('Snapshot baseline updated.', 'success');
+      showToast(t('sandbox.baselineReset'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to reset baseline.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setResettingBaseline(false);
     }
@@ -339,7 +343,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
       <button
         type="button"
         onClick={() => void navigate({ to: '/workspace' })}
-        className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+        className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600"
       >
         {t('sandbox.mcp.openOrganizer')}
       </button>
@@ -348,7 +352,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
   // A running `rbd serve` takes edits here: the Studio itself only reviews them.
   const httpMcpBlock = (
     <CopyCodeBlock
-      title="Claude Code — HTTP MCP of a running rbd serve"
+      title={t('sandbox.mcp.claudeHttp')}
       code={claudeHttpCmd}
       onCopied={() => showToast(t('common.copied'), 'success')}
     />
@@ -408,7 +412,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                     setCraftTarget({ kind: 'sandbox' });
                     void navigate({ to: '/', search: {} });
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600"
                 >
                   <Wrench className="h-4 w-4" />
                   <span>{t('explorer.export.craftWithThis')}</span>
@@ -462,16 +466,16 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               ) : (
                 <AlertCircle className="h-3.5 w-3.5" />
               )}
-              {state.ok ? 'Compile OK' : 'Compile Failed'}
+              {t(state.ok ? 'sandbox.compile.ok' : 'sandbox.compile.failed')}
             </span>
-            <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-rose-300">
-              {errorCount} Errors
+            <span className={`rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono ${errorCount > 0 ? 'text-rose-300' : 'text-slate-300'}`}>
+              {t('sandbox.count.errors', { count: errorCount })}
             </span>
-            <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-amber-300">
-              {warningCount} Warnings
+            <span className={`rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono ${warningCount > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
+              {t('sandbox.count.warnings', { count: warningCount })}
             </span>
             <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-slate-300">
-              {state.files.length} Files
+              {t('sandbox.count.files', { count: state.files.length })}
             </span>
           </div>
         )}
@@ -484,7 +488,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             <p className="mt-1 text-xs leading-relaxed text-violet-200/90">{t('sandbox.demo.body')}</p>
           </div>
           <figure className="rounded-xl border border-violet-500/30 bg-[#0b0f19] p-3">
-            <figcaption className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
+            <figcaption className="text-xs font-bold uppercase tracking-wider text-violet-300">
               {t('sandbox.demo.exampleHeading')}
             </figcaption>
             <blockquote className="mt-1.5 text-sm leading-relaxed text-slate-100">
@@ -494,7 +498,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                 banned: perkName(DEMO_EXAMPLE.bannedPerk),
               })}
             </blockquote>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{t('sandbox.demo.exampleNote')}</p>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{t('sandbox.demo.exampleNote')}</p>
           </figure>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold">
             <button
@@ -567,7 +571,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
                 active
-                  ? 'border-emerald-500 bg-emerald-600 text-white'
+                  ? SELECTED_TAB
                   : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
               }`}
             >
@@ -584,12 +588,12 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
           <div className="space-y-3 lg:col-span-5">
             <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4">
               <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-                Diagnostics ({state?.diagnostics.length ?? 0})
+                {t('sandbox.tab.diagnostics')} ({state?.diagnostics.length ?? 0})
               </h2>
               {!state || state.diagnostics.length === 0 ? (
                 <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3 text-xs text-emerald-300">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>No errors or warnings detected in workspace.</span>
+                  <span>{t('sandbox.diagnostics.none')}</span>
                 </div>
               ) : (
                 <ul className="space-y-2">
@@ -602,7 +606,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                           : 'border-amber-500/40 bg-amber-950/20 text-amber-100'
                       }`}
                     >
-                      <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px]">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-xs">
                         <button
                           type="button"
                           onClick={() => setSelectedFile(diag.file)}
@@ -619,11 +623,11 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                       <p className="leading-relaxed">{diag.message}</p>
                       {diag.suggestions && diag.suggestions.length > 0 && (
                         <div className="mt-2 flex flex-wrap items-center gap-1">
-                          <span className="text-[10px] text-slate-400">Did you mean:</span>
+                          <span className="text-xs text-slate-400">{t('sandbox.diagnostics.didYouMean')}</span>
                           {diag.suggestions.map((sug) => (
                             <span
                               key={sug}
-                              className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
+                              className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-xs text-sky-300"
                             >
                               {sug}
                             </span>
@@ -689,7 +693,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               aria-haspopup="dialog"
               aria-label={`${t('explorer.killer.change')}: ${selectedKillerName}`}
               onClick={() => setKillerPickerOpen(true)}
-              className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-left text-xs text-slate-100 hover:border-rose-500/70"
+              className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-left text-xs text-slate-100 hover:border-sky-500/70"
             >
               <span className="truncate">{selectedKillerName}</span>
               <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
@@ -698,11 +702,11 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             <select
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value as ProvenanceCategory)}
-              className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs capitalize text-slate-100"
+              className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
             >
               {PROVENANCE_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
+                <option key={c} value={c}>
+                  {c === 'maps' ? t('manage.poolCategory.maps') : t(`explorer.category.${c}`)}
                 </option>
               ))}
             </select>
@@ -712,10 +716,10 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
               onChange={(e) => setProvStatusFilter(e.target.value as 'all' | RuleStatus)}
               className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
             >
-              <option value="all">All Statuses</option>
-              <option value="banned">Banned</option>
-              <option value="out_of_pool">Out of Pool</option>
-              <option value="allowed">Allowed</option>
+              <option value="all">{t('sandbox.provenance.allStatuses')}</option>
+              <option value="banned">{t('review.status.banned')}</option>
+              <option value="out_of_pool">{t('review.status.out_of_pool')}</option>
+              <option value="allowed">{t('review.status.allowed')}</option>
             </select>
 
             <SearchInput value={provQuery} onChange={setProvQuery} />
@@ -723,13 +727,13 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
 
           <div className="overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 bg-[#0b0f19] text-[11px] uppercase tracking-wider text-slate-400">
+              <thead className="border-b border-slate-800 bg-[#0b0f19] text-xs uppercase tracking-wider text-slate-400">
                 <tr>
-                  <th className="px-3 py-2.5">Entity</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5">Layer</th>
-                  <th className="px-3 py-2.5">Source File</th>
-                  <th className="px-3 py-2.5">Reason / Comment</th>
+                  <th className="px-3 py-2.5">{t('manage.col.entity')}</th>
+                  <th className="px-3 py-2.5">{t('manage.col.status')}</th>
+                  <th className="px-3 py-2.5">{t('sandbox.provenance.layer')}</th>
+                  <th className="px-3 py-2.5">{t('sandbox.provenance.file')}</th>
+                  <th className="px-3 py-2.5">{t('sandbox.provenance.reason')}</th>
                   <th className="px-3 py-2.5">{t('manage.col.restrictions')}</th>
                 </tr>
               </thead>
@@ -738,11 +742,11 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                   <tr key={row.slug} className="hover:bg-slate-900/50">
                     <td className="px-3 py-2">
                       <div className="font-semibold text-slate-100">{row.name}</div>
-                      <div className="font-mono text-[10px] text-slate-500">{row.slug}</div>
+                      <div className="font-mono text-xs text-slate-400">{row.slug}</div>
                     </td>
                     <td className="px-3 py-2">
                       <span
-                        className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                        className={`rounded px-2 py-0.5 font-mono text-xs font-bold uppercase ${
                           row.status === 'banned'
                             ? 'bg-rose-950/70 text-rose-300'
                             : row.status === 'out_of_pool'
@@ -750,25 +754,25 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                               : 'bg-emerald-950/60 text-emerald-300'
                         }`}
                       >
-                        {row.status}
+                        {t(`review.status.${row.status}`)}
                       </span>
                     </td>
                     <td className="px-3 py-2">
                       <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${LAYER_BADGE[row.layer]}`}
+                        className={`rounded border px-2 py-0.5 font-mono text-xs uppercase ${LAYER_BADGE[row.layer]}`}
                       >
-                        {row.layer}
+                        {t(`sandbox.layer.${row.layer}`)}
                       </span>
                     </td>
                     <td className="px-3 py-2 font-mono text-slate-300">{row.file}</td>
                     <td className="px-3 py-2 text-slate-400">{row.reason || '—'}</td>
                     <td className="px-3 py-2">
                       {row.checks.length === 0 ? (
-                        <span className="text-slate-600">—</span>
+                        <span className="text-slate-400">—</span>
                       ) : (
                         <ul className="space-y-0.5">
                           {row.checks.map((check, index) => (
-                            <li key={index} className="font-mono text-[10px] text-slate-400">
+                            <li key={index} className="font-mono text-xs text-slate-400">
                               <span
                                 className={
                                   check.outcome === 'banned'
@@ -862,18 +866,18 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             />
           )}
           <CopyCodeBlock
-            title="Claude Code — local stdio MCP (rbd mcp)"
+            title={t('sandbox.mcp.claudeStdio')}
             code={claudeStdioCmd}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           <CopyCodeBlock
-            title="Cursor / Claude Desktop — local stdio mcpServers JSON"
+            title={t('sandbox.mcp.jsonConfig')}
             code={cursorJson}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           {isDemo && httpMcpBlock}
           <CopyCodeBlock
-            title="rbd CLI Cheat Sheet"
+            title={t('sandbox.mcp.cli')}
             code={cliCheatSheet}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />

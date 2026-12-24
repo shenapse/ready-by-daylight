@@ -129,7 +129,6 @@ killer:
       - a_nurse_s_calling
       - awakened_awareness
       - barbecue_and_chili
-      - batteries_included
       - bitter_murmur
       - coup_de_grace
       - darkness_revealed
@@ -138,7 +137,7 @@ killer:
       - discordance
       - dissolution
       - forced_hesitation
-      - friends_til_the_end
+      - gaining_steam
       - gearhead
       - genetic_limits
       - hex_blood_favour
@@ -160,6 +159,7 @@ killer:
       - none_are_free
       - no_way_out
       - nowhere_to_hide
+      - one_track_mind
       - phantom_fear
       - predator
       - rancor

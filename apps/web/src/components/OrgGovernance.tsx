@@ -60,7 +60,7 @@ export function OrgRepresentativePanel({
       setOpen(false);
       await onChanged();
     } catch (err) {
-      showToast(errorMessage(err, 'Failed'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusy(false);
     }
@@ -92,7 +92,7 @@ export function OrgRepresentativePanel({
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            className="rounded-xl border border-indigo-500/50 bg-indigo-950/40 px-3 py-1.5 font-semibold text-indigo-200 hover:bg-indigo-900/40"
+            className="rounded-xl border border-sky-500/50 bg-sky-950/40 px-3 py-1.5 font-semibold text-sky-200 hover:bg-sky-900/50"
           >
             {t('eligibility.representative.recheckButton')}
           </button>
@@ -168,7 +168,7 @@ export function OrgRepresentativePanel({
           <button
             type="submit"
             disabled={busy || (method === 'discord_guild' && !verificationId)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3 py-1.5 font-bold text-white hover:bg-sky-600 disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
             {t('common.submit')}
@@ -228,7 +228,7 @@ export function MemberRoleControls({
       await onChanged();
       await refreshAuth();
     } catch (err) {
-      showToast(errorMessage(err, 'Failed'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusy(false);
     }
@@ -244,7 +244,7 @@ export function MemberRoleControls({
           const role = e.target.value as 'admin' | 'editor';
           void run(() => updateOrgMemberRole(orgSlug, member.userId, role), t('organizer.members.roleChanged'));
         }}
-        className="rounded-lg border border-slate-700 bg-[#111623] px-2 py-1 text-[11px] text-slate-100"
+        className="rounded-lg border border-slate-700 bg-[#111623] px-2 py-1 text-xs text-slate-100"
       >
         <option value="admin">{t('organizer.members.roleAdmin')}</option>
         <option value="editor">{t('organizer.members.roleEditor')}</option>

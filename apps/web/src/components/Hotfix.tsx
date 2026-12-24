@@ -14,8 +14,8 @@ import { Button, inputClass } from './ui';
 
 export const HOTFIX_FIELDS = {
   disabledKillers: { category: 'killer', role: 'killer' },
-  bannedSurvivorPerks: { category: 'perk', role: 'survivor' },
   bannedKillerPerks: { category: 'perk', role: 'killer' },
+  bannedSurvivorPerks: { category: 'perk', role: 'survivor' },
   bannedItems: { category: 'item', role: 'survivor' },
   bannedAddons: { category: ['item_addon', 'power_addon'] },
   bannedOfferings: { category: 'offering' },
@@ -60,7 +60,7 @@ export function HotfixPicker({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
-  const [field, setField] = useState<HotfixField>('bannedSurvivorPerks');
+  const [field, setField] = useState<HotfixField>('bannedKillerPerks');
   const [search, setSearch] = useState('');
   const candidates = useMemo(() => {
     const meta: { category: EntityCategory | readonly EntityCategory[]; role?: 'killer' | 'survivor' } = HOTFIX_FIELDS[field];
@@ -149,7 +149,7 @@ export function HotfixSummary({ hotfix }: { hotfix: HotfixOverlay }): React.JSX.
   const { t } = useI18n();
   const { gameLocale } = useApp();
   return (
-    <ul className="space-y-0.5 text-[11px]">
+    <ul className="space-y-0.5 text-xs">
       {hotfix.reason && <li className="font-semibold">{hotfix.reason}</li>}
       {FIELD_NAMES.filter((field) => (hotfix[field] ?? []).length > 0).map((field) => (
         <li key={field}>
@@ -178,7 +178,7 @@ export function HotfixResolutionChoice({
   return (
     <fieldset
       disabled={disabled}
-      className="space-y-2 rounded-xl border border-rose-500/45 bg-rose-950/25 p-3 text-xs text-rose-100"
+      className="space-y-2 rounded-xl border border-amber-500/45 bg-amber-950/25 p-3 text-xs text-amber-100"
     >
       <legend className="flex items-center gap-1.5 px-1 font-bold">
         <Flame className="h-3.5 w-3.5" />
@@ -191,7 +191,7 @@ export function HotfixResolutionChoice({
             type="radio"
             checked={value === resolution}
             onChange={() => onChange(resolution)}
-            className="mt-0.5 accent-rose-500"
+            className="mt-0.5"
           />
           <span>{t(`hotfix.resolve.${resolution}`)}</span>
         </label>
@@ -266,7 +266,7 @@ export function EventHotfixDialog({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id="event-hotfix-title" className="flex items-center gap-2 text-base font-bold text-slate-100">
-            <Flame className="h-5 w-5 text-rose-400" />
+            <Flame className="h-5 w-5 text-amber-400" />
             {t('hotfix.event.title')}
           </h2>
           <button type="button" onClick={onClose} aria-label={t('common.close')} className="rounded-lg p-1 text-slate-400 hover:text-white">
@@ -275,7 +275,7 @@ export function EventHotfixDialog({
         </div>
         <p className="text-xs leading-relaxed text-slate-400">{t('hotfix.event.description')}</p>
         {event.hotfix && (
-          <div className="space-y-2 rounded-xl border border-rose-500/40 bg-rose-950/25 p-3 text-xs text-rose-100">
+          <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-100">
             <p className="font-bold">{t('hotfix.event.current')}</p>
             <HotfixSummary hotfix={event.hotfix} />
             <Button tone="danger" icon={Trash2} busy={busy === 'withdraw'} disabled={busy !== null} onClick={() => void apply(null)}>
@@ -289,7 +289,7 @@ export function EventHotfixDialog({
           <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} className={`mt-1 ${inputClass}`} />
         </label>
         <Button
-          tone="publish"
+          tone="primary"
           icon={Flame}
           busy={busy === 'apply'}
           disabled={busy !== null || !hotfixBansAnything(overlay)}

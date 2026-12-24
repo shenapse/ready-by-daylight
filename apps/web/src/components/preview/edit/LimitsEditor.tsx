@@ -54,12 +54,12 @@ function LimitRow({ scope, limit, onSet, onCancel }: { scope: MutationScope; lim
         {isPerk && <RemoveButton label={t('studio.edit.limit.remove', { name: label })} onClick={() => (own === undefined ? onCancel?.() : set(null))} />}
       </span>
       {broader && own !== undefined && own > broader.value ? (
-        <span role="status" className="flex w-full items-start gap-1.5 text-[11px] text-amber-200">
+        <span role="status" className="flex w-full items-start gap-1.5 text-xs text-amber-200">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {t('studio.edit.limit.overruled', { scope: scopeLabel(broader.scope), value: broader.value })}
         </span>
       ) : (
-        broader && <span className="w-full text-[11px] text-slate-400">{t('studio.edit.limit.inherited', { scope: scopeLabel(broader.scope), value: text(broader.value) })}</span>
+        broader && <span className="w-full text-xs text-slate-400">{t('studio.edit.limit.inherited', { scope: scopeLabel(broader.scope), value: text(broader.value) })}</span>
       )}
     </li>
   );
@@ -79,7 +79,7 @@ export function LimitsEditor({ scope }: { scope: MutationScope }): React.JSX.Ele
     <details open={open} className="border-t border-slate-800 pt-3">
       <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.teamLimits')}</summary>
       <div className="space-y-3 pt-2">
-        <p className="text-[11px] text-slate-400">{t(scope.kind === 'general' ? 'studio.edit.limit.noteGeneral' : 'studio.edit.limit.note')}</p>
+        <p className="text-xs text-slate-400">{t(scope.kind === 'general' ? 'studio.edit.limit.noteGeneral' : 'studio.edit.limit.note')}</p>
         <ul className="divide-y divide-slate-800/70">
           <LimitRow scope={scope} limit={{ limit: 'max_perk_repetition' }} />
           {ITEM_TYPES.map((key) => (

@@ -9,7 +9,7 @@ import type { GameCatalog } from '../types.js';
  * That repository names files after the English display name (see its `docs/naming.md`).
  */
 
-/** Current perk slug -> slug its image is still filed under, per role. */
+/** Current perk slug -> slug its image is still filed under (`image_slug` there), per role. */
 export type RenamedPerks = Record<'killer' | 'survivor', Record<string, string>>;
 
 export function toAssetSlug(name: string): string {
@@ -85,11 +85,11 @@ async function readRenamedPerks(checkout: string): Promise<RenamedPerks> {
     const file = path.join(checkout, 'data/entities', `perks-${role}.json`);
     const perks = JSON.parse(await fs.readFile(file, 'utf8')) as Record<
       string,
-      { renamed_from?: { slug: string } }
+      { image_slug?: string }
     >;
     return Object.fromEntries(
       Object.entries(perks).flatMap(([slug, perk]) =>
-        perk.renamed_from ? [[slug, perk.renamed_from.slug]] : [],
+        perk.image_slug ? [[slug, perk.image_slug]] : [],
       ),
     );
   };

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildPerkNames } from '../src/scripts/perk-names-sync.js';
+import { buildPerkFormerNames, buildPerkNames } from '../src/scripts/perk-names-sync.js';
 
 let dir: string;
 
@@ -14,10 +14,13 @@ beforeAll(async () => {
   };
   await write('entities/perks-killer.json', {});
   await write('entities/perks-survivor.json', {
-    'third-name': { name: 'Third Name', renamed_from: { slug: 'second-name', name: 'Second Name' } },
+    'third-name': { name: 'Third Name', renamed_from: [{ slug: 'third-name', name: 'Third Name' }, { slug: 'second-name', name: 'Second Name' }] },
   });
   await write('aliases/perks-killer.json', {});
   await write('aliases/perks-survivor.json', { 'third-name': { abbreviations: ['TN'] } });
+  await write('i18n/ja/perks-killer.json', {});
+  await write('i18n/ja/perks-survivor.json', { 'third-name': { name: '三番目', aliases: ['二番目'] } });
+  await write('i18n/de/chapters.json', {});
 });
 
 afterAll(() => fs.rm(dir, { recursive: true, force: true }));
@@ -43,5 +46,13 @@ describe('recording perk names', () => {
     await expect(buildPerkNames(dir, [perk('third_name', 'Third Name')], { gone: ['Gone'] })).rejects.toThrow(
       'not in the catalog',
     );
+  });
+});
+
+describe('recording former perk names', () => {
+  it('lists them by language, without a name the perk got back', async () => {
+    expect(await buildPerkFormerNames(dir, [perk('third_name', 'Third Name'), perk('other', 'Other')])).toEqual({
+      third_name: { en: ['Second Name'], ja: ['二番目'] },
+    });
   });
 });

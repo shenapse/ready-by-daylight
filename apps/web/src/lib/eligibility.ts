@@ -68,6 +68,16 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'confirmation_mismatch',
   'last_admin',
   'owns_organization',
+  'not_found',
+  'event_expired',
+  'payload_too_large',
+  'human_verification_required',
+  'human_verification_failed',
+  'already_reported',
+  'org_suspended',
+  'no_hotfix',
+  'already_member',
+  'internal_error',
 ]);
 
 /** Localized error text for toasts, including eligibility reasons the server returned. */
@@ -104,6 +114,8 @@ export function useErrorMessage(): (error: unknown, fallback: string) => string 
         }
         return error.message;
       }
+      // Browsers word a failed connection differently, and always in English.
+      if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) return t('error.network');
       return error instanceof Error ? error.message : fallback;
     },
     [t, locale],

@@ -33,19 +33,19 @@ function CodeBlock({ title, code }: { title: string; code: string }): React.JSX.
   return (
     <div className="rounded-xl border border-slate-800 bg-[#0b0f19]">
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
-        <span className="text-[11px] font-semibold text-slate-400">{title}</span>
+        <span className="text-xs font-semibold text-slate-400">{title}</span>
         <button
           type="button"
           onClick={() =>
             void navigator.clipboard.writeText(code).then(() => showToast(t('common.copied'), 'success'))
           }
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800"
         >
           <Copy className="h-3 w-3" />
           {t('organizer.mcp.copy')}
         </button>
       </div>
-      <pre className="overflow-x-auto whitespace-pre p-3 font-mono text-[11px] leading-relaxed text-slate-200">{code}</pre>
+      <pre className="overflow-x-auto whitespace-pre p-3 font-mono text-xs leading-relaxed text-slate-200">{code}</pre>
     </div>
   );
 }
@@ -93,7 +93,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
           {t('organizer.mcp.heading')}
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('organizer.mcp.description')}</p>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">{t('organizer.mcp.noPublish')}</p>
+        <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('organizer.mcp.noPublish')}</p>
       </div>
 
       {readOnly && <Notice>{t('organizer.mcp.readOnlyNote')}</Notice>}
@@ -122,7 +122,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
           <KeyRound className="h-4 w-4 text-amber-300" />
           {t('organizer.mcp.newToken')}
         </h3>
-        <p className="text-xs leading-relaxed text-slate-500">{t('organizer.mcp.tokenFallback')}</p>
+        <p className="text-xs leading-relaxed text-slate-400">{t('organizer.mcp.tokenFallback')}</p>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-xs text-slate-400">
             {t('organizer.mcp.tokenName')}
@@ -166,7 +166,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
               await loadTokens();
             })
           }
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-50"
         >
           {busy === 'create' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
           {t('organizer.mcp.createToken')}
@@ -180,7 +180,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
             <button
               type="button"
               onClick={() => setCreated(null)}
-              className="text-[11px] text-slate-400 underline hover:text-slate-200"
+              className="text-xs text-slate-400 underline hover:text-slate-200"
             >
               {t('organizer.mcp.hideToken')}
             </button>
@@ -192,12 +192,12 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
       <section className="space-y-2">
         <h3 className="text-sm font-bold text-slate-200">{t('organizer.mcp.activeTokens')}</h3>
         {tokens?.endpoint && (
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-slate-400">
             {t('organizer.mcp.endpoint')}: <span className="font-mono text-slate-300">{tokens.endpoint}</span>
           </p>
         )}
         {(tokens?.tokens ?? []).length === 0 ? (
-          <p className="text-xs text-slate-500">{t('organizer.mcp.noTokens')}</p>
+          <p className="text-xs text-slate-400">{t('organizer.mcp.noTokens')}</p>
         ) : (
           <ul className="space-y-1.5">
             {tokens!.tokens.map((token) => (
@@ -209,14 +209,14 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
                   <p className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-200">
                     {token.name}
                     {token.kind === 'oauth' ? (
-                      <span className="rounded-md border border-sky-500/40 px-1.5 py-px text-[10px] font-semibold text-sky-200">
+                      <span className="rounded-md border border-sky-500/40 px-1.5 py-px text-xs font-semibold text-sky-200">
                         {t('organizer.mcp.oauthBadge')}
                       </span>
                     ) : (
-                      <span className="font-mono text-slate-500">{token.tokenPrefix}…</span>
+                      <span className="font-mono text-slate-400">{token.tokenPrefix}…</span>
                     )}
                   </p>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-xs text-slate-400">
                     {token.access === 'edit' ? t('organizer.mcp.accessEdit') : t('organizer.mcp.accessRead')}
                     {tokens!.canManage && token.username ? ` · ${token.username}` : ''} ·{' '}
                     {t('organizer.mcp.expires', { at: formatTime(token.expiresAt) })} ·{' '}
@@ -232,7 +232,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
                       await loadTokens();
                     }, { success: t('organizer.mcp.revoked') })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/40 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-950/40 disabled:opacity-50"
                 >
                   <Trash2 className="h-3 w-3" />
                   {t('organizer.mcp.revoke')}

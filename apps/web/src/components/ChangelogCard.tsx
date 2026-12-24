@@ -36,14 +36,14 @@ export function ChangelogCard({
   return (
     <article
       className={`rounded-2xl border bg-[#111623] p-5 ${
-        isCurrent ? 'border-rose-500/30' : 'border-slate-800'
+        isCurrent ? 'border-sky-500/40' : 'border-slate-800'
       }`}
     >
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex min-w-0 flex-wrap items-center gap-2">
           <span
             className={`rounded bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold ${
-              isCurrent ? 'text-rose-300' : 'text-slate-100'
+              isCurrent ? 'text-sky-300' : 'text-slate-100'
             }`}
           >
             {entry.version}
@@ -58,7 +58,7 @@ export function ChangelogCard({
           {isCurrent && (
             <span className="text-slate-400">{t('explorer.changelog.current')}</span>
           )}
-          {entry.date && <span className="font-mono text-slate-500">{entry.date}</span>}
+          {entry.date && <span className="font-mono text-slate-400">{entry.date}</span>}
         </div>
       </header>
 

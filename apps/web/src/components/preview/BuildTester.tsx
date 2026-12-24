@@ -192,10 +192,10 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
                     <span>{localizeViolation(t, violation)}</span>
                     <span className="flex flex-wrap items-center gap-1.5">
                       {regression?.added.includes(violation) && (
-                        <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">{t('studio.build.new')}</span>
+                        <span className="rounded bg-amber-500 px-1.5 py-0.5 text-xs font-bold text-slate-950">{t('studio.build.new')}</span>
                       )}
                       {source && (
-                        <span className="wrap-anywhere rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300">
+                        <span className="wrap-anywhere rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-xs text-slate-300">
                           {t('crafter.violationSource.label', { source })}
                         </span>
                       )}

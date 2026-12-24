@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Flag, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { submitAbuseReport } from '../lib/api';
+import { useErrorMessage } from '../lib/eligibility';
 import type { AbuseReportReasonCategory } from '../lib/types';
 
 export interface ReportModalProps {
@@ -27,6 +28,7 @@ export function ReportModal({
   onSubmitted,
 }: ReportModalProps): React.JSX.Element {
   const { t } = useI18n();
+  const errorMessage = useErrorMessage();
   const [reasonCategory, setReasonCategory] = useState<AbuseReportReasonCategory>('spam');
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -46,7 +48,7 @@ export function ReportModal({
       onSubmitted();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('report.submitFailed'));
+      setError(errorMessage(err, t('report.submitFailed')));
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +68,7 @@ export function ReportModal({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id="report-modal-title" className="flex items-center gap-2 text-base font-bold text-slate-100">
-            <Flag className="h-4 w-4 text-rose-400" />
+            <Flag className="h-4 w-4 text-amber-400" />
             <span>{t('report.title')}</span>
           </h2>
           <button
@@ -91,7 +93,7 @@ export function ReportModal({
             <select
               value={reasonCategory}
               onChange={(e) => setReasonCategory(e.target.value as AbuseReportReasonCategory)}
-              className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 focus:border-rose-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
             >
               {REASON_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -111,7 +113,7 @@ export function ReportModal({
               value={details}
               onChange={(e) => setDetails(e.target.value)}
               placeholder={t('report.detailsPlaceholder')}
-              className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-rose-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -132,7 +134,7 @@ export function ReportModal({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Flag className="h-3.5 w-3.5" />}
               <span>{t('report.submit')}</span>

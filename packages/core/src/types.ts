@@ -161,14 +161,15 @@ export interface MapList {
   slugs: string[];
 }
 
+/** In the order people read them, on every page and in the rulebook. */
 export const RULE_CATEGORIES = [
-  'survivor_perks',
   'killer_perks',
+  'killer_power_addons',
+  'survivor_perks',
   'survivor_items',
   'survivor_item_addons',
-  'killer_power_addons',
-  'survivor_offerings',
   'killer_offerings',
+  'survivor_offerings',
 ] as const;
 export type RuleCategory = (typeof RULE_CATEGORIES)[number];
 

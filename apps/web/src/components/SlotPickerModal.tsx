@@ -18,6 +18,7 @@ import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
 import { EntityIcon } from './EntityIcon';
 import { EntityViewSwitch } from './EntityViewSwitch';
+import { FormerNames } from './FormerNames';
 import { IconButton } from './IconButton';
 
 /** Teammates who have an entity. */
@@ -134,7 +135,7 @@ export function SlotPickerModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-rose-500"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-sky-600"
               >
                 <Check className="h-4 w-4" />
                 {t('crafter.picker.done')}
@@ -242,7 +243,7 @@ function PickerList({
           : ('allowed' as const),
       }));
 
-    return sortPickerItems(enriched, query.trim() !== '');
+    return sortPickerItems(enriched, query.trim() !== '', gameLocale);
   }, [
     query,
     category,
@@ -299,6 +300,9 @@ function PickerList({
         </div>
         {gameLocale !== 'en' && item.englishName !== item.displayName && (
           <div className="picker-name-en text-slate-400">{item.englishName}</div>
+        )}
+        {item.category === 'perk' && (
+          <FormerNames slug={item.slug} gameLocale={gameLocale} className="picker-name-en text-slate-400" />
         )}
 
         <div className="picker-badge mt-1 flex flex-wrap items-center gap-1">
@@ -394,7 +398,7 @@ function PickerList({
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t('crafter.picker.searchPlaceholder')}
             placeholder={t('crafter.picker.searchPlaceholder')}
-            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none focus:ring-2 focus:ring-rose-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+            className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 text-base text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
@@ -417,14 +421,14 @@ function PickerList({
               type="checkbox"
               checked={hideBanned}
               onChange={(e) => onToggleHideBanned(e.target.checked)}
-              className="h-3.5 w-3.5 accent-rose-500"
+              className="h-3.5 w-3.5"
             />
             <EyeOff className="h-3.5 w-3.5 text-slate-400 max-sm:hidden" />
             <span>{t('crafter.actions.hideBanned')}</span>
           </label>
         )}
         {hasViews && <EntityViewSwitch view={view} onChange={setView} />}
-        <div className="min-w-0 flex-1 sm:max-w-60">
+        <div className="min-w-0 flex-1 max-sm:[&_label]:sr-only sm:max-w-60">
           <DisplaySizeSlider scale={scale} onChange={onChangeScale} />
         </div>
       </div>
@@ -444,7 +448,7 @@ function PickerList({
           </div>
         ) : (
           <>
-            <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+            <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
               <span aria-live="polite">
                 {t('crafter.picker.optionCount', { count: shownItems.length })}
               </span>

@@ -32,7 +32,7 @@ import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../co
 import { PublicationReviewPanel } from '../components/PublicationReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { TemporaryEventCard } from '../components/TemporaryEventCard';
-import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, ZipButton } from '../components/ui';
+import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, SELECTED_TAB, ZipButton } from '../components/ui';
 import { useI18n } from '../i18n';
 import {
   ApiClientError,
@@ -255,7 +255,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
             onClick={() => setTab(id)}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
               tab === id
-                ? 'border-sky-500 bg-sky-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
             }`}
           >
@@ -377,7 +377,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
             <li key={name} className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs">
               <div className="min-w-0 space-y-1">
                 <p className="font-bold text-slate-200">{t(`workspace.snapshot.${name}`)}</p>
-                {snapshot ? <SnapshotLine snapshot={snapshot} /> : <p className="text-slate-500">{t('common.none')}</p>}
+                {snapshot ? <SnapshotLine snapshot={snapshot} /> : <p className="text-slate-400">{t('common.none')}</p>}
               </div>
               {snapshot && (
                 <div className="flex flex-wrap gap-1.5">
@@ -463,7 +463,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
 
       <Panel title={t('workspace.compare.heading')} icon={GitCompare} description={t('workspace.compare.description')}>
         {bases.length === 0 || !project.good ? (
-          <p className="text-xs text-slate-500">{t('workspace.compare.none')}</p>
+          <p className="text-xs text-slate-400">{t('workspace.compare.none')}</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {bases.map((base) => (
@@ -634,7 +634,7 @@ function EventsTab({
         </Button>
       }
     >
-      {project.events.length === 0 && <p className="text-xs text-slate-500">{t('workspace.events.empty')}</p>}
+      {project.events.length === 0 && <p className="text-xs text-slate-400">{t('workspace.events.empty')}</p>}
       {project.events.map((event) => {
         const active = event.effectiveStatus === 'active' && event.moderationStatus !== 'hidden';
         const waiting = event.nextUpdateAt !== null && event.nextUpdateAt > Date.now();
@@ -665,13 +665,13 @@ function EventsTab({
               {t('workspace.useAsBaseline')}
             </Button>
             {event.projectRevision != null && (
-              <span className="text-[11px] text-slate-400">
+              <span className="text-xs text-slate-400">
                 {t('workspace.events.from', { revision: event.projectRevision })}
               </span>
             )}
             {active && event.hasUnpublishedChanges && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
             {active && waiting && (
-              <span className="text-[11px] text-slate-400">
+              <span className="text-xs text-slate-400">
                 {t('workspace.publish.wait', { time: new Date(event.nextUpdateAt!).toLocaleTimeString(locale) })}
               </span>
             )}
@@ -739,7 +739,7 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
       {project.owner.kind === 'personal' && (
         <Panel title={t('workspace.copy.heading')} icon={Copy} description={t('workspace.copy.description')}>
           {copyTargets.length === 0 ? (
-            <p className="text-xs text-slate-500">{t('workspace.copy.noOrgs')}</p>
+            <p className="text-xs text-slate-400">{t('workspace.copy.noOrgs')}</p>
           ) : (
             <form
               className="grid gap-3 sm:grid-cols-2"

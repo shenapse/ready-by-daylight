@@ -6,6 +6,7 @@
 @layer base {
   :root {
     color-scheme: dark;
+    accent-color: var(--color-sky-500);
   }
 
   html,
@@ -53,6 +54,16 @@
     );
   }
 
+  .rule-icon-grid {
+    display: grid;
+    gap: 0.375rem;
+    /* An icon with its padding and border. */
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, calc(4.5rem * var(--rule-scale, 1) + 0.625rem)), 1fr)
+    );
+  }
+
   .rule-icon {
     flex-shrink: 0;
     width: calc(4.5rem * var(--rule-scale, 1));
@@ -66,9 +77,9 @@
     line-height: 1.35;
   }
 
-  .rule-slug {
+  .rule-former-name {
     overflow-wrap: anywhere;
-    font-size: calc(0.625rem * var(--rule-scale, 1));
+    font-size: calc(0.75rem * var(--rule-scale, 1));
     line-height: 1.35;
   }
 
@@ -189,7 +200,7 @@
   }
 
   .loadout-slot-label {
-    font-size: calc(0.625rem * var(--loadout-scale, 1));
+    font-size: calc(0.75rem * var(--loadout-scale, 1));
     line-height: 1.4;
   }
 
@@ -236,12 +247,12 @@
 
   .picker-name-en {
     overflow-wrap: anywhere;
-    font-size: calc(0.6875rem * var(--picker-scale, 1));
+    font-size: calc(0.75rem * var(--picker-scale, 1));
     line-height: 1.35;
   }
 
   .picker-badge {
-    font-size: calc(0.625rem * max(1, 0.5 + 0.5 * var(--picker-scale, 1)));
+    font-size: calc(0.75rem * max(1, 0.5 + 0.5 * var(--picker-scale, 1)));
     line-height: 1.5;
   }
 

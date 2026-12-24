@@ -1,11 +1,31 @@
 import React from 'react';
 import { Loader2, type LucideIcon } from 'lucide-react';
 
+/*
+ * What each color means. A color never stands for two things, so a selected tab can't look like an error.
+ *
+ * - sky: interaction. Solid for the main action, tinted for what is selected; also focus, links and heading icons.
+ * - rose: banned, invalid, failed or destructive. Never a selection or an ordinary button.
+ * - emerald: allowed, valid, done, and approving a request.
+ * - amber: needs attention, such as warnings, banned combinations and live hotfixes.
+ * - violet: labels of temporary events and the demo. Never their controls.
+ * - slate: everything else.
+ *
+ * Group colors and rarities are data, and the logo and Discord's login button are brands.
+ * Checkboxes, radios and sliders take `accent-color` from styles.css.
+ */
+
+/** The selected one of bordered tabs, pills and chips. */
+export const SELECTED_TAB = 'border-sky-500 bg-sky-600/30 text-sky-50';
+
+/** The selected part of a segmented control, whose parts have no border of their own. */
+export const SELECTED_SEGMENT = 'bg-sky-600/30 text-sky-100 ring-1 ring-sky-500/50';
+
 const TONES = {
-  primary: 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-500',
-  publish: 'border-rose-600 bg-rose-600 text-white hover:bg-rose-500',
+  primary: 'border-sky-700 bg-sky-700 text-white hover:bg-sky-600',
   info: 'border-sky-500/50 bg-sky-950/40 text-sky-200 hover:bg-sky-900/50',
   plain: 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-slate-500',
+  attention: 'border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/50',
   danger: 'border-rose-500/40 bg-rose-950/30 text-rose-200 hover:bg-rose-900/50',
 } as const;
 
@@ -101,7 +121,7 @@ export function Badge({
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${BADGE_TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${BADGE_TONES[tone]}`}>
       {children}
     </span>
   );

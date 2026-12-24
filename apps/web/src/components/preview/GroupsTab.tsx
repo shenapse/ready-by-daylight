@@ -117,7 +117,7 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
       </Panel>
       <Panel title={t('studio.groups.exceptions')} description={t('studio.groups.exceptionsNote')}>
         {exceptions.length === 0 ? (
-          <p className="text-xs text-slate-500">{t('common.none')}</p>
+          <p className="text-xs text-slate-400">{t('common.none')}</p>
         ) : (
           <ul className="divide-y divide-slate-800/70 text-xs">
             {exceptions.map(({ file, layer, owner, restriction, slug: entity }, index) => (
@@ -131,7 +131,7 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
                 {restriction.kind !== 'combo' && restriction.kind !== 'blacklist' && entity && (
                   <span className="text-emerald-300">{t('studio.groups.exempted', { name: nameOf(restriction.category, entity) })}</span>
                 )}
-                <span className="font-mono text-[11px] text-slate-500">{file}</span>
+                <span className="font-mono text-xs text-slate-400">{file}</span>
               </li>
             ))}
           </ul>

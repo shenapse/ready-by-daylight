@@ -445,6 +445,28 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
     }
   });
 
+  it('finds the picture of a renamed perk where dbd-assets says it is', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rbd-renamed-'));
+    try {
+      await fs.mkdir(path.join(dir, 'data/entities'), { recursive: true });
+      await fs.mkdir(path.join(dir, 'images/perks/killer'), { recursive: true });
+      const renamed = {
+        'gaining-steam': {
+          renamed_from: [{ slug: 'batteries-included', name: 'Batteries Included' }],
+          image_slug: 'batteries-included',
+        },
+      };
+      await fs.writeFile(path.join(dir, 'data/entities/perks-killer.json'), JSON.stringify(renamed));
+      await fs.writeFile(path.join(dir, 'data/entities/perks-survivor.json'), '{}');
+      const source = path.join(dir, 'images/perks/killer/batteries-included.webp');
+      await fs.writeFile(source, '');
+      const entry = buildIconManifest().entries.find((e) => e.slug === 'gaining_steam')!;
+      expect(await planDbdAssetCopy(dir, [entry], getCatalog())).toEqual({ found: [{ entry, source }], missing: [] });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('crops the transparent margins of Killer portraits', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rbd-portrait-'));
     try {

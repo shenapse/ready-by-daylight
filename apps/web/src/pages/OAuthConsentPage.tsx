@@ -172,7 +172,7 @@ export function OAuthConsentPage(): React.JSX.Element {
                 </option>
               ))}
             </select>
-            <span className="mt-1 block font-normal text-slate-500">{t('oauth.projectHint')}</span>
+            <span className="mt-1 block font-normal text-slate-400">{t('oauth.projectHint')}</span>
           </label>
           <fieldset className="space-y-1.5">
             <legend className="text-xs font-semibold text-slate-400">{t('organizer.mcp.access')}</legend>
@@ -190,7 +190,7 @@ export function OAuthConsentPage(): React.JSX.Element {
                 <span className="text-slate-200">
                   {value === 'edit' ? t('oauth.accessEdit') : t('oauth.accessRead')}
                   {value === 'edit' && !canEdit && (
-                    <span className="text-slate-500">
+                    <span className="text-slate-400">
                       {' '}
                       — {t(project?.management === 'github' ? 'oauth.githubReadOnly' : 'oauth.notRequested')}
                     </span>
@@ -241,7 +241,7 @@ export function OAuthConsentPage(): React.JSX.Element {
           {t('oauth.deny')}
         </button>
       </div>
-      <p className="text-[11px] text-slate-500">{t('oauth.signedInAs', { user: auth.user?.username ?? '—' })}</p>
+      <p className="text-xs text-slate-400">{t('oauth.signedInAs', { user: auth.user?.username ?? '—' })}</p>
     </div>,
   );
 }

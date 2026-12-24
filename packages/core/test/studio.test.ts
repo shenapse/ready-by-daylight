@@ -266,9 +266,9 @@ describe('killerDelta', () => {
     const delta = killerDelta(ruleset, 'the_nurse', catalog);
     const changes = delta.entities.filter(({ category }) => category !== 'maps').map(({ slug, to }) => [slug, to.status]);
     expect(changes).toEqual([
-      ['dead_hard', 'allowed'],
       ['grim_embrace', 'banned'],
       ['matchbox', 'banned'],
+      ['dead_hard', 'allowed'],
     ]);
     expect(delta.entities.filter(({ category }) => category === 'maps')).toHaveLength(8);
     expect(killerDelta(ruleset, 'the_blight', catalog)).toEqual({ entities: [], combos: [], limits: [] });

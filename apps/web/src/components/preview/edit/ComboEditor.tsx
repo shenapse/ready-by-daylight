@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { compareNames } from '@rbd/catalog';
 import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope, mutateComboRule } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
@@ -41,7 +42,7 @@ function ComboRow({ scope, combo: { kind, perks, except } }: { scope: MutationSc
         <ComboChips kind={kind} perks={perks} tone="banned" />
         <RemoveButton label={t('studio.edit.liftBan', { name: edits.names(kind, perks) })} onClick={() => edits.edit(scope, kind, perks, 'remove')} />
       </span>
-      <span className="text-[11px] text-slate-400">{comboLabel(t, kind)}</span>
+      <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
       {except.map(({ killer, group }) => {
         const target = { killer, group };
         return <ExceptionTag key={`${killer}|${group}`} target={targetLabel(target)} onRemove={() => edits.edit(scope, kind, perks, 'remove_exception', target)} />;
@@ -90,7 +91,7 @@ function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: Mutati
       {perks.length < max ? (
         <EntityPicker key={category} category={category} exclude={perks} onPick={(perk) => setPerks([...perks, perk])} />
       ) : (
-        <p className="text-[11px] text-slate-400">{t(perks.length > max ? 'studio.edit.combo.tooMany' : 'studio.edit.combo.full', { max })}</p>
+        <p className="text-xs text-slate-400">{t(perks.length > max ? 'studio.edit.combo.tooMany' : 'studio.edit.combo.full', { max })}</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -103,7 +104,7 @@ function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: Mutati
         >
           {t('studio.edit.combo.add')}
         </Button>
-        <span role="status" className="text-[11px] text-slate-400">
+        <span role="status" className="text-xs text-slate-400">
           {exists ? t('studio.edit.combo.exists') : perks.length < 2 ? t('studio.edit.combo.hint') : ''}
         </span>
       </div>
@@ -150,7 +151,7 @@ export function PerkCombosEditor({ category, slug }: { category: 'survivor_perks
   const killers = Object.values(ruleset.killers)
     .filter(({ status }) => status !== 'out_of_pool')
     .map(({ killerSlug }) => killerSlug)
-    .sort((a, b) => killerName(a).localeCompare(killerName(b), gameLocale))
+    .sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale))
     .map((killerSlug): MutationScope => ({ kind: 'killer', killerSlug }));
   const scopes: MutationScope[] = [{ kind: 'general' }, ...groups, ...killers];
   const scope = scopes.find((option) => scopeId(option) === chosen) ?? scopes[0]!;

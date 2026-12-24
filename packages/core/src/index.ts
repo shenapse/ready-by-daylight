@@ -21,6 +21,7 @@ export { coversMatchup, type Matchup } from './util.js';
 export * from './validator.js';
 export * from './visibility.js';
 export * from './catalog-lock.js';
+export { withCurrentPerks } from './renamed-perks.js';
 export * from './review.js';
 export * from './authored.js';
 export * from './group-stack.js';

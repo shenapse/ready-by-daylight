@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
+import { compareNames, getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import { type CompiledRuleset, RULE_CATEGORIES, type RuleCategory, type RuleStatus } from '@rbd/core';
 import { useI18n } from '../i18n';
 import { createSlugFilter } from '../lib/entitySearch';
-import { resolveRuleEntity } from '../lib/ruleCategories';
+import { DEFAULT_RULE_CATEGORY, resolveRuleEntity, sortRuleSlugs } from '../lib/ruleCategories';
 import { RuleChecks, StatusBadge } from './RuleChecks';
 import { ComboSection, PoolSection } from './RuleReviewSections';
 import { SearchInput } from './SearchInput';
+import { SELECTED_TAB } from './ui';
 
 type StatusFilter = 'restricted' | 'all' | RuleStatus;
 type Section = 'entities' | 'combos' | 'pool';
@@ -32,11 +33,11 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
           const entity = catalog.killers[killer.killerSlug];
           return { killer, name: entity ? resolveEntityName(entity, locale) : killer.killerSlug };
         })
-        .sort((a, b) => a.name.localeCompare(b.name, locale)),
+        .sort((a, b) => compareNames(a.name, b.name, locale)),
     [ruleset, catalog, locale],
   );
   const [killerSlug, setKillerSlug] = useState(killers[0]?.killer.killerSlug ?? '');
-  const [category, setCategory] = useState<RuleCategory>('survivor_perks');
+  const [category, setCategory] = useState<RuleCategory>(DEFAULT_RULE_CATEGORY);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('restricted');
   const [section, setSection] = useState<Section>('entities');
@@ -60,9 +61,9 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
     if (!killer) return [];
     const rules = killer.rules[category];
     const all: { slug: string; status: RuleStatus }[] = [
-      ...rules.banned.map((slug) => ({ slug, status: 'banned' as const })),
-      ...rules.outOfPool.map((slug) => ({ slug, status: 'out_of_pool' as const })),
-      ...rules.allowed.map((slug) => ({ slug, status: 'allowed' as const })),
+      ...sortRuleSlugs(category, rules.banned, locale).map((slug) => ({ slug, status: 'banned' as const })),
+      ...sortRuleSlugs(category, rules.outOfPool, locale).map((slug) => ({ slug, status: 'out_of_pool' as const })),
+      ...sortRuleSlugs(category, rules.allowed, locale).map((slug) => ({ slug, status: 'allowed' as const })),
     ];
     const matches = createSlugFilter(
       query,
@@ -97,7 +98,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
             onClick={() => setSection(option)}
             className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${
               section === option
-                ? 'border-sky-500 bg-sky-950/40 text-sky-100'
+                ? SELECTED_TAB
                 : 'border-slate-700 bg-slate-900/60 text-slate-300 hover:border-slate-500'
             }`}
           >
@@ -107,7 +108,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
       </div>
       {section !== 'pool' && (
         <div className={`grid gap-3 ${section === 'entities' ? 'md:grid-cols-4' : 'md:grid-cols-2'}`}>
-          <label className="space-y-1 text-[11px] text-slate-400">
+          <label className="space-y-1 text-xs text-slate-400">
             <span>{t('manage.killer')}</span>
             <select
               value={killer.killerSlug}
@@ -125,7 +126,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
           </label>
           {section === 'entities' && (
             <>
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-xs text-slate-400">
                 <span>{t('manage.category')}</span>
                 <select
                   value={category}
@@ -139,7 +140,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
                   ))}
                 </select>
               </label>
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-xs text-slate-400">
                 <span>{t('manage.show')}</span>
                 <select
                   value={statusFilter}
@@ -170,7 +171,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
         <>
           <div className="overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 bg-[#0b0f19] text-[11px] uppercase tracking-wider text-slate-400">
+              <thead className="border-b border-slate-800 bg-[#0b0f19] text-xs uppercase tracking-wider text-slate-400">
                 <tr>
                   <th className="px-3 py-2.5">{t('manage.col.entity')}</th>
                   <th className="px-3 py-2.5">{t('manage.col.status')}</th>
@@ -184,7 +185,7 @@ export function RuleReview({ ruleset, locale }: RuleReviewProps): React.JSX.Elem
                     <tr key={slug} className="align-top hover:bg-slate-900/50">
                       <td className="px-3 py-2">
                         <div className="font-semibold text-slate-100">{entityName(slug)}</div>
-                        <div className="font-mono text-[10px] text-slate-500">{slug}</div>
+                        <div className="font-mono text-xs text-slate-400">{slug}</div>
                       </td>
                       <td className="px-3 py-2">
                         <StatusBadge status={status} />

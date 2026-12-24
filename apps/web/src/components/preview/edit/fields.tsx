@@ -1,14 +1,15 @@
 import React, { useId, useState } from 'react';
-import type { LocalizedText } from '@rbd/catalog';
+import { compareNames, type LocalizedText } from '@rbd/catalog';
 import { entitiesOf, type ExceptionTarget, type MutationScope, type RuledCategory, type RuleException } from '@rbd/core';
 import { Languages, X } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { nativeLanguageName } from '../../../lib/changelog';
+import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { createSlugFilter } from '../../../lib/entitySearch';
 import { blockedGroups } from '../../../lib/projectPreview';
 import { EntityIcon } from '../../EntityIcon';
 import { SearchInput } from '../../SearchInput';
-import { Button, inputClass } from '../../ui';
+import { Button, inputClass, SELECTED_TAB } from '../../ui';
 import { usePreview } from '../context';
 import { EntityChip, entityCategoryOf, selectClass } from '../parts';
 
@@ -18,7 +19,7 @@ const LANGUAGES = ['en', 'ja'];
 
 export const chipToggleClass = (pressed: boolean): string =>
   `rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-    pressed ? 'border-sky-500 bg-sky-600/30 text-sky-50' : 'border-slate-700 bg-[#0b0f19] text-slate-300 enabled:hover:border-slate-500'
+    pressed ? SELECTED_TAB : 'border-slate-700 bg-[#0b0f19] text-slate-300 enabled:hover:border-slate-500'
   }`;
 
 export function useScopeLabel(): (scope: MutationScope) => string {
@@ -64,7 +65,8 @@ export function EntityPicker({
     .map(({ slug }) => slug)
     .filter((slug) => !exclude.includes(slug));
   const matches = createSlugFilter(query, category === 'killers' ? 'killer' : entityCategoryOf(category), slugs, gameLocale);
-  const found = matches ? slugs.filter(matches) : [];
+  const matching = matches ? slugs.filter(matches) : [];
+  const found = category === 'killers' ? sortKillerSlugs(matching, gameLocale) : matching;
   const pick = (slug: string) => {
     onPick(slug);
     setQuery('');
@@ -89,7 +91,7 @@ export function EntityPicker({
               <EntityChip key={slug} category={category} slug={slug} onClick={() => pick(slug)} />
             ),
           )}
-          {found.length > SHOWN && <span className="self-center text-[11px] text-slate-400">{t('studio.edit.moreMatches', { count: found.length - SHOWN })}</span>}
+          {found.length > SHOWN && <span className="self-center text-xs text-slate-400">{t('studio.edit.moreMatches', { count: found.length - SHOWN })}</span>}
         </div>
       )}
     </div>
@@ -110,7 +112,7 @@ export function TargetSelect({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { killerName, groupName, gameLocale } = usePreview();
-  const byName = [...killers].sort((a, b) => killerName(a).localeCompare(killerName(b), gameLocale));
+  const byName = [...killers].sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale));
   return (
     <select
       aria-label={label}
@@ -176,7 +178,7 @@ export function ExemptSelect({
 export function ExceptionTag({ target, onRemove }: { target: string; onRemove: () => void }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <span className="inline-flex items-center gap-0.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 pl-2 text-[11px] text-emerald-200">
+    <span className="inline-flex items-center gap-0.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 pl-2 text-xs text-emerald-200">
       {t('studio.edit.exceptFor', { target })}
       <RemoveButton label={t('studio.edit.removeException', { target })} onClick={onRemove} />
     </span>
@@ -224,7 +226,7 @@ export function LocalizedTextField({
       ) : (
         [...new Set([...Object.keys(value), ...LANGUAGES])].map((language) => (
           <div key={language} className="space-y-1">
-            <span className="text-[11px] text-slate-500">{nativeLanguageName(language)}</span>
+            <span className="text-xs text-slate-400">{nativeLanguageName(language)}</span>
             {input(language, value[language] ?? '', (next) => onChange({ ...value, [language]: next }), language)}
           </div>
         ))

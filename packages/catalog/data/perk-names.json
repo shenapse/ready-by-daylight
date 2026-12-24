@@ -99,11 +99,6 @@
     "bardic-inspiration",
     "bardic_inspiration"
   ],
-  "batteries_included": [
-    "Batteries Included",
-    "batteries-included",
-    "batteries_included"
-  ],
   "beast_of_prey": [
     "Beast of Prey",
     "beast-of-prey",
@@ -328,6 +323,7 @@
   "cruel_limits": [
     "Claustrophobia",
     "Cruel Limits",
+    "claustrophobia",
     "cruel-limits",
     "cruel_limits"
   ],
@@ -572,11 +568,6 @@
     "friendly-competition",
     "friendly_competition"
   ],
-  "friends_til_the_end": [
-    "Friends 'til the End",
-    "friends-til-the-end",
-    "friends_til_the_end"
-  ],
   "fruits_of_your_labor": [
     "Fruits of Your Labor",
     "fruits-of-your-labor",
@@ -586,6 +577,14 @@
     "Furtive Chase",
     "furtive-chase",
     "furtive_chase"
+  ],
+  "gaining_steam": [
+    "Batteries Included",
+    "Gaining Steam",
+    "batteries-included",
+    "batteries_included",
+    "gaining-steam",
+    "gaining_steam"
   ],
   "game_afoot": [
     "Game Afoot",
@@ -643,6 +642,15 @@
     "Hex: Devour Hope",
     "hex-devour-hope",
     "hex_devour_hope"
+  ],
+  "hex_eye_for_an_eye": [
+    "Hex: Eye for an Eye",
+    "Hex: Two Can Play",
+    "Hex: Two can Play",
+    "hex-eye-for-an-eye",
+    "hex-two-can-play",
+    "hex_eye_for_an_eye",
+    "hex_two_can_play"
   ],
   "hex_face_the_darkness": [
     "Hex: Face the Darkness",
@@ -717,11 +725,6 @@
     "Hex: Thrill of the Hunt",
     "hex-thrill-of-the-hunt",
     "hex_thrill_of_the_hunt"
-  ],
-  "hex_two_can_play": [
-    "Hex: Two can Play",
-    "hex-two-can-play",
-    "hex_two_can_play"
   ],
   "hex_under_your_thumb": [
     "Hex: Under Your Thumb",
@@ -934,7 +937,9 @@
     "mettle_of_man"
   ],
   "mindbreaker": [
+    "Fearmonger",
     "Mindbreaker",
+    "fearmonger",
     "mindbreaker"
   ],
   "mirrored_illusion": [
@@ -999,6 +1004,14 @@
     "Off the Record",
     "off-the-record",
     "off_the_record"
+  ],
+  "one_track_mind": [
+    "Friends 'til the End",
+    "One-Track Mind",
+    "friends-til-the-end",
+    "friends_til_the_end",
+    "one-track-mind",
+    "one_track_mind"
   ],
   "one_two_three_four": [
     "One-Two-Three-Four!",
@@ -1190,7 +1203,9 @@
     "scourge_hook_floods_of_rage"
   ],
   "scourge_hook_hangman_s_trick": [
+    "Hangman's Trick",
     "Scourge Hook: Hangman's Trick",
+    "hangman-s-trick",
     "scourge-hook-hangman-s-trick",
     "scourge_hook_hangman_s_trick"
   ],
@@ -1200,7 +1215,9 @@
     "scourge_hook_jagged_compass"
   ],
   "scourge_hook_monstrous_shrine": [
+    "Monstrous Shrine",
     "Scourge Hook: Monstrous Shrine",
+    "monstrous-shrine",
     "scourge-hook-monstrous-shrine",
     "scourge_hook_monstrous_shrine"
   ],
@@ -1359,6 +1376,7 @@
   "surge": [
     "Jolt",
     "Surge",
+    "jolt",
     "surge"
   ],
   "surveillance": [

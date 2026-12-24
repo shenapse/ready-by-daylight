@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { nativeLanguageName } from '../lib/changelog';
+import { SELECTED_SEGMENT } from './ui';
 
 export interface LanguageTabsProps {
   /** Prefix for tab ids; the panel should be labelled by `languageTabId(idPrefix, selected)`. */
@@ -66,7 +67,7 @@ export function LanguageTabs({
             tabIndex={active ? 0 : -1}
             onClick={() => onSelect(language)}
             className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-              active ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+              active ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             {nativeLanguageName(language)}

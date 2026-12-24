@@ -4,22 +4,13 @@ import { groupChangeLabel, type RuleCategory, type RulesetDiff, type ScopeDiff, 
 import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { searchDiff } from '../lib/diffSearch';
+import { sortByKiller, sortKillerSlugs } from '../lib/entityOrder';
 import { SearchInput } from './SearchInput';
 
 export interface RulesetDiffViewProps {
   diff: RulesetDiff | null | undefined;
   locale: string;
 }
-
-const CATEGORY_LABELS: Record<RuleCategory, string> = {
-  survivor_perks: 'Survivor Perks',
-  killer_perks: 'Killer Perks',
-  survivor_items: 'Survivor Items',
-  survivor_item_addons: 'Item Add-ons',
-  killer_power_addons: 'Power Add-ons',
-  survivor_offerings: 'Survivor Offerings',
-  killer_offerings: 'Killer Offerings',
-};
 
 function resolveSlugLabel(slug: string, locale: string): string {
   const catalog = getCatalog();
@@ -44,6 +35,7 @@ function StatusChangeBadges({
   change: StatusChange;
   locale: string;
 }): React.JSX.Element {
+  const { t } = useI18n();
   return (
     <div className="rounded-lg border border-slate-800/80 bg-[#0c101a] p-2.5 text-xs">
       <div className="mb-1.5 font-semibold text-slate-300">{label}</div>
@@ -71,7 +63,7 @@ function StatusChangeBadges({
             key={`oop-${slug}`}
             className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 bg-slate-800/70 px-2 py-0.5 text-slate-300"
           >
-            Out of pool: {resolveSlugLabel(slug, locale)}
+            {t('diff.outOfPool', { name: resolveSlugLabel(slug, locale) })}
           </span>
         ))}
       </div>
@@ -86,13 +78,22 @@ function ScopeDiffSection({
   scope: ScopeDiff;
   locale: string;
 }): React.JSX.Element {
+  const { t } = useI18n();
+  const limitLabel = (key: string) => {
+    const [kind, name] = key.split('.');
+    if (kind === 'item_type_caps' && name) return t('review.limit.item_type_cap', { name: t(`explorer.itemType.${name}`) });
+    if (kind === 'perk_repetition_overrides' && name) {
+      return t('review.limit.perk_repetition', { name: resolveSlugLabel(name, locale) });
+    }
+    return kind === 'max_perk_repetition' ? t('review.limit.max_perk_repetition') : key;
+  };
   const ruleEntries = Object.entries(scope.rules) as [RuleCategory, StatusChange][];
   return (
     <div className="space-y-2">
       {ruleEntries.map(([cat, change]) => (
         <StatusChangeBadges
           key={cat}
-          label={CATEGORY_LABELS[cat] ?? cat}
+          label={t(`explorer.category.${cat}`)}
           change={change}
           locale={locale}
         />
@@ -100,14 +101,14 @@ function ScopeDiffSection({
 
       {scope.constraints.length > 0 && (
         <div className="rounded-lg border border-slate-800/80 bg-[#0c101a] p-2.5 text-xs">
-          <div className="mb-1.5 font-semibold text-slate-300">Team Constraints</div>
+          <div className="mb-1.5 font-semibold text-slate-300">{t('diff.constraints')}</div>
           <ul className="space-y-1 text-slate-300">
             {scope.constraints.map((c) => (
-              <li key={c.key} className="flex items-center gap-2 font-mono">
-                <span className="text-slate-400">{c.key}:</span>
-                <span className="text-rose-300">{c.before ?? 'unlimited'}</span>
+              <li key={c.key} className="flex flex-wrap items-center gap-2">
+                <span className="text-slate-400">{limitLabel(c.key)}:</span>
+                <span className="text-rose-300">{c.before ?? t('review.limit.none')}</span>
                 <ArrowRight className="h-3 w-3 text-slate-500" />
-                <span className="text-emerald-300">{c.after ?? 'unlimited'}</span>
+                <span className="text-emerald-300">{c.after ?? t('review.limit.none')}</span>
               </li>
             ))}
           </ul>
@@ -115,17 +116,17 @@ function ScopeDiffSection({
       )}
 
       {scope.survivorCombos && (
-        <ComboChangeBlock title="Survivor Combos" change={scope.survivorCombos} locale={locale} />
+        <ComboChangeBlock title={t('review.comboKind.survivor')} change={scope.survivorCombos} locale={locale} />
       )}
       {scope.survivorTeamCombos && (
         <ComboChangeBlock
-          title="Survivor Team Combos"
+          title={t('review.comboKind.survivor_team')}
           change={scope.survivorTeamCombos}
           locale={locale}
         />
       )}
       {scope.killerCombos && (
-        <ComboChangeBlock title="Killer Combos" change={scope.killerCombos} locale={locale} />
+        <ComboChangeBlock title={t('review.comboKind.killer')} change={scope.killerCombos} locale={locale} />
       )}
     </div>
   );
@@ -140,18 +141,19 @@ function ComboChangeBlock({
   change: { added: string[][]; removed: string[][] };
   locale: string;
 }): React.JSX.Element {
+  const { t } = useI18n();
   return (
     <div className="rounded-lg border border-slate-800/80 bg-[#0c101a] p-2.5 text-xs">
       <div className="mb-1.5 font-semibold text-slate-300">{title}</div>
       <div className="space-y-1">
         {change.added.map((combo, i) => (
           <div key={`add-${i}`} className="text-rose-300">
-            + Banned: {combo.map((s) => resolveSlugLabel(s, locale)).join(' + ')}
+            + {t('review.comboBanned')}: {combo.map((s) => resolveSlugLabel(s, locale)).join(' + ')}
           </div>
         ))}
         {change.removed.map((combo, i) => (
           <div key={`rem-${i}`} className="text-emerald-300">
-            - Lifted: {combo.map((s) => resolveSlugLabel(s, locale)).join(' + ')}
+            − {t('review.comboLifted')}: {combo.map((s) => resolveSlugLabel(s, locale)).join(' + ')}
           </div>
         ))}
       </div>
@@ -233,6 +235,10 @@ export function RulesetDiffView({
     );
   }
 
+  const permitted = (value: unknown) => t(value ? 'explorer.killer.permitted' : 'explorer.killer.disabled');
+  const inOrder = (category: string, slugs: readonly string[] = []) =>
+    category === 'killers' ? sortKillerSlugs(slugs, locale) : slugs;
+  const chapterLabel = (slug: string | undefined) => (slug ? resolveSlugLabel(slug, locale) : t('common.none'));
   const hasPoolChanges =
     Boolean(diff.pool.untilChapter) ||
     Boolean(diff.pool.untilDate) ||
@@ -265,28 +271,28 @@ export function RulesetDiffView({
       {hasPoolChanges && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
           <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-sky-400">
-            Content Pool Changes
+            {t('studio.changes.pool')}
           </h4>
           <div className="space-y-1.5 text-xs text-slate-300">
             {diff.pool.untilChapter && (
-              <div className="flex items-center gap-2 font-mono">
-                <span className="text-slate-400">until_chapter:</span>
-                <span>{diff.pool.untilChapter.before ?? 'none'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400">{t('diff.untilChapter')}:</span>
+                <span>{chapterLabel(diff.pool.untilChapter.before)}</span>
                 <ArrowRight className="h-3 w-3 text-slate-500" />
-                <span className="text-sky-300">{diff.pool.untilChapter.after ?? 'none'}</span>
+                <span className="text-sky-300">{chapterLabel(diff.pool.untilChapter.after)}</span>
               </div>
             )}
             {diff.pool.untilDate && (
-              <div className="flex items-center gap-2 font-mono">
-                <span className="text-slate-400">until_date:</span>
-                <span>{diff.pool.untilDate.before ?? 'none'}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400">{t('diff.untilDate')}:</span>
+                <span>{diff.pool.untilDate.before ?? t('common.none')}</span>
                 <ArrowRight className="h-3 w-3 text-slate-500" />
-                <span className="text-sky-300">{diff.pool.untilDate.after ?? 'none'}</span>
+                <span className="text-sky-300">{diff.pool.untilDate.after ?? t('common.none')}</span>
               </div>
             )}
             {diff.pool.excludeChapters && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-slate-400">Excluded chapters:</span>
+                <span className="text-slate-400">{t('diff.excludedChapters')}:</span>
                 {diff.pool.excludeChapters.added.map((c) => (
                   <span key={`ex-add-${c}`} className="rounded bg-rose-950/60 px-1.5 py-0.5 text-rose-300">
                     +{resolveSlugLabel(c, locale)}
@@ -301,15 +307,15 @@ export function RulesetDiffView({
             )}
             {Object.entries(diff.pool.outOfPool).map(([cat, change]) => (
               <div key={cat} className="flex flex-wrap items-center gap-1.5">
-                <span className="font-mono text-slate-400">{cat}:</span>
-                {change?.added.map((s) => (
+                <span className="text-slate-400">{t(`manage.poolCategory.${cat}`)}:</span>
+                {inOrder(cat, change?.added).map((s) => (
                   <span key={`oop-a-${s}`} className="rounded bg-rose-950/50 px-1.5 py-0.5 text-rose-300">
-                    out: {resolveSlugLabel(s, locale)}
+                    {t('studio.pool.removed')} {resolveSlugLabel(s, locale)}
                   </span>
                 ))}
-                {change?.removed.map((s) => (
+                {inOrder(cat, change?.removed).map((s) => (
                   <span key={`oop-r-${s}`} className="rounded bg-emerald-950/50 px-1.5 py-0.5 text-emerald-300">
-                    in: {resolveSlugLabel(s, locale)}
+                    {t('studio.pool.added')} {resolveSlugLabel(s, locale)}
                   </span>
                 ))}
               </div>
@@ -324,10 +330,10 @@ export function RulesetDiffView({
       {(diff.groupChanges.length > 0 || diff.availabilityChanges.length > 0) && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
           <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-400">
-            Group &amp; Availability Shifts
+            {t('diff.groupsAndAvailability')}
           </h4>
           <div className="grid gap-2 sm:grid-cols-2">
-            {diff.groupChanges.map((tc) => (
+            {sortByKiller(diff.groupChanges, locale).map((tc) => (
               <div
                 key={`group-${tc.killerSlug}`}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0c101a] px-3 py-2 text-xs"
@@ -349,7 +355,7 @@ export function RulesetDiffView({
                 </span>
               </div>
             ))}
-            {diff.availabilityChanges.map((ac) => (
+            {sortByKiller(diff.availabilityChanges, locale).map((ac) => (
               <div
                 key={`avail-${ac.killerSlug}`}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0c101a] px-3 py-2 text-xs"
@@ -358,10 +364,10 @@ export function RulesetDiffView({
                   {resolveSlugLabel(ac.killerSlug, locale)}
                 </span>
                 <span className="flex items-center gap-1.5 font-mono">
-                  <span className="text-slate-400">{ac.from}</span>
-                  <ArrowRight className="h-3 w-3 text-rose-400" />
+                  <span className="text-slate-400">{t(`review.status.${ac.from}`)}</span>
+                  <ArrowRight className="h-3 w-3 text-slate-400" />
                   <span className={ac.to === 'allowed' ? 'text-emerald-300' : 'text-rose-300'}>
-                    {ac.to}
+                    {t(`review.status.${ac.to}`)}
                   </span>
                 </span>
               </div>
@@ -373,12 +379,12 @@ export function RulesetDiffView({
       {/* General baseline changes */}
       {hasGeneralChanges && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-violet-400">
-            General Rules Baseline
+          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+            {t('explorer.tab.general')}
           </h4>
           {diff.general.notes && (
             <div className="mb-2 rounded-lg border border-slate-800 bg-[#0c101a] p-2.5 text-xs text-slate-300">
-              Notes updated: {resolveLocalizedText(diff.general.notes.after, locale) || '(cleared)'}
+              {t('diff.notes')}: {resolveLocalizedText(diff.general.notes.after, locale) || t('common.none')}
             </div>
           )}
           <ScopeDiffSection scope={diff.general} locale={locale} />
@@ -388,12 +394,12 @@ export function RulesetDiffView({
       {/* Per-killer effective diffs */}
       {diff.killers.length > 0 && (
         <div className="rounded-xl border border-slate-800 bg-[#111623] p-4">
-          <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-400">
+          <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
             <RefreshCw className="h-3.5 w-3.5" />
-            Affected Killers ({diff.killers.length})
+            {t('studio.changes.killers')} ({diff.killers.length})
           </h4>
           <div className="space-y-3">
-            {diff.killers.map((k) => (
+            {sortByKiller(diff.killers, locale).map((k) => (
               <div
                 key={k.killerSlug}
                 className="rounded-xl border border-slate-800/90 bg-[#0d1220] p-3"
@@ -402,26 +408,26 @@ export function RulesetDiffView({
                   <span className="text-sm font-semibold text-slate-100">
                     {resolveSlugLabel(k.killerSlug, locale)}
                   </span>
-                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <div className="flex flex-wrap gap-1.5 text-xs">
                     {k.groups && (
                       <span className="rounded bg-amber-950/60 px-2 py-0.5 font-mono text-amber-300">
                         {groupChangeLabel(k.groups)}
                       </span>
                     )}
                     {k.availability && (
-                      <span className="rounded bg-rose-950/60 px-2 py-0.5 font-mono text-rose-300">
-                        {k.availability.from} → {k.availability.to}
+                      <span className="rounded bg-rose-950/60 px-2 py-0.5 text-rose-300">
+                        {t(`review.status.${k.availability.from}`)} → {t(`review.status.${k.availability.to}`)}
                       </span>
                     )}
                     {k.antiFacecampPermitted && (
                       <span className="rounded bg-sky-950/60 px-2 py-0.5 text-sky-300">
-                        Anti-facecamp: {String(k.antiFacecampPermitted.before)} →{' '}
-                        {String(k.antiFacecampPermitted.after)}
+                        {t('explorer.killer.antiFacecamp')}: {permitted(k.antiFacecampPermitted.before)} →{' '}
+                        {permitted(k.antiFacecampPermitted.after)}
                       </span>
                     )}
                   </div>
                 </div>
-                {k.maps && <StatusChangeBadges label="Maps" change={k.maps} locale={locale} />}
+                {k.maps && <StatusChangeBadges label={t('manage.poolCategory.maps')} change={k.maps} locale={locale} />}
                 <ScopeDiffSection scope={k} locale={locale} />
               </div>
             ))}

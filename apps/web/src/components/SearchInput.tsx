@@ -42,7 +42,7 @@ export function SearchInput({
             onChange('');
           }
         }}
-        className="w-full rounded-xl border border-slate-700/80 bg-[#0b0f19] py-2 pl-9 pr-9 text-sm text-slate-100 placeholder-slate-500 focus:border-rose-500/70 focus:outline-none focus:ring-2 focus:ring-rose-500/20"
+        className="w-full rounded-xl border border-slate-700/80 bg-[#0b0f19] py-2 pl-9 pr-9 text-sm text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
       />
       {value && (
         <button

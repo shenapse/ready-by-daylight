@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { getCatalog } from '@rbd/catalog';
+import { compareNames, getCatalog } from '@rbd/catalog';
 import { entitiesOf, lookupEntity, type RuledCategory, type RuleStatus } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { createSlugFilter } from '../../lib/entitySearch';
@@ -11,6 +11,7 @@ import { usePreview } from './context';
 import { PerkCombosEditor } from './edit/ComboEditor';
 import { EntityRulesEditor } from './edit/RuleEditor';
 import { categoryLabel, ComboChips, comboLabel, EntityChip, entityCategoryOf, FoldedKillers, GroupChips, KillerChip, selectClass } from './parts';
+import { DEFAULT_RULE_CATEGORY } from '../../lib/ruleCategories';
 
 /** More than this many are not worth scrolling through: searching is quicker. */
 const LISTED = 200;
@@ -19,13 +20,13 @@ const LISTED = 200;
 export function EquipmentTab(): React.JSX.Element {
   const { t } = useI18n();
   const { search, go, gameLocale, nameOf } = usePreview();
-  const category: RuledCategory = search.category ?? 'survivor_perks';
+  const category: RuledCategory = search.category ?? DEFAULT_RULE_CATEGORY;
   const [query, setQuery] = useState('');
   const slugs = useMemo(
     () =>
       entitiesOf(getCatalog(), category === 'maps' ? 'map' : category)
         .map(({ slug }) => slug)
-        .sort((a, b) => nameOf(category, a).localeCompare(nameOf(category, b), gameLocale)),
+        .sort((a, b) => compareNames(nameOf(category, a), nameOf(category, b), gameLocale)),
     [category, nameOf, gameLocale],
   );
   const matches = createSlugFilter(query, entityCategoryOf(category), slugs, gameLocale);
@@ -63,7 +64,7 @@ export function EquipmentTab(): React.JSX.Element {
             ))}
           </div>
         )}
-        {found.length > LISTED && <p className="text-[11px] text-slate-400">{t('studio.equipment.more', { count: found.length - LISTED })}</p>}
+        {found.length > LISTED && <p className="text-xs text-slate-400">{t('studio.equipment.more', { count: found.length - LISTED })}</p>}
       </Panel>
       {selected ? (
         <>
@@ -93,7 +94,7 @@ function EntityRulings({ category, slug }: { category: RuledCategory; slug: stri
         (status === '' || row.status === status) &&
         (!changedOnly || !comparison || changed(row.killerSlug)),
     )
-    .sort((a, b) => killerName(a.killerSlug).localeCompare(killerName(b.killerSlug), gameLocale));
+    .sort((a, b) => compareNames(killerName(a.killerSlug), killerName(b.killerSlug), gameLocale));
   const count = (wanted: RuleStatus) => verdicts.filter((row) => row.status === wanted).length;
   return (
     <>
@@ -170,12 +171,12 @@ function EntityRulings({ category, slug }: { category: RuledCategory; slug: stri
                 <li key={`${kind}-${perks.join('+')}`} className="space-y-1.5 py-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <ComboChips kind={kind} perks={perks} tone="banned" />
-                    <span className="text-[11px] text-slate-400">{comboLabel(t, kind)}</span>
+                    <span className="text-xs text-slate-400">{comboLabel(t, kind)}</span>
                     {general && <Badge>{t('explorer.tab.general')}</Badge>}
                   </div>
                   {sources.map(({ provenance, killers: affected }) => (
                     <div key={provenance?.file} className="flex flex-wrap items-start gap-2">
-                      <span className="pt-1 font-mono text-[11px] text-slate-400">{provenance?.file}</span>
+                      <span className="pt-1 font-mono text-xs text-slate-400">{provenance?.file}</span>
                       <FoldedKillers slugs={affected} />
                     </div>
                   ))}

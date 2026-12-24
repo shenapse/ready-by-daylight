@@ -66,7 +66,7 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
                 );
               })}
             </div>
-            {ruleset.exclusiveGroups && ruleset.exclusiveGroups.length > 0 && <p className="text-[11px] text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
+            {ruleset.exclusiveGroups && ruleset.exclusiveGroups.length > 0 && <p className="text-xs text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
           </Section>
         )}
         <Section title={t('studio.edit.rarities')}>
@@ -110,7 +110,7 @@ export function KillerEditor({ killer }: { killer: CompiledKiller }): React.JSX.
                   </li>
                 ))}
               </ul>
-              {!blacklist && maps.length === 1 && <p className="text-[11px] text-slate-400">{t('studio.edit.mapsLast')}</p>}
+              {!blacklist && maps.length === 1 && <p className="text-xs text-slate-400">{t('studio.edit.mapsLast')}</p>}
               <Button onClick={() => set(t('studio.edit.mapsAll'), { maps: null })}>{t('studio.edit.mapsAll')}</Button>
             </>
           )}

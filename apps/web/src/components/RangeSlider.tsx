@@ -31,7 +31,7 @@ export function RangeSlider({
         value={value}
         aria-valuetext={`${value}${unit}`}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full min-w-0 max-w-56 cursor-pointer accent-rose-500"
+        className="w-full min-w-0 max-w-56 cursor-pointer"
       />
       <output htmlFor={id} className="w-10 shrink-0 font-mono text-slate-200">
         {value}

@@ -36,7 +36,7 @@ export function ProjectListItem({
       >
         <span className="min-w-0">
           <span className="block truncate text-sm font-bold text-slate-100">{project.name}</span>
-          <span className="block text-[11px] text-slate-400">
+          <span className="block text-xs text-slate-400">
             <span className="font-mono">{project.slug}</span> ·{' '}
             {t('workspace.revision', { revision: project.revision })} ·{' '}
             {t('workspace.updatedAt', { date: formatDate(project.updatedAt, locale) })}
@@ -124,7 +124,7 @@ export function WorkspacePage(): React.JSX.Element {
               </Notice>
             )}
             {list.personal.projects.length === 0 ? (
-              <p className="text-xs text-slate-500">{t('workspace.empty')}</p>
+              <p className="text-xs text-slate-400">{t('workspace.empty')}</p>
             ) : (
               <ul className="space-y-2">
                 {list.personal.projects.map((project) => (
@@ -148,7 +148,7 @@ export function WorkspacePage(): React.JSX.Element {
             >
               {org.suspended && <Notice tone="error">{t('organizer.moderation.suspendedBody')}</Notice>}
               {org.projects.length === 0 ? (
-                <p className="text-xs text-slate-500">{t('workspace.empty')}</p>
+                <p className="text-xs text-slate-400">{t('workspace.empty')}</p>
               ) : (
                 <ul className="space-y-2">
                   {org.projects.map((project) => (

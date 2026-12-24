@@ -54,6 +54,7 @@ import type {
   PlatformRole,
   RulesetModerationStatus,
 } from '../lib/types';
+import { SELECTED_TAB } from '../components/ui';
 
 type AdminTab = 'requests' | 'reports' | 'events' | 'moderation' | 'users' | 'audit';
 
@@ -92,11 +93,11 @@ export function AdminPage(): React.JSX.Element {
       const list = await getAdminOrgRequests(statusFilter === 'all' ? undefined : statusFilter);
       setRequests(list);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load requests.', 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     } finally {
       setLoading(false);
     }
-  }, [isAuthorized, statusFilter, showToast]);
+  }, [isAuthorized, statusFilter, showToast, errorMessage, t]);
 
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
@@ -104,11 +105,11 @@ export function AdminPage(): React.JSX.Element {
     try {
       setUsers(await getAdminUsers());
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load users.', 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, showToast]);
+  }, [isAdmin, showToast, errorMessage, t]);
 
   const loadAuditLogs = useCallback(async () => {
     if (!isAuthorized) return;
@@ -116,11 +117,11 @@ export function AdminPage(): React.JSX.Element {
     try {
       setAuditLogs(await getAdminAuditLogs(150));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load audit logs.', 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     } finally {
       setLoading(false);
     }
-  }, [isAuthorized, showToast]);
+  }, [isAuthorized, showToast, errorMessage, t]);
 
   const loadOrganizations = useCallback(async () => {
     if (!isAdmin) return;
@@ -128,11 +129,11 @@ export function AdminPage(): React.JSX.Element {
     try {
       setOrganizations(await getAdminOrganizations());
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load organizations.', 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, showToast]);
+  }, [isAdmin, showToast, errorMessage, t]);
 
   const loadRulesetVersions = useCallback(
     async (rulesetId: string) => {
@@ -140,10 +141,10 @@ export function AdminPage(): React.JSX.Element {
         const list = await getAdminRulesetVersions(rulesetId);
         setVersionsByRulesetId((prev) => ({ ...prev, [rulesetId]: list }));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to load versions.', 'error');
+        showToast(errorMessage(err, t('common.loadFailed')), 'error');
       }
     },
-    [showToast],
+    [showToast, errorMessage, t],
   );
 
   useEffect(() => {
@@ -189,7 +190,7 @@ export function AdminPage(): React.JSX.Element {
       setOrgReasonById((prev) => ({ ...prev, [orgId]: '' }));
       await loadOrganizations();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Suspend failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -204,7 +205,7 @@ export function AdminPage(): React.JSX.Element {
       setOrgReasonById((prev) => ({ ...prev, [orgId]: '' }));
       await loadOrganizations();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Restore failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -218,7 +219,7 @@ export function AdminPage(): React.JSX.Element {
       showToast(t('admin.moderation.githubPaused', { count: res.pausedCount }), 'success');
       await loadOrganizations();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Pause failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -237,7 +238,7 @@ export function AdminPage(): React.JSX.Element {
       setRulesetReasonById((prev) => ({ ...prev, [rulesetId]: '' }));
       await loadOrganizations();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Moderation failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -269,7 +270,7 @@ export function AdminPage(): React.JSX.Element {
       setVersionReasonById((prev) => ({ ...prev, [versionId]: '' }));
       await Promise.all([loadRulesetVersions(rulesetId), loadOrganizations()]);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Version moderation failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -278,16 +279,16 @@ export function AdminPage(): React.JSX.Element {
   const handleReview = async (id: string, decision: 'approve' | 'reject') => {
     const feedback = (feedbackById[id] ?? '').trim();
     if (decision === 'reject' && !feedback) {
-      showToast('Please provide feedback explaining why the request is rejected.', 'error');
+      showToast(t('admin.requests.feedbackRequired'), 'error');
       return;
     }
     setBusyId(id);
     try {
       await reviewAdminOrgRequest(id, decision, feedback);
-      showToast(`Request ${decision}d.`, 'success');
+      showToast(t(`admin.requests.done.${decision}`), 'success');
       await loadRequests();
     } catch (err) {
-      showToast(errorMessage(err, 'Review failed.'), 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -298,9 +299,9 @@ export function AdminPage(): React.JSX.Element {
     try {
       const res = await updateAdminUserRole(userId, nextRole);
       setUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
-      showToast(`Updated role to ${nextRole}.`, 'success');
+      showToast(t('admin.users.roleUpdated', { role: t(`admin.role.${nextRole}`) }), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Role update failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -319,7 +320,7 @@ export function AdminPage(): React.JSX.Element {
       setUserReasonById((prev) => ({ ...prev, [userId]: '' }));
       showToast(t('admin.users.suspended', { deleted: res.deletedEvents }), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Suspend failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -333,7 +334,7 @@ export function AdminPage(): React.JSX.Element {
       setUserReasonById((prev) => ({ ...prev, [userId]: '' }));
       showToast(t('admin.users.restored'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Restore failed.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -356,7 +357,7 @@ export function AdminPage(): React.JSX.Element {
         <p className="mt-2 text-sm text-slate-400">{t('admin.accessDenied')}</p>
         <Link
           to="/organizer"
-          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500"
+          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-600"
         >
           {t('nav.organizer')}
         </Link>
@@ -373,7 +374,7 @@ export function AdminPage(): React.JSX.Element {
           <div>
             <h1 className="text-lg font-bold text-slate-100 sm:text-xl">{t('admin.title')}</h1>
             <p className="text-xs text-slate-400">
-              Signed in as <span className="font-semibold text-slate-200">{auth.user?.username}</span> ({role})
+              {t('oauth.signedInAs', { user: auth.user?.username ?? '—' })} ({t(`admin.role.${role}`)})
             </p>
           </div>
         </div>
@@ -399,7 +400,7 @@ export function AdminPage(): React.JSX.Element {
           onClick={() => setActiveTab('requests')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'requests'
-              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300'
           }`}
         >
@@ -412,7 +413,7 @@ export function AdminPage(): React.JSX.Element {
           onClick={() => setActiveTab('reports')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'reports'
-              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300'
           }`}
         >
@@ -426,7 +427,7 @@ export function AdminPage(): React.JSX.Element {
             onClick={() => setActiveTab('events')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'events'
-                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -441,7 +442,7 @@ export function AdminPage(): React.JSX.Element {
             onClick={() => setActiveTab('moderation')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'moderation'
-                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -456,7 +457,7 @@ export function AdminPage(): React.JSX.Element {
             onClick={() => setActiveTab('users')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
               activeTab === 'users'
-                ? 'border-amber-500 bg-amber-500 text-slate-950'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
@@ -470,7 +471,7 @@ export function AdminPage(): React.JSX.Element {
           onClick={() => setActiveTab('audit')}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
             activeTab === 'audit'
-              ? 'border-amber-500 bg-amber-500 text-slate-950'
+              ? SELECTED_TAB
               : 'border-slate-800 bg-[#111623] text-slate-300'
           }`}
         >
@@ -491,11 +492,11 @@ export function AdminPage(): React.JSX.Element {
                 onClick={() => setStatusFilter(st)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize ${
                   statusFilter === st
-                    ? 'border-rose-500 bg-rose-600 text-white'
+                    ? SELECTED_TAB
                     : 'border-slate-800 bg-[#111623] text-slate-300'
                 }`}
               >
-                {st}
+                {st === 'all' ? t('common.all') : t(`organizer.requests.status.${st}`)}
               </button>
             ))}
           </div>
@@ -507,7 +508,7 @@ export function AdminPage(): React.JSX.Element {
             </div>
           ) : requests.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-400">
-              No organization registration requests in this view.
+              {t('admin.requests.empty')}
             </div>
           ) : (
             <div className="space-y-3">
@@ -524,7 +525,7 @@ export function AdminPage(): React.JSX.Element {
                           /{req.proposedSlug}
                         </span>
                         <span
-                          className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase ${
+                          className={`rounded px-2 py-0.5 text-xs font-bold uppercase ${
                             req.status === 'approved'
                               ? 'bg-emerald-950/70 text-emerald-300'
                               : req.status === 'rejected'
@@ -532,11 +533,11 @@ export function AdminPage(): React.JSX.Element {
                                 : 'bg-amber-950/70 text-amber-300'
                           }`}
                         >
-                          {req.status}
+                          {t(`organizer.requests.status.${req.status}`)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-400">
-                        Applicant:{' '}
+                        {t('admin.requests.applicant')}{' '}
                         <span className="text-slate-200">
                           {req.applicant.displayName || req.applicant.username} (@
                           {req.applicant.username})
@@ -551,7 +552,7 @@ export function AdminPage(): React.JSX.Element {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
                       >
-                        <span>Contact Link</span>
+                        <span>{t('admin.requests.contact')}</span>
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
@@ -562,7 +563,7 @@ export function AdminPage(): React.JSX.Element {
                   )}
                   {req.applicantNotes && (
                     <div className="mt-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs text-slate-300">
-                      <span className="font-semibold text-slate-400">Applicant Notes: </span>
+                      <span className="font-semibold text-slate-400">{t('admin.requests.notes')} </span>
                       {req.applicantNotes}
                     </div>
                   )}
@@ -578,7 +579,7 @@ export function AdminPage(): React.JSX.Element {
                           setFeedbackById((prev) => ({ ...prev, [req.id]: e.target.value }))
                         }
                         placeholder={t('admin.requests.feedbackPlaceholder')}
-                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                       />
                       <div className="flex gap-2">
                         <button
@@ -604,7 +605,7 @@ export function AdminPage(): React.JSX.Element {
                   ) : (
                     req.reviewFeedback && (
                       <div className="mt-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5 text-xs text-slate-400">
-                        Reviewed by <span className="text-slate-200">{req.reviewerUsername ?? 'staff'}</span>:{' '}
+                        {t('admin.requests.reviewedBy', { name: req.reviewerUsername ?? t('admin.role.reviewer') })}{' '}
                         {req.reviewFeedback}
                       </div>
                     )
@@ -624,7 +625,7 @@ export function AdminPage(): React.JSX.Element {
             value={moderationQuery}
             onChange={(e) => setModerationQuery(e.target.value)}
             placeholder={t('admin.moderation.searchPlaceholder')}
-            className="w-full rounded-xl border border-slate-700 bg-[#111623] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none sm:max-w-md"
+            className="w-full rounded-xl border border-slate-700 bg-[#111623] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none sm:max-w-md"
           />
 
           {loading ? (
@@ -655,7 +656,7 @@ export function AdminPage(): React.JSX.Element {
                             /{org.slug}
                           </span>
                           <span
-                            className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase ${
+                            className={`rounded px-2 py-0.5 text-xs font-bold uppercase ${
                               isSuspended
                                 ? 'bg-rose-950/80 text-rose-300'
                                 : 'bg-emerald-950/70 text-emerald-300'
@@ -687,7 +688,7 @@ export function AdminPage(): React.JSX.Element {
                           setOrgReasonById((prev) => ({ ...prev, [org.id]: e.target.value }))
                         }
                         placeholder={t('admin.moderation.reasonPlaceholder')}
-                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                        className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                       />
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -747,11 +748,11 @@ export function AdminPage(): React.JSX.Element {
                                     )}
                                     <span>{resolveLocalizedText(rs.name, gameLocale) || rs.slug}</span>
                                   </button>
-                                  <span className="font-mono text-[11px] text-sky-300">
+                                  <span className="font-mono text-xs text-sky-300">
                                     /{rs.slug}
                                   </span>
                                   <span
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                    className={`rounded px-1.5 py-0.5 text-xs font-bold uppercase ${
                                       rs.moderationStatus === 'hidden'
                                         ? 'bg-rose-950/80 text-rose-300'
                                         : rs.moderationStatus === 'unlisted'
@@ -766,11 +767,11 @@ export function AdminPage(): React.JSX.Element {
                                         : t('admin.moderation.statusActive')}
                                   </span>
                                   {!rs.isListed && (
-                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-300">
                                       {t('admin.moderation.orgUnlisted')}
                                     </span>
                                   )}
-                                  <span className="text-[11px] text-slate-400">
+                                  <span className="text-xs text-slate-400">
                                     {t('admin.moderation.versionsMeta', {
                                       total: rs.versionCount,
                                       hidden: rs.hiddenVersionCount,
@@ -779,7 +780,7 @@ export function AdminPage(): React.JSX.Element {
                                 </div>
                               </div>
                               {rs.moderationReason && (
-                                <p className="mt-1 text-[11px] text-amber-200/90">
+                                <p className="mt-1 text-xs text-amber-200/90">
                                   {rs.moderationReason}
                                 </p>
                               )}
@@ -794,7 +795,7 @@ export function AdminPage(): React.JSX.Element {
                                     }))
                                   }
                                   placeholder={t('admin.moderation.reasonPlaceholder')}
-                                  className="flex-1 rounded-lg border border-slate-700 bg-[#111623] px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                                  className="flex-1 rounded-lg border border-slate-700 bg-[#111623] px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                                 />
                                 <div className="flex flex-wrap gap-1.5">
                                   {rs.moderationStatus !== 'active' && (
@@ -802,7 +803,7 @@ export function AdminPage(): React.JSX.Element {
                                       type="button"
                                       disabled={busyId === `rs:${rs.id}`}
                                       onClick={() => void handleModerateRuleset(rs.id, 'active')}
-                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                                     >
                                       <Eye className="h-3 w-3" />
                                       {t('admin.moderation.restoreRuleset')}
@@ -813,7 +814,7 @@ export function AdminPage(): React.JSX.Element {
                                       type="button"
                                       disabled={busyId === `rs:${rs.id}`}
                                       onClick={() => void handleModerateRuleset(rs.id, 'unlisted')}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
                                     >
                                       <EyeOff className="h-3 w-3" />
                                       {t('admin.moderation.unlistRuleset')}
@@ -824,7 +825,7 @@ export function AdminPage(): React.JSX.Element {
                                       type="button"
                                       disabled={busyId === `rs:${rs.id}`}
                                       onClick={() => void handleModerateRuleset(rs.id, 'hidden')}
-                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                                     >
                                       <Ban className="h-3 w-3" />
                                       {t('admin.moderation.hideRuleset')}
@@ -836,7 +837,7 @@ export function AdminPage(): React.JSX.Element {
                               {expanded && (
                                 <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
                                   {versions.length === 0 ? (
-                                    <p className="text-[11px] text-slate-500">
+                                    <p className="text-xs text-slate-400">
                                       {t('common.loading')}
                                     </p>
                                   ) : (
@@ -853,7 +854,7 @@ export function AdminPage(): React.JSX.Element {
                                                 {ver.versionTag}
                                               </span>
                                               <span
-                                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                                className={`rounded px-1.5 py-0.5 text-xs font-bold uppercase ${
                                                   isHidden
                                                     ? 'bg-rose-950/80 text-rose-300'
                                                     : 'bg-emerald-950/70 text-emerald-300'
@@ -863,12 +864,12 @@ export function AdminPage(): React.JSX.Element {
                                                   ? t('admin.moderation.rulesetHidden')
                                                   : t('admin.moderation.statusActive')}
                                               </span>
-                                              <span className="text-[11px] text-slate-500">
+                                              <span className="text-xs text-slate-400">
                                                 {new Date(ver.createdAt).toLocaleString()}
                                               </span>
                                             </div>
                                             {isHidden && ver.hiddenReason && (
-                                              <p className="mt-0.5 text-[11px] text-rose-300">
+                                              <p className="mt-0.5 text-xs text-rose-300">
                                                 {ver.hiddenReason}
                                               </p>
                                             )}
@@ -884,7 +885,7 @@ export function AdminPage(): React.JSX.Element {
                                                 }))
                                               }
                                               placeholder={t('admin.moderation.reasonPlaceholder')}
-                                              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                                              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                                             />
                                             <button
                                               type="button"
@@ -892,7 +893,7 @@ export function AdminPage(): React.JSX.Element {
                                               onClick={() =>
                                                 void handleModerateVersion(rs.id, ver.id, !isHidden)
                                               }
-                                              className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50 ${
+                                              className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50 ${
                                                 isHidden
                                                   ? 'bg-emerald-600 hover:bg-emerald-500'
                                                   : 'bg-rose-600 hover:bg-rose-500'
@@ -932,13 +933,13 @@ export function AdminPage(): React.JSX.Element {
       {activeTab === 'users' && isAdmin && (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111623]">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 bg-[#0b0f19] text-[11px] uppercase tracking-wider text-slate-400">
+            <thead className="border-b border-slate-800 bg-[#0b0f19] text-xs uppercase tracking-wider text-slate-400">
               <tr>
-                <th className="px-4 py-3">User</th>
+                <th className="px-4 py-3">{t('admin.users.col.user')}</th>
                 <th className="px-4 py-3">Discord ID</th>
-                <th className="px-4 py-3">Platform Role</th>
-                <th className="px-4 py-3">Status & Moderation</th>
-                <th className="px-4 py-3">Joined</th>
+                <th className="px-4 py-3">{t('admin.users.col.role')}</th>
+                <th className="px-4 py-3">{t('admin.users.col.status')}</th>
+                <th className="px-4 py-3">{t('admin.users.col.joined')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
@@ -953,14 +954,14 @@ export function AdminPage(): React.JSX.Element {
                           {u.displayName || u.username}
                         </span>
                         {isSuspended && (
-                          <span className="rounded bg-rose-950/70 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-300">
+                          <span className="rounded bg-rose-950/70 px-1.5 py-0.5 text-xs font-bold uppercase text-rose-300">
                             {t('admin.moderation.statusSuspended')}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-400">@{u.username}</div>
+                      <div className="text-xs text-slate-400">@{u.username}</div>
                       {u.suspendedReason && (
-                        <div className="mt-0.5 text-[11px] text-rose-300">{u.suspendedReason}</div>
+                        <div className="mt-0.5 text-xs text-rose-300">{u.suspendedReason}</div>
                       )}
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-400">{u.discordId}</td>
@@ -969,11 +970,11 @@ export function AdminPage(): React.JSX.Element {
                         disabled={busyId === u.id}
                         value={u.platformRole}
                         onChange={(e) => void handleRoleChange(u.id, e.target.value as PlatformRole)}
-                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                       >
-                        <option value="user">user</option>
-                        <option value="reviewer">reviewer</option>
-                        <option value="admin">admin</option>
+                        <option value="user">{t('admin.role.user')}</option>
+                        <option value="reviewer">{t('admin.role.reviewer')}</option>
+                        <option value="admin">{t('admin.role.admin')}</option>
                       </select>
                     </td>
                     <td className="px-4 py-3">
@@ -986,14 +987,14 @@ export function AdminPage(): React.JSX.Element {
                               setUserReasonById((prev) => ({ ...prev, [u.id]: e.target.value }))
                             }
                             placeholder={t('admin.moderation.reasonPlaceholder')}
-                            className="w-40 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                            className="w-40 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                           />
                           {isSuspended ? (
                             <button
                               type="button"
                               disabled={busyId === `user:${u.id}`}
                               onClick={() => void handleRestoreUser(u.id)}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                             >
                               {t('admin.users.restore')}
                             </button>
@@ -1002,7 +1003,7 @@ export function AdminPage(): React.JSX.Element {
                               type="button"
                               disabled={busyId === `user:${u.id}`}
                               onClick={() => void handleSuspendUser(u.id, true)}
-                              className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                              className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                             >
                               {t('admin.users.suspendAndPurge')}
                             </button>
@@ -1025,13 +1026,13 @@ export function AdminPage(): React.JSX.Element {
       {activeTab === 'audit' && (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111623]">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 bg-[#0b0f19] text-[11px] uppercase tracking-wider text-slate-400">
+            <thead className="border-b border-slate-800 bg-[#0b0f19] text-xs uppercase tracking-wider text-slate-400">
               <tr>
-                <th className="px-4 py-3">Time</th>
-                <th className="px-4 py-3">Actor</th>
-                <th className="px-4 py-3">Action</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Metadata</th>
+                <th className="px-4 py-3">{t('admin.audit.col.time')}</th>
+                <th className="px-4 py-3">{t('admin.audit.col.actor')}</th>
+                <th className="px-4 py-3">{t('admin.audit.col.action')}</th>
+                <th className="px-4 py-3">{t('admin.audit.col.target')}</th>
+                <th className="px-4 py-3">{t('admin.audit.col.metadata')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
@@ -1047,7 +1048,7 @@ export function AdminPage(): React.JSX.Element {
                   <td className="px-4 py-2.5 font-mono text-slate-300">
                     {log.targetType}:{log.targetId.slice(0, 12)}
                   </td>
-                  <td className="max-w-md truncate px-4 py-2.5 font-mono text-[11px] text-slate-400">
+                  <td className="max-w-md truncate px-4 py-2.5 font-mono text-xs text-slate-400">
                     {JSON.stringify(log.metadata)}
                   </td>
                 </tr>

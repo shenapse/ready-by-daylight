@@ -3,6 +3,7 @@ import type { LocalizedText } from '@rbd/catalog';
 import { type CompiledGroup, mutateGroup, mutateKillerGroups, SAFE_SLUG, TEXT_LIMITS } from '@rbd/core';
 import { Plus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
+import { sortKillerSlugs } from '../../../lib/entityOrder';
 import { slugFromName } from '../../../lib/projects';
 import { cleanText, exclusiveWithOf, sameText } from '../../../lib/ruleEditing';
 import { Button, inputClass, Panel } from '../../ui';
@@ -18,7 +19,7 @@ const longHex = (color: string): string => (/^#[0-9a-f]{3}$/i.test(color) ? `#${
 /** Creates a group, or changes how an existing one is described. */
 export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (slug: string) => void }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { ruleset, editing, groupName, killerName } = usePreview();
+  const { ruleset, editing, groupName, killerName, gameLocale } = usePreview();
   const exclusive = group ? exclusiveWithOf(ruleset, group.slug) : [];
   const [name, setName] = useState<LocalizedText>(group?.name ?? '');
   const [slugInput, setSlug] = useState<string | null>(null);
@@ -87,7 +88,7 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
                 className="h-8 w-12 cursor-pointer rounded border border-slate-700 bg-transparent"
               />
             </label>
-            {color ? <Button onClick={() => setColor(null)}>{t('studio.edit.noColor')}</Button> : <span className="text-slate-500">{t('common.none')}</span>}
+            {color ? <Button onClick={() => setColor(null)}>{t('studio.edit.noColor')}</Button> : <span className="text-slate-400">{t('common.none')}</span>}
           </div>
         </div>
       </div>
@@ -117,7 +118,7 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
           <legend className="text-xs font-semibold text-slate-400">{t('studio.edit.initialKillers')}</legend>
           {killers.length > 0 && (
             <ul className="flex flex-wrap gap-1.5">
-              {killers.map((killer) => (
+              {sortKillerSlugs(killers, gameLocale).map((killer) => (
                 <li key={killer} className="inline-flex items-center rounded-lg border border-slate-700 pl-2 text-xs text-slate-200">
                   {killerName(killer)}
                   <RemoveButton label={t('studio.edit.removeMember', { name: killerName(killer) })} onClick={() => setKillers(toggled(killers, killer))} />
@@ -138,7 +139,7 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
 /** Puts killers in a group and takes them out. Joining one leaves the groups that exclude it. */
 export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { ruleset, editing, groupName, killerName } = usePreview();
+  const { ruleset, editing, groupName, killerName, gameLocale } = usePreview();
   if (!editing) return null;
   const name = groupName(group.slug);
   const change = (killer: string, patch: 'add' | 'remove') =>
@@ -149,7 +150,7 @@ export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Ele
   return (
     <div className="space-y-2">
       <ul className="flex flex-wrap gap-1.5">
-        {group.killerSlugs.map((slug) => (
+        {sortKillerSlugs(group.killerSlugs, gameLocale).map((slug) => (
           <li key={slug} className="inline-flex items-center">
             <KillerChip slug={slug} />
             <RemoveButton label={t('studio.edit.removeMember', { name: killerName(slug) })} onClick={() => change(slug, 'remove')} />
@@ -157,7 +158,7 @@ export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Ele
         ))}
       </ul>
       <TargetSelect label={t('studio.edit.addMember')} killers={others} groups={[]} onPick={({ killer }) => killer && change(killer, 'add')} />
-      {exclusiveWithOf(ruleset, group.slug).length > 0 && <p className="text-[11px] text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
+      {exclusiveWithOf(ruleset, group.slug).length > 0 && <p className="text-xs text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
     </div>
   );
 }

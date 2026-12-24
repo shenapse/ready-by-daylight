@@ -94,7 +94,7 @@ describe('rule views', () => {
     }
   });
 
-  it('shows the limit a perk falls back to, and "unlimited" only for item caps', () => {
+  it('shows the limit a perk falls back to, and "no limit" only for item caps', () => {
     const withLimits = (limits: Partial<typeof ruleset.baseline.teamConstraints>) => ({
       ...ruleset,
       baseline: {
@@ -107,8 +107,8 @@ describe('rule views', () => {
       withLimits({}),
     );
     const text = render(createElement(RulesetDiffView, { diff, locale: 'en' })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    expect(text).toContain('perk_repetition_overrides.borrowed_time: 2 1');
-    expect(text).toContain('item_type_caps.med_kit: 1 unlimited');
+    expect(text).toContain('Copies of Borrowed Time per team: 2 1');
+    expect(text).toContain('Med-Kit per team: 1 no limit');
   });
 
   it('shows entity restrictions without editing controls', () => {

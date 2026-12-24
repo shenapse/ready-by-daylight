@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { getCatalog } from '@rbd/catalog';
+import { compareNames, getCatalog } from '@rbd/catalog';
 import {
   type ExceptionTarget,
   type MutationScope,
@@ -15,7 +15,7 @@ import {
 } from '@rbd/core';
 import { Ban, Check, UserPlus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { GENERAL_RULE_CATEGORIES } from '../../../lib/ruleCategories';
+import { DEFAULT_RULE_CATEGORY, GENERAL_RULE_CATEGORIES } from '../../../lib/ruleCategories';
 import { authoredVerdict, poolPatch, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
 import { Badge, Button, Panel } from '../../ui';
 import { usePreview } from '../context';
@@ -222,7 +222,7 @@ export function EntityRulesEditor({ category, slug }: { category: RuledCategory;
             ))}
             {listed
               .map(({ killerSlug }) => killerSlug)
-              .sort((a, b) => killerName(a).localeCompare(killerName(b), gameLocale))
+              .sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale))
               .map((killerSlug) => (
                 <EntityScopeRow key={killerSlug} scope={{ kind: 'killer', killerSlug }} category={category} slug={slug} />
               ))}
@@ -256,7 +256,7 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
   const scopeLabel = useScopeLabel();
   const edits = useRuleEdits();
   const categories = scope.kind === 'general' ? GENERAL_RULE_CATEGORIES : RULE_CATEGORIES;
-  const [category, setCategory] = useState<RuleCategory>('survivor_perks');
+  const [category, setCategory] = useState<RuleCategory>(DEFAULT_RULE_CATEGORY);
   const [picked, setPicked] = useState<string | null>(null);
   if (!editing) return null;
   const rules = rulesOfScope(ruleset, scope);
@@ -289,7 +289,7 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
         {picked && <EntityScopeRow scope={scope} category={category} slug={picked} showEntity />}
         <RuleListEditor key={category} scope={scope} category={category} />
       </div>
-      {blocks.length === 0 && <p className="text-xs text-slate-500">{t('studio.noOwnRules')}</p>}
+      {blocks.length === 0 && <p className="text-xs text-slate-400">{t('studio.noOwnRules')}</p>}
       {blocks.length > 0 && (
         <dl className="space-y-3 text-xs">
           {blocks.map(({ id, block }) => (
@@ -297,7 +297,7 @@ export function ScopeRulesEditor({ scope }: { scope: MutationScope }): React.JSX
               <dt className="font-semibold text-slate-300">{categoryLabel(t, id)}</dt>
               {block.list === 'whitelist' && (
                 <dd className="space-y-1.5">
-                  <p className="text-[11px] text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
+                  <p className="text-xs text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {block.whitelist.map((slug) => (
                       <span key={slug} className="inline-flex items-center">

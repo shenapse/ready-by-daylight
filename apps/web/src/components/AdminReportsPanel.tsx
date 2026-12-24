@@ -4,11 +4,14 @@ import { CheckCircle2, ExternalLink, Flag, Loader2, XCircle } from 'lucide-react
 import { useI18n } from '../i18n';
 import { getAdminReports, updateAdminReport } from '../lib/api';
 import { useApp } from '../lib/context';
+import { useErrorMessage } from '../lib/eligibility';
 import type { AbuseReportStatus, AdminAbuseReportItem } from '../lib/types';
+import { SELECTED_TAB } from './ui';
 
 export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.Element {
   const { t } = useI18n();
   const { showToast } = useApp();
+  const errorMessage = useErrorMessage();
 
   const [statusFilter, setStatusFilter] = useState<'all' | AbuseReportStatus>('open');
   const [reports, setReports] = useState<AdminAbuseReportItem[]>([]);
@@ -21,11 +24,11 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
     try {
       setReports(await getAdminReports(statusFilter === 'all' ? undefined : statusFilter));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load reports.', 'error');
+      showToast(errorMessage(err, t('common.loadFailed')), 'error');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, showToast]);
+  }, [statusFilter, showToast, errorMessage, t]);
 
   useEffect(() => {
     void load();
@@ -38,7 +41,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
       showToast(t('admin.reports.updated'), 'success');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update report.', 'error');
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
       setBusyId(null);
     }
@@ -52,13 +55,13 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
             key={st}
             type="button"
             onClick={() => setStatusFilter(st)}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize ${
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
               statusFilter === st
-                ? 'border-rose-500 bg-rose-600 text-white'
+                ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300'
             }`}
           >
-            {st}
+            {st === 'all' ? t('common.all') : t(`admin.reports.status.${st}`)}
           </button>
         ))}
       </div>
@@ -82,16 +85,16 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Flag className="h-4 w-4 text-rose-400" />
-                    <span className="rounded bg-rose-950/60 px-2 py-0.5 text-[11px] font-bold uppercase text-rose-200">
+                    <Flag className="h-4 w-4 text-amber-400" />
+                    <span className="rounded bg-amber-950/60 px-2 py-0.5 text-xs font-bold uppercase text-amber-200">
                       {t(`report.reason.${rep.reasonCategory}`)}
                     </span>
                     <span className="font-mono text-xs text-sky-300">{rep.targetLabel}</span>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
-                      {rep.targetType}
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-semibold uppercase text-slate-300">
+                      {t(`admin.reports.target.${rep.targetType}`)}
                     </span>
                     <span
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      className={`rounded px-2 py-0.5 text-xs font-bold uppercase ${
                         rep.status === 'resolved'
                           ? 'bg-emerald-950/70 text-emerald-300'
                           : rep.status === 'dismissed'
@@ -99,12 +102,12 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                             : 'bg-amber-950/70 text-amber-300'
                       }`}
                     >
-                      {rep.status}
+                      {t(`admin.reports.status.${rep.status}`)}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-slate-400">
                     {new Date(rep.createdAt).toLocaleString()}
-                    {rep.reporterUsername ? ` · @${rep.reporterUsername}` : ' · anonymous'}
+                    {rep.reporterUsername ? ` · @${rep.reporterUsername}` : ` · ${t('admin.reports.anonymous')}`}
                   </p>
                 </div>
 
@@ -128,7 +131,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
 
               {rep.resolutionNote && (
                 <p className="text-xs text-slate-400">
-                  Note ({rep.resolverUsername ?? 'admin'}): {rep.resolutionNote}
+                  {t('admin.reports.note', { name: rep.resolverUsername ?? t('admin.role.admin') })} {rep.resolutionNote}
                 </p>
               )}
 
@@ -139,7 +142,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                     value={noteById[rep.id] ?? ''}
                     onChange={(e) => setNoteById((prev) => ({ ...prev, [rep.id]: e.target.value }))}
                     placeholder={t('admin.reports.notePlaceholder')}
-                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                   />
                   <div className="flex gap-2">
                     <button

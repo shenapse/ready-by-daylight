@@ -11,6 +11,7 @@ import {
   type BalancingFileMap,
   type HotfixOverlay,
   unpackBundleZip,
+  withCurrentPerks,
 } from '@rbd/core';
 import type { LocalizedText } from '@rbd/catalog';
 import { randomToken, sha256Hex } from './crypto.js';
@@ -84,7 +85,7 @@ export async function loadEphemeralCompiled(
 ): Promise<CompiledRuleset> {
   const object = await storage.get(event.compiled_ir_r2_key);
   if (!object) throw new ApiError(500, 'storage_error', 'The stored event data is missing');
-  return object.json<CompiledRuleset>();
+  return withCurrentPerks(await object.json<CompiledRuleset>());
 }
 
 export async function loadEphemeralSourceZip(

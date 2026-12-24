@@ -36,7 +36,7 @@ export function RuleListEditor({ scope, category }: { scope: MutationScope; cate
   const current = ruleListState(block);
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
         <Button icon={ListChecks} aria-expanded={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, category)}`} onClick={() => setOpen(!open)}>
           {t('studio.edit.list.open')}
@@ -100,7 +100,7 @@ export function MapListEditor({ killer }: { killer?: Pick<CompiledKiller, 'kille
   const current = killer ? mapListState(killer.mapList) : poolMapListState(ruleset);
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
         <Button icon={ListChecks} aria-expanded={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, 'maps')}`} onClick={() => setOpen(!open)}>
           {t('studio.edit.list.open')}
@@ -201,7 +201,7 @@ function ListForm({
         value={next.list ?? 'none'}
         onChange={(mode) => setNext(convertRuleList(current, mode === 'none' ? null : mode, universe))}
       />
-      <p className="text-[11px] text-slate-400">{about(next.list ?? 'none')}</p>
+      <p className="text-xs text-slate-400">{about(next.list ?? 'none')}</p>
       {next.list !== null && (
         <>
           <div className="flex flex-wrap gap-1.5">

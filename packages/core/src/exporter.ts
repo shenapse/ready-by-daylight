@@ -1,21 +1,23 @@
 import {
+  compareNames,
   type GameCatalog,
   getCatalog,
   type LocalizedText,
   resolveEntityName,
   resolveLocalizedText,
 } from '@rbd/catalog';
-import type {
-  AnyRuleset,
-  CompiledKiller,
-  EffectiveRules,
-  EffectiveTeamConstraints,
-  PoolCategory,
-  RuleBlock,
-  RuleCategory,
-  RuleException,
-  ScopeRules,
-  TeamConstraintValues,
+import {
+  type AnyRuleset,
+  type CompiledKiller,
+  type EffectiveRules,
+  type EffectiveTeamConstraints,
+  type PoolCategory,
+  RULE_CATEGORIES,
+  type RuleBlock,
+  type RuleCategory,
+  type RuleException,
+  type ScopeRules,
+  type TeamConstraintValues,
 } from './types.js';
 import { comboKey, lookup } from './util.js';
 
@@ -230,7 +232,7 @@ class RulebookWriter {
     this.#list(labels.excludedChapters, this.#nameList('chapters', pool.excludeChapters));
     const { disabled } = pool;
     this.#list(labels.unavailable, [
-      ...this.#nameList('killers', disabled.killers),
+      ...this.#killerNames(disabled.killers),
       ...this.#nameList('perks', disabled.perks),
       ...this.#nameList('items', disabled.items),
       ...this.#nameList('addons', disabled.addons),
@@ -243,7 +245,7 @@ class RulebookWriter {
     }
     const { included } = pool;
     this.#list(labels.adopted, [
-      ...this.#nameList('killers', included.killers),
+      ...this.#killerNames(included.killers),
       ...this.#nameList('perks', included.perks),
       ...this.#nameList('items', included.items),
       ...this.#nameList('addons', included.addons),
@@ -259,7 +261,7 @@ class RulebookWriter {
     for (const group of groups) {
       this.#heading(3, this.#inline(this.#text(group.name)));
       this.#paragraph(group.notes);
-      this.#list(labels.groupKillers, this.#nameList('killers', group.killerSlugs));
+      this.#list(labels.groupKillers, this.#killerNames(group.killerSlugs));
       this.#scope({ ...group, notes: undefined });
     }
   }
@@ -269,11 +271,9 @@ class RulebookWriter {
     const playable = killers.filter((killer) => killer.status === 'allowed');
     const blocked = killers.filter((killer) => killer.status === 'banned');
     this.#heading(2, this.#labels.killers);
-    this.#list(
-      this.#labels.disabledKillers,
-      this.#nameList('killers', blocked.map((killer) => killer.killerSlug)),
-    );
-    for (const killer of playable) this.#killer(killer);
+    this.#list(this.#labels.disabledKillers, this.#killerNames(blocked.map((killer) => killer.killerSlug)));
+    const name = (killer: CompiledKiller) => this.#names('killers', [killer.killerSlug]);
+    for (const killer of playable.sort((a, b) => compareNames(name(a), name(b), this.locale))) this.#killer(killer);
   }
 
   #killer(killer: CompiledKiller): void {
@@ -292,7 +292,7 @@ class RulebookWriter {
     if (killer.antiFacecampPermitted) this.#lines.push(`- ${labels.antiFacecamp}`);
 
     this.#shorterList('killer_power_addons', killer.rules.killer_power_addons);
-    for (const category of Object.keys(killer.rules) as RuleCategory[]) {
+    for (const category of RULE_CATEGORIES) {
       if (category === 'killer_power_addons') continue;
       if (baseline) this.#changes(category, baseline.rules[category], killer.rules[category]);
       else this.#shorterList(category, killer.rules[category]);
@@ -320,8 +320,9 @@ class RulebookWriter {
   #scope(scope: ScopeRules): void {
     this.#paragraph(scope.notes);
     if (scope.teamConstraints) this.#constraints(scope.teamConstraints);
-    for (const [category, block] of Object.entries(scope.rules) as [RuleCategory, RuleBlock][]) {
-      this.#block(category, block);
+    for (const category of RULE_CATEGORIES) {
+      const block = scope.rules[category];
+      if (block) this.#block(category, block);
     }
     const combos = (list: ScopeRules['survivorCombos']) =>
       list.map(({ perks, except }) => `${this.#nameList('perks', perks).join(' + ')}${this.#except(except)}`);
@@ -351,7 +352,10 @@ class RulebookWriter {
     } else if (block.list === 'blacklist') {
       this.#list(
         labels.banned(what),
-        block.blacklist.map(({ slug, except }) => `${this.#entityNames(category, [slug])}${this.#except(except)}`),
+        block.blacklist
+          .map(({ slug, except }) => ({ name: this.#entityNames(category, [slug]), except }))
+          .sort((a, b) => (category.endsWith('perks') ? compareNames(a.name, b.name, this.locale) : 0))
+          .map(({ name, except }) => `${name}${this.#except(except)}`),
       );
     }
   }
@@ -439,6 +443,10 @@ class RulebookWriter {
     });
   }
 
+  #killerNames(slugs: readonly string[]): string[] {
+    return this.#nameList('killers', slugs).sort((a, b) => compareNames(a, b, this.locale));
+  }
+
   #names(type: NameType, slugs: readonly string[]): string {
     return this.#nameList(type, slugs).join(this.#labels.separator);
   }
@@ -451,7 +459,10 @@ class RulebookWriter {
         : category.endsWith('offerings')
           ? 'offerings'
           : 'items';
-    return this.#names(type, slugs);
+    if (type !== 'perks') return this.#names(type, slugs);
+    return this.#nameList(type, slugs)
+      .sort((a, b) => compareNames(a, b, this.locale))
+      .join(this.#labels.separator);
   }
 
   // --- Output ----------------------------------------------------------------

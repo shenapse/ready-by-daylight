@@ -10,18 +10,26 @@ export const ENTITY_VIEW_STORAGE_KEYS = {
 } as const;
 export type EntityViewArea = keyof typeof ENTITY_VIEW_STORAGE_KEYS;
 
+/** Tailwind's `sm`: narrower screens show one named rule per row, which makes long lists endless. */
+const NARROW_SCREEN = '(max-width: 639px)';
+
+function defaultView(area: EntityViewArea): EntityView {
+  return area === 'explorer' && globalThis.window?.matchMedia?.(NARROW_SCREEN).matches ? 'icons' : 'detailed';
+}
+
 const views = new Map<EntityViewArea, EntityView>();
 const listeners = new Set<() => void>();
 
 export function getEntityView(area: EntityViewArea): EntityView {
   let view = views.get(area);
   if (!view) {
+    let saved: string | null = null;
     try {
-      const saved = window.localStorage.getItem(ENTITY_VIEW_STORAGE_KEYS[area]);
-      view = saved === 'icons' ? 'icons' : 'detailed';
+      saved = window.localStorage.getItem(ENTITY_VIEW_STORAGE_KEYS[area]);
     } catch {
-      view = 'detailed';
+      // Storage may be blocked.
     }
+    view = saved === 'icons' || saved === 'detailed' ? saved : defaultView(area);
     views.set(area, view);
   }
   return view;

@@ -55,7 +55,7 @@ export function LoadoutTray({
                     : 'border-dashed border-slate-700 bg-[#0c101b] hover:bg-[#121828]'
               } ${content ? 'sm:pr-7' : ''} ${isActive ? 'ring-2 ring-white' : ''}`}
             >
-              <span className="relative shrink-0">
+              <span className={`relative shrink-0 ${content ? '' : 'max-sm:hidden'}`}>
                 {content ? (
                   <EntityIcon
                     category={content.category}
@@ -68,7 +68,7 @@ export function LoadoutTray({
                     className="h-9 w-9"
                   />
                 ) : (
-                  <span className="flex h-9 w-6 items-center justify-center text-slate-500">
+                  <span className="flex h-9 w-6 items-center justify-center text-slate-400">
                     <Plus className="h-4 w-4" />
                   </span>
                 )}
@@ -80,11 +80,13 @@ export function LoadoutTray({
               </span>
               {/* Phones (in either orientation) only have room for the icon of a filled slot. */}
               <span className={`min-w-0 flex-1 ${content ? 'max-sm:sr-only short:sr-only' : ''}`}>
-                <span className="block text-[10px] font-semibold leading-tight text-slate-400">
+                <span
+                  className={`block text-xs font-semibold leading-tight text-slate-400 ${content ? '' : 'max-sm:text-center'}`}
+                >
                   {label}
                 </span>
                 {content && (
-                  <span className="line-clamp-2 text-[11px] font-semibold leading-tight text-slate-100">
+                  <span className="line-clamp-2 text-xs font-semibold leading-tight text-slate-100">
                     {content.name}
                   </span>
                 )}

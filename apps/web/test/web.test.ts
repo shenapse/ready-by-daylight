@@ -13,12 +13,14 @@ import {
 import {
   buildBalancingContext,
   createInitialBuild,
+  defaultKillerSlug,
   getDemoRuleset,
   getEntityRuleStatus,
   describeViolationSource,
   getSlotViolations,
   localizeViolation,
   normalizeBuild,
+  replaceDefaultKiller,
   switchBuildMode,
   uint8ArrayToBase64,
 } from '../src/lib/buildState.js';
@@ -55,6 +57,41 @@ describe('@rbd/web i18n helpers', () => {
 });
 
 describe('@rbd/web build state helpers', () => {
+  it('starts with a Killer that the rules allow, without touching a build in progress', () => {
+    const demo = getDemoRuleset();
+    const trapper = demo.killers.the_trapper!;
+    const ruleset = { ...demo, killers: { ...demo.killers, the_trapper: { ...trapper, status: 'banned' as const } } };
+    expect(defaultKillerSlug(null)).toBe('the_trapper');
+    const allowed = defaultKillerSlug(ruleset);
+    expect(allowed).not.toBe('the_trapper');
+    expect(getEntityRuleStatus(ruleset, 'killers', allowed).status).toBe('allowed');
+
+    const fresh = createInitialBuild('solo_killer');
+    expect(replaceDefaultKiller(fresh, 'the_trapper', ruleset)).toMatchObject({ killer: { killerSlug: allowed } });
+    expect(replaceDefaultKiller(fresh, 'the_trapper', demo)).toBe(fresh);
+    if (fresh.mode !== 'solo_killer') throw new Error('expected solo_killer');
+    const started = { ...fresh, killer: { ...fresh.killer, perks: ['corrupt_intervention', null, null, null] } };
+    expect(replaceDefaultKiller(started as typeof fresh, 'the_trapper', ruleset)).toBe(started);
+  });
+
+  it('opens a saved build with the current slugs of renamed perks', () => {
+    const build = createInitialBuild('solo_killer');
+    if (build.mode !== 'solo_killer') throw new Error('expected solo_killer');
+    build.killer.perks = ['batteries_included', 'eruption', null, null];
+    expect(normalizeBuild(build)).toMatchObject({ killer: { perks: ['gaining_steam', 'eruption', null, null] } });
+  });
+
+  it('names the event and its edition on the sheet without internal IDs', () => {
+    const t = (key: string, params?: Record<string, string | number>) => formatMessage('ja', key, params);
+    const context = buildBalancingContext(
+      { kind: 'event', eventId: 'abc123', eventName: { en: 'Cup', ja: 'カップ' }, revision: 3 } as Parameters<typeof buildBalancingContext>[0],
+      getDemoRuleset(),
+      'ja',
+      t,
+    );
+    expect(context).toMatchObject({ orgName: '一時イベント', rulesetName: 'カップ', versionTag: '第 3 版' });
+  });
+
   it('switches build modes while preserving existing killer and survivor slots', () => {
     const soloKiller = createInitialBuild('solo_killer');
     if (soloKiller.mode !== 'solo_killer') throw new Error('expected solo_killer');
@@ -204,7 +241,7 @@ describe('@rbd/web build state helpers', () => {
 
   it('builds balancing context metadata for Build Sheet PNG export', () => {
     const demo = getDemoRuleset();
-    expect(buildBalancingContext({ kind: 'unrestricted' }, null, 'en')).toBeNull();
+    expect(buildBalancingContext({ kind: 'unrestricted' }, null, 'en', (key) => key)).toBeNull();
     const ctx = buildBalancingContext(
       {
         kind: 'public',
@@ -218,6 +255,7 @@ describe('@rbd/web build state helpers', () => {
       },
       demo,
       'ja',
+      (key) => key,
     );
     expect(ctx).toEqual({
       orgSlug: 'dbd-league',

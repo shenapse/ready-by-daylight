@@ -1,6 +1,7 @@
 import { type GameCatalog, getCatalog, type Rarity } from '@rbd/catalog';
 import { type EntityKind, entitiesOf, entityPool } from './entities.js';
 import { killerMapList } from './map-list.js';
+import { currentHotfix } from './renamed-perks.js';
 import { CATALOG_FILE, HOTFIX_FILE } from './paths.js';
 import { hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
 import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind } from './scope.js';
@@ -55,9 +56,10 @@ export const UNRESTRICTED_PERK_REPETITION = 4;
  */
 export function compileRuleset(
   files: BalancingFileMap,
-  { catalog = getCatalog(), hotfix }: CompileOptions = {},
+  { catalog = getCatalog(), hotfix: overlay }: CompileOptions = {},
 ): CompileResult {
   const { workspace, diagnostics } = parseWorkspace(files, catalog);
+  const hotfix = overlay && currentHotfix(overlay, catalog);
   if (hotfix) diagnostics.push(...validateHotfix(hotfix, catalog));
   const { manifest, general } = workspace;
   if (hasErrors(diagnostics) || !manifest || !general) {

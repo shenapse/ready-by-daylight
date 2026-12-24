@@ -17,7 +17,7 @@ const STATUS_BADGE: Record<RuleStatus, string> = {
 export function StatusBadge({ status }: { status: RuleStatus }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <span className={`whitespace-nowrap rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${STATUS_BADGE[status]}`}>
+    <span className={`whitespace-nowrap rounded px-2 py-0.5 font-mono text-xs font-bold uppercase ${STATUS_BADGE[status]}`}>
       {t(`review.status.${status}`)}
     </span>
   );
@@ -53,17 +53,17 @@ export function RuleChecks({
   if (status === 'out_of_pool') {
     return <span className="text-slate-400">{provenance?.reason ?? t('review.cause.out_of_pool')}</span>;
   }
-  if (checks.length === 0) return <span className="text-slate-500">{t('manage.noRestrictions')}</span>;
+  if (checks.length === 0) return <span className="text-slate-400">{t('manage.noRestrictions')}</span>;
   return (
     <ul className="space-y-1">
       {checks.map((check, index) => (
         <li key={index} className="flex flex-wrap items-center gap-1.5">
-          <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${OUTCOME_BADGE[check.outcome]}`}>
+          <span className={`rounded border px-1.5 py-0.5 font-mono text-xs ${OUTCOME_BADGE[check.outcome]}`}>
             {t(`manage.outcome.${check.outcome}`)}
           </span>
-          <span className="wrap-anywhere font-mono text-[11px] text-slate-300">{checkText(check)}</span>
-          {check.reason && check.kind !== 'pool' && <span className="text-[11px] text-slate-500">— {check.reason}</span>}
-          {check.kind === 'hotfix' && <span className="text-[11px] text-fuchsia-300">{t('manage.hotfixFixed')}</span>}
+          <span className="wrap-anywhere font-mono text-xs text-slate-300">{checkText(check)}</span>
+          {check.reason && check.kind !== 'pool' && <span className="text-xs text-slate-400">— {check.reason}</span>}
+          {check.kind === 'hotfix' && <span className="text-xs text-fuchsia-300">{t('manage.hotfixFixed')}</span>}
         </li>
       ))}
     </ul>
