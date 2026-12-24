@@ -246,6 +246,16 @@ describe('Remote MCP endpoint', () => {
     });
   });
 
+  it('stores no version for a deletion that is not confirmed', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: bundle() });
+    const mcp = agent((await createToken(owner, 'edit')).token);
+    await mcp.tool('mutate_group', { action: 'create', groupSlug: 'stealth', addKillers: ['the_wraith'] });
+    expect((await mcp.tool('mutate_group_delete', { groupSlug: 'stealth' })).value).toMatchObject({ deleted: false, wouldDelete: { killers: ['the_wraith'] } });
+    expect(await projectOf(owner)).toMatchObject({ revision: 2 });
+    expect((await mcp.tool('mutate_group_delete', { groupSlug: 'stealth', confirm: true })).value).toMatchObject({ ok: true, revision: 3 });
+  });
+
   it('keeps unpublished work when other files are published directly', async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });

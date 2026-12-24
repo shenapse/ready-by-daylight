@@ -156,6 +156,7 @@ export function workspaceStatus(snapshot: WorkspaceSnapshot) {
         untilDate: ruleset.pool.untilDate,
         excludeChapters: ruleset.pool.excludeChapters,
         disabled: ruleset.pool.disabled,
+        included: ruleset.pool.included,
         /** A blacklist repeats `disabled.maps`; a whitelist names the only maps the pool can have. */
         mapList: compiledPoolMapList(ruleset.pool) ?? null,
         outOfPoolCounts: Object.fromEntries(
