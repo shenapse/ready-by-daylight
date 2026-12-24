@@ -127,6 +127,23 @@ export function Badge({
   );
 }
 
+const STATE_TONES = {
+  neutral: 'text-slate-300',
+  good: 'text-emerald-300',
+  warning: 'text-amber-300',
+  bad: 'text-rose-300',
+} as const;
+
+/** How something is now. It has neither border nor background, so that it cannot be taken for a button. */
+export function StateText({ tone = 'neutral', icon: Icon, children }: { tone?: keyof typeof STATE_TONES; icon: LucideIcon; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <span className={`inline-flex items-center gap-1.5 py-1 text-xs font-semibold ${STATE_TONES[tone]}`}>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
 export function Loading({ label }: { label: string }): React.JSX.Element {
   return (
     <p className="flex items-center gap-2 py-6 text-xs text-slate-400">

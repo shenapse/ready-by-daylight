@@ -18,12 +18,13 @@ import {
   type RuleListState,
   sameRuleList,
 } from '../../../lib/ruleEditing';
-import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
+import { type ConfirmEffect, EffectList, useConfirm } from '../../ConfirmDialog';
 import { Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, Segmented } from '../parts';
 import { useNameList } from './confirmed';
-import { EntityPicker, RemoveButton, useScopeLabel } from './fields';
+import { AddPicker } from './AddPicker';
+import { RemoveButton, useScopeLabel } from './fields';
 import { usePendingInput } from './pending';
 
 type Mode = RuleListKind | 'none';
@@ -46,7 +47,7 @@ export function RuleListEditor({ scope, category }: { scope: MutationScope; cate
         <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
         {/* Only the form's own buttons close it, so that prepared changes are not lost by a second click. */}
         <Button icon={ListChecks} aria-expanded={open} disabled={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, category)}`} onClick={() => setOpen(true)}>
-          {t('studio.edit.list.open')}
+          {t('studio.edit.list.open')}…
         </Button>
       </div>
       {/* Starts over once the list changed, for example by undoing. */}
@@ -78,7 +79,6 @@ export function RuleListForm({
   return (
     <ListForm
       category={category}
-      killerSlug={scope.kind === 'killer' ? scope.killerSlug : undefined}
       current={current}
       block={block}
       universe={listableSlugs(ruleset, editing.catalog, scope, category)}
@@ -111,7 +111,7 @@ export function MapListEditor({ killer }: { killer?: Pick<CompiledKiller, 'kille
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>{t('studio.edit.list.current', { mode: t(`studio.edit.list.mode.${current.list ?? 'none'}`) })}</span>
         <Button icon={ListChecks} aria-expanded={open} disabled={open} aria-label={`${t('studio.edit.list.open')}: ${categoryLabel(t, 'maps')}`} onClick={() => setOpen(true)}>
-          {t('studio.edit.list.open')}
+          {t('studio.edit.list.open')}…
         </Button>
       </div>
       {open && <MapListForm key={JSON.stringify(current)} owner={owner} killerSlug={killer?.killerSlug} current={current} scopeName={killer ? killerName(killer.killerSlug) : t('studio.edit.pool')} onClose={() => setOpen(false)} />}
@@ -162,7 +162,6 @@ export function MapListForm({
 
 function ListForm({
   category,
-  killerSlug,
   scopeName,
   current,
   block,
@@ -175,8 +174,6 @@ function ListForm({
   onApply,
 }: {
   category: RuledCategory;
-  /** Limits power add-ons to one killer. */
-  killerSlug?: string;
   /** The file the list belongs to. */
   scopeName: string;
   current: RuleListState;
@@ -236,11 +233,12 @@ function ListForm({
             <Button onClick={() => setNext({ ...next, slugs: [...new Set([...next.slugs, ...universe])] })}>{t('studio.edit.list.all')}</Button>
             <Button onClick={() => setNext({ ...next, slugs: [] })}>{t('studio.edit.list.empty')}</Button>
           </div>
-          <EntityPicker
+          <AddPicker
+            label={t('studio.edit.list.add')}
             category={category}
-            killerSlug={killerSlug}
-            exclude={next.slugs}
-            onPick={(slug) => setNext({ ...next, slugs: [...next.slugs, slug] })}
+            slugs={universe.filter((slug) => !next.slugs.includes(slug))}
+            note={t('studio.edit.list.trial')}
+            onAdd={(slugs) => setNext({ ...next, slugs: [...next.slugs, ...slugs] })}
           />
           <p className="font-semibold text-slate-300">{t('studio.edit.list.entries', { count: next.slugs.length })}</p>
           {next.slugs.length > 0 && (
@@ -262,11 +260,7 @@ function ListForm({
       {changed && (
         <Notice title={t('studio.edit.list.preview')}>
           {banned.length + lifted.length === 0 && <p>{t('studio.edit.list.noEffect')}</p>}
-          {effects.map(({ text, tone }) => (
-            <p key={tone} className={tone === 'bad' ? 'text-rose-200' : 'text-emerald-200'}>
-              {text}
-            </p>
-          ))}
+          <EffectList effects={effects} />
           {keptExceptions > 0 && <p>{t('studio.edit.list.kept', { count: keptExceptions })}</p>}
           {endedExceptions > 0 && <p>{t('studio.edit.list.ended', { count: endedExceptions })}</p>}
           <p className="text-slate-300">{others}</p>

@@ -29,9 +29,11 @@ export interface ProjectDraft {
   revision: number;
   /** Every edit with the files it led to, oldest first. */
   steps: readonly (DraftEdit & { files: BalancingFileMap })[];
+  /** Edits taken back since the last new one; the last of them can be done again first. */
+  undone: readonly DraftEdit[];
 }
 
-export const createDraft = (base: BalancingFileMap, revision: number): ProjectDraft => ({ base, revision, steps: [] });
+export const createDraft = (base: BalancingFileMap, revision: number): ProjectDraft => ({ base, revision, steps: [], undone: [] });
 
 export const draftFiles = ({ base, steps }: ProjectDraft): BalancingFileMap => steps.at(-1)?.files ?? base;
 
@@ -49,10 +51,20 @@ export const isDirty = (draft: ProjectDraft | null): draft is ProjectDraft =>
 export function applyEdit(draft: ProjectDraft, { label, mutate }: DraftEdit): ProjectDraft {
   const before = draftFiles(draft);
   const files = mutate(before);
-  return sameFiles(before, files) ? draft : { ...draft, steps: [...draft.steps, { label, mutate, files }] };
+  return sameFiles(before, files) ? draft : { ...draft, steps: [...draft.steps, { label, mutate, files }], undone: [] };
 }
 
-export const undoEdit = (draft: ProjectDraft): ProjectDraft => ({ ...draft, steps: draft.steps.slice(0, -1) });
+export const undoEdit = (draft: ProjectDraft): ProjectDraft => ({
+  ...draft,
+  steps: draft.steps.slice(0, -1),
+  undone: [...draft.undone, ...draft.steps.slice(-1)],
+});
+
+/** Does the edit that was undone last once more. Errors of the mutation pass through. */
+export function redoEdit(draft: ProjectDraft): ProjectDraft {
+  const edit = draft.undone.at(-1);
+  return edit ? { ...applyEdit(draft, edit), undone: draft.undone.slice(0, -1) } : draft;
+}
 
 export interface RebasedDraft {
   draft: ProjectDraft;
@@ -72,6 +84,13 @@ export function rebaseDraft(draft: ProjectDraft, base: BalancingFileMap, revisio
     }
   }
   return { draft: next, failed };
+}
+
+/** The draft as if some of its edits had never been made; `null` when a later one builds on them. */
+export function withoutEdits(draft: ProjectDraft, dropped: ReadonlySet<number>): ProjectDraft | null {
+  const steps = draft.steps.filter((_, index) => !dropped.has(index));
+  const { draft: next, failed } = rebaseDraft({ ...draft, steps }, draft.base, draft.revision);
+  return failed.length > 0 ? null : { ...next, undone: draft.steps.filter((_, index) => dropped.has(index)).reverse() };
 }
 
 // --- What the preview shows of a draft --------------------------------------------

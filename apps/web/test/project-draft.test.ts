@@ -15,6 +15,7 @@ import {
   mutatePoolCutoff,
   mutatePoolEntries,
   mutateRuleException,
+  mutateRuleList,
   mutateTeamConstraints,
   RULE_CATEGORIES,
 } from '@rbd/core';
@@ -22,6 +23,7 @@ import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { EditBar } from '../src/components/preview/edit/EditBar.js';
 import { closesForms, createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
+import { type DraftChange, draftChanges, takeBackChange } from '../src/lib/draftChanges.js';
 import {
   applyEdit,
   compileDraft,
@@ -33,6 +35,7 @@ import {
   isDirty,
   type ProjectDraft,
   rebaseDraft,
+  redoEdit,
   undoEdit,
 } from '../src/lib/projectDraft.js';
 import { GENERAL_ONLY, parsePreviewSearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch, RULED_CATEGORIES } from '../src/lib/projectPreview.js';
@@ -54,8 +57,10 @@ import {
   listableSlugs,
   mapListState,
   poolMapListEdit,
+  poolEntry,
   poolMapListState,
   poolPatch,
+  poolPatches,
   poolShifts,
   poolState,
   previewRuleList,
@@ -386,6 +391,105 @@ describe('changes that are asked about first', () => {
   });
 });
 
+describe('what a draft changes', () => {
+  const NURSE = { kind: 'killer', killerSlug: 'the_nurse' } as const;
+  const changed = (...mutations: FileMutation[]) => draftChanges(saved, compile(draftFiles(edit(createDraft(base, 7), ...mutations))));
+  const status = (disabled: true | null): FileMutation => (files) => mutateKillerSettings(files, 'the_nurse', { disabled });
+
+  it('is empty at first, and once an edit was reversed', () => {
+    expect(draftChanges(saved, saved)).toEqual([]);
+    expect(changed(status(true), status(null))).toEqual([]);
+    expect(changed(banPerk(first), unbanPerk(first))).toEqual([]);
+  });
+
+  it('names each entry with its state before and after', () => {
+    expect(changed(banPerk(first))).toEqual([
+      {
+        id: `general|entry:survivor_perks:${first}`,
+        scope: { kind: 'general' },
+        subject: { kind: 'entry', category: 'survivor_perks', slug: first },
+        before: { is: 'state', state: 'none' },
+        after: { is: 'state', state: 'banned' },
+      },
+    ]);
+    expect(changed(status(true))).toMatchObject([{ scope: NURSE, subject: { kind: 'status' }, before: { state: 'allowed' }, after: { state: 'banned' } }]);
+    const exempt: FileMutation = (files) =>
+      mutateRuleException(files, { scope: { kind: 'general' }, category: 'survivor_perks', restriction: { kind: 'blacklist', slug: first }, target: { killer: 'the_nurse' }, action: 'add' });
+    expect(changed(banPerk(first), exempt)).toMatchObject([{ after: { state: 'banned', except: [{ killer: 'the_nurse' }] } }]);
+  });
+
+  it('is one change for a move between groups, for a list of another kind, and for a new group', () => {
+    const [group] = saved.killers.the_nurse!.groupSlugs!;
+    const other = exclusiveWithOf(saved, group!)[0]!;
+    expect(changed((files) => mutateKillerGroups(files, 'the_nurse', { add: [other] }))).toMatchObject([{ scope: NURSE, subject: { kind: 'groups' }, before: { slugs: [group] }, after: { slugs: [other] } }]);
+    const whitelist: FileMutation = (files) => mutateRuleList(files, { scope: NURSE, category: 'survivor_perks', list: 'whitelist', slugs: [first, second] });
+    expect(changed(whitelist).filter(({ subject }) => 'category' in subject && subject.category === 'survivor_perks')).toMatchObject([{ subject: { kind: 'list' }, after: { list: 'whitelist', count: 2 } }]);
+    expect(changed((files) => mutateGroup(files, { groupSlug: 'extra', action: 'create', name: 'Extra' }))).toMatchObject([{ scope: { kind: 'group', groupSlug: 'extra' }, subject: { kind: 'group' }, after: { state: 'created' } }]);
+  });
+
+  it('covers settings, notes, maps, limits and the pool, but not what a cutoff takes along', () => {
+    const kinds = (...mutations: FileMutation[]) => changed(...mutations).map(({ scope, subject }) => `${scope.kind}:${subject.kind}`);
+    expect(kinds((files) => mutateKillerSettings(files, 'the_nurse', { notes: 'New', antiFacecampPermitted: !saved.killers.the_nurse!.antiFacecampPermitted || null }))).toEqual(
+      expect.arrayContaining(['killer:antiFacecamp', 'killer:notes']),
+    );
+    expect(kinds((files) => mutateKillerSettings(files, 'the_wraith', { maps: { blacklist: ['family_residence'] } }))).toHaveLength(1);
+    expect(kinds((files) => mutateTeamConstraints(files, { scope: WRAITH, patch: { itemTypeCaps: { med_kit: 1 } } }))).toEqual(['killer:limit']);
+    expect(kinds((files) => mutatePoolEntries(files, poolPatch('killers', 'the_nurse', 'disable')))).toEqual(['pool:poolEntry']);
+    expect(kinds((files) => mutatePoolCutoff(files, { untilDate: '2016-06-14' }))).toEqual(['pool:untilDate']);
+  });
+
+  describe('taking one change back', () => {
+    const idOf = (perk: string) => `general|entry:survivor_perks:${perk}`;
+
+    it('leaves the other edits, also later ones in the same file', () => {
+      const draft = edit(createDraft(base, 7), banPerk(first), banPerk(second), status(true));
+      const taken = takeBackChange(project, draft, idOf(first))!;
+      expect(taken).toMatchObject({ labels: ['edit 1'], others: 0 });
+      expect(draftFiles(taken.draft)).toEqual(draftFiles(edit(createDraft(base, 7), banPerk(second), status(true))));
+      // It can be done again.
+      expect(draftChanges(saved, compile(draftFiles(redoEdit(taken.draft))))).toHaveLength(3);
+    });
+
+    it('restores a lifted ban with its exceptions and comments', () => {
+      const entry = saved.general.rules.survivor_perks!.blacklist[0]!.slug;
+      const draft = edit(createDraft(base, 7), unbanPerk(entry), banPerk(first));
+      expect(draftFiles(takeBackChange(project, draft, idOf(entry))!.draft)).toEqual(banPerk(first)(base));
+    });
+
+    it('says how many other changes the same edit made', () => {
+      const both: FileMutation = (files) => banPerk(second)(banPerk(first)(files));
+      const taken = takeBackChange(project, edit(createDraft(base, 7), both), idOf(first))!;
+      expect(taken.others).toBe(1);
+      expect(draftFiles(taken.draft)).toEqual(base);
+    });
+
+    it('is refused when a later edit builds on it', () => {
+      const create: FileMutation = (files) => mutateGroup(files, { groupSlug: 'extra', action: 'create', name: 'Extra' });
+      const join: FileMutation = (files) => mutateKillerGroups(files, 'the_nurse', { add: ['extra'] });
+      const draft = edit(createDraft(base, 7), create, join);
+      expect(takeBackChange(project, draft, 'group:extra|group')).toBeNull();
+      expect(takeBackChange(project, draft, 'nothing|of:the:kind')).toBeNull();
+    });
+  });
+
+  it('can be redone after an undo, until there is a new edit', () => {
+    const draft = edit(createDraft(base, 7), banPerk(first), banPerk(second));
+    const undone = undoEdit(undoEdit(draft));
+    expect(draftFiles(redoEdit(undone))).toEqual(draftFiles(edit(createDraft(base, 7), banPerk(first))));
+    expect(draftFiles(redoEdit(redoEdit(undone)))).toEqual(draftFiles(draft));
+    expect(redoEdit(draft)).toBe(draft);
+    expect(edit(undone, status(true)).undone).toEqual([]);
+  });
+
+  it('moves several entries in and out of the pool at once', () => {
+    const [one, two] = ['the_nurse', 'the_wraith'];
+    const off = mutatePoolEntries(base, poolPatches('killers', [one, two].map((slug) => ({ slug: slug!, action: 'disable' }))));
+    for (const slug of [one, two]) expect(poolState(compile(off), 'killers', slug!)).toBe('disabled');
+    const on = mutatePoolEntries(off, poolPatches('killers', [one, two].map((slug) => ({ slug: slug!, action: poolEntry('disabled') }))));
+    expect(draftChanges(saved, compile(on))).toEqual([]);
+  });
+});
+
 describe('input that is not in the draft yet', () => {
   const inputs = (answer: boolean) => {
     const confirm = vi.fn(async () => answer);
@@ -602,7 +706,7 @@ function page(search: PreviewSearch, files = base, blocker: 'github' | null = nu
           comparisonError: null,
           gameLocale: 'en',
           go,
-          editing: blocker ? null : { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key) },
+          editing: blocker ? null : { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), changes: draftChanges(saved, preview.ruleset), takeBack: async () => undefined },
           editBlocker: blocker,
         },
         compareBases: ['saved', 'baseline'],
@@ -637,7 +741,9 @@ describe('the preview in Edit Mode', () => {
     expect(groups).toContain(text('studio.edit.newGroup'));
     expect(groups).toContain(text('studio.edit.groupHeading'));
     const killer = page({ tab: 'killers', killer: 'the_nurse' });
-    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.rarities', 'studio.edit.maps', 'studio.edit.notes', 'studio.edit.banKiller']) expect(killer).toContain(text(key));
+    for (const key of ['studio.edit.antiFacecamp', 'studio.edit.rarities', 'studio.edit.maps', 'studio.edit.notes', 'studio.edit.availability']) expect(killer).toContain(text(key));
+    // General and group rules ban everything on display already: one more ban would change nothing.
+    expect(killer).not.toContain(text('studio.edit.banKiller'));
     for (const category of RULED_CATEGORIES) {
       const slug = (category === 'maps' ? saved.killers.the_nurse!.maps : saved.killers.the_nurse!.rules[category]).allowed[0]!;
       const html = page({ tab: 'equipment', category, entity: slug });
@@ -657,6 +763,30 @@ describe('the preview in Edit Mode', () => {
     const perk = page({ tab: 'equipment', category: 'survivor_perks', entity: 'will_to_live' });
     expect(perk).toContain(text('studio.edit.combo.heading', { name: getCatalog().perks.will_to_live!.names.en! }));
     expect(page({ tab: 'equipment', category: 'survivor_items', entity: 'ranger_med_kit' })).not.toContain(text('studio.edit.combo.note'));
+  });
+
+  it('marks what is not saved next to its rule, also a ban that was lifted', () => {
+    const entry = saved.general.rules.survivor_perks!.blacklist[0]!.slug;
+    const mark = text('studio.edit.unsavedHere', { count: 1 });
+    expect(page({})).not.toContain(mark);
+    const lifted = page({}, unbanPerk(entry)(base));
+    expect(lifted).toContain(mark);
+    expect(lifted).toContain(`${text('studio.edit.takeBack')}: ${text('explorer.tab.general')}: ${escape(entityName(getCatalog(), 'perk', entry))}`);
+    const nurse = page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }));
+    expect(nurse).toContain(mark);
+    expect(nurse).toContain(text('studio.edit.availability.banned'));
+    expect(page({ tab: 'killers', killer: 'the_wraith' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }))).not.toContain(mark);
+  });
+
+  it('tells a state from what changes it', () => {
+    const html = page({ tab: 'killers', killer: 'the_nurse' });
+    const around = (key: string) => html.slice(0, html.indexOf(text(key))).split('<').at(-1)!;
+    const tagBefore = (key: string) => html.slice(0, html.indexOf(`>${text(key)}`));
+    expect(tagBefore('studio.edit.availability.allowed').lastIndexOf('<button')).toBeLessThan(tagBefore('studio.edit.availability.allowed').lastIndexOf('</button>'));
+    expect(around('studio.edit.availability.change')).toContain('span');
+    expect(html).toContain(`${text('studio.edit.availability.change')}…`);
+    // One way to rule a killer out, which then asks how.
+    expect(html).not.toContain(text('studio.edit.poolAction.disable'));
   });
 
   it('keeps killers outside the pool within reach', () => {
@@ -710,7 +840,7 @@ describe('the preview in Edit Mode', () => {
 });
 
 describe('the draft toolbar', () => {
-  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean; errors?: number } = {}) => {
+  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean; errors?: number; changes?: DraftChange[] } = {}) => {
     const draft = edit(createDraft(base, 7), banPerk(first));
     const controller: DraftController = {
       draft,
@@ -724,6 +854,8 @@ describe('the draft toolbar', () => {
       dismissNotice: nothing,
       apply: () => true,
       undo: nothing,
+      redo: nothing,
+      takeBack: async () => undefined,
       discard: nothing,
       save: async () => undefined,
       rebase: async () => undefined,
@@ -734,7 +866,7 @@ describe('the draft toolbar', () => {
       createElement(I18nProvider, null, createElement(EditBar, { controller, fileName: 'my-cup', editing: true, editable: true, onEdit: nothing, ...props })),
     );
   };
-  const saveButton = (html: string) => html.slice(0, html.indexOf(text('studio.edit.save'))).split('<button').at(-1)!;
+  const saveButton = (html: string) => html.slice(0, html.indexOf(text('studio.edit.review'))).split('<button').at(-1)!;
 
   it('counts the changes, and saves only when there are any', () => {
     const html = bar({});
@@ -743,7 +875,20 @@ describe('the draft toolbar', () => {
     expect(saveButton(html)).not.toContain('disabled=""');
     const clean = bar({ draft: createDraft(base, 7), dirty: false });
     expect(clean).toContain(text('studio.edit.clean'));
-    expect(saveButton(clean)).toContain('disabled=""');
+    // Nothing to save, undo or discard: the bar only says so.
+    for (const key of ['studio.edit.review', 'studio.edit.undo', 'studio.edit.discard']) expect(clean).not.toContain(text(key));
+  });
+
+  it('counts what differs, not how many edits it took, unless the draft has errors', () => {
+    const draft = edit(createDraft(base, 7), banPerk(first), unbanPerk(first), banPerk(second));
+    const changes = draftChanges(saved, compile(draftFiles(draft)));
+    expect(bar({ draft }, { changes })).toContain(text('studio.edit.unsaved', { count: 1 }));
+    expect(bar({ draft }, { changes, errors: 1 })).toContain(text('studio.edit.unsaved', { count: 3 }));
+  });
+
+  it('offers to redo only what was undone', () => {
+    expect(bar({})).not.toContain(text('studio.edit.redo'));
+    expect(bar({ draft: undoEdit(edit(createDraft(base, 7), banPerk(first))), dirty: false })).toContain(text('studio.edit.redo'));
   });
 
   it('holds back the save while somebody else has changed the project, and offers what to do', () => {
@@ -772,6 +917,6 @@ describe('the draft toolbar', () => {
     expect(bar({ dirty: false }, { editing: false })).toBe('');
     const refused = bar({}, { editing: false, editable: false });
     expect(refused).toContain(text('studio.edit.download'));
-    expect(refused).not.toContain(text('studio.edit.save'));
+    expect(refused).not.toContain(text('studio.edit.review'));
   });
 });

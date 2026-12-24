@@ -3,10 +3,13 @@ import { ITEM_TYPES } from '@rbd/catalog';
 import { type MutationScope, mutateTeamConstraints } from '@rbd/core';
 import { AlertTriangle } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { authoredLimit, broaderLimit, limitPatch, rulesOfScope, type TeamLimit } from '../../../lib/ruleEditing';
+import { sameScope } from '../../../lib/draftChanges';
+import { authoredLimit, broaderLimit, limitPatch, listableSlugs, rulesOfScope, type TeamLimit } from '../../../lib/ruleEditing';
 import { usePreview } from '../context';
 import { selectClass, useLimitLabel } from '../parts';
-import { EntityPicker, RemoveButton, useScopeLabel } from './fields';
+import { AddPicker } from './AddPicker';
+import { Unsaved } from './DraftChanges';
+import { RemoveButton, useScopeLabel } from './fields';
 
 /** A team has four Survivors, so four copies are no limit. */
 const TEAM = 4;
@@ -68,7 +71,7 @@ function LimitRow({ scope, limit, onSet, onCancel }: { scope: MutationScope; lim
 /** The limits one file sets for the Survivor team. */
 export function LimitsEditor({ scope }: { scope: MutationScope }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset } = usePreview();
+  const { ruleset, editing } = usePreview();
   const constraints = rulesOfScope(ruleset, scope)?.teamConstraints;
   const perks = Object.keys(constraints?.perkRepetitionOverrides ?? {});
   const [added, setAdded] = useState<string | null>(null);
@@ -80,6 +83,7 @@ export function LimitsEditor({ scope }: { scope: MutationScope }): React.JSX.Ele
       <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.teamLimits')}</summary>
       <div className="space-y-3 pt-2">
         <p className="text-xs text-slate-400">{t(scope.kind === 'general' ? 'studio.edit.limit.noteGeneral' : 'studio.edit.limit.note')}</p>
+        <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'limit'} />
         <ul className="divide-y divide-slate-800/70">
           <LimitRow scope={scope} limit={{ limit: 'max_perk_repetition' }} />
           {ITEM_TYPES.map((key) => (
@@ -95,7 +99,13 @@ export function LimitsEditor({ scope }: { scope: MutationScope }): React.JSX.Ele
               ))}
             </ul>
           )}
-          <EntityPicker category="survivor_perks" exclude={perks} onPick={setAdded} />
+          <AddPicker
+            label={t('studio.edit.limit.pick')}
+            category="survivor_perks"
+            slugs={editing ? listableSlugs(ruleset, editing.catalog, scope, 'survivor_perks').filter((slug) => !perks.includes(slug)) : []}
+            max={1}
+            onAdd={([slug]) => setAdded(slug!)}
+          />
         </div>
       </div>
     </details>

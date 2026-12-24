@@ -359,6 +359,23 @@ export function poolPatch(category: PoolCategory, slug: string, action: PoolActi
   }
 }
 
+/** Several entries at once, each with the action that fits its state. */
+export function poolPatches(category: PoolCategory, entries: readonly { slug: string; action: PoolAction }[]): PoolEntriesPatch {
+  const merged: Required<PoolEntriesPatch> = { add: {}, remove: {} };
+  for (const { slug, action } of entries) {
+    const patch = poolPatch(category, slug, action);
+    for (const side of ['add', 'remove'] as const) {
+      for (const [list, slugs] of Object.entries(patch[side] ?? {}) as [PoolList, string[]][]) merged[side][list] = [...(merged[side][list] ?? []), ...slugs];
+    }
+  }
+  return merged;
+}
+
+/** What brings an entry into the pool from where it is. */
+export const poolEntry = (state: PoolState): PoolAction => (state === 'cutoff' ? 'adopt' : 'enable');
+
+export const isInPool = (state: PoolState): boolean => state === 'in' || state === 'included';
+
 // --- Text ------------------------------------------------------------------------
 
 /** Drops empty languages; `null` when nothing is left. */

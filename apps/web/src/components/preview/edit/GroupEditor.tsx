@@ -10,7 +10,9 @@ import { Button, inputClass, Panel } from '../../ui';
 import { usePreview } from '../context';
 import { KillerChip } from '../parts';
 import { useConfirmedEdits } from './confirmed';
-import { chipToggleClass, EntityPicker, LocalizedTextField, RemoveButton, TargetSelect } from './fields';
+import { AddPicker } from './AddPicker';
+import { Unsaved } from './DraftChanges';
+import { LocalizedTextField, RemoveButton, ToggleChip } from './fields';
 import { usePendingInput } from './pending';
 
 const toggled = (list: readonly string[], value: string): string[] => (list.includes(value) ? list.filter((other) => other !== value) : [...list, value]);
@@ -64,6 +66,13 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
       }}
       className="space-y-4"
     >
+      {group && (
+        <Unsaved
+          match={({ scope, subject }) =>
+            scope.kind === 'group' && scope.groupSlug === group.slug && ['group', 'name', 'color', 'notes', 'exclusive'].includes(subject.kind)
+          }
+        />
+      )}
       <div className="grid gap-4 md:grid-cols-2">
         <LocalizedTextField label={t('studio.edit.groupName')} value={name} onChange={setName} maxLength={TEXT_LIMITS.name} />
         <div className="space-y-4">
@@ -104,15 +113,9 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
             {ruleset.groups
               .filter((other) => other.slug !== group?.slug)
               .map((other) => (
-                <button
-                  key={other.slug}
-                  type="button"
-                  aria-pressed={exclusiveWith.includes(other.slug)}
-                  onClick={() => setExclusiveWith(toggled(exclusiveWith, other.slug))}
-                  className={chipToggleClass(exclusiveWith.includes(other.slug))}
-                >
+                <ToggleChip key={other.slug} pressed={exclusiveWith.includes(other.slug)} onClick={() => setExclusiveWith(toggled(exclusiveWith, other.slug))}>
                   {groupName(other.slug)}
-                </button>
+                </ToggleChip>
               ))}
           </div>
         </fieldset>
@@ -130,7 +133,12 @@ export function GroupForm({ group, onDone }: { group?: CompiledGroup; onDone?: (
               ))}
             </ul>
           )}
-          <EntityPicker category="killers" exclude={killers} onPick={(killer) => setKillers([...killers, killer])} />
+          <AddPicker
+            label={t('studio.edit.addMember')}
+            category="killers"
+            slugs={Object.keys(ruleset.killers).filter((killer) => !killers.includes(killer))}
+            onAdd={(chosen) => setKillers([...killers, ...chosen])}
+          />
         </fieldset>
       )}
       <Button type="submit" tone="info" icon={group ? undefined : Plus} disabled={!ready}>
@@ -156,13 +164,26 @@ export function GroupMembers({ group }: { group: CompiledGroup }): React.JSX.Ele
       <ul className="flex flex-wrap gap-1.5">
         {sortKillerSlugs(group.killerSlugs, gameLocale).map((slug) => (
           <li key={slug} className="inline-flex items-center">
-            <KillerChip slug={slug} />
+            <KillerChip slug={slug} fixed />
             <RemoveButton label={t('studio.edit.removeMember', { name: killerName(slug) })} onClick={() => remove(slug)} />
           </li>
         ))}
       </ul>
-      <TargetSelect label={t('studio.edit.addMember')} killers={others} groups={[]} onPick={({ killer }) => killer && void edits.joinGroup(killer, group.slug)} />
-      {exclusiveWithOf(ruleset, group.slug).length > 0 && <p className="text-xs text-slate-400">{t('studio.edit.exclusiveNote')}</p>}
+      <AddPicker
+        label={t('studio.edit.addMember')}
+        category="killers"
+        slugs={others}
+        note={exclusiveWithOf(ruleset, group.slug).length > 0 ? t('studio.edit.exclusiveNote') : undefined}
+        hint={(slug) => ruleset.killers[slug]?.groupSlugs?.map(groupName).join(t('common.listSeparator')) || undefined}
+        effects={(slugs) => edits.leaving(slugs, group.slug)}
+        onAdd={(slugs) => edits.joinGroups(slugs, group.slug)}
+      />
+      <Unsaved
+        showScope
+        match={({ subject, before, after }) =>
+          subject.kind === 'groups' && before.is === 'groups' && after.is === 'groups' && before.slugs.includes(group.slug) !== after.slugs.includes(group.slug)
+        }
+      />
     </div>
   );
 }

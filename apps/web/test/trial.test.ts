@@ -8,7 +8,7 @@ import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { TrialBar, type TrialBarProps } from '../src/components/try/TrialBar.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
-import { applyEdit, compileDraft, draftComparison, draftFiles, isServerBase, undoEdit } from '../src/lib/projectDraft.js';
+import { applyEdit, compileDraft, draftComparison, draftFiles, type FileMutation, isServerBase, redoEdit, undoEdit, withoutEdits } from '../src/lib/projectDraft.js';
 import { GENERAL_ONLY, parseTrySearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch } from '../src/lib/projectPreview.js';
 import {
   createTrial,
@@ -82,6 +82,17 @@ describe('a trial', () => {
     for (const change of [{ v: 2 }, { origin: 'x' }, { base: { a: 1 } }, { steps: [{ label: 'x' }] }, { steps: [{ label: 'x', changed: { a: 1 } }] }]) {
       expect(decodeTrial(JSON.stringify({ ...valid, ...change }))).toBeNull();
     }
+  });
+
+  it('can take a stored edit back and redo it, but not from under a later one in the same file', async () => {
+    const other: FileMutation = (files) => mutateEntityRule(files, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'survivor_perks', action: 'ban', slugs: [DEMO_EXAMPLE.bannedPerk] });
+    const again: FileMutation = (files) => mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: ['will_to_live'] });
+    const trial = await sampleTrial('My League');
+    const restored = (...edits: FileMutation[]) => decodeTrial(encodeTrial(edited(trial, ...edits)))!.draft;
+    const draft = restored(ban, other);
+    expect(draftFiles(redoEdit(undoEdit(draft)))).toEqual(draftFiles(draft));
+    expect(draftFiles(withoutEdits(draft, new Set([0]))!)).toEqual(other(trial.draft.base));
+    expect(withoutEdits(restored(ban, again), new Set([0]))).toBeNull();
   });
 
   it('stores only what is worth keeping, and says when the browser refuses', async () => {
@@ -162,7 +173,7 @@ describe('the trial page', () => {
             comparisonError: null,
             gameLocale: 'en',
             go: { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing },
-            editing: { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key) },
+            editing: { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), changes: [], takeBack: async () => undefined },
             trial: true,
           },
           compareBases: ['start'],

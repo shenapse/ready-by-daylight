@@ -1,5 +1,8 @@
 import { useEffect, type RefObject } from 'react';
 
+/** Open dialogs, the topmost last: only that one listens to the keyboard. */
+const open: RefObject<HTMLElement | null>[] = [];
+
 /**
  * Keyboard behavior of a modal dialog: Escape closes it, Tab stays inside, and the focus returns
  * to where it was once it closes.
@@ -28,7 +31,15 @@ export function useDialog(
 
   useEffect(() => {
     if (!isOpen) return;
+    open.push(panelRef);
+    return () => void open.splice(open.lastIndexOf(panelRef), 1);
+  }, [panelRef, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // A field that used the key itself, such as a search that Escape empties, has already answered it.
+      if (e.defaultPrevented || open.at(-1) !== panelRef) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
