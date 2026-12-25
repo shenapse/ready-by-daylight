@@ -75,4 +75,4 @@ Three different kinds of text exist in a ruleset, and they follow different visi
 | **PNG Build Sheets** | Rendered loadout card with legal perks, items, add-ons, offerings, and ruleset version tag | Reflects the same effective rules and visibility projection as the Build Crafter |
 | **Preview Links (`/preview/<token>`)** | Exact Player View of the project's latest valid snapshot (`good`) | Uses the same `visibility` policy, **except** raw file downloads are always disabled on preview links |
 
-To verify exactly what players will see before publishing, switch to **Player View** in your project's Preview page (see [Editing Workflows & Publishing](/guides/workflows/#previewing--preview-links)).
+To verify exactly what players will see before publishing, switch to **Player preview** in your project's Preview page (see [Editing Workflows & Publishing](/guides/workflows/#previewing--preview-links)).

@@ -60,11 +60,11 @@ A hotfix only ever changes the published version. Projects and repositories stay
 
 **Preview** on the project page (`/workspace/<project>/preview`) shows the newest version without errors, and says so when newer files have errors.
 
-- **Author view** is for everyone who may see the project. *Overview* and *Health* show what needs attention; *Groups*, *Killers* and *Equipment* show each ruling with the rule behind it, hidden groups included; *Compare* sets killers or group combinations of this version side by side, without power add-ons and maps, which are chosen for each killer; *Changes* compares it with the previous version without errors, the baseline or the published version: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect.
-- **Player view** is what the published page would show, under the same visibility settings.
+- **Author view** (*Edit rules* while editing) is for everyone who may see the project. Its menu is arranged by purpose, beside the content on a wide screen and behind a button that names the open place on a narrow one. *Overview* shows what needs attention and leads to the rest. Under *The rules* (*Edit the rules* while editing), *General rules*, *Rules by killer*, *Groups and tiers*, *Find a perk or item* and *Pool* show each ruling with the rule behind it, hidden groups included. Under *Check*, *Errors and warnings* lists the problems; *Changes* compares the version with the previous one without errors, the baseline or the published version, chosen there: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect; *Build check* tries a loadout or a team against one killer; *Compare killers and groups* sets killers or group combinations of this version side by side, without power add-ons and maps, which are chosen for each killer.
+- **Player preview** is what the published page would show, under the same visibility settings.
 - A live hotfix is never part of the preview, which shows the rules as if the next publication discarded it. The page says so while one is live.
 - Group combinations no killer has are marked *hypothetical*. Exceptions that name a killer are not applied to a combination.
-- The open tab, killer, group and equipment are part of the address. Refreshing loads newer files and keeps them.
+- The open place, killer, group and equipment are part of the address. Refreshing loads newer files and keeps them.
 
 ### Preview links
 

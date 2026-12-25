@@ -120,8 +120,8 @@ Publishing always requires `source` (the newest files) to be valid (`409 source_
 
 Open **Preview** on any project (`/workspace/<project>/preview`) to inspect `good` before publishing:
 
-- **Author View:** Shows *Overview*, *Health*, *Groups*, *Killers*, *Equipment*, *Compare* (side-by-side killers or hypothetical group combinations), and *Changes* (diff against `previousGood`, `baseline`, or live). Reveals every rule layer and hidden groups.
-- **Player View:** Renders the exact public projection players will see under your `manifest.yaml` `visibility` settings.
+- **Author view:** A menu arranged by purpose. *Overview* comes first; the rules are under *General rules*, *Rules by killer*, *Groups and tiers*, *Find a perk or item* and *Pool*; the checks are under *Errors and warnings*, *Changes* (diff against `previousGood`, `baseline`, or live), *Build check* and *Compare killers and groups* (side-by-side killers or hypothetical group combinations). Reveals every rule layer and hidden groups.
+- **Player preview:** Renders the exact public projection players will see under your `manifest.yaml` `visibility` settings.
 - **Note on live hotfixes:** Previews never include an active production hotfix—they show the rules as if the next publication discards it.
 
 ### 7-Day Preview Links
