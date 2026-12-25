@@ -229,6 +229,8 @@ describe('compareTargets', () => {
     expect(ja).toContain('パターン別');
     expect(ja).toContain('デッド・ハード');
     expect(ja).toContain('共通ルール + 弱');
+    expect(formatTargetComparison(ruleset, comparison, { catalog, locale: 'ja-JP', view: 'patterns' })).toBe(ja);
+    expect(formatTargetComparison(ruleset, comparison, { catalog, locale: 'fr', entityLocale: 'en' })).toBe(text);
   });
 
   it('names every rule behind a difference that all targets share', () => {

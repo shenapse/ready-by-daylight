@@ -11,12 +11,14 @@ import {
   SHEET_DISPLAY_RANGES,
   SHEET_WIDTH,
   type SlotVisualLayout,
+  buildSlotMonogram,
   computeBuildSheetLayout,
   crc32,
   createPngChunk,
   embedBuildMetadataInPng,
   extractBuildMetadataFromPng,
   getSheetLoreIconKey,
+  getSheetStrings,
   normalizeSheetDisplay,
   parsePngChunks,
   readBuildSheetFromBlob,
@@ -880,5 +882,23 @@ describe('Browser PNG export and import helpers', () => {
     const copiedBytes = new Uint8Array(result.bytes.byteLength);
     copiedBytes.set(result.bytes);
     expect(await readBuildSheetFromBlob(copiedBytes.buffer)).toEqual(result.metadata);
+  });
+});
+
+describe('wording per language', () => {
+  it('takes the exact language, then the base language, then English', () => {
+    expect(getSheetStrings('ja-JP')).toBe(getSheetStrings('ja'));
+    expect(getSheetStrings('ja')).not.toBe(getSheetStrings('en'));
+    expect(getSheetStrings('fr')).toBe(getSheetStrings('en'));
+  });
+
+  it.each([
+    ['the_nurse', undefined, 'NUR'],
+    ['hex_ruin', 'Hex: Ruin', 'RUI'],
+    ['scourge_hook_pain_resonance', undefined, 'PR'],
+    ['hex_ruin', '呪術：破滅', '破滅'],
+    ['scourge_hook_pain_resonance', '悶絶のフック：共鳴する苦痛', '共鳴'],
+  ])('leaves articles and kinds of perks out of the monogram of %s (%s)', (slug, label, monogram) => {
+    expect(buildSlotMonogram(slug, label)).toBe(monogram);
   });
 });

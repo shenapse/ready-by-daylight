@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import readings from '../data/readings.ja.json' with { type: 'json' };
-import { compareNames, getCatalog, getFormerPerkNames, PERK_FORMER_NAMES, searchCatalog } from '../src/index.js';
+import { compareNames, getCatalog, getFormerPerkNames, getLocaleReadings, PERK_FORMER_NAMES, searchCatalog } from '../src/index.js';
 
 const KANJI = /[\p{Script=Han}]/u;
 
@@ -20,9 +19,16 @@ describe('ordering names', () => {
 
   it('knows how every Japanese perk and killer name is read', () => {
     const { perks, killers } = getCatalog();
+    const readings = getLocaleReadings('ja')!;
     const names = [...Object.values(perks), ...Object.values(killers)].map((entity) => entity.names.ja ?? '');
     expect(names.filter((name) => KANJI.test(name) && !Object.hasOwn(readings, name))).toEqual([]);
     expect(Object.values(readings).filter((reading) => KANJI.test(reading))).toEqual([]);
+  });
+
+  it('uses the readings of the base language for a region', () => {
+    expect(getLocaleReadings('ja-JP')).toBe(getLocaleReadings('ja'));
+    expect(getLocaleReadings('de')).toBeUndefined();
+    expect(compareNames('希望', 'きっとやり遂げる', 'ja-JP')).toBeGreaterThan(0);
   });
 
   it('follows the rules of the language', () => {

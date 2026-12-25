@@ -1,10 +1,24 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateCatalogLocales } from '../packages/catalog/src/index.js';
+import {
+  LOCALE_ALIASES,
+  LOCALE_DICTIONARIES,
+  LOCALE_READINGS,
+  validateCatalogLocales,
+} from '../packages/catalog/src/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOCALES_DIR = path.resolve(__dirname, '../apps/web/src/i18n/locales');
+
+const CATALOG_DATA_DIR = path.resolve(__dirname, '../packages/catalog/data');
+
+/** The files per language, which only take effect once packages/catalog/src/locales/index.ts lists them. */
+const CATALOG_REGISTRIES: Record<string, object> = {
+  locales: LOCALE_DICTIONARIES,
+  aliases: LOCALE_ALIASES,
+  readings: LOCALE_READINGS,
+};
 
 function extractPlaceholders(template: string): string[] {
   const matches = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]!);
@@ -62,6 +76,14 @@ async function main(): Promise<void> {
     }
   }
 
+  for (const [dir, registry] of Object.entries(CATALOG_REGISTRIES)) {
+    for (const file of await fs.readdir(path.join(CATALOG_DATA_DIR, dir))) {
+      if (!Object.hasOwn(registry, path.basename(file, '.json'))) {
+        errors.push(`[catalog] data/${dir}/${file} is not registered in src/locales/index.ts`);
+      }
+    }
+  }
+
   if (errors.length > 0) {
     console.error('i18n validation failed:');
     for (const err of errors) console.error(`  - ${err}`);
@@ -69,7 +91,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `✓ i18n check passed: ${files.length} UI locales (${files.join(', ')}, ${baseKeys.length} keys each) + ${Object.keys(catalogResult.locales).length} DbD game catalog locales valid.`,
+    `✓ i18n check passed: ${files.length} UI locales (${files.join(', ')}, ${baseKeys.length} keys each) + ${Object.keys(catalogResult.locales).length} DbD game catalog locales, ${Object.keys(LOCALE_ALIASES).length} alias files and ${Object.keys(LOCALE_READINGS).length} reading files valid.`,
   );
 }
 

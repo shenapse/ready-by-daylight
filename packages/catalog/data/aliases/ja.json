@@ -1,0 +1,33 @@
+{
+  "killer": {
+    "the_hillbilly": ["ビリー"],
+    "the_shape": ["マイケル", "マイケル・マイヤーズ"],
+    "the_cannibal": ["レザーフェイス", "バッバ"],
+    "the_nightmare": ["フレディ"],
+    "the_ghost_face": ["ゴスフェ"],
+    "the_deathslinger": ["スリンガー"],
+    "the_executioner": ["三角頭", "ピラミッドヘッド"],
+    "the_cenobite": ["ピンヘッド"],
+    "the_onryo": ["貞子"],
+    "the_mastermind": ["ウェスカー", "アルバート・ウェスカー"],
+    "the_xenomorph": ["エイリアン"],
+    "the_good_guy": ["チャッキー"],
+    "the_lich": ["ヴェクナ"],
+    "the_dark_lord": ["ドラキュラ"],
+    "the_ghoul": ["カネキ", "金木"],
+    "the_animatronic": ["スプリングトラップ"]
+  },
+  "survivor": {
+    "bill_overbeck": ["ビル"]
+  },
+  "perk": {
+    "dead_hard": ["デッハ"],
+    "will_to_live": ["ストライク"],
+    "borrowed_time": ["ボロタイ"],
+    "adrenaline": ["アドレ"],
+    "barbecue_and_chili": ["バベチリ"],
+    "hex_no_one_escapes_death": ["ノーワン"],
+    "scourge_hook_pain_resonance": ["共鳴"],
+    "pop_goes_the_weasel": ["イタチ"]
+  }
+}

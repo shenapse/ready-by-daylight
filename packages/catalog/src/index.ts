@@ -5,14 +5,25 @@ export * from './types.js';
 
 export {
   CATALOG_SECTION_KEYS,
+  ENTITY_CATEGORIES,
+  LOCALE_ALIASES,
   LOCALE_DICTIONARIES,
+  LOCALE_READINGS,
+  getAllEntityAliases,
+  getLocaleAliases,
   getLocaleDictionary,
+  getLocaleReadings,
   type CatalogLocaleDictionary,
   type CatalogLocaleValidationResult,
   type CatalogSectionKey,
+  type EntityAlias,
+  type LocaleAliases,
   type LocaleCoverageReport,
+  type LocaleReadings,
   type LocaleSectionCoverage,
 } from './locales/index.js';
+
+export { lookupLocale } from './locales/lookup.js';
 
 export {
   searchCatalog,

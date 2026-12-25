@@ -2,14 +2,14 @@ import React, { useId } from 'react';
 import { compareNames, type LocalizedText } from '@rbd/catalog';
 import type { ExceptionTarget, MutationScope, ReasonScope, RuleException } from '@rbd/core';
 import { Languages, Square, SquareCheck, X } from 'lucide-react';
-import { useI18n } from '../../../i18n';
+import { UI_LOCALES, useI18n } from '../../../i18n';
 import { nativeLanguageName } from '../../../lib/changelog';
 import { blockedGroups } from '../../../lib/projectPreview';
 import { Button, inputClass, SELECTED_TAB } from '../../ui';
 import { usePreview } from '../context';
 import { selectClass } from '../parts';
 
-const LANGUAGES = ['en', 'ja'];
+const LANGUAGES = UI_LOCALES.map(({ code }) => code);
 
 export const chipToggleClass = (pressed: boolean): string =>
   `rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { UI_LOCALES } from '../src/i18n';
+import { LOCALES } from '../../docs/site.config';
+import { matchUiLocale, UI_LOCALES } from '../src/i18n';
 import { CLOUDFLARE_TEST_SITE_KEY } from '../src/lib/api';
+import { DOCS_LOCALES, docsUrl } from '../src/lib/docs';
 import { humanGateMode } from '../src/lib/humanGate';
 import { legalDocument } from '../src/lib/legal';
 import { CONTACT_URL, OPERATOR_DISCORD, OPERATOR_NAME, SECURITY_URL } from '../src/lib/site';
@@ -42,5 +44,28 @@ describe('legalDocument', () => {
 
   it('falls back to English', () => {
     expect(legalDocument('terms', 'fr')).toEqual(legalDocument('terms', 'en'));
+  });
+});
+
+describe('matchUiLocale', () => {
+  it('takes the exact language, then the base language, then English', () => {
+    expect(matchUiLocale('ja')).toBe('ja');
+    expect(matchUiLocale('JA-jp')).toBe('ja');
+    expect(matchUiLocale('en-GB')).toBe('en');
+    expect(matchUiLocale('fr-FR')).toBe('en');
+    expect(matchUiLocale('')).toBe('en');
+  });
+});
+
+describe('docsUrl', () => {
+  it('knows the languages of the documentation site', () => {
+    expect(DOCS_LOCALES).toEqual(Object.values(LOCALES).map(({ lang }) => lang));
+  });
+
+  it('links to the documentation in the language of the reader, else in English', () => {
+    expect(docsUrl('en')).toBe('/docs/');
+    expect(docsUrl('ja')).toBe('/docs/ja/');
+    expect(docsUrl('fr')).toBe('/docs/');
+    expect(docsUrl('ja', 'reference/diagnostics/#x')).toBe('/docs/ja/reference/diagnostics/#x');
   });
 });
