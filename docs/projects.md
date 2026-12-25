@@ -101,7 +101,7 @@ The *rules* of the General file, a group or a killer are single bans, whole list
 
 - **Rarities:** the add-ons of whole rarities can be banned at once, with exceptions: item add-ons in every file, power add-ons on their killer's page. A group's bans of power add-on rarities can be lifted there but not added.
 
-This covers every `mutate_*` tool of [Remote MCP](remote-mcp.md), and the other way round. The rest of the manifest (name, description, visibility) and changelogs are still changed by upload.
+This covers what the `mutate_*` tools of [Remote MCP](remote-mcp.md) do, and the other way round, except for what has no counterpart on the website yet: `mutate_manifest` (name and description), `mutate_changelog`, `mutate_repair_file` (files with syntax or schema errors) and the reasons of exceptions and team limits in `mutate_reasons`. Without MCP these are changed by upload, as are the visibility defaults, which MCP cannot change.
 
 - **Each category has a card of its own**, with what the file sets, how much that is, and the button that adds to it. On a killer's page the bans of other files are folded below, by file, with a list of the rulings and their reasons. The tabs of the page count the changes that are not saved yet. A group's file shows bans of power add-ons only when it has some; new ones belong to the killer.
 - **Entries are shown as icons, names or both**, in the size that the person chooses. This holds for every tab and stays in the browser (`localStorage`). Dialogs that change something always show names.

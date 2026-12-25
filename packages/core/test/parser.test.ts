@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   compileRuleset,
+  createStarterWorkspace,
   DIAGNOSTIC_LIMITS,
   MAX_GROUPS_PER_KILLER,
   parseWorkspace,
@@ -10,6 +11,9 @@ import {
 import { catalog, MANIFEST, GROUPS, workspace } from './fixture.js';
 
 const check = (files: Record<string, string>) => validateWorkspace(workspace(files), catalog);
+/** Against the real catalog, whose entities have aliases and readings. */
+const checkReal = (files: Record<string, string>) =>
+  validateWorkspace({ ...createStarterWorkspace({ slug: 'cup' }), ...files });
 
 describe('workspace structure', () => {
   it('accepts a minimal two-file workspace', () => {
@@ -65,17 +69,35 @@ describe('diagnostics', () => {
   it.each([
     ['Dead Hrad', 'survivor', 'dead_hard'],
     ['デッド・ハード', 'survivor', 'dead_hard'],
-    ['pain_resonance', 'killer', 'scourge_hook_pain_resonance'],
+    ['goes_the_weasel', 'killer', 'pop_goes_the_weasel'],
   ])('suggests a slug for the display name or fragment %s', (input, role, expected) => {
     const [diagnostic] = check({ 'general.yaml': `${role}:\n  perks:\n    blacklist: ["${input}"]\n` });
     expect(diagnostic!.suggestions?.[0]).toBe(expected);
+  });
+
+  it.each([
+    ['a nickname in another language', 'disabled_killers', '貞子', 'the_onryo'],
+    ['a misspelled English nickname', 'disabled_killers', 'the_weskr', 'the_mastermind'],
+    ['a former name', 'disabled_perks', 'デッドロック', 'no_holds_barred'],
+    ['a misspelled abbreviation', 'disabled_perks', 'NOEDD', 'hex_no_one_escapes_death'],
+    ['a reading', 'disabled_perks', 'じゅじゅつ：はめつ', 'hex_ruin'],
+    ['a word of a reading, in katakana', 'disabled_perks', 'ハメツ', 'hex_ruin'],
+  ])('suggests a slug for %s', (_what, key, input, expected) => {
+    const [diagnostic] = checkReal({ 'pool.yaml': `${key}: ["${input}"]\n` });
+    expect(diagnostic).toMatchObject({ code: 'unknown_slug' });
+    expect(diagnostic!.suggestions?.[0]).toBe(expected);
+  });
+
+  it('does not take every abbreviation for a typo of another', () => {
+    const [diagnostic] = checkReal({ 'pool.yaml': 'disabled_perks: [xq]\n' });
+    expect(diagnostic!.suggestions).toBeUndefined();
   });
 
   it('does not suggest killers that merely share the "the_" prefix', () => {
     const suggestions = (slug: string) => check({ 'pool.yaml': `disabled_killers: [${slug}]\n` })[0]!.suggestions;
     expect(suggestions('the_nuse')).toEqual(['the_nurse']);
     expect(suggestions('nurse')).toEqual(['the_nurse']);
-    expect(suggestions('the_wesker')).toBeUndefined();
+    expect(suggestions('the_skibidi')).toBeUndefined();
   });
 
   it('never resolves slugs to object prototype members', () => {

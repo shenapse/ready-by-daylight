@@ -86,9 +86,11 @@ killer:
       scope,
       category: 'survivor_perks',
       action: 'unban',
-      slugs: ['Better Than New', 'circle of healing', 'boon_circle_of_healing'],
+      slugs: ['Better Than New', 'boon_circle_of_healing'],
     });
     expect(text(unbanned)).not.toMatch(/better than new|Circle of Healing/);
+    // Neither a name of the perk nor written in the file.
+    expect(() => mutateEntityRule(files(general), { scope, category: 'survivor_perks', action: 'unban', slugs: ['circle healing'] })).toThrow(/boon_circle_of_healing/);
 
     const excepted = mutateRuleException(files(general), {
       scope,

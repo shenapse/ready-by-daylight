@@ -38,6 +38,7 @@ export {
   type SlotVisualLayout,
   type LoadoutRowLayout,
   type BuildSheetDisplayOptions,
+  type SheetStrings,
   type SheetDisplayToggle,
   type BuildSheetHeaderLayout,
   type BuildSheetFooterLayout,

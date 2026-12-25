@@ -20,5 +20,5 @@ pnpm build:site   # builds the app and this site, and copies this one to apps/we
 
 ## Later changes
 
-- **Japanese:** add `ja` to `LOCALES` in `site.config.ts` and put the pages in `src/content/docs/ja/`. The LLM files cover the English pages only.
+- **Japanese:** add `ja` to `LOCALES` in `site.config.ts` and put the pages in `src/content/docs/ja/`. Also add it to `DOCS_LOCALES` in `apps/web/src/lib/docs.ts`, so that the app links to it. The LLM files cover the English pages only.
 - **Its own domain:** set `BASE` in `site.config.ts` to `''`, and deploy `dist` on its own instead of copying it.

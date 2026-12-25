@@ -234,6 +234,8 @@ describe('MCP', () => {
       'mutate_group_delete',
       'mutate_killer_groups',
       'mutate_catalog_version',
+      'mutate_manifest',
+      'mutate_changelog',
       'mutate_entity_rule',
       'mutate_rarity_ban',
       'mutate_rule_list',
@@ -243,6 +245,8 @@ describe('MCP', () => {
       'mutate_killer_settings',
       'mutate_general_notes',
       'mutate_reasons',
+      'mutate_repair_file',
+      'mutate_batch',
       'diff_workspace',
       'export_rulebook',
     ]);
@@ -261,6 +265,7 @@ describe('MCP', () => {
       'rbd://workspace/manifest',
       'rbd://workspace/diagnostics',
       'rbd://workspace/files',
+      'rbd://reference/schema',
     ]);
     const read = async (uri: string) => (await rpc('resources/read', { uri })).contents[0].text;
     expect(await read('rbd://workspace/manifest')).toBe(await onDisk('manifest.yaml'));
@@ -469,6 +474,25 @@ describe('MCP', () => {
 
     await call('mutate_rule_exception', { ...lift, action: 'remove' });
     expect((await call('diff_workspace')).newlyAllowedCount).toBe(0);
+  });
+
+  it('repairs a broken file and applies a batch on disk, or nothing of it', async () => {
+    const healthy = await onDisk('general.yaml');
+    expect((await callRaw('mutate_repair_file', { path: 'general.yaml', text: '{}' })).isError).toBe(true);
+    await writeFile(join(dir, 'general.yaml'), `${healthy}\nbroken: [\n`);
+    expect((await callRaw('mutate_general_notes', { notes: 'x' })).isError).toBe(true);
+    expect(await call('mutate_repair_file', { path: 'general.yaml', text: healthy })).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+    expect(await onDisk('general.yaml')).toBe(healthy);
+
+    const before = await readWorkspaceFromDisk(dir);
+    const disable = (killerSlug: string) => ({ type: 'killer_settings', input: { killerSlug, disabled: true } });
+    expect((await callRaw('mutate_batch', { operations: [disable('the_trapper'), disable('the_traper')] })).isError).toBe(true);
+    expect(await readWorkspaceFromDisk(dir)).toEqual(before);
+    expect(await call('mutate_batch', { operations: [disable('the_trapper'), disable('the_wraith')] })).toMatchObject({
+      ok: true,
+      appliedCount: 2,
+      changedFiles: ['killers/the_trapper.yaml', 'killers/the_wraith.yaml'],
+    });
   });
 
   it('returns tool errors the model can act on', async () => {

@@ -3,6 +3,7 @@ import {
   type GameCatalog,
   getCatalog,
   type LocalizedText,
+  lookupLocale,
   resolveEntityName,
   resolveLocalizedText,
 } from '@rbd/catalog';
@@ -184,7 +185,7 @@ const JA: Labels = {
 const LABELS: Record<string, Labels> = { en: EN, ja: JA };
 
 /** The wording of the rulebook in a language, English when there is none. */
-export const rulebookLabels = (locale: string): Labels => lookup(LABELS, locale) ?? lookup(LABELS, locale.split('-')[0]!) ?? EN;
+export const rulebookLabels = (locale: string): Labels => lookupLocale(LABELS, locale) ?? EN;
 
 type NameType = PoolCategory | 'chapters';
 

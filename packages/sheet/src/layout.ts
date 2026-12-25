@@ -4,6 +4,7 @@ import {
   type Rarity,
   getCatalog,
   killerPortraitPath,
+  lookupLocale,
   resolveEntityName,
 } from '@rbd/catalog';
 import type {
@@ -275,11 +276,15 @@ export interface BuildSheetLayoutOptions {
   showLore?: boolean;
 }
 
-interface SheetStrings {
+export interface SheetStrings {
   violationsTitle: string;
   importHint: string;
   lorePlayer: string;
   loreOpponent: string;
+  /** Articles that monograms leave out at the start of a name. */
+  articles: readonly string[];
+  /** Kinds of perks that monograms leave out at the start of a name, as in "Hex: Ruin". */
+  perkPrefixes: readonly string[];
 }
 
 const EN_STRINGS: SheetStrings = {
@@ -287,6 +292,8 @@ const EN_STRINGS: SheetStrings = {
   importHint: 'Drop this PNG onto the site to import & edit',
   lorePlayer: 'PLAYING AS',
   loreOpponent: 'VS',
+  articles: ['the'],
+  perkPrefixes: ['hex', 'boon', 'scourge hook', 'teamwork', 'invocation'],
 };
 
 const JA_STRINGS: SheetStrings = {
@@ -294,22 +301,37 @@ const JA_STRINGS: SheetStrings = {
   importHint: 'このPNGをサイトにドロップして編集',
   lorePlayer: '使用キラー',
   loreOpponent: '対戦キラー',
+  articles: [],
+  perkPrefixes: ['呪術', '恵み', '悶絶のフック'],
 };
 
+const SHEET_STRINGS: Record<string, SheetStrings> = { en: EN_STRINGS, ja: JA_STRINGS };
+
 export function getSheetStrings(locale: string): SheetStrings {
-  const normalized = locale.toLowerCase();
-  if (normalized === 'ja' || normalized.startsWith('ja-')) {
-    return JA_STRINGS;
-  }
-  return EN_STRINGS;
+  return lookupLocale(SHEET_STRINGS, locale) ?? EN_STRINGS;
 }
+
+/** Matches any of the words at the start of a name, with what separates them from the rest. */
+function leadingWords(words: readonly string[], separators: string): RegExp {
+  const patterns = words.map((word) =>
+    word
+      .split(' ')
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('[\\s_]+'),
+  );
+  return new RegExp(`^(?:${patterns.join('|')})[${separators}]+`, 'i');
+}
+
+// Of every language, since a slot can be labelled in another language than the sheet.
+const ALL_STRINGS = Object.values(SHEET_STRINGS);
+const LEADING_ARTICLE = leadingWords(ALL_STRINGS.flatMap(({ articles }) => articles), '\\s_');
+const LEADING_PERK_PREFIX = leadingWords(ALL_STRINGS.flatMap(({ perkPrefixes }) => perkPrefixes), '\\s:：_');
 
 export function buildSlotMonogram(slug: string | null, label?: string): string {
   if (!slug && (!label || label.trim().length === 0)) return '—';
   const source = (label && label.trim().length > 0 ? label.trim() : slug ?? '')
-    .replace(/^the[\s_]+/i, '')
-    .replace(/^(hex|boon|scourge[\s_]+hook|teamwork|invocation)[\s:_]+/i, '')
-    .replace(/^(呪術|恵み|悶絶のフック)[\s:：]+/, '');
+    .replace(LEADING_ARTICLE, '')
+    .replace(LEADING_PERK_PREFIX, '');
 
   if (/[^\x00-\x7f]/.test(source)) {
     const cleaned = source.replace(/[\s・:：\-_「」『』（）()]/g, '');

@@ -1,4 +1,4 @@
-import { type GameCatalog, getCatalog, type LocalizedText, type Rarity } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, type ItemType, type LocalizedText, type Rarity, SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
 import {
   type Document,
   isAlias,
@@ -15,17 +15,20 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
-import { isRealDate, TEXT_LIMITS } from './schema.js';
+import { changelogFrontmatterSchema, isRealDate, TEXT_LIMITS } from './schema.js';
+import { splitFrontmatter } from './frontmatter.js';
 import { lockCatalog } from './catalog-lock.js';
 import type { RuledCategory } from './compare-targets.js';
-import { checkEntity, type EntityKind, entityLabel } from './entities.js';
+import { checkEntity, type EntityKind, entityLabel, suggestEntitySlugs } from './entities.js';
 import {
   ASSIGNMENT_PATH,
+  changelogPath,
   classifyPath,
   GENERAL_PATH,
   killerPath,
   MANIFEST_PATH,
   normalizeFileMap,
+  parseChangelogPath,
   POOL_PATH,
   SAFE_SLUG,
   groupPath,
@@ -44,8 +47,8 @@ import { comboKey, didYouMean, suggestSlugs } from './util.js';
  * are rewritten: comments, blank lines, quoting and alignment elsewhere stay byte-for-byte the same.
  * Files are created when missing. An edit that changes nothing returns the files unchanged.
  *
- * Slugs being added are checked against the catalog. Slugs being removed are not, so that typos can
- * always be cleaned up. A perk may be given by any of its names: it matches an entry written in any
+ * Slugs being added are checked against the catalog. Slugs being removed are checked only when the list
+ * does not hold them, so that typos can always be cleaned up but never pass for an edit. A perk may be given by any of its names: it matches an entry written in any
  * other way, and new entries are written as slugs.
  */
 
@@ -211,7 +214,7 @@ export function mutatePoolEntries(
         continue;
       }
       requireEntities(catalog, kind, added);
-      if (removed.length > 0) editor.removeValues(editor.root, key, removed);
+      if (removed.length > 0) removeListed(editor, editor.root, key, removed, (missing) => requireEntities(catalog, kind, missing));
       if (added.length > 0) editor.addValues(editor.root, key, added);
     }
   });
@@ -343,6 +346,18 @@ function declaredGroups(assignment: unknown): { groups: string[]; exclusive: str
   };
 }
 
+/** The groups that the files declare. Refuses an assignment file that cannot be read, which would seem to declare none. */
+function groupsDeclaredIn(files: BalancingFileMap): string[] {
+  const doc = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '');
+  if (doc.errors.length > 0) {
+    throw new MutationError('invalid_yaml', `Fix ${ASSIGNMENT_PATH} first: ${doc.errors[0]!.message}`);
+  }
+  return declaredGroups(doc.toJS()).groups;
+}
+
+const suggestGroups = (slug: string, declared: readonly string[]): string[] =>
+  suggestSlugs(slug, declared.map((candidate) => ({ slug: candidate })));
+
 /** The groups that share an exclusive set with this one. */
 const exclusiveGroupsOf = (exclusive: readonly string[][], slug: string): Set<string> =>
   new Set(exclusive.filter((set) => set.includes(slug)).flat().filter((other) => other !== slug));
@@ -352,7 +367,7 @@ function requireDeclaredGroup(slug: string, declared: readonly string[]): void {
   throw new MutationError(
     'undeclared_group',
     `Group "${slug}" is not declared in ${ASSIGNMENT_PATH}.`,
-    suggestSlugs(slug, declared.map((candidate) => ({ slug: candidate }))),
+    suggestGroups(slug, declared),
   );
 }
 
@@ -414,8 +429,13 @@ export function mutateKillerGroups(
 }
 
 function writtenCatalogVersion(files: BalancingFileMap): string | undefined {
-  const manifest = parseDocument(files[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
-  return typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+  try {
+    const manifest = parseDocument(files[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
+    return typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+  } catch {
+    // Such as an alias without its anchor, which is reported when the file is compiled.
+    return undefined;
+  }
 }
 
 /** The catalog as the files are locked to it, or all of it when they name no version that it knows. */
@@ -452,6 +472,125 @@ export function mutateCatalogVersion(
   return editFile(next, MANIFEST_PATH, '', (editor) => editor.set(editor.root, 'catalog_version', version));
 }
 
+export interface ChangelogMutation {
+  /** `upsert` creates the entry or changes the fields given; `delete` removes its file. */
+  action: 'upsert' | 'delete';
+  /** Such as `v1.2.0`. */
+  version: string;
+  /** A supported game locale. Without it, the file without a language suffix, which counts as English. */
+  locale?: string;
+  /** YYYY-MM-DD. `null` removes it; omitted fields stay as they are. */
+  date?: string | null;
+  title?: LocalizedText | null;
+  /** The whole text in Markdown. Required for a new entry. */
+  body?: string;
+}
+
+/** The versions that can be published: part of file names, URLs and storage keys. */
+const CHANGELOG_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
+/** The version a changelog file is about: what its frontmatter says, or else its name. */
+function changelogVersion(path: string, text: string): string {
+  const fallback = parseChangelogPath(path).version;
+  const parts = splitFrontmatter(text);
+  if (!parts) return fallback;
+  try {
+    const written = (parseDocument(parts.yaml).toJS() as { version?: unknown } | null)?.version;
+    return changelogFrontmatterSchema.shape.version.safeParse(written).data ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** The file with one language of a version, wherever it is. */
+function findChangelog(files: BalancingFileMap, version: string, locale: string | undefined): string | undefined {
+  const written = Object.keys(files)
+    .filter((path) => classifyPath(path).kind === 'changelog' && changelogVersion(path, files[path]!) === version)
+    .map((path) => ({ path, locale: parseChangelogPath(path).locale }));
+  const exact = written.filter((file) => file.locale === locale).map(({ path }) => path);
+  if (exact.length > 0) return exact.find((path) => path === changelogPath(version, locale)) ?? exact[0];
+  // A file without a suffix and one for English hold the same language; having both is an error.
+  if (locale === undefined) return written.find((file) => file.locale === 'en')?.path;
+  const unsuffixed = locale === 'en' ? written.find((file) => file.locale === undefined) : undefined;
+  if (unsuffixed) {
+    throw new MutationError('invalid_argument', `${unsuffixed.path} already holds this version without naming a language, which counts as English. Leave out the locale to edit that file.`);
+  }
+  return undefined;
+}
+
+/**
+ * Creates, changes or deletes one language of a changelog entry, `changelog/<version>[.<locale>].md`.
+ * An entry is found by the version in its frontmatter, also when its file is named otherwise. What
+ * the edit does not name stays as it is, including other frontmatter keys and comments.
+ */
+export function mutateChangelog(
+  files: BalancingFileMap,
+  { action, version, locale, date, title, body }: ChangelogMutation,
+): BalancingFileMap {
+  if (locale !== undefined && !(SUPPORTED_GAME_LOCALES as readonly string[]).includes(locale)) {
+    throw new MutationError('invalid_argument', `${JSON.stringify(locale)} is not a changelog language; use one of ${SUPPORTED_GAME_LOCALES.join(', ')}.`);
+  }
+  const normalized = normalizeFileMap(files);
+  const existing = findChangelog(normalized, version, locale);
+  if (action === 'delete') {
+    if (existing === undefined) {
+      throw new MutationError('invalid_argument', `The changelog has no ${locale ? `"${locale}" text` : 'entry in English or without a language'} for version ${JSON.stringify(version)}.`);
+    }
+    const { [existing]: _, ...rest } = normalized;
+    return rest;
+  }
+
+  const checked = changelogFrontmatterSchema.safeParse({ version, date: date ?? undefined, title: title ?? undefined });
+  if (!checked.success) {
+    const { path, message } = checked.error.issues[0]!;
+    throw new MutationError('invalid_argument', `${path.join('.')}: ${message}`);
+  }
+  if (body !== undefined && body.trim() === '') {
+    throw new MutationError('invalid_argument', 'The text of a changelog entry cannot be empty; delete the entry instead.');
+  }
+  if (body !== undefined && body.length > TEXT_LIMITS.changelogBody) {
+    throw new MutationError('invalid_argument', `The text of a changelog entry can have at most ${TEXT_LIMITS.changelogBody} characters.`);
+  }
+
+  const path = existing ?? changelogPath(version, locale);
+  if (existing === undefined) {
+    const named = parseChangelogPath(path);
+    if (!CHANGELOG_VERSION.test(version) || named.version !== version || named.locale !== locale) {
+      throw new MutationError('invalid_argument', `${JSON.stringify(version)} cannot be a version; use up to 64 letters, digits, ".", "_", "+" or "-", such as "v1.2.0", and pass the language as locale.`);
+    }
+    if (Object.hasOwn(normalized, path)) {
+      throw new MutationError('invalid_argument', `${path} exists, but its frontmatter names another version. Correct that first.`);
+    }
+    if (body === undefined) {
+      throw new MutationError('invalid_argument', `The changelog has no such entry for version ${JSON.stringify(version)} yet; pass its text as body to create it.`);
+    }
+  }
+
+  const original = existing === undefined ? '' : normalized[existing]!;
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const withEol = (text: string) => text.replaceAll('\r\n', '\n').replaceAll('\n', eol);
+  const parts = splitFrontmatter(original);
+  const currentBody = parts?.body ?? original;
+  const newBody = body === undefined ? currentBody.trim() : withEol(body.trim());
+  const keepsBody = newBody === currentBody.trim();
+
+  // A file without frontmatter gets one only when it needs it.
+  if (existing !== undefined && !parts && date == null && title == null && !newBody.startsWith('---')) {
+    return keepsBody ? normalized : { ...normalized, [path]: `${newBody}${eol}` };
+  }
+  const { [path]: yaml = '' } = editFile({ [path]: parts?.yaml ?? '' }, path, '', (editor) => {
+    if (!parts) editor.set(editor.root, 'version', version);
+    editor.set(editor.root, 'date', date);
+    editor.setText(editor.root, 'title', title);
+  });
+  if (parts && keepsBody && yaml === parts.yaml) return normalized;
+  const open = parts?.open ?? `---${eol}`;
+  const text = parts && keepsBody
+    ? `${open}${withEol(yaml)}${parts.close}${parts.body}`
+    : `${open}${withEol(yaml)}---${eol}${eol}${newBody}${eol}`;
+  return { ...normalized, [path]: text };
+}
+
 export interface EntityRuleMutation {
   scope: MutationScope;
   category: RuleCategory;
@@ -475,18 +614,17 @@ export function mutateEntityRule(
   requireRuleScope(scope, category);
   const slugs = given.map(canonicalFor(catalog, category));
   const isWhitelist = (block: YAMLMap) => block.get('whitelist') != null;
-  // Slugs being added to a list are checked; slugs being removed are not.
-  const adds = (block: YAMLMap | undefined) => (action === 'ban') !== (block !== undefined && isWhitelist(block));
+  const check = (unlisted: readonly string[]) =>
+    requireEntities(catalog, category, unlisted, scope.kind === 'killer' ? scope.killerSlug : undefined);
   return editScope(files, scope, catalog, (editor) => {
     editor.perks = isPerkCategory(category) ? catalog : undefined;
     const block = editor.mapAt(rulePath(editor, scope, category), action === 'ban');
-    if (!block) return;
-    if (adds(block)) {
-      requireEntities(catalog, category, slugs, scope.kind === 'killer' ? scope.killerSlug : undefined);
-    }
+    if (!block) return check(slugs);
     const key = isWhitelist(block) ? 'whitelist' : 'blacklist';
-    if ((action === 'ban') === (key === 'blacklist')) editor.addValues(block, key, slugs);
-    else editor.removeValues(block, key, slugs);
+    if ((action === 'ban') === (key === 'blacklist')) {
+      check(slugs);
+      editor.addValues(block, key, slugs);
+    } else removeListed(editor, block, key, slugs, check);
   });
 }
 
@@ -692,8 +830,7 @@ function requireTarget(
     if (scope.kind === 'group' && scope.groupSlug === target.group) {
       throw new MutationError('invalid_argument', `The rule applies only to group "${target.group}"; remove it instead of exempting the whole group.`);
     }
-    const assignment: unknown = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '').toJS();
-    requireDeclaredGroup(target.group, declaredGroups(assignment).groups);
+    requireDeclaredGroup(target.group, groupsDeclaredIn(files));
     return;
   }
   requireEntities(catalog, 'killer', [target.killer!]);
@@ -915,6 +1052,11 @@ export function mutateKillerSettings(
 // Reasons
 // ---------------------------------------------------------------------------
 
+/** A limit by its YAML path inside `team_constraints`, as `teamConstraints.provenance` of a compiled scope names it. */
+export type TeamConstraintKey = 'max_perk_repetition' | `perk_repetition_overrides.${string}` | `item_type_caps.${ItemType}`;
+
+const PERK_LIMIT = 'perk_repetition_overrides.';
+
 /** Something in the files that can carry a reason: the YAML comment beside it. */
 export type ReasonedEntry =
   /** An entry of a blacklist or whitelist. Only killer files and the pool have such a list of maps. */
@@ -924,7 +1066,17 @@ export type ReasonedEntry =
   | { kind: 'rarity'; category: RuleCategory; rarity: Rarity }
   | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
   /** The ban of the killer of a killer file as a whole. */
-  | { kind: 'killer' };
+  | { kind: 'killer' }
+  /** A limit of `team_constraints`. */
+  | { kind: 'team_constraint'; key: TeamConstraintKey }
+  /**
+   * An exception recorded on a restriction. `category` is required except for a combination ban, whose
+   * kind already names it. Exceptions are found by exactly what they name, as in {@link mutateRuleException}.
+   */
+  | { kind: 'exception'; category?: RuleCategory; restriction: ExceptionRestriction; target?: ExceptionTarget };
+
+/** Any restriction that can carry exceptions. */
+export type ExceptionRestriction = RestrictionRef | { kind: 'combo'; combo: ComboKind; perks: readonly string[] };
 
 /** The file that holds the entry. */
 export type ReasonScope = MutationScope | { kind: 'pool' };
@@ -943,6 +1095,18 @@ export function reasonKey(scope: ReasonScope, entry: ReasonedEntry): string {
       return `${file}|${entry.combo}|${comboKey(entry.perks)}`;
     case 'killer':
       return `${file}|killer`;
+    case 'team_constraint':
+      return `${file}|team_constraints|${entry.key}`;
+    case 'exception': {
+      const { restriction, target } = entry;
+      if (restriction.kind === 'combo') {
+        return `${file}|${restriction.combo}|${comboKey(restriction.perks)}|except:${exceptionKey({ ...target })}`;
+      }
+      const { kind, slug } = restriction;
+      // A blacklist entry names the entity itself; the other exceptions do.
+      const on = kind === 'blacklist' ? `blacklist:${slug}` : kind === 'rarity' ? `rarity:${restriction.rarity}` : kind;
+      return `${file}|${entry.category}|${on}|except:${exceptionKey({ ...(kind !== 'blacklist' && { slug }), ...target })}`;
+    }
   }
 }
 
@@ -951,7 +1115,6 @@ interface EntryNode {
   entry: ReasonedEntry;
   node: Node;
   named?: Node;
-  seq?: YAMLSeq;
 }
 
 /** The comment that the compiler takes for the reason. */
@@ -980,11 +1143,22 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
       // `- Hex: Ruin` is a map as well.
       const prefixed = perks && isMap(item) && writtenPerk(perks, item) !== undefined;
       const named = !isMap(item) ? undefined : prefixed ? item.items[0]!.value : item.get(keyName, true);
-      add({ entry: entryOf(item), node: item, seq, ...(isNode(named) && { named }) });
+      add({ entry: entryOf(item), node: item, ...(isNode(named) && { named }) });
     }
   };
   const collectSlugs = (parent: YAMLMap, key: string, entryOf: (slug: string) => ReasonedEntry, perks?: GameCatalog) =>
     collect(lenient(() => editor.seq(parent, key, false)), 'slug', (item) => entryOf(entryKey(item, perks)), perks);
+  /** `parent` holds an `except` list: an entry written as a map, or a block with a whitelist. */
+  const collectExceptions = (parent: unknown, entryOf: (exception: { slug?: string; target: ExceptionTarget }) => ReasonedEntry, perks?: GameCatalog) => {
+    if (!isMap(parent)) return;
+    for (const item of lenient(() => editor.seq(parent, 'except', false))?.items ?? []) {
+      if (!isMap(item)) continue;
+      // The compiler reads the comment beside the target, or beside the entity of an exception without one.
+      const named = ['killer', 'group', 'slug'].map((key) => item.get(key, true)).find((value) => isNode(value));
+      const slug = item.get('slug') == null ? undefined : entryKey(item, perks);
+      add({ entry: entryOf({ slug, target: targetOf(item) }), node: item, ...(isNode(named) && { named }) });
+    }
+  };
   const collectMaps = (maps: AuthoredMapList | undefined) => {
     const parent = maps && (maps.path.length === 1 ? editor.root : lenient(() => editor.map(editor.root, 'maps', false)));
     if (parent) collectSlugs(parent, String(maps.path.at(-1)), (slug) => ({ kind: 'entry', category: 'maps', slug }));
@@ -1003,6 +1177,13 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     if (!block) continue;
     for (const list of ['blacklist', 'whitelist']) collectSlugs(block, list, (slug) => ({ kind: 'entry', category, slug }), perks);
     collect(lenient(() => editor.seq(block, 'ban_rarities', false)), 'rarity', (item) => ({ kind: 'rarity', category, rarity: entryKey(item) as Rarity }));
+    for (const item of lenient(() => editor.seq(block, 'blacklist', false))?.items ?? []) {
+      collectExceptions(item, ({ target }) => ({ kind: 'exception', category, restriction: { kind: 'blacklist', slug: entryKey(item, perks) }, target }));
+    }
+    collectExceptions(block, ({ slug = '', target }) => ({ kind: 'exception', category, restriction: { kind: 'whitelist', slug }, target }), perks);
+    for (const item of lenient(() => editor.seq(block, 'ban_rarities', false))?.items ?? []) {
+      collectExceptions(item, ({ slug, target }) => ({ kind: 'exception', category, restriction: { kind: 'rarity', rarity: entryKey(item) as Rarity, slug }, target }));
+    }
   }
   for (const combo of COMBO_KINDS) {
     const [side, key] = SHARED_COMBO_PATHS[combo] as [string, string];
@@ -1010,6 +1191,23 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     const parent = shorthand ? editor.root : lenient(() => editor.mapAt([side], false));
     const seq = parent && lenient(() => editor.seq(parent, shorthand ? `killer_${key}` : key, false));
     collect(seq, 'perks', (item) => ({ kind: 'combo', combo, perks: comboPerks(item, catalog) }));
+    for (const item of seq?.items ?? []) {
+      if (!isMap(item)) continue;
+      collectExceptions(item, ({ target }) => ({ kind: 'exception', restriction: { kind: 'combo', combo, perks: comboPerks(item, catalog) }, target }));
+    }
+  }
+  const constraints = lenient(() => editor.map(editor.root, 'team_constraints', false));
+  const collectLimits = (parent: YAMLMap | undefined, keyOf: (name: string) => string) => {
+    for (const { key, value } of parent?.items ?? []) {
+      if (!isScalar(value) || typeof value.value !== 'number') continue;
+      add({ entry: { kind: 'team_constraint', key: keyOf(String(valueOf(key))) as TeamConstraintKey }, node: value });
+    }
+  };
+  // Its only number is `max_perk_repetition`.
+  collectLimits(constraints, (name) => name);
+  if (constraints) {
+    collectLimits(lenient(() => editor.map(constraints, 'perk_repetition_overrides', false)), (perk) => PERK_LIMIT + canonicalPerk(catalog, perk));
+    collectLimits(lenient(() => editor.map(constraints, 'item_type_caps', false)), (type) => `item_type_caps.${type}`);
   }
   if (scope.kind === 'killer') {
     collectMaps(lenient(() => killerMaps(editor)));
@@ -1065,6 +1263,7 @@ export function mutateReason(
   if (text && text.length > TEXT_LIMITS.reason) {
     throw new MutationError('invalid_argument', `A reason can have at most ${TEXT_LIMITS.reason} characters.`);
   }
+  if (entry.kind === 'exception') requireExceptionEntry(entry);
   const key = reasonKey(scope, canonicalEntry(catalog, entry));
   const find = (editor: YamlEditor) => entriesIn(editor, scope, catalog).get(key);
   const read = (editor: YamlEditor) => {
@@ -1077,9 +1276,20 @@ export function mutateReason(
       if (!text) return;
       throw new MutationError('invalid_argument', `This entry is not written in ${editor.path}; add it before giving its reason.`);
     }
-    if (reasonOf(found) !== text) writeReason(found, text);
+    if (reasonOf(found) !== text) writeReason(editor.root, found, text);
   };
   return scope.kind === 'pool' ? editFile(files, POOL_PATH, '', edit, read) : editScope(files, scope, catalog, edit, read);
+}
+
+function requireExceptionEntry({ category, restriction, target }: Extract<ReasonedEntry, { kind: 'exception' }>): void {
+  if (restriction.kind !== 'combo' && !category) {
+    throw new MutationError('invalid_argument', 'Name the category of the rule that the exception is recorded on.');
+  }
+  const named = [target?.killer, target?.group].filter((value) => value !== undefined).length;
+  if (named > 1) throw new MutationError('invalid_argument', 'Name either a killer or a group, not both.');
+  if (named === 0 && !(restriction.kind === 'rarity' && restriction.slug !== undefined)) {
+    throw new MutationError('invalid_argument', 'Name the killer or group the exception is for.');
+  }
 }
 
 /** The entry with its perks named by slug. */
@@ -1089,14 +1299,26 @@ function canonicalEntry(catalog: GameCatalog, entry: ReasonedEntry): ReasonedEnt
       return { ...entry, perks: entry.perks.map((perk) => canonicalPerk(catalog, perk)) };
     case 'entry':
       return entry.category === 'maps' ? entry : { ...entry, slug: canonicalFor(catalog, entry.category)(entry.slug) };
+    case 'team_constraint':
+      return entry.key.startsWith(PERK_LIMIT)
+        ? { ...entry, key: `${PERK_LIMIT}${canonicalPerk(catalog, entry.key.slice(PERK_LIMIT.length))}` as TeamConstraintKey }
+        : entry;
     case 'pool':
       return entry.list === 'disabledPerks' || entry.list === 'includePerks' ? { ...entry, slug: canonicalPerk(catalog, entry.slug) } : entry;
+    case 'exception': {
+      const { restriction, category } = entry;
+      if (restriction.kind === 'combo') {
+        return { ...entry, restriction: { ...restriction, perks: restriction.perks.map((perk) => canonicalPerk(catalog, perk)) } };
+      }
+      if (restriction.kind === 'rarity' || !category) return entry;
+      return { ...entry, restriction: { ...restriction, slug: canonicalFor(catalog, category)(restriction.slug) } };
+    }
     default:
       return entry;
   }
 }
 
-function writeReason({ node, named, seq }: EntryNode, text: string | undefined): void {
+function writeReason(root: YAMLMap, { node, named }: EntryNode, text: string | undefined): void {
   // Beside `- slug: ...`, the comment belongs to the value; below it, it would end the whole entry.
   const holder = named && isMap(node) && !node.flow ? named : node;
   node.comment = undefined;
@@ -1104,7 +1326,24 @@ function writeReason({ node, named, seq }: EntryNode, text: string | undefined):
   if (!text) return;
   holder.comment = ` ${text}`;
   if (isSeq(holder)) holder.flow = true;
-  if (seq?.flow) seq.flow = false;
+  openAround(root, node);
+}
+
+/** A comment ends its line, so whatever holds `target` can no longer be written on one line. */
+function openAround(parent: unknown, target: Node): boolean {
+  if (parent === target) return true;
+  const children: unknown[] = isMap(parent) ? parent.items.map(({ value }) => value) : isSeq(parent) ? parent.items : [];
+  if (!children.some((child) => openAround(child, target))) return false;
+  const holder = parent as YAMLMap | YAMLSeq;
+  if (!holder.flow) return true;
+  holder.flow = false;
+  if (!holder.comment) return true;
+  // Below the opened lines, the comment would belong to something else.
+  const named = isMap(holder) ? ['slug', 'rarity', 'perks'].map((key) => holder.get(key, true)).find((value) => isScalar(value) || isSeq(value)) : undefined;
+  if (isNode(named)) named.comment = joinComments(named.comment, holder.comment);
+  else holder.commentBefore = joinComments(holder.commentBefore, holder.comment);
+  holder.comment = undefined;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1186,7 +1425,7 @@ function editMapEntries(
   if ((action === 'ban') === (list === 'blacklist')) {
     requireEntities(catalog, 'map', slugs);
     editor.addValues(parent, key, slugs);
-  } else editor.removeValues(parent, key, slugs);
+  } else removeListed(editor, parent, key, slugs, (missing) => requireEntities(catalog, 'map', missing));
 }
 
 // ---------------------------------------------------------------------------
@@ -1220,6 +1459,19 @@ function requireEntities(
   }
 }
 
+/** Removes entries from a list. Those it does not hold go through `check`, so that a typo is not taken for an edit. */
+function removeListed(
+  editor: YamlEditor,
+  parent: YAMLMap,
+  key: string,
+  slugs: readonly string[],
+  check: (missing: string[]) => void,
+): void {
+  const listed = new Set((editor.seq(parent, key, false)?.items ?? []).map((item) => entryKey(item, editor.perks)));
+  check(slugs.filter((slug) => !listed.has(slug)));
+  editor.removeValues(parent, key, slugs);
+}
+
 function editScope(
   files: BalancingFileMap,
   scope: MutationScope,
@@ -1228,11 +1480,20 @@ function editScope(
   comment?: (editor: YamlEditor) => string | undefined,
 ): BalancingFileMap {
   if (scope.kind === 'general') return editFile(files, GENERAL_PATH, '', edit, comment);
-  const slug = scope.kind === 'group' ? scope.groupSlug : scope.killerSlug;
-  if (!SAFE_SLUG.test(slug)) {
-    throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ${scope.kind} slug.`);
+  if (scope.kind === 'group') {
+    const { groupSlug } = scope;
+    const declared = groupsDeclaredIn(files);
+    if (!SAFE_SLUG.test(groupSlug)) {
+      throw new MutationError('invalid_slug', `${JSON.stringify(groupSlug)} is not a valid group slug.`, suggestGroups(groupSlug, declared));
+    }
+    // The file of an undeclared group is an error, so a typo would break the whole workspace.
+    requireDeclaredGroup(groupSlug, declared);
+    return editFile(files, groupPath(groupSlug), stringify({ group: groupSlug }), edit, comment);
   }
-  if (scope.kind === 'group') return editFile(files, groupPath(slug), stringify({ group: slug }), edit, comment);
+  const slug = scope.killerSlug;
+  if (!SAFE_SLUG.test(slug)) {
+    throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid killer slug.`, suggestEntitySlugs(catalog, 'killer', slug));
+  }
   requireEntities(catalog, 'killer', [slug]);
   return editFile(files, killerPath(slug), `killer: ${slug}\n`, edit, comment);
 }
@@ -1741,11 +2002,28 @@ function rejoinKeyComments(lines: string[], original: ReadonlySet<string>): stri
   return result;
 }
 
+/** Splits a line into its indentation, its data and the comment beside it. */
+const lineParts = (line: string) => /^(\s*)(.*?)(\s+#.*)?$/.exec(line)!.slice(1).map((part) => part ?? '') as [string, string, string];
+
+/** Where only the comment beside some data changed, the data keeps the spacing it has in the original. */
+function keepSpacing(lines: string[], original: readonly string[]): string[] {
+  const written = new Map<string, string>();
+  for (const line of original) {
+    const [, data] = lineParts(line);
+    const key = data.replace(/\s+/g, '');
+    if (!written.has(key)) written.set(key, data);
+  }
+  return lines.map((line) => {
+    const [indent, data, comment] = lineParts(line);
+    return indent + (written.get(data.replace(/\s+/g, '')) ?? data) + comment;
+  });
+}
+
 /** Line-based diff (longest common subsequence) that ignores whitespace within lines. */
 function mergeUnchangedLines(original: string, rendered: string): string {
   const keys = (lines: string[]) => lines.map((line) => line.replace(/\s+/g, ''));
   const before = original.split('\n');
-  const after = rejoinKeyComments(rendered.split('\n'), new Set(keys(before)));
+  const after = keepSpacing(rejoinKeyComments(rendered.split('\n'), new Set(keys(before))), before);
   const [a, b] = [keys(before), keys(after)];
 
   let start = 0;

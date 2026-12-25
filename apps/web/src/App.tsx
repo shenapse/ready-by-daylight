@@ -85,7 +85,7 @@ function isAuthoringPath(pathname: string): boolean {
 }
 
 function AppShell(): React.JSX.Element {
-  const { locale, setLocale, t } = useI18n();
+  const { locale, setLocale, locales, t } = useI18n();
   const {
     gameLocale,
     setGameLocale,
@@ -239,30 +239,24 @@ function AppShell(): React.JSX.Element {
               </Link>
             )}
 
-            {/* UI Language Toggle (EN / 日本語) */}
+            {/* UI Language Toggle */}
             <div
               className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-xs font-bold"
               role="group"
               aria-label={t('nav.language')}
             >
-              <button
-                type="button"
-                onClick={() => setLocale('en')}
-                className={`rounded-md px-2 py-1 transition ${
-                  locale === 'en' ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => setLocale('ja')}
-                className={`rounded-md px-2 py-1 transition ${
-                  locale === 'ja' ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                日本語
-              </button>
+              {locales.map(({ code, shortName }) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setLocale(code)}
+                  className={`rounded-md px-2 py-1 transition ${
+                    locale === code ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {shortName}
+                </button>
+              ))}
             </div>
 
             {/* Game Entity Language Selector (14 official DbD locales) */}

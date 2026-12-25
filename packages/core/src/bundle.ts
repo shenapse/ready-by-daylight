@@ -60,6 +60,12 @@ class BundleGuard {
   }
 }
 
+/** Throws a {@link BundleError} when the files could not be packed: an unsafe path, or too many or too large files. */
+export function requireBundleLimits(files: BalancingFileMap): void {
+  const guard = new BundleGuard();
+  for (const [path, text] of Object.entries(files)) guard.admit(path, strToU8(text).length);
+}
+
 /** Zips a workspace. The same files always produce the same bytes. */
 export function packBundleZip(files: BalancingFileMap): Uint8Array {
   const guard = new BundleGuard();

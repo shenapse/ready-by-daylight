@@ -10,8 +10,10 @@ import type {
   Rarity,
 } from '../types.js';
 import { CHAPTERS } from '../data/chapters.js';
+import { ITEM_ADDONS, ITEMS } from '../data/items.js';
 import { KILLERS } from '../data/killers.js';
 import { MAPS } from '../data/maps.js';
+import { OFFERINGS } from '../data/offerings.js';
 import { PERKS } from '../data/perks.js';
 import { POWER_ADDONS } from '../data/power-addons.js';
 import { SURVIVORS } from '../data/survivors.js';
@@ -22,9 +24,21 @@ import {
   buildPerkNames,
   PERK_FORMER_NAMES_FILE,
   PERK_NAMES_FILE,
+  type PerkFormerNames,
   type PerkNames,
 } from './perk-names-sync.js';
-import { LOCALE_DICTIONARIES } from '../locales/index.js';
+import {
+  CHAPTER_ALIASES,
+  formatAliases,
+  mergeAliases,
+  mergeLocaleNames,
+  readingNotices,
+  readVocabulary,
+  type AliasTable,
+  type LocaleNames,
+  type VocabularyEntities,
+} from './vocabulary-sync.js';
+import { CATALOG_SECTION_KEYS, LOCALE_DICTIONARIES, type CatalogSectionKey } from '../locales/index.js';
 
 /**
  * Adds game data from https://github.com/shenapse/dbd-assets that the hand-written catalog does not
@@ -32,9 +46,14 @@ import { LOCALE_DICTIONARIES } from '../locales/index.js';
  * The result is `data/dbd-assets.generated.json`, which the catalog merges in. The names and aliases
  * of perks are recorded in `data/perk-names.json`, which is only ever added to, and their former names
  * by language in `data/perk-former-names.json`.
+ *
+ * The names of the hand-written entries go to `data/locales`, and the aliases of every category to
+ * `data/aliases` (see `vocabulary-sync.ts` for what is kept). `data/readings` is only ever read.
  */
 
 export const GENERATED_FILE = fileURLToPath(new URL('../../data/dbd-assets.generated.json', import.meta.url));
+
+const DATA_DIR = fileURLToPath(new URL('../../data', import.meta.url));
 
 export interface GeneratedData {
   source: { repository: string; commit: string; until: string };
@@ -44,12 +63,6 @@ export interface GeneratedData {
   powerAddons: PowerAddonEntity[];
   maps: MapEntity[];
 }
-
-/** dbd-assets chapter slugs the hand-written catalog spells differently. */
-const CHAPTER_ALIASES: Record<string, string> = {
-  'the-last-breath-chapter': 'chapter_1',
-  'the-halloween-chapter': 'chapter_2',
-};
 
 /**
  * dbd-assets does not say which chapter a map came with, so the maps to add are listed here, with the
@@ -253,6 +266,93 @@ export async function buildGeneratedData(checkout: DbdAssetsCheckout, until: str
   };
 }
 
+/** The hand-written entries and the generated ones, under their English names on display. */
+function allEntities(data: GeneratedData): VocabularyEntities {
+  const withEnglish = <T extends { slug: string; names: Names }>(section: CatalogSectionKey, list: T[]): T[] =>
+    list.map((entity) => ({
+      ...entity,
+      names: { ...entity.names, en: LOCALE_DICTIONARIES.en[section]?.[entity.slug] || entity.names.en! },
+    }));
+  return {
+    chapters: withEnglish('chapters', [...Object.values(CHAPTERS), ...data.chapters]),
+    killers: withEnglish('killers', [...Object.values(KILLERS), ...data.killers]),
+    survivors: withEnglish('survivors', Object.values(SURVIVORS)),
+    perks: withEnglish('perks', [...Object.values(PERKS), ...data.perks]),
+    items: withEnglish('items', Object.values(ITEMS)),
+    itemAddons: withEnglish('itemAddons', Object.values(ITEM_ADDONS)),
+    powerAddons: withEnglish('powerAddons', [...Object.values(POWER_ADDONS), ...data.powerAddons]),
+    offerings: withEnglish('offerings', Object.values(OFFERINGS)),
+    maps: withEnglish('maps', [...Object.values(MAPS), ...data.maps]),
+  };
+}
+
+export interface VocabularySync {
+  /** Contents of the files to write, by path relative to `data/`. */
+  files: Record<string, string>;
+  summary: string[];
+  notices: string[];
+}
+
+/** Merges the names and aliases of dbd-assets into the files of `dataDir`, without writing them. */
+export async function buildVocabulary(
+  checkoutDir: string,
+  data: GeneratedData,
+  perkNames: PerkNames,
+  formerNames: PerkFormerNames,
+  dataDir: string = DATA_DIR,
+): Promise<VocabularySync> {
+  const read = async <T>(dir: string): Promise<Record<string, T>> => {
+    const result: Record<string, T> = {};
+    for (const file of (await fs.readdir(path.join(dataDir, dir))).sort()) {
+      if (!file.endsWith('.json')) continue;
+      result[path.basename(file, '.json')] = JSON.parse(await fs.readFile(path.join(dataDir, dir, file), 'utf8'));
+    }
+    return result;
+  };
+  const entities = allEntities(data);
+  const vocabulary = await readVocabulary(checkoutDir, entities);
+  const sync: VocabularySync = { files: {}, summary: [], notices: [...vocabulary.notices] };
+
+  const generated: Partial<Record<CatalogSectionKey, ReadonlySet<string>>> = Object.fromEntries(
+    (['chapters', 'killers', 'perks', 'powerAddons', 'maps'] as const).map((section) => [
+      section,
+      new Set(data[section].map(({ slug }) => slug)),
+    ]),
+  );
+  const locales = await read<LocaleNames>('locales');
+  const readings = await read<Record<string, string>>('readings');
+  for (const [locale, incoming] of Object.entries(vocabulary.names)) {
+    const before = locales[locale] ?? {};
+    const { names, added, changed } = mergeLocaleNames(before, incoming, entities, generated);
+    locales[locale] = names;
+    if (added + changed === 0) continue;
+    sync.files[`locales/${locale}.json`] = JSON.stringify(names, null, 2) + '\n';
+    sync.summary.push(`names in ${locale}: ${added} added, ${changed} changed`);
+  }
+
+  for (const [locale, byName] of Object.entries(readings)) {
+    const shown = Object.fromEntries(
+      CATALOG_SECTION_KEYS.map((section) => [
+        section,
+        entities[section].flatMap(({ slug, names }) => locales[locale]?.[section]?.[slug] ?? names[locale] ?? []),
+      ]),
+    );
+    sync.notices.push(...readingNotices(locale, byName, shown));
+  }
+
+  const before = await read<AliasTable>('aliases');
+  const merged = mergeAliases(before, vocabulary.aliases, entities, locales, (category, slug, locale) =>
+    category !== 'perk' ? [] : [...(locale === 'en' ? (perkNames[slug] ?? []) : []), ...(formerNames[slug]?.[locale] ?? [])],
+  );
+  sync.notices.push(...merged.notices);
+  for (const [locale, table] of Object.entries(merged.aliases)) {
+    const content = formatAliases(table);
+    if (content !== formatAliases(before[locale] ?? {})) sync.files[`aliases/${locale}.json`] = content;
+  }
+  sync.summary.push(`aliases: ${merged.added} added`);
+  return sync;
+}
+
 async function runCli(argv: string[]): Promise<void> {
   const value = (flag: string): string | undefined => {
     const index = argv.findIndex((token) => token === flag || token.startsWith(`${flag}=`));
@@ -267,13 +367,14 @@ async function runCli(argv: string[]): Promise<void> {
         'Downloads shenapse/dbd-assets from GitHub and writes the game data the catalog lacks to',
         'packages/catalog/data/dbd-assets.generated.json, and adds perk names and aliases to',
         'packages/catalog/data/perk-names.json. Former perk names go to',
-        'packages/catalog/data/perk-former-names.json.',
+        'packages/catalog/data/perk-former-names.json. Translations and aliases are merged into',
+        'packages/catalog/data/locales and packages/catalog/data/aliases.',
         '',
         'Options:',
         '  --until <date>      Leave out content released after this date (default: the catalog date)',
         '  --ref <ref>         Branch, tag or commit to download (default: main)',
         '  --from-dir <dir>    Use a local checkout instead of downloading',
-        '  --dry-run           Print the summary without writing the file',
+        '  --dry-run           Print the summary without writing any file',
       ].join('\n'),
     );
     return;
@@ -296,7 +397,13 @@ async function runCli(argv: string[]): Promise<void> {
     const previous: PerkNames = JSON.parse(await fs.readFile(PERK_NAMES_FILE, 'utf8'));
     const perkNames = await buildPerkNames(checkout.dir, perks, previous);
     const formerNames = await buildPerkFormerNames(checkout.dir, perks);
+    const vocabulary = await buildVocabulary(checkout.dir, data, perkNames, formerNames);
+    for (const line of vocabulary.summary) console.log(line);
+    for (const notice of vocabulary.notices) console.warn(`! ${notice}`);
     if (argv.includes('--dry-run')) return;
+    for (const [file, content] of Object.entries(vocabulary.files)) {
+      await fs.writeFile(path.join(DATA_DIR, file), content, 'utf8');
+    }
     await fs.writeFile(PERK_NAMES_FILE, JSON.stringify(perkNames, null, 2) + '\n', 'utf8');
     await fs.writeFile(PERK_FORMER_NAMES_FILE, JSON.stringify(formerNames, null, 2) + '\n', 'utf8');
     await fs.writeFile(GENERATED_FILE, JSON.stringify(data, null, 2) + '\n', 'utf8');

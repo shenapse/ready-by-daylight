@@ -1,31 +1,55 @@
-import type {
-  CatalogSearchOptions,
-  CatalogSearchResult,
-  EntityCategory,
-  ItemType,
-  Rarity,
-  SharedRole,
+import {
+  type CatalogSearchOptions,
+  type CatalogSearchResult,
+  type EntityCategory,
+  type GameCatalog,
 } from './types.js';
 import { CATALOG } from './data/catalog.js';
-import { ENTITY_ALIASES, normalizeLookupKey } from './legacy-bbd.js';
+import { CATEGORY_SECTIONS, ENTITY_CATEGORIES } from './locales/index.js';
 import { compareNames } from './name-order.js';
-import { PERK_FORMER_NAMES } from './perk-names.js';
+import { type EntityTermKind, getEntityTerms } from './search-terms.js';
+
+/** `metadata`: a term of something the entity belongs to, such as a map's realm or a perk's owner. */
+type SearchTermKind = 'slug' | EntityTermKind | 'metadata';
+
+/** A term normalized once, because every keystroke of a search compares all of them. */
+interface SearchTerm {
+  kind: SearchTermKind;
+  locale: string;
+  norm: string;
+  compact: string;
+  words: string[];
+}
+
+type EntityFacts = Pick<
+  CatalogSearchResult,
+  | 'role'
+  | 'rarity'
+  | 'killerSlug'
+  | 'itemType'
+  | 'chapterSlug'
+  | 'releaseDate'
+  | 'order'
+  | 'ownerSlug'
+  | 'offeringCategory'
+  | 'realmSlug'
+>;
 
 interface SearchableEntity {
   category: EntityCategory;
   slug: string;
   names: Record<string, string>;
-  role?: SharedRole;
-  rarity?: Rarity;
-  killerSlug?: string;
-  itemType?: ItemType;
+  facts: EntityFacts;
+  realmNames?: Record<string, string>;
+  powerNames?: Record<string, string>;
+  terms: SearchTerm[];
 }
 
 /**
  * Convert Hiragana characters (U+3041..U+3096) to Katakana (U+30A1..U+30F6)
  * so Japanese searches work regardless of kana script.
  */
-function hiraganaToKatakana(text: string): string {
+export function foldKana(text: string): string {
   return text.replace(/[\u3041-\u3096]/g, (ch) =>
     String.fromCharCode(ch.charCodeAt(0) + 0x60),
   );
@@ -40,7 +64,7 @@ function hiraganaToKatakana(text: string): string {
  * - Collapse punctuation/symbols (including middle dot '・' and apostrophes) to spaces
  */
 export function normalizeSearchText(text: string): string {
-  const nfkc = hiraganaToKatakana(text.normalize('NFKC'));
+  const nfkc = foldKana(text.normalize('NFKC'));
   return nfkc
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -88,6 +112,10 @@ export function levenshteinDistance(a: string, b: string): number {
   return prev[b.length] ?? 0;
 }
 
+/** Whether `code` is the requested language, or the base language of the requested region. */
+const isRequested = (code: string, locale: string): boolean =>
+  code === locale || code === locale.split('-')[0];
+
 function resolveNameForLocale(names: Record<string, string>, locale: string): string {
   if (names[locale]) return names[locale];
   const base = locale.split('-')[0];
@@ -95,107 +123,120 @@ function resolveNameForLocale(names: Record<string, string>, locale: string): st
   return names.en ?? Object.values(names)[0] ?? '';
 }
 
-let cachedEntities: SearchableEntity[] | null = null;
-let cachedAliasesByTarget: Map<string, string[]> | null = null;
+/** The facts of an entity, each present only where its category has it. */
+function factsOf(catalog: GameCatalog, category: EntityCategory, slug: string): EntityFacts {
+  switch (category) {
+    case 'chapter': {
+      const { order, releaseDate } = catalog.chapters[slug]!;
+      return { order, releaseDate };
+    }
+    case 'killer': {
+      const { chapterSlug, releaseDate } = catalog.killers[slug]!;
+      return { role: 'killer', chapterSlug, releaseDate };
+    }
+    case 'survivor': {
+      const { chapterSlug, releaseDate } = catalog.survivors[slug]!;
+      return { role: 'survivor', chapterSlug, releaseDate };
+    }
+    case 'perk': {
+      const { role, ownerSlug, chapterSlug, releaseDate } = catalog.perks[slug]!;
+      return { role, ...(ownerSlug && { ownerSlug }), chapterSlug, releaseDate };
+    }
+    case 'item': {
+      const { rarity, itemType, chapterSlug, releaseDate } = catalog.items[slug]!;
+      return { role: 'survivor', rarity, itemType, chapterSlug, releaseDate };
+    }
+    case 'item_addon': {
+      const { rarity, itemType, chapterSlug, releaseDate } = catalog.itemAddons[slug]!;
+      return { role: 'survivor', rarity, itemType, chapterSlug, releaseDate };
+    }
+    case 'power_addon': {
+      const { rarity, killerSlug, chapterSlug, releaseDate } = catalog.powerAddons[slug]!;
+      return { role: 'killer', rarity, killerSlug, chapterSlug, releaseDate };
+    }
+    case 'offering': {
+      const { role, rarity, category: offeringCategory, chapterSlug, releaseDate } = catalog.offerings[slug]!;
+      return { role, rarity, offeringCategory, chapterSlug, releaseDate };
+    }
+    case 'map': {
+      const { realmSlug, chapterSlug, releaseDate } = catalog.maps[slug]!;
+      return { realmSlug, chapterSlug, releaseDate };
+    }
+  }
+}
 
-function getSearchableEntities(): SearchableEntity[] {
-  if (cachedEntities) return cachedEntities;
+function termsOf(catalog: GameCatalog, category: EntityCategory, entity: { slug: string; names: Record<string, string> }): SearchTerm[] {
+  const terms: SearchTerm[] = [];
+  const seen = new Set<string>();
+  const add = (kind: SearchTermKind, locale: string, text: string): void => {
+    const norm = normalizeSearchText(text);
+    // An alias that only repeats the slug or a name adds nothing: those score higher.
+    if (!norm || seen.has(`${locale}:${norm}`) || (kind !== 'name' && seen.has(`:${norm}`))) return;
+    seen.add(`${locale}:${norm}`);
+    if (kind === 'slug' || kind === 'name') seen.add(`:${norm}`);
+    terms.push({ kind, locale, norm, compact: norm.replace(/\s+/g, ''), words: norm.split(' ') });
+  };
+  add('slug', '', entity.slug);
+  for (const { kind, locale, text } of getEntityTerms(category, entity)) add(kind, locale, text);
 
-  const list: SearchableEntity[] = [];
+  const addAll = (names: Record<string, string>): void => {
+    for (const [locale, name] of Object.entries(names)) add('metadata', locale, name);
+  };
+  if (category === 'killer') {
+    const { codeName, powerNames } = catalog.killers[entity.slug]!;
+    if (codeName) add('metadata', '', codeName);
+    addAll(powerNames);
+  } else if (category === 'map') {
+    const { realmSlug, realmNames } = catalog.maps[entity.slug]!;
+    add('metadata', '', realmSlug);
+    addAll(realmNames);
+  } else if (category === 'perk') {
+    const { ownerSlug, role } = catalog.perks[entity.slug]!;
+    const owner = ownerSlug && catalog[role === 'killer' ? 'killers' : 'survivors'][ownerSlug];
+    if (owner) {
+      add('metadata', '', owner.slug);
+      for (const { locale, text } of getEntityTerms(role, owner)) add('metadata', locale, text);
+    }
+  }
+  return terms;
+}
 
-  for (const ch of Object.values(CATALOG.chapters)) {
-    list.push({ category: 'chapter', slug: ch.slug, names: ch.names });
-  }
-  for (const k of Object.values(CATALOG.killers)) {
-    list.push({ category: 'killer', slug: k.slug, names: k.names, role: 'killer' });
-  }
-  for (const s of Object.values(CATALOG.survivors)) {
-    list.push({ category: 'survivor', slug: s.slug, names: s.names, role: 'survivor' });
-  }
-  for (const p of Object.values(CATALOG.perks)) {
-    list.push({ category: 'perk', slug: p.slug, names: p.names, role: p.role });
-  }
-  for (const i of Object.values(CATALOG.items)) {
-    list.push({
-      category: 'item',
-      slug: i.slug,
-      names: i.names,
-      role: 'survivor',
-      rarity: i.rarity,
-      itemType: i.itemType,
-    });
-  }
-  for (const a of Object.values(CATALOG.itemAddons)) {
-    list.push({
-      category: 'item_addon',
-      slug: a.slug,
-      names: a.names,
-      role: 'survivor',
-      rarity: a.rarity,
-      itemType: a.itemType,
-    });
-  }
-  for (const pa of Object.values(CATALOG.powerAddons)) {
-    list.push({
-      category: 'power_addon',
-      slug: pa.slug,
-      names: pa.names,
-      role: 'killer',
-      rarity: pa.rarity,
-      killerSlug: pa.killerSlug,
-    });
-  }
-  for (const o of Object.values(CATALOG.offerings)) {
-    list.push({
-      category: 'offering',
-      slug: o.slug,
-      names: o.names,
-      role: o.role,
-      rarity: o.rarity,
-    });
-  }
-  for (const m of Object.values(CATALOG.maps)) {
-    list.push({ category: 'map', slug: m.slug, names: m.names });
-  }
+const indexes = new WeakMap<GameCatalog, SearchableEntity[]>();
 
-  cachedEntities = list;
+function getSearchableEntities(catalog: GameCatalog): SearchableEntity[] {
+  let list = indexes.get(catalog);
+  if (!list) {
+    list = ENTITY_CATEGORIES.flatMap((category) =>
+      Object.values(catalog[CATEGORY_SECTIONS[category]]).map((entity): SearchableEntity => ({
+        category,
+        slug: entity.slug,
+        names: entity.names,
+        facts: factsOf(catalog, category, entity.slug),
+        ...(category === 'map' && { realmNames: catalog.maps[entity.slug]!.realmNames }),
+        ...(category === 'killer' && { powerNames: catalog.killers[entity.slug]!.powerNames }),
+        terms: termsOf(catalog, category, entity),
+      })),
+    );
+    indexes.set(catalog, list);
+  }
   return list;
 }
 
-function getAliasesForTarget(category: EntityCategory, slug: string): string[] {
-  if (!cachedAliasesByTarget) {
-    cachedAliasesByTarget = new Map<string, string[]>();
-    for (const [cat, map] of Object.entries(ENTITY_ALIASES) as [
-      EntityCategory,
-      Record<string, string>,
-    ][]) {
-      for (const [alias, target] of Object.entries(map)) {
-        const key = `${cat}:${target}`;
-        const arr = cachedAliasesByTarget.get(key) ?? [];
-        arr.push(alias);
-        cachedAliasesByTarget.set(key, arr);
-      }
-    }
-  }
-  return cachedAliasesByTarget.get(`${category}:${slug}`) ?? [];
-}
+/** The lowest score of a match that is not a guess at a typo. */
+const PROPER_MATCH = 580;
 
 function scoreCandidate(
   queryNorm: string,
   queryCompact: string,
   queryTokens: string[],
-  candidateText: string,
+  { norm: candNorm, compact: candCompact, words: candWords }: SearchTerm,
+  allowTypos: boolean,
 ): number {
-  const candNorm = normalizeSearchText(candidateText);
-  if (!candNorm) return 0;
-  const candCompact = candNorm.replace(/\s+/g, '');
-
   if (candNorm === queryNorm) return 1000;
   if (candCompact === queryCompact) return 960;
   if (candNorm.startsWith(queryNorm)) return 860;
   if (candCompact.startsWith(queryCompact)) return 830;
 
-  const candWords = candNorm.split(' ');
   if (candWords.some((word) => word === queryNorm)) return 790;
   if (candWords.some((word) => word.startsWith(queryNorm))) return 740;
 
@@ -206,11 +247,11 @@ function scoreCandidate(
     const allMatched = queryTokens.every(
       (tok) => candNorm.includes(tok) || candCompact.includes(tok),
     );
-    if (allMatched) return 580;
+    if (allMatched) return PROPER_MATCH;
   }
 
   // Fuzzy Levenshtein similarity for typos (minimum length 3 to avoid noisy short matches)
-  if (queryCompact.length >= 3 && candCompact.length >= 3) {
+  if (allowTypos && queryCompact.length >= 3 && candCompact.length >= 3) {
     const dist = levenshteinDistance(queryCompact, candCompact);
     const maxLen = Math.max(queryCompact.length, candCompact.length);
     const similarity = 1 - dist / maxLen;
@@ -236,124 +277,107 @@ function scoreCandidate(
   return 0;
 }
 
+/**
+ * Ranks one kind of term against the others. An exact alias beats a name that merely starts with the
+ * query. A match on metadata stays below every match on the entity itself, but above guessed typos.
+ */
+function weigh(score: number, { kind, locale: code }: SearchTerm, locale: string): number {
+  if (score === 0) return 0;
+  const requested = isRequested(code, locale);
+  switch (kind) {
+    case 'slug':
+      return score;
+    case 'alias':
+      return (score >= 960 ? 940 : Math.round(score * 0.92)) + (requested ? 10 : 0);
+    case 'metadata':
+      return 495 + Math.round(((score - PROPER_MATCH) / (1000 - PROPER_MATCH)) * 20);
+    default:
+      return score + (requested ? 25 : code === 'en' ? 10 : 0);
+  }
+}
+
+function toResult(
+  { category, slug, names, facts, realmNames, powerNames }: SearchableEntity,
+  locale: string,
+  matchedLocale: string,
+  score: number,
+): CatalogSearchResult {
+  return {
+    category,
+    slug,
+    displayName: resolveNameForLocale(names, locale) || slug,
+    englishName: names.en ?? slug,
+    matchedLocale,
+    score,
+    ...facts,
+    ...(realmNames && { realmName: resolveNameForLocale(realmNames, locale) }),
+    ...(powerNames && { powerName: resolveNameForLocale(powerNames, locale) }),
+  };
+}
+
+/** Filters that must equal a fact of the entity. Entities without that fact are left out. */
+const FACT_FILTERS = [
+  'killerSlug',
+  'itemType',
+  'ownerSlug',
+  'offeringCategory',
+  'chapterSlug',
+  'realmSlug',
+] as const satisfies readonly (keyof CatalogSearchOptions & keyof EntityFacts)[];
+
+/**
+ * Finds entities by name, slug, nickname, former name, abbreviation or reading in any language, and
+ * less prominently by what they belong to (a map's realm, a killer's power, a perk's owner). A blank
+ * query lists everything the filters let through by name, or chapters alone in order of release.
+ */
 export function searchCatalog(
   query: string,
-  options?: CatalogSearchOptions,
+  options: CatalogSearchOptions = {},
 ): CatalogSearchResult[] {
-  const locale = options?.locale ?? 'en';
-  const limit = options?.limit ?? 25;
-  const categories = options?.category
-    ? new Set(Array.isArray(options.category) ? options.category : [options.category])
+  const { locale = 'en', limit = 25, catalog = CATALOG, category, role } = options;
+  const categories = category
+    ? new Set(Array.isArray(category) ? category : [category])
     : null;
 
-  const filtered = getSearchableEntities().filter((entity) => {
-    if (categories && !categories.has(entity.category)) return false;
-    if (options?.role) {
-      if (!entity.role) return false;
-      if (entity.role !== options.role && entity.role !== 'shared') return false;
-    }
-    if (options?.killerSlug && entity.killerSlug !== options.killerSlug) return false;
-    if (options?.itemType && entity.itemType !== options.itemType) return false;
-    return true;
+  const filtered = getSearchableEntities(catalog).filter(({ category, facts }) => {
+    if (categories && !categories.has(category)) return false;
+    if (role && facts.role !== role && facts.role !== 'shared') return false;
+    return FACT_FILTERS.every((key) => !options[key] || facts[key] === options[key]);
   });
 
   const trimmed = query.trim();
   if (!trimmed) {
-    return filtered
-      .map((entity) => {
-        const displayName = resolveNameForLocale(entity.names, locale) || entity.slug;
-        const englishName = entity.names.en ?? entity.slug;
-        return {
-          category: entity.category,
-          slug: entity.slug,
-          displayName,
-          englishName,
-          matchedLocale: entity.names[locale] ? locale : 'en',
-          score: 100,
-          role: entity.role,
-          rarity: entity.rarity,
-          killerSlug: entity.killerSlug,
-          itemType: entity.itemType,
-        } satisfies CatalogSearchResult;
-      })
-      .sort((a, b) => compareNames(a.displayName, b.displayName, locale))
+    const listed = filtered.map((entity) =>
+      toResult(entity, locale, entity.names[locale] ? locale : 'en', 100),
+    );
+    const onlyChapters = listed.every((result) => result.category === 'chapter');
+    return listed
+      .sort((a, b) =>
+        onlyChapters ? a.order! - b.order! : compareNames(a.displayName, b.displayName, locale),
+      )
       .slice(0, limit);
   }
 
   const queryNorm = normalizeSearchText(trimmed);
   const queryCompact = compactSearchText(trimmed);
   const queryTokens = queryNorm ? queryNorm.split(' ').filter(Boolean) : [];
-  const queryLookup = normalizeLookupKey(trimmed);
 
   const scored: CatalogSearchResult[] = [];
 
   for (const entity of filtered) {
     let bestScore = 0;
-    let bestLocale = 'en';
-
-    // 1. Slug match
-    const slugScore = scoreCandidate(queryNorm, queryCompact, queryTokens, entity.slug);
-    if (slugScore > bestScore) {
-      bestScore = slugScore;
-      bestLocale = 'slug';
-    }
-
-    // 2. Alias match (e.g., "the_wesker", "jolt", "ruin")
-    for (const alias of getAliasesForTarget(entity.category, entity.slug)) {
-      if (alias === queryLookup) {
-        if (940 > bestScore) {
-          bestScore = 940;
-          bestLocale = 'alias';
-        }
-      } else {
-        const aScore = Math.round(
-          scoreCandidate(queryNorm, queryCompact, queryTokens, alias) * 0.92,
-        );
-        if (aScore > bestScore) {
-          bestScore = aScore;
-          bestLocale = 'alias';
-        }
+    let best: SearchTerm | undefined;
+    for (const term of entity.terms) {
+      const raw = scoreCandidate(queryNorm, queryCompact, queryTokens, term, term.kind !== 'metadata');
+      const score = weigh(raw, term, locale);
+      if (score > bestScore) {
+        bestScore = score;
+        best = term;
       }
     }
-
-    // 3. Former names of perks, in any language
-    if (entity.category === 'perk' && Object.hasOwn(PERK_FORMER_NAMES, entity.slug)) {
-      for (const name of Object.values(PERK_FORMER_NAMES[entity.slug]!).flat()) {
-        const fScore = Math.round(scoreCandidate(queryNorm, queryCompact, queryTokens, name) * 0.92);
-        if (fScore > bestScore) {
-          bestScore = fScore;
-          bestLocale = 'alias';
-        }
-      }
-    }
-
-    // 4. All localized names (boost requested locale and English slightly)
-    for (const [loc, name] of Object.entries(entity.names)) {
-      let s = scoreCandidate(queryNorm, queryCompact, queryTokens, name);
-      if (s > 0) {
-        if (loc === locale) s += 25;
-        else if (loc === 'en') s += 10;
-        if (s > bestScore) {
-          bestScore = s;
-          bestLocale = loc;
-        }
-      }
-    }
-
-    if (bestScore > 0) {
-      scored.push({
-        category: entity.category,
-        slug: entity.slug,
-        displayName: resolveNameForLocale(entity.names, locale) || entity.slug,
-        englishName: entity.names.en ?? entity.slug,
-        matchedLocale: bestLocale,
-        score: bestScore,
-        role: entity.role,
-        rarity: entity.rarity,
-        killerSlug: entity.killerSlug,
-        itemType: entity.itemType,
-      });
-    }
+    if (!best) continue;
+    const matched = best.kind === 'name' || best.kind === 'reading' ? best.locale : best.kind;
+    scored.push(toResult(entity, locale, matched, bestScore));
   }
 
   scored.sort((a, b) => {
@@ -365,82 +389,46 @@ export function searchCatalog(
 }
 
 /**
- * Find the closest canonical entity slugs for a typo or display name ("did you mean" helper).
+ * Find the closest canonical entity slugs for a typo or display name ("did you mean" helper). Aliases
+ * and readings in any language count like names; what an entity merely belongs to does not.
  */
 export function findClosestEntitySlugs(
   input: string,
   category?: EntityCategory,
   limit = 5,
+  catalog: GameCatalog = CATALOG,
 ): string[] {
-  const trimmed = input.trim();
-  if (!trimmed) return [];
+  const query = compactSearchText(input);
+  if (!query) return [];
 
-  const queryNorm = normalizeSearchText(trimmed);
-  const queryCompact = compactSearchText(trimmed);
-  const queryLookup = normalizeLookupKey(trimmed);
+  const similarity = (text: string) =>
+    1 - levenshteinDistance(query, text) / Math.max(query.length, text.length, 1);
+  const contains = (text: string) => text.includes(query) || query.includes(text);
+  /** `base` for containing the query, and a little more the less else there is. */
+  const containment = (text: string, base: number) => (contains(text) ? base + similarity(text) * 30 : 0);
 
-  const candidates = getSearchableEntities().filter(
-    (entity) => !category || entity.category === category,
-  );
-
-  const scored: Array<{ slug: string; score: number }> = [];
-
-  for (const entity of candidates) {
-    let best = 0;
-
-    // Exact alias check
-    for (const alias of getAliasesForTarget(entity.category, entity.slug)) {
-      if (alias === queryLookup) {
-        best = Math.max(best, 1000);
-      } else {
-        const d = levenshteinDistance(queryCompact, alias.replace(/_/g, ''));
-        const sim = 1 - d / Math.max(queryCompact.length, alias.replace(/_/g, '').length, 1);
-        best = Math.max(best, sim * 900);
-      }
+  const scoreOf = ({ kind, compact }: SearchTerm): number => {
+    switch (kind) {
+      case 'metadata':
+        return 0;
+      case 'slug':
+        return Math.max(similarity(compact) * 950, containment(compact, 800));
+      case 'alias':
+        return compact === query ? 1000 : similarity(compact) * 900;
+      default:
+        if (compact === query) return 990;
+        return Math.max(similarity(compact) * 920, query.length >= 3 ? containment(compact, 760) : 0);
     }
+  };
 
-    // Slug distance
-    const slugCompact = entity.slug.replace(/_/g, '');
-    const slugDist = levenshteinDistance(queryCompact, slugCompact);
-    const slugSim = 1 - slugDist / Math.max(queryCompact.length, slugCompact.length, 1);
-    best = Math.max(best, slugSim * 950);
-
-    if (slugCompact.includes(queryCompact) || queryCompact.includes(slugCompact)) {
-      best = Math.max(best, 800);
-    }
-
-    // Name distance across EN and localized names
-    for (const name of Object.values(entity.names)) {
-      const nameCompact = compactSearchText(name);
-      if (!nameCompact) continue;
-      if (nameCompact === queryCompact) {
-        best = Math.max(best, 990);
-      } else {
-        const d = levenshteinDistance(queryCompact, nameCompact);
-        const sim = 1 - d / Math.max(queryCompact.length, nameCompact.length, 1);
-        best = Math.max(best, sim * 920);
-        if (
-          queryNorm.length >= 3 &&
-          (nameCompact.includes(queryCompact) || queryCompact.includes(nameCompact))
-        ) {
-          best = Math.max(best, 760);
-        }
-      }
-    }
-
-    if (best >= 350) {
-      scored.push({ slug: entity.slug, score: best });
-    }
+  const best = new Map<string, number>();
+  for (const entity of getSearchableEntities(catalog)) {
+    if (category && entity.category !== category) continue;
+    const score = Math.max(...entity.terms.map(scoreOf));
+    if (score >= 350) best.set(entity.slug, Math.max(score, best.get(entity.slug) ?? 0));
   }
-
-  scored.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug));
-
-  const unique: string[] = [];
-  for (const item of scored) {
-    if (!unique.includes(item.slug)) {
-      unique.push(item.slug);
-      if (unique.length >= limit) break;
-    }
-  }
-  return unique;
+  return [...best]
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .slice(0, limit)
+    .map(([slug]) => slug);
 }

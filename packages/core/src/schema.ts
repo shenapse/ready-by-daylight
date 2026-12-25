@@ -38,6 +38,8 @@ export const TEXT_LIMITS = {
   /** The comment that gives the reason of a single entry. */
   reason: 300,
   changelogTitle: 200,
+  /** The Markdown of one language. */
+  changelogBody: 50_000,
 } as const;
 
 export const isValidLocaleCode = (code: string): boolean =>

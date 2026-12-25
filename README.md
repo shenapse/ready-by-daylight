@@ -135,7 +135,13 @@ pnpm assets:sync --ref <branch-or-commit>   # a specific revision
 pnpm assets:sync --from-dir ../dbd-assets   # a local checkout instead of the download
 ```
 
-The catalog's names come from the same repository. `pnpm catalog:sync` downloads it and writes the entries the hand-written catalog lacks (killers, perks, power add-ons, maps and the chapters they came with, up to the catalog's date) to `packages/catalog/data/dbd-assets.generated.json`, with every translation the repository has, such as the Japanese names. Run it after changing the catalog's date, and commit the result.
+The catalog's names come from the same repository. `pnpm catalog:sync` downloads it and writes the entries the hand-written catalog lacks (killers, perks, power add-ons, maps and the chapters they came with, up to the catalog's date) to `packages/catalog/data/dbd-assets.generated.json`, with every translation the repository has, such as the Japanese names. Run it after changing the catalog's date or when the repository has new translations, and commit the result.
+
+It also merges into the files kept here (`--dry-run` shows what would change):
+
+- `packages/catalog/data/locales/<locale>.json`: a translation the repository has replaces the one here. Names it does not have are kept. Generated entries are not repeated, since they carry their own translations.
+- `packages/catalog/data/aliases/<locale>.json`: new aliases are added and none is ever changed or removed. One that already means another entity, or that the repository gives to several, is skipped with a notice.
+- `packages/catalog/data/readings/<locale>.json` is never written. If a changed name needs its reading replaced, the sync says so, and `pnpm i18n:check` fails until readings of names that are gone are removed.
 
 Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` to include them. Survivors, maps and event-only entities are skipped. The production site uses the game's icons, so a deployment without them is refused (below).
 

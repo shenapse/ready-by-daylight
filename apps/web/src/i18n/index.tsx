@@ -1,9 +1,12 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { chooseLanguage } from '../lib/changelog';
 import en from './locales/en.json';
 import ja from './locales/ja.json';
 
 export interface UiLocaleMeta {
   code: string;
+  /** On the language switcher, where space is short. */
+  shortName: string;
   nativeName: string;
   englishName: string;
   direction: 'ltr' | 'rtl';
@@ -18,6 +21,7 @@ export interface UiLocaleMeta {
 export const UI_LOCALES: readonly UiLocaleMeta[] = [
   {
     code: 'en',
+    shortName: 'EN',
     nativeName: 'English',
     englishName: 'English',
     direction: 'ltr',
@@ -25,6 +29,7 @@ export const UI_LOCALES: readonly UiLocaleMeta[] = [
   },
   {
     code: 'ja',
+    shortName: '日本語',
     nativeName: '日本語',
     englishName: 'Japanese',
     direction: 'ltr',
@@ -36,6 +41,11 @@ export type UiLocaleKey = keyof typeof en;
 
 const STORAGE_KEY = 'rbd:locale';
 
+/** The UI language for a language tag: the exact one, else one with the same base language, else English. */
+export function matchUiLocale(language: string): string {
+  return chooseLanguage(UI_LOCALES.map(({ code }) => code), [language]) ?? 'en';
+}
+
 function detectInitialLocale(): string {
   if (typeof window === 'undefined') return 'en';
   try {
@@ -46,9 +56,7 @@ function detectInitialLocale(): string {
   } catch {
     // ignore storage errors
   }
-  const nav = window.navigator?.language?.toLowerCase() ?? 'en';
-  if (nav.startsWith('ja')) return 'ja';
-  return 'en';
+  return matchUiLocale(window.navigator?.language ?? 'en');
 }
 
 export function formatMessage(

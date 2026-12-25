@@ -1,4 +1,4 @@
-import { type GameCatalog, getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, lookupLocale, resolveLocalizedText } from '@rbd/catalog';
 import { describeCheck } from './compiler.js';
 import { entityName } from './entities.js';
 import { rulebookLabels } from './exporter.js';
@@ -362,43 +362,46 @@ interface CompareLabels {
   pattern: string;
 }
 
-const COMPARE_LABELS: Record<'en' | 'ja', CompareLabels> = {
-  en: {
-    title: 'Comparison',
-    excluded: 'Power add-ons and maps are excluded from the comparison.',
-    hypothetical: 'Group combinations do not include exceptions that name a killer.',
-    general: 'General rules',
-    shared: 'Common to every target',
-    sharedWith: (who) => `also ${who}`,
-    same: 'No differences.',
-    statuses: { allowed: 'allowed', banned: 'banned', out_of_pool: 'out of pool', absent: 'unknown' },
-    becomes: { allowed: 'Allowed', banned: 'Banned', out_of_pool: 'Out of pool', absent: 'Unknown' },
-    exception: 'exception on',
-    comboBanned: 'Combination banned',
-    comboLifted: 'Combination not banned',
-    noLimit: 'no limit',
-    pattern: 'By pattern',
-  },
-  ja: {
-    title: '比較',
-    excluded: 'パワーアドオンとマップは比較対象外です。',
-    hypothetical: 'グループの組み合わせには、キラー名を指定した例外は適用されません。',
-    general: '共通ルール',
-    shared: 'すべての比較対象に共通',
-    sharedWith: (who) => `${who}も同じ`,
-    same: '差分はありません。',
-    statuses: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
-    becomes: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
-    exception: '例外',
-    comboBanned: 'コンボ禁止',
-    comboLifted: 'コンボ禁止なし',
-    noLimit: '制限なし',
-    pattern: 'パターン別',
-  },
+const EN_LABELS: CompareLabels = {
+  title: 'Comparison',
+  excluded: 'Power add-ons and maps are excluded from the comparison.',
+  hypothetical: 'Group combinations do not include exceptions that name a killer.',
+  general: 'General rules',
+  shared: 'Common to every target',
+  sharedWith: (who) => `also ${who}`,
+  same: 'No differences.',
+  statuses: { allowed: 'allowed', banned: 'banned', out_of_pool: 'out of pool', absent: 'unknown' },
+  becomes: { allowed: 'Allowed', banned: 'Banned', out_of_pool: 'Out of pool', absent: 'Unknown' },
+  exception: 'exception on',
+  comboBanned: 'Combination banned',
+  comboLifted: 'Combination not banned',
+  noLimit: 'no limit',
+  pattern: 'By pattern',
 };
 
+const JA_LABELS: CompareLabels = {
+  title: '比較',
+  excluded: 'パワーアドオンとマップは比較対象外です。',
+  hypothetical: 'グループの組み合わせには、キラー名を指定した例外は適用されません。',
+  general: '共通ルール',
+  shared: 'すべての比較対象に共通',
+  sharedWith: (who) => `${who}も同じ`,
+  same: '差分はありません。',
+  statuses: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
+  becomes: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
+  exception: '例外',
+  comboBanned: 'コンボ禁止',
+  comboLifted: 'コンボ禁止なし',
+  noLimit: '制限なし',
+  pattern: 'パターン別',
+};
+
+const COMPARE_LABELS: Record<string, CompareLabels> = { en: EN_LABELS, ja: JA_LABELS };
+
+const compareLabels = (locale: string): CompareLabels => lookupLocale(COMPARE_LABELS, locale) ?? EN_LABELS;
+
 export interface FormatComparisonOptions {
-  /** Language of the wording: English unless Japanese. */
+  /** Language of the wording, English when there is none for it. */
   locale?: string;
   /** Language of the names of entities and groups; `locale` when left out. */
   entityLocale?: string;
@@ -414,7 +417,7 @@ export function targetName(
   { locale = 'en', entityLocale = locale, catalog = getCatalog() }: Omit<FormatComparisonOptions, 'view'> = {},
 ): string {
   if (target.kind === 'killer') return entityName(catalog, 'killer', target.killerSlug, entityLocale);
-  const labels = COMPARE_LABELS[locale.split('-')[0] === 'ja' ? 'ja' : 'en'];
+  const labels = compareLabels(locale);
   const names = ruleset.groups.filter(({ slug }) => target.groupSlugs.includes(slug)).map(({ name }) => resolveLocalizedText(name, entityLocale));
   return [labels.general, ...names].join(' + ');
 }
@@ -425,7 +428,7 @@ export function formatTargetComparison(
   comparison: TargetComparison,
   { locale = 'en', entityLocale = locale, catalog = getCatalog(), view = 'pairs' }: FormatComparisonOptions = {},
 ): string {
-  const labels = COMPARE_LABELS[locale.split('-')[0] === 'ja' ? 'ja' : 'en'];
+  const labels = compareLabels(locale);
   const rulebook = rulebookLabels(locale);
   const nameOf = (target: CompareTarget) => targetName(ruleset, target, { locale, entityLocale, catalog });
   const entity = (category: RuledCategory, slug: string) => entityName(catalog, category === 'maps' ? 'map' : category, slug, entityLocale);

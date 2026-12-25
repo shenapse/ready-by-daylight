@@ -19,6 +19,7 @@ import {
   POOL_PATH,
   WORKSPACE_FILE,
 } from './paths.js';
+import { splitFrontmatter } from './frontmatter.js';
 import { canonicalizePerkRefs } from './perk-refs.js';
 import { compareCatalogVersions, knownCatalogVersions, lockCatalog } from './catalog-lock.js';
 import { poolMapList } from './map-list.js';
@@ -716,16 +717,16 @@ class WorkspaceParser {
 
   #readChangelog(path: string, text: string): ChangelogFile | undefined {
     const { version: fallbackVersion, locale } = parseChangelogPath(path);
-    const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?<=\n)---[ \t]*(?:\r?\n|$)/.exec(text);
-    if (!match) return { version: fallbackVersion, body: text.trim(), file: path, locale };
-    const doc = this.#readYaml(path, match[1]!, changelogFrontmatterSchema, 1);
+    const parts = splitFrontmatter(text);
+    if (!parts) return { version: fallbackVersion, body: text.trim(), file: path, locale };
+    const doc = this.#readYaml(path, parts.yaml, changelogFrontmatterSchema, 1);
     if (!doc) return undefined;
     const { version, date, title } = doc.data as z.output<typeof changelogFrontmatterSchema>;
     return {
       version: version ?? fallbackVersion,
       date,
       title,
-      body: text.slice(match[0].length).trim(),
+      body: parts.body.trim(),
       file: path,
       locale,
     };
