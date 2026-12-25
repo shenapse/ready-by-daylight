@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Flag, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { submitAbuseReport } from '../lib/api';
+import { ApiClientError, submitAbuseReport } from '../lib/api';
+import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { AbuseReportReasonCategory } from '../lib/types';
+import { HumanGate } from './HumanGate';
 
 export interface ReportModalProps {
   targetType: 'ephemeral_ruleset' | 'ruleset';
@@ -29,6 +31,9 @@ export function ReportModal({
 }: ReportModalProps): React.JSX.Element {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
+  const { human, markHumanRequired } = useApp();
+  // Logged-in visitors count as verified.
+  const needsHumanCheck = !human.verified && human.backendAvailable;
   const [reasonCategory, setReasonCategory] = useState<AbuseReportReasonCategory>('spam');
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -36,6 +41,7 @@ export function ReportModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (needsHumanCheck) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -48,6 +54,10 @@ export function ReportModal({
       onSubmitted();
       onClose();
     } catch (err) {
+      // The check has expired since it was passed: ask for it again, keeping what was written.
+      if (err instanceof ApiClientError && err.code === 'human_verification_required') {
+        markHumanRequired();
+      }
       setError(errorMessage(err, t('report.submitFailed')));
     } finally {
       setSubmitting(false);
@@ -63,7 +73,7 @@ export function ReportModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="report-modal-title"
-        className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#111623] p-5 shadow-2xl"
+        className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-[#111623] p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">
@@ -117,6 +127,8 @@ export function ReportModal({
             />
           </div>
 
+          {needsHumanCheck && <HumanGate compact onVerified={() => setError(null)} />}
+
           {error && (
             <p role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-2 text-xs text-rose-200">
               {error}
@@ -133,7 +145,7 @@ export function ReportModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || needsHumanCheck}
               className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Flag className="h-3.5 w-3.5" />}

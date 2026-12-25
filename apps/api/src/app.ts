@@ -76,7 +76,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
 
   app.use('/api/*', async (c, next) => {
     await next();
-    c.header('Cache-Control', 'no-store');
+    // Only public reads opt into caching; everything else, errors included, is never stored.
+    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
   });
   for (const path of PUBLIC_FORM_PATHS) app.use(path, limitBody(MAX_PUBLIC_BODY_BYTES));
   app.use('/api/*', limitBody(MAX_BODY_BYTES));

@@ -15,14 +15,11 @@ import {
   FolderKanban,
   Globe,
   Languages,
-  ShieldAlert,
   ShieldCheck,
   Terminal,
   Wrench,
-  X,
 } from 'lucide-react';
 import { ConfirmProvider } from './components/ConfirmDialog';
-import { HumanGate } from './components/HumanGate';
 import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
@@ -63,9 +60,6 @@ function AppShell(): React.JSX.Element {
   const {
     gameLocale,
     setGameLocale,
-    human,
-    humanModalOpen,
-    setHumanModalOpen,
     auth,
     sandbox,
     toast,
@@ -145,7 +139,7 @@ function AppShell(): React.JSX.Element {
             })}
           </nav>
 
-          {/* Right Controls: UI Locale + Game Data Locale + Human Session Badge */}
+          {/* Right Controls: UI Locale + Game Data Locale */}
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
             {/* UI Language Toggle (EN / 日本語) */}
             <div
@@ -189,31 +183,6 @@ function AppShell(): React.JSX.Element {
                 ))}
               </select>
             </label>
-
-            {/* Human Session Status Badge */}
-            {human.backendAvailable && !sandbox.active && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!human.verified) setHumanModalOpen(true);
-                }}
-                title={human.verified ? t('human.verifiedBadge') : t('human.unverifiedBadge')}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
-                  human.verified
-                    ? 'border-emerald-500/35 bg-emerald-950/40 text-emerald-300'
-                    : 'border-amber-500/45 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
-                }`}
-              >
-                {human.verified ? (
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-                )}
-                <span className="hidden xl:inline">
-                  {human.verified ? t('human.verifiedBadge') : t('human.unverifiedBadge')}
-                </span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -272,26 +241,6 @@ function AppShell(): React.JSX.Element {
           })}
         </div>
       </nav>
-
-      {/* Human Verification Modal (when opened from header badge) */}
-      {humanModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-          onClick={() => setHumanModalOpen(false)}
-        >
-          <div className="relative w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setHumanModalOpen(false)}
-              aria-label={t('common.close')}
-              className="absolute right-3 top-3 rounded-lg p-1 text-slate-400 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <HumanGate onVerified={() => setHumanModalOpen(false)} />
-          </div>
-        </div>
-      )}
 
       {/* Transient Toast */}
       {toast && (

@@ -40,6 +40,15 @@ import {
 } from '../rulesets.js';
 import type { AppContext, AppEnv, RulesetRow } from '../types.js';
 
+/**
+ * Cache lifetimes for reads that are the same for every visitor. Set them only once a response is
+ * ready: a header set before an error is thrown would be sent with the error too.
+ */
+const CACHE_LIVE = 'public, max-age=30, s-maxage=60';
+const CACHE_VERSION = 'public, max-age=60, s-maxage=300';
+/** For downloads that only members or the owner may have. */
+const CACHE_PRIVATE = 'private, no-store';
+
 /** Unlisted rulesets are left out of the list but can still be opened by direct link. */
 async function findPublished(c: AppContext, orgSlug: string, rulesetSlug: string) {
   const org = await findOrg(c.env.DB, orgSlug);
@@ -84,7 +93,7 @@ async function rulesetResponse(
           ...loaded,
           changelog: loaded.changelog.filter((entry) => !hiddenTags.has(entry.version)),
         };
-  return c.json({
+  const body = {
     org: orgJson(org),
     ruleset: rulesetJson(ruleset, c.var.deps.now()),
     versionTag: version.version_tag,
@@ -92,7 +101,9 @@ async function rulesetResponse(
     isOutdated: version.id !== latest.id,
     versions: visibleVersions.map(versionSummaryJson),
     ...projectVersion(compiled, version, effectiveVisibility(ruleset)),
-  });
+  };
+  c.header('Cache-Control', versionTag === undefined ? CACHE_LIVE : CACHE_VERSION);
+  return c.json(body);
 }
 
 export const publicRoutes = new Hono<AppEnv>()
@@ -112,10 +123,6 @@ export const publicRoutes = new Hono<AppEnv>()
     const expiresAt = await issueCookie(c, 'human');
     return c.json({ verified: true, expiresAt });
   })
-
-  .use('/rulesets/*', requireHumanSession, rateLimit('public', 60))
-  .use('/events/*', requireHumanSession, rateLimit('public', 60))
-  .use('/reports', requireHumanSession, rateLimit('public-report', 5, 60 * 60_000))
 
   .get('/rulesets', async (c) => {
     const query = parseWith(
@@ -191,6 +198,7 @@ export const publicRoutes = new Hono<AppEnv>()
     }
 
     const organizations = [...orgMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+    c.header('Cache-Control', CACHE_LIVE);
     return c.json({
       rulesets: filtered,
       organizations,
@@ -214,7 +222,8 @@ export const publicRoutes = new Hono<AppEnv>()
     const { orgSlug, rulesetSlug, versionTag } = c.req.param();
     const query = readExportQuery(c);
     const { org, ruleset } = await findPublished(c, orgSlug, rulesetSlug);
-    if (query.format === 'json' || query.format === 'zip') {
+    const isRaw = query.format === 'json' || query.format === 'zip';
+    if (isRaw) {
       const user = ruleset.allow_data_download === 1 ? null : await currentUser(c);
       const allowed =
         ruleset.allow_data_download === 1 ||
@@ -225,12 +234,15 @@ export const publicRoutes = new Hono<AppEnv>()
     }
     const version = await getVersion(c.env.DB, ruleset, versionTag);
     if (version.hidden_at !== null) throw notFound('Version');
-    return exportResponse(c, {
+    const response = await exportResponse(c, {
       ...query,
       version,
       filename: `${org.slug}-${ruleset.slug}-${version.version_tag}`,
       visibility: effectiveVisibility(ruleset),
     });
+    const isPublic = !isRaw || ruleset.allow_data_download === 1;
+    response.headers.set('Cache-Control', isPublic ? CACHE_VERSION : CACHE_PRIVATE);
+    return response;
   })
 
   .get('/events/:eventId', async (c) => {
@@ -249,10 +261,12 @@ export const publicRoutes = new Hono<AppEnv>()
     }
     const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
     const visibility = effectiveEphemeralVisibility(event);
-    return c.json({
+    const body = {
       event: ephemeralEventJson(event, now),
       projection: projectEphemeral(compiled, visibility),
-    });
+    };
+    c.header('Cache-Control', CACHE_LIVE);
+    return c.json(body);
   })
 
   .get('/events/:eventId/export', async (c) => {
@@ -270,22 +284,28 @@ export const publicRoutes = new Hono<AppEnv>()
         'This temporary event has expired and is no longer available',
       );
     }
-    if (query.format === 'json' || query.format === 'zip') {
+    const isRaw = query.format === 'json' || query.format === 'zip';
+    if (isRaw) {
       const user = event.allow_data_download === 1 ? null : await currentUser(c);
       const allowed = event.allow_data_download === 1 || user?.id === event.owner_user_id;
       if (!allowed) {
         throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
       }
     }
-    return exportEphemeralResponse(c, {
+    const response = await exportEphemeralResponse(c, {
       ...query,
       event,
       filename: `event-${event.id}-rev-${event.revision}`,
       visibility: effectiveEphemeralVisibility(event),
     });
+    const isPublic = !isRaw || event.allow_data_download === 1;
+    // Event export URLs do not include a revision, so keep the shorter live cache lifetime.
+    response.headers.set('Cache-Control', isPublic ? CACHE_LIVE : CACHE_PRIVATE);
+    return response;
   })
 
-  .post('/reports', async (c) => {
+  // The only anonymous write here, so the only route that needs the human check.
+  .post('/reports', requireHumanSession, rateLimit('public-report', 5, 60 * 60_000), async (c) => {
     const input = await readJson(
       c,
       z.object({

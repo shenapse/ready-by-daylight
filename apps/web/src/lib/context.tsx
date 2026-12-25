@@ -10,7 +10,6 @@ import React, {
 import { SUPPORTED_GAME_LOCALES, type GameLocaleCode } from '@rbd/catalog';
 import { useI18n } from '../i18n';
 import {
-  ApiClientError,
   getAuthMe,
   getHumanStatus,
   getSandboxState,
@@ -52,9 +51,8 @@ export interface AppContextValue {
   human: HumanStatusResponse & { loading: boolean; backendAvailable: boolean };
   refreshHumanStatus: () => Promise<void>;
   verifyHumanToken: (token: string) => Promise<boolean>;
+  /** After the server refused a report for lack of a human check. */
   markHumanRequired: () => void;
-  humanModalOpen: boolean;
-  setHumanModalOpen: (open: boolean) => void;
   auth: AuthMeResponse & { loading: boolean };
   refreshAuth: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -68,6 +66,7 @@ export interface AppContextValue {
   publicRulesets: PublicRulesetListItem[];
   publicOrgs: PublicOrgFilterItem[];
   publicRulesetsLoading: boolean;
+  /** Loads the list anew, past the browser's cached copy, so that a change just made shows. */
   refreshPublicRulesets: () => Promise<void>;
   craftTarget: CraftTarget | null;
   setCraftTarget: (target: Omit<CraftTarget, 'nonce'>) => void;
@@ -143,7 +142,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     loading: true,
     backendAvailable: true,
   });
-  const [humanModalOpen, setHumanModalOpen] = useState(false);
 
   const [auth, setAuth] = useState<AuthMeResponse & { loading: boolean }>({
     authenticated: false,
@@ -191,23 +189,23 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const markHumanRequired = useCallback(() => {
-    setHuman((prev) => ({ ...prev, verified: false, loading: false }));
+    // The refusal came from the server, so it is there even if the status request had failed.
+    setHuman((prev) => ({ ...prev, verified: false, loading: false, backendAvailable: true }));
   }, []);
 
-  const refreshPublicRulesets = useCallback(async () => {
+  const loadPublicRulesets = useCallback(async (cache?: RequestCache) => {
     setPublicRulesetsLoading(true);
     try {
-      const { rulesets, organizations } = await listPublicRulesets({ status: 'all' });
+      const { rulesets, organizations } = await listPublicRulesets({ status: 'all', cache });
       setPublicRulesets(rulesets);
       setPublicOrgs(organizations);
-    } catch (err) {
-      if (err instanceof ApiClientError && err.status === 403) {
-        markHumanRequired();
-      }
+    } catch {
+      // Keep the list as it was. The local studio has no public rulesets.
     } finally {
       setPublicRulesetsLoading(false);
     }
-  }, [markHumanRequired]);
+  }, []);
+  const refreshPublicRulesets = useCallback(() => loadPublicRulesets('reload'), [loadPublicRulesets]);
 
   const verifyHumanToken = useCallback(
     async (token: string): Promise<boolean> => {
@@ -218,11 +216,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         expiresAt: res.expiresAt,
         loading: false,
       }));
-      setHumanModalOpen(false);
-      await refreshPublicRulesets();
       return true;
     },
-    [refreshPublicRulesets],
+    [],
   );
 
   const refreshAuth = useCallback(async () => {
@@ -299,14 +295,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     void refreshHumanStatus();
     void refreshAuth();
     void refreshSandbox();
-  }, [refreshHumanStatus, refreshAuth, refreshSandbox]);
-
-  // Fetch public rulesets once human session is active
-  useEffect(() => {
-    if (human.verified) {
-      void refreshPublicRulesets();
-    }
-  }, [human.verified, refreshPublicRulesets]);
+    void loadPublicRulesets();
+  }, [refreshHumanStatus, refreshAuth, refreshSandbox, loadPublicRulesets]);
 
   // Live WebSocket when sandbox backend is active
   useEffect(() => {
@@ -392,8 +382,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       refreshHumanStatus,
       verifyHumanToken,
       markHumanRequired,
-      humanModalOpen,
-      setHumanModalOpen,
       auth,
       refreshAuth,
       signOut,
@@ -417,7 +405,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       refreshHumanStatus,
       verifyHumanToken,
       markHumanRequired,
-      humanModalOpen,
       auth,
       refreshAuth,
       signOut,

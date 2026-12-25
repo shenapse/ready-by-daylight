@@ -19,9 +19,20 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - **Remote MCP (standard LLM path, `@rbd/mcp` on `@rbd/api`):** LLM agents (Claude Code, Cursor, Codex, …) connect to `POST /api/mcp` on the production Worker — signing in with OAuth 2.1 or using a token — and edit one project on the server. Its owner or organizers review and publish it on the website; MCP never publishes. See [`projects.md`](./projects.md) and [`remote-mcp.md`](./remote-mcp.md).
    - **Local Tools (`@rbd/sandbox`, optional):** Organizers who keep rules in Git use the `rbd` CLI, the local stdio MCP server (`rbd mcp`, same tools as Remote MCP), and the review-only local studio (`rbd serve`), which serves HTTP MCP for editing next to live file watching, rule-provenance inspection, visual diffs and build testing. The Docker image was retired; the local tools run on Node.js 22+.
    - **Production Platform (`@rbd/api` + `@rbd/web`):** Organizers authenticate via Discord OAuth2, register organizations (subject to Admin/Reviewer approval), invite collaborators, keep each ruleset's files in a project (web editor, web upload, Remote MCP, or a GitHub repository through the read-only GitHub App); anyone eligible can keep personal projects and publish temporary events from them. They preview structural diffs, manage update history, control public visibility projections, and apply emergency quick hotfixes.
-5. **Human-Only Public Surface & Server-Enforced Visibility:**
+5. **Open Public Reads, Protected Writes & Server-Enforced Visibility:**
    - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`).
-   - Cloudflare Turnstile verification mints a short-lived signed `HttpOnly` human-session cookie required by `/api/public/*` data routes, paired with edge sliding-window rate limiting.
+   - Public reads (rulesets, versions, exports, temporary events, preview links) need no login or human check. Against scraping and floods they rely on Cloudflare's edge (WAF rate limiting rules, Bot Fight Mode), configured on the zone, and on caching; they do not write to D1.
+   - Cloudflare Turnstile protects anonymous writes: `POST /api/public/reports` needs a short-lived signed `HttpOnly` human-session cookie (or a login) and is limited to 5 reports per hour per IP address.
+   - `Cache-Control` of `/api/*` is `no-store` unless a route sets its own:
+
+     | Response | `Cache-Control` |
+     | :--- | :--- |
+     | Ruleset list, latest version of a ruleset, temporary event | `public, max-age=30, s-maxage=60` |
+     | One version by its tag; exports anyone may download | `public, max-age=300, s-maxage=3600` |
+     | Raw exports (`json`, `zip`) that only members or the owner may download | `private, no-store` |
+     | Preview links (`/api/shared/:token`), errors, everything else | `no-store` |
+
+     A cached copy can outlive a change by these times: hiding a version, a stricter visibility setting, a hotfix or the end of an event reaches a cached version or export after up to an hour at the edge, plus five minutes in browsers. Purge the cache when something must disappear at once.
    - Server-side **Visibility Projection**: If an organization hides internal group structure (exposing only per-killer effective rules) and disables raw downloads, hidden group metadata is stripped server-side at publish/projection time and never sent over the wire.
 6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
    - Players require zero login. Supports **Solo Build** (1 Killer or 1 Survivor) and **Survivor Squad** (up to 4 Survivors, optionally against a Killer), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
@@ -64,8 +75,8 @@ ready-by-daylight/
 | **Compute & Static Hosting** | **Cloudflare Workers (Static Assets)** | Single Worker deployment serving Vite SPA assets and `/api/*` Hono routes. |
 | **Relational Metadata** | **Cloudflare D1 (SQLite)** | Users, platform roles (`user`, `reviewer`, `admin`), org registration requests & review feedback, organizations, memberships, invite links, rulesets, version records, hotfix overlays, audit logs, GitHub links and sync history (no GitHub tokens), and retired API keys kept as history. |
 | **Object & Asset Storage** | **Cloudflare R2** | Private YAML `.zip` source bundles, immutable pre-compiled JSON projections per version, and synced WebP game iconography (`icons/...`). |
-| **Human Gate** | **Cloudflare Turnstile** | `POST /api/public/human-verify` validates Turnstile token and issues a signed `HttpOnly` cookie (`rbd_human`, 4h TTL). Automatic Turnstile test keys in local dev. |
-| **Abuse & API Throttling** | **Workers Rate Limiting + D1 Timestamps** | Edge rate limits on public endpoints and `/api/mcp`; one manual GitHub sync per link per minute; per-account limits on project writes, reviews, publications, hotfixes, MCP and GitHub syncs. |
+| **Human Gate** | **Cloudflare Turnstile** | `POST /api/public/human-verify` validates Turnstile token and issues a signed `HttpOnly` cookie (`rbd_human`, 4h TTL), required for anonymous writes (`POST /api/public/reports`) only. The report dialog shows the check. Automatic Turnstile test keys in local dev. |
+| **Abuse & API Throttling** | **Cloudflare WAF / Bot Fight Mode + D1 counters** | Edge protection for public reads; per-IP limits in D1 on the human check, reports, event creation, OAuth and `/api/mcp`; one manual GitHub sync per link per minute; per-account limits on project writes, reviews, publications, hotfixes, MCP and GitHub syncs. |
 | **Projects & Remote MCP** | **Workers + D1 + R2** | A project's files are immutable zip snapshots in R2, with optimistic concurrency (`revision`, `management_epoch`) in D1. `POST /api/mcp` (MCP Streamable HTTP, stateless JSON) edits one project. OAuth 2.1 authorization server for MCP clients (`/.well-known/*`, `/api/oauth/*`: metadata documents or dynamic registration, PKCE, consent, rotating refresh tokens) and bearer tokens, all hashed in D1. Unneeded zips are listed by D1 triggers and deleted by the hourly cron, which also deletes inactive personal projects. See [`projects.md`](./projects.md) and [`remote-mcp.md`](./remote-mcp.md). |
 | **Background Sync** | **Cloudflare Queues + Cron Trigger** | Signed GitHub webhooks enqueue sync runs (`rbd-github-sync`, dead-letter `rbd-github-sync-dlq`); the hourly cron recovers missed webhooks and stuck runs. See [`github-app-sync.md`](./github-app-sync.md). |
 

@@ -76,12 +76,6 @@ async function login(persona: string, username?: string, facts: Record<string, u
 }
 const host = (facts?: Record<string, unknown>) => login('applicant', 'host', { mfaEnabled: false, ...facts });
 
-async function visitor() {
-  const client = new Client();
-  await client.post('/api/public/human-verify', { token: 'ok' });
-  return client;
-}
-
 async function createOrg(slug = 'night-league', username?: string) {
   const owner = await login('applicant', username);
   const { verification } = await owner.post(
@@ -333,7 +327,7 @@ assignments:
     const { path } = await personalProject(owner, GROUPED());
     const { token } = await owner.post(`${path}/share`, {}, 201);
     await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 1 });
-    const response = await (await visitor()).raw('GET', `/api/shared/${token}`);
+    const response = await new Client().raw('GET', `/api/shared/${token}`);
     const text = await response.text();
     expect(Object.keys(JSON.parse(text)).sort()).toEqual(['expiresAt', 'preview', 'projection', 'updatedAt']);
     for (const secret of ['ruleset"', 'diagnostics', 'exclusiveGroups', 'sourceSnapshot', 'availableCompareBases', 'covert-tier', 'Secret Tier', 'other-tier', 'hush', 'groupSlugs', '.yaml']) {
@@ -355,7 +349,7 @@ describe('publishing events from a project', () => {
     expect(project.events).toHaveLength(2);
     expect(project.events.every((event: Json) => event.hasUnpublishedChanges)).toBe(true);
     // Changing the project changes no event.
-    const player = await visitor();
+    const player = new Client();
     const banned = async (id: string) =>
       JSON.stringify((await player.get(`/api/public/events/${id}`)).projection).includes('dead_hard');
     const before = await player.get(`/api/public/events/${first.id}`);
@@ -415,7 +409,7 @@ describe('publishing events from a project', () => {
     const { path } = await personalProject(owner);
     const { event } = await publish(owner, path, { kind: 'new_event' });
     const HOTFIX = `/api/events/${event.id}/hotfix`;
-    const player = await visitor();
+    const player = new Client();
     const oni = async () => (await player.get(`/api/public/events/${event.id}`)).projection.killers.the_oni.status;
 
     const fixed = await owner.post(HOTFIX, { hotfix: { disabledKillers: ['the_oni'], reason: 'Bug' } });
@@ -537,9 +531,11 @@ describe('preview links', () => {
     expect(JSON.stringify(sqlite.prepare('SELECT * FROM project_share_links').all())).not.toContain(token);
     const SHARED = `/api/shared/${token}`;
 
-    await new Client().get(SHARED, 403);
-    const player = await visitor();
+    const player = new Client();
     const response = await player.raw('GET', SHARED);
+    expect(response.status).toBe(200);
+    // Not cached, so that revoking the link takes effect at once.
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(response.headers.get('X-Robots-Tag')).toContain('noindex');
     const text = await response.text();
     const shared = JSON.parse(text) as Json;
@@ -559,7 +555,7 @@ describe('preview links', () => {
 
     // One link per project, never extended: a new one replaces it.
     clock += DAY;
-    const later = await visitor();
+    const later = new Client();
     const second = await owner.post(`${path}/share`, {}, 201);
     await later.get(SHARED, 404);
     await later.get(`/api/shared/${second.token}`);
@@ -568,7 +564,7 @@ describe('preview links', () => {
 
     const third = await owner.post(`${path}/share`, {}, 201);
     clock += 7 * DAY;
-    await (await visitor()).get(`/api/shared/${third.token}`, 404);
+    await new Client().get(`/api/shared/${third.token}`, 404);
   });
 
   it('needs MFA of organization editors to issue one, but not to look, edit or revoke', async () => {
@@ -589,7 +585,7 @@ describe('preview links', () => {
     // Without MFA again: no new link in its place, but everything else goes on.
     const without = await login('collaborator', 'eddie', facts);
     await without.post(`${path}/share`, {}, 403);
-    const player = await visitor();
+    const player = new Client();
     await player.get(`/api/shared/${token}`);
     await without.get(`${path}/preview`);
     await without.post(`${path}/upload`, { files: files(['dead_hard']), expectedRevision: 1 });
@@ -605,7 +601,7 @@ describe('preview links', () => {
     const owner = await host();
     const { path } = await personalProject(owner);
     const { token } = await owner.post(`${path}/share`, {}, 201);
-    const player = await visitor();
+    const player = new Client();
     sqlite.prepare('UPDATE users SET suspended_at = 1 WHERE id = ?').run(owner.userId);
     await player.get(`/api/shared/${token}`, 404);
     sqlite.prepare('UPDATE users SET suspended_at = NULL').run();

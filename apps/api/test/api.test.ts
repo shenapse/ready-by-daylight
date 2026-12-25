@@ -7,7 +7,7 @@ import {
   type RulesetDiff,
   unpackBundleZip,
 } from '@rbd/core';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { signJwt, verifyJwt } from '../src/crypto.js';
 import {
@@ -221,7 +221,7 @@ describe('crawler exclusion', () => {
     expect(robots.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     for (const [path, status] of [
       ['/api/health', 200],
-      ['/api/public/rulesets', 403],
+      ['/api/public/rulesets', 200],
       ['/api/nope', 404],
       ['/page', 404],
     ] as const) {
@@ -242,16 +242,20 @@ describe('crawler exclusion', () => {
 });
 
 describe('human gate', () => {
-  it('blocks visitors until they pass Turnstile, for four hours', async () => {
+  it('blocks reports until visitors pass Turnstile, for four hours, but no reads', async () => {
+    const { event } = await (await login('applicant')).post('/api/events', { files: bundle() }, 201);
+    const report = { targetType: 'ephemeral_ruleset', targetId: event.id, reasonCategory: 'spam' };
     const client = new Client();
     expect(await client.get('/api/public/human-status')).toEqual({
       verified: false,
       siteKey: 'site-key',
     });
-    for (const path of ['', '/a/b', '/a/b/versions/v1', '/a/b/versions/v1/export']) {
-      const { error } = await client.get(`/api/public/rulesets${path}`, 403);
-      expect(error).toBe('human_verification_required');
+    expect(await client.get('/api/public/rulesets')).toEqual({ rulesets: [], organizations: [] });
+    for (const path of ['/a/b', '/a/b/versions/v1', '/a/b/versions/v1/export']) {
+      await client.get(`/api/public/rulesets${path}`, 404);
     }
+    const refused = await client.post('/api/public/reports', report, 403);
+    expect(refused.error).toBe('human_verification_required');
 
     const verified = await client.raw('POST', '/api/public/human-verify', {
       body: { token: 'ok' },
@@ -263,13 +267,14 @@ describe('human gate', () => {
     expect(cookie).toMatch(/SameSite=Lax/);
     expect(cookie).toMatch(/Max-Age=14400/);
 
-    expect(await client.get('/api/public/rulesets')).toEqual({ rulesets: [], organizations: [] });
+    await client.post('/api/public/reports', report, 201);
     expect(await client.get('/api/public/human-status')).toMatchObject({
       verified: true,
       expiresAt: clock + 4 * HOUR,
     });
     clock += 4 * HOUR;
-    await client.get('/api/public/rulesets', 403);
+    await client.post('/api/public/reports', report, 403);
+    await client.get('/api/public/rulesets');
   });
 
   it('uses the injected verifier and rejects failed challenges', async () => {
@@ -317,7 +322,8 @@ describe('human gate', () => {
   it('lets logged-in users through without a challenge', async () => {
     const user = await login('organizer');
     user.cookies.delete('rbd_human');
-    await user.get('/api/public/rulesets');
+    // Past the human check: only the target is missing.
+    await user.post('/api/public/reports', { targetType: 'ruleset', targetId: 'none', reasonCategory: 'spam' }, 404);
   });
 
   it('never accepts a human token as a login, nor a forged or expired token', async () => {
@@ -335,12 +341,25 @@ describe('human gate', () => {
     expect(await verifyJwt(`${token.slice(0, -4)}%%%%`, SECRET, 'session', 0)).toBeNull();
   });
 
-  it('limits each IP address to 60 requests in any minute', async () => {
+  it('does not count public reads', async () => {
+    const client = new Client();
+    for (let i = 0; i < 70; i++) await client.get('/api/public/rulesets');
+    expect(sqlite.prepare('SELECT * FROM rate_limits').all()).toEqual([]);
+  });
+
+  it('limits each visitor to 5 reports an hour', async () => {
     const client = await visitor();
+    const report = { targetType: 'ruleset', targetId: 'none', reasonCategory: 'spam' };
+    for (let i = 0; i < 5; i++) await client.post('/api/public/reports', report, 404);
+    await client.post('/api/public/reports', report, 429);
+  });
+
+  it('limits each IP address to 20 human checks in any minute', async () => {
+    const client = new Client();
     const from = (ip: string) =>
-      client.raw('GET', '/api/public/rulesets', { headers: { 'CF-Connecting-IP': ip } });
+      client.raw('POST', '/api/public/human-verify', { body: { token: 'x' }, headers: { 'CF-Connecting-IP': ip } });
     clock += 30_000;
-    for (let i = 0; i < 60; i++) expect((await from('1.1.1.1')).status).toBe(200);
+    for (let i = 0; i < 20; i++) expect((await from('1.1.1.1')).status).toBe(200);
     const limited = await from('1.1.1.1');
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get('Retry-After'))).toBe(30);
@@ -589,6 +608,73 @@ describe('collaborators', () => {
 
 /** Without the source of the project that every published ruleset has. */
 const publishedObjects = () => [...objects.keys()].filter((key) => !key.startsWith('projects/'));
+
+describe('caching of public reads', () => {
+  const LIVE = 'public, max-age=30, s-maxage=60';
+  const VERSION = 'public, max-age=60, s-maxage=300';
+  const cacheOf = async (client: Client, path: string, status = 200) => {
+    const response = await client.raw('GET', path);
+    expect(response.status, path).toBe(status);
+    return response.headers.get('Cache-Control');
+  };
+
+  it('lets anyone read rulesets, and caches only what everyone may see', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    const version = `${PUBLIC_MAIN}/versions/v1.0.0`;
+    expect(await cacheOf(anyone, '/api/public/rulesets')).toBe(LIVE);
+    expect(await cacheOf(anyone, PUBLIC_MAIN)).toBe(LIVE);
+    expect(await cacheOf(anyone, version)).toBe(VERSION);
+    for (const format of ['markdown', 'text']) {
+      expect(await cacheOf(anyone, `${version}/export?format=${format}`)).toBe(VERSION);
+    }
+
+    for (const format of ['json', 'zip']) {
+      const path = `${version}/export?format=${format}`;
+      expect(await cacheOf(anyone, path, 403)).toBe('no-store');
+      expect(await cacheOf(owner, path)).toBe('private, no-store');
+    }
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { allowDataDownload: true } });
+    for (const format of ['json', 'zip']) {
+      expect(await cacheOf(anyone, `${version}/export?format=${format}`)).toBe(VERSION);
+    }
+    expect(anyone.cookies.size).toBe(0);
+  });
+
+  it('does the same for temporary events', async () => {
+    const creator = await login('applicant');
+    const { event } = await creator.post('/api/events', { files: bundle() }, 201);
+    const anyone = new Client();
+    const path = `/api/public/events/${event.id}`;
+    expect(await cacheOf(anyone, path)).toBe(LIVE);
+    expect(await cacheOf(anyone, `${path}/export?format=markdown`)).toBe(LIVE);
+    for (const format of ['json', 'zip']) {
+      expect(await cacheOf(anyone, `${path}/export?format=${format}`, 403)).toBe('no-store');
+      expect(await cacheOf(creator, `${path}/export?format=${format}`)).toBe('private, no-store');
+    }
+    await creator.call('PATCH', `/api/events/${event.id}/settings`, { body: { allowDataDownload: true } });
+    expect(await cacheOf(anyone, `${path}/export?format=zip`)).toBe(LIVE);
+    clock += 28 * 24 * HOUR;
+    expect(await cacheOf(anyone, path, 410)).toBe('no-store');
+  });
+
+  it('never stores errors, the human check or anything outside the public reads', async () => {
+    const anyone = new Client();
+    expect(await cacheOf(anyone, PUBLIC_MAIN, 404)).toBe('no-store');
+    expect(await cacheOf(anyone, '/api/public/rulesets?status=nope', 400)).toBe('no-store');
+    expect(await cacheOf(anyone, '/api/public/human-status')).toBe('no-store');
+    expect(await cacheOf(anyone, '/api/auth/me')).toBe('no-store');
+
+    // An error after the version was found, too.
+    await createPublishedRuleset();
+    objects.clear();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const path of [PUBLIC_MAIN, `${PUBLIC_MAIN}/versions/v1.0.0`, `${PUBLIC_MAIN}/versions/v1.0.0/export`]) {
+      expect(await cacheOf(anyone, path, 500)).toBe('no-store');
+    }
+    log.mockRestore();
+  });
+});
 
 describe('publishing', () => {
   it('previews, publishes and enforces visibility and download settings', async () => {
@@ -1318,7 +1404,7 @@ describe('ephemeral temporary events', () => {
     // Temporary events never appear in the public directory.
     expect((await player.get('/api/public/rulesets?status=all')).rulesets).toEqual([]);
 
-    // Visitors with HumanGate can view via direct link, respecting visibility projection.
+    // Visitors can view via direct link, respecting visibility projection.
     const pub = await player.get(`/api/public/events/${eventId}`);
     expect(pub.event).toMatchObject({ id: eventId, isTemporary: true, isVerified: false });
     expect(pub.projection.groups).toBeUndefined();

@@ -185,6 +185,8 @@ export function verifyHuman(token: string): Promise<{ verified: true; expiresAt:
 export async function listPublicRulesets(options?: {
   status?: 'active' | 'archived' | 'all';
   org?: string;
+  /** The server lets browsers keep the list for a moment; `reload` skips that copy. */
+  cache?: RequestCache;
 }): Promise<PublicRulesetListResponse> {
   const params = new URLSearchParams();
   if (options?.status) params.set('status', options.status);
@@ -192,6 +194,7 @@ export async function listPublicRulesets(options?: {
   const query = params.toString();
   const data = await requestJson<PublicRulesetListResponse>(
     query ? `/api/public/rulesets?${query}` : '/api/public/rulesets',
+    { cache: options?.cache },
   );
   return {
     rulesets: data.rulesets,
