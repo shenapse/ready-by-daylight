@@ -73,7 +73,7 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
     <>
       <section
         aria-label={t('studio.edit.bar')}
-        className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-3 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
+        className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-2 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
           conflict ? 'border-rose-500/60 bg-[#1f1220]/95' : dirty ? 'border-amber-500/60 bg-[#1b1a1e]/95' : 'border-sky-500/40 bg-[#111a2b]/95'
         }`}
       >
@@ -124,13 +124,13 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <FilePenLine className={`h-4 w-4 shrink-0 ${dirty ? 'text-amber-300' : 'text-sky-300'}`} aria-hidden="true" />
-          <div className="min-w-0 flex-1 basis-48 text-xs">
+          <FilePenLine className={`hidden h-4 w-4 shrink-0 sm:block ${dirty ? 'text-amber-300' : 'text-sky-300'}`} aria-hidden="true" />
+          <div className="min-w-0 flex-1 basis-24 text-xs sm:basis-48">
             <p role="status" className="font-bold text-slate-100">
               {dirty ? <ReviewLink onClick={() => setReviewing(true)}>{t('studio.edit.unsaved', { count })}</ReviewLink> : t('studio.edit.clean')}
             </p>
-            <p className="truncate text-slate-400">{last && dirty ? t('studio.edit.last', { label: last.label }) : t('studio.edit.hint')}</p>
-            {dirty && <p className={kept ? 'text-slate-400' : 'text-amber-200'}>{t(kept ? 'studio.edit.kept' : 'studio.edit.notKept')}</p>}
+            <p className="hidden truncate text-slate-400 sm:block">{last && dirty ? t('studio.edit.last', { label: last.label }) : t('studio.edit.hint')}</p>
+            {dirty && <p className={kept ? 'hidden text-slate-400 sm:block' : 'text-amber-200'}>{t(kept ? 'studio.edit.kept' : 'studio.edit.notKept')}</p>}
           </div>
           {!editable && dirty && (
             <Badge tone="warning">
@@ -144,29 +144,30 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
             </Button>
           )}
           {!editable && !conflict && (
-            <Button icon={Download} onClick={() => downloadZip(packBundleZip(draftFiles(draft)), `${fileName}-draft.zip`)}>
-              {t('studio.edit.download')}
+            <Button icon={Download} title={t('studio.edit.download')} onClick={() => downloadZip(packBundleZip(draftFiles(draft)), `${fileName}-draft.zip`)}>
+              <span className="sr-only sm:not-sr-only">{t('studio.edit.download')}</span>
             </Button>
           )}
           {/* Without anything to undo or save, the bar only says so. */}
           {editing && last && (
             <Button icon={Undo2} disabled={busy !== null} title={last.label} onClick={undo}>
-              {t('studio.edit.undo')}
+              <span className="sr-only sm:not-sr-only">{t('studio.edit.undo')}</span>
             </Button>
           )}
           {editing && next && (
             <Button icon={Redo2} disabled={busy !== null} title={next.label} onClick={redo}>
-              {t('studio.edit.redo')}
+              <span className="sr-only sm:not-sr-only">{t('studio.edit.redo')}</span>
             </Button>
           )}
           {dirty && (
-            <Button icon={Trash2} disabled={busy !== null} onClick={() => void confirmDiscard()}>
-              {t('studio.edit.discard')}…
+            <Button tone="danger" icon={Trash2} title={t('studio.edit.discard')} disabled={busy !== null} onClick={() => void confirmDiscard()}>
+              <span className="sr-only sm:not-sr-only">{t('studio.edit.discard')}…</span>
             </Button>
           )}
           {editable && dirty && (
-            <Button tone="primary" icon={Save} busy={busy === 'save'} disabled={!canSave} aria-haspopup="dialog" onClick={() => setReviewing(true)}>
-              {t('studio.edit.review')}…
+            <Button tone="primary" icon={Save} busy={busy === 'save'} disabled={!canSave} aria-haspopup="dialog" aria-label={`${t('studio.edit.review')}…`} onClick={() => setReviewing(true)}>
+              <span className="sm:hidden">{t('common.save')}…</span>
+              <span className="hidden sm:inline">{t('studio.edit.review')}…</span>
             </Button>
           )}
         </div>

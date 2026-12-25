@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { compareNames } from '@rbd/catalog';
 import type { RuledCategory } from '@rbd/core';
 import { Check, type LucideIcon, Plus } from 'lucide-react';
@@ -20,6 +20,8 @@ const SHOWN = 200;
 export interface AddPickerProps {
   /** Names the button and the dialog: what is added, and to what. */
   label: string;
+  /** Whom the addition concerns, kept in view on the button, the title and the button that adds. */
+  reach?: string;
   category: RuledCategory | 'killers';
   /** What can be chosen. Without anything, there is no button. */
   slugs: readonly string[];
@@ -40,7 +42,9 @@ export interface AddPickerProps {
 
 /** A button that opens a dialog to choose what to add. Nothing changes before the choice is confirmed there. */
 export function AddPicker(props: AddPickerProps): React.JSX.Element | null {
-  const { label, slugs, icon = Plus, tone = 'info' } = props;
+  const { slugs, icon = Plus, tone = 'info' } = props;
+  const { t } = useI18n();
+  const label = props.reach === undefined ? props.label : t('studio.edit.withReach', { label: props.label, reach: props.reach });
   const [open, setOpen] = useState(false);
   if (slugs.length === 0 && !open) return null;
   return (
@@ -55,6 +59,7 @@ export function AddPicker(props: AddPickerProps): React.JSX.Element | null {
 
 export function AddDialog({
   label,
+  reach,
   category,
   slugs,
   onAdd,
@@ -74,6 +79,9 @@ export function AddDialog({
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<readonly string[]>(initial);
   const single = max === 1;
+  const reached = (text: string) => (reach === undefined ? text : t('studio.edit.withReach', { label: text, reach }));
+  // Finding out can mean compiling the draft: only when the choice changes, not while searching.
+  const consequences = useMemo(() => (chosen.length > 0 && effects ? effects(chosen) : []), [chosen, effects]);
   const nameIn = (slug: string) => (category === 'killers' ? killerName(slug) : nameOf(category, slug));
   const matches = createSlugFilter(query, category === 'killers' ? 'killer' : entityCategoryOf(category), slugs, gameLocale);
   // What there is something to say about, such as "already banned", is rarely what is looked for.
@@ -91,7 +99,7 @@ export function AddDialog({
   return (
     <Dialog
       wide
-      title={label}
+      title={reached(label)}
       onClose={onClose}
       initialFocus="[role=searchbox]"
       keepOpen={chosen.length > 0}
@@ -105,7 +113,7 @@ export function AddDialog({
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           {!single && (
             <Button tone={tone === 'danger' ? 'danger' : 'primary'} disabled={chosen.length === 0} onClick={() => add(chosen)}>
-              {chosen.length === 0 ? t('studio.edit.add.nothing') : confirm ? confirm(chosen.length) : t('studio.edit.add.confirm', { count: chosen.length })}
+              {chosen.length === 0 ? t('studio.edit.add.nothing') : reached(confirm ? confirm(chosen.length) : t('studio.edit.add.confirm', { count: chosen.length }))}
             </Button>
           )}
         </>
@@ -153,7 +161,11 @@ export function AddDialog({
           <strong>{t('studio.edit.add.choice')}</strong> {chosen.map(nameIn).join(t('common.listSeparator'))}
         </p>
       )}
-      {chosen.length > 0 && effects && <EffectList effects={effects(chosen)} />}
+      {consequences.length > 0 && (
+        <div role="status">
+          <EffectList effects={consequences} />
+        </div>
+      )}
     </Dialog>
   );
 }

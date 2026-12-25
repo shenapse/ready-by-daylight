@@ -14,12 +14,14 @@ import { TrialGuide } from '../components/try/TrialGuide';
 import { Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
 import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
+import { DEMO_EXAMPLE } from '../lib/demoSandbox';
 import { useApp } from '../lib/context';
 import { downloadZip } from '../lib/download';
+import { isGeneralBan } from '../lib/editingTarget';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { runOperations } from '../lib/draftOperations';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
-import { type CompareSelection, GENERAL_ONLY, entityPlace, parseTrySearch, targetKey, type TrySearch } from '../lib/projectPreview';
+import { type CompareSelection, GENERAL_ONLY, entityPlace, parseTrySearch, type PreviewSearch, targetKey, type TrySearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
 import { useDraftEdits } from '../lib/useDraftEdits';
 import {
@@ -71,6 +73,7 @@ export function TryPage(): React.JSX.Element {
     setLoadFailed(false);
     try {
       change(await sampleTrial(sampleName));
+      setRound((current) => current + 1);
       setRejected(null);
       setRestored(false);
     } catch {
@@ -117,6 +120,16 @@ export function TryPage(): React.JSX.Element {
   }, [startRuleset]);
 
   const confirm = useConfirm();
+  // Other files are another round of the guide.
+  const [round, setRound] = useState(0);
+  const sampleBanned = Boolean(
+    preview &&
+      startRuleset &&
+      isGeneralBan(preview.ruleset, 'survivor_perks', DEMO_EXAMPLE.bannedPerk) &&
+      !isGeneralBan(startRuleset, 'survivor_perks', DEMO_EXAMPLE.bannedPerk),
+  );
+  // Where the guide leads; scrolled to once the page shows it.
+  const [goal, setGoal] = useState<Partial<PreviewSearch> | null>(null);
   const pending = usePendingInputs();
   const read = useCallback(() => latest.current?.draft ?? null, []);
   const write = useCallback((next: ProjectDraft) => latest.current && change({ ...latest.current, draft: next }), [change]);
@@ -134,13 +147,14 @@ export function TryPage(): React.JSX.Element {
     () => ({
       catalog: (catalogVersion !== undefined && lockCatalog(getCatalog(), catalogVersion)) || getCatalog(),
       apply,
+      steps: draft?.steps,
       compile: (operations) => (latest.current && compileDraft(TRIAL_PROJECT, runOperations(draftFiles(latest.current.draft), operations)).ruleset) ?? null,
       reasons,
       pending,
       changes,
       takeBack,
     }),
-    [catalogVersion, apply, reasons, pending, changes, takeBack],
+    [catalogVersion, apply, draft, reasons, pending, changes, takeBack],
   );
 
   const go: PreviewNavigation = useMemo(() => {
@@ -171,6 +185,14 @@ export function TryPage(): React.JSX.Element {
   );
   const editor = useRef<HTMLDivElement>(null);
   const closeSaving = useCallback(() => setSaving(false), [setSaving]);
+  useEffect(() => {
+    if (!goal || Object.entries(goal).some(([key, value]) => search[key as keyof PreviewSearch] !== value)) return;
+    const target = goal.entity !== undefined && goal.mode === undefined ? editor.current?.querySelector('[data-guide-target="general-rule"]') : null;
+    if (target) target.scrollIntoView({ block: 'center' });
+    // The guide fills most of the first screen: bring what the step is about into view.
+    else editor.current?.scrollIntoView({ block: 'start' });
+    setGoal(null);
+  }, [goal, search]);
 
   // The browser keeps the draft, so leaving is safe unless it refused to.
   const atRisk = trial !== null && isWorthKeeping(trial) && !stored;
@@ -206,6 +228,7 @@ export function TryPage(): React.JSX.Element {
     setRestored(false);
     dismissNotice();
     change(createTrial('zip', files));
+    setRound((current) => current + 1);
     showToast(t('try.opened', { name: file.name }), 'success');
   };
 
@@ -273,19 +296,19 @@ export function TryPage(): React.JSX.Element {
         </Notice>
       )}
       <TrialGuide
+        key={round}
         origin={trial.origin}
-        edited={dirty}
+        banned={sampleBanned}
         restored={restored}
         search={search}
         onGo={(next) => {
           go.select(next);
-          // The guide fills most of the first screen: bring what the step is about into view.
-          editor.current?.scrollIntoView({ block: 'start' });
+          setGoal(next);
         }}
         onOpen={(file) => void open(file)}
         onRestart={() => void restart()}
       />
-      <div ref={editor} className="scroll-mt-16">
+      <div ref={editor} className="scroll-mt-24 md:scroll-mt-16">
         <LoadedPreview
           input={{
             project: { ...TRIAL_PROJECT, name },

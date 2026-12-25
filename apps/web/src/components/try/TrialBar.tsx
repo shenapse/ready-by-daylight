@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Download, FilePenLine, Redo2, RotateCcw, Save, Undo2 } from 'lucide-react';
+import { AlertTriangle, Download, FilePenLine, Redo2, Save, Trash2, Undo2 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import type { DraftChange } from '../../lib/draftChanges';
@@ -44,7 +44,7 @@ export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, notice = 
     <>
       <section
         aria-label={t('try.bar')}
-        className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-3 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
+        className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-2 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
           stored ? 'border-sky-500/40 bg-[#111a2b]/95' : 'border-amber-500/60 bg-[#1b1a1e]/95'
         }`}
       >
@@ -57,39 +57,40 @@ export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, notice = 
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <FilePenLine className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
-          <div className="min-w-0 flex-1 basis-48 text-xs">
+          <FilePenLine className="hidden h-4 w-4 shrink-0 text-sky-300 sm:block" aria-hidden="true" />
+          <div className="min-w-0 flex-1 basis-24 text-xs sm:basis-48">
             <p role="status" className="font-bold text-slate-100">
               {!dirty ? t('try.noEdits') : changes ? <ReviewLink onClick={() => setReviewing(true)}>{t('try.edits', { count })}</ReviewLink> : t('try.edits', { count })}
             </p>
             {stored ? (
-              <p className="truncate text-slate-400">{last ? t('studio.edit.last', { label: last.label }) : t('try.keptHere')}</p>
+              <p className="hidden truncate text-slate-400 sm:block">{last ? t('studio.edit.last', { label: last.label }) : t('try.keptHere')}</p>
             ) : (
               <p className="text-amber-200">{t('try.notStored')}</p>
             )}
           </div>
           {last && (
             <Button icon={Undo2} title={last.label} onClick={onUndo}>
-              {t('studio.edit.undo')}
+              <span className="sr-only sm:not-sr-only">{t('studio.edit.undo')}</span>
             </Button>
           )}
           {next && (
             <Button icon={Redo2} title={next.label} onClick={onRedo}>
-              {t('studio.edit.redo')}
+              <span className="sr-only sm:not-sr-only">{t('studio.edit.redo')}</span>
             </Button>
           )}
           {last && (
-            <Button icon={RotateCcw} onClick={onReset}>
-              {t('try.reset')}…
+            <Button tone="danger" icon={Trash2} title={t('try.reset')} onClick={onReset}>
+              <span className="sr-only sm:not-sr-only">{t('try.reset')}…</span>
             </Button>
           )}
-          <Button tone="info" icon={Download} onClick={onDownload}>
-            {t('try.download')}
+          <Button tone="info" icon={Download} title={t('try.download')} onClick={onDownload}>
+            <span className="sr-only sm:not-sr-only">{t('try.download')}</span>
           </Button>
           {/* The local studio has no accounts or projects. */}
           {human.backendAvailable && (
-            <Button tone="primary" icon={Save} onClick={onSave}>
-              {t('try.save')}…
+            <Button tone="primary" icon={Save} aria-label={`${t('try.save')}…`} onClick={onSave}>
+              <span className="sm:hidden">{t('common.save')}…</span>
+              <span className="hidden sm:inline">{t('try.save')}…</span>
             </Button>
           )}
         </div>

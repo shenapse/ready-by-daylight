@@ -42,11 +42,12 @@ import { HealthTab } from '../components/preview/HealthTab';
 import { KillersTab } from '../components/preview/KillersTab';
 import { OverviewTab } from '../components/preview/OverviewTab';
 import { Segmented, selectClass } from '../components/preview/parts';
+import { StatusBadge } from '../components/RuleChecks';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
 import { Badge, Button, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { useI18n } from '../i18n';
 import { compareProject, getProject, getProjectPreview } from '../lib/api';
-import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
+import { DEFAULT_KILLER_SLUG, defaultKillerSlug, replaceDefaultKiller } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
@@ -69,10 +70,13 @@ import {
   pruneCompareSelection,
   targetKey,
 } from '../lib/projectPreview';
+import { isExplanationOnly, summarizeImpact } from '../lib/changeImpact';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { runOperations } from '../lib/draftOperations';
 import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase } from '../lib/projectDraft';
 import { editBlocker } from '../lib/projects';
+import { type EditedEntry, editedEntry, followEdits, playerTarget, type RecentEdit, rulingByKiller, targetStatus } from '../lib/editingTarget';
+import { authorPlace, useModeScroll } from '../lib/useModeScroll';
 import { useProjectDraft } from '../lib/useProjectDraft';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
 
@@ -263,6 +267,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
     return {
       catalog: lockCatalog(getCatalog(), catalogVersion) ?? getCatalog(),
       apply,
+      steps: draft.steps,
       compile: (operations) => compileDraft(loadedProject, runOperations(draftFiles(draft), operations)).ruleset ?? null,
       reasons: reasonsIn(draftFiles(draft)),
       pending,
@@ -389,14 +394,26 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
   const { scale } = usePreviewDisplay();
   const tab = search.tab ?? 'overview';
+  const root = useRef<HTMLDivElement>(null);
+  useModeScroll(root, search);
+  // The player view opens on what was just edited, as long as the author has not moved on.
+  const recent = useRef<RecentEdit | null>(null);
+  recent.current = followEdits(recent.current, model.editing?.steps, authorPlace(search), search.mode === 'player');
+  const edited = recent.current?.current ? editedEntry(recent.current.step?.operations) : null;
   return (
     <PreviewContext.Provider value={model}>
-      <div className="space-y-4" style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
+      <div ref={root} className="scroll-mt-24 space-y-4 md:scroll-mt-16" style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
         <PreviewHeader loading={loading} onRefresh={onRefresh} compareBases={compareBases ?? input.preview.availableCompareBases} />
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
         {search.mode === 'player' ? (
-          <PlayerView build={build} onBuild={onBuild} />
+          // Opens anew when the author turns to something else.
+          <PlayerView
+            key={`${search.tab}|${search.category}|${search.entity}`}
+            edited={edited}
+            build={build}
+            onBuild={onBuild}
+          />
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -563,9 +580,12 @@ function LiveHotfixes(): React.JSX.Element | null {
 
 function StatusBadges(): React.JSX.Element {
   const { t } = useI18n();
-  const { health, sourceHealth, base, comparison, go } = usePreview();
+  const { health, sourceHealth, ruleset, base, comparison, editing, go } = usePreview();
   const errors = health.errors + (sourceHealth?.errors ?? 0);
   const healthy = errors + health.warnings === 0;
+  const impact = useMemo(() => comparison && summarizeImpact(comparison.diff, comparison.before, ruleset), [comparison, ruleset]);
+  // The draft's own changes are measured from what it started from, so they belong to no other base.
+  const explanations = base === 'saved' || base === 'start' ? (editing?.changes.filter(isExplanationOnly).length ?? 0) : 0;
   return (
     <>
       <button type="button" onClick={() => go.tab('health')} aria-label={t('studio.badge.health', { errors, warnings: health.warnings })} className="rounded-full transition hover:brightness-125">
@@ -574,11 +594,18 @@ function StatusBadges(): React.JSX.Element {
           {t('workspace.diagnostics', { errors, warnings: health.warnings })}
         </Badge>
       </button>
-      {base && comparison && (
-        <button type="button" onClick={() => go.tab('changes')} className="rounded-full transition hover:brightness-125">
-          <Badge tone={comparison.diff.killers.length > 0 ? 'info' : 'neutral'}>
+      {base && comparison && impact && (
+        <button
+          type="button"
+          onClick={() => go.tab('changes')}
+          title={t('studio.badge.since', { base: t(`workspace.snapshot.${base}`) })}
+          className="min-w-0 max-w-full rounded-full text-left transition hover:brightness-125"
+        >
+          <Badge tone={impact.matchups.length > 0 ? 'info' : 'neutral'}>
             <GitCompare className="h-3 w-3" />
-            {t('studio.badge.changes', { count: comparison.diff.killers.length })}
+            {impact.matchups.length > 0 ? t('studio.badge.changes', { count: impact.matchups.length }) : t('studio.badge.noImpact')}
+            {impact.unavailable.length > 0 && ` ${t('studio.badge.unavailable', { count: impact.unavailable.length })}`}
+            {explanations > 0 && ` ${t('studio.badge.explanations', { count: explanations })}`}
           </Badge>
         </button>
       )}
@@ -623,12 +650,26 @@ function TabBar({ tab }: { tab: PreviewTab }): React.JSX.Element {
 }
 
 /** Exactly what the published page would show, with a build check under the same rules. */
-function PlayerView({ build, onBuild }: { build: TestBuild; onBuild: (build: TestBuild) => void }): React.JSX.Element {
+function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; build: TestBuild; onBuild: (build: TestBuild) => void }): React.JSX.Element {
   const { t } = useI18n();
-  const { project, preview, search, go }: PreviewContextValue = usePreview();
+  const { project, preview, search, go, gameLocale, killerName }: PreviewContextValue = usePreview();
   const { projection } = preview;
   const [page, setPage] = useState<'rules' | 'build'>('rules');
-  const local = useExplorerState();
+  // What the view opened on; where the author looks from here does not change it.
+  const [target] = useState(() => playerTarget(search, projection, gameLocale, edited));
+  const opening = target && targetStatus(projection, target, target.killerSlug);
+  const local = useExplorerState(
+    target
+      ? {
+          activeTab: target.killerSlug === null ? 'general' : 'killers',
+          selectedKillerSlug: target.killerSlug,
+          selectedCategory: target.category,
+          addonItemType: target.category === 'survivor_item_addons' ? 'all' : undefined,
+          showListMode: opening === 'allowed' ? 'allowed' : 'banned',
+          ruleQuery: target.name,
+        }
+      : {},
+  );
   const killer = search.killer !== undefined && Object.hasOwn(projection.killers, search.killer) ? search.killer : undefined;
   // The author view and this one share the selected killer.
   const state = {
@@ -640,9 +681,62 @@ function PlayerView({ build, onBuild }: { build: TestBuild; onBuild: (build: Tes
       }),
   };
   const changelog = useMemo(() => mergeChangelog(projection.changelog), [projection]);
+  // It may be another killer than the one the author had open.
+  const opened = target?.killerSlug;
+  const { select } = go;
+  useEffect(() => {
+    if (opened) select({ killer: opened });
+  }, []);
+  const shownKiller = state.activeTab === 'killers' ? (state.selectedKillerSlug ?? defaultKillerSlug(projection)) : null;
+  // Named only while the list below is about it.
+  const onTarget =
+    target !== null &&
+    page === 'rules' &&
+    state.selectedCategory === target.category &&
+    state.ruleQuery === target.name &&
+    (state.activeTab === 'general' ? target.owner === undefined : state.activeTab === 'killers' && (target.owner === undefined || shownKiller === target.owner));
+  const status = onTarget ? targetStatus(projection, target, shownKiller) : null;
+  // The list turns with the ruling, after Undo or on another killer, so that the entry stays in view.
+  const { setShowListMode } = local;
+  useEffect(() => {
+    if (status !== null) setShowListMode(status === 'allowed' ? 'allowed' : 'banned');
+  }, [status]);
+  const byKiller = onTarget && target.owner === undefined ? rulingByKiller(projection, target) : null;
+  const showKiller = (slug: string) => {
+    local.setActiveTab('killers');
+    state.setSelectedKillerSlug(slug);
+  };
   return (
     <div className="space-y-4">
       <Notice>{t('studio.player.note')}</Notice>
+      {onTarget && (
+        <div role="status" className="space-y-2 rounded-xl border border-slate-700 bg-[#111623] p-3 text-xs">
+          <p className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-400">{t('studio.player.target')}</span>
+            <strong className="text-slate-100">{target.name}</strong>
+            <span className="text-slate-400">{shownKiller === null ? t('explorer.tab.general') : killerName(shownKiller)}:</span>
+            <StatusBadge status={status ?? 'out_of_pool'} />
+          </p>
+          {byKiller && (
+            <div className="space-y-1.5">
+              <p className="text-slate-300">{t('studio.player.byKiller', { banned: byKiller.banned.length, allowed: byKiller.allowed.length })}</p>
+              {byKiller.banned.length > 0 && (
+                // A long list is folded away, so that it does not push the rules off the screen.
+                <details open={byKiller.banned.length <= 6}>
+                  <summary className="cursor-pointer text-sky-300">{t('studio.player.bannedFor')}</summary>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {byKiller.banned.map((slug) => (
+                      <Button key={slug} onClick={() => showKiller(slug)}>
+                        {killerName(slug)}
+                      </Button>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <Segmented
         label={t('studio.mode.player')}
         value={page}

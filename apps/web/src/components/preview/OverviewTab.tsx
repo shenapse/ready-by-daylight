@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, GitCompare, Layers, Library, ScrollText } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
 import { summarizeChanges } from '../../lib/projectPreview';
 import { Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
@@ -106,21 +107,29 @@ function HealthSummary(): React.JSX.Element {
 
 function ChangeSummary(): React.JSX.Element {
   const { t } = useI18n();
-  const { base, comparison, comparisonError, go } = usePreview();
+  const { base, comparison, comparisonError, ruleset, editing, go } = usePreview();
   if (!base) return <p className="text-xs text-slate-400">{t('workspace.compare.none')}</p>;
   if (comparisonError) return <Notice tone="warning">{comparisonError}</Notice>;
   if (!comparison) return <Loading label={t('common.loading')} />;
   const intro = t('studio.changes.against', { base: t(`workspace.snapshot.${base}`) });
+  const explanations = base === 'saved' || base === 'start' ? (editing?.changes.filter(isExplanationOnly).length ?? 0) : 0;
+  const explained = explanations > 0 && <p className="text-xs text-slate-300">{t('studio.explanation.summary', { count: explanations })}</p>;
   if (!comparison.diff.hasChanges) {
     return (
-      <p className="text-xs text-slate-300">
-        {intro} {t('diff.none')}
-      </p>
+      <div className="space-y-2">
+        <p className="text-xs text-slate-300">
+          {intro} {t('diff.none')}
+        </p>
+        {explained}
+      </div>
     );
   }
+  const impact = summarizeImpact(comparison.diff, comparison.before, ruleset);
   const summary = summarizeChanges(comparison.diff, comparison.review);
   const rows = [
-    ['killers', summary.killers],
+    ['matchups', impact.matchups.length],
+    ['killersBanned', impact.banned.length],
+    ['killersUnbanned', impact.unbanned.length],
     ['newlyProhibited', summary.newlyProhibited],
     ['newlyAllowed', summary.newlyAllowed],
     ['groups', summary.groups],
@@ -137,6 +146,8 @@ function ChangeSummary(): React.JSX.Element {
           </div>
         ))}
       </dl>
+      {impact.unavailable.length > 0 && <p className="text-xs text-slate-400">{t('studio.changes.unavailable', { count: impact.unavailable.length })}</p>}
+      {explained}
     </button>
   );
 }

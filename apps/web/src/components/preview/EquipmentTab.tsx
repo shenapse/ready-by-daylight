@@ -81,7 +81,7 @@ export function EquipmentTab(): React.JSX.Element {
 
 function EntityRulings({ category, slug }: { category: RuledCategory; slug: string }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, changes, comparison, nameOf, killerName, groupName, gameLocale } = usePreview();
+  const { ruleset, editing, changes, comparison, nameOf, killerName, groupName, gameLocale } = usePreview();
   const [group, setGroup] = useState('');
   const [status, setStatus] = useState<RuleStatus | ''>('');
   const [changedOnly, setChangedOnly] = useState(false);
@@ -99,12 +99,15 @@ function EntityRulings({ category, slug }: { category: RuledCategory; slug: stri
   return (
     <>
       <Panel title={nameOf(category, slug)} description={categoryLabel(t, category)}>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Badge tone="good">{t('explorer.killer.allowedCount', { count: count('allowed') })}</Badge>
-          <Badge tone="bad">{t('explorer.killer.bannedCount', { count: count('banned') })}</Badge>
-          {count('out_of_pool') > 0 && <Badge>{t('review.status.out_of_pool')}</Badge>}
-        </div>
-        {baseline && (
+        {/* While editing, the verdict beside the rules says this already. */}
+        {!editing && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge tone="good">{t('explorer.killer.allowedCount', { count: count('allowed') })}</Badge>
+            <Badge tone="bad">{t('explorer.killer.bannedCount', { count: count('banned') })}</Badge>
+            {count('out_of_pool') > 0 && <Badge>{t('review.status.out_of_pool')}</Badge>}
+          </div>
+        )}
+        {!editing && baseline && (
           <div className="flex flex-wrap items-start gap-2 text-xs">
             <span className="text-slate-400">{t('explorer.tab.general')}:</span>
             <StatusBadge status={baseline.status} />

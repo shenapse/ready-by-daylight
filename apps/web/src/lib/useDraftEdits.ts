@@ -3,9 +3,10 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { type DraftNoticeState, useDraftNotice } from '../components/preview/edit/DraftNotice';
 import { useI18n } from '../i18n';
 import { useApp } from './context';
+import { editImpact } from './changeImpact';
 import { takeBackChange } from './draftChanges';
 import { type DraftOperation, editOf } from './draftOperations';
-import { applyEdit, type DraftProject, type ProjectDraft, redoEdit, undoEdit } from './projectDraft';
+import { applyEdit, type DraftProject, draftFiles, type ProjectDraft, redoEdit, undoEdit } from './projectDraft';
 
 export interface DraftEdits {
   /** What the last action did to the draft, for a moment. */
@@ -59,6 +60,15 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
     [read, isBusy, showToast, t],
   );
 
+  /** Announces one step along with what it, and nothing before it, amounts to. */
+  const report = useCallback(
+    (label: string, before: ProjectDraft, after: ProjectDraft, undone = false) => {
+      const owner = latestProject.current;
+      announce(label, undone, owner ? editImpact(owner, draftFiles(before), draftFiles(after)) : undefined);
+    },
+    [announce],
+  );
+
   const apply = useCallback<DraftEdits['apply']>(
     (label, operations) => {
       const result = attempt((draft) => applyEdit(draft, editOf(label, operations)));
@@ -66,11 +76,11 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
       if (result.after === result.before) showToast(t('studio.edit.noChange'));
       else {
         write(result.after);
-        announce(label);
+        report(label, result.before, result.after);
       }
       return true;
     },
-    [attempt, announce, write, showToast, t],
+    [attempt, report, write, showToast, t],
   );
 
   const undo = useCallback(() => {
@@ -78,16 +88,16 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
     const result = last && attempt(undoEdit);
     if (!result) return;
     write(result.after);
-    announce(last.label, true);
-  }, [attempt, announce, read, write]);
+    report(last.label, result.before, result.after, true);
+  }, [attempt, report, read, write]);
 
   const redo = useCallback(() => {
     const last = read()?.undone.at(-1);
     const result = last && attempt(redoEdit);
     if (!result) return;
     write(result.after);
-    announce(last.label);
-  }, [attempt, announce, read, write]);
+    report(last.label, result.before, result.after);
+  }, [attempt, report, read, write]);
 
   const takeBack = useCallback(
     async (id: string) => {
@@ -108,9 +118,9 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
         if (!confirmed || read() !== before || isBusy()) return;
       }
       write(draft);
-      announce(labels.join(t('common.listSeparator')), true);
+      report(labels.join(t('common.listSeparator')), before, draft, true);
     },
-    [announce, confirm, isBusy, read, write, showToast, t],
+    [report, confirm, isBusy, read, write, showToast, t],
   );
 
   return { notice, dismissNotice, apply, undo, redo, takeBack };

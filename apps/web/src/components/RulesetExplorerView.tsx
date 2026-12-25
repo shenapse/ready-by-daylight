@@ -23,16 +23,26 @@ import { SELECTED_TAB } from './ui';
 
 type ExplorerTab = 'killers' | 'general' | 'groups' | 'changelog';
 
+/** Where the explorer opens, when the page already knows what the reader is after. */
+export interface ExplorerStart {
+  activeTab?: ExplorerTab;
+  selectedKillerSlug?: string | null;
+  selectedCategory?: RuleCategory;
+  addonItemType?: AddonItemTypeFilter;
+  showListMode?: RuleListMode;
+  ruleQuery?: string;
+}
+
 /** What is open and selected. Kept by the page, so that loading another ruleset does not reset it. */
-export function useExplorerState() {
-  const [activeTab, setActiveTab] = useState<ExplorerTab>('killers');
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<RuleCategory>(DEFAULT_RULE_CATEGORY);
+export function useExplorerState(initial: ExplorerStart = {}) {
+  const [activeTab, setActiveTab] = useState<ExplorerTab>(initial.activeTab ?? 'killers');
+  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(initial.selectedKillerSlug ?? null);
+  const [selectedCategory, setSelectedCategory] = useState<RuleCategory>(initial.selectedCategory ?? DEFAULT_RULE_CATEGORY);
   const [addonItemType, setAddonItemType] = useState<AddonItemTypeFilter>(
-    ADDON_ITEM_TYPES[0] ?? 'med_kit',
+    initial.addonItemType ?? ADDON_ITEM_TYPES[0] ?? 'med_kit',
   );
-  const [showListMode, setShowListMode] = useState<RuleListMode>('banned');
-  const [ruleQuery, setRuleQuery] = useState('');
+  const [showListMode, setShowListMode] = useState<RuleListMode>(initial.showListMode ?? 'banned');
+  const [ruleQuery, setRuleQuery] = useState(initial.ruleQuery ?? '');
   const [groupQuery, setGroupQuery] = useState('');
   const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
   const [entityView, setEntityView] = useEntityView('explorer');

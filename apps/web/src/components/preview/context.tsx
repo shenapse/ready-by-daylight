@@ -10,6 +10,7 @@ import {
 } from '@rbd/core';
 import type { DraftChange, EntryReasons } from '../../lib/draftChanges';
 import type { DraftOperation } from '../../lib/draftOperations';
+import type { ProjectDraft } from '../../lib/projectDraft';
 import {
   type ChangeIndex,
   indexChanges,
@@ -49,6 +50,8 @@ export interface PreviewEditing {
   pending: PendingInputs;
   /** What the draft on display changes in the saved files. */
   changes: readonly DraftChange[];
+  /** The edits of the draft, oldest first. */
+  steps?: ProjectDraft['steps'];
   /** Takes one of these changes back. */
   takeBack: (id: string) => Promise<void>;
 }

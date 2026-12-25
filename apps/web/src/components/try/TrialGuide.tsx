@@ -10,16 +10,18 @@ import type { TrialOrigin } from '../../lib/trial';
 import { DocsLink } from '../DocsLink';
 import { Button, Panel, ZipButton } from '../ui';
 
+const SAMPLE_PERK: Partial<PreviewSearch> = { tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk };
+
 const STEPS: readonly { key: 'edit' | 'player' | 'changes'; go: Partial<PreviewSearch> }[] = [
-  { key: 'edit', go: { tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk, mode: undefined } },
-  { key: 'player', go: { mode: 'player' } },
+  { key: 'edit', go: { ...SAMPLE_PERK, mode: undefined } },
+  { key: 'player', go: { ...SAMPLE_PERK, mode: 'player' } },
   { key: 'changes', go: { tab: 'changes', mode: undefined } },
 ];
 
 /** What this page is, three things to try first, and what to start from. */
 export function TrialGuide({
   origin,
-  edited,
+  banned,
   restored,
   search,
   onGo,
@@ -27,7 +29,8 @@ export function TrialGuide({
   onRestart,
 }: {
   origin: TrialOrigin;
-  edited: boolean;
+  /** The draft has added the example perk to the General bans. */
+  banned: boolean;
   /** The files come from an earlier visit. */
   restored: boolean;
   search: PreviewSearch;
@@ -38,14 +41,15 @@ export function TrialGuide({
   const { t } = useI18n();
   const { gameLocale } = useApp();
   const perk = entityName(getCatalog(), 'survivor_perks', DEMO_EXAMPLE.bannedPerk, gameLocale);
-  // Looking at the result counts only once there is one.
+  // Looking at the result counts only once there is one, and no longer when it is taken back.
   const [seen, setSeen] = useState({ player: false, changes: false });
-  const player = edited && search.mode === 'player';
-  const changes = edited && search.mode !== 'player' && search.tab === 'changes';
+  const player = banned && search.mode === 'player';
+  const changes = banned && search.mode !== 'player' && search.tab === 'changes';
   useEffect(() => {
-    if (player || changes) setSeen((current) => ({ player: current.player || player, changes: current.changes || changes }));
-  }, [player, changes]);
-  const done = { edit: edited, ...seen };
+    if (!banned) setSeen({ player: false, changes: false });
+    else if (player || changes) setSeen((current) => ({ player: current.player || player, changes: current.changes || changes }));
+  }, [banned, player, changes]);
+  const done = { edit: banned, player: banned && seen.player, changes: banned && seen.changes };
   return (
     <Panel
       title={t('try.heading')}

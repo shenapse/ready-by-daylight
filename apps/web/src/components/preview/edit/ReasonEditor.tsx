@@ -4,7 +4,7 @@ import { MessageSquarePlus, Pencil } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { inputClass } from '../../ui';
 import { usePreview } from '../context';
-import { useScopeLabel } from './fields';
+import { iconButtonClass, useScopeLabel } from './fields';
 import { TextDialog } from './TextDialog';
 
 function fileOf(scope: ReasonScope): string {
@@ -49,7 +49,7 @@ export function ReasonEditor({ scope, entry, name, compact = false }: { scope: R
         aria-label={`${label}: ${name}`}
         title={label}
         onClick={() => setOpen(true)}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md p-1 font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+        className={`${iconButtonClass} font-semibold text-slate-400 hover:bg-slate-800 hover:text-slate-100`}
       >
         <Icon className="h-3.5 w-3.5" aria-hidden="true" />
         {!compact && reason === undefined && `${label}…`}

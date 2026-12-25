@@ -1089,19 +1089,23 @@ describe('the preview in Edit Mode', () => {
   });
 
   it('bans whole rarities of item add-ons in every file, and lifts them where they are listed', () => {
-    const toggles = `aria-label="${text('studio.edit.rarities', { category: text('explorer.category.survivor_item_addons') })}"`;
-    const lift = (rarity: string) => `aria-label="${text('studio.edit.liftBan', { name: text(`studio.rarity.${rarity}`) })}"`;
+    // Each names whom the rule of its file is for.
+    const reached = (label: string, reach = text('studio.edit.reach.general')) => text('studio.edit.withReach', { label, reach });
+    const tier = text('studio.edit.reach.group', { name: 'Tier 1' });
+    const nurse = text('studio.edit.reach.killer', { name: entityName(getCatalog(), 'killer', 'the_nurse') });
+    const toggles = (reach?: string) => `aria-label="${reached(text('studio.edit.rarities', { category: text('explorer.category.survivor_item_addons') }), reach)}"`;
+    const lift = (rarity: string, reach?: string) => `aria-label="${reached(text('studio.edit.liftBan', { name: text(`studio.rarity.${rarity}`) }), reach)}"`;
     const overview = page({});
-    expect(overview).toContain(toggles);
+    expect(overview).toContain(toggles());
     expect(overview).toContain(lift('uncommon'));
     expect(overview).not.toContain(lift('common'));
-    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(toggles);
-    expect(page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' })).toContain(toggles);
+    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(toggles(tier));
+    expect(page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' })).toContain(toggles(nurse));
     // Power add-ons in a group's file can only be lifted.
     const power = text('studio.edit.rarities', { category: text('explorer.category.killer_power_addons') });
     const files = mutateRarityBan(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', rarities: ['event'] });
     const group = page({ tab: 'groups', group: 'tier-1' }, files);
-    expect(group).toContain(lift('event'));
+    expect(group).toContain(lift('event', tier));
     expect(group).not.toContain(power);
   });
 
@@ -1216,7 +1220,8 @@ describe('the draft toolbar', () => {
       createElement(I18nProvider, null, createElement(EditBar, { controller, fileName: 'my-cup', editing: true, editable: true, onEdit: nothing, ...props })),
     );
   };
-  const saveButton = (html: string) => html.slice(0, html.indexOf(text('studio.edit.review'))).split('<button').at(-1)!;
+  /** The opening tag of the save button, which has its full name also where only a short one shows. */
+  const saveButton = (html: string) => html.match(/<button[^>]*>/g)!.find((tag) => tag.includes(`aria-label="${text('studio.edit.review')}…"`))!;
 
   it('counts the changes, and saves only when there are any', () => {
     const html = bar({});
@@ -1253,7 +1258,8 @@ describe('the draft toolbar', () => {
     expect(done).toContain(text('studio.edit.notice.done', { label: 'Ban the killer X' }));
     const undone = bar({ notice: { id: 2, label: 'Ban the killer X', undone: true } });
     expect(undone).toContain(text('studio.edit.notice.undone', { label: 'Ban the killer X' }));
-    const undoButtons = (html: string) => html.split(`<span>${text('studio.edit.undo')}</span>`).length - 1;
+    // In the bar the label is one element deeper: a phone shows the icon alone.
+    const undoButtons = (html: string) => html.match(new RegExp(`>${text('studio.edit.undo')}(</span>)+</button>`, 'g'))?.length ?? 0;
     expect([undoButtons(done), undoButtons(undone)]).toEqual([2, 1]);
   });
 

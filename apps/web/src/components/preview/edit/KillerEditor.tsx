@@ -99,7 +99,7 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
           {maps.length > 0 && killer.maps.allowed.length === 0 && <Notice tone="warning">{t('studio.edit.mapsNone')}</Notice>}
           <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
             {maps.map((map) => (
-              <li key={map} className="inline-flex max-w-full flex-wrap items-center">
+              <li key={map} className="inline-flex max-w-full flex-wrap items-center gap-1">
                 <EntityChip category="maps" slug={map} tone={blacklist ? 'banned' : 'allowed'} onClick={editing ? null : undefined} />
                 {editing && (blacklist || maps.length > 1) && (
                   <RemoveButton
@@ -157,6 +157,7 @@ function AddMaps({ killer, kind }: { killer: CompiledKiller; kind: RuleListKind 
   return (
     <AddPicker
       label={t(starts ? 'studio.edit.add.onlyMaps' : kind === 'whitelist' ? 'studio.edit.add.allowMaps' : 'studio.edit.add.banMaps')}
+      reach={t('studio.edit.reach.killer', { name })}
       category="maps"
       slugs={listableMaps(ruleset, editing.catalog, 'killer').filter((slug) => !current.slugs.includes(slug))}
       tone={kind === 'blacklist' ? 'danger' : undefined}

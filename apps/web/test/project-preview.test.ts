@@ -20,6 +20,7 @@ import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import en from '../src/i18n/locales/en.json';
 import ja from '../src/i18n/locales/ja.json';
+import { summarizeImpact } from '../src/lib/changeImpact.js';
 import { compareBuildValidity } from '../src/lib/buildCheck.js';
 import { createInitialBuild } from '../src/lib/buildState.js';
 import { DEMO_EXAMPLE, loadDemoFiles } from '../src/lib/demoSandbox.js';
@@ -326,7 +327,8 @@ describe('the preview page', () => {
     expect(html).toContain('My league');
     expect(html).toContain(`${text('workspace.snapshot.good')} #42`);
     expect(html).toContain(text('studio.source.badge', { revision: 43 }));
-    expect(html).toContain(text('studio.badge.changes', { count: diff.killers.length }));
+    const { matchups } = summarizeImpact(diff, before.ruleset, after.ruleset);
+    expect(html).toContain(text('studio.badge.changes', { count: matchups.length }));
     for (const id of PREVIEW_TABS) expect(html).toContain(text(`studio.tab.${id}`));
     expect(html).not.toMatch(/studio\.[a-z]/);
   });
