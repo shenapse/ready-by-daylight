@@ -20,9 +20,10 @@
 # URL from trycloudflare.com instead, which anyone who has it can open.
 #
 # The Worker (API and built site) runs locally, on data of its own in apps/api/.wrangler/review,
-# with the sample league published. Turnstile uses Cloudflare's test keys, and Discord login does
-# not work at the review URL. REVIEW_DEV_LOGIN=1 turns on the development login; then anyone who
-# can open the URL can sign in, as any role.
+# with the sample league published. Turnstile uses Cloudflare's test keys. Discord login works at the
+# fixed hostname if apps/api/.dev.vars holds the Discord app's ID and secret, and the app lists
+# https://<hostname>/api/auth/discord/callback as a redirect. REVIEW_DEV_LOGIN=1 turns on the
+# development login; then anyone who can open the URL can sign in, as any role.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -180,6 +181,7 @@ pnpm --filter @rbd/api exec wrangler dev \
   --var APP_ENV:development \
   --var "DEV_AUTH_BYPASS:$dev_login" \
   --var "PUBLIC_BASE_URL:$url" \
+  --var "DISCORD_REDIRECT_URI:$url/api/auth/discord/callback" \
   --var "SESSION_SECRET:$secret" \
   --var TURNSTILE_SITE_KEY:1x00000000000000000000AA \
   --var TURNSTILE_SECRET_KEY:1x0000000000000000000000000000000AA &
