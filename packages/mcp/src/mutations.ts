@@ -90,6 +90,16 @@ const reasonedEntry = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('pool'), list: z.enum(POOL_ENTRY_LISTS), slug: z.string() }).describe('An entry of another list of the pool; needs the scope {"kind": "pool"}.'),
   z.strictObject({ kind: z.literal('rarity'), category: z.enum(RARITY_CATEGORIES), rarity: z.enum(RARITIES) }).describe('The ban of a rarity.'),
   z.strictObject({ kind: z.literal('combo'), combo: z.enum(COMBO_KINDS), perks: slugs.min(2) }).describe('A combination ban.'),
+  z
+    .strictObject({
+      kind: z.literal('team_constraint'),
+      key: z.union([
+        z.literal('max_perk_repetition'),
+        z.templateLiteral(['perk_repetition_overrides.', z.string()]),
+        z.templateLiteral(['item_type_caps.', z.enum(ITEM_TYPES)]),
+      ]),
+    })
+    .describe('A limit of team_constraints by its path, as in teamConstraints.provenance of explain_killer_rules: "max_perk_repetition", "perk_repetition_overrides.<perk>" or "item_type_caps.<item type>".'),
   z.strictObject({ kind: z.literal('killer') }).describe('The ban of the killer whose file the scope names.'),
   z
     .strictObject({
@@ -376,7 +386,7 @@ const SINGLE_MUTATIONS = {
   }),
   reasons: define({
     description:
-      'Say why single entries of one file are banned, allowed, in the pool or excepted, or remove such reasons. A reason is the YAML comment beside its entry, so it replaces a comment that is there. The entry must exist: ban or list it, or record the exception, first. Use the reasons the user gives; do not make them up. explain_killer_rules shows them where they decide a ruling, read_workspace_file shows all.',
+      'Say why single entries of one file are banned, allowed, in the pool or excepted, or why a team limit is set, or remove such reasons. A reason is the YAML comment beside its entry, so it replaces a comment that is there. The entry must exist: ban or list it, record the exception, or set the limit first. Use the reasons the user gives; do not make them up. explain_killer_rules shows them where they decide a ruling, read_workspace_file shows all.',
     schema: z.strictObject({
       scope: z.discriminatedUnion('kind', [...scopes, z.strictObject({ kind: z.literal('pool') })]).describe('The file with the entries: general.yaml, one group, one killer, or pool.yaml.'),
       reasons: z

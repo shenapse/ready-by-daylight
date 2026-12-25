@@ -107,7 +107,7 @@ claude mcp add --transport http rbd-my-league https://<サイト>/api/mcp \
 | `mutate_team_constraints` | 1 つのスコープで `maxPerkRepetition`・`perkRepetitionOverrides`・`itemTypeCaps` を設定またはクリア（`null`）。 |
 | `mutate_killer_settings` | キラーの `disabled`、`maps`、`notes`、`antiFacecampPermitted`、`powerAddonBanRarities` を更新。 |
 | `mutate_general_notes` | `general.yaml` の `notes` を設定またはクリア（`null`）。 |
-| `mutate_reasons` | `pool`・`general`・`group`・`killer` の各項目の横にある 1 行 YAML コメント（`reason`）を設定またはクリア（`null`）。ブラックリスト・ホワイトリスト・レアリティ・コンボ禁止に記録した個々の例外（`kind: "exception"`）にも対応。 |
+| `mutate_reasons` | `pool`・`general`・`group`・`killer` の各項目の横にある 1 行 YAML コメント（`reason`）を設定またはクリア（`null`）。ブラックリスト・ホワイトリスト・レアリティ・コンボ禁止に記録した個々の例外（`kind: "exception"`）と、チーム制限（`kind: "team_constraint"`）にも対応。 |
 | `mutate_repair_file` | `yaml_syntax_error`・`schema_violation`・`unknown_key`・`misplaced_key` エラーがある既存ファイル 1 件の全文を置き換えて修復。正常なファイル、修正後も壊れているテキスト、および `manifest.yaml`（常に）は拒否。 |
 | `mutate_batch` | 1〜50 件の操作（`{ "type": "killer_settings", "input": { ... } }`）を順に適用し、まとめて保存。1 件でも失敗すると何も保存されず、エラーの `operationIndex` で失敗した操作がわかる。`group_delete`・`repair_file`・`batch` 自体は含められない。 |
 

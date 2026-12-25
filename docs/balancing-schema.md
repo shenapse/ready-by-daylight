@@ -426,7 +426,7 @@ For every killer $K$ (with groups $G_1 … G_n$, if any) and every category:
 
 Every effective decision (`allowed`, `banned`, `out_of_pool`) records its provenance: the deciding layer, file and reason, and `checks`, the list of **every** applicable restriction with its outcome (`banned`, `exempt` with the exception that lifted it, or `listed` on a whitelist). The studio's Rules & Exceptions tab, `rbd explain` and the MCP `explain_killer_rules` tool show this list, so a disputed ruling can be settled by reading every remaining ban.
 
-Inline YAML comments become the `reason` of a restriction or exception. They are public only when `allow_data_download` is enabled; hotfix reasons are always public.
+Inline YAML comments become the `reason` of a restriction, an exception or a team limit. They are public only when `allow_data_download` is enabled; hotfix reasons are always public.
 
 ## 5. Publication Review
 

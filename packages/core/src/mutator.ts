@@ -1,4 +1,4 @@
-import { type GameCatalog, getCatalog, type LocalizedText, type Rarity, SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, type ItemType, type LocalizedText, type Rarity, SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
 import {
   type Document,
   isAlias,
@@ -19,7 +19,7 @@ import { changelogFrontmatterSchema, isRealDate, TEXT_LIMITS } from './schema.js
 import { splitFrontmatter } from './frontmatter.js';
 import { lockCatalog } from './catalog-lock.js';
 import type { RuledCategory } from './compare-targets.js';
-import { checkEntity, type EntityKind, entityLabel } from './entities.js';
+import { checkEntity, type EntityKind, entityLabel, suggestEntitySlugs } from './entities.js';
 import {
   ASSIGNMENT_PATH,
   changelogPath,
@@ -47,8 +47,8 @@ import { comboKey, didYouMean, suggestSlugs } from './util.js';
  * are rewritten: comments, blank lines, quoting and alignment elsewhere stay byte-for-byte the same.
  * Files are created when missing. An edit that changes nothing returns the files unchanged.
  *
- * Slugs being added are checked against the catalog. Slugs being removed are not, so that typos can
- * always be cleaned up. A perk may be given by any of its names: it matches an entry written in any
+ * Slugs being added are checked against the catalog. Slugs being removed are checked only when the list
+ * does not hold them, so that typos can always be cleaned up but never pass for an edit. A perk may be given by any of its names: it matches an entry written in any
  * other way, and new entries are written as slugs.
  */
 
@@ -214,7 +214,7 @@ export function mutatePoolEntries(
         continue;
       }
       requireEntities(catalog, kind, added);
-      if (removed.length > 0) editor.removeValues(editor.root, key, removed);
+      if (removed.length > 0) removeListed(editor, editor.root, key, removed, (missing) => requireEntities(catalog, kind, missing));
       if (added.length > 0) editor.addValues(editor.root, key, added);
     }
   });
@@ -346,6 +346,18 @@ function declaredGroups(assignment: unknown): { groups: string[]; exclusive: str
   };
 }
 
+/** The groups that the files declare. Refuses an assignment file that cannot be read, which would seem to declare none. */
+function groupsDeclaredIn(files: BalancingFileMap): string[] {
+  const doc = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '');
+  if (doc.errors.length > 0) {
+    throw new MutationError('invalid_yaml', `Fix ${ASSIGNMENT_PATH} first: ${doc.errors[0]!.message}`);
+  }
+  return declaredGroups(doc.toJS()).groups;
+}
+
+const suggestGroups = (slug: string, declared: readonly string[]): string[] =>
+  suggestSlugs(slug, declared.map((candidate) => ({ slug: candidate })));
+
 /** The groups that share an exclusive set with this one. */
 const exclusiveGroupsOf = (exclusive: readonly string[][], slug: string): Set<string> =>
   new Set(exclusive.filter((set) => set.includes(slug)).flat().filter((other) => other !== slug));
@@ -355,7 +367,7 @@ function requireDeclaredGroup(slug: string, declared: readonly string[]): void {
   throw new MutationError(
     'undeclared_group',
     `Group "${slug}" is not declared in ${ASSIGNMENT_PATH}.`,
-    suggestSlugs(slug, declared.map((candidate) => ({ slug: candidate }))),
+    suggestGroups(slug, declared),
   );
 }
 
@@ -602,18 +614,17 @@ export function mutateEntityRule(
   requireRuleScope(scope, category);
   const slugs = given.map(canonicalFor(catalog, category));
   const isWhitelist = (block: YAMLMap) => block.get('whitelist') != null;
-  // Slugs being added to a list are checked; slugs being removed are not.
-  const adds = (block: YAMLMap | undefined) => (action === 'ban') !== (block !== undefined && isWhitelist(block));
+  const check = (unlisted: readonly string[]) =>
+    requireEntities(catalog, category, unlisted, scope.kind === 'killer' ? scope.killerSlug : undefined);
   return editScope(files, scope, catalog, (editor) => {
     editor.perks = isPerkCategory(category) ? catalog : undefined;
     const block = editor.mapAt(rulePath(editor, scope, category), action === 'ban');
-    if (!block) return;
-    if (adds(block)) {
-      requireEntities(catalog, category, slugs, scope.kind === 'killer' ? scope.killerSlug : undefined);
-    }
+    if (!block) return check(slugs);
     const key = isWhitelist(block) ? 'whitelist' : 'blacklist';
-    if ((action === 'ban') === (key === 'blacklist')) editor.addValues(block, key, slugs);
-    else editor.removeValues(block, key, slugs);
+    if ((action === 'ban') === (key === 'blacklist')) {
+      check(slugs);
+      editor.addValues(block, key, slugs);
+    } else removeListed(editor, block, key, slugs, check);
   });
 }
 
@@ -819,8 +830,7 @@ function requireTarget(
     if (scope.kind === 'group' && scope.groupSlug === target.group) {
       throw new MutationError('invalid_argument', `The rule applies only to group "${target.group}"; remove it instead of exempting the whole group.`);
     }
-    const assignment: unknown = parseDocument(normalizeFileMap(files)[ASSIGNMENT_PATH] ?? '').toJS();
-    requireDeclaredGroup(target.group, declaredGroups(assignment).groups);
+    requireDeclaredGroup(target.group, groupsDeclaredIn(files));
     return;
   }
   requireEntities(catalog, 'killer', [target.killer!]);
@@ -1042,6 +1052,11 @@ export function mutateKillerSettings(
 // Reasons
 // ---------------------------------------------------------------------------
 
+/** A limit by its YAML path inside `team_constraints`, as `teamConstraints.provenance` of a compiled scope names it. */
+export type TeamConstraintKey = 'max_perk_repetition' | `perk_repetition_overrides.${string}` | `item_type_caps.${ItemType}`;
+
+const PERK_LIMIT = 'perk_repetition_overrides.';
+
 /** Something in the files that can carry a reason: the YAML comment beside it. */
 export type ReasonedEntry =
   /** An entry of a blacklist or whitelist. Only killer files and the pool have such a list of maps. */
@@ -1052,6 +1067,8 @@ export type ReasonedEntry =
   | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
   /** The ban of the killer of a killer file as a whole. */
   | { kind: 'killer' }
+  /** A limit of `team_constraints`. */
+  | { kind: 'team_constraint'; key: TeamConstraintKey }
   /**
    * An exception recorded on a restriction. `category` is required except for a combination ban, whose
    * kind already names it. Exceptions are found by exactly what they name, as in {@link mutateRuleException}.
@@ -1078,6 +1095,8 @@ export function reasonKey(scope: ReasonScope, entry: ReasonedEntry): string {
       return `${file}|${entry.combo}|${comboKey(entry.perks)}`;
     case 'killer':
       return `${file}|killer`;
+    case 'team_constraint':
+      return `${file}|team_constraints|${entry.key}`;
     case 'exception': {
       const { restriction, target } = entry;
       if (restriction.kind === 'combo') {
@@ -1177,6 +1196,19 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
       collectExceptions(item, ({ target }) => ({ kind: 'exception', restriction: { kind: 'combo', combo, perks: comboPerks(item, catalog) }, target }));
     }
   }
+  const constraints = lenient(() => editor.map(editor.root, 'team_constraints', false));
+  const collectLimits = (parent: YAMLMap | undefined, keyOf: (name: string) => string) => {
+    for (const { key, value } of parent?.items ?? []) {
+      if (!isScalar(value) || typeof value.value !== 'number') continue;
+      add({ entry: { kind: 'team_constraint', key: keyOf(String(valueOf(key))) as TeamConstraintKey }, node: value });
+    }
+  };
+  // Its only number is `max_perk_repetition`.
+  collectLimits(constraints, (name) => name);
+  if (constraints) {
+    collectLimits(lenient(() => editor.map(constraints, 'perk_repetition_overrides', false)), (perk) => PERK_LIMIT + canonicalPerk(catalog, perk));
+    collectLimits(lenient(() => editor.map(constraints, 'item_type_caps', false)), (type) => `item_type_caps.${type}`);
+  }
   if (scope.kind === 'killer') {
     collectMaps(lenient(() => killerMaps(editor)));
     const disabled = editor.root.get('disabled', true);
@@ -1267,6 +1299,10 @@ function canonicalEntry(catalog: GameCatalog, entry: ReasonedEntry): ReasonedEnt
       return { ...entry, perks: entry.perks.map((perk) => canonicalPerk(catalog, perk)) };
     case 'entry':
       return entry.category === 'maps' ? entry : { ...entry, slug: canonicalFor(catalog, entry.category)(entry.slug) };
+    case 'team_constraint':
+      return entry.key.startsWith(PERK_LIMIT)
+        ? { ...entry, key: `${PERK_LIMIT}${canonicalPerk(catalog, entry.key.slice(PERK_LIMIT.length))}` as TeamConstraintKey }
+        : entry;
     case 'pool':
       return entry.list === 'disabledPerks' || entry.list === 'includePerks' ? { ...entry, slug: canonicalPerk(catalog, entry.slug) } : entry;
     case 'exception': {
@@ -1389,7 +1425,7 @@ function editMapEntries(
   if ((action === 'ban') === (list === 'blacklist')) {
     requireEntities(catalog, 'map', slugs);
     editor.addValues(parent, key, slugs);
-  } else editor.removeValues(parent, key, slugs);
+  } else removeListed(editor, parent, key, slugs, (missing) => requireEntities(catalog, 'map', missing));
 }
 
 // ---------------------------------------------------------------------------
@@ -1423,6 +1459,19 @@ function requireEntities(
   }
 }
 
+/** Removes entries from a list. Those it does not hold go through `check`, so that a typo is not taken for an edit. */
+function removeListed(
+  editor: YamlEditor,
+  parent: YAMLMap,
+  key: string,
+  slugs: readonly string[],
+  check: (missing: string[]) => void,
+): void {
+  const listed = new Set((editor.seq(parent, key, false)?.items ?? []).map((item) => entryKey(item, editor.perks)));
+  check(slugs.filter((slug) => !listed.has(slug)));
+  editor.removeValues(parent, key, slugs);
+}
+
 function editScope(
   files: BalancingFileMap,
   scope: MutationScope,
@@ -1431,11 +1480,20 @@ function editScope(
   comment?: (editor: YamlEditor) => string | undefined,
 ): BalancingFileMap {
   if (scope.kind === 'general') return editFile(files, GENERAL_PATH, '', edit, comment);
-  const slug = scope.kind === 'group' ? scope.groupSlug : scope.killerSlug;
-  if (!SAFE_SLUG.test(slug)) {
-    throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid ${scope.kind} slug.`);
+  if (scope.kind === 'group') {
+    const { groupSlug } = scope;
+    const declared = groupsDeclaredIn(files);
+    if (!SAFE_SLUG.test(groupSlug)) {
+      throw new MutationError('invalid_slug', `${JSON.stringify(groupSlug)} is not a valid group slug.`, suggestGroups(groupSlug, declared));
+    }
+    // The file of an undeclared group is an error, so a typo would break the whole workspace.
+    requireDeclaredGroup(groupSlug, declared);
+    return editFile(files, groupPath(groupSlug), stringify({ group: groupSlug }), edit, comment);
   }
-  if (scope.kind === 'group') return editFile(files, groupPath(slug), stringify({ group: slug }), edit, comment);
+  const slug = scope.killerSlug;
+  if (!SAFE_SLUG.test(slug)) {
+    throw new MutationError('invalid_slug', `${JSON.stringify(slug)} is not a valid killer slug.`, suggestEntitySlugs(catalog, 'killer', slug));
+  }
   requireEntities(catalog, 'killer', [slug]);
   return editFile(files, killerPath(slug), `killer: ${slug}\n`, edit, comment);
 }

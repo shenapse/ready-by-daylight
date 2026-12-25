@@ -107,7 +107,7 @@ Except for `mutate_repair_file`, which writes the text it is given, all `mutate_
 | `mutate_team_constraints` | Set or clear (`null`) `maxPerkRepetition`, `perkRepetitionOverrides`, and `itemTypeCaps` in one scope. |
 | `mutate_killer_settings` | Update a killer's `disabled`, `maps`, `notes`, `antiFacecampPermitted`, or `powerAddonBanRarities`. |
 | `mutate_general_notes` | Set or clear (`null`) the `notes` field in `general.yaml`. |
-| `mutate_reasons` | Set or clear (`null`) single-line YAML comments (`reason`) beside entries in `pool`, `general`, `group`, or `killer` files, including single exceptions (`kind: "exception"`) on blacklist, whitelist, rarity, and combo bans. |
+| `mutate_reasons` | Set or clear (`null`) single-line YAML comments (`reason`) beside entries in `pool`, `general`, `group`, or `killer` files, including single exceptions (`kind: "exception"`) on blacklist, whitelist, rarity, and combo bans, and team limits (`kind: "team_constraint"`). |
 | `mutate_repair_file` | Replace the whole text of one existing file that has a `yaml_syntax_error`, `schema_violation`, `unknown_key`, or `misplaced_key` error. Refuses healthy files, text that is still broken, and always `manifest.yaml`. |
 | `mutate_batch` | Apply 1–50 operations (`{ "type": "killer_settings", "input": { ... } }`) in order and save them together. If one fails, nothing is saved and the error names its `operationIndex`. Cannot contain `group_delete`, `repair_file`, or another `batch`. |
 

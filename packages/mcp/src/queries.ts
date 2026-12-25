@@ -45,7 +45,7 @@ import {
   type ValidationDiagnostic,
 } from '@rbd/core';
 import { z } from 'zod/v4';
-import { CATEGORIES, formatPublicationReview, formatRulesetDiff } from './diff-text.js';
+import { CATEGORIES, formatPublicationReview, formatRulesetDiff, type ReviewTextOptions } from './diff-text.js';
 import { SandboxError } from './errors.js';
 import { entityName } from './names.js';
 import type { WorkspaceSnapshot } from './workspace.js';
@@ -211,7 +211,10 @@ export interface ExplainedEntity {
   provenance?: RuleProvenance;
 }
 
-/** Entities that share a verdict for the same reason. */
+/**
+ * Entities that share a verdict for the same reason. The paths of its checks name the lists that
+ * decided it, without the position of each entry in them.
+ */
 export interface ExplainedGroup extends RuleProvenance {
   slugs: string[];
 }
@@ -429,10 +432,22 @@ function listEntities(
   return [...list(allowed, 'allowed'), ...list(banned, 'banned'), ...list(outOfPool, 'out_of_pool')];
 }
 
+/** The provenance without positions in lists, which differ between entries that one rule decides alike. */
+function withoutPositions(provenance: RuleProvenance): RuleProvenance {
+  if (!provenance.checks) return provenance;
+  const named = <T extends { path?: (string | number)[] }>(value: T): T =>
+    value.path ? { ...value, path: value.path.filter((segment) => typeof segment === 'string') } : value;
+  return {
+    ...provenance,
+    checks: provenance.checks.map((check) => named(check.exception ? { ...check, exception: named(check.exception) } : check)),
+  };
+}
+
 function groupByProvenance(entities: ExplainedEntity[]): ExplainedGroup[] {
   const groups = new Map<string, ExplainedGroup>();
-  for (const { slug, provenance } of entities) {
-    if (!provenance) continue;
+  for (const { slug, provenance: own } of entities) {
+    if (!own) continue;
+    const provenance = withoutPositions(own);
     const key = JSON.stringify(provenance);
     const group = groups.get(key);
     if (group) group.slugs.push(slug);
@@ -471,7 +486,12 @@ export function diffFromBaseline(snapshot: WorkspaceSnapshot): RulesetDiff | nul
   return baselineRuleset && current ? diffCompiledRulesets(baselineRuleset, current) : null;
 }
 
-export function diffWorkspace(snapshot: WorkspaceSnapshot, locale: string, before?: CompiledRuleset) {
+export function diffWorkspace(
+  snapshot: WorkspaceSnapshot,
+  locale: string,
+  before?: CompiledRuleset,
+  reviewText: ReviewTextOptions = { baseline: before ? 'the uploaded files' : 'the state when the sandbox started, or its latest snapshot' },
+) {
   const current = effectiveRuleset(snapshot);
   const previous = before ?? snapshot.baselineRuleset ?? current;
   const diff = diffCompiledRulesets(previous, current);
@@ -483,7 +503,7 @@ export function diffWorkspace(snapshot: WorkspaceSnapshot, locale: string, befor
     summary: formatRulesetDiff(diff, locale),
     diff,
     review,
-    reviewSummary: formatPublicationReview(review, locale),
+    reviewSummary: formatPublicationReview(review, locale, reviewText),
   };
 }
 

@@ -34,8 +34,24 @@ include_perks: [dead_hard]
     expect(files['pool.yaml']).toContain('the_trapper');
   });
 
-  it('changes nothing when the entries are as wanted already, and checks added slugs only', () => {
-    expect(mutatePoolEntries(files, { add: { disabledKillers: ['the_nurse'] }, remove: { disabledMaps: ['typo'] } })).toEqual(files);
+  it('changes nothing when the entries are as wanted already', () => {
+    expect(mutatePoolEntries(files, { add: { disabledKillers: ['the_nurse'] }, remove: { disabledMaps: ['coal_tower_1'] } })).toEqual(files);
+  });
+
+  it('removes unknown slugs that are listed, and refuses those that are not', () => {
+    const typo = { 'pool.yaml': 'disabled_killers: [the_nurze]\nmaps: { blacklist: [nowhere] }\n' };
+    const cleaned = mutatePoolEntries(typo, { remove: { disabledKillers: ['the_nurze'], disabledMaps: ['nowhere'] } })['pool.yaml'];
+    expect(cleaned).not.toMatch(/nurze|nowhere/);
+    const refused = (remove: object) => {
+      try {
+        mutatePoolEntries(typo, { remove });
+      } catch (error) {
+        return error;
+      }
+    };
+    expect(refused({ disabledKillers: ['the_nruse'] })).toMatchObject({ code: 'unknown_slug', suggestions: expect.arrayContaining(['the_nurse']) });
+    expect(refused({ disabledItems: ['dead_hard'] })).toMatchObject({ code: 'unknown_slug' });
+    expect(refused({ disabledMaps: ['nowhere_else'] })).toMatchObject({ code: 'unknown_slug' });
     expect(() => mutatePoolEntries(files, { add: { disabledKillers: ['the_nurze'] } })).toThrow(MutationError);
   });
 });

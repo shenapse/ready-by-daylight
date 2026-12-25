@@ -233,6 +233,34 @@ describe('mutateEntityRule', () => {
     expect(result['general.yaml']).toBe('survivor:\n  perks:\n    blacklist: [bond]\n');
   });
 
+  it('refuses to remove what is neither listed nor known', () => {
+    const attempt = (text: string, mutation: Pick<Parameters<typeof mutateEntityRule>[1], 'category' | 'action' | 'slugs'>) => () =>
+      mutateEntityRule(workspace({ 'general.yaml': text }), { scope: general, ...mutation }, catalog);
+    const whitelist = 'survivor:\n  perks:\n    whitelist: [ded_hard, bond]\n';
+    expect(attempt(whitelist, { category: 'survivor_perks', action: 'ban', slugs: ['bondd'] })).toThrow('Did you mean "bond"?');
+    expect(attempt(whitelist, { category: 'survivor_perks', action: 'ban', slugs: ['eruption'] })).toThrow(/not a known Survivor perk/);
+    // One typo that is listed does not excuse another.
+    expect(attempt(whitelist, { category: 'survivor_perks', action: 'ban', slugs: ['ded_hard', 'bondd'] })).toThrow(MutationError);
+    expect(attempt(whitelist, { category: 'survivor_perks', action: 'ban', slugs: ['ded_hard'] })()['general.yaml']).toBe('survivor:\n  perks:\n    whitelist: [bond]\n');
+    // Without any list, and for a known perk that is not on it.
+    expect(attempt('notes: Text\n', { category: 'survivor_perks', action: 'unban', slugs: ['bondd'] })).toThrow(MutationError);
+    expect(attempt('notes: Text\n', { category: 'survivor_perks', action: 'unban', slugs: ['bond'] })()['general.yaml']).toBe('notes: Text\n');
+  });
+
+  it('writes no file for a group that is not declared', () => {
+    const ban = (groupSlug: string, assignment: string | undefined) => () =>
+      mutateEntityRule(
+        workspace(assignment === undefined ? {} : { 'groups/assignment.yaml': assignment }),
+        { scope: { kind: 'group', groupSlug }, category: 'survivor_perks', action: 'ban', slugs: ['bond'] },
+        catalog,
+      );
+    expect(ban('stier', GROUPS)).toThrow('Did you mean "s-tier"');
+    expect(ban('S-Tier', GROUPS)).toThrow('Did you mean "s-tier"');
+    expect(ban('s-tier', undefined)).toThrow(/not declared/);
+    // Which groups there are is unknown while the file is broken.
+    expect(ban('s-tier', 'groups: [\n')).toThrow('Fix groups/assignment.yaml first');
+  });
+
   it('rejects slugs that would escape the workspace', () => {
     const scope = { kind: 'group', groupSlug: '../../etc' } as const;
     expect(() =>

@@ -151,11 +151,22 @@ export function formatCheck(check: RestrictionCheck): string {
   return `${check.outcome}: ${describeCheck(check)}${check.rarity ? ` [${check.rarity}]` : ''}${target}${reason}`;
 }
 
+export interface ReviewTextOptions {
+  /** What the review compares with, when that is not the live version. */
+  baseline?: string;
+  /** `false` leaves out the token that acknowledges the review, for readers who must not publish. */
+  acknowledgementToken?: boolean;
+}
+
 /**
  * The publication review as plain text: newly allowed content first, since publishing it needs an
  * acknowledgement, then what becomes prohibited and how exceptions and inclusions changed.
  */
-export function formatPublicationReview(review: PublicationReview, locale = 'en'): string {
+export function formatPublicationReview(
+  review: PublicationReview,
+  locale = 'en',
+  { baseline: comparedWith, acknowledgementToken = true }: ReviewTextOptions = {},
+): string {
   const section = (key: ReviewEntry['category']): CatalogSection[] =>
     key === 'killers' ? ['killers'] : key === 'maps' ? ['maps'] : [CATEGORIES[key].section];
   const entry = ({ category, slug, from, to, killers, baseline, causes }: ReviewEntry): string[] => {
@@ -176,7 +187,7 @@ export function formatPublicationReview(review: PublicationReview, locale = 'en'
   lines.push(
     review.firstPublication
       ? 'First publication: only content allowed through exceptions and pool inclusions is listed.'
-      : `Compared with the live version ${review.previous?.version ?? ''}${review.previous?.hotfixActive ? ' and its hotfix' : ''}.`.replace(' .', '.'),
+      : `Compared with the ${comparedWith === undefined ? 'live version' : 'baseline'}${review.previous?.version ? ` ${review.previous.version}` : ''}${review.previous?.hotfixActive ? ' and its hotfix' : ''}${comparedWith === undefined ? '' : `: ${comparedWith}`}.`,
     '',
   );
   block(`Newly allowed (${review.newlyAllowed.length})`, review.newlyAllowed.flatMap(entry));
@@ -235,7 +246,7 @@ export function formatPublicationReview(review: PublicationReview, locale = 'en'
   block('Warnings', review.warnings.map((warning) => `${warning.file}${warning.line ? `:${warning.line}` : ''} ${warning.message}`));
   lines.push(
     review.acknowledgement.required
-      ? `Publishing needs an acknowledgement of the newly allowed list and relaxed restrictions: ${review.acknowledgement.token}`
+      ? `Publishing needs an acknowledgement of the newly allowed list and relaxed restrictions${acknowledgementToken ? `: ${review.acknowledgement.token}` : ', which the organizer gives when publishing.'}`
       : 'Nothing becomes allowed and no restriction is relaxed; no acknowledgement is needed.',
   );
   return lines.join('\n');
