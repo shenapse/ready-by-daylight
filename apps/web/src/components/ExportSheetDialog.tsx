@@ -22,6 +22,8 @@ const RENDER_DELAY_MS = 80;
 export interface ExportSheetDialogProps {
   /** Must keep its identity while nothing changes: every new object generates a new image. */
   sheet: Omit<RenderBuildSheetOptions, 'display' | 'loadIcon'>;
+  /** Lets the title be written here, where it shows. The page still puts it in `sheet`. */
+  title?: { value: string; onChange: (value: string) => void };
   onClose: () => void;
 }
 
@@ -35,7 +37,7 @@ interface Preview {
 }
 
 /** Shows the Build Sheet PNG exactly as it will be downloaded, next to its display settings. */
-export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): React.JSX.Element {
+export function ExportSheetDialog({ sheet, title, onClose }: ExportSheetDialogProps): React.JSX.Element {
   const { t } = useI18n();
   const { showToast } = useApp();
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -134,6 +136,21 @@ export function ExportSheetDialog({ sheet, onClose }: ExportSheetDialogProps): R
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {title && (
+          <label className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-3 sm:px-5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              {t('crafter.buildTitle')}
+            </span>
+            <input
+              type="text"
+              value={title.value}
+              onChange={(e) => title.onChange(e.target.value)}
+              placeholder={t('crafter.buildTitlePlaceholder')}
+              className="min-w-0 flex-1 basis-56 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
+            />
+          </label>
+        )}
 
         {/* A fixed share of the window, so that a taller image doesn't move the settings. */}
         <div className="flex h-[52dvh] min-h-0 items-center justify-center bg-[#05070c] p-3 sm:p-4">

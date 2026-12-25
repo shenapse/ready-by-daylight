@@ -22,7 +22,7 @@ export function OrganizerNotes({ notes }: { notes: OrganizerNote[] }): React.JSX
   return (
     <section
       aria-label={t('crafter.notes.heading')}
-      className={`rounded-2xl border border-amber-500/35 bg-[#111623] text-sm text-slate-200 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto ${
+      className={`rounded-2xl border border-amber-500/35 bg-[#111623] text-sm text-slate-200 lg:sticky lg:top-[8.25rem] lg:max-h-[calc(100dvh-9.25rem)] lg:overflow-y-auto ${
         notes.length === 0 ? 'max-lg:hidden' : ''
       }`}
     >
