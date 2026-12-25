@@ -68,18 +68,6 @@ if [[ ! -d "$icons" ]]; then
   fi
 fi
 
-revision="$(git branch --show-current) $(git rev-parse --short HEAD)"
-[[ -z "$(git status --porcelain)" ]] || revision+=" + 未コミットの変更"
-echo "== Building $revision"
-pnpm --filter @rbd/web exec vite build
-pnpm --filter @rbd/docs build
-pnpm copy:docs # after the web build, which empties its output directory
-
-# The local explorer can read and write the D1 and R2 data, and the server is reachable from outside.
-export WRANGLER_SEND_METRICS=false CI=true X_LOCAL_EXPLORER=false
-state=.wrangler/review
-pnpm --filter @rbd/api exec wrangler d1 migrations apply ready-by-daylight-db --local --persist-to "$state"
-
 log="$(mktemp)"
 pids=()
 cleanup() {
@@ -92,21 +80,45 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-# Job control gives each server its own process group, so cleanup also stops their children.
-set -m
-"$cloudflared" tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" >"$log" 2>&1 &
-pids+=($!)
-set +m
-
-# The Worker needs to know its public address, so the tunnel comes first.
+# The tunnel comes first: the Worker needs to know its public address, and a failure shows up
+# before the long build. Job control gives each server its own process group, so cleanup also
+# stops their children.
 url=""
-for _ in $(seq 60); do
-  kill -0 "${pids[0]}" 2>/dev/null || break
-  url="$(grep -om1 'https://[a-z0-9-]*\.trycloudflare\.com' "$log" || true)"
-  [[ -n "$url" ]] && grep -q 'Registered tunnel connection' "$log" && break
-  sleep 1
+for attempt in 1 2 3; do
+  set -m
+  "$cloudflared" tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" >"$log" 2>&1 &
+  pids=($!)
+  set +m
+  for _ in $(seq 60); do
+    # cloudflared's error messages name the API's own address, which is not a tunnel.
+    url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$log" | grep -vm1 '//api\.' || true)"
+    [[ -n "$url" ]] && grep -q 'Registered tunnel connection' "$log" && break 2
+    kill -0 "${pids[0]}" 2>/dev/null || break
+    sleep 1
+  done
+  url=""
+  kill -- "-${pids[0]}" 2>/dev/null || true
+  cat "$log" >&2
+  # Asking again while limited does not help, and may keep the limit in place.
+  if grep -qE 'status 429|error code: 1015' "$log"; then
+    die "Cloudflare が一時URLの発行を制限しています(短時間に何度も起動した場合など)。1時間ほど待ってから実行してください。"
+  fi
+  [[ "$attempt" == 3 ]] && die "トンネルが起動しませんでした。しばらく待ってから実行してください。"
+  echo "トンネルの作成に失敗しました。再試行します($attempt/2)。" >&2
+  sleep $((attempt * 10))
 done
-[[ -n "$url" ]] || { cat "$log" >&2; die "トンネルが起動しませんでした。"; }
+
+revision="$(git branch --show-current) $(git rev-parse --short HEAD)"
+[[ -z "$(git status --porcelain)" ]] || revision+=" + 未コミットの変更"
+echo "== Building $revision"
+pnpm --filter @rbd/web exec vite build
+pnpm --filter @rbd/docs build
+pnpm copy:docs # after the web build, which empties its output directory
+
+# The local explorer can read and write the D1 and R2 data, and the server is reachable from outside.
+export WRANGLER_SEND_METRICS=false CI=true X_LOCAL_EXPLORER=false
+state=.wrangler/review
+pnpm --filter @rbd/api exec wrangler d1 migrations apply ready-by-daylight-db --local --persist-to "$state"
 
 dev_login=false
 [[ "${REVIEW_DEV_LOGIN:-}" == 1 ]] && dev_login=true
