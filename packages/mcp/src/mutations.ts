@@ -1,6 +1,7 @@
 import { type GameCatalog, ITEM_TYPES, RARITIES, SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
 import {
   type BalancingFileMap,
+  BUNDLE_LIMITS,
   catalogOfFiles,
   COMBO_KINDS,
   type ComboRuleMutation,
@@ -23,11 +24,12 @@ import {
   mutateRuleList,
   mutateTeamConstraints,
   RARITY_CATEGORIES,
+  repairFile,
   RULE_CATEGORIES,
   TEXT_LIMITS,
 } from '@rbd/core';
 import { z } from 'zod/v4';
-import { parseInput, SandboxError } from './errors.js';
+import { parseInput, reportError, SandboxError } from './errors.js';
 import { diagnosticsSummary } from './queries.js';
 import { changedPaths, type McpWorkspace, type WorkspaceSnapshot } from './workspace.js';
 
@@ -76,6 +78,11 @@ const poolEntries = z.strictObject({
   ...(Object.fromEntries(POOL_ENTRY_LISTS.map((list) => [list, slugs.optional()])) as Record<(typeof POOL_ENTRY_LISTS)[number], z.ZodOptional<typeof slugs>>),
   disabledMaps: slugs.optional().describe('Follows the kind of list the file uses: next to a maps whitelist, adding a map here takes it off that list, and removing one puts it there.'),
 });
+const restrictions = [
+  z.strictObject({ kind: z.literal('blacklist'), slug: z.string() }),
+  z.strictObject({ kind: z.literal('whitelist'), slug: z.string() }),
+  z.strictObject({ kind: z.literal('rarity'), rarity: z.enum(RARITIES), slug: z.string().optional() }),
+] as const;
 const reasonedEntry = z.discriminatedUnion('kind', [
   z
     .strictObject({ kind: z.literal('entry'), category: z.enum([...RULE_CATEGORIES, 'maps']), slug: z.string() })
@@ -84,6 +91,19 @@ const reasonedEntry = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rarity'), category: z.enum(RARITY_CATEGORIES), rarity: z.enum(RARITIES) }).describe('The ban of a rarity.'),
   z.strictObject({ kind: z.literal('combo'), combo: z.enum(COMBO_KINDS), perks: slugs.min(2) }).describe('A combination ban.'),
   z.strictObject({ kind: z.literal('killer') }).describe('The ban of the killer whose file the scope names.'),
+  z
+    .strictObject({
+      kind: z.literal('exception'),
+      category: z.enum(RULE_CATEGORIES).optional().describe('Required, except for a combination ban.'),
+      restriction: z.discriminatedUnion('kind', [
+        ...restrictions,
+        z.strictObject({ kind: z.literal('combo'), combo: z.enum(COMBO_KINDS), perks: slugs.min(2) }),
+      ]),
+      target: target.optional(),
+    })
+    .describe(
+      'An exception recorded in general.yaml or a group file. Name restriction and target exactly as they were passed to mutate_rule_exception or mutate_combo_rule: a rarity exception with a slug and a target is another one than that with the slug alone.',
+    ),
 ]);
 const limit = (min: number, max: number) => z.number().int().min(min).max(max).nullable();
 
@@ -93,11 +113,12 @@ interface Mutation<S extends z.ZodObject = z.ZodObject> {
   apply: (files: BalancingFileMap, input: z.output<S>, catalog: GameCatalog) => BalancingFileMap;
   /** What to answer instead of saving the edit, while it has not been confirmed. */
   preview?: (snapshot: WorkspaceSnapshot, input: z.output<S>) => object | undefined;
+  /** What the answer says besides the changed files and the diagnostics. */
+  report?: (input: z.output<S>) => object;
 }
 const define = <S extends z.ZodObject>(mutation: Mutation<S>): Mutation => mutation as unknown as Mutation;
 
-/** Keyed by the `type` used over HTTP; the MCP tool is called `mutate_<type>`. */
-export const MUTATIONS = {
+const SINGLE_MUTATIONS = {
   pool: define({
     description:
       'Edit pool.yaml: which game content exists in this ruleset at all. Content outside the pool cannot be re-enabled by any other rule. Every list you pass REPLACES the current one: to add or remove single entries, use mutate_pool_entries instead. Omitted fields stay as they are; null clears a cutoff.',
@@ -279,11 +300,7 @@ export const MUTATIONS = {
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
-      restriction: z.discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('blacklist'), slug: z.string() }),
-        z.strictObject({ kind: z.literal('whitelist'), slug: z.string() }),
-        z.strictObject({ kind: z.literal('rarity'), rarity: z.enum(RARITIES), slug: z.string().optional() }),
-      ]),
+      restriction: z.discriminatedUnion('kind', restrictions),
       target: target.optional(),
       action: z.enum(['add', 'remove']),
     }),
@@ -359,7 +376,7 @@ export const MUTATIONS = {
   }),
   reasons: define({
     description:
-      'Say why single entries of one file are banned, allowed or in the pool, or remove such reasons. A reason is the YAML comment beside its entry, so it replaces a comment that is there. The entry must exist: ban or list it first. Use the reasons the user gives; do not make them up. explain_killer_rules shows them where they decide a ruling, read_workspace_file shows all.',
+      'Say why single entries of one file are banned, allowed, in the pool or excepted, or remove such reasons. A reason is the YAML comment beside its entry, so it replaces a comment that is there. The entry must exist: ban or list it, or record the exception, first. Use the reasons the user gives; do not make them up. explain_killer_rules shows them where they decide a ruling, read_workspace_file shows all.',
     schema: z.strictObject({
       scope: z.discriminatedUnion('kind', [...scopes, z.strictObject({ kind: z.literal('pool') })]).describe('The file with the entries: general.yaml, one group, one killer, or pool.yaml.'),
       reasons: z
@@ -374,6 +391,66 @@ export const MUTATIONS = {
     apply: (files, { scope, reasons }, catalog) =>
       reasons.reduce((current, reason) => mutateReason(current, { scope, ...reason }, catalog), files),
   }),
+  repair_file: define({
+    description:
+      'Replace the complete text of one file that is broken: only while workspace_validate reports a yaml_syntax_error, schema_violation, unknown_key or misplaced_key error for it. Healthy files are refused: use the other mutate_* tools. Read the file first (read_workspace_file), correct only what the errors name, and keep every other line and comment as it is: whatever you leave out is deleted. The new text must have no such error. manifest.yaml is always refused, because it holds the slug and the visibility settings: ask the organizer to correct it. Creates no files.',
+    schema: z.strictObject({
+      path: z.string().describe('An existing file, such as "groups/s-tier.yaml".'),
+      text: z.string().min(1).max(BUNDLE_LIMITS.maxFileBytes).describe('The complete corrected text of the file.'),
+    }),
+    apply: (files, repair, catalog) => repairFile(files, repair, catalog),
+  }),
+} satisfies Record<string, Mutation>;
+
+type BatchableType = Exclude<keyof typeof SINGLE_MUTATIONS, 'group_delete' | 'repair_file'>;
+/** Deleting a group needs the consent of the user, and a repair replaces a whole file: each is a call of its own. */
+const BATCHABLE = Object.keys(SINGLE_MUTATIONS).filter((type) => type !== 'group_delete' && type !== 'repair_file') as BatchableType[];
+
+export const MAX_BATCH_OPERATIONS = 50;
+
+/** Runs one step of a batch. Its errors say which step it was. */
+function atOperation<T>(index: number, type: string, run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    const { status, body } = reportError(error);
+    const { error: code, message, ...details } = body;
+    const located = `operations[${index}] (${type}) failed, so nothing of the batch was saved: ${message}`;
+    if (status === 500) throw new Error(located, { cause: error });
+    throw new SandboxError(status, code, located, { ...details, operationIndex: index, operationType: type });
+  }
+}
+
+/** Keyed by the `type` used over HTTP; the MCP tool is called `mutate_<type>`. */
+export const MUTATIONS = {
+  ...SINGLE_MUTATIONS,
+  batch: define({
+    description: `Apply 1 to ${MAX_BATCH_OPERATIONS} edits as one: all are saved together, or none when one fails, and the error names its operationIndex (from 0). Use it for the same change to many killers or groups, and for edits that belong together. Operations run in order, each on the result of those before it, so a group can be created and then given rules. group_delete and repair_file cannot be part of a batch.`,
+    schema: z.strictObject({
+      operations: z
+        .array(
+          z.strictObject({
+            type: z
+              .enum(BATCHABLE, { error: ({ input }) => `${JSON.stringify(input)} cannot be part of a batch; use one of: ${BATCHABLE.join(', ')}` })
+              .describe('The name of a mutate_* tool without "mutate_".'),
+            input: z.record(z.string(), z.unknown()).describe('The arguments of that tool, in the form it takes them.'),
+          }),
+        )
+        .min(1)
+        .max(MAX_BATCH_OPERATIONS),
+    }),
+    // Every step sees the catalog that the files are locked to by then, which catalog_version can change.
+    apply: (files, { operations }) =>
+      operations.reduce(
+        (current, { type, input }, index) =>
+          atOperation(index, type, () => {
+            const { schema, apply }: Mutation = SINGLE_MUTATIONS[type];
+            return apply(current, parseInput(schema, input), catalogOfFiles(current));
+          }),
+        files,
+      ),
+    report: ({ operations }) => ({ appliedCount: operations.length }),
+  }),
 } satisfies Record<string, Mutation>;
 
 export type MutationType = keyof typeof MUTATIONS;
@@ -382,10 +459,10 @@ export async function runMutation(manager: McpWorkspace, type: string, input: un
   if (!Object.hasOwn(MUTATIONS, type)) {
     throw new SandboxError(400, 'invalid_request', `type must be one of: ${Object.keys(MUTATIONS).join(', ')}`);
   }
-  const { schema, apply, preview }: Mutation = MUTATIONS[type as MutationType];
+  const { schema, apply, preview, report }: Mutation = MUTATIONS[type as MutationType];
   const parsed = parseInput(schema, input);
   const unconfirmed = preview?.(await manager.refresh(), parsed);
   if (unconfirmed) return unconfirmed;
   const { changedFiles, snapshot } = await manager.applyMutation((files) => apply(files, parsed, catalogOfFiles(files)));
-  return { changedFiles, revision: snapshot.revision, ...diagnosticsSummary(snapshot.compileResult) };
+  return { changedFiles, revision: snapshot.revision, ...report?.(parsed), ...diagnosticsSummary(snapshot.compileResult) };
 }

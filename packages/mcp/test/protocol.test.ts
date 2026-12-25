@@ -188,6 +188,205 @@ describe('@rbd/mcp', () => {
     });
   });
 
+  const open = (files = createStarterWorkspace({ slug: 'memo' })) => {
+    const workspace = memoryWorkspace(files);
+    const call = async (name: string, args: unknown, profile?: McpServerProfile) => {
+      const { result, error } = await rpc(workspace, 'tools/call', { name, arguments: args }, profile);
+      if (error) return { refused: error.message };
+      const value = JSON.parse(result.content[0].text);
+      return result.isError ? { error: value } : value;
+    };
+    return { workspace, call };
+  };
+  const general = { kind: 'general' };
+
+  describe('reasons of exceptions', () => {
+    const target = { killer: 'the_nurse' };
+
+    it('sets, explains and clears them on every kind of restriction', async () => {
+      const { workspace, call } = open();
+      const combo = ['vigil', 'overcome'];
+      const setUp = [
+        { type: 'rule_list', input: { scope: general, category: 'survivor_perks', list: 'blacklist', slugs: ['dead_hard'] } },
+        { type: 'rule_list', input: { scope: general, category: 'survivor_items', list: 'whitelist', slugs: ['camping_aid_kit'] } },
+        { type: 'rarity_ban', input: { scope: general, category: 'survivor_item_addons', action: 'ban', rarities: ['ultra_rare'] } },
+        { type: 'rule_exception', input: { scope: general, category: 'survivor_perks', restriction: { kind: 'blacklist', slug: 'dead_hard' }, target, action: 'add' } },
+        { type: 'rule_exception', input: { scope: general, category: 'survivor_items', restriction: { kind: 'whitelist', slug: 'emergency_med_kit' }, target, action: 'add' } },
+        { type: 'rule_exception', input: { scope: general, category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'ultra_rare' }, target, action: 'add' } },
+        { type: 'combo_rule', input: { scope: general, role: 'survivor', action: 'add', combo } },
+        { type: 'combo_rule', input: { scope: general, role: 'survivor', action: 'add_exception', combo, target } },
+      ];
+      expect(await call('mutate_batch', { operations: setUp })).toMatchObject({ ok: true, appliedCount: 8 });
+      const rules = () => compileRuleset(workspace.files()).ruleset!.general;
+      const before = rules();
+      const exceptions = [
+        { category: 'survivor_perks', restriction: { kind: 'blacklist', slug: 'dead_hard' } },
+        { category: 'survivor_items', restriction: { kind: 'whitelist', slug: 'emergency_med_kit' } },
+        { category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'ultra_rare' } },
+        { restriction: { kind: 'combo', combo: 'survivorCombos', perks: ['overcome', 'vigil'] } },
+      ];
+      const give = (reason: (index: number) => string | null) =>
+        call('mutate_reasons', { scope: general, reasons: exceptions.map((exception, index) => ({ entry: { kind: 'exception', ...exception, target }, reason: reason(index) })) });
+      expect(await give((index) => `Reason ${index}`)).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+
+      const reasons = async () => {
+        const addon = Object.values(getCatalog().itemAddons).find(({ rarity }) => rarity === 'ultra_rare')!.slug;
+        const { rules, comboBans } = await call('explain_killer_rules', { killerSlug: 'the_nurse', entitySlugs: ['dead_hard', 'emergency_med_kit', addon] });
+        expect(comboBans.exempt).toMatchObject([{ kind: 'survivorCombos', status: 'allowed', provenance: { file: 'general.yaml' } }]);
+        return [rules.survivor_perks.entities[0], rules.survivor_items.entities[0], rules.survivor_item_addons.entities[0], comboBans.exempt[0]].map(
+          ({ provenance }) => provenance.checks.find(({ outcome }: { outcome: string }) => outcome === 'exempt').exception.reason,
+        );
+      };
+      expect(await reasons()).toEqual([0, 1, 2, 3].map((index) => ({ organizerText: `Reason ${index}` })));
+      expect((await call('explain_killer_rules', { killerSlug: 'the_trapper' })).comboBans.exempt).toEqual([]);
+
+      expect(await give(() => null)).toMatchObject({ ok: true });
+      expect(await reasons()).toEqual([undefined, undefined, undefined, undefined]);
+      // A list that was written on one line stays open, but says the same.
+      expect(workspace.files()['general.yaml']).not.toMatch(/# Reason/);
+      expect(rules()).toEqual(before);
+      expect(await call('mutate_reasons', { scope: general, reasons: [{ entry: { kind: 'exception', restriction: { kind: 'blacklist', slug: 'dead_hard' }, target }, reason: 'x' }] })).toHaveProperty('error');
+    });
+
+    it('still reports a combination as banned when another scope bans it', async () => {
+      const { call } = open();
+      const combo = ['vigil', 'overcome'];
+      const rule = (scope: object, action: string, more = {}) => ({ type: 'combo_rule', input: { scope, role: 'survivor', action, combo, ...more } });
+      await call('mutate_batch', { operations: [rule(general, 'add'), rule(general, 'add_exception', { target }), rule({ kind: 'killer', killerSlug: 'the_nurse' }, 'add')] });
+      const { comboBans } = await call('explain_killer_rules', { killerSlug: 'the_nurse' });
+      expect(comboBans.exempt).toMatchObject([{ status: 'banned' }]);
+      expect(comboBans.survivor).toMatchObject([{ provenance: { file: 'killers/the_nurse.yaml' } }]);
+    });
+  });
+
+  describe('mutate_repair_file', () => {
+    const starter = createStarterWorkspace({ slug: 'memo' });
+    const fixed = '# Rules\nsurvivor:\n  perks:\n    blacklist:\n      - dead_hard # Too strong\n';
+
+    it.each([
+      ['a syntax error', 'general.yaml', 'survivor: [\n', fixed],
+      ['a root that is no mapping', 'general.yaml', '- dead_hard\n', fixed],
+      ['an unknown key', 'general.yaml', 'survivor:\n  perks:\n    ban: [dead_hard]\n', fixed],
+      ['a misplaced key', 'general.yaml', 'killer:\n  power_addons:\n    ban_rarities: [rare]\n', fixed],
+      ['a schema violation', 'pool.yaml', 'until_date: soon\n', 'until_date: "2026-01-01"\n'],
+      ['broken frontmatter', 'changelog/v9.md', '---\ntitle: [\n---\nText\n', '---\ntitle: Nine\n---\nText\n'],
+    ])('repairs %s', async (_what, path, broken, text) => {
+      const { workspace, call } = open({ ...starter, [path]: broken });
+      expect(await call('workspace_validate', {})).toMatchObject({ ok: false });
+      const { changedFiles, revision, ok } = await call('mutate_repair_file', { path: `./${path}`, text });
+      expect({ changedFiles, revision, ok }).toEqual({ changedFiles: [path], revision: 2, ok: true });
+      expect(workspace.files()).toEqual({ ...starter, [path]: text });
+      // It is healthy now, so it cannot be written once more.
+      expect(await call('mutate_repair_file', { path, text: `${text}# More\n` })).toMatchObject({ error: { error: 'invalid_argument' } });
+    });
+
+    it('repairs a file when others have used up the limit on diagnostics', async () => {
+      const noise = Object.fromEntries(
+        ['the_nurse', 'the_trapper', 'the_hag', 'the_pig'].map((slug) => [`killers/${slug}.yaml`, Array.from({ length: 120 }, (_, i) => `k${i}: 1\n`).join('')]),
+      );
+      const { call } = open({ ...starter, ...noise, 'killers/the_wraith.yaml': 'killer: [\n' });
+      expect(await call('mutate_repair_file', { path: 'killers/the_wraith.yaml', text: 'killer: the_wraith\n' })).toMatchObject({ changedFiles: ['killers/the_wraith.yaml'] });
+    });
+
+    it('refuses healthy files, other paths and texts that are still broken', async () => {
+      const wrongSlug = 'survivor:\n  perks:\n    blacklist: [dead_hrad]\n';
+      const files = { ...starter, 'general.yaml': wrongSlug, 'groups/s-tier.yaml': 'group: [\n', 'notes.yaml': 'a: [\n' };
+      const { workspace, call } = open(files);
+      const refused: [string, string][] = [
+        // An unknown slug is no structural error: mutate_entity_rule removes it.
+        ['general.yaml', fixed],
+        ['groups/assignment.yaml', 'groups: []\n'],
+        ['groups/new.yaml', 'group: new\n'],
+        ['notes.yaml', 'a: 1\n'],
+        ['../general.yaml', fixed],
+        ['/general.yaml', fixed],
+        ['groups/s-tier.yaml', 'group: [s-tier\n'],
+        ['groups/s-tier.yaml', '- s-tier\n'],
+        ['groups/s-tier.yaml', 'group: s-tier\nban: []\n'],
+        ['groups/s-tier.yaml', 'group: a-tier\n'],
+        ['groups/s-tier.yaml', ' \n'],
+        ['groups/s-tier.yaml', `group: s-tier # ${'x'.repeat(512 * 1024)}\n`],
+        // Fewer characters than the limit, but more bytes.
+        ['groups/s-tier.yaml', `group: s-tier # ${'あ'.repeat(200 * 1024)}\n`],
+      ];
+      for (const [path, text] of refused) expect(await call('mutate_repair_file', { path, text }), path).toHaveProperty('error');
+      expect(workspace.files()).toEqual(files);
+    });
+
+    it('never touches the manifest, in whatever state and however it is named', async () => {
+      const manifest = starter['manifest.yaml']!;
+      const attack = `${manifest.replace('slug: memo', 'slug: other')}\nvisibility: { allow_data_download: true }\n`;
+      for (const current of [manifest, `${manifest}\nbroken: [\n`, `${manifest}\nunknown: 1\n`]) {
+        const { workspace, call } = open({ ...starter, 'manifest.yaml': current });
+        for (const path of ['manifest.yaml', './manifest.yaml', '//manifest.yaml', 'manifest.yaml/', '.\\manifest.yaml', 'groups/../manifest.yaml', 'MANIFEST.yaml']) {
+          for (const text of [attack, manifest]) expect(await call('mutate_repair_file', { path, text }), path).toHaveProperty('error');
+        }
+        expect(workspace.files()['manifest.yaml']).toBe(current);
+      }
+    });
+  });
+
+  describe('mutate_batch', () => {
+    const disable = (killerSlug: string) => ({ type: 'killer_settings', input: { killerSlug, disabled: true } });
+
+    it('applies edits of several files in order and saves once', async () => {
+      const { workspace, call } = open();
+      const operations = [
+        { type: 'group', input: { action: 'create', groupSlug: 'stealth', addKillers: ['the_wraith'] } },
+        { type: 'entity_rule', input: { scope: { kind: 'group', groupSlug: 'stealth' }, category: 'survivor_perks', action: 'ban', slugs: ['lithe'] } },
+        { type: 'general_notes', input: { notes: 'Be on time' } },
+        ...['the_nurse', 'the_hag'].map((killerSlug) => ({ type: 'killer_settings', input: { killerSlug, maps: { whitelist: ['coal_tower_1'] } } })),
+      ];
+      expect(await call('mutate_batch', { operations })).toMatchObject({
+        ok: true,
+        appliedCount: 5,
+        revision: 2,
+        changedFiles: ['general.yaml', 'groups/assignment.yaml', 'groups/stealth.yaml', 'killers/the_hag.yaml', 'killers/the_nurse.yaml'],
+      });
+      const { killers } = compileRuleset(workspace.files()).ruleset!;
+      expect(killers.the_wraith!.rules.survivor_perks.banned).toContain('lithe');
+      expect(killers.the_hag!.maps.allowed).toEqual(['coal_tower_1']);
+    });
+
+    it('saves nothing when an operation fails, and says which', async () => {
+      const { workspace, call } = open();
+      const before = workspace.files();
+      const failing: [unknown, object][] = [
+        [disable('the_nruse'), { error: 'unknown_slug', suggestions: expect.arrayContaining(['the_nurse']) }],
+        [{ type: 'killer_settings', input: { killerSlug: 'the_nurse', disable: true } }, { error: 'invalid_request' }],
+        [{ type: 'manifest', input: { slug: 'other' } }, { error: 'invalid_request' }],
+      ];
+      for (const [operation, expected] of failing) {
+        const { error } = await call('mutate_batch', { operations: [disable('the_hag'), operation, disable('the_pig')] });
+        expect(error).toMatchObject({ ...expected, operationIndex: 1, message: expect.stringContaining('operations[1]') });
+      }
+      expect(workspace.files()).toEqual(before);
+      expect((await call('workspace_status', {})).revision).toBe(1);
+    });
+
+    it('refuses other operations, and too few or too many', async () => {
+      const { workspace, call } = open();
+      const before = workspace.files();
+      for (const [type, input] of [
+        ['group_delete', { groupSlug: 's-tier', confirm: true }],
+        ['batch', { operations: [disable('the_nurse')] }],
+        ['repair_file', { path: 'general.yaml', text: '{}' }],
+        ['toString', {}],
+      ] as const) {
+        const { error } = await call('mutate_batch', { operations: [disable('the_hag'), { type, input }] });
+        expect(error.message).toContain(`"${type}" cannot be part of a batch`);
+        expect(error.message).toContain('operations[1]');
+      }
+      expect(await call('mutate_batch', { operations: [] })).toHaveProperty('error');
+      expect(await call('mutate_batch', { operations: Array.from({ length: 51 }, () => disable('the_hag')) })).toHaveProperty('error');
+      expect(workspace.files()).toEqual(before);
+      for (const [name, args] of [['mutate_batch', { operations: [disable('the_hag')] }], ['mutate_repair_file', { path: 'general.yaml', text: '{}' }]] as const) {
+        expect((await call(name, args, READ_ONLY)).refused).toMatch(/read-only/);
+      }
+      expect(workspace.files()).toEqual(before);
+    });
+  });
+
   describe('catalog discovery', () => {
     const catalog = getCatalog();
     const versions = [...catalog.versions!];
@@ -232,6 +431,15 @@ describe('@rbd/mcp', () => {
           slugs: ['dead_hard'],
         }),
       ).toMatchObject({ error: { error: 'unknown_slug' } });
+      // Within a batch, each step uses the catalog that the steps before it locked.
+      const ban = { type: 'entity_rule', input: { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: ['dead_hard'] } };
+      const upgrade = { type: 'catalog_version', input: { version: catalog.version } };
+      const locked = workspace.files();
+      expect(await call('mutate_batch', { operations: [ban, upgrade] })).toMatchObject({ error: { error: 'unknown_slug', operationIndex: 0 } });
+      expect(workspace.files()).toEqual(locked);
+      const upgraded = memoryWorkspace(older);
+      const batch = await rpc(upgraded, 'tools/call', { name: 'mutate_batch', arguments: { operations: [upgrade, ban] } });
+      expect(JSON.parse(batch.result.content[0].text)).toMatchObject({ ok: true, appliedCount: 2 });
       expect(await call('mutate_catalog_version', { version: catalog.version })).toMatchObject({ ok: true });
       expect(
         await call('mutate_entity_rule', {

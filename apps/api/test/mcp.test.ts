@@ -256,6 +256,23 @@ describe('Remote MCP endpoint', () => {
     expect((await mcp.tool('mutate_group_delete', { groupSlug: 'stealth', confirm: true })).value).toMatchObject({ ok: true, revision: 3 });
   });
 
+  it('stores one version for a batch, and none for one that fails', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: bundle() });
+    const mcp = agent((await createToken(owner, 'edit')).token);
+    const ban = { type: 'entity_rule', input: banDeadHard };
+    const failed = await mcp.tool('mutate_batch', { operations: [ban, { type: 'killer_settings', input: { killerSlug: 'nobody', disabled: true } }] });
+    expect(failed).toMatchObject({ isError: true, value: { error: 'unknown_slug', operationIndex: 1 } });
+    expect(await projectOf(owner)).toMatchObject({ revision: 1 });
+    const applied = await mcp.tool('mutate_batch', { operations: [ban, { type: 'killer_settings', input: { killerSlug: 'the_wraith', disabled: true } }] });
+    expect(applied.value).toMatchObject({ ok: true, appliedCount: 2, revision: 2, changedFiles: ['general.yaml', 'killers/the_wraith.yaml'] });
+    expect(await projectOf(owner)).toMatchObject({ revision: 2 });
+    const healthy = await mcp.tool('mutate_repair_file', { path: 'general.yaml', text: 'notes: x' });
+    expect(healthy.isError).toBe(true);
+    expect((await mcp.tool('mutate_repair_file', { path: 'manifest.yaml', text: 'slug: other' })).isError).toBe(true);
+    expect(await projectOf(owner)).toMatchObject({ revision: 2 });
+  });
+
   it('keeps unpublished work when other files are published directly', async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });
@@ -279,6 +296,12 @@ describe('Remote MCP endpoint', () => {
     expect(result.tools.some((t: { name: string }) => t.name.startsWith('mutate_'))).toBe(false);
     const refused = await mcp.tool('mutate_entity_rule', banDeadHard);
     expect(refused.error.message).toMatch(/read-only/);
+    for (const [name, args] of [
+      ['mutate_batch', { operations: [{ type: 'entity_rule', input: banDeadHard }] }],
+      ['mutate_repair_file', { path: 'general.yaml', text: 'notes: x' }],
+    ] as const) {
+      expect((await mcp.tool(name, args)).error.message).toMatch(/read-only/);
+    }
     expect((await projectOf(owner)).revision).toBe(1);
 
     const status = await mcp.tool('workspace_status');

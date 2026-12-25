@@ -11,25 +11,36 @@ import {
   SUPPORTED_GAME_LOCALES,
 } from '@rbd/catalog';
 import {
+  type BalancingFileMap,
   catalogOfFiles,
+  COMBO_KINDS,
+  comboKey,
   compiledPoolMapList,
   type BuildLoadout,
   type BuildValidationResult,
   type ComboRule,
   type CompiledRuleset,
   type CompileResult,
+  coversMatchup,
   diffCompiledRulesets,
+  entryReasons,
   type EffectiveRules,
   type ExportTextOptions,
   exportRulesetText,
+  GENERAL_PATH,
+  groupPath,
   knownCatalogVersions,
   POOL_CATEGORIES,
+  reasonKey,
+  type ReasonScope,
+  type RestrictionCheck,
   reviewPublication,
   RULE_CATEGORIES,
   type PublicationReview,
   type RuleProvenance,
   type RulesetDiff,
   type RuleStatus,
+  SHARED_COMBO_PATHS,
   validateBuild,
   type ValidationDiagnostic,
 } from '@rbd/core';
@@ -345,6 +356,11 @@ export function explainKiller(
       survivor: combos(killer.survivorCombos),
       survivorTeam: combos(killer.survivorTeamCombos),
       killer: combos(killer.killerCombos),
+      /** Bans that an exception lifts here. `banned`: another scope still bans the combination. */
+      exempt: exemptCombos(snapshot.files, ruleset, killerSlug, catalog).map((combo) => ({
+        ...combo,
+        names: combo.perks.map((slug) => entityName(slug, locale, 'perks')),
+      })),
     },
     rules,
     unmatchedEntities: [...(wanted ?? [])]
@@ -355,6 +371,45 @@ export function explainKiller(
         suggestions: findClosestEntitySlugs(slug, undefined, 3, catalog).filter((other) => other !== slug),
       })),
   };
+}
+
+/** The combination bans of General and the killer's groups that an exception lifts for this killer. */
+function exemptCombos(files: BalancingFileMap, ruleset: CompiledRuleset, killerSlug: string, catalog: GameCatalog) {
+  const killer = ruleset.killers[killerSlug]!;
+  const groups = killer.groupSlugs ?? [];
+  const scopes = [
+    { scope: { kind: 'general' } as ReasonScope, layer: 'general' as const, file: GENERAL_PATH, rules: ruleset.general },
+    ...ruleset.groups
+      .filter(({ slug }) => groups.includes(slug))
+      .map((rules) => ({ scope: { kind: 'group', groupSlug: rules.slug } as ReasonScope, layer: 'group' as const, file: groupPath(rules.slug), rules })),
+  ];
+  return scopes.flatMap(({ scope, layer, file, rules }) => {
+    const lifted = COMBO_KINDS.flatMap((kind) =>
+      rules[kind].flatMap((combo, index) => {
+        const at = combo.except.findIndex((exception) => coversMatchup(exception, { killer: killerSlug, groups }));
+        return at < 0 ? [] : [{ kind, perks: combo.perks, index, at, target: combo.except[at]! }];
+      }),
+    );
+    if (lifted.length === 0) return [];
+    const reasons = entryReasons(Object.hasOwn(files, file) ? { [file]: files[file]! } : {}, catalog);
+    return lifted.map(({ kind, perks, index, at, target }) => {
+      const key = comboKey(perks);
+      const path = [...SHARED_COMBO_PATHS[kind], index];
+      const reason = reasons.get(reasonKey(scope, { kind: 'combo', combo: kind, perks })) ?? `Listed in ${SHARED_COMBO_PATHS[kind].join('.')}`;
+      const exceptionReason = reasons.get(reasonKey(scope, { kind: 'exception', restriction: { kind: 'combo', combo: kind, perks }, target }));
+      const check: RestrictionCheck = {
+        kind: 'combo',
+        outcome: 'exempt',
+        layer,
+        file,
+        path,
+        reason,
+        exception: { ...target, path: [...path, 'except', at], ...(exceptionReason !== undefined && { reason: exceptionReason }) },
+      };
+      const status: RuleStatus = killer[kind].some((ban) => comboKey(ban.perks) === key) ? 'banned' : 'allowed';
+      return { kind, perks, status, provenance: { layer, file, checks: [check] } };
+    });
+  });
 }
 export type KillerExplanation = ReturnType<typeof explainKiller>;
 

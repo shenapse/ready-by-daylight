@@ -1051,7 +1051,15 @@ export type ReasonedEntry =
   | { kind: 'rarity'; category: RuleCategory; rarity: Rarity }
   | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
   /** The ban of the killer of a killer file as a whole. */
-  | { kind: 'killer' };
+  | { kind: 'killer' }
+  /**
+   * An exception recorded on a restriction. `category` is required except for a combination ban, whose
+   * kind already names it. Exceptions are found by exactly what they name, as in {@link mutateRuleException}.
+   */
+  | { kind: 'exception'; category?: RuleCategory; restriction: ExceptionRestriction; target?: ExceptionTarget };
+
+/** Any restriction that can carry exceptions. */
+export type ExceptionRestriction = RestrictionRef | { kind: 'combo'; combo: ComboKind; perks: readonly string[] };
 
 /** The file that holds the entry. */
 export type ReasonScope = MutationScope | { kind: 'pool' };
@@ -1070,6 +1078,16 @@ export function reasonKey(scope: ReasonScope, entry: ReasonedEntry): string {
       return `${file}|${entry.combo}|${comboKey(entry.perks)}`;
     case 'killer':
       return `${file}|killer`;
+    case 'exception': {
+      const { restriction, target } = entry;
+      if (restriction.kind === 'combo') {
+        return `${file}|${restriction.combo}|${comboKey(restriction.perks)}|except:${exceptionKey({ ...target })}`;
+      }
+      const { kind, slug } = restriction;
+      // A blacklist entry names the entity itself; the other exceptions do.
+      const on = kind === 'blacklist' ? `blacklist:${slug}` : kind === 'rarity' ? `rarity:${restriction.rarity}` : kind;
+      return `${file}|${entry.category}|${on}|except:${exceptionKey({ ...(kind !== 'blacklist' && { slug }), ...target })}`;
+    }
   }
 }
 
@@ -1078,7 +1096,6 @@ interface EntryNode {
   entry: ReasonedEntry;
   node: Node;
   named?: Node;
-  seq?: YAMLSeq;
 }
 
 /** The comment that the compiler takes for the reason. */
@@ -1107,11 +1124,22 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
       // `- Hex: Ruin` is a map as well.
       const prefixed = perks && isMap(item) && writtenPerk(perks, item) !== undefined;
       const named = !isMap(item) ? undefined : prefixed ? item.items[0]!.value : item.get(keyName, true);
-      add({ entry: entryOf(item), node: item, seq, ...(isNode(named) && { named }) });
+      add({ entry: entryOf(item), node: item, ...(isNode(named) && { named }) });
     }
   };
   const collectSlugs = (parent: YAMLMap, key: string, entryOf: (slug: string) => ReasonedEntry, perks?: GameCatalog) =>
     collect(lenient(() => editor.seq(parent, key, false)), 'slug', (item) => entryOf(entryKey(item, perks)), perks);
+  /** `parent` holds an `except` list: an entry written as a map, or a block with a whitelist. */
+  const collectExceptions = (parent: unknown, entryOf: (exception: { slug?: string; target: ExceptionTarget }) => ReasonedEntry, perks?: GameCatalog) => {
+    if (!isMap(parent)) return;
+    for (const item of lenient(() => editor.seq(parent, 'except', false))?.items ?? []) {
+      if (!isMap(item)) continue;
+      // The compiler reads the comment beside the target, or beside the entity of an exception without one.
+      const named = ['killer', 'group', 'slug'].map((key) => item.get(key, true)).find((value) => isNode(value));
+      const slug = item.get('slug') == null ? undefined : entryKey(item, perks);
+      add({ entry: entryOf({ slug, target: targetOf(item) }), node: item, ...(isNode(named) && { named }) });
+    }
+  };
   const collectMaps = (maps: AuthoredMapList | undefined) => {
     const parent = maps && (maps.path.length === 1 ? editor.root : lenient(() => editor.map(editor.root, 'maps', false)));
     if (parent) collectSlugs(parent, String(maps.path.at(-1)), (slug) => ({ kind: 'entry', category: 'maps', slug }));
@@ -1130,6 +1158,13 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     if (!block) continue;
     for (const list of ['blacklist', 'whitelist']) collectSlugs(block, list, (slug) => ({ kind: 'entry', category, slug }), perks);
     collect(lenient(() => editor.seq(block, 'ban_rarities', false)), 'rarity', (item) => ({ kind: 'rarity', category, rarity: entryKey(item) as Rarity }));
+    for (const item of lenient(() => editor.seq(block, 'blacklist', false))?.items ?? []) {
+      collectExceptions(item, ({ target }) => ({ kind: 'exception', category, restriction: { kind: 'blacklist', slug: entryKey(item, perks) }, target }));
+    }
+    collectExceptions(block, ({ slug = '', target }) => ({ kind: 'exception', category, restriction: { kind: 'whitelist', slug }, target }), perks);
+    for (const item of lenient(() => editor.seq(block, 'ban_rarities', false))?.items ?? []) {
+      collectExceptions(item, ({ slug, target }) => ({ kind: 'exception', category, restriction: { kind: 'rarity', rarity: entryKey(item) as Rarity, slug }, target }));
+    }
   }
   for (const combo of COMBO_KINDS) {
     const [side, key] = SHARED_COMBO_PATHS[combo] as [string, string];
@@ -1137,6 +1172,10 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     const parent = shorthand ? editor.root : lenient(() => editor.mapAt([side], false));
     const seq = parent && lenient(() => editor.seq(parent, shorthand ? `killer_${key}` : key, false));
     collect(seq, 'perks', (item) => ({ kind: 'combo', combo, perks: comboPerks(item, catalog) }));
+    for (const item of seq?.items ?? []) {
+      if (!isMap(item)) continue;
+      collectExceptions(item, ({ target }) => ({ kind: 'exception', restriction: { kind: 'combo', combo, perks: comboPerks(item, catalog) }, target }));
+    }
   }
   if (scope.kind === 'killer') {
     collectMaps(lenient(() => killerMaps(editor)));
@@ -1192,6 +1231,7 @@ export function mutateReason(
   if (text && text.length > TEXT_LIMITS.reason) {
     throw new MutationError('invalid_argument', `A reason can have at most ${TEXT_LIMITS.reason} characters.`);
   }
+  if (entry.kind === 'exception') requireExceptionEntry(entry);
   const key = reasonKey(scope, canonicalEntry(catalog, entry));
   const find = (editor: YamlEditor) => entriesIn(editor, scope, catalog).get(key);
   const read = (editor: YamlEditor) => {
@@ -1204,9 +1244,20 @@ export function mutateReason(
       if (!text) return;
       throw new MutationError('invalid_argument', `This entry is not written in ${editor.path}; add it before giving its reason.`);
     }
-    if (reasonOf(found) !== text) writeReason(found, text);
+    if (reasonOf(found) !== text) writeReason(editor.root, found, text);
   };
   return scope.kind === 'pool' ? editFile(files, POOL_PATH, '', edit, read) : editScope(files, scope, catalog, edit, read);
+}
+
+function requireExceptionEntry({ category, restriction, target }: Extract<ReasonedEntry, { kind: 'exception' }>): void {
+  if (restriction.kind !== 'combo' && !category) {
+    throw new MutationError('invalid_argument', 'Name the category of the rule that the exception is recorded on.');
+  }
+  const named = [target?.killer, target?.group].filter((value) => value !== undefined).length;
+  if (named > 1) throw new MutationError('invalid_argument', 'Name either a killer or a group, not both.');
+  if (named === 0 && !(restriction.kind === 'rarity' && restriction.slug !== undefined)) {
+    throw new MutationError('invalid_argument', 'Name the killer or group the exception is for.');
+  }
 }
 
 /** The entry with its perks named by slug. */
@@ -1218,12 +1269,20 @@ function canonicalEntry(catalog: GameCatalog, entry: ReasonedEntry): ReasonedEnt
       return entry.category === 'maps' ? entry : { ...entry, slug: canonicalFor(catalog, entry.category)(entry.slug) };
     case 'pool':
       return entry.list === 'disabledPerks' || entry.list === 'includePerks' ? { ...entry, slug: canonicalPerk(catalog, entry.slug) } : entry;
+    case 'exception': {
+      const { restriction, category } = entry;
+      if (restriction.kind === 'combo') {
+        return { ...entry, restriction: { ...restriction, perks: restriction.perks.map((perk) => canonicalPerk(catalog, perk)) } };
+      }
+      if (restriction.kind === 'rarity' || !category) return entry;
+      return { ...entry, restriction: { ...restriction, slug: canonicalFor(catalog, category)(restriction.slug) } };
+    }
     default:
       return entry;
   }
 }
 
-function writeReason({ node, named, seq }: EntryNode, text: string | undefined): void {
+function writeReason(root: YAMLMap, { node, named }: EntryNode, text: string | undefined): void {
   // Beside `- slug: ...`, the comment belongs to the value; below it, it would end the whole entry.
   const holder = named && isMap(node) && !node.flow ? named : node;
   node.comment = undefined;
@@ -1231,7 +1290,24 @@ function writeReason({ node, named, seq }: EntryNode, text: string | undefined):
   if (!text) return;
   holder.comment = ` ${text}`;
   if (isSeq(holder)) holder.flow = true;
-  if (seq?.flow) seq.flow = false;
+  openAround(root, node);
+}
+
+/** A comment ends its line, so whatever holds `target` can no longer be written on one line. */
+function openAround(parent: unknown, target: Node): boolean {
+  if (parent === target) return true;
+  const children: unknown[] = isMap(parent) ? parent.items.map(({ value }) => value) : isSeq(parent) ? parent.items : [];
+  if (!children.some((child) => openAround(child, target))) return false;
+  const holder = parent as YAMLMap | YAMLSeq;
+  if (!holder.flow) return true;
+  holder.flow = false;
+  if (!holder.comment) return true;
+  // Below the opened lines, the comment would belong to something else.
+  const named = isMap(holder) ? ['slug', 'rarity', 'perks'].map((key) => holder.get(key, true)).find((value) => isScalar(value) || isSeq(value)) : undefined;
+  if (isNode(named)) named.comment = joinComments(named.comment, holder.comment);
+  else holder.commentBefore = joinComments(holder.commentBefore, holder.comment);
+  holder.comment = undefined;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1868,11 +1944,28 @@ function rejoinKeyComments(lines: string[], original: ReadonlySet<string>): stri
   return result;
 }
 
+/** Splits a line into its indentation, its data and the comment beside it. */
+const lineParts = (line: string) => /^(\s*)(.*?)(\s+#.*)?$/.exec(line)!.slice(1).map((part) => part ?? '') as [string, string, string];
+
+/** Where only the comment beside some data changed, the data keeps the spacing it has in the original. */
+function keepSpacing(lines: string[], original: readonly string[]): string[] {
+  const written = new Map<string, string>();
+  for (const line of original) {
+    const [, data] = lineParts(line);
+    const key = data.replace(/\s+/g, '');
+    if (!written.has(key)) written.set(key, data);
+  }
+  return lines.map((line) => {
+    const [indent, data, comment] = lineParts(line);
+    return indent + (written.get(data.replace(/\s+/g, '')) ?? data) + comment;
+  });
+}
+
 /** Line-based diff (longest common subsequence) that ignores whitespace within lines. */
 function mergeUnchangedLines(original: string, rendered: string): string {
   const keys = (lines: string[]) => lines.map((line) => line.replace(/\s+/g, ''));
   const before = original.split('\n');
-  const after = rejoinKeyComments(rendered.split('\n'), new Set(keys(before)));
+  const after = keepSpacing(rejoinKeyComments(rendered.split('\n'), new Set(keys(before))), before);
   const [a, b] = [keys(before), keys(after)];
 
   let start = 0;

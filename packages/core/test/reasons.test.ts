@@ -166,6 +166,97 @@ describe('mutateReason', () => {
   });
 });
 
+describe('the reasons of exceptions', () => {
+  const nurse = { killer: 'the_nurse' };
+  const exceptions: ReasonedEntry[] = [
+    { kind: 'exception', category: 'killer_perks', restriction: { kind: 'blacklist', slug: 'lethal_pursuer' }, target: nurse },
+    { kind: 'exception', category: 'survivor_perks', restriction: { kind: 'blacklist', slug: 'Hex: Ruin' }, target: { group: 'slow' } },
+    { kind: 'exception', category: 'survivor_items', restriction: { kind: 'whitelist', slug: 'emergency_med_kit' }, target: nurse },
+    { kind: 'exception', category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'rare', slug: 'odd_bulb' } },
+    { kind: 'exception', category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'rare', slug: 'odd_bulb' }, target: nurse },
+    { kind: 'exception', category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'rare' }, target: nurse },
+    { kind: 'exception', restriction: { kind: 'combo', combo: 'survivorCombos', perks: ['vigil', 'overcome'] }, target: nurse },
+  ];
+  const block = `# Rules
+survivor:
+  perks:
+    blacklist:
+      - slug: hex_ruin   # The ban
+        except:
+          - group: slow
+          - killer: the_nurse   # Another one
+  items:
+    whitelist: [flashlight]
+    except:
+      - slug: emergency_med_kit
+        killer: the_nurse
+      - { slug: emergency_med_kit, group: slow }
+  item_addons:
+    ban_rarities:
+      - uncommon
+      - rarity: rare
+        except:
+          - slug: odd_bulb
+          - { slug: odd_bulb, killer: the_nurse }
+          - killer: the_nurse
+  combo_perks_ban:
+    - perks: [overcome, vigil]   # Endless speed
+      except:
+        - killer: the_nurse
+killer:
+  perks:
+    blacklist:
+      - slug: lethal_pursuer
+        except:
+          - { killer: the_nurse }
+`;
+  const start: BalancingFileMap = { 'general.yaml': block };
+
+  it('are written beside their exception only, and removed without a trace', () => {
+    let all = start;
+    for (const [index, exception] of exceptions.entries()) {
+      const one = edited(exception, `Reason ${index}`, start);
+      const [before, after] = [block.split('\n'), one['general.yaml']!.split('\n')];
+      expect(after).toHaveLength(before.length);
+      const changed = after.flatMap((line, at) => (line === before[at] ? [] : [[before[at], line]]));
+      expect(changed).toEqual([[expect.any(String), `${changed[0]![0]} # Reason ${index}`]]);
+      expect(edited(exception, null, one)).toEqual(start);
+      all = edited(exception, `Reason ${index}`, all);
+    }
+    const texts = [...entryReasons(all).values()];
+    expect(texts).toEqual(expect.arrayContaining(['The ban', 'Another one', 'Endless speed', ...exceptions.map((_, index) => `Reason ${index}`)]));
+    expect(texts).toHaveLength(exceptions.length + 3);
+  });
+
+  it('open lists written on one line, and keep the comments around them', () => {
+    const flow = `killer:
+  perks:
+    blacklist:
+      - { slug: lethal_pursuer, except: [{ killer: the_nurse }, { group: slow }] } # The ban
+  offerings: { whitelist: [putrid_oak], except: [{ slug: black_ward, killer: the_nurse }] } # Offerings
+`;
+    const ban = edited(exceptions[0]!, 'Why', { 'general.yaml': flow });
+    expect(Object.fromEntries(entryReasons(ban))).toEqual({
+      'general|killer_perks|lethal_pursuer': 'The ban',
+      [reasonKey(GENERAL, exceptions[0]!)]: 'Why',
+    });
+    const offering: ReasonedEntry = { kind: 'exception', category: 'killer_offerings', restriction: { kind: 'whitelist', slug: 'black_ward' }, target: nurse };
+    const both = edited(offering, 'Fair', ban);
+    expect(reasonIn(both, offering)).toBe('Fair');
+    expect(reasonIn(both, exceptions[0]!)).toBe('Why');
+    expect(both['general.yaml']).toContain('# Offerings');
+  });
+
+  it('need an exception that is there and named completely', () => {
+    const [first] = exceptions as [Extract<ReasonedEntry, { kind: 'exception' }>];
+    expect(edited({ ...first, target: { group: 'fast' } }, null, start)).toEqual(start);
+    expect(() => edited({ ...first, target: { group: 'fast' } }, 'Why', start)).toThrow(MutationError);
+    expect(() => edited({ ...first, category: undefined }, 'Why', start)).toThrow(/category/);
+    expect(() => edited({ ...first, target: undefined }, 'Why', start)).toThrow(/killer or group/);
+    expect(() => edited({ ...first, target: { killer: 'the_nurse', group: 'slow' } }, 'Why', start)).toThrow(/not both/);
+  });
+});
+
 describe('mutateGeneralNotes', () => {
   it('sets, translates and removes the notes', () => {
     const set = mutateGeneralNotes(files, 'Be on time');

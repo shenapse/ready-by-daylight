@@ -1,5 +1,6 @@
 import { ITEM_TYPES, RARITIES, SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
-import { type DiagnosticCode, MAX_GROUPS_PER_KILLER, TEXT_LIMITS } from '@rbd/core';
+import { type DiagnosticCode, MAX_GROUPS_PER_KILLER, REPAIRABLE_CODES, TEXT_LIMITS } from '@rbd/core';
+import { MAX_BATCH_OPERATIONS } from './mutations.js';
 
 /*
  * What an agent needs to read the files of a workspace and to resolve its diagnostics. The full
@@ -12,10 +13,10 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'err
   invalid_path: { severity: 'error', help: 'A path is absolute, contains "..", or is otherwise unsafe. Use plain relative paths.' },
   unknown_file: { severity: 'error or warning', help: 'A YAML file outside the layout is ignored (warning): correct its name. Files under `tiers/` are an error: schema 3 uses `groups/`.' },
   missing_file: { severity: 'error', help: '`manifest.yaml` and `general.yaml` are required.' },
-  yaml_syntax_error: { severity: 'error', help: 'Fix the YAML at the reported position. Names with ": " need quotes as a key or after `slug:`. The mutate_* tools refuse to edit a file with syntax errors.' },
-  schema_violation: { severity: 'error', help: 'A value is missing, of the wrong type, too long or out of range. The message names the path and what is expected.' },
-  unknown_key: { severity: 'error', help: 'A misspelled key, or one of schema 1 or 2; the message names its replacement.' },
-  misplaced_key: { severity: 'error', help: '`power_addons` is not allowed in `general.yaml`. Move it to group or killer files.' },
+  yaml_syntax_error: { severity: 'error', help: 'Fix the YAML at the reported position. Names with ": " need quotes as a key or after `slug:`. Other mutate_* tools refuse to edit a file with syntax errors: correct it with mutate_repair_file.' },
+  schema_violation: { severity: 'error', help: 'A value is missing, of the wrong type, too long or out of range. The message names the path and what is expected. If no other tool can set the value, use mutate_repair_file.' },
+  unknown_key: { severity: 'error', help: 'A misspelled key, or one of schema 1 or 2; the message names its replacement. Correct it with mutate_repair_file.' },
+  misplaced_key: { severity: 'error', help: '`power_addons` is not allowed in `general.yaml`. Take it out with mutate_repair_file, then set the rules in group or killer files.' },
   duplicate_definition: { severity: 'error', help: 'The same thing is defined twice: `disabled_maps` and `maps.blacklist`, `killer_perks` and `killer.perks`, one perk limited under two names, or two changelog files for one version and language. Keep one.' },
   file_name_mismatch: { severity: 'error or warning', help: 'A group or killer file declares another slug than its file name (error), or the manifest slug differs from the ruleset this project publishes (warning). The slug of the manifest cannot be changed over MCP: tell the organizer.' },
   unknown_slug: { severity: 'error', help: 'The locked catalog has no such entity. Take one of `suggestions` or use catalog_search. Content newer than `catalog_version` needs mutate_catalog_version first.' },
@@ -59,7 +60,7 @@ The YAML format has \`schema_version: 3\`. Unknown keys are errors.
 | \`killers/<killer>.yaml\` | no | Restrictions and settings of one killer |
 | \`changelog/<version>[.<locale>].md\` | no | Update history |
 
-Entities are written as catalog slugs. Perks may also be written by an English name, former name or alias (\`DS\`); other languages are not accepted in files. A YAML comment beside an entry is its reason.
+Entities are written as catalog slugs. Perks may also be written by an English name, former name or alias (\`DS\`); other languages are not accepted in files. A YAML comment beside an entry or an exception is its reason; mutate_reasons writes it.
 
 *Localized text* is a string, or a map of locale to text such as \`{ en: "...", ja: "..." }\`. Limits in characters: name ${TEXT_LIMITS.name}, description ${TEXT_LIMITS.description}, notes ${TEXT_LIMITS.notes}, changelog title ${TEXT_LIMITS.changelogTitle}, reason ${TEXT_LIMITS.reason}.
 
@@ -107,7 +108,9 @@ survivor:                        # perks, items, item_addons, offerings,
     blacklist:                   # Bans what is listed
       - adrenaline
       - slug: unbreakable
-        except: [{ group: s-tier }, { killer: the_spirit }]
+        except:
+          - group: s-tier        # The reason of this exception
+          - killer: the_spirit
   items:
     whitelist: [flashlight]      # Bans what is not listed
     except: [{ slug: emergency_med_kit, group: s-tier }]
@@ -177,6 +180,12 @@ locked catalog -> pool -> general -> every group of the killer -> killer -> hotf
 8. Survivors are judged by the killer they face. Without a known opponent only the general rules apply.
 
 An entity ends up \`allowed\`, \`banned\` or \`out_of_pool\`. explain_killer_rules lists every restriction behind a result.
+
+## Several edits, and broken files
+
+- mutate_batch applies up to ${MAX_BATCH_OPERATIONS} edits in order and saves all or none. Each operation is \`{ "type": "entity_rule", "input": { ... } }\`: the name of a tool without \`mutate_\`, and its arguments. A failure names its \`operationIndex\`, from 0. \`group_delete\` and \`repair_file\` are calls of their own.
+- mutate_repair_file replaces the whole text of a file with a ${code(REPAIRABLE_CODES)} error, and only then. The new text must have none of them. Read the file first and keep everything that is not broken.
+- A broken \`manifest.yaml\` cannot be repaired over MCP: tell the organizer.
 
 ## Diagnostics
 
