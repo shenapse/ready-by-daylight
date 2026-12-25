@@ -7,16 +7,19 @@
   "type": "module",
   "packageManager": "pnpm@12.30.1",
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm -r build && pnpm copy:docs",
+    "build:site": "pnpm --filter @rbd/web build && pnpm --filter @rbd/docs build && pnpm copy:docs",
+    "copy:docs": "tsx scripts/copy-docs.ts",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
     "i18n:check": "tsx scripts/check-i18n.ts",
     "assets:sync": "tsx packages/catalog/src/scripts/sync-assets.ts",
     "catalog:sync": "tsx packages/catalog/src/scripts/sync-data.ts",
-    "deploy:production": "pnpm --filter @rbd/web build && tsx scripts/check-deploy.ts && pnpm --filter @rbd/api exec wrangler deploy",
+    "deploy:production": "pnpm build:site && tsx scripts/check-deploy.ts && pnpm --filter @rbd/api exec wrangler deploy",
     "rbd": "tsx apps/sandbox/src/cli.ts",
     "dev:web": "pnpm --filter @rbd/web dev",
+    "dev:docs": "pnpm --filter @rbd/docs dev",
     "dev:api": "pnpm --filter @rbd/api dev",
     "dev:sandbox": "pnpm --filter @rbd/sandbox dev"
   },
@@ -25,6 +28,7 @@
     "esbuild": "^0.25.0",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
+    "vite": "^6.1.0",
     "vitest": "^4.1.12"
   }
 }

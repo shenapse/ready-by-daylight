@@ -30,6 +30,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { PublicationReviewPanel } from '../components/PublicationReview';
+import { DiagnosticCodeLink } from '../components/Diagnostics';
 import { RuleReview } from '../components/RuleReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { SearchInput } from '../components/SearchInput';
@@ -616,9 +617,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                           {diag.line ? `:${diag.line}` : ''}
                           {diag.column ? `:${diag.column}` : ''}
                         </button>
-                        <span className="rounded bg-black/30 px-1.5 py-0.5 uppercase">
-                          {diag.code}
-                        </span>
+                        <DiagnosticCodeLink code={diag.code} />
                       </div>
                       <p className="leading-relaxed">{diag.message}</p>
                       {diag.suggestions && diag.suggestions.length > 0 && (

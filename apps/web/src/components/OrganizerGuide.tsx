@@ -155,13 +155,23 @@ export function OrganizerGuide(): React.JSX.Element {
             {KILLER_SAMPLE}
           </pre>
         </div>
-        <Link
-          to="/sandbox"
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline decoration-dotted hover:text-white"
-        >
-          <FlaskConical className="h-3.5 w-3.5" />
-          {t('organizerGuide.yamlTry')}
-        </Link>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+          <Link
+            to="/sandbox"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline decoration-dotted hover:text-white"
+          >
+            <FlaskConical className="h-3.5 w-3.5" />
+            {t('organizerGuide.yamlTry')}
+          </Link>
+          {/* A separate static site (apps/docs), so not a router link. */}
+          <a
+            href="/docs/"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline decoration-dotted hover:text-white"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            {t('organizerGuide.yamlDocs')}
+          </a>
+        </div>
       </section>
 
       {/* Player-facing result */}

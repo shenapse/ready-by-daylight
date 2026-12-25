@@ -1,0 +1,161 @@
+---
+title: "Editing Workflows & Publishing"
+description: "Compare the four ways to author a ruleset, understand project snapshots and previews, and walk through publication review and hotfixes."
+---
+
+Ready by Daylight separates **authoring** from **publishing**. You edit and preview inside a **Project** (or locally), review every effective change—starting with newly allowed content—and then publish to players.
+
+## Choosing an Authoring Path
+
+| Path | Best for | Requires account? | Edits raw YAML? | Can publish? |
+| --- | --- | --- | --- | --- |
+| **Web Editor** (<a href="/try">/try</a> & Project Edit Mode) | Visual editing without installing tools; quick rule & group adjustments | Optional (`/try` works without login; Projects require Discord) | No (uses structured mutators; preserves comments) | Yes, via Project Review & Publish |
+| **Remote MCP** (OAuth 2.1 / project token) | Editing a hosted project with Claude, Cursor, Claude Code, or other LLM agents | Yes (project + OAuth or token) | No (structured `mutate_*` tools; preserves comments) | **Never** — a human publishes on the web |
+| **GitHub App Sync** | Leagues managing YAML in Git with PR reviews and release tags | Yes (with Discord MFA) | Yes (in your Git repository) | Manual on web, or automatic on `push` / `release` (orgs only; pauses for approval on unlocks) |
+| **Local CLI & Studio** (`rbd`) | Offline editing, CI validation, scripting, local stdio MCP | No | Yes (in your local folder) | **Never** — export `.zip` to upload or push to GitHub |
+
+---
+
+## 1. Web Editor (<a href="/try">/try</a> & Project Edit Mode)
+
+### Trying without an account (<a href="/try">/try</a>)
+
+The <a href="/try">Visitor Editor</a> lets anyone open the sample league or upload a `.zip` and edit rules directly in the browser. Nothing is sent to the server—drafts persist in `localStorage` across reloads. You can **Save to device** (`.zip`) at any time, or click **Save as a project** to sign in with Discord and create a personal project.
+
+### Project Edit Mode
+
+Inside any Ready by Daylight–managed project on <a href="/workspace">Projects</a>, click **Edit rules** to open Edit Mode (`/workspace/<project>/preview?edit=1`).
+
+- **Four tabs:** *Overview* (general rules, catalog lock, pool), *Groups* (create/delete groups, exclusive sets, members, group rules), *Killers* (per-killer availability, groups, perks, power add-ons, maps, team limits), and *Equipment* (cross-file view of one perk, item, add-on, or offering).
+- **Browser draft with Undo/Redo:** Changes accumulate in a local draft, marked inline with before/after values and **Take back** controls. Wide-impact actions (deleting a group, banning a killer, replacing a whole list) ask for confirmation first.
+- **Saving:** Saving stores the entire draft as one immutable project snapshot (never publishing directly). If someone else saved while you were editing (`409 project_changed`), your draft is preserved and can be replayed edit-by-edit onto the newest revision.
+- **Manifest & changelogs:** Edit Mode covers the same rule mutations as Remote MCP. To change `manifest.yaml` metadata (name, description, visibility) or `changelog/*.md` files, upload a `.zip` or manage the project via GitHub.
+
+---
+
+## 2. Remote MCP
+
+Connect an MCP client directly to `https://<your-site>/api/mcp` using **OAuth 2.1** (recommended) or a **project token** created on the project's **Remote MCP** tab. Each `mutate_*` call saves a new snapshot immediately, preserves YAML comments, and returns compiler diagnostics.
+
+See [Authoring with LLMs & MCP](/guides/llm-authoring/) for connection commands, the full tool list, and recommended agent workflows.
+
+---
+
+## 3. GitHub App Sync
+
+For teams that keep their ruleset in Git, connect a repository through Ready by Daylight's **read-only GitHub App** on the project's **GitHub** tab.
+
+- **One-way source of truth:** While GitHub manages a project, the repository is the only way to modify files. Web uploads and Edit Mode are disabled (`409 project_github_managed`), and Remote MCP becomes read-only.
+- **Two-step switch:** Connecting (or changing repository, branch, or directory) first **prepares** and validates the branch, shows the diff, and refuses branches with errors; you then **confirm** that exact version.
+- **Sync modes:** `push` (syncs on every push to the tracked branch) or `manual` (only when you click **Sync now**). **Sync now** updates the project draft and never publishes.
+- **Publish modes:**
+  - `manual` (default, and the only mode for personal projects): syncs update the draft; a human publishes on the web.
+  - `push` (organizations only, requires sync mode `push`): automatically publishes each synced push.
+  - `release` (organizations only): publishes each non-draft, non-prerelease GitHub Release from its own commit without touching newer draft commits.
+- **Safety gate:** Automatic publications that **newly allow** content, **relax** a restriction, or conflict with a live hotfix pause as `awaiting_approval` until an organization owner or manager reviews and approves them on the GitHub tab.
+- **Returning to Ready by Daylight:** Pausing or deleting a link does not unlock web editing. Use **Return to Ready by Daylight** explicitly to switch management back; files remain at the last synced state.
+
+> **Important:** Switching a project to GitHub, changing its repository/branch/directory, or returning it to Ready by Daylight **immediately revokes its preview link and all MCP tokens and OAuth connections** (including read-only ones). Issue a new preview link and re-authorize agents afterward.
+
+---
+
+## 4. Local CLI & Studio (`rbd`)
+
+Install and run the local tools with Node.js 22+—no account required:
+
+```bash
+# Create or migrate a workspace
+rbd init ./my-ruleset --slug my-cup --name "My Cup"
+rbd import-bbd ./legacy.json --out ./my-ruleset
+
+# Validate, inspect, compare, and review locally
+rbd validate ./my-ruleset [--json]               # Exits 1 on errors
+rbd explain ./my-ruleset --killer the_nurse [--entity dead_hard] [--locale en]
+rbd diff ./old-ruleset ./new-ruleset [--locale en] [--json]
+rbd review ./live-ruleset ./new-ruleset          # Same review as web publishing
+
+# Export a bundle or Discord-ready rulebook
+rbd export ./my-ruleset --format zip --out my-cup.zip
+rbd export ./my-ruleset --format markdown --locale en
+
+# Run the local review Studio (with HTTP MCP at /mcp) or stdio MCP server
+rbd serve ./my-ruleset --port 4321
+rbd mcp ./my-ruleset
+```
+
+The CLI never publishes directly. To publish, upload the exported `.zip` to a project on <a href="/workspace">Projects</a> or push to a GitHub-synced repository.
+
+---
+
+## Projects Lifecycle & Snapshots
+
+Projects live on <a href="/workspace">Projects</a> and hold your working files separately from anything published to players. Editing or deleting a project never alters already-published rulesets or events.
+
+| | Personal Project | Organization Project |
+| --- | --- | --- |
+| **Owner** | One user (private) | An approved organization (visible to all members) |
+| **Publishes to** | Any number of **temporary events** (up to 3 active at once; 14 days default, 30 max, then 14 days read-only) | One permanent ruleset matching the project's slug |
+| **Limits** | Up to 5 projects, 2 MiB each | Published rulesets + up to 10 unpublished projects, 8 MiB each |
+| **Inactivity** | Marked inactive after **180 days** without owner/MCP use (automatic GitHub syncs do not count); deleted 30 days later unless reactivated | Never expires |
+| **Eligibility** | Discord account ≥ 180 days, verified e-mail, confirmed within 6 months (MFA required for GitHub) | Role-based: Owner ≥ 360 days + MFA; Manager (`admin`) ≥ 90 days + MFA; Editor (`editor`) ≥ 7 days (MFA required to publish, hotfix, or issue preview links) |
+
+A personal project can be **copied** to an organization where you have write access (only the newest files are copied—never events, links, or tokens). See the <a href="/organizer">Organizer Guide</a> for full eligibility and organization application steps.
+
+### The Four Snapshots
+
+Every edit, upload, or sync creates an immutable snapshot. A project retains pointers to at most four:
+
+| Snapshot | Role |
+| --- | --- |
+| `source` | Newest saved files. May contain errors. |
+| `good` | Newest version with zero errors. Used by Previews and Preview Links. |
+| `previousGood` | The valid version immediately before `good`, for quick comparison or rollback. |
+| `baseline` | Optional user-chosen reference (a valid snapshot, the live published version, or an event) used by diffs and *Changes*. |
+
+Publishing always requires `source` (the newest files) to be valid (`409 source_invalid`). An older `good` snapshot is never silently published in its place.
+
+---
+
+## Previewing & Preview Links
+
+Open **Preview** on any project (`/workspace/<project>/preview`) to inspect `good` before publishing:
+
+- **Author View:** Shows *Overview*, *Health*, *Groups*, *Killers*, *Equipment*, *Compare* (side-by-side killers or hypothetical group combinations), and *Changes* (diff against `previousGood`, `baseline`, or live). Reveals every rule layer and hidden groups.
+- **Player View:** Renders the exact public projection players will see under your `manifest.yaml` `visibility` settings.
+- **Note on live hotfixes:** Previews never include an active production hotfix—they show the rules as if the next publication discards it.
+
+### 7-Day Preview Links
+
+To share a draft with staff or captains who do not have an account, issue a **Preview Link** (`/preview/<token>`):
+
+- Valid for **7 days** (non-extendable; issuing a new link invalidates the previous one; revocable anytime).
+- Always follows `good`, displays a banner indicating it is an unpublished preview, and respects your public `visibility` settings (no raw files, downloads, or edit history are exposed).
+- Issuing or replacing a preview link requires publishing-level eligibility (including MFA for organization editors).
+
+---
+
+## Publication Review
+
+Whenever you publish from a project (or an automatic GitHub sync runs), the server compares your candidate version against the currently live version **including any active hotfix**:
+
+1. **Newly allowed content (shown first):** Every entity transitioning from `banned` or `out_of_pool` to `allowed`, per matchup, along with the exception, pool inclusion, or withdrawn hotfix that unlocks it.
+2. **Relaxed restrictions:** Combination bans lifted for some matchups and team limits loosened (`max_perk_repetition`, per-perk overrides, item type caps).
+3. **Other changes & warnings:** Newly prohibited content, added/removed exceptions, group membership changes, pool/catalog changes, and compiler warnings.
+
+If anything becomes newly allowed or any restriction is relaxed, publishing requires **one explicit acknowledgement token** (`acknowledgeNewlyAllowed`) covering both lists. If either the draft or the live target changes before you confirm, the token is invalidated and you must review again.
+
+**Why MCP and CLI never publish:** Keeping publication on the web with a human-confirmed review token ensures that neither a misconfigured script nor an LLM steered by untrusted text inside workspace files can silently unlock banned content in a live tournament.
+
+---
+
+## Emergency Hotfixes
+
+An **Emergency Hotfix** is a fast production overlay applied on top of a live published version (for example, killswitching a bugged perk or killer mid-tournament).
+
+- **Effect:** Hotfix bans (`disabledKillers`, `bannedSurvivorPerks`, `bannedKillerPerks`, `bannedItems`, `bannedAddons`, `bannedOfferings`, `bannedMaps`) prohibit use immediately. Ordinary rule exceptions cannot lift a hotfix ban. Hotfix reasons and `globalNotesOverride` are always public.
+- **Scope:** A hotfix modifies **only** the live published version—it never edits your project files or GitHub repository.
+- **On your next publication:** If a hotfix is active when you publish a new version, you must explicitly choose:
+  - **`keep`:** Carry the active hotfix bans forward onto the newly published version.
+  - **`discard`:** End the hotfix (use this once you have added the lasting ban into your project files or Git repository, or when the emergency is over).
+
+Always mirror any lasting hotfix ban into your project or repository before choosing `discard` on the next release.

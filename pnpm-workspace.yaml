@@ -8,3 +8,7 @@ allowBuilds:
   sharp: true
   skills: false
   workerd: true
+
+# Starlight 0.43 ships Markdown processor 0.4, but @astrojs/mdx 8.2 needs 0.5. Remove once Starlight moves on.
+overrides:
+  "@astrojs/starlight>@astrojs/mdx": ~8.1.1

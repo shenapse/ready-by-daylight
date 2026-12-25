@@ -16,6 +16,12 @@ export default defineConfig({
         target: process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:8787',
         changeOrigin: true,
       },
+      // The documentation site: `pnpm dev:docs`.
+      '/docs': {
+        target: 'http://localhost:4322',
+        changeOrigin: true,
+        ws: true,
+      },
       '/ws': {
         target: process.env.VITE_WS_PROXY_TARGET ?? 'ws://localhost:4321',
         ws: true,

@@ -213,7 +213,7 @@ describe('crawler exclusion', () => {
   it('serves robots.txt and marks every response', async () => {
     const client = new Client();
     const robots = await client.raw('GET', '/robots.txt');
-    expect(await robots.text()).toBe('User-agent: *\nDisallow: /\n');
+    expect(await robots.text()).toBe('User-agent: *\nAllow: /docs/\nDisallow: /\n');
 
     const header = 'noindex, nofollow, noai, noimageai';
     expect(robots.headers.get('X-Robots-Tag')).toBe(header);
