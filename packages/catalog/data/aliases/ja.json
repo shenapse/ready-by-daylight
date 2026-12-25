@@ -15,7 +15,11 @@
     "the_lich": ["ヴェクナ"],
     "the_dark_lord": ["ドラキュラ"],
     "the_ghoul": ["カネキ", "金木"],
-    "the_animatronic": ["スプリングトラップ"]
+    "the_animatronic": ["スプリングトラップ"],
+    "the_pig": ["アマンダ"],
+    "the_slasher": ["ジェイソン"],
+    "the_spirit": ["凛", "りんちゃん"],
+    "the_trickster": ["トリスタ"]
   },
   "survivor": {
     "bill_overbeck": ["ビル"]
@@ -24,13 +28,43 @@
     "dead_hard": ["デッハ"],
     "will_to_live": ["ストライク"],
     "borrowed_time": ["ボロタイ"],
-    "adrenaline": ["アドレ"],
+    "adrenaline": ["アドレ", "レナリ"],
     "barbecue_and_chili": ["バベチリ"],
     "hex_no_one_escapes_death": ["ノーワン"],
-    "scourge_hook_pain_resonance": ["共鳴"],
-    "pop_goes_the_weasel": ["イタチ"]
+    "scourge_hook_pain_resonance": ["共鳴", "ペインレゾ"],
+    "pop_goes_the_weasel": ["イタチ", "ポップ"],
+    "a_nurse_s_calling": ["ナスコ", "ナースコール"],
+    "agitation": ["アジテ", "アジテーション"],
+    "blood_warden": ["ウォーデン"],
+    "brutal_strength": ["板壊し"],
+    "cull_the_weak": ["ダイイングライト"],
+    "hex_devour_hope": ["デボア"],
+    "hex_huntress_lullaby": ["ララバイ"],
+    "hex_ruin": ["ルイン", "破滅"],
+    "insidious": ["インシディアス"],
+    "iron_grasp": ["鉄腕"],
+    "make_your_choice": ["天秤"],
+    "thanatophobia": ["タナト"],
+    "whispers": ["ウィスパー"],
+    "balanced_landing": ["スマ着", "スマチャク"],
+    "bond": ["ボンド"],
+    "bound_by_obsession": ["オブオブ"],
+    "diversion": ["石ころ"],
+    "empathy": ["エンパシー"],
+    "hope": ["ホープ"],
+    "iron_will": ["アイウィル", "アイアンウィル"],
+    "lightweight": ["ライトウェイト"],
+    "quick_and_quiet": ["クイクワ"],
+    "small_game": ["スモールゲーム"],
+    "spine_chill": ["猫"],
+    "sprint_burst": ["スプバ"],
+    "we_ll_make_it": ["ウィルメ", "ウィルメイク"]
   },
   "item_addon": {
-    "anti_hemorrhagic_syringe": ["止血用注射器"]
+    "anti_hemorrhagic_syringe": ["止血用注射器", "注射器"],
+    "brand_new_part": ["新パーツ"]
+  },
+  "offering": {
+    "ebony_memento_mori": ["ウルメメ"]
   }
 }
