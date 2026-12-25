@@ -13,7 +13,7 @@ import {
   type RuleStatus,
   type ScopeDifferences,
 } from '@rbd/core';
-import { Ban, Check, GitCompareArrows } from 'lucide-react';
+import { Ban, Check, GitCompareArrows, Swords } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { ComboKind } from '../../lib/comboRules';
 import type { DraftChange } from '../../lib/draftChanges';
@@ -37,7 +37,6 @@ import { ComboSection } from '../RuleReviewSections';
 import { SearchInput } from '../SearchInput';
 import { Badge, Button, Notice, Panel } from '../ui';
 import { AuthoredBlock } from './AuthoredRules';
-import { againstKiller, BuildTester, type TestBuild } from './BuildTester';
 import { DifferenceList } from './CompareTab';
 import { usePreview } from './context';
 import { KillerAvailability } from './edit/Availability';
@@ -48,11 +47,6 @@ import { SideRulesEditor, useRuleEdits } from './edit/RuleEditor';
 import { HealthCard } from './HealthTab';
 import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, Segmented, selectClass, SEVERITY_STYLE, useLimitLabel } from './parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from './RuleCard';
-
-export interface KillersTabProps {
-  build: TestBuild;
-  onBuild: (build: TestBuild) => void;
-}
 
 /** The kinds of combination bans that belong to each side. */
 const COMBOS_OF: Record<RuleSide, readonly ComboKind[]> = { killer: ['killer'], survivor: ['survivor', 'survivor_team'] };
@@ -77,10 +71,10 @@ export function sectionOfChange({ scope, subject }: DraftChange, killerSlug: str
   }
 }
 
-/** One killer in full: what is set for it alone, what other rules make of it, and a build check. */
-export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Element {
+/** One killer in full: what is set for it alone, and what other rules make of it. */
+export function KillersTab(): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, search, go, health, killerName, groupName, gameLocale, base, comparison, editing } = usePreview();
+  const { ruleset, search, go, health, killerName, groupName, gameLocale, editing } = usePreview();
   const section = search.section ?? 'basics';
   const killer = useMemo(() => shownKiller(ruleset.killers, search.killer), [ruleset, search.killer]);
   const shown = killer?.killerSlug;
@@ -90,10 +84,6 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
   }, [shown, search.killer, go]);
   const delta = useMemo(() => killer && killerDelta(ruleset, killer.killerSlug), [ruleset, killer]);
   const diagnostics = useMemo(() => (killer ? killerHealth(health, killer.killerSlug) : []), [health, killer]);
-  const before = useMemo(
-    () => (base && comparison ? { ruleset: comparison.before, label: t(`workspace.snapshot.${base}`) } : null),
-    [base, comparison, t],
-  );
   if (!killer || !delta) return <Notice>{t('common.none')}</Notice>;
   const slug = killer.killerSlug;
   const name = killerName(slug);
@@ -112,6 +102,9 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <KillerSelect all value={slug} label={t('manage.killer')} onChange={(next) => go.select({ killer: next })} />
+            <Button tone="info" icon={Swords} onClick={() => go.tab('build')}>
+              {t('studio.killers.openBuild')}
+            </Button>
             <Button tone="info" icon={GitCompareArrows} onClick={() => go.compareFrom({ kind: 'killer', killerSlug: slug } satisfies CompareSelection['base'])}>
               {t('studio.killers.compare')}
             </Button>
@@ -160,7 +153,7 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
           };
         })}
       />
-      {editing && section !== 'build' && <p className="text-xs text-slate-400">{t('studio.edit.killerNote', { file: `killers/${slug}.yaml` })}</p>}
+      {editing && <p className="text-xs text-slate-400">{t('studio.edit.killerNote', { file: `killers/${slug}.yaml` })}</p>}
 
       {/* Nothing opened or typed for one killer belongs to the next. */}
       <div key={`${slug}-${section}`} className="space-y-3">
@@ -194,18 +187,6 @@ export function KillersTab({ build, onBuild }: KillersTabProps): React.JSX.Eleme
               <KillerLimits killer={killer} />
             </RuleCard>
           </>
-        )}
-        {section === 'build' && (
-          <Panel title={t('studio.killers.build')} description={t(before ? 'studio.build.noteBase' : 'studio.build.note', { killer: name, base: before?.label ?? '' })}>
-            <BuildTester
-              ruleset={ruleset}
-              value={againstKiller(build, slug)}
-              onChange={onBuild}
-              onKiller={(next) => next && go.select({ killer: next })}
-              killerRequired
-              before={before}
-            />
-          </Panel>
         )}
       </div>
     </div>
@@ -293,7 +274,7 @@ function Inherited({ killer, category, delta }: { killer: CompiledKiller; catego
                     {group ? (
                       <GroupChip slug={group.slug} />
                     ) : layer === 'general' && editing ? (
-                      <button type="button" className={link} onClick={() => go.tab('overview')}>
+                      <button type="button" className={link} onClick={() => go.tab('general')}>
                         {t('explorer.tab.general')}
                       </button>
                     ) : (
@@ -331,7 +312,8 @@ function Inherited({ killer, category, delta }: { killer: CompiledKiller; catego
 const sortEntities = (category: RuledCategory, slugs: readonly string[], nameOf: (category: RuledCategory, slug: string) => string, locale: string): string[] =>
   category === 'maps' ? [...slugs].sort((a, b) => compareNames(nameOf(category, a), nameOf(category, b), locale)) : sortRuleSlugs(category, slugs, locale);
 
-function shownKiller(killers: Record<string, CompiledKiller>, wanted: string | undefined): CompiledKiller | undefined {
+/** The killer a page is about: the one in the address, else the first that can be played. */
+export function shownKiller(killers: Record<string, CompiledKiller>, wanted: string | undefined): CompiledKiller | undefined {
   const chosen = wanted === undefined || !Object.hasOwn(killers, wanted) ? undefined : killers[wanted];
   return chosen ?? Object.values(killers).find(({ status }) => status === 'allowed') ?? Object.values(killers)[0];
 }

@@ -6,6 +6,7 @@ import { getCatalog, resolveEntityName } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   buildHealthReport,
+  type CompareTarget,
   compileRuleset,
   diffCompiledRulesets,
   killerDelta,
@@ -14,13 +15,14 @@ import {
   RULE_CATEGORIES,
   validateBuild,
 } from '@rbd/core';
-import { PreviewContext, type PreviewContextValue } from '../src/components/preview/context.js';
+import { PreviewContext, type PreviewContextValue, previewNavigation } from '../src/components/preview/context.js';
 import { KillerLimits, Rulings } from '../src/components/preview/KillersTab.js';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import en from '../src/i18n/locales/en.json';
 import ja from '../src/i18n/locales/ja.json';
 import { summarizeImpact } from '../src/lib/changeImpact.js';
+import type { ChangeScope } from '../src/lib/draftChanges.js';
 import { compareBuildValidity } from '../src/lib/buildCheck.js';
 import { createInitialBuild } from '../src/lib/buildState.js';
 import { DEMO_EXAMPLE, loadDemoFiles } from '../src/lib/demoSandbox.js';
@@ -30,6 +32,7 @@ import {
   blockedGroups,
   changedCount,
   changedStatus,
+  compareFromTarget,
   type CompareSelection,
   GENERAL_ONLY,
   indexChanges,
@@ -43,6 +46,8 @@ import {
   membershipMap,
   parsePreviewSearch,
   pickCompareBase,
+  PLACE_GROUPS,
+  placeOfChange,
   PREVIEW_TABS,
   type PreviewSearch,
   pruneCompareSelection,
@@ -89,6 +94,53 @@ describe('the address of the preview', () => {
     expect(parsePreviewSearch({ ...search, other: 1 })).toEqual(search);
     const dropped = parsePreviewSearch({ snapshot: 'x', base: 1, mode: 'author', tab: 'x', killer: '<b>', group: {}, category: 'x', entity: '' });
     expect(Object.values(dropped).every((value) => value === undefined)).toBe(true);
+  });
+
+  it('still finds the build check, which was a part of the killer\'s page', () => {
+    expect(parsePreviewSearch({ tab: 'killers', killer: 'the_nurse', section: 'build' })).toMatchObject({ tab: 'build', killer: 'the_nurse', section: undefined });
+    expect(parsePreviewSearch({ tab: 'groups', section: 'build' }).tab).toBe('groups');
+  });
+
+  it('has every place once in its menu, the overview above the groups', () => {
+    const grouped = PLACE_GROUPS.flatMap(({ places }) => places);
+    expect(['overview', ...grouped]).toEqual([...PREVIEW_TABS]);
+  });
+
+  it('counts an unsaved change in the place where it is made', () => {
+    const place = (scope: ChangeScope) => placeOfChange({ scope });
+    expect(place({ kind: 'general' })).toBe('general');
+    expect(place({ kind: 'killer', killerSlug: 'the_nurse' })).toBe('killers');
+    expect(place({ kind: 'group', groupSlug: 's-tier' })).toBe('groups');
+    expect(place({ kind: 'pool' })).toBe('pool');
+    // The version of the game data is set beside the pool.
+    expect(place({ kind: 'project' })).toBe('pool');
+  });
+
+  it('opens places as new entries of the history, and changes a selection in place', () => {
+    const moves: unknown[] = [];
+    const compared: CompareTarget[] = [];
+    const to = previewNavigation(
+      (next, options) => moves.push([next, options.replace]),
+      (target) => compared.push(target),
+    );
+    to.tab('overview');
+    to.tab('pool');
+    to.killer('the_nurse');
+    to.select({ section: 'maps' });
+    to.compareFrom(GENERAL_ONLY);
+    expect(moves).toEqual([
+      [{ tab: undefined }, false],
+      [{ tab: 'pool' }, false],
+      [{ tab: 'killers', killer: 'the_nurse' }, false],
+      [{ section: 'maps' }, true],
+      [{ tab: 'compare' }, false],
+    ]);
+    expect(compared).toEqual([GENERAL_ONLY]);
+    const chosen: CompareSelection = { base: GENERAL_ONLY, targets: [{ kind: 'killer', killerSlug: 'the_nurse' }, { kind: 'killer', killerSlug: 'the_blight' }] };
+    expect(compareFromTarget(chosen, { kind: 'killer', killerSlug: 'the_nurse' })).toEqual({
+      base: { kind: 'killer', killerSlug: 'the_nurse' },
+      targets: [{ kind: 'killer', killerSlug: 'the_blight' }],
+    });
   });
 
   it('compares with the chosen version if there is one, else with the live one', () => {
@@ -329,12 +381,12 @@ describe('the preview page', () => {
     expect(html).toContain(text('studio.source.badge', { revision: 43 }));
     const { matchups } = summarizeImpact(diff, before.ruleset, after.ruleset);
     expect(html).toContain(text('studio.badge.changes', { count: matchups.length }));
-    for (const id of PREVIEW_TABS) expect(html).toContain(text(`studio.tab.${id}`));
+    for (const id of PREVIEW_TABS) expect(html).toContain(text(`studio.place.${id}`));
     expect(html).not.toMatch(/studio\.[a-z]/);
   });
 
   it('enables only the references that exist', () => {
-    const html = page({});
+    const html = page({ tab: 'changes' });
     expect(html).toMatch(/<option value="published" disabled="">/);
     expect(html).toMatch(/<option value="baseline" selected="">/);
   });
@@ -402,6 +454,29 @@ describe('the preview page', () => {
     expect(page({ tab: 'changes' }, { base: null, comparison: null })).toContain(text('workspace.compare.none'));
   });
 
+  it('names where the author is, and marks what needs attention in the menu', () => {
+    const html = page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' });
+    expect(html).toContain('aria-current="page"');
+    // The place, the killer and the part of its page: once in the header, once on the button that opens the menu.
+    const trail = [text('studio.place.killers'), name('the_nurse'), text('studio.killers.section.survivor')].map((part) => `>${part}</span>`);
+    for (const part of trail) expect(html.split(part).length).toBeGreaterThan(2);
+    const { matchups } = summarizeImpact(diff, before.ruleset, after.ruleset);
+    expect(html).toContain(`<span aria-hidden="true">${matchups.length}</span>`);
+    // Not editing, the places show the rules as they are written.
+    expect(html).toContain(text('studio.placeGroup.view'));
+    expect(html).not.toContain(text('studio.placeGroup.edit'));
+    expect(page({ tab: 'general' })).not.toContain(text('studio.edit.generalHeading'));
+    expect(page({ tab: 'pool' })).toContain(text('manage.pool.cutoffTitle'));
+    expect(page({})).toContain(text('studio.overview.readOnly'));
+    expect(page({}, { editBlocker: 'github' })).not.toContain(text('studio.overview.readOnly'));
+  });
+
+  it('checks a build against the killer that the other places have open', () => {
+    const html = page({ tab: 'build', killer: 'the_nurse' });
+    expect(html).toContain(text('studio.build.noteBase', { killer: name('the_nurse'), base: text('workspace.snapshot.baseline') }));
+    expect(page({ tab: 'killers', killer: 'the_nurse' })).toContain(text('studio.killers.openBuild'));
+  });
+
   it('says that a live hotfix is not part of the preview', () => {
     const hotfix = { bannedSurvivorPerks: ['dead_hard'], reason: 'Broken perk' };
     const published = { ...project, published: { version: { hotfix } } } as unknown as ProjectDetail;
@@ -454,7 +529,7 @@ describe('the preview page', () => {
     expect(page({ tab: 'groups' }, input)).toContain('Secret circle');
     const html = page({ mode: 'player', killer: group!.killerSlugs[0] }, input);
     expect(html).not.toContain('Secret circle');
-    expect(html).not.toContain(text('studio.tab.health'));
+    expect(html).not.toContain(text('studio.place.health'));
     expect(html).toContain(text('studio.player.note'));
     expect(html).toContain(text('explorer.tab.killers'));
   });

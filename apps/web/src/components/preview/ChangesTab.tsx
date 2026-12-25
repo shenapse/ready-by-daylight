@@ -2,19 +2,55 @@ import React, { useMemo, useState } from 'react';
 import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
+import { COMPARE_BASES, PREVIEW_BASES, type PreviewBase } from '../../lib/projectPreview';
 import { PublicationReviewPanel } from '../PublicationReview';
 import { RulesetDiffView } from '../RulesetDiffView';
 import { Badge, Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
 import { ChangeList } from './edit/DraftChanges';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, selectClass, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
 
 const SHOWN = 30;
 /** Longer lists of entries are folded. */
 const LISTED = 24;
 
 /** What the files changed since the reference, and what that amounts to for each killer. */
-export function ChangesTab(): React.JSX.Element {
+export function ChangesTab({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Element {
+  const { trial } = usePreview();
+  return (
+    <div className="space-y-4">
+      {/* Without an account there is one reference: what the visitor started from. */}
+      {!trial && <BaseSelect bases={bases} />}
+      <Changes />
+    </div>
+  );
+}
+
+/** The reference of the comparison, which the marks of what changed follow in every place. */
+function BaseSelect({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Element {
+  const { t } = useI18n();
+  const { base, go } = usePreview();
+  return (
+    <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+      {t('studio.base')}
+      <select
+        value={base ?? ''}
+        disabled={bases.length === 0}
+        onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
+        className={`${selectClass} py-1.5 disabled:opacity-50`}
+      >
+        {!base && <option value="">{t('common.none')}</option>}
+        {(bases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
+          <option key={option} value={option} disabled={!bases.includes(option)}>
+            {t(`workspace.snapshot.${option}`)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Changes(): React.JSX.Element {
   const { t } = useI18n();
   const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial, editing } = usePreview();
   const authored = useMemo(() => (comparison ? analyzeChangeImpact(comparison.before, ruleset) : []), [comparison, ruleset]);

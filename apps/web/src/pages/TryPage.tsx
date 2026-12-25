@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
-import { type BalancingFileMap, type CompareTarget, lockCatalog, packBundleZip, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
+import { type BalancingFileMap, lockCatalog, packBundleZip, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { FilePenLine, RefreshCw, RotateCcw } from 'lucide-react';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Diagnostics } from '../components/Diagnostics';
 import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
-import type { PreviewEditing, PreviewNavigation } from '../components/preview/context';
+import { type PreviewEditing, type PreviewNavigation, previewNavigation } from '../components/preview/context';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { SaveTrialDialog } from '../components/try/SaveTrialDialog';
 import { TrialBar } from '../components/try/TrialBar';
@@ -21,7 +21,7 @@ import { isGeneralBan } from '../lib/editingTarget';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { runOperations } from '../lib/draftOperations';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
-import { type CompareSelection, GENERAL_ONLY, entityPlace, parseTrySearch, type PreviewSearch, targetKey, type TrySearch } from '../lib/projectPreview';
+import { compareFromTarget, type CompareSelection, GENERAL_ONLY, parseTrySearch, type PreviewSearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
 import { useDraftEdits } from '../lib/useDraftEdits';
 import {
@@ -157,22 +157,14 @@ export function TryPage(): React.JSX.Element {
     [catalogVersion, apply, draft, reasons, pending, changes, takeBack],
   );
 
-  const go: PreviewNavigation = useMemo(() => {
-    const update = (next: Partial<TrySearch>, options: { replace: boolean; resetScroll: boolean }) =>
-      void navigate({ to: '/try', search: (previous: Record<string, unknown>) => parseTrySearch({ ...previous, ...next }), ...options });
-    const open = (next: Partial<TrySearch>) => update(next, { replace: false, resetScroll: true });
-    return {
-      tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
-      killer: (killer) => open({ tab: 'killers', killer }),
-      group: (group) => open({ tab: 'groups', group }),
-      entity: (category, entity) => open(entityPlace(category, entity)),
-      compareFrom: (target: CompareTarget) => {
-        setSelection(({ targets }) => ({ base: target, targets: targets.filter((other) => targetKey(other) !== targetKey(target)) }));
-        open({ tab: 'compare' });
-      },
-      select: (next) => update(next, { replace: true, resetScroll: false }),
-    };
-  }, [navigate]);
+  const go: PreviewNavigation = useMemo(
+    () =>
+      previewNavigation(
+        (next, options) => void navigate({ to: '/try', search: (previous: Record<string, unknown>) => parseTrySearch({ ...previous, ...next }), ...options }),
+        (target) => setSelection((current) => compareFromTarget(current, target)),
+      ),
+    [navigate],
+  );
   const setSaving = useCallback(
     (open: boolean) =>
       void navigate({

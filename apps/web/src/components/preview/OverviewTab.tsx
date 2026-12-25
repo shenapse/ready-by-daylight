@@ -1,53 +1,93 @@
 import React from 'react';
-import { Activity, GitCompare, Layers, Library, ScrollText } from 'lucide-react';
+import { RULE_CATEGORIES } from '@rbd/core';
+import { Activity, FilePenLine, GitCompare, Layers } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
-import { summarizeChanges } from '../../lib/projectPreview';
+import { PLACE_GROUPS, type PreviewTab, summarizeChanges } from '../../lib/projectPreview';
 import { Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
-import { NotesEditor } from './edit/NotesEditor';
-import { PoolEditor } from './edit/PoolEditor';
-import { ScopeRulesEditor } from './edit/RuleEditor';
 import { GroupChips, KillerChips, SEVERITY_STYLE } from './parts';
+import { PLACE_ICONS } from './PlaceNav';
 
-/** Where to look first: what is wrong, what changed, and which killers share which groups. */
+/** Where to start: what can be done here, what is wrong, what changed, and which killers share which groups. */
 export function OverviewTab(): React.JSX.Element {
   const { t } = useI18n();
-  const { go, editing } = usePreview();
+  const { go, editing, editBlocker, trial } = usePreview();
   return (
     <div className="space-y-4">
       <SourceError />
-      <div className="grid gap-4 lg:grid-cols-2">
+      {editing ? (
+        <Panel title={t('studio.overview.tasks')} icon={FilePenLine} description={t('studio.overview.tasksNote')}>
+          <PlaceCards />
+        </Panel>
+      ) : (
+        !trial &&
+        !editBlocker && (
+          <Notice>
+            <p>{t('studio.overview.readOnly')}</p>
+            <Button tone="info" icon={FilePenLine} onClick={() => go.select({ edit: 1, snapshot: undefined })}>
+              {t('studio.edit.start')}
+            </Button>
+          </Notice>
+        )
+      )}
+      <div className="grid gap-4 xl:grid-cols-2">
         <Panel
-          title={t('studio.overview.health')}
+          title={t('studio.place.health')}
           icon={Activity}
           actions={<Button onClick={() => go.tab('health')}>{t('studio.overview.openHealth')}</Button>}
         >
           <HealthSummary />
         </Panel>
         <Panel
-          title={t('studio.overview.changes')}
+          title={t('studio.place.changes')}
           icon={GitCompare}
           actions={<Button onClick={() => go.tab('changes')}>{t('studio.overview.openChanges')}</Button>}
         >
           <ChangeSummary />
         </Panel>
       </div>
-      {editing && (
-        <>
-          <Panel title={t('studio.edit.generalHeading')} icon={ScrollText} description={t('studio.edit.generalNote')}>
-            <NotesEditor scope={{ kind: 'general' }} />
-            <ScopeRulesEditor scope={{ kind: 'general' }} />
-          </Panel>
-          <Panel title={t('studio.edit.poolHeading')} icon={Library} description={t('studio.edit.poolNote')}>
-            <PoolEditor />
-          </Panel>
-        </>
-      )}
       <Panel title={t('studio.overview.membership')} icon={Layers} description={t('studio.overview.membershipNote')}>
         <Membership />
       </Panel>
     </div>
+  );
+}
+
+/** The places where rules are set, each with what it is for and how much it holds now. */
+function PlaceCards(): React.JSX.Element {
+  const { t } = useI18n();
+  const { go, ruleset } = usePreview();
+  const facts: Partial<Record<PreviewTab, string>> = {
+    general: t('studio.card.banned', { count: RULE_CATEGORIES.reduce((sum, category) => sum + ruleset.baseline.rules[category].banned.length, 0) }),
+    killers: t('studio.killerCount', { count: Object.values(ruleset.killers).filter(({ status }) => status === 'allowed').length }),
+    groups: t('studio.overview.groupCount', { count: ruleset.groups.length }),
+  };
+  const [{ places }] = PLACE_GROUPS;
+  return (
+    <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      {places.map((place) => {
+        const Icon = PLACE_ICONS[place];
+        return (
+          <li key={place}>
+            <button
+              type="button"
+              onClick={() => go.tab(place)}
+              className="flex h-full w-full items-start gap-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-left transition hover:border-sky-500/60 hover:bg-sky-950/20"
+            >
+              <Icon className="mt-0.5 h-5 w-5 shrink-0 text-sky-300" aria-hidden="true" />
+              <span className="min-w-0 flex-1 space-y-1">
+                <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span className="text-sm font-bold text-slate-100">{t(`studio.place.${place}`)}</span>
+                  {facts[place] && <span className="text-xs text-slate-400">{facts[place]}</span>}
+                </span>
+                <span className="block text-xs leading-relaxed text-slate-400">{t(`studio.place.${place}.note`)}</span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

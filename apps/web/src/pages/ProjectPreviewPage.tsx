@@ -1,28 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog } from '@rbd/catalog';
-import { type CompareTarget, lockCatalog } from '@rbd/core';
+import { lockCatalog } from '@rbd/core';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import {
-  Activity,
-  AlertTriangle,
-  ArrowLeft,
-  Backpack,
-  CheckCircle2,
-  Eye,
-  FilePenLine,
-  GitCompare,
-  GitCompareArrows,
-  Layers,
-  LayoutDashboard,
-  Lock,
-  OctagonAlert,
-  RefreshCw,
-  Skull,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Eye, FilePenLine, GitCompare, Lock, OctagonAlert, RefreshCw } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
 import { HotfixSummary } from '../components/Hotfix';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { againstKiller, BuildTester, createTestBuild, type TestBuild } from '../components/preview/BuildTester';
+import { BuildTab } from '../components/preview/BuildTab';
 import { ChangesTab } from '../components/preview/ChangesTab';
 import { CompareTab } from '../components/preview/CompareTab';
 import {
@@ -30,6 +15,7 @@ import {
   type PreviewContextValue,
   type PreviewEditing,
   type PreviewNavigation,
+  previewNavigation,
   usePreview,
   usePreviewModel,
 } from '../components/preview/context';
@@ -37,14 +23,17 @@ import { DisplaySettings } from '../components/preview/DisplaySettings';
 import { EditBar, EditBlocked } from '../components/preview/edit/EditBar';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { EquipmentTab } from '../components/preview/EquipmentTab';
+import { GeneralTab } from '../components/preview/GeneralTab';
 import { GroupsTab } from '../components/preview/GroupsTab';
 import { HealthTab } from '../components/preview/HealthTab';
 import { KillersTab } from '../components/preview/KillersTab';
 import { OverviewTab } from '../components/preview/OverviewTab';
-import { Segmented, selectClass } from '../components/preview/parts';
+import { Segmented } from '../components/preview/parts';
+import { PlaceButton, PlaceSidebar, PlaceTrail } from '../components/preview/PlaceNav';
+import { PoolTab } from '../components/preview/PoolTab';
 import { StatusBadge } from '../components/RuleChecks';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
-import { Badge, Button, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
+import { Badge, Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
 import { compareProject, getProject, getProjectPreview } from '../lib/api';
 import { DEFAULT_KILLER_SLUG, defaultKillerSlug, replaceDefaultKiller } from '../lib/buildState';
@@ -53,22 +42,16 @@ import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { usePreviewDisplay } from '../lib/previewDisplay';
 import {
-  COMPARE_BASES,
+  compareFromTarget,
   type CompareSelection,
-  entityPlace,
   GENERAL_ONLY,
   isSameVersion,
   liveHotfixes,
   loadSameVersion,
   parsePreviewSearch,
   pickCompareBase,
-  PREVIEW_BASES,
   type PreviewBase,
-  PREVIEW_TABS,
-  type PreviewSearch,
-  type PreviewTab,
   pruneCompareSelection,
-  targetKey,
 } from '../lib/projectPreview';
 import { isExplanationOnly, summarizeImpact } from '../lib/changeImpact';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
@@ -279,27 +262,20 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   // The browser keeps the draft, so leaving is safe unless it refused to.
   useLeaveGuard({ pending, unsaved: dirty && !kept, unsavedNote: t('studio.edit.leaveNote') });
 
-  const go: PreviewNavigation = useMemo(() => {
-    const update = (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean }) =>
-      void navigate({
-        to: '/workspace/$projectId/preview',
-        params: { projectId },
-        search: (previous: Record<string, unknown>) => ({ ...parsePreviewSearch(previous), ...next }),
-        ...options,
-      });
-    const open = (next: Partial<PreviewSearch>) => update(next, { replace: false, resetScroll: true });
-    return {
-      tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
-      killer: (killer) => open({ tab: 'killers', killer }),
-      group: (group) => open({ tab: 'groups', group }),
-      entity: (category, entity) => open(entityPlace(category, entity)),
-      compareFrom: (target: CompareTarget) => {
-        setSelection(({ targets }) => ({ base: target, targets: targets.filter((other) => targetKey(other) !== targetKey(target)) }));
-        open({ tab: 'compare' });
-      },
-      select: (next) => update(next, { replace: true, resetScroll: false }),
-    };
-  }, [navigate, projectId]);
+  const go: PreviewNavigation = useMemo(
+    () =>
+      previewNavigation(
+        (next, options) =>
+          void navigate({
+            to: '/workspace/$projectId/preview',
+            params: { projectId },
+            search: (previous: Record<string, unknown>) => ({ ...parsePreviewSearch(previous), ...next }),
+            ...options,
+          }),
+        (target) => setSelection((current) => compareFromTarget(current, target)),
+      ),
+    [navigate, projectId],
+  );
 
   if (!loaded) {
     return failure ? (
@@ -396,14 +372,37 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
   const tab = search.tab ?? 'overview';
   const root = useRef<HTMLDivElement>(null);
   useModeScroll(root, search);
+  // Another place starts from its top: where the last one was scrolled to means nothing in it. Nor is
+  // the place in view while what stands above the page, such as the guide for visitors, fills the screen.
+  const shownTab = useRef(tab);
+  useLayoutEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    const element = root.current;
+    if (!element) return;
+    const { top } = element.getBoundingClientRect();
+    if (top < parseFloat(getComputedStyle(element).scrollMarginTop) || top > window.innerHeight / 4) element.scrollIntoView({ block: 'start' });
+  }, [tab]);
+  // The menu stays in view below the header, whose height depends on what it holds.
+  const header = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const measure = () => root.current?.style.setProperty('--preview-header', `${element.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   // The player view opens on what was just edited, as long as the author has not moved on.
   const recent = useRef<RecentEdit | null>(null);
   recent.current = followEdits(recent.current, model.editing?.steps, authorPlace(search), search.mode === 'player');
   const edited = recent.current?.current ? editedEntry(recent.current.step?.operations) : null;
+  const bases = compareBases ?? input.preview.availableCompareBases;
   return (
     <PreviewContext.Provider value={model}>
       <div ref={root} className="scroll-mt-24 space-y-4 md:scroll-mt-16" style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
-        <PreviewHeader loading={loading} onRefresh={onRefresh} compareBases={compareBases ?? input.preview.availableCompareBases} />
+        <PreviewHeader ref={header} loading={loading} onRefresh={onRefresh} />
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
         {search.mode === 'player' ? (
@@ -415,19 +414,24 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
             onBuild={onBuild}
           />
         ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <TabBar tab={tab} />
-              <DisplaySettings />
+          <div className="grid items-start gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+            <PlaceSidebar />
+            <div className="min-w-0 space-y-4">
+              <div className="flex justify-end">
+                <DisplaySettings />
+              </div>
+              {tab === 'overview' && <OverviewTab />}
+              {tab === 'general' && <GeneralTab />}
+              {tab === 'killers' && <KillersTab />}
+              {tab === 'groups' && <GroupsTab />}
+              {tab === 'equipment' && <EquipmentTab />}
+              {tab === 'pool' && <PoolTab />}
+              {tab === 'health' && <HealthTab />}
+              {tab === 'changes' && <ChangesTab bases={bases} />}
+              {tab === 'build' && <BuildTab build={build} onBuild={onBuild} />}
+              {tab === 'compare' && <CompareTab selection={kept} onSelection={onSelection} />}
             </div>
-            {tab === 'overview' && <OverviewTab />}
-            {tab === 'health' && <HealthTab />}
-            {tab === 'groups' && <GroupsTab />}
-            {tab === 'compare' && <CompareTab selection={kept} onSelection={onSelection} />}
-            {tab === 'killers' && <KillersTab build={build} onBuild={onBuild} />}
-            {tab === 'equipment' && <EquipmentTab />}
-            {tab === 'changes' && <ChangesTab />}
-          </>
+          </div>
         )}
         {editBar}
       </div>
@@ -456,21 +460,21 @@ function TrialBackLink(): React.JSX.Element {
 }
 
 function PreviewHeader({
+  ref,
   loading,
   onRefresh,
-  compareBases,
 }: {
+  ref: React.Ref<HTMLElement>;
   loading: boolean;
   onRefresh: () => void;
-  compareBases: readonly PreviewBase[];
 }): React.JSX.Element {
   const { t } = useI18n();
-  const { project, preview, search, base, go, editing, editBlocker: blocker, trial } = usePreview();
+  const { project, preview, search, go, editing, editBlocker: blocker, trial } = usePreview();
   const { snapshot, isLatest, sourceSnapshot } = preview;
   const author = search.mode !== 'player';
   // Below the site's own header, which is 3.5rem high.
   return (
-    <header className="z-30 space-y-2.5 rounded-2xl border border-slate-800 bg-[#111623]/95 p-3 shadow-lg shadow-black/30 backdrop-blur-md md:sticky md:top-14 sm:px-4">
+    <header ref={ref} className="z-30 space-y-2.5 rounded-2xl border border-slate-800 bg-[#111623]/95 p-3 shadow-lg shadow-black/30 backdrop-blur-md md:sticky md:top-14 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {trial ? <TrialBackLink /> : <BackLink projectId={project.id} />}
         <h1 className="min-w-0 break-words text-base font-bold text-slate-100">{project.name}</h1>
@@ -508,54 +512,44 @@ function PreviewHeader({
             value={author ? 'author' : 'player'}
             onChange={(mode) => go.select({ mode: mode === 'player' ? 'player' : undefined })}
             options={[
-              { value: 'author', label: t('studio.mode.author') },
+              { value: 'author', label: t(editing ? 'studio.mode.edit' : 'studio.mode.author') },
               { value: 'player', label: t('studio.mode.player') },
             ]}
           />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {!trial && (
-          <>
-            <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
-              {t('common.refresh')}
-            </Button>
-            <Button
-              tone={editing ? 'primary' : 'info'}
-              icon={blocker ? Lock : FilePenLine}
-              aria-pressed={editing !== null}
-              disabled={blocker !== null}
-              title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
-              onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
-            >
-              {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
-            </Button>
-          </>
-        )}
-        {author && (
-          <>
-            {!trial && (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-400">
-                {t('studio.base')}
-                <select
-                  value={base ?? ''}
-                  disabled={compareBases.length === 0}
-                  onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
-                  className={`${selectClass} py-1.5 disabled:opacity-50`}
-                >
-                  {!base && <option value="">{t('common.none')}</option>}
-                  {(compareBases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
-                    <option key={option} value={option} disabled={!compareBases.includes(option)}>
-                      {t(`workspace.snapshot.${option}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <StatusBadges />
-          </>
-        )}
-      </div>
+      {(author || !trial) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {!trial && (
+            <>
+              <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
+                {t('common.refresh')}
+              </Button>
+              <Button
+                tone={editing ? 'primary' : 'info'}
+                icon={blocker ? Lock : FilePenLine}
+                aria-pressed={editing !== null}
+                disabled={blocker !== null}
+                title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
+                onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
+              >
+                {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
+              </Button>
+            </>
+          )}
+          {author && (
+            <>
+              {/* Where the author is: the menu itself on a narrow screen, which has no room for it beside the content. */}
+              <PlaceButton />
+              <PlaceTrail className="hidden lg:flex" />
+              {/* Beside the content, the menu says the same. */}
+              <span className="flex flex-wrap items-center gap-2 lg:hidden">
+                <StatusBadges />
+              </span>
+            </>
+          )}
+        </div>
+      )}
     </header>
   );
 }
@@ -610,42 +604,6 @@ function StatusBadges(): React.JSX.Element {
         </button>
       )}
     </>
-  );
-}
-
-const TAB_ICONS: Record<PreviewTab, typeof Eye> = {
-  overview: LayoutDashboard,
-  health: Activity,
-  groups: Layers,
-  compare: GitCompareArrows,
-  killers: Skull,
-  equipment: Backpack,
-  changes: GitCompare,
-};
-
-function TabBar({ tab }: { tab: PreviewTab }): React.JSX.Element {
-  const { t } = useI18n();
-  const { go } = usePreview();
-  return (
-    <nav aria-label={t('studio.tabs')} className="flex max-w-full gap-1.5 overflow-x-auto">
-      {PREVIEW_TABS.map((id) => {
-        const Icon = TAB_ICONS[id];
-        return (
-          <button
-            key={id}
-            type="button"
-            aria-current={id === tab ? 'page' : undefined}
-            onClick={() => go.select({ tab: id === 'overview' ? undefined : id })}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              id === tab ? SELECTED_TAB : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {t(`studio.tab.${id}`)}
-          </button>
-        );
-      })}
-    </nav>
   );
 }
 
