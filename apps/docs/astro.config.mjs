@@ -46,7 +46,10 @@ export default defineConfig({
       locales: LOCALES,
       sidebar: ['index', ...SIDEBAR],
       customCss: ['./src/styles/theme.css'],
-      components: { ThemeProvider: './src/components/ThemeProvider.astro' },
+      components: {
+        ThemeProvider: './src/components/ThemeProvider.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
+      },
       favicon: '/favicon.svg',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/shenapse/ready-by-daylight' },

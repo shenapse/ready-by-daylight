@@ -15,6 +15,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { docsUrl } from '../lib/site';
+import { DocsLink } from './DocsLink';
 import { LoginTerms } from './SiteFooter';
 
 const FILE_TREE = `my-league/
@@ -165,7 +167,7 @@ export function OrganizerGuide(): React.JSX.Element {
           </Link>
           {/* A separate static site (apps/docs), so not a router link. */}
           <a
-            href={locale === 'ja' ? '/docs/ja/' : '/docs/'}
+            href={docsUrl('', locale)}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline decoration-dotted hover:text-white"
           >
             <BookOpen className="h-3.5 w-3.5" />
@@ -223,6 +225,9 @@ export function OrganizerGuide(): React.JSX.Element {
             </span>
           </SectionHeading>
           <p className="text-sm leading-relaxed text-slate-300">{t('organizerGuide.llmBody')}</p>
+          <div className="mt-3">
+            <DocsLink page="guides/llm-authoring/" label={t('docs.llmLink')} />
+          </div>
         </section>
       </div>
 

@@ -50,6 +50,7 @@ import type {
 } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { Diagnostics } from './Diagnostics';
+import { DocsLink } from './DocsLink';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
@@ -181,7 +182,12 @@ export function ProjectGitHubPanel({
 
   return (
     <div className="space-y-4">
-      <Panel title={t('organizer.github.heading')} icon={GitBranch} description={t('organizer.github.description')}>
+      <Panel
+        title={t('organizer.github.heading')}
+        icon={GitBranch}
+        description={t('organizer.github.description')}
+        actions={<DocsLink page="guides/workflows/" label={t('docs.workflowsLink')} />}
+      >
         {!status.configured && <Notice tone="warning">{t('organizer.github.notConfigured')}</Notice>}
         {blocked && (
           <Notice tone="warning" title={t('organizer.github.personalRequirements')}>

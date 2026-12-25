@@ -7,6 +7,7 @@ import { useApp } from '../../lib/context';
 import { DEMO_EXAMPLE } from '../../lib/demoSandbox';
 import type { PreviewSearch } from '../../lib/projectPreview';
 import type { TrialOrigin } from '../../lib/trial';
+import { DocsLink } from '../DocsLink';
 import { Button, Panel, ZipButton } from '../ui';
 
 const STEPS: readonly { key: 'edit' | 'player' | 'changes'; go: Partial<PreviewSearch> }[] = [
@@ -69,11 +70,12 @@ export function TrialGuide({
           </li>
         ))}
       </ol>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <ZipButton tone="plain" icon={Upload} label={t('try.open')} onFile={onOpen} />
         <Button icon={RotateCcw} onClick={onRestart}>
           {t('try.restart')}
         </Button>
+        <DocsLink page="concepts/mental-model/" label={t('docs.mentalModelLink')} className="ml-auto" />
       </div>
     </Panel>
   );

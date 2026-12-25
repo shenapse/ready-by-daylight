@@ -35,6 +35,7 @@ import {
 import { AccountPanel } from '../components/AccountPanel';
 import { ChangelogEditor } from '../components/ChangelogEditor';
 import { Diagnostics } from '../components/Diagnostics';
+import { DocsLink } from '../components/DocsLink';
 import {
   DiscordEligibilityPanel,
   EligibilityReasons,
@@ -1291,9 +1292,12 @@ export function OrganizerPage(): React.JSX.Element {
                 <div className="grid gap-5 lg:grid-cols-12">
                   <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-5 lg:col-span-7">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-base font-bold text-slate-100">
-                        {t('organizer.visibility.heading')}
-                      </h2>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h2 className="text-base font-bold text-slate-100">
+                          {t('organizer.visibility.heading')}
+                        </h2>
+                        <DocsLink page="guides/visibility/" label={t('docs.visibilityLink')} />
+                      </div>
                       <select
                         value={visRulesetSlug}
                         onChange={(e) => setVisRulesetSlug(e.target.value)}

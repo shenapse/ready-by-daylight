@@ -23,6 +23,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
+import { DocsLink } from '../components/DocsLink';
 import { EligibilityReasons, ReconfirmButton } from '../components/DiscordEligibilityPanel';
 import { HotfixSummary } from '../components/Hotfix';
 import { LoginPrompt } from '../components/LoginPrompt';
@@ -359,24 +360,27 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
         icon={FileStack}
         description={t(project.management === 'github' ? 'workspace.files.githubNote' : 'workspace.files.rbdNote')}
         actions={
-          project.management === 'rbd' && (
-            <ZipButton
-              label={t('workspace.uploadZip')}
-              icon={Upload}
-              busy={busy === 'write'}
-              disabled={busy !== null || !writable}
-              onFile={(file) =>
-                void run(
-                  'write',
-                  async () => {
-                    const files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
-                    onProject(await uploadProject(project.id, { files, expectedRevision: project.revision }));
-                  },
-                  { success: t('workspace.uploaded'), onError: onConflict },
-                )
-              }
-            />
-          )
+          <div className="flex flex-wrap items-center gap-3">
+            <DocsLink page="schema/overview/" label={t('docs.schemaLink')} />
+            {project.management === 'rbd' && (
+              <ZipButton
+                label={t('workspace.uploadZip')}
+                icon={Upload}
+                busy={busy === 'write'}
+                disabled={busy !== null || !writable}
+                onFile={(file) =>
+                  void run(
+                    'write',
+                    async () => {
+                      const files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
+                      onProject(await uploadProject(project.id, { files, expectedRevision: project.revision }));
+                    },
+                    { success: t('workspace.uploaded'), onError: onConflict },
+                  )
+                }
+              />
+            )}
+          </div>
         }
       >
         {project.source && !project.source.valid && (

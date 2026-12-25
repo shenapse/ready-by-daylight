@@ -1,0 +1,38 @@
+---
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+
+const isJa = Astro.locals.starlightRoute?.locale === 'ja';
+const label = isJa ? 'ルール作成へ戻る' : 'Back to Authoring';
+---
+
+<a href="/organizer" class="rbd-app-link">
+  <span aria-hidden="true">←</span>
+  <span>{label}</span>
+</a>
+<Default><slot /></Default>
+
+<style>
+  .rbd-app-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.65rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--sl-color-gray-5);
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-gray-1);
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      border-color 150ms ease,
+      color 150ms ease;
+  }
+
+  .rbd-app-link:hover {
+    border-color: var(--sl-color-accent);
+    color: var(--sl-color-white);
+  }
+</style>

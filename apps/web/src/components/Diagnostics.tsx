@@ -2,10 +2,11 @@ import React from 'react';
 import type { DiagnosticCode, ValidationDiagnostic } from '@rbd/core';
 import { ExternalLink } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { docsUrl } from '../lib/site';
 
 /** Deep link to the documentation entry for a compiler/validator diagnostic code. */
 export const diagnosticDocUrl = (code: DiagnosticCode, locale?: string): string =>
-  `${locale === 'ja' ? '/docs/ja' : '/docs'}/reference/diagnostics/#${code}`;
+  docsUrl(`reference/diagnostics/#${code}`, locale);
 
 /** Monospace badge linking directly to the documentation for a diagnostic code. */
 export function DiagnosticCodeLink({

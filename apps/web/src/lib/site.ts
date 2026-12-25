@@ -11,3 +11,13 @@ export const OPERATOR_NAME = 'shenapse';
 
 /** Operator's Discord contact for private inquiries (moderation appeals, privacy requests). */
 export const OPERATOR_DISCORD = 'TODO: @operator-discord-handle';
+
+/**
+ * Builds a URL into the static documentation site (`apps/docs`, served at `/docs/`).
+ * Pass a path relative to the docs root, e.g. `''`, `'schema/overview/'`, or `'reference/diagnostics/#unknown_slug'`.
+ */
+export function docsUrl(page = '', locale?: string): string {
+  const base = locale === 'ja' ? '/docs/ja/' : '/docs/';
+  const normalized = page.replace(/^\/+/, '');
+  return normalized ? `${base}${normalized}` : base;
+}

@@ -9,6 +9,7 @@ import type { HotfixResolution, ProjectDetail, ProjectReview, PublishTarget } fr
 import { useAction } from '../lib/useAction';
 import { ChangelogEditor } from './ChangelogEditor';
 import { Diagnostics } from './Diagnostics';
+import { DocsLink } from './DocsLink';
 import { HotfixResolutionChoice } from './Hotfix';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
@@ -161,7 +162,12 @@ export function ProjectPublishPanel({
   };
 
   return (
-    <Panel title={t('workspace.publish.heading')} icon={Send} description={t('workspace.publish.description')}>
+    <Panel
+      title={t('workspace.publish.heading')}
+      icon={Send}
+      description={t('workspace.publish.description')}
+      actions={<DocsLink page="guides/workflows/" label={t('docs.workflowsLink')} />}
+    >
       {project.owner.kind === 'personal' && (
         <label className="block text-xs font-semibold text-slate-400">
           {t('workspace.publish.target')}
