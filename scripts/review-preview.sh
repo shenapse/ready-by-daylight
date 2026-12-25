@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# Build the current checkout and serve it at a public HTTPS URL while it runs, for review on a phone.
-# The URL is posted to a Discord webhook. Stop with Ctrl-C (or close the terminal).
+# Build the current checkout and serve it behind Cloudflare Access while it runs, for review on a
+# phone. The URL is posted to a Discord webhook. Stop with Ctrl-C (or close the terminal).
 #
 #   scripts/review-preview.sh         build and serve (asks for the webhook URL the first time)
 #   scripts/review-preview.sh setup   save another Discord webhook URL
 #
-# The URL is a temporary one from trycloudflare.com, which Cloudflare limits per address. For a fixed
-# one on a domain of your own, create a remotely managed tunnel whose ingress sends a hostname to
-# http://127.0.0.1:4190, point a proxied CNAME at <tunnel id>.cfargotunnel.com, and save the two
-# files below (`cf tunnels` and `cf dns records` do all of it):
+# The URL is a fixed hostname on a domain of your own. Once, on Cloudflare:
+#   1. Create a remotely managed tunnel whose ingress sends the hostname to http://127.0.0.1:4190,
+#      and point a proxied CNAME at <tunnel id>.cfargotunnel.com.
+#   2. In Zero Trust, add GitHub as a login method, and a self-hosted Access application for the
+#      hostname that allows only your GitHub account's email.
+#   3. In the tunnel's ingress rule, require Access (originRequest.access with the team name and the
+#      application's audience tag), so that the tunnel rejects requests if the application is gone.
+# Then save these two files:
 #   ~/.config/ready-by-daylight/review-host    the hostname
 #   ~/.config/ready-by-daylight/tunnel-token   the tunnel's token (a secret)
+#
+# The script stops if the hostname does not ask for an Access login. REVIEW_PUBLIC=1 uses a temporary
+# URL from trycloudflare.com instead, which anyone who has it can open.
 #
 # The Worker (API and built site) runs locally, on data of its own in apps/api/.wrangler/review,
 # with the sample league published. Turnstile uses Cloudflare's test keys, and Discord login does
 # not work at the review URL. REVIEW_DEV_LOGIN=1 turns on the development login; then anyone who
-# has the URL can sign in, as any role.
+# can open the URL can sign in, as any role.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -58,7 +65,9 @@ fi
 [[ -x "$cloudflared" ]] || die "cloudflared が見つかりません。インストールしてください。"
 
 host=""
-if [[ -s "$host_file" && -s "$token_file" ]]; then
+if [[ "${REVIEW_PUBLIC:-}" != 1 ]]; then
+  [[ -s "$host_file" && -s "$token_file" ]] ||
+    die "Cloudflare Access を通す固定URLが未設定です(設定方法はこのスクリプトの先頭)。誰でも開ける一時URLを使う場合は REVIEW_PUBLIC=1 を指定してください。"
   host="$(<"$host_file")"
   # The tunnel's ingress names the port.
   [[ "$PORT" == 4190 ]] || die "固定URL($host)を使う場合、PORT は変更できません。"
@@ -117,6 +126,10 @@ if [[ -n "$host" ]]; then
     sleep 1
   done
   [[ -n "$url" ]] || { cat "$log" >&2; die "トンネル($host)に接続できませんでした。"; }
+  # Access answers at Cloudflare's edge, before the Worker is up: without a login it must redirect.
+  login="$(curl -sS -m 10 -o /dev/null -w '%{redirect_url}' --doh-url https://1.1.1.1/dns-query "$url/api/health" || true)"
+  [[ "$login" =~ ^https://[a-z0-9-]+\.cloudflareaccess\.com/ ]] ||
+    die "$host が Cloudflare Access で保護されていることを確認できないため、中止します。"
 else
   for attempt in 1 2 3; do
     set -m
@@ -186,13 +199,18 @@ curl -fsS -m 30 -o /dev/null -X POST -H "Origin: $url" "http://127.0.0.1:$PORT/a
   echo "サンプルリーグを登録できませんでした。公開一覧は空になります。" >&2
 
 printf '\n\n  レビュー用URL(%s):\n\n  %s\n\n' "$revision" "$url"
-echo "  URLを知っていれば誰でもアクセスできます。終わったら Ctrl-C で停止してください。"
-[[ "$dev_login" == false ]] || echo "  開発ログインが有効です。URLを共有しないでください。"
+if [[ -n "$host" ]]; then
+  echo "  開くには GitHub でのログインが必要です(Cloudflare Access)。終わったら Ctrl-C で停止してください。"
+else
+  echo "  URLを知っていれば誰でもアクセスできます。終わったら Ctrl-C で停止してください。"
+fi
+[[ "$dev_login" == false ]] || echo "  開発ログインが有効です。URLを開ける人は、どの役割でもログインできます。"
 
 # Post the URL to Discord, so it can be opened from the phone's notification.
 if [[ -s "$webhook_file" ]]; then
   # A new hostname takes a while to resolve, and a phone that asks too early may cache the failure.
   # DNS over HTTPS keeps this machine's own resolver from doing the same while we wait.
+  # Behind Access this gets the login redirect, which also shows that the hostname resolves.
   for _ in $(seq 30); do
     curl -fsS -m 5 -o /dev/null --doh-url https://1.1.1.1/dns-query "$url/api/health" 2>/dev/null && break
     sleep 2
