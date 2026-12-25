@@ -9,4 +9,5 @@ export { MUTATIONS, type MutationType, runMutation } from './mutations.js';
 export * from './names.js';
 export * from './protocol.js';
 export * from './queries.js';
+export { SCHEMA_REFERENCE } from './reference.js';
 export * from './workspace.js';

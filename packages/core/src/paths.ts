@@ -55,6 +55,9 @@ export function parseChangelogPath(path: string): { version: string; locale?: st
   return version ? { version, locale } : { version: name };
 }
 
+export const changelogPath = (version: string, locale?: string): string =>
+  `changelog/${version}${locale ? `.${locale}` : ''}.md`;
+
 /** Returns a copy of `files` keyed by normalized paths. Throws on unsafe paths. */
 export function normalizeFileMap(files: BalancingFileMap): BalancingFileMap {
   const result: BalancingFileMap = {};

@@ -1,10 +1,17 @@
 import {
   findClosestEntitySlugs,
+  type GameCatalog,
   getCatalog,
+  type CatalogSearchOptions,
+  ENTITY_CATEGORIES,
+  ITEM_TYPES,
+  OFFERING_CATEGORIES,
   resolveLocalizedText,
+  searchCatalog,
   SUPPORTED_GAME_LOCALES,
 } from '@rbd/catalog';
 import {
+  catalogOfFiles,
   compiledPoolMapList,
   type BuildLoadout,
   type BuildValidationResult,
@@ -15,6 +22,7 @@ import {
   type EffectiveRules,
   type ExportTextOptions,
   exportRulesetText,
+  knownCatalogVersions,
   POOL_CATEGORIES,
   reviewPublication,
   RULE_CATEGORIES,
@@ -147,6 +155,10 @@ export function workspaceStatus(snapshot: WorkspaceSnapshot) {
     warningCount,
     usingLastGood: isUsingLastGood(snapshot),
     files: Object.keys(files),
+    /** What the files are locked to, or the newest one while they name none that is known. */
+    catalogVersion: catalogOfFiles(files).version,
+    /** What mutate_catalog_version accepts, oldest first. */
+    catalogVersions: knownCatalogVersions(getCatalog()),
     ruleset: ruleset && {
       slug: ruleset.slug,
       name: ruleset.name,
@@ -199,15 +211,73 @@ export interface ExplainedCategory {
   groups?: ExplainedGroup[];
 }
 
-export function requireKillerSlug(killerSlug: string): void {
-  if (Object.hasOwn(getCatalog().killers, killerSlug)) return;
-  const suggestions = findClosestEntitySlugs(killerSlug, 'killer', 3);
-  throw new SandboxError(
+const unknownSlug = (slug: string, what: string, suggestions: string[], details: object = {}) =>
+  new SandboxError(
     404,
     'unknown_slug',
-    `"${killerSlug}" is not a known killer.${suggestions[0] ? ` Did you mean "${suggestions[0]}"?` : ''}`,
-    { suggestions },
+    `"${slug}" is not a known ${what}.${suggestions[0] ? ` Did you mean "${suggestions[0]}"?` : ''}`,
+    { suggestions, ...details },
   );
+
+export function requireKillerSlug(killerSlug: string, catalog: GameCatalog = getCatalog()): void {
+  if (Object.hasOwn(catalog.killers, killerSlug)) return;
+  throw unknownSlug(killerSlug, 'killer', findClosestEntitySlugs(killerSlug, 'killer', 3, catalog));
+}
+
+/** Refuses filters that name nothing in the catalog, whose empty answer would look like a result. */
+function requireFilterSlugs(
+  catalog: GameCatalog,
+  { killerSlug, ownerSlug, chapterSlug, realmSlug }: Pick<CatalogSearchOptions, 'killerSlug' | 'ownerSlug' | 'chapterSlug' | 'realmSlug'>,
+): void {
+  if (killerSlug !== undefined) requireKillerSlug(killerSlug, catalog);
+  if (ownerSlug !== undefined && !Object.hasOwn(catalog.killers, ownerSlug) && !Object.hasOwn(catalog.survivors, ownerSlug)) {
+    const suggestions = searchCatalog(ownerSlug, { category: ['killer', 'survivor'], limit: 3, catalog });
+    throw unknownSlug(ownerSlug, 'killer or survivor', suggestions.map(({ slug }) => slug));
+  }
+  if (chapterSlug !== undefined && !Object.hasOwn(catalog.chapters, chapterSlug)) {
+    throw unknownSlug(chapterSlug, 'chapter', findClosestEntitySlugs(chapterSlug, 'chapter', 3, catalog));
+  }
+  const realms = new Set(Object.values(catalog.maps).map((map) => map.realmSlug));
+  if (realmSlug !== undefined && !realms.has(realmSlug)) {
+    throw unknownSlug(realmSlug, 'realm', [], { realms: [...realms] });
+  }
+}
+
+export const catalogSearchSchema = z.strictObject({
+  query: z.string(),
+  category: z.enum(ENTITY_CATEGORIES).optional(),
+  role: z.enum(['survivor', 'killer']).optional(),
+  killerSlug: z.string().optional().describe('Only power add-ons of this killer.'),
+  itemType: z.enum(ITEM_TYPES).optional(),
+  ownerSlug: z.string().optional().describe('Only the perks of this killer or survivor.'),
+  offeringCategory: z.enum(OFFERING_CATEGORIES).optional().describe('Only offerings of this kind.'),
+  chapterSlug: z.string().optional().describe('Only content released with this chapter.'),
+  realmSlug: z.string().optional().describe('Only maps of this realm, such as "macmillan_estate".'),
+  locale: localeSchema,
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('10 by default, or 200 when an empty query lists the chapters.'),
+});
+
+/** Searches the catalog version the workspace is locked to: what its files may name. */
+export function searchWorkspaceCatalog(
+  { files }: WorkspaceSnapshot,
+  { query, limit, ...filters }: z.output<typeof catalogSearchSchema>,
+) {
+  const catalog = catalogOfFiles(files);
+  requireFilterSlugs(catalog, filters);
+  const listing = query.trim() === '';
+  const results = searchCatalog(query, { ...filters, catalog, limit: Infinity });
+  return {
+    catalogVersion: catalog.version,
+    // For a search this would count every distant guess.
+    ...(listing && { total: results.length }),
+    results: results.slice(0, limit ?? (listing && filters.category === 'chapter' ? 200 : 10)),
+  };
 }
 
 /**
@@ -221,7 +291,8 @@ export function explainKiller(
   layout: 'groups' | 'entities' = 'groups',
 ) {
   const ruleset = effectiveRuleset(snapshot);
-  requireKillerSlug(killerSlug);
+  const catalog = catalogOfFiles(snapshot.files);
+  requireKillerSlug(killerSlug, catalog);
   const killer = ruleset.killers[killerSlug]!;
   const groups = ruleset.groups.filter(({ slug }) => killer.groupSlugs?.includes(slug));
   const wanted = entitySlugs?.length ? new Set(entitySlugs) : undefined;
@@ -281,7 +352,7 @@ export function explainKiller(
       .map((slug) => ({
         slug,
         message: 'Unknown, or not usable in matches with this killer and category',
-        suggestions: findClosestEntitySlugs(slug, undefined, 3).filter((other) => other !== slug),
+        suggestions: findClosestEntitySlugs(slug, undefined, 3, catalog).filter((other) => other !== slug),
       })),
   };
 }

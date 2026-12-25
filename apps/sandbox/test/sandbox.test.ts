@@ -234,6 +234,8 @@ describe('MCP', () => {
       'mutate_group_delete',
       'mutate_killer_groups',
       'mutate_catalog_version',
+      'mutate_manifest',
+      'mutate_changelog',
       'mutate_entity_rule',
       'mutate_rarity_ban',
       'mutate_rule_list',
@@ -261,6 +263,7 @@ describe('MCP', () => {
       'rbd://workspace/manifest',
       'rbd://workspace/diagnostics',
       'rbd://workspace/files',
+      'rbd://reference/schema',
     ]);
     const read = async (uri: string) => (await rpc('resources/read', { uri })).contents[0].text;
     expect(await read('rbd://workspace/manifest')).toBe(await onDisk('manifest.yaml'));

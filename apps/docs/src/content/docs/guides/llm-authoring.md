@@ -76,8 +76,8 @@ Both Remote MCP and local MCP expose the exact same tools and resources from `@r
 
 | Tool | Purpose |
 | --- | --- |
-| `catalog_search` | Find canonical slugs by name, slug, or nickname in any supported language (tolerates typos). Supports `category`, `role`, `killerSlug`, `itemType`, `locale`, `limit`. |
-| `workspace_status` | Overview of files, error/warning counts, pool cutoffs, `pool.mapList`, groups, and killer availability. |
+| `catalog_search` | Find canonical slugs by name, slug, nickname, abbreviation, or reading in any supported language (tolerates typos), within the workspace's locked catalog version. Supports `category`, `role`, `killerSlug`, `itemType`, `ownerSlug`, `offeringCategory`, `chapterSlug`, `realmSlug`, `locale`, `limit`. An empty query with `category: "chapter"` lists every chapter in release order with its `releaseDate`. |
+| `workspace_status` | Overview of files, error/warning counts, `catalogVersion` and the available `catalogVersions`, pool cutoffs, `pool.mapList`, groups, and killer availability. |
 | `workspace_validate` | Full list of compiler errors and warnings with file, line, column, and suggested fixes. |
 | `read_workspace_file` | Read the raw text (including comments) of a single workspace file. |
 | `explain_killer_rules` | Full effective rules for one killer (status, groups, maps, notes, team limits, combo bans, allowed/banned entries) with every applicable check and provenance reason. |
@@ -97,6 +97,8 @@ All `mutate_*` tools edit the YAML CST (`yaml.parseDocument`), **preserve YAML c
 | `mutate_group_delete` | Two-step group deletion: first call previews what will be removed without saving; call again with `confirm: true` only after the user agrees. |
 | `mutate_killer_groups` | Add or remove a killer from existing groups (automatically leaves groups exclusive with a newly added group). |
 | `mutate_catalog_version` | Update `manifest.yaml` `catalog_version` while preserving the existing pool selection. |
+| `mutate_manifest` | Change the ruleset's `name` or `description`. The slug and visibility settings cannot be changed over MCP. |
+| `mutate_changelog` | Create, change, or delete one language of a changelog entry (`changelog/<version>[.<locale>].md`). |
 | `mutate_entity_rule` | `ban` or `unban` specific slugs in one scope (`general`, `group`, or `killer`) and category. |
 | `mutate_rarity_ban` | Ban or unban entire add-on rarities (`killer_power_addons` or `survivor_item_addons`) in one scope. |
 | `mutate_rule_list` | Replace a category's list (`blacklist`, `whitelist`, or `null` to remove) in one scope while keeping exceptions on surviving entries. |
@@ -112,6 +114,7 @@ All `mutate_*` tools edit the YAML CST (`yaml.parseDocument`), **preserve YAML c
 - `rbd://workspace/manifest` — Raw `manifest.yaml` text.
 - `rbd://workspace/diagnostics` — Current errors and warnings (JSON).
 - `rbd://workspace/files` — JSON map of every workspace file keyed by relative path.
+- `rbd://reference/schema` — Markdown reference of the file layout, YAML schema, how rules and exceptions combine, and the remedy for every diagnostic code.
 
 ---
 

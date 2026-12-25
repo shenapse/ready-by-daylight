@@ -1,5 +1,6 @@
+import { getCatalog } from '@rbd/catalog';
 import { type BalancingFileMap, compileRuleset, createStarterWorkspace, diffCompiledRulesets, normalizeFileMap } from '@rbd/core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   changedPaths,
   formatRulesetDiff,
@@ -7,6 +8,7 @@ import {
   LOCAL_MCP_PROFILE,
   type McpServerProfile,
   type McpWorkspace,
+  SCHEMA_REFERENCE,
   type WorkspaceSnapshot,
 } from '../src/index.js';
 
@@ -183,6 +185,154 @@ describe('@rbd/mcp', () => {
       expect(await call('mutate_group_delete', { groupSlug: 's-tier', confirm: true })).toMatchObject({ ok: true, changedFiles: preview.wouldChange });
       expect(workspace.files()).not.toHaveProperty('groups/s-tier.yaml');
       expect(compileRuleset(workspace.files()).ruleset!.groups.map(({ slug }) => slug)).not.toContain('s-tier');
+    });
+  });
+
+  describe('catalog discovery', () => {
+    const catalog = getCatalog();
+    const versions = [...catalog.versions!];
+    afterEach(() => {
+      catalog.versions = [...versions];
+      delete catalog.perks.dead_hard!.catalogSince;
+    });
+
+    const open = (files = createStarterWorkspace({ slug: 'memo' })) => async (name: string, args: unknown) => {
+      const { result } = await rpc(memoryWorkspace(files), 'tools/call', { name, arguments: args });
+      return result.isError ? { error: JSON.parse(result.content[0].text) } : JSON.parse(result.content[0].text);
+    };
+
+    it('searches the catalog the workspace is locked to', async () => {
+      // As if this perk had come with the newest version.
+      catalog.versions = ['2026.1.1', ...versions];
+      catalog.perks.dead_hard!.catalogSince = catalog.version;
+      const starter = createStarterWorkspace({ slug: 'memo' });
+      const older = { ...starter, 'manifest.yaml': starter['manifest.yaml']!.replace(catalog.version, '2026.1.1') };
+      const slugs = async (files: BalancingFileMap) =>
+        (await open(files)('catalog_search', { query: 'dead hard', category: 'perk' })).results.map(({ slug }: { slug: string }) => slug);
+      expect((await slugs(starter))[0]).toBe('dead_hard');
+      expect(await slugs(older)).not.toContain('dead_hard');
+      expect(await open(older)('workspace_status', {})).toMatchObject({
+        catalogVersion: '2026.1.1',
+        catalogVersions: ['2026.1.1', ...versions],
+      });
+      // Files that cannot be read must not stop a search.
+      expect((await slugs({ ...starter, 'manifest.yaml': 'name: *nothing\n' }))[0]).toBe('dead_hard');
+
+      // Mutations also check slugs against the locked catalog, while catalog_version upgrades use the full catalog.
+      const workspace = memoryWorkspace(older);
+      const call = async (name: string, args: unknown) => {
+        const { result } = await rpc(workspace, 'tools/call', { name, arguments: args });
+        return result.isError ? { error: JSON.parse(result.content[0].text) } : JSON.parse(result.content[0].text);
+      };
+      expect(
+        await call('mutate_entity_rule', {
+          scope: { kind: 'general' },
+          category: 'survivor_perks',
+          action: 'ban',
+          slugs: ['dead_hard'],
+        }),
+      ).toMatchObject({ error: { error: 'unknown_slug' } });
+      expect(await call('mutate_catalog_version', { version: catalog.version })).toMatchObject({ ok: true });
+      expect(
+        await call('mutate_entity_rule', {
+          scope: { kind: 'general' },
+          category: 'survivor_perks',
+          action: 'ban',
+          slugs: ['dead_hard'],
+        }),
+      ).toMatchObject({ ok: true });
+    });
+
+    it('passes filters on and refuses those that name nothing', async () => {
+      const call = open();
+      const list = async (args: object) => (await call('catalog_search', { query: '', limit: 200, ...args })).results;
+      expect(await list({ ownerSlug: 'the_nurse' })).toContainEqual(expect.objectContaining({ slug: 'a_nurse_s_calling', ownerSlug: 'the_nurse' }));
+      expect(await list({ offeringCategory: 'mori' })).toContainEqual(expect.objectContaining({ slug: 'ebony_memento_mori', offeringCategory: 'mori' }));
+      expect(await list({ realmSlug: 'ormond', locale: 'ja' })).toContainEqual(expect.objectContaining({ category: 'map', realmName: 'オーモンド' }));
+      expect(await list({ chapterSlug: 'chapter_1', category: 'killer' })).toMatchObject([{ slug: 'the_nurse' }]);
+
+      expect(await call('catalog_search', { query: '', offeringCategory: 'nope' })).toHaveProperty('error');
+      expect(await call('catalog_search', { query: '', ownerSlug: 'wesker' })).toMatchObject({ error: { error: 'unknown_slug', suggestions: expect.arrayContaining(['the_mastermind']) } });
+      expect(await call('catalog_search', { query: '', chapterSlug: 'chapter_1x' })).toMatchObject({ error: { error: 'unknown_slug' } });
+      expect(await call('catalog_search', { query: '', realmSlug: 'x' })).toMatchObject({ error: { realms: expect.arrayContaining(['ormond']) } });
+    });
+
+    it('lists every chapter in order of release', async () => {
+      const { results, total } = await open()('catalog_search', { query: '', category: 'chapter' });
+      expect(results).toHaveLength(Object.keys(catalog.chapters).length);
+      expect(total).toBe(results.length);
+      expect(results[0]).toMatchObject({ slug: 'base_game', order: 0, releaseDate: '2016-06-14' });
+      expect((await open()('catalog_search', { query: '', category: 'perk' })).results).toHaveLength(10);
+    });
+  });
+
+  describe('manifest and changelog', () => {
+    const open = () => {
+      const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+      const call = async (name: string, args: unknown) => {
+        const { result } = await rpc(workspace, 'tools/call', { name, arguments: args });
+        return result.isError ? { error: result.content[0].text as string } : JSON.parse(result.content[0].text);
+      };
+      return { workspace, call };
+    };
+
+    it('changes how the ruleset is described, but neither its slug nor its visibility', async () => {
+      const { workspace, call } = open();
+      expect(await call('mutate_manifest', { name: { en: 'Cup', ja: '杯' }, description: 'For all' })).toMatchObject({ ok: true, changedFiles: ['manifest.yaml'] });
+      expect(compileRuleset(workspace.files()).ruleset).toMatchObject({ slug: 'memo', name: { en: 'Cup', ja: '杯' }, description: 'For all' });
+      expect(await call('mutate_manifest', { description: null })).toMatchObject({ ok: true });
+      expect(compileRuleset(workspace.files()).ruleset).toHaveProperty('description', undefined);
+
+      const before = workspace.files();
+      for (const refused of [{ slug: 'x' }, { allowDataDownload: true }, { visibility: { show_groups: true } }, { name: null }, { name: 'x'.repeat(101) }]) {
+        expect(await call('mutate_manifest', refused)).toHaveProperty('error');
+      }
+      expect(workspace.files()).toEqual(before);
+    });
+
+    it('writes, changes and deletes changelog entries', async () => {
+      const { workspace, call } = open();
+      const entry = { version: 'v1.0.0', locale: 'ja' };
+      const created = await call('mutate_changelog', { action: 'upsert', ...entry, date: '2026-12-25', title: '初版', body: '- SECRET-NOTE' });
+      expect(created).toMatchObject({ ok: true, changedFiles: ['changelog/v1.0.0.ja.md'] });
+      // The text is not repeated in the answer; reading it back marks it as organizer text.
+      expect(JSON.stringify(created)).not.toContain('SECRET-NOTE');
+      const read = await call('read_workspace_file', { path: 'changelog/v1.0.0.ja.md' });
+      expect(read.organizerText).toContain('SECRET-NOTE');
+      expect((await call('workspace_status', {})).ruleset.version).toBe('v1.0.0');
+
+      await call('mutate_changelog', { action: 'upsert', ...entry, title: null });
+      expect(compileRuleset(workspace.files()).ruleset!.changelog[0]).toMatchObject({ date: '2026-12-25', title: undefined, body: { ja: '- SECRET-NOTE' } });
+      expect(await call('mutate_changelog', { action: 'upsert', version: '../evil', body: 'x' })).toHaveProperty('error');
+      expect(await call('mutate_changelog', { action: 'upsert', version: 'v2', locale: 'xx', body: 'x' })).toHaveProperty('error');
+      expect(await call('mutate_changelog', { action: 'delete', ...entry })).toMatchObject({ ok: true, changedFiles: ['changelog/v1.0.0.ja.md'] });
+      expect(workspace.files()).not.toHaveProperty(['changelog/v1.0.0.ja.md']);
+    });
+  });
+
+  describe('the schema reference', () => {
+    it('is a resource, also for read-only access', async () => {
+      const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+      const { resources } = (await rpc(workspace, 'resources/list', {}, READ_ONLY)).result;
+      expect(resources).toContainEqual(expect.objectContaining({ uri: 'rbd://reference/schema', mimeType: 'text/markdown' }));
+      const { contents } = (await rpc(workspace, 'resources/read', { uri: 'rbd://reference/schema' }, READ_ONLY)).result;
+      expect(contents[0]).toMatchObject({ mimeType: 'text/markdown', text: SCHEMA_REFERENCE });
+      expect((await rpc(workspace, 'initialize', { protocolVersion: '2025-06-18' })).result.instructions).toContain('rbd://reference/schema');
+    });
+
+    it('has examples that compile together without errors', () => {
+      const [manifest, pool, rules, assignment, killer] = [...SCHEMA_REFERENCE.matchAll(/```yaml\n([^]*?)```/g)].map(([, yaml]) =>
+        yaml!.replaceAll('<version>', getCatalog().version),
+      );
+      const { ruleset, diagnostics } = compileRuleset({
+        'manifest.yaml': manifest!,
+        'pool.yaml': pool!,
+        'general.yaml': rules!,
+        'groups/assignment.yaml': assignment!,
+        'killers/the_nurse.yaml': killer!,
+      });
+      expect(diagnostics.filter(({ severity }) => severity === 'error')).toEqual([]);
+      expect(ruleset).not.toBeNull();
     });
   });
 

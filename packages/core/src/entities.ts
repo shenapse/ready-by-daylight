@@ -1,4 +1,4 @@
-import { type GameCatalog, resolveEntityName } from '@rbd/catalog';
+import { CATEGORY_SECTIONS, type EntityCategory, type GameCatalog, getEntityTerms, resolveEntityName } from '@rbd/catalog';
 import type { PoolCategory, RuleCategory } from './types.js';
 import {
   lookup,
@@ -19,34 +19,38 @@ interface CatalogEntity {
 interface KindSpec {
   label: string;
   pool?: PoolCategory;
-  records: (catalog: GameCatalog) => Record<string, CatalogEntity>[];
+  /** The parts of the catalog that hold them. */
+  categories: readonly EntityCategory[];
   /** Restricts the records to entities usable by one side. */
   role?: 'survivor' | 'killer';
 }
 
 const KINDS: Record<EntityKind, KindSpec> = {
-  survivor_perks: { label: 'Survivor perk', pool: 'perks', records: (c) => [c.perks], role: 'survivor' },
-  killer_perks: { label: 'Killer perk', pool: 'perks', records: (c) => [c.perks], role: 'killer' },
-  survivor_items: { label: 'item', pool: 'items', records: (c) => [c.items] },
-  survivor_item_addons: { label: 'item add-on', pool: 'addons', records: (c) => [c.itemAddons] },
-  killer_power_addons: { label: 'power add-on', pool: 'addons', records: (c) => [c.powerAddons] },
-  survivor_offerings: { label: 'Survivor offering', pool: 'offerings', records: (c) => [c.offerings], role: 'survivor' },
-  killer_offerings: { label: 'Killer offering', pool: 'offerings', records: (c) => [c.offerings], role: 'killer' },
-  killer: { label: 'killer', pool: 'killers', records: (c) => [c.killers] },
-  map: { label: 'map', pool: 'maps', records: (c) => [c.maps] },
-  chapter: { label: 'chapter', records: (c) => [c.chapters] },
-  perk: { label: 'perk', pool: 'perks', records: (c) => [c.perks] },
-  item: { label: 'item', pool: 'items', records: (c) => [c.items] },
-  addon: { label: 'add-on', pool: 'addons', records: (c) => [c.itemAddons, c.powerAddons] },
-  offering: { label: 'offering', pool: 'offerings', records: (c) => [c.offerings] },
+  survivor_perks: { label: 'Survivor perk', pool: 'perks', categories: ['perk'], role: 'survivor' },
+  killer_perks: { label: 'Killer perk', pool: 'perks', categories: ['perk'], role: 'killer' },
+  survivor_items: { label: 'item', pool: 'items', categories: ['item'] },
+  survivor_item_addons: { label: 'item add-on', pool: 'addons', categories: ['item_addon'] },
+  killer_power_addons: { label: 'power add-on', pool: 'addons', categories: ['power_addon'] },
+  survivor_offerings: { label: 'Survivor offering', pool: 'offerings', categories: ['offering'], role: 'survivor' },
+  killer_offerings: { label: 'Killer offering', pool: 'offerings', categories: ['offering'], role: 'killer' },
+  killer: { label: 'killer', pool: 'killers', categories: ['killer'] },
+  map: { label: 'map', pool: 'maps', categories: ['map'] },
+  chapter: { label: 'chapter', categories: ['chapter'] },
+  perk: { label: 'perk', pool: 'perks', categories: ['perk'] },
+  item: { label: 'item', pool: 'items', categories: ['item'] },
+  addon: { label: 'add-on', pool: 'addons', categories: ['item_addon', 'power_addon'] },
+  offering: { label: 'offering', pool: 'offerings', categories: ['offering'] },
 };
 
 export const entityLabel = (kind: EntityKind): string => KINDS[kind].label;
 export const entityPool = (kind: EntityKind): PoolCategory | undefined => KINDS[kind].pool;
 
+const recordsOf = (catalog: GameCatalog, kind: EntityKind): Record<string, CatalogEntity>[] =>
+  KINDS[kind].categories.map((category) => catalog[CATEGORY_SECTIONS[category]]);
+
 /** The display name of an entity, or its slug when the catalog does not know it. */
 export function entityName(catalog: GameCatalog, kind: EntityKind, slug: string, locale = 'en'): string {
-  const entity = KINDS[kind].records(catalog).map((record) => lookup(record, slug)).find(Boolean);
+  const entity = recordsOf(catalog, kind).map((record) => lookup(record, slug)).find(Boolean);
   return entity ? resolveEntityName(entity, locale) : slug;
 }
 
@@ -71,11 +75,18 @@ export function entitiesOf(
   kind: EntityKind,
   scope: EntityScope = {},
 ): CatalogEntity[] {
-  const { records, role } = KINDS[kind];
-  return records(catalog)
-    .flatMap((record) => Object.values(record))
-    .filter((entity) => usableBy(entity, role) && belongsTo(entity, scope));
+  return KINDS[kind].categories.flatMap((category) => entitiesIn(catalog, kind, category, scope));
 }
+
+const entitiesIn = (
+  catalog: GameCatalog,
+  kind: EntityKind,
+  category: EntityCategory,
+  scope: EntityScope,
+): CatalogEntity[] =>
+  Object.values<CatalogEntity>(catalog[CATEGORY_SECTIONS[category]]).filter(
+    (entity) => usableBy(entity, KINDS[kind].role) && belongsTo(entity, scope),
+  );
 
 export type EntityCheck =
   | { ok: true }
@@ -97,13 +108,16 @@ function preparedCandidatesFor(
   const cacheKey = scope.killerSlug ? `${kind}:${scope.killerSlug}` : kind;
   let cached = byKey.get(cacheKey);
   if (!cached) {
-    const candidates: SuggestionCandidate[] = entitiesOf(catalog, kind, scope).map((entity) => {
-      const { codeName, legacyBbdName } = entity as { codeName?: string; legacyBbdName?: string };
-      const aliases = Object.values(entity.names);
-      if (codeName) aliases.push(codeName);
-      if (legacyBbdName) aliases.push(legacyBbdName);
-      return { slug: entity.slug, aliases };
-    });
+    const candidates: SuggestionCandidate[] = KINDS[kind].categories.flatMap((category) =>
+      entitiesIn(catalog, kind, category, scope).map((entity) => {
+        const { codeName, legacyBbdName } = entity as { codeName?: string; legacyBbdName?: string };
+        // Names, readings, nicknames, former names and abbreviations, in every registered language.
+        const aliases = getEntityTerms(category, entity).map(({ text }) => text);
+        if (codeName) aliases.push(codeName);
+        if (legacyBbdName) aliases.push(legacyBbdName);
+        return { slug: entity.slug, aliases };
+      }),
+    );
     cached = prepareSuggestionCandidates(candidates);
     byKey.set(cacheKey, cached);
   }
@@ -126,8 +140,8 @@ export function checkEntity(
   scope: EntityScope = {},
   suggest = true,
 ): EntityCheck {
-  const { records, role } = KINDS[kind];
-  for (const record of records(catalog)) {
+  const { role } = KINDS[kind];
+  for (const record of recordsOf(catalog, kind)) {
     const entity = lookup(record, slug);
     if (!entity) continue;
     if (!usableBy(entity, role)) return { ok: false, problem: 'wrong_role' };

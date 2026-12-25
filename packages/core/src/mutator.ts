@@ -1,4 +1,4 @@
-import { type GameCatalog, getCatalog, type LocalizedText, type Rarity } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, type LocalizedText, type Rarity, SUPPORTED_GAME_LOCALES } from '@rbd/catalog';
 import {
   type Document,
   isAlias,
@@ -15,17 +15,20 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
-import { isRealDate, TEXT_LIMITS } from './schema.js';
+import { changelogFrontmatterSchema, isRealDate, TEXT_LIMITS } from './schema.js';
+import { splitFrontmatter } from './frontmatter.js';
 import { lockCatalog } from './catalog-lock.js';
 import type { RuledCategory } from './compare-targets.js';
 import { checkEntity, type EntityKind, entityLabel } from './entities.js';
 import {
   ASSIGNMENT_PATH,
+  changelogPath,
   classifyPath,
   GENERAL_PATH,
   killerPath,
   MANIFEST_PATH,
   normalizeFileMap,
+  parseChangelogPath,
   POOL_PATH,
   SAFE_SLUG,
   groupPath,
@@ -414,8 +417,13 @@ export function mutateKillerGroups(
 }
 
 function writtenCatalogVersion(files: BalancingFileMap): string | undefined {
-  const manifest = parseDocument(files[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
-  return typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+  try {
+    const manifest = parseDocument(files[MANIFEST_PATH] ?? '').toJS() as { catalog_version?: unknown } | null;
+    return typeof manifest?.catalog_version === 'string' ? manifest.catalog_version : undefined;
+  } catch {
+    // Such as an alias without its anchor, which is reported when the file is compiled.
+    return undefined;
+  }
 }
 
 /** The catalog as the files are locked to it, or all of it when they name no version that it knows. */
@@ -450,6 +458,125 @@ export function mutateCatalogVersion(
     );
   }
   return editFile(next, MANIFEST_PATH, '', (editor) => editor.set(editor.root, 'catalog_version', version));
+}
+
+export interface ChangelogMutation {
+  /** `upsert` creates the entry or changes the fields given; `delete` removes its file. */
+  action: 'upsert' | 'delete';
+  /** Such as `v1.2.0`. */
+  version: string;
+  /** A supported game locale. Without it, the file without a language suffix, which counts as English. */
+  locale?: string;
+  /** YYYY-MM-DD. `null` removes it; omitted fields stay as they are. */
+  date?: string | null;
+  title?: LocalizedText | null;
+  /** The whole text in Markdown. Required for a new entry. */
+  body?: string;
+}
+
+/** The versions that can be published: part of file names, URLs and storage keys. */
+const CHANGELOG_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
+/** The version a changelog file is about: what its frontmatter says, or else its name. */
+function changelogVersion(path: string, text: string): string {
+  const fallback = parseChangelogPath(path).version;
+  const parts = splitFrontmatter(text);
+  if (!parts) return fallback;
+  try {
+    const written = (parseDocument(parts.yaml).toJS() as { version?: unknown } | null)?.version;
+    return changelogFrontmatterSchema.shape.version.safeParse(written).data ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** The file with one language of a version, wherever it is. */
+function findChangelog(files: BalancingFileMap, version: string, locale: string | undefined): string | undefined {
+  const written = Object.keys(files)
+    .filter((path) => classifyPath(path).kind === 'changelog' && changelogVersion(path, files[path]!) === version)
+    .map((path) => ({ path, locale: parseChangelogPath(path).locale }));
+  const exact = written.filter((file) => file.locale === locale).map(({ path }) => path);
+  if (exact.length > 0) return exact.find((path) => path === changelogPath(version, locale)) ?? exact[0];
+  // A file without a suffix and one for English hold the same language; having both is an error.
+  if (locale === undefined) return written.find((file) => file.locale === 'en')?.path;
+  const unsuffixed = locale === 'en' ? written.find((file) => file.locale === undefined) : undefined;
+  if (unsuffixed) {
+    throw new MutationError('invalid_argument', `${unsuffixed.path} already holds this version without naming a language, which counts as English. Leave out the locale to edit that file.`);
+  }
+  return undefined;
+}
+
+/**
+ * Creates, changes or deletes one language of a changelog entry, `changelog/<version>[.<locale>].md`.
+ * An entry is found by the version in its frontmatter, also when its file is named otherwise. What
+ * the edit does not name stays as it is, including other frontmatter keys and comments.
+ */
+export function mutateChangelog(
+  files: BalancingFileMap,
+  { action, version, locale, date, title, body }: ChangelogMutation,
+): BalancingFileMap {
+  if (locale !== undefined && !(SUPPORTED_GAME_LOCALES as readonly string[]).includes(locale)) {
+    throw new MutationError('invalid_argument', `${JSON.stringify(locale)} is not a changelog language; use one of ${SUPPORTED_GAME_LOCALES.join(', ')}.`);
+  }
+  const normalized = normalizeFileMap(files);
+  const existing = findChangelog(normalized, version, locale);
+  if (action === 'delete') {
+    if (existing === undefined) {
+      throw new MutationError('invalid_argument', `The changelog has no ${locale ? `"${locale}" text` : 'entry in English or without a language'} for version ${JSON.stringify(version)}.`);
+    }
+    const { [existing]: _, ...rest } = normalized;
+    return rest;
+  }
+
+  const checked = changelogFrontmatterSchema.safeParse({ version, date: date ?? undefined, title: title ?? undefined });
+  if (!checked.success) {
+    const { path, message } = checked.error.issues[0]!;
+    throw new MutationError('invalid_argument', `${path.join('.')}: ${message}`);
+  }
+  if (body !== undefined && body.trim() === '') {
+    throw new MutationError('invalid_argument', 'The text of a changelog entry cannot be empty; delete the entry instead.');
+  }
+  if (body !== undefined && body.length > TEXT_LIMITS.changelogBody) {
+    throw new MutationError('invalid_argument', `The text of a changelog entry can have at most ${TEXT_LIMITS.changelogBody} characters.`);
+  }
+
+  const path = existing ?? changelogPath(version, locale);
+  if (existing === undefined) {
+    const named = parseChangelogPath(path);
+    if (!CHANGELOG_VERSION.test(version) || named.version !== version || named.locale !== locale) {
+      throw new MutationError('invalid_argument', `${JSON.stringify(version)} cannot be a version; use up to 64 letters, digits, ".", "_", "+" or "-", such as "v1.2.0", and pass the language as locale.`);
+    }
+    if (Object.hasOwn(normalized, path)) {
+      throw new MutationError('invalid_argument', `${path} exists, but its frontmatter names another version. Correct that first.`);
+    }
+    if (body === undefined) {
+      throw new MutationError('invalid_argument', `The changelog has no such entry for version ${JSON.stringify(version)} yet; pass its text as body to create it.`);
+    }
+  }
+
+  const original = existing === undefined ? '' : normalized[existing]!;
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const withEol = (text: string) => text.replaceAll('\r\n', '\n').replaceAll('\n', eol);
+  const parts = splitFrontmatter(original);
+  const currentBody = parts?.body ?? original;
+  const newBody = body === undefined ? currentBody.trim() : withEol(body.trim());
+  const keepsBody = newBody === currentBody.trim();
+
+  // A file without frontmatter gets one only when it needs it.
+  if (existing !== undefined && !parts && date == null && title == null && !newBody.startsWith('---')) {
+    return keepsBody ? normalized : { ...normalized, [path]: `${newBody}${eol}` };
+  }
+  const { [path]: yaml = '' } = editFile({ [path]: parts?.yaml ?? '' }, path, '', (editor) => {
+    if (!parts) editor.set(editor.root, 'version', version);
+    editor.set(editor.root, 'date', date);
+    editor.setText(editor.root, 'title', title);
+  });
+  if (parts && keepsBody && yaml === parts.yaml) return normalized;
+  const open = parts?.open ?? `---${eol}`;
+  const text = parts && keepsBody
+    ? `${open}${withEol(yaml)}${parts.close}${parts.body}`
+    : `${open}${withEol(yaml)}---${eol}${eol}${newBody}${eol}`;
+  return { ...normalized, [path]: text };
 }
 
 export interface EntityRuleMutation {

@@ -76,8 +76,8 @@ claude mcp add --transport http rbd-my-league https://<サイト>/api/mcp \
 
 | ツール | 役割 |
 | --- | --- |
-| `catalog_search` | 対応 14 言語の名称・スラッグ・通称から正規スラッグを検索（タイプミスにも対応）。`category`、`role`、`killerSlug`、`itemType`、`locale`、`limit` で絞り込み可能。 |
-| `workspace_status` | ファイル一覧、エラー／警告数、プールカットオフ、`pool.mapList`、グループ、キラー使用可否のサマリーを取得。 |
+| `catalog_search` | 対応 14 言語の名称・スラッグ・通称・略称・読みから、ワークスペースが固定しているカタログバージョン内の正規スラッグを検索（タイプミスにも対応）。`category`、`role`、`killerSlug`、`itemType`、`ownerSlug`、`offeringCategory`、`chapterSlug`、`realmSlug`、`locale`、`limit` を指定可能。空のクエリに `category: "chapter"` を指定すると、全チャプターを `releaseDate` 付きでリリース順に一覧。 |
+| `workspace_status` | ファイル一覧、エラー／警告数、`catalogVersion` と利用可能な `catalogVersions`、プールカットオフ、`pool.mapList`、グループ、キラー使用可否のサマリーを取得。 |
 | `workspace_validate` | ファイル・行・列・修正候補付きの全コンパイラエラー／警告を取得。 |
 | `read_workspace_file` | 単一ファイルの生テキスト（コメント含む）を読み取り。 |
 | `explain_killer_rules` | 指定キラーの実効ルール全体（状態、グループ、マップ、メモ、チーム制限、コンボ禁止、許可／禁止項目）と各チェックの適用根拠を取得。 |
@@ -97,6 +97,8 @@ claude mcp add --transport http rbd-my-league https://<サイト>/api/mcp \
 | `mutate_group_delete` | 2 段階のグループ削除。初回呼び出しは保存せず削除影響のプレビューのみを返し、ユーザーの同意後に `confirm: true` で実行。 |
 | `mutate_killer_groups` | キラーのグループ追加・削除（排他セット内の既存グループからは自動で外れる）。 |
 | `mutate_catalog_version` | 既存のプール選定を保ったまま `manifest.yaml` の `catalog_version` を更新。 |
+| `mutate_manifest` | ルールセットの `name` と `description` を変更。スラッグと公開設定は MCP から変更不可。 |
+| `mutate_changelog` | 変更履歴（`changelog/<version>[.<locale>].md`）の 1 言語分を作成・変更・削除。 |
 | `mutate_entity_rule` | 1 つのスコープ（`general`・`group`・`killer`）とカテゴリで、指定スラッグを `ban` または `unban`。 |
 | `mutate_rarity_ban` | 1 つのスコープでアドオンのレアリティ単位の禁止・解除（`killer_power_addons` / `survivor_item_addons`）。 |
 | `mutate_rule_list` | 1 つのスコープ・カテゴリのリストを置換（`blacklist`・`whitelist`、または `null` で削除）。残存項目の例外は維持。 |
@@ -112,6 +114,7 @@ claude mcp add --transport http rbd-my-league https://<サイト>/api/mcp \
 - `rbd://workspace/manifest` — `manifest.yaml` の生テキスト。
 - `rbd://workspace/diagnostics` — 現在のエラー・警告一覧（JSON）。
 - `rbd://workspace/files` — 相対パスをキーとした全ファイル内容の JSON マップ。
+- `rbd://reference/schema` — ファイル構成、YAML スキーマ、ルールと例外の組み合わせ方、全診断コードの対処法をまとめた Markdown リファレンス。
 
 ---
 

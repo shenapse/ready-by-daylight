@@ -46,17 +46,19 @@ export const ITEM_TYPES = [
 ] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
-export type OfferingCategory =
-  | 'map'
-  | 'ward'
-  | 'luck'
-  | 'hook'
-  | 'hatch'
-  | 'mist'
-  | 'chest'
-  | 'mori'
-  | 'bloodpoints'
-  | 'other';
+export const OFFERING_CATEGORIES = [
+  'map',
+  'ward',
+  'luck',
+  'hook',
+  'hatch',
+  'mist',
+  'chest',
+  'mori',
+  'bloodpoints',
+  'other',
+] as const;
+export type OfferingCategory = (typeof OFFERING_CATEGORIES)[number];
 
 export type EntityCategory =
   | 'chapter'
@@ -206,8 +208,18 @@ export interface CatalogSearchOptions {
   role?: Role;
   killerSlug?: string;
   itemType?: ItemType;
+  /** Only perks that belong to this killer or survivor. */
+  ownerSlug?: string;
+  /** Only offerings of this category. */
+  offeringCategory?: OfferingCategory;
+  /** Only content released with this chapter. */
+  chapterSlug?: string;
+  /** Only maps of this realm. */
+  realmSlug?: string;
   locale?: string;
   limit?: number;
+  /** Searches this catalog, such as one locked to an older version, instead of the newest. */
+  catalog?: GameCatalog;
 }
 
 export interface CatalogSearchResult {
@@ -215,12 +227,26 @@ export interface CatalogSearchResult {
   slug: string;
   displayName: string;
   englishName: string;
+  /** Language of the matching name, or `slug`, `alias` or `metadata` (its realm, power or owner). */
   matchedLocale: string;
   score: number;
   role?: SharedRole;
   rarity?: Rarity;
   killerSlug?: string;
   itemType?: ItemType;
+  /** Everything but chapters. */
+  chapterSlug?: string;
+  releaseDate?: string;
+  /** Chapters: release order, 0 for the base game. */
+  order?: number;
+  /** Perks: the killer or survivor they belong to. */
+  ownerSlug?: string;
+  offeringCategory?: OfferingCategory;
+  /** Maps. The name is in the requested language. */
+  realmSlug?: string;
+  realmName?: string;
+  /** Killers. In the requested language. */
+  powerName?: string;
 }
 
 export interface IconRenderParams {

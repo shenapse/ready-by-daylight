@@ -5,6 +5,7 @@ export * from './types.js';
 
 export {
   CATALOG_SECTION_KEYS,
+  CATEGORY_SECTIONS,
   ENTITY_CATEGORIES,
   LOCALE_ALIASES,
   LOCALE_DICTIONARIES,
@@ -30,8 +31,11 @@ export {
   findClosestEntitySlugs,
   normalizeSearchText,
   compactSearchText,
+  foldKana,
   levenshteinDistance,
 } from './search.js';
+
+export { getEntityTerms, type EntityTerm, type EntityTermKind } from './search-terms.js';
 
 export {
   resolveLegacyBbdSlug,

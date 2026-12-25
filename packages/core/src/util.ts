@@ -1,3 +1,4 @@
+import { foldKana } from '@rbd/catalog';
 import type { EffectiveRules, ExceptionTarget, RuleStatus } from './types.js';
 
 /** Own-property lookup, so slugs such as `constructor` never resolve to prototype members. */
@@ -98,7 +99,14 @@ export function slugify(input: string): string {
 const MAX_SUGGESTION_INPUT_LENGTH = 128;
 
 // Killer slugs all start with `the_`; counting it would make unrelated killers look similar.
-const normalizeSuggestion = (label: string): string => slugify(label).replace(/^the_(?=.)/, '');
+// Kana are folded so that readings match in either script.
+const normalizeSuggestion = (label: string): string => foldKana(slugify(label)).replace(/^the_(?=.)/, '');
+
+/** The shortest input that counts as a word of a name. A word of other scripts may have two letters. */
+const minWordLength = (needle: string): number => (/^[a-z0-9_]*$/.test(needle) ? 4 : 2);
+
+/** How far off a name of this length may be. Abbreviations such as "BL" are all alike, so they must match. */
+const toleranceFor = (length: number): number => (length <= 2 ? 0 : Math.floor(length / 2));
 
 export interface SuggestionCandidate {
   slug: string;
@@ -149,12 +157,14 @@ export function suggestFromPrepared(
         best = 0;
         break;
       }
-      if (Math.abs(hay.length - needle.length) <= maxDistance) {
+      const tolerance = Math.min(maxDistance, toleranceFor(hay.length));
+      if (Math.abs(hay.length - needle.length) <= tolerance) {
         const distance = levenshtein(needle, hay);
-        if (distance <= maxDistance) best = Math.min(best, distance);
+        if (distance <= tolerance) best = Math.min(best, distance);
       }
+      // Whole words are better evidence than a name one typo away.
       // `nurse` -> `the_nurse`, `pain_resonance` -> `scourge_hook_pain_resonance`
-      if (needle.length >= 4 && `_${hay}_`.includes(`_${needle}_`)) best = Math.min(best, 1.5);
+      if (needle.length >= minWordLength(needle) && `_${hay}_`.includes(`_${needle}_`)) best = Math.min(best, 0.5);
     }
     if (best < Infinity) ranked.push({ slug, score: best });
   }
