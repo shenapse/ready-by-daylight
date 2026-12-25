@@ -6,21 +6,24 @@ export const TITLE = 'Ready by Daylight Docs';
 export const BASE: string = '/docs';
 
 /**
- * English is served from the root. To add Japanese, add `ja: { label: '日本語', lang: 'ja' }` and
- * put the pages in `src/content/docs/ja/`. Pages without a translation fall back to English.
+ * English is served from the root; Japanese is served under `/ja/`.
+ * Pages without a translation fall back to English.
  */
 export const LOCALES: { root: Locale } & Record<string, Locale> = {
   root: { label: 'English', lang: 'en' },
+  ja: { label: '日本語', lang: 'ja' },
 };
 
 /** Every page except the landing page, in reading order. Labels are the titles of the pages. */
 export const SIDEBAR: SidebarGroup[] = [
   {
     label: 'Core Concepts',
+    translations: { ja: '基本概念' },
     items: ['concepts/mental-model', 'concepts/adjustment-matrix'],
   },
   {
     label: 'YAML Schema (v3)',
+    translations: { ja: 'YAML スキーマ (v3)' },
     items: [
       'schema/overview',
       'schema/manifest',
@@ -33,10 +36,12 @@ export const SIDEBAR: SidebarGroup[] = [
   },
   {
     label: 'Reference',
+    translations: { ja: 'リファレンス' },
     items: ['reference/diagnostics'],
   },
   {
     label: 'Guides',
+    translations: { ja: 'ガイド' },
     items: ['guides/cookbook', 'guides/workflows', 'guides/visibility', 'guides/llm-authoring'],
   },
 ];

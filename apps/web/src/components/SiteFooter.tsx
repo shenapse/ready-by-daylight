@@ -6,7 +6,7 @@ import { CONTACT_URL, REPOSITORY_URL } from '../lib/site';
 const LINK = 'underline-offset-2 hover:text-slate-200 hover:underline';
 
 export function SiteFooter(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     // The bottom padding keeps it above the fixed navigation on phones.
     <footer className="border-t border-slate-800/90 px-3 pb-24 pt-5 text-xs text-slate-400 sm:px-5 lg:pb-6">
@@ -14,7 +14,7 @@ export function SiteFooter(): React.JSX.Element {
         <p className="max-w-4xl leading-relaxed">{t('footer.unofficial')}</p>
         <nav aria-label={t('footer.label')} className="flex flex-wrap gap-x-4 gap-y-2">
           {/* A separate static site (apps/docs), so not a router link. */}
-          <a href="/docs/" className={LINK}>
+          <a href={locale === 'ja' ? '/docs/ja/' : '/docs/'} className={LINK}>
             {t('footer.docs')}
           </a>
           <Link to="/terms" className={LINK}>

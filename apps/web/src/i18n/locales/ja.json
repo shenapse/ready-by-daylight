@@ -236,7 +236,7 @@
   "organizerGuide.yamlHeading": "ルールファイルの例",
   "organizerGuide.yamlBody": "範囲ごとに 1 ファイルです。適用されるすべての範囲が許可したものだけが使え、禁止は 1 つあれば十分です。全体ルールの禁止を特定のキラーやグループだけ外すには、その禁止に例外を記録します。コメントは、LLM による編集でも消えずに残ります。",
   "organizerGuide.yamlTry": "レビュー体験版でサンプル大会のルールを見る",
-  "organizerGuide.yamlDocs": "ドキュメントを読む（英語）",
+  "organizerGuide.yamlDocs": "ドキュメントを読む",
   "organizerGuide.playersHeading": "プレイヤーから見えるもの",
   "organizerGuide.players.rules.title": "ルール一覧",
   "organizerGuide.players.rules.body": "キラーごとの最終的なルールを、ゲーム内の 14 言語で検索・閲覧できます。",

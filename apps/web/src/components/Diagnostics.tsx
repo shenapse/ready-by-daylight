@@ -4,8 +4,8 @@ import { ExternalLink } from 'lucide-react';
 import { useI18n } from '../i18n';
 
 /** Deep link to the documentation entry for a compiler/validator diagnostic code. */
-export const diagnosticDocUrl = (code: DiagnosticCode): string =>
-  `/docs/reference/diagnostics/#${code}`;
+export const diagnosticDocUrl = (code: DiagnosticCode, locale?: string): string =>
+  `${locale === 'ja' ? '/docs/ja' : '/docs'}/reference/diagnostics/#${code}`;
 
 /** Monospace badge linking directly to the documentation for a diagnostic code. */
 export function DiagnosticCodeLink({
@@ -15,11 +15,11 @@ export function DiagnosticCodeLink({
   code: DiagnosticCode;
   className?: string;
 }): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const label = t('diagnostics.viewDocs', { code });
   return (
     <a
-      href={diagnosticDocUrl(code)}
+      href={diagnosticDocUrl(code, locale)}
       target="_blank"
       rel="noopener noreferrer"
       title={label}

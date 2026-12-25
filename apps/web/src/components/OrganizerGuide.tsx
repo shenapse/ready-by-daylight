@@ -104,7 +104,7 @@ function SectionHeading({ children }: { children: React.ReactNode }): React.JSX.
 
 /** What prospective organizers see on the organizer page before they sign in. */
 export function OrganizerGuide(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   return (
     <div className="mx-auto max-w-5xl space-y-8">
@@ -165,7 +165,7 @@ export function OrganizerGuide(): React.JSX.Element {
           </Link>
           {/* A separate static site (apps/docs), so not a router link. */}
           <a
-            href="/docs/"
+            href={locale === 'ja' ? '/docs/ja/' : '/docs/'}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline decoration-dotted hover:text-white"
           >
             <BookOpen className="h-3.5 w-3.5" />

@@ -1,0 +1,65 @@
+---
+title: 概要
+description: Ready by Daylight の Dead by Daylight 大会・リーグ向けバランスルールセット（YAML スキーマ v3）の書き方、検証、公開手順をまとめたドキュメントです。
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Ready by Daylight のバランスルールセットは、Dead by Daylight の大会やリーグで使用できるパーク・アイテム・アドオン・オファリング・マップ・禁止コンボ・チーム制限を定義するものです。ルールセットは Git で扱いやすい小さな YAML ファイル群（必要に応じて Markdown 形式の更新履歴も追加可能）で構成され、コンパイルすることでプレイヤー・審判・ビルド作成画面向けの「キラー別最終ルール」が自動生成されます。
+
+## まずはここから
+
+<CardGrid>
+  <LinkCard
+    title="ルール評価の仕組みと基本思想"
+    description="固定カタログ、プール、共通ルール、グループ、キラー別ルール、例外、ホットフィックスがどう組み合わさるかを解説します。"
+    href="/ja/concepts/mental-model/"
+  />
+  <LinkCard
+    title="調整項目とスコープ対応表"
+    description="どの設定をどのファイルに書くべきか、関連するキー同士がスコープ間でどう作用するかを一覧で確認できます。"
+    href="/ja/concepts/adjustment-matrix/"
+  />
+  <LinkCard
+    title="ファイル構成・スラッグ・共通構文"
+    description="スキーマ v3 のディレクトリ構成、最小 2 ファイル構成、パーク名の書き方、制限ブロック構文、サイズ上限をまとめています。"
+    href="/ja/schema/overview/"
+  />
+  <LinkCard
+    title="実践レシピ・パターン集"
+    description="大会バランス調整でよく使う YAML パターンを、そのままコピーして使える形で紹介しています。"
+    href="/ja/guides/cookbook/"
+  />
+</CardGrid>
+
+## YAML スキーマ v3 リファレンス
+
+| ファイル | 必須 | 役割 |
+| --- | :---: | --- |
+| [`manifest.yaml`](/ja/schema/manifest/) | 必須 | ルールセットの基本情報、固定する `catalog_version`、公開時の `visibility` デフォルト設定。 |
+| [`pool.yaml`](/ja/schema/pool/) | 任意 | 採用するコンテンツのカットオフ（区切り）、除外設定、プール例外（`include_*`）、マッププール。 |
+| [`general.yaml`](/ja/schema/general/) | 必須 | 大会全体に適用される制限、禁止コンボ、チーム制限。 |
+| [`groups/assignment.yaml` & `groups/<group>.yaml`](/ja/schema/groups/) | 任意 | キラーグループの定義、排他セット、所属キラー、グループごとの追加制限。 |
+| [`killers/<killer>.yaml`](/ja/schema/killers/) | 任意 | キラー別のマップ、キラーアドオン、運営メモ、試合フラグ、対面ルール。 |
+| [`changelog/<version>[.<locale>].md`](/ja/schema/changelog/) | 任意 | バージョンごとの更新履歴（Markdown 形式・多言語対応）。 |
+
+## 編集と公開のワークフロー
+
+- **ブラウザで試す：** アカウント不要でルールを編集・検証できる <a href="/try">体験版エディタ</a> を開くか、複数ティアを使った完成例を確認できる <a href="/sandbox">レビュー体験版</a> をご覧ください。
+- **大会向けに公開する：** <a href="/workspace">プロジェクト</a> でルールセットや GitHub 連携を管理できます。詳しくは <a href="/organizer">運営者向けガイド</a>、[編集ワークフローと公開手順](/ja/guides/workflows/)、[公開範囲設定とプレイヤーへの表示](/ja/guides/visibility/) を参照してください。
+- **検証エラーを調べる：** エラー・警告コードの原因と対処法は [エラー・警告リファレンス](/ja/reference/diagnostics/) で確認できます。
+- **AI エージェントと共同編集する：** Claude や Cursor などの MCP クライアントをルールセットに直接接続する方法は [LLM・MCP を使ったルール編集](/ja/guides/llm-authoring/) をご覧ください。
+
+## 機械可読ドキュメントと JSON Schema
+
+LLM エージェントや IDE の YAML 補完、自動化ツールから利用する場合は、ビルド時に自動生成される以下のファイル（英語版ドキュメントおよびスキーマ）を直接取得できます。
+
+- <a href="/docs/llms.txt">llms.txt</a> — 全ドキュメントページ、Markdown 版リンク、JSON Schema の一覧。
+- <a href="/docs/llms-full.txt">llms-full.txt</a> — 全ドキュメントを 1 ファイルにまとめた Markdown。
+- **JSON Schema（Draft 7）：**
+  - <a href="/docs/schemas/manifest.schema.json">manifest.schema.json</a>（`manifest.yaml`）
+  - <a href="/docs/schemas/pool.schema.json">pool.schema.json</a>（`pool.yaml`）
+  - <a href="/docs/schemas/general.schema.json">general.schema.json</a>（`general.yaml`）
+  - <a href="/docs/schemas/group-assignment.schema.json">group-assignment.schema.json</a>（`groups/assignment.yaml`）
+  - <a href="/docs/schemas/group.schema.json">group.schema.json</a>（`groups/<group>.yaml`）
+  - <a href="/docs/schemas/killer.schema.json">killer.schema.json</a>（`killers/<killer>.yaml`）

@@ -42,7 +42,7 @@ export default defineConfig({
   vite: { build: { assetsInlineLimit: 0 } },
   integrations: [
     starlight({
-      title: TITLE,
+      title: { en: TITLE, ja: 'Ready by Daylight ドキュメント' },
       locales: LOCALES,
       sidebar: ['index', ...SIDEBAR],
       customCss: ['./src/styles/theme.css'],
