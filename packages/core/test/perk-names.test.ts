@@ -90,7 +90,7 @@ killer:
     });
     expect(text(unbanned)).not.toMatch(/better than new|Circle of Healing/);
     // Neither a name of the perk nor written in the file.
-    expect(() => mutateEntityRule(files(general), { scope, category: 'survivor_perks', action: 'unban', slugs: ['circle of healing'] })).toThrow(/boon_circle_of_healing/);
+    expect(() => mutateEntityRule(files(general), { scope, category: 'survivor_perks', action: 'unban', slugs: ['circle healing'] })).toThrow(/boon_circle_of_healing/);
 
     const excepted = mutateRuleException(files(general), {
       scope,

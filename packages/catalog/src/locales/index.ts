@@ -15,6 +15,18 @@ import thLocale from '../../data/locales/th.json' with { type: 'json' };
 
 import enAliases from '../../data/aliases/en.json' with { type: 'json' };
 import jaAliases from '../../data/aliases/ja.json' with { type: 'json' };
+import koAliases from '../../data/aliases/ko.json' with { type: 'json' };
+import frAliases from '../../data/aliases/fr.json' with { type: 'json' };
+import deAliases from '../../data/aliases/de.json' with { type: 'json' };
+import esAliases from '../../data/aliases/es.json' with { type: 'json' };
+import ptBrAliases from '../../data/aliases/pt-BR.json' with { type: 'json' };
+import ruAliases from '../../data/aliases/ru.json' with { type: 'json' };
+import plAliases from '../../data/aliases/pl.json' with { type: 'json' };
+import zhHansAliases from '../../data/aliases/zh-Hans.json' with { type: 'json' };
+import zhHantAliases from '../../data/aliases/zh-Hant.json' with { type: 'json' };
+import itAliases from '../../data/aliases/it.json' with { type: 'json' };
+import trAliases from '../../data/aliases/tr.json' with { type: 'json' };
+import thAliases from '../../data/aliases/th.json' with { type: 'json' };
 
 import jaReadings from '../../data/readings/ja.json' with { type: 'json' };
 
@@ -27,9 +39,10 @@ import {
 import { lookupLocale } from './lookup.js';
 
 /*
- * The only place where the data of a language is registered. Names (`data/locales`) are required for
- * every supported locale; aliases (`data/aliases`) and readings (`data/readings`) are optional. To
- * add one, write the JSON file, then import and list it here. `pnpm i18n:check` validates them all.
+ * The only place where the data of a language is registered. Names (`data/locales`) and aliases
+ * (`data/aliases`, `{}` while there are none) have a file for every supported locale, both kept up to
+ * date by `pnpm catalog:sync`; readings (`data/readings`) are optional. To add readings, write the JSON
+ * file, then import and list it here. `pnpm i18n:check` validates them all.
  */
 
 export type CatalogSectionKey =
@@ -101,9 +114,21 @@ export type LocaleAliases = Readonly<
 /** Name as displayed -> how it is read, for names whose spelling does not tell their order. */
 export type LocaleReadings = Readonly<Record<string, string>>;
 
-export const LOCALE_ALIASES: Readonly<Partial<Record<GameLocaleCode, LocaleAliases>>> = {
+export const LOCALE_ALIASES: Readonly<Record<GameLocaleCode, LocaleAliases>> = {
   en: enAliases,
   ja: jaAliases,
+  ko: koAliases,
+  fr: frAliases,
+  de: deAliases,
+  es: esAliases,
+  'pt-BR': ptBrAliases,
+  ru: ruAliases,
+  pl: plAliases,
+  'zh-Hans': zhHansAliases,
+  'zh-Hant': zhHantAliases,
+  it: itAliases,
+  tr: trAliases,
+  th: thAliases,
 };
 
 export const LOCALE_READINGS: Readonly<Partial<Record<GameLocaleCode, LocaleReadings>>> = {
@@ -162,7 +187,7 @@ const SLUG_PATTERN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 const isBlank = (value: unknown): boolean => typeof value !== 'string' || value.trim().length === 0;
 
 /** Ignores case, width and punctuation, in any script. */
-const aliasKey = (alias: string): string =>
+export const aliasKey = (alias: string): string =>
   alias.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 
 /** Problems of the alias files: unknown categories or slugs, empty, repeated or ambiguous aliases. */

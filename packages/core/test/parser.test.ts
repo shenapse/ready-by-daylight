@@ -69,7 +69,7 @@ describe('diagnostics', () => {
   it.each([
     ['Dead Hrad', 'survivor', 'dead_hard'],
     ['デッド・ハード', 'survivor', 'dead_hard'],
-    ['pain_resonance', 'killer', 'scourge_hook_pain_resonance'],
+    ['goes_the_weasel', 'killer', 'pop_goes_the_weasel'],
   ])('suggests a slug for the display name or fragment %s', (input, role, expected) => {
     const [diagnostic] = check({ 'general.yaml': `${role}:\n  perks:\n    blacklist: ["${input}"]\n` });
     expect(diagnostic!.suggestions?.[0]).toBe(expected);

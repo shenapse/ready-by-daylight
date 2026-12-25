@@ -37,7 +37,8 @@ describe('aliases per language', () => {
     expect(getAllEntityAliases('perk', 'dead_hard')).toContainEqual({ locale: 'ja', alias: 'デッハ' });
     expect(getAllEntityAliases('killer', 'constructor')).toEqual([]);
     expect(getLocaleAliases('ja-JP')).toBe(LOCALE_ALIASES.ja);
-    expect(getLocaleAliases('fr')).toBeUndefined();
+    expect(getLocaleAliases('fr')).toEqual({});
+    expect(getLocaleAliases('xx')).toBeUndefined();
   });
 
   it('keep the English table of alias to slug', () => {

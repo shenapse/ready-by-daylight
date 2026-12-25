@@ -29,5 +29,8 @@
     "hex_no_one_escapes_death": ["ノーワン"],
     "scourge_hook_pain_resonance": ["共鳴"],
     "pop_goes_the_weasel": ["イタチ"]
+  },
+  "item_addon": {
+    "anti_hemorrhagic_syringe": ["止血用注射器"]
   }
 }

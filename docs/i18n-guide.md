@@ -14,10 +14,11 @@ Ready by Daylight separates localization into three clean, contributor-friendly 
 2. **DbD Master Game Catalog (`packages/catalog/data/locales/<locale>.json`):**
    - Official *Dead by Daylight* names for Killers, Survivors, Perks, Items, Item Add-ons, Power Add-ons, Offerings, Maps, and Chapters, keyed by canonical entity slug (`dead_hard`, `the_nurse`, etc.).
    - Pre-populated across official DbD languages (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`), with automatic fallback to `en` if a newly released chapter lacks a translation.
-   - Optional per language, and registered in [`packages/catalog/src/locales/index.ts`](../packages/catalog/src/locales/index.ts):
-     - `packages/catalog/data/aliases/<locale>.json`: nicknames and abbreviations, as category -> slug -> list.
-     - `packages/catalog/data/readings/<locale>.json`: how a displayed name is read, as name -> reading. It also decides the order of names.
-   - Once registered, both are used everywhere without further code: catalog search on the site and over MCP, and the "Did you mean" suggestions of the compiler and the editing tools.
+   - `pnpm catalog:sync` replaces these names with the ones in [`shenapse/dbd-assets`](https://github.com/shenapse/dbd-assets) wherever it has a translation, so correct such a name there. Names it lacks can be added here and are kept.
+   - Registered in [`packages/catalog/src/locales/index.ts`](../packages/catalog/src/locales/index.ts):
+     - `packages/catalog/data/aliases/<locale>.json`: nicknames and abbreviations, as category -> slug -> list, or `{}`. The sync adds the aliases of `dbd-assets` and keeps everything added by hand.
+     - `packages/catalog/data/readings/<locale>.json` (optional): how a displayed name is read, as name -> reading. It also decides the order of names. The sync never writes it, but lists the readings to replace after names changed.
+   - Both are used everywhere without further code: catalog search on the site and over MCP, and the "Did you mean" suggestions of the compiler and the editing tools.
 3. **Organizer-Authored Content (`LocalizedText` in YAML & Changelogs):**
    - Organizers can write notes, ruleset names, group titles, and changelogs as either a single string:
      ```yaml

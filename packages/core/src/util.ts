@@ -169,7 +169,12 @@ export function suggestFromPrepared(
     if (best < Infinity) ranked.push({ slug, score: best });
   }
 
+  // Two edits turn a word this short into most nicknames, so they only count without a closer match.
+  // `the_nuse` -> `the_nurse`, not also `Susie`
+  const isClose = needle.length <= 4 && ranked.some(({ score }) => score <= 1);
+
   return ranked
+    .filter(({ score }) => !isClose || score <= 1)
     .sort((a, b) => a.score - b.score || compareStrings(a.slug, b.slug))
     .slice(0, limit)
     .map((entry) => entry.slug);
