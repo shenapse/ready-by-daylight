@@ -23,6 +23,7 @@ declare global {
 }
 
 export interface HumanGateProps {
+  /** Stacks the check below its text, for narrow places such as a dialog. */
   compact?: boolean;
   onVerified?: () => void;
 }
@@ -136,7 +137,7 @@ export function HumanGate({ compact = false, onVerified }: HumanGateProps): Reac
         compact ? 'p-4' : 'p-6'
       }`}
     >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className={`flex flex-col gap-4 ${compact ? '' : 'sm:flex-row sm:items-center sm:justify-between'}`}>
         <div className="flex items-start gap-3">
           <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
             <ShieldAlert className="h-5 w-5" />
@@ -151,7 +152,7 @@ export function HumanGate({ compact = false, onVerified }: HumanGateProps): Reac
           </div>
         </div>
 
-        <div className="flex flex-col items-start gap-2 sm:items-end">
+        <div className={`flex flex-col items-start gap-2 ${compact ? '' : 'sm:items-end'}`}>
           {mode === 'widget' ? (
             <div ref={widgetContainerRef} className="min-h-[65px]" />
           ) : mode === 'loading' ? (

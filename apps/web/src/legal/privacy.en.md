@@ -1,4 +1,4 @@
-Last updated: 24 December 2026
+Last updated: 25 December 2026
 
 This Privacy Policy ("Policy") explains how {{operator}} ("the Operator") collects, uses, stores, and deletes information about users of **Ready by Daylight** ("the Service").
 
@@ -15,7 +15,7 @@ In particular, the Service's servers **do not store**:
 ## 2. Information We Collect and Why
 
 ### 2.1 Browsing, Build Crafting, and Reporting (No Account Required)
-- **Human verification (Cloudflare Turnstile):** To block bots, the Service uses Cloudflare Turnstile. Cloudflare processes your IP address and technical browser information. Once verified, a cookie grants access for four hours.
+- **Human verification (Cloudflare Turnstile):** To block automated spam when you submit an abuse report without an account, the Service uses Cloudflare Turnstile. Cloudflare processes your IP address and technical browser information. Once verified, a cookie remembers that check for four hours.
 - **Abuse prevention (rate limiting):** To limit excessive requests, the Service temporarily stores a keyed hash of your IP address along with request counts.
 - **Abuse reports:** When you report content, the Service stores the selected category, your free-text details, a keyed IP hash (to prevent duplicates), and—if you are signed in—your account ID. Reports are used for moderation and record-keeping.
 - **Build Sheet PNGs:** Exported PNGs embed the build configuration as metadata (`iTXt` chunk) so the build can be re-imported. Generation happens entirely in your browser, but anyone you share the image with can read that metadata.
@@ -46,7 +46,7 @@ The Service uses only strictly necessary cookies. No tracking, advertising, or a
 
 | Cookie | Purpose | Lifetime |
 |---|---|---|
-| `rbd_human` | Remembers human verification (Turnstile) | 4 hours |
+| `rbd_human` | Remembers human verification (Turnstile) for submitting abuse reports | 4 hours |
 | `rbd_session` | Keeps you signed in | 7 days |
 | `rbd_oauth_state` | CSRF protection for Discord login | 10 minutes |
 | `rbd_github_state` | CSRF protection for GitHub linking | 10 minutes |

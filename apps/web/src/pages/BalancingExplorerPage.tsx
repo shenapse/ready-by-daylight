@@ -20,7 +20,6 @@ import {
   Wrench,
 } from 'lucide-react';
 import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
-import { HumanGate } from '../components/HumanGate';
 import { ReportModal } from '../components/ReportModal';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
 import { SearchInput } from '../components/SearchInput';
@@ -71,8 +70,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const navigate = useNavigate();
   const {
     gameLocale,
-    human,
-    markHumanRequired,
     sandbox,
     publicRulesets,
     publicOrgs,
@@ -149,9 +146,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
           }),
         );
       } catch (err) {
-        if (err instanceof ApiClientError && err.status === 403) {
-          markHumanRequired();
-        } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
+        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
         }
         showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
@@ -159,7 +154,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         setLoading(false);
       }
     },
-    [markHumanRequired, showToast, errorMessage, t],
+    [showToast, errorMessage, t],
   );
 
   const loadEvent = useCallback(
@@ -181,9 +176,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         );
       } catch (err) {
         setEventDetail(null);
-        if (err instanceof ApiClientError && err.status === 403) {
-          markHumanRequired();
-        } else if (err instanceof ApiClientError && (err.status === 410 || err.status === 404)) {
+        if (err instanceof ApiClientError && (err.status === 410 || err.status === 404)) {
           setRecentEvents(removeRecentEvent(eventId));
           if (err.status === 410) {
             setExpiredEventNotice(true);
@@ -195,10 +188,10 @@ export function BalancingExplorerPage(): React.JSX.Element {
         setLoading(false);
       }
     },
-    [markHumanRequired, showToast, errorMessage, t],
+    [showToast, errorMessage, t],
   );
 
-  // Load permalink target once human verification succeeds (or immediately when already verified)
+  // Load permalink target
   const routeKind = routeTarget?.kind;
   const routeOrgSlug = routeTarget?.kind === 'public' ? routeTarget.orgSlug : undefined;
   const routeRulesetSlug = routeTarget?.kind === 'public' ? routeTarget.rulesetSlug : undefined;
@@ -220,7 +213,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     setEventDetail(null);
     setPreview(null);
     setPreviewError(null);
-    if (!human.verified) return;
     let current = true;
     setLoading(true);
     getSharedPreview(sharedToken)
@@ -229,8 +221,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       })
       .catch((err: unknown) => {
         if (!current) return;
-        if (err instanceof ApiClientError && err.status === 403) markHumanRequired();
-        else if (err instanceof ApiClientError && err.status === 404) {
+        if (err instanceof ApiClientError && err.status === 404) {
           setPreviewError(t('preview.gone'));
         } else setPreviewError(errorMessage(err, t('workspace.loadFailed')));
       })
@@ -240,18 +231,16 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return () => {
       current = false;
     };
-  }, [sharedToken, human.verified, markHumanRequired, errorMessage, t]);
+  }, [sharedToken, errorMessage, t]);
 
   useEffect(() => {
     if (routeKind === 'event' && routeEventId) {
       setSourceKey(`event:${routeEventId}`);
-      if (!human.verified) return;
       void loadEvent(routeEventId);
       return;
     }
     if (routeKind === 'public' && routeOrgSlug && routeRulesetSlug) {
       setSourceKey(`public:${routeOrgSlug}/${routeRulesetSlug}`);
-      if (!human.verified) return;
       void loadPublic(routeOrgSlug, routeRulesetSlug, routeVersionTag);
     }
   }, [
@@ -260,7 +249,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     routeOrgSlug,
     routeRulesetSlug,
     routeVersionTag,
-    human.verified,
     loadEvent,
     loadPublic,
   ]);
@@ -496,11 +484,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   return (
     <div className="space-y-5">
-      {/* Human Gate when public backend requires verification */}
-      {!human.loading && !human.verified && human.backendAvailable && !sandbox.active && (
-        <HumanGate />
-      )}
-
       {/* Header & Ruleset Picker */}
       <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
         {isPreview ? (

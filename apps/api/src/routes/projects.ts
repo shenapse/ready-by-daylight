@@ -32,9 +32,7 @@ import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   accountRateLimit,
   ORG_MANAGERS,
-  rateLimit,
   requireActiveOrg,
-  requireHumanSession,
   requireUser,
 } from '../middleware.js';
 import {
@@ -1000,11 +998,11 @@ export const projectRoutes = new Hono<AppEnv>()
 // ---------------------------------------------------------------------------
 
 /**
- * Needs the link and the usual human check, no login. It follows the newest version without errors and
- * contains only what players would see: no source, download, repository, owner, revision or history.
+ * Needs only the link, no login. It follows the newest version without errors and contains only what
+ * players would see: no source, download, repository, owner, revision or history. Never cached, so
+ * that a revoked or expired link stops working at once.
  */
 export const sharedRoutes = new Hono<AppEnv>()
-  .use(requireHumanSession, rateLimit('shared', 60))
   .get('/:token', async (c) => {
     const token = c.req.param('token');
     const now = c.var.deps.now();

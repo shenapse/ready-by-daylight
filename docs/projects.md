@@ -73,7 +73,7 @@ Each project can have one preview link (`/preview/<token>`), for people without 
 - Issuing or replacing one needs the same requirements as publishing: organization **editors need MFA**. Revoking does not, and neither does an editor's own preview.
 - It works for 7 days and cannot be extended. A new link ends the previous one, and it can be revoked at any time. The address is shown once; only a hash is stored.
 - It follows the newest version without errors, and says that it is an unpublished preview.
-- It contains what players would see under the visibility settings, and no files, downloads, repository, owner, revision or edit history. The usual human check applies.
+- It contains what players would see under the visibility settings, and no files, downloads, repository, owner, revision or edit history. It needs no human check, and is never cached (`no-store`), so revoking it takes effect at once.
 - It is not listed or searchable, is marked `noindex`, and is sent with `Referrer-Policy: no-referrer`.
 - It stops working when the project becomes inactive or is deleted, when the project's source changes (§2), when the person who issued it is suspended or removed from the organization (rejoining does not bring it back), and when the organization is suspended.
 

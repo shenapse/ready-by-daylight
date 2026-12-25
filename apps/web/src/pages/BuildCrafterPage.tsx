@@ -26,7 +26,6 @@ import {
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
 import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
-import { HumanGate } from '../components/HumanGate';
 import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
@@ -108,8 +107,6 @@ export function BuildCrafterPage(): React.JSX.Element {
   const navigate = useNavigate();
   const {
     gameLocale,
-    human,
-    markHumanRequired,
     sandbox,
     publicRulesets,
     publicOrgs,
@@ -236,9 +233,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         return true;
       } catch (err) {
         if (choice !== choiceRef.current) return true;
-        if (err instanceof ApiClientError && err.status === 403) {
-          markHumanRequired();
-        } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
+        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
           forgetPending();
         }
@@ -253,7 +248,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         setLoadingRuleset(false);
       }
     },
-    [markHumanRequired, showToast, errorMessage, t],
+    [showToast, errorMessage, t],
   );
 
   const loadEventRuleset = useCallback(
@@ -286,9 +281,7 @@ export function BuildCrafterPage(): React.JSX.Element {
         return true;
       } catch (err) {
         if (choice !== choiceRef.current) return true;
-        if (err instanceof ApiClientError && err.status === 403) {
-          markHumanRequired();
-        } else if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
+        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentEvents(removeRecentEvent(eventId));
           forgetPending();
         }
@@ -303,17 +296,16 @@ export function BuildCrafterPage(): React.JSX.Element {
         setLoadingRuleset(false);
       }
     },
-    [markHumanRequired, showToast, errorMessage, t],
+    [showToast, errorMessage, t],
   );
 
-  // Load ruleset or event specified via URL, retrying after HumanGate
+  // Load ruleset or event specified via URL
   const urlKind = urlTarget?.kind;
   const urlOrgSlug = urlTarget?.kind === 'public' ? urlTarget.orgSlug : undefined;
   const urlRulesetSlug = urlTarget?.kind === 'public' ? urlTarget.rulesetSlug : undefined;
   const urlVersionTag = urlTarget?.kind === 'public' ? urlTarget.versionTag : undefined;
   const urlEventId = urlTarget?.kind === 'event' ? urlTarget.eventId : undefined;
   useEffect(() => {
-    if (!human.verified) return;
     if (urlKind === 'event' && urlEventId) {
       void loadEventRuleset(urlEventId);
       return;
@@ -327,7 +319,6 @@ export function BuildCrafterPage(): React.JSX.Element {
     urlOrgSlug,
     urlRulesetSlug,
     urlVersionTag,
-    human.verified,
     loadEventRuleset,
     loadPublicRuleset,
   ]);
@@ -339,11 +330,12 @@ export function BuildCrafterPage(): React.JSX.Element {
       setSelection({ kind: 'demo' });
     } else if (pending.kind === 'sandbox') {
       if (sandbox.state?.ruleset) setSelection({ kind: 'sandbox' });
-    } else if (human.verified) {
-      if (pending.kind === 'event') void loadEventRuleset(pending.eventId);
-      else void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag);
+    } else if (pending.kind === 'event') {
+      void loadEventRuleset(pending.eventId);
+    } else {
+      void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag);
     }
-  }, [pending, human.verified, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
+  }, [pending, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
 
   const statusCounts = useMemo(
     () => countRulesetsByStatus(publicRulesets, orgFilter),
@@ -966,11 +958,6 @@ export function BuildCrafterPage(): React.JSX.Element {
           <span>{t('crafter.actions.dropHint')}</span>
         </p>
       </section>
-
-      {/* Non-intrusive Human Gate if published org rulesets are locked */}
-      {!human.loading && !human.verified && human.backendAvailable && !sandbox.active && (
-        <HumanGate compact />
-      )}
 
       {/* Temporary Event Notice Banner */}
       {selection.kind === 'event' && (
