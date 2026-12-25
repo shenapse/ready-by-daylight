@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Build the current checkout and serve it at a temporary public HTTPS URL, for review on a phone.
+# Build the current checkout and serve it at a public HTTPS URL while it runs, for review on a phone.
 # The URL is posted to a Discord webhook. Stop with Ctrl-C (or close the terminal).
 #
 #   scripts/review-preview.sh         build and serve (asks for the webhook URL the first time)
 #   scripts/review-preview.sh setup   save another Discord webhook URL
 #
+# The URL is a temporary one from trycloudflare.com, which Cloudflare limits per address. For a fixed
+# one on a domain of your own, create a remotely managed tunnel whose ingress sends a hostname to
+# http://127.0.0.1:4190, point a proxied CNAME at <tunnel id>.cfargotunnel.com, and save the two
+# files below (`cf tunnels` and `cf dns records` do all of it):
+#   ~/.config/ready-by-daylight/review-host    the hostname
+#   ~/.config/ready-by-daylight/tunnel-token   the tunnel's token (a secret)
+#
 # The Worker (API and built site) runs locally, on data of its own in apps/api/.wrangler/review,
 # with the sample league published. Turnstile uses Cloudflare's test keys, and Discord login does
-# not work on a temporary URL. REVIEW_DEV_LOGIN=1 turns on the development login; then anyone who
+# not work at the review URL. REVIEW_DEV_LOGIN=1 turns on the development login; then anyone who
 # has the URL can sign in, as any role.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +23,8 @@ PORT="${PORT:-4190}"
 # Outside the repository: the webhook URL is a secret, and every worktree shares it.
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 webhook_file="$config_home/ready-by-daylight/discord-webhook"
+host_file="$config_home/ready-by-daylight/review-host"
+token_file="$config_home/ready-by-daylight/tunnel-token"
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -47,6 +56,13 @@ if [[ -z "$cloudflared" ]]; then
   cloudflared="$(ls -1 "$HOME"/.t3/tools/cloudflared/*/*/cloudflared 2>/dev/null | sort -V | tail -n1 || true)"
 fi
 [[ -x "$cloudflared" ]] || die "cloudflared が見つかりません。インストールしてください。"
+
+host=""
+if [[ -s "$host_file" && -s "$token_file" ]]; then
+  host="$(<"$host_file")"
+  # The tunnel's ingress names the port.
+  [[ "$PORT" == 4190 ]] || die "固定URL($host)を使う場合、PORT は変更できません。"
+fi
 
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   die "ポート $PORT は使用中です。起動中のレビューを止めるか、PORT=... を指定してください。"
@@ -89,29 +105,43 @@ trap 'exit 130' INT TERM HUP
 # before the long build. Job control gives each server its own process group, so cleanup also
 # stops their children.
 url=""
-for attempt in 1 2 3; do
+if [[ -n "$host" ]]; then
   set -m
-  "$cloudflared" tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" >"$log" 2>&1 &
+  # Through the environment, so that the token does not show in the process list.
+  TUNNEL_TOKEN="$(<"$token_file")" "$cloudflared" tunnel --no-autoupdate run >"$log" 2>&1 &
   pids=($!)
   set +m
   for _ in $(seq 60); do
-    # cloudflared's error messages name the API's own address, which is not a tunnel.
-    url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$log" | grep -vm1 '//api\.' || true)"
-    [[ -n "$url" ]] && grep -q 'Registered tunnel connection' "$log" && break 2
+    grep -q 'Registered tunnel connection' "$log" && { url="https://$host"; break; }
     kill -0 "${pids[0]}" 2>/dev/null || break
     sleep 1
   done
-  url=""
-  kill -- "-${pids[0]}" 2>/dev/null || true
-  cat "$log" >&2
-  # Asking again while limited does not help, and may keep the limit in place.
-  if grep -qE 'status 429|error code: 1015' "$log"; then
-    die "Cloudflare が一時URLの発行を制限しています(短時間に何度も起動した場合など)。1時間ほど待ってから実行してください。"
-  fi
-  [[ "$attempt" == 3 ]] && die "トンネルが起動しませんでした。しばらく待ってから実行してください。"
-  echo "トンネルの作成に失敗しました。再試行します($attempt/2)。" >&2
-  sleep $((attempt * 10))
-done
+  [[ -n "$url" ]] || { cat "$log" >&2; die "トンネル($host)に接続できませんでした。"; }
+else
+  for attempt in 1 2 3; do
+    set -m
+    "$cloudflared" tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" >"$log" 2>&1 &
+    pids=($!)
+    set +m
+    for _ in $(seq 60); do
+      # cloudflared's error messages name the API's own address, which is not a tunnel.
+      url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$log" | grep -vm1 '//api\.' || true)"
+      [[ -n "$url" ]] && grep -q 'Registered tunnel connection' "$log" && break 2
+      kill -0 "${pids[0]}" 2>/dev/null || break
+      sleep 1
+    done
+    url=""
+    kill -- "-${pids[0]}" 2>/dev/null || true
+    cat "$log" >&2
+    # Asking again while limited does not help, and may keep the limit in place.
+    if grep -qE 'status 429|error code: 1015' "$log"; then
+      die "Cloudflare が一時URLの発行を制限しています(短時間に何度も起動した場合など)。1時間ほど待ってから実行してください。"
+    fi
+    [[ "$attempt" == 3 ]] && die "トンネルが起動しませんでした。しばらく待ってから実行してください。"
+    echo "トンネルの作成に失敗しました。再試行します($attempt/2)。" >&2
+    sleep $((attempt * 10))
+  done
+fi
 
 revision="$(git branch --show-current) $(git rev-parse --short HEAD)"
 [[ -z "$(git status --porcelain)" ]] || revision+=" + 未コミットの変更"
