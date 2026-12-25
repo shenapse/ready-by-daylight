@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import type { HealthEntry, HealthItem, HealthReport, HealthSeverity } from '@rbd/core';
+import type { DiagnosticCode, HealthEntry, HealthItem, HealthReport, HealthSeverity } from '@rbd/core';
 import { useI18n } from '../../i18n';
+import { DiagnosticCodeLink } from '../Diagnostics';
 import { Notice } from '../ui';
 import { usePreview } from './context';
 import { SourceError } from './OverviewTab';
@@ -59,10 +60,15 @@ export function HealthCard({ entry, killers = true }: { entry: HealthEntry; kill
   const { icon: Icon, text, border } = SEVERITY_STYLE[severity];
   return (
     <section className={`space-y-2 rounded-2xl border bg-[#111623] p-4 ${border}`}>
-      <h3 className="flex items-center gap-2 text-sm font-bold text-slate-100">
-        <Icon className={`h-4 w-4 shrink-0 ${text}`} aria-label={t(`studio.severity.${severity}`)} />
-        {t(`studio.code.${code}`)}
-        {items.length > 1 && <span className={`text-xs ${text}`}>×{items.length}</span>}
+      <h3 className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-slate-100">
+        <span className="flex items-center gap-2">
+          <Icon className={`h-4 w-4 shrink-0 ${text}`} aria-label={t(`studio.severity.${severity}`)} />
+          {t(`studio.code.${code}`)}
+          {items.length > 1 && <span className={`text-xs ${text}`}>×{items.length}</span>}
+        </span>
+        {severity !== 'notice' && (
+          <DiagnosticCodeLink code={code as DiagnosticCode} className="font-normal text-slate-300" />
+        )}
       </h3>
       <ul className="divide-y divide-slate-800/70">
         {items.map((item, index) => (

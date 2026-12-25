@@ -1,0 +1,65 @@
+---
+title: Overview
+description: How to write, validate, and publish Dead by Daylight tournament balancing rulesets in Ready by Daylight (YAML Schema v3).
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Ready by Daylight balancing rulesets define what perks, items, add-ons, offerings, maps, combinations, and team setups are legal in a Dead by Daylight tournament or league. Every ruleset is a small, Git-friendly folder of YAML files (plus optional Markdown changelogs) that compiles into effective per-killer rulings for players, referees, and the Build Crafter.
+
+## Start here
+
+<CardGrid>
+  <LinkCard
+    title="Rule Evaluation & Mental Model"
+    description="How the locked catalog, pool, general rules, groups, per-killer rules, exceptions, and hotfixes combine."
+    href="/concepts/mental-model/"
+  />
+  <LinkCard
+    title="Adjustment Matrix & Scope Map"
+    description="Which file controls which setting, and how interacting keys behave across scopes."
+    href="/concepts/adjustment-matrix/"
+  />
+  <LinkCard
+    title="Files, Slugs & Common Syntax"
+    description="Schema v3 directory layout, minimal 2-file setup, perk names, restriction blocks, and size limits."
+    href="/schema/overview/"
+  />
+  <LinkCard
+    title="Recipes & Patterns"
+    description="Copy-pasteable YAML patterns for common tournament balancing decisions."
+    href="/guides/cookbook/"
+  />
+</CardGrid>
+
+## Schema v3 reference
+
+| File | Required | Purpose |
+| --- | --- | --- |
+| [`manifest.yaml`](/schema/manifest/) | Yes | Ruleset identity, locked `catalog_version`, and public `visibility` defaults. |
+| [`pool.yaml`](/schema/pool/) | No | Adopted content cutoffs, exclusions, pool exceptions (`include_*`), and pool map list. |
+| [`general.yaml`](/schema/general/) | Yes | Tournament-wide restrictions, combination bans, and team limits. |
+| [`groups/assignment.yaml` & `groups/<group>.yaml`](/schema/groups/) | No | Killer groups, exclusive sets, memberships, and per-group restrictions. |
+| [`killers/<killer>.yaml`](/schema/killers/) | No | Per-killer maps, power add-ons, notes, flags, and matchup restrictions. |
+| [`changelog/<version>[.<locale>].md`](/schema/changelog/) | No | Versioned, optionally multilingual Markdown patch notes. |
+
+## Authoring & publishing workflows
+
+- **Try in the browser:** Open the <a href="/try">Visitor Editor</a> to edit and validate a ruleset with no account, or browse the <a href="/sandbox">Sandbox Demo</a> to inspect a complete multi-tier example.
+- **Publish for an event:** Manage projects and GitHub sync from <a href="/workspace">Projects</a>, or read the <a href="/organizer">Organizer Guide</a>, [Editing Workflows & Publishing](/guides/workflows/), and [Visibility Policy & Public Output](/guides/visibility/).
+- **Troubleshoot validation:** Look up every error and warning code in the [Errors & Warnings Reference](/reference/diagnostics/).
+- **Author with an AI assistant:** See [Authoring with LLMs & MCP](/guides/llm-authoring/) to connect Claude, Cursor, or another MCP client directly to your ruleset.
+
+## Machine-readable documentation & JSON Schemas
+
+If you are using an LLM agent, IDE YAML extension, or automated tooling, fetch these generated assets directly:
+
+- <a href="/docs/llms.txt">llms.txt</a> — Index of all documentation pages, Markdown links, and JSON Schemas.
+- <a href="/docs/llms-full.txt">llms-full.txt</a> — Complete documentation concatenated into a single Markdown file.
+- **JSON Schemas (Draft 7):**
+  - <a href="/docs/schemas/manifest.schema.json">manifest.schema.json</a> (`manifest.yaml`)
+  - <a href="/docs/schemas/pool.schema.json">pool.schema.json</a> (`pool.yaml`)
+  - <a href="/docs/schemas/general.schema.json">general.schema.json</a> (`general.yaml`)
+  - <a href="/docs/schemas/group-assignment.schema.json">group-assignment.schema.json</a> (`groups/assignment.yaml`)
+  - <a href="/docs/schemas/group.schema.json">group.schema.json</a> (`groups/<group>.yaml`)
+  - <a href="/docs/schemas/killer.schema.json">killer.schema.json</a> (`killers/<killer>.yaml`)

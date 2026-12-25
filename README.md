@@ -42,6 +42,7 @@ ready-by-daylight/
 ├── apps/
 │   ├── api/             # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Remote MCP)
 │   ├── web/             # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
+│   ├── docs/            # @rbd/docs — Documentation site for ruleset authors (Astro Starlight), served at /docs/
 │   └── sandbox/         # @rbd/sandbox — `rbd` CLI, local stdio MCP server, local studio server & watcher
 └── examples/
     └── sample-league/   # Reference multi-file YAML competitive balancing workspace
@@ -148,7 +149,7 @@ The sync also copies each Killer's full-body portrait to `killers/portrait/`, cr
 pnpm run deploy:production
 ```
 
-This builds the web app, checks that the build includes the game icons and that `apps/api/wrangler.jsonc` names a real D1 database, and only then runs `wrangler deploy`. `pnpm --filter @rbd/api run deploy` does the same. Do not run `wrangler deploy` alone: it uploads whatever is in `apps/web/dist`.
+This builds the web app and the documentation site (`apps/docs`, copied to `apps/web/dist/docs`), checks that the build includes both and the game icons and that `apps/api/wrangler.jsonc` names a real D1 database, and only then runs `wrangler deploy`. `pnpm --filter @rbd/api run deploy` does the same. Do not run `wrangler deploy` alone: it uploads whatever is in `apps/web/dist`.
 
 Set the secrets once with `pnpm --filter @rbd/api exec wrangler secret put <NAME>`. `SESSION_SECRET` must be a random value of at least 32 characters, for example from `openssl rand -base64 48`, and `TURNSTILE_SECRET_KEY` must be a real key. Outside development, the API answers `500 misconfigured` for a short or sample `SESSION_SECRET` and for Cloudflare's test key.
 

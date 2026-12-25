@@ -1,0 +1,19 @@
+---
+// Replaces Starlight's provider, which follows the system theme on a first visit. This site starts dark,
+// like the app. Starlight stores '' for "Auto", so only a missing value means that nothing was chosen.
+---
+
+<script is:inline>
+  (() => {
+    let theme = 'dark';
+    try {
+      if (localStorage.getItem('starlight-theme') === null) localStorage.setItem('starlight-theme', 'dark');
+      theme =
+        localStorage.getItem('starlight-theme') ||
+        (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    } catch {
+      // Storage is blocked.
+    }
+    document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  })();
+</script>

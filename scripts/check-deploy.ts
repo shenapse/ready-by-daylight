@@ -1,4 +1,4 @@
-/** Stops a production deployment that would go out incomplete. Run after the web build. */
+/** Stops a production deployment that would go out incomplete. Run after `pnpm build:site`. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,12 @@ const problems: string[] = [];
 
 if (!fs.existsSync(path.join(dist, 'index.html'))) {
   problems.push('apps/web/dist has no build. Run `pnpm --filter @rbd/web build`.');
+}
+
+for (const file of ['index.html', 'llms.txt']) {
+  if (!fs.existsSync(path.join(dist, 'docs', file))) {
+    problems.push(`apps/web/dist/docs has no ${file}. Run \`pnpm build:site\`.`);
+  }
 }
 
 // The icons are not in Git, so a fresh checkout builds without them and shows the fallback emblems.
@@ -32,4 +38,4 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 }
-console.log(`✓ Ready to deploy: web build with ${files.length} game icons.`);
+console.log(`✓ Ready to deploy: web build with the documentation and ${files.length} game icons.`);

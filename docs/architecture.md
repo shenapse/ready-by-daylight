@@ -20,7 +20,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - **Local Tools (`@rbd/sandbox`, optional):** Organizers who keep rules in Git use the `rbd` CLI, the local stdio MCP server (`rbd mcp`, same tools as Remote MCP), and the review-only local studio (`rbd serve`), which serves HTTP MCP for editing next to live file watching, rule-provenance inspection, visual diffs and build testing. The Docker image was retired; the local tools run on Node.js 22+.
    - **Production Platform (`@rbd/api` + `@rbd/web`):** Organizers authenticate via Discord OAuth2, register organizations (subject to Admin/Reviewer approval), invite collaborators, keep each ruleset's files in a project (web editor, web upload, Remote MCP, or a GitHub repository through the read-only GitHub App); anyone eligible can keep personal projects and publish temporary events from them. They preview structural diffs, manage update history, control public visibility projections, and apply emergency quick hotfixes.
 5. **Open Public Reads, Protected Writes & Server-Enforced Visibility:**
-   - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`).
+   - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`) everywhere except the documentation site at `/docs/`.
    - Public reads (rulesets, versions, exports, temporary events, preview links) need no login or human check. Against scraping and floods they rely on Cloudflare's edge (WAF rate limiting rules, Bot Fight Mode), configured on the zone, and on caching; they do not write to D1.
    - Cloudflare Turnstile protects anonymous writes: `POST /api/public/reports` needs a short-lived signed `HttpOnly` human-session cookie (or a login) and is limited to 5 reports per hour per IP address.
    - `Cache-Control` of `/api/*` is `no-store` unless a route sets its own:
@@ -61,6 +61,7 @@ ready-by-daylight/
 ├── apps/
 │   ├── api/                     # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Rate Limit, Remote MCP)
 │   ├── web/                     # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
+│   ├── docs/                    # @rbd/docs — Astro Starlight documentation site, `llms.txt` and JSON Schemas, served at `/docs/`
 │   └── sandbox/                 # @rbd/sandbox — CLI (`rbd`), local stdio MCP server, local studio server, chokidar watcher, WebSocket preview
 └── examples/
     └── sample-league/           # Reference multi-file YAML balancing ruleset

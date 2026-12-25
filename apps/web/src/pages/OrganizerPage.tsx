@@ -6,7 +6,6 @@ import {
   importLegacyBbdJson,
   packBundleZip,
   unpackBundleZip,
-  type ValidationDiagnostic,
   type VisibilityPolicy,
 } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
@@ -35,6 +34,7 @@ import {
 } from 'lucide-react';
 import { AccountPanel } from '../components/AccountPanel';
 import { ChangelogEditor } from '../components/ChangelogEditor';
+import { Diagnostics } from '../components/Diagnostics';
 import {
   DiscordEligibilityPanel,
   EligibilityReasons,
@@ -1131,23 +1131,7 @@ export function OrganizerPage(): React.JSX.Element {
                             <span className="text-rose-400">✗ {t('organizer.publish.hasErrors')}</span>
                           )}
                         </div>
-                        {previewResult.diagnostics.length > 0 && (
-                          <ul className="space-y-1.5 text-xs">
-                            {previewResult.diagnostics.map((d: ValidationDiagnostic, idx) => (
-                              <li
-                                key={idx}
-                                className={`rounded-lg border px-3 py-2 ${
-                                  d.severity === 'error'
-                                    ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'
-                                    : 'border-amber-500/40 bg-amber-950/25 text-amber-200'
-                                }`}
-                              >
-                                <span className="font-mono">{d.file}: </span>
-                                {d.message}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                        <Diagnostics items={previewResult.diagnostics} />
                         {previewResult.hotfix && (
                           <HotfixResolutionChoice
                             hotfix={previewResult.hotfix}

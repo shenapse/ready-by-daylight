@@ -13,6 +13,10 @@ export function SiteFooter(): React.JSX.Element {
       <div className="mx-auto max-w-7xl space-y-3">
         <p className="max-w-4xl leading-relaxed">{t('footer.unofficial')}</p>
         <nav aria-label={t('footer.label')} className="flex flex-wrap gap-x-4 gap-y-2">
+          {/* A separate static site (apps/docs), so not a router link. */}
+          <a href="/docs/" className={LINK}>
+            {t('footer.docs')}
+          </a>
           <Link to="/terms" className={LINK}>
             {t('legal.terms')}
           </Link>

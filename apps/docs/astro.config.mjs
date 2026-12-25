@@ -1,0 +1,56 @@
+// @ts-check
+import { satteri } from '@astrojs/markdown-satteri';
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+import { BASE, LOCALES, SIDEBAR, TITLE } from './site.config.ts';
+
+const isRootRelative = (/** @type {unknown} */ url) => typeof url === 'string' && /^\/(?!\/)/.test(url);
+
+/** @type {(node: any, ctx: any) => void} */
+const prefixUrl = (node, ctx) => {
+  if (isRootRelative(node.url)) ctx.setProperty(node, 'url', BASE + node.url);
+};
+
+/** @type {(node: any, ctx: any) => void} */
+const prefixHref = (node, ctx) => {
+  // Components only: a plain `<a href="/try">` is a link to the app.
+  if (!/^[A-Z]/.test(node.name ?? '')) return;
+  const attributes = node.attributes.map((/** @type {any} */ attribute) =>
+    attribute.name === 'href' && isRootRelative(attribute.value)
+      ? { ...attribute, value: BASE + attribute.value }
+      : attribute,
+  );
+  ctx.setProperty(node, 'attributes', attributes);
+};
+
+/** Adds `BASE` to links such as `/schema/pool/`, so that pages do not depend on where the site is served. */
+const linkBase = {
+  name: 'rbd-link-base',
+  link: prefixUrl,
+  definition: prefixUrl,
+  mdxJsxFlowElement: prefixHref,
+  mdxJsxTextElement: prefixHref,
+};
+
+export default defineConfig({
+  base: BASE || '/',
+  trailingSlash: 'always',
+  // 4321 is the local studio (`rbd serve`).
+  server: { port: 4322 },
+  markdown: { processor: satteri({ mdastPlugins: [linkBase] }) },
+  // Keeps scripts in files: the Content-Security-Policy only allows the inline scripts it has a hash for.
+  vite: { build: { assetsInlineLimit: 0 } },
+  integrations: [
+    starlight({
+      title: TITLE,
+      locales: LOCALES,
+      sidebar: ['index', ...SIDEBAR],
+      customCss: ['./src/styles/theme.css'],
+      components: { ThemeProvider: './src/components/ThemeProvider.astro' },
+      favicon: '/favicon.svg',
+      social: [
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/shenapse/ready-by-daylight' },
+      ],
+    }),
+  ],
+});

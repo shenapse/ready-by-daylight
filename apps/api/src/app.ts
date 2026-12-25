@@ -69,7 +69,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header('X-Robots-Tag', 'noindex, nofollow, noai, noimageai');
   });
-  app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'));
+  app.get('/robots.txt', (c) => c.text('User-agent: *\nAllow: /docs/\nDisallow: /\n'));
   // OAuth discovery for Remote MCP (RFC 9728, RFC 8414).
   app.route('/.well-known', wellKnownRoutes);
   app.all('/.well-known/*', (c) => errorResponse(notFound('Document'), c));
