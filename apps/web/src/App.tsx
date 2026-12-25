@@ -10,8 +10,13 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import {
+  ArrowLeft,
   BookOpen,
   Building2,
+  Compass,
+  ExternalLink,
+  FilePenLine,
+  FileText,
   FolderKanban,
   Globe,
   Languages,
@@ -25,6 +30,7 @@ import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
 import { parsePreviewSearch, parseTrySearch } from './lib/projectPreview';
+import { docsUrl } from './lib/site';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
@@ -55,6 +61,29 @@ const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
   th: 'ไทย (TH)',
 };
 
+type NavRoute = '/' | '/rules' | '/workspace' | '/organizer' | '/try' | '/sandbox' | '/admin';
+type NavIcon = React.ComponentType<{ className?: string }>;
+type NavItem =
+  | { kind: 'route'; to: NavRoute; label: string; icon: NavIcon }
+  | { kind: 'external'; href: string; label: string; icon: NavIcon };
+
+function isAuthoringPath(pathname: string): boolean {
+  return (
+    pathname === '/organizer' ||
+    pathname.startsWith('/organizer/') ||
+    pathname === '/workspace' ||
+    pathname.startsWith('/workspace/') ||
+    pathname === '/try' ||
+    pathname.startsWith('/try/') ||
+    pathname === '/sandbox' ||
+    pathname.startsWith('/sandbox/') ||
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/') ||
+    pathname === '/oauth' ||
+    pathname.startsWith('/oauth/')
+  );
+}
+
 function AppShell(): React.JSX.Element {
   const { locale, setLocale, t } = useI18n();
   const {
@@ -66,6 +95,8 @@ function AppShell(): React.JSX.Element {
   } = useApp();
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const inAuthoring = isAuthoringPath(pathname);
+  const authoringHome: '/workspace' | '/organizer' = auth.authenticated ? '/workspace' : '/organizer';
 
   const showSandboxNav = sandbox.active || pathname.startsWith('/sandbox');
   const showAdminNav =
@@ -73,28 +104,59 @@ function AppShell(): React.JSX.Element {
       (auth.user?.platformRole === 'admin' || auth.user?.platformRole === 'reviewer')) ||
     pathname.startsWith('/admin');
 
-  const navItems = [
-    { to: '/' as const, label: t('nav.crafter'), icon: Wrench },
-    { to: '/rules' as const, label: t('nav.explorer'), icon: BookOpen },
-    ...(showSandboxNav
-      ? [{ to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
-      : []),
-    ...(auth.authenticated || pathname.startsWith('/workspace')
-      ? [{ to: '/workspace' as const, label: t('nav.workspace'), icon: FolderKanban }]
-      : []),
-    { to: '/organizer' as const, label: t('nav.organizer'), icon: Building2 },
-    ...(showAdminNav
-      ? [{ to: '/admin' as const, label: t('nav.admin'), icon: ShieldCheck }]
-      : []),
+  const docsNavItem: NavItem = {
+    kind: 'external',
+    href: docsUrl('', locale),
+    label: t('nav.docs'),
+    icon: FileText,
+  };
+
+  const playerNavItems: NavItem[] = [
+    { kind: 'route', to: '/', label: t('nav.crafter'), icon: Wrench },
+    { kind: 'route', to: '/rules', label: t('nav.explorer'), icon: BookOpen },
   ];
 
-  const isRouteActive = (to: string) => {
+  const authoringDesktopNavItems: NavItem[] = auth.authenticated
+    ? [
+        { kind: 'route', to: '/workspace', label: t('nav.workspace'), icon: FolderKanban },
+        { kind: 'route', to: '/organizer', label: t('nav.organizer'), icon: Building2 },
+        ...(showSandboxNav
+          ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
+          : []),
+        docsNavItem,
+        ...(showAdminNav
+          ? [{ kind: 'route' as const, to: '/admin' as const, label: t('nav.admin'), icon: ShieldCheck }]
+          : []),
+      ]
+    : [
+        { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
+        { kind: 'route', to: '/try', label: t('nav.try'), icon: FilePenLine },
+        { kind: 'route', to: '/sandbox', label: t('nav.sandbox'), icon: Terminal },
+        docsNavItem,
+      ];
+
+  const authoringMobileNavItems: NavItem[] = auth.authenticated
+    ? authoringDesktopNavItems
+    : [
+        { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
+        { kind: 'route', to: '/try', label: t('nav.try'), icon: FilePenLine },
+        ...(showSandboxNav
+          ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
+          : []),
+        docsNavItem,
+      ];
+
+  const desktopNavItems = inAuthoring ? authoringDesktopNavItems : playerNavItems;
+  const mobileNavItems = inAuthoring ? authoringMobileNavItems : playerNavItems;
+
+  const isRouteActive = (to: NavRoute) => {
     if (to === '/') return pathname === '/' || /^\/e\/[^/]+\/craft$/.test(pathname);
     if (to === '/rules') {
       return (
         pathname === '/rules' ||
         pathname.startsWith('/rules/') ||
-        /^\/e\/[^/]+$/.test(pathname)
+        /^\/e\/[^/]+$/.test(pathname) ||
+        pathname.startsWith('/preview/')
       );
     }
     return pathname === to || pathname.startsWith(`${to}/`);
@@ -106,21 +168,38 @@ function AppShell(): React.JSX.Element {
       <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0b0e16]/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-5">
           {/* Brand */}
-          <Link to="/" aria-label={t('app.title')} className="flex min-w-0 items-center gap-2.5">
+          <Link
+            to={inAuthoring ? authoringHome : '/'}
+            aria-label={t('app.title')}
+            className="flex min-w-0 items-center gap-2.5"
+          >
             <LogoMark className="h-8 w-8 shrink-0" />
             {/* The name does not fit beside the controls on the narrowest phones. */}
             <div className="hidden min-w-0 min-[420px]:block">
               <LogoWordmark className="h-[18px] w-auto text-white" />
               <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
-                {t('app.subtitle')}
+                {inAuthoring ? t('nav.authoring') : t('app.subtitle')}
               </div>
             </div>
           </Link>
 
           {/* Desktop Navigation (>=1024px) */}
           <nav aria-label={t('nav.label')} className="hidden shrink-0 items-center gap-1 whitespace-nowrap lg:flex">
-            {navItems.map((item) => {
+            {desktopNavItems.map((item) => {
               const Icon = item.icon;
+              if (item.kind === 'external') {
+                return (
+                  <a
+                    key={item.href}
+                    href={item.href}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-400 transition hover:bg-slate-800/70 hover:text-slate-100 xl:px-2.5"
+                  >
+                    <Icon className="hidden h-3.5 w-3.5 xl:block" />
+                    <span>{item.label}</span>
+                    <ExternalLink className="h-3 w-3 opacity-65" aria-hidden="true" />
+                  </a>
+                );
+              }
               const active = isRouteActive(item.to);
               return (
                 <Link
@@ -139,8 +218,27 @@ function AppShell(): React.JSX.Element {
             })}
           </nav>
 
-          {/* Right Controls: UI Locale + Game Data Locale */}
+          {/* Right Controls: View Switch + UI Locale + Game Data Locale */}
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
+            {/* Switch between Player View and Authoring View */}
+            {inAuthoring ? (
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#111623] px-2 py-1 text-xs font-semibold text-slate-300 transition hover:border-sky-500/60 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                <span>{t('nav.playerView')}</span>
+              </Link>
+            ) : (
+              <Link
+                to={authoringHome}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#111623] px-2 py-1 text-xs font-semibold text-slate-300 transition hover:border-sky-500/60 hover:text-white"
+              >
+                <FilePenLine className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                <span>{t('nav.authoring')}</span>
+              </Link>
+            )}
+
             {/* UI Language Toggle (EN / 日本語) */}
             <div
               className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-xs font-bold"
@@ -212,7 +310,7 @@ function AppShell(): React.JSX.Element {
         <Outlet />
       </main>
 
-      <SiteFooter />
+      <SiteFooter inAuthoring={inAuthoring} />
 
       {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<1024px) */}
       <nav
@@ -221,10 +319,22 @@ function AppShell(): React.JSX.Element {
       >
         <div
           className="grid"
-          style={{ gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))` }}
+          style={{ gridTemplateColumns: `repeat(${mobileNavItems.length}, minmax(0, 1fr))` }}
         >
-          {navItems.map((item) => {
+          {mobileNavItems.map((item) => {
             const Icon = item.icon;
+            if (item.kind === 'external') {
+              return (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  className="flex flex-col items-center justify-center gap-1 py-2.5 text-xs font-semibold text-slate-400 transition hover:text-slate-200"
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="truncate px-1">{item.label}</span>
+                </a>
+              );
+            }
             const active = isRouteActive(item.to);
             return (
               <Link

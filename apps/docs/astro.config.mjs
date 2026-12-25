@@ -42,11 +42,14 @@ export default defineConfig({
   vite: { build: { assetsInlineLimit: 0 } },
   integrations: [
     starlight({
-      title: TITLE,
+      title: { en: TITLE, ja: 'Ready by Daylight ドキュメント' },
       locales: LOCALES,
       sidebar: ['index', ...SIDEBAR],
       customCss: ['./src/styles/theme.css'],
-      components: { ThemeProvider: './src/components/ThemeProvider.astro' },
+      components: {
+        ThemeProvider: './src/components/ThemeProvider.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
+      },
       favicon: '/favicon.svg',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/shenapse/ready-by-daylight' },

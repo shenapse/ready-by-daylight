@@ -6,6 +6,7 @@ import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { CreatedMcpToken, McpAccess, McpTokenListResponse, ProjectDetail } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { DocsLink } from './DocsLink';
 import { Notice } from './ui';
 
 /** What an organizer pastes into an app that signs in with OAuth: only the endpoint, no secret. */
@@ -94,6 +95,9 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('organizer.mcp.description')}</p>
         <p className="mt-1 text-xs leading-relaxed text-slate-400">{t('organizer.mcp.noPublish')}</p>
+        <div className="mt-2">
+          <DocsLink page="guides/llm-authoring/" label={t('docs.llmLink')} />
+        </div>
       </div>
 
       {readOnly && <Notice>{t('organizer.mcp.readOnlyNote')}</Notice>}

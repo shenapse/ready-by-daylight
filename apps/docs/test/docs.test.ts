@@ -10,7 +10,9 @@ import { mapLinks, parsePage } from '../scripts/llm-markdown.ts';
 
 const LEAGUE = fileURLToPath(new URL('../../../examples/sample-league', import.meta.url));
 const CORE_TYPES = fileURLToPath(new URL('../../../packages/core/src/types.ts', import.meta.url));
+const DOCS_CONTENT = fileURLToPath(new URL('../src/content/docs', import.meta.url));
 const DIAGNOSTICS_DOC = fileURLToPath(new URL('../src/content/docs/reference/diagnostics.md', import.meta.url));
+const DIAGNOSTICS_DOC_JA = fileURLToPath(new URL('../src/content/docs/ja/reference/diagnostics.md', import.meta.url));
 
 const page = (body: string, mdx = false) =>
   parsePage('schema/pool', `---\ntitle: Pool\ndescription: About the pool.\n---\n\n${body}\n`, mdx);
@@ -28,9 +30,35 @@ describe('documentation pages', () => {
     const codes = [...block.matchAll(/'([a-z0-9_]+)'/g)].map((m) => m[1]!);
     expect(codes.length).toBeGreaterThan(20);
 
-    const doc = fs.readFileSync(DIAGNOSTICS_DOC, 'utf8');
-    const missing = codes.filter((code) => !doc.includes(`### \`${code}\``));
-    expect(missing).toEqual([]);
+    for (const docPath of [DIAGNOSTICS_DOC, DIAGNOSTICS_DOC_JA]) {
+      const doc = fs.readFileSync(docPath, 'utf8');
+      const missing = codes.filter((code) => !doc.includes(`### \`${code}\``));
+      expect(missing, docPath).toEqual([]);
+    }
+  });
+
+  it('have matching Japanese pages for every English page with valid internal links', () => {
+    const enPages = loadPages();
+    const jaRoot = path.join(DOCS_CONTENT, 'ja');
+    const jaFiles = new Map(
+      fs
+        .readdirSync(jaRoot, { recursive: true, encoding: 'utf8' })
+        .map((file) => file.split(path.sep).join('/'))
+        .filter((file) => /\.mdx?$/.test(file))
+        .map((file) => [file.replace(/\.mdx?$/, ''), file]),
+    );
+    const jaSlugs = new Set(enPages.map((p) => (p.slug ? `ja/${p.slug}` : 'ja')));
+
+    for (const enPage of enPages) {
+      const id = enPage.slug || 'index';
+      const file = jaFiles.get(id);
+      expect(file, `missing ja/${id}`).toBeDefined();
+      jaFiles.delete(id);
+      const source = fs.readFileSync(path.join(jaRoot, file!), 'utf8');
+      const parsed = parsePage(enPage.slug ? `ja/${enPage.slug}` : 'ja', source, file!.endsWith('.mdx'));
+      resolveLinks(parsed, jaSlugs, () => false);
+    }
+    expect([...jaFiles.keys()]).toEqual([]);
   });
 });
 

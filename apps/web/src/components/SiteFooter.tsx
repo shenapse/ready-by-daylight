@@ -1,22 +1,24 @@
 import React from 'react';
 import { Link } from '@tanstack/react-router';
 import { useI18n } from '../i18n';
-import { CONTACT_URL, REPOSITORY_URL } from '../lib/site';
+import { CONTACT_URL, docsUrl, REPOSITORY_URL } from '../lib/site';
 
 const LINK = 'underline-offset-2 hover:text-slate-200 hover:underline';
 
-export function SiteFooter(): React.JSX.Element {
-  const { t } = useI18n();
+export function SiteFooter({ inAuthoring = false }: { inAuthoring?: boolean }): React.JSX.Element {
+  const { t, locale } = useI18n();
   return (
     // The bottom padding keeps it above the fixed navigation on phones.
     <footer className="border-t border-slate-800/90 px-3 pb-24 pt-5 text-xs text-slate-400 sm:px-5 lg:pb-6">
       <div className="mx-auto max-w-7xl space-y-3">
         <p className="max-w-4xl leading-relaxed">{t('footer.unofficial')}</p>
         <nav aria-label={t('footer.label')} className="flex flex-wrap gap-x-4 gap-y-2">
-          {/* A separate static site (apps/docs), so not a router link. */}
-          <a href="/docs/" className={LINK}>
-            {t('footer.docs')}
-          </a>
+          {inAuthoring && (
+            /* A separate static site (apps/docs), so not a router link. */
+            <a href={docsUrl('', locale)} className={LINK}>
+              {t('footer.docs')}
+            </a>
+          )}
           <Link to="/terms" className={LINK}>
             {t('legal.terms')}
           </Link>
