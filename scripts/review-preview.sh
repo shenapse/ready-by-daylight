@@ -25,7 +25,12 @@ save_webhook() {
   read -rsp "Discord の Webhook URL を貼り付けて Enter(画面には表示されません$hint): " webhook
   echo
   [[ -z "$webhook" && -n "$hint" ]] && webhook="$(<"$other")"
-  [[ "$webhook" == https://discord.com/api/webhooks/* ]] || die "Discord の Webhook URL ではありません。"
+  # The input is hidden, so a second paste or a half-erased one goes unnoticed. Accept one URL only,
+  # and one that Discord knows.
+  [[ "$webhook" =~ ^https://discord\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]] ||
+    die "Discord の Webhook URL ではありません。1回だけ貼り付けて Enter を押してください。"
+  printf 'url = "%s"\n' "$webhook" | curl -fsS -m 10 -o /dev/null -K - ||
+    die "この Webhook URL を Discord で確認できませんでした。URL をコピーし直してください。"
   mkdir -p "$(dirname "$webhook_file")"
   (umask 077 && printf '%s\n' "$webhook" >"$webhook_file")
   echo "保存しました: $webhook_file"
