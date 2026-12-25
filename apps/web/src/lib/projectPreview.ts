@@ -15,12 +15,25 @@ import {
   type RuleStatus,
   type StatusChange,
 } from '@rbd/core';
+import type { ChangeScope } from './draftChanges';
 import type { CompareBase, ProjectDetail, SnapshotName } from './types';
 
 // The state and derived data of the project preview, without any rendering.
 
-export const PREVIEW_TABS = ['overview', 'health', 'groups', 'compare', 'killers', 'equipment', 'changes'] as const;
+/** The places of the author view, in the order of its menu: the overview, where rules are set, where they are checked. */
+export const PREVIEW_TABS = ['overview', 'general', 'killers', 'groups', 'equipment', 'pool', 'health', 'changes', 'build', 'compare'] as const;
 export type PreviewTab = (typeof PREVIEW_TABS)[number];
+
+/** The menu of the author view by purpose. The overview stands above both groups. */
+export const PLACE_GROUPS = [
+  { id: 'edit', places: ['general', 'killers', 'groups', 'equipment', 'pool'] },
+  { id: 'check', places: ['health', 'changes', 'build', 'compare'] },
+] as const satisfies readonly { id: string; places: readonly PreviewTab[] }[];
+export type PlaceGroup = (typeof PLACE_GROUPS)[number]['id'];
+
+/** The place where an unsaved change is made. The game data version is set beside the pool. */
+export const placeOfChange = ({ scope }: { scope: ChangeScope }): PreviewTab =>
+  scope.kind === 'killer' ? 'killers' : scope.kind === 'group' ? 'groups' : scope.kind === 'general' ? 'general' : 'pool';
 
 export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline', 'published'];
 /**
@@ -34,7 +47,7 @@ export const RULED_CATEGORIES: readonly RuledCategory[] = [...RULE_CATEGORIES, '
 export const LOOKUP_CATEGORIES: readonly RuledCategory[] = RULED_CATEGORIES.filter((category) => category !== 'killer_power_addons');
 
 /** The parts of a killer's page. */
-export const KILLER_SECTIONS = ['basics', 'killer', 'survivor', 'maps', 'limits', 'build'] as const;
+export const KILLER_SECTIONS = ['basics', 'killer', 'survivor', 'maps', 'limits'] as const;
 export type KillerSection = (typeof KILLER_SECTIONS)[number];
 
 /** Whose equipment a category is, which is also how the rules are arranged. */
@@ -76,12 +89,14 @@ const slug = (value: unknown): string | undefined =>
 
 /** Drops everything the page does not understand. */
 export function parsePreviewSearch(search: Record<string, unknown>): PreviewSearch {
+  // The build check was a part of the killer's page, and links to it are still around.
+  const moved = search.tab === 'killers' && search.section === 'build';
   return {
     snapshot: oneOf(SNAPSHOT_NAMES, search.snapshot),
     base: oneOf(PREVIEW_BASES, search.base),
     edit: search.edit === 1 || search.edit === '1' || search.edit === true ? 1 : undefined,
     mode: search.mode === 'player' ? 'player' : undefined,
-    tab: oneOf(PREVIEW_TABS, search.tab),
+    tab: moved ? 'build' : oneOf(PREVIEW_TABS, search.tab),
     killer: slug(search.killer),
     section: oneOf(KILLER_SECTIONS, search.section),
     group: slug(search.group),
@@ -223,6 +238,12 @@ export const targetKey = (target: CompareTarget): string =>
   target.kind === 'killer' ? `killer:${target.killerSlug}` : `groups:${[...target.groupSlugs].sort().join('+')}`;
 
 export const GENERAL_ONLY: CompareTarget = { kind: 'groups', groupSlugs: [] };
+
+/** Compares everything chosen so far with a new base. */
+export const compareFromTarget = ({ targets }: CompareSelection, base: CompareTarget): CompareSelection => ({
+  base,
+  targets: targets.filter((other) => targetKey(other) !== targetKey(base)),
+});
 
 /** Adds a target unless it is there already or the comparison is full. */
 export function addCompareTarget({ base, targets }: CompareSelection, target: CompareTarget): CompareSelection {

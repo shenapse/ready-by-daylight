@@ -50,6 +50,7 @@ import {
 import {
   GENERAL_ONLY,
   KILLER_SECTIONS,
+  PLACE_GROUPS,
   type KillerSection,
   LOOKUP_CATEGORIES,
   parsePreviewSearch,
@@ -972,9 +973,12 @@ describe('the preview in Edit Mode', () => {
   });
 
   it('offers the edits of each tab', () => {
+    // The overview leads to the places where rules are set, and holds none of their forms.
     const overview = page({});
-    expect(overview).toContain(text('studio.edit.generalHeading'));
-    expect(overview).toContain(text('studio.edit.poolHeading'));
+    for (const place of PLACE_GROUPS[0].places) expect(overview).toContain(text(`studio.place.${place}.note`));
+    expect(overview).not.toContain(text('studio.edit.generalHeading'));
+    expect(page({ tab: 'general' })).toContain(text('studio.edit.generalHeading'));
+    expect(page({ tab: 'pool' })).toContain(text('studio.edit.poolHeading'));
     const groups = page({ tab: 'groups', group: 'tier-1' });
     expect(groups).toContain(text('studio.edit.newGroup'));
     expect(groups).toContain(text('studio.edit.groupHeading'));
@@ -1001,12 +1005,13 @@ describe('the preview in Edit Mode', () => {
 
   it('offers lists, combinations and team limits in every scope, and the catalog version', () => {
     const wraith = KILLER_SECTIONS.map((section) => page({ tab: 'killers', killer: 'the_wraith', section })).join('');
-    const tabs = [page({}), page({ tab: 'groups', group: 'tier-5' }), wraith];
+    const tabs = [page({ tab: 'general' }), page({ tab: 'groups', group: 'tier-5' }), wraith];
     for (const html of tabs) {
       for (const key of ['studio.edit.list.open', 'studio.edit.combo.new', 'studio.teamLimits', 'explorer.constraints.repetitionOverrides']) expect(html).toContain(text(key));
     }
-    expect(tabs[0]).toContain(text('studio.edit.catalog.note'));
-    expect(tabs[0]).toContain(text('studio.edit.catalog.newest', { version: getCatalog().version }));
+    const pool = page({ tab: 'pool' });
+    expect(pool).toContain(text('studio.edit.catalog.note'));
+    expect(pool).toContain(text('studio.edit.catalog.newest', { version: getCatalog().version }));
     const perk = page({ tab: 'equipment', category: 'survivor_perks', entity: 'will_to_live' });
     expect(perk).toContain(text('studio.edit.combo.heading', { name: getCatalog().perks.will_to_live!.names.en! }));
     expect(page({ tab: 'equipment', category: 'survivor_items', entity: 'ranger_med_kit' })).not.toContain(text('studio.edit.combo.note'));
@@ -1015,9 +1020,13 @@ describe('the preview in Edit Mode', () => {
   it('marks what is not saved next to its rule, also a ban that was lifted', () => {
     const entry = saved.general.rules.survivor_perks!.blacklist[0]!.slug;
     const mark = text('studio.edit.unsavedHere', { count: 1 });
-    expect(page({})).not.toContain(mark);
-    const lifted = page({}, unbanPerk(entry)(base));
+    const inMenu = text('studio.place.unsaved', { count: 1 });
+    expect(page({ tab: 'general' })).not.toContain(mark);
+    expect(page({ tab: 'general' })).not.toContain(inMenu);
+    const lifted = page({ tab: 'general' }, unbanPerk(entry)(base));
     expect(lifted).toContain(mark);
+    // The menu says where it is, from every place.
+    expect(page({ tab: 'compare' }, unbanPerk(entry)(base))).toContain(inMenu);
     expect(lifted).toContain(`${text('studio.edit.takeBack')}: ${text('explorer.tab.general')}: ${escape(entityName(getCatalog(), 'perk', entry))}`);
     const nurse = page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }));
     expect(nurse).toContain(mark);
@@ -1045,7 +1054,7 @@ describe('the preview in Edit Mode', () => {
 
   it('has the notes at the top of the General rules, a group and a killer', () => {
     const places: [PreviewSearch, FileMutation][] = [
-      [{}, (files) => mutateGeneralNotes(files, 'Hello')],
+      [{ tab: 'general' }, (files) => mutateGeneralNotes(files, 'Hello')],
       [{ tab: 'groups', group: 'tier-5' }, (files) => mutateGroup(files, { groupSlug: 'tier-5', action: 'update', notes: 'Hello' })],
       [{ tab: 'killers', killer: 'the_nurse', section: 'maps' }, (files) => mutateKillerSettings(files, 'the_nurse', { notes: 'Hello' })],
     ];
@@ -1059,12 +1068,12 @@ describe('the preview in Edit Mode', () => {
   it('shows the reason beside a ban, or a way to give one', () => {
     const name = (slug: string) => escape(entityName(getCatalog(), 'perk', slug));
     const files = mutateReason(banPerk(second)(banPerk(first)(base)), { scope: { kind: 'general' }, entry: { kind: 'entry', category: 'survivor_perks', slug: first }, reason: 'Too strong' });
-    for (const html of [page({}, files), page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)]) {
+    for (const html of [page({ tab: 'general' }, files), page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)]) {
       expect(html).toContain('Too strong');
       expect(html).toContain(`aria-label="${text('studio.edit.reason.change')}: ${name(first)}"`);
     }
-    expect(page({}, files)).toContain(`aria-label="${text('studio.edit.reason.add')}: ${name(second)}"`);
-    expect(page({}, files)).toContain(text('studio.edit.value.reason', { state: text('studio.edit.value.banned'), reason: 'Too strong' }));
+    expect(page({ tab: 'general' }, files)).toContain(`aria-label="${text('studio.edit.reason.add')}: ${name(second)}"`);
+    expect(page({ tab: 'general' }, files)).toContain(text('studio.edit.value.reason', { state: text('studio.edit.value.banned'), reason: 'Too strong' }));
     const banned = page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }));
     expect(banned).toContain(`${text('studio.edit.reason.add')}…`);
   });
@@ -1078,10 +1087,10 @@ describe('the preview in Edit Mode', () => {
     );
     const label = (key: string, name: string) => `aria-label="${text(key)}: ${escape(name)}"`;
     const nurse = label('studio.edit.reason.change', entityName(getCatalog(), 'killer', 'the_nurse'));
-    const overview = page({}, files);
-    expect(overview).toContain(nurse);
-    expect(overview).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'item', 'chinese_firecracker')));
-    expect(overview).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
+    const pool = page({ tab: 'pool' }, files);
+    expect(pool).toContain(nurse);
+    expect(page({ tab: 'general' }, files)).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'item', 'chinese_firecracker')));
+    expect(pool).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
     const killer = page({ tab: 'killers', killer: 'the_nurse' }, files);
     expect(killer).toContain(nurse);
     expect(killer).toContain('Not this time');
@@ -1089,19 +1098,23 @@ describe('the preview in Edit Mode', () => {
   });
 
   it('bans whole rarities of item add-ons in every file, and lifts them where they are listed', () => {
-    const toggles = `aria-label="${text('studio.edit.rarities', { category: text('explorer.category.survivor_item_addons') })}"`;
-    const lift = (rarity: string) => `aria-label="${text('studio.edit.liftBan', { name: text(`studio.rarity.${rarity}`) })}"`;
-    const overview = page({});
-    expect(overview).toContain(toggles);
-    expect(overview).toContain(lift('uncommon'));
-    expect(overview).not.toContain(lift('common'));
-    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(toggles);
-    expect(page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' })).toContain(toggles);
+    // Each names whom the rule of its file is for.
+    const reached = (label: string, reach = text('studio.edit.reach.general')) => text('studio.edit.withReach', { label, reach });
+    const tier = text('studio.edit.reach.group', { name: 'Tier 1' });
+    const nurse = text('studio.edit.reach.killer', { name: entityName(getCatalog(), 'killer', 'the_nurse') });
+    const toggles = (reach?: string) => `aria-label="${reached(text('studio.edit.rarities', { category: text('explorer.category.survivor_item_addons') }), reach)}"`;
+    const lift = (rarity: string, reach?: string) => `aria-label="${reached(text('studio.edit.liftBan', { name: text(`studio.rarity.${rarity}`) }), reach)}"`;
+    const general = page({ tab: 'general' });
+    expect(general).toContain(toggles());
+    expect(general).toContain(lift('uncommon'));
+    expect(general).not.toContain(lift('common'));
+    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(toggles(tier));
+    expect(page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' })).toContain(toggles(nurse));
     // Power add-ons in a group's file can only be lifted.
     const power = text('studio.edit.rarities', { category: text('explorer.category.killer_power_addons') });
     const files = mutateRarityBan(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', rarities: ['event'] });
     const group = page({ tab: 'groups', group: 'tier-1' }, files);
-    expect(group).toContain(lift('event'));
+    expect(group).toContain(lift('event', tier));
     expect(group).not.toContain(power);
   });
 
@@ -1169,7 +1182,7 @@ describe('the preview in Edit Mode', () => {
     expect(killer({ whitelist: [] })).toContain(text('studio.edit.mapList.killer.empty'));
     expect(killer({ blacklist: [] })).toContain(text('studio.edit.mapsAnyBlacklist'));
 
-    const pool = (patch: { whitelist?: string[]; blacklist?: string[] } | null) => page({}, mutatePoolCutoff(base, { maps: patch }));
+    const pool = (patch: { whitelist?: string[]; blacklist?: string[] } | null) => page({ tab: 'pool' }, mutatePoolCutoff(base, { maps: patch }));
     expect(pool(null)).toContain(text('studio.edit.mapList.pool.none'));
     expect(pool({ blacklist: maps })).toContain(text('studio.edit.mapList.pool.blacklist'));
     expect(pool({ whitelist: [] })).toContain(text('studio.edit.mapList.pool.empty'));
@@ -1179,7 +1192,7 @@ describe('the preview in Edit Mode', () => {
   });
 
   it('explains why a project managed by GitHub is read-only, without any edit', () => {
-    const html = page({}, base, 'github');
+    const html = page({ tab: 'general' }, base, 'github');
     expect(html).toContain(text('studio.edit.blocked.github'));
     expect(html).toContain(text('studio.edit.readOnly'));
     expect(html).not.toContain(text('studio.edit.generalHeading'));
@@ -1216,7 +1229,8 @@ describe('the draft toolbar', () => {
       createElement(I18nProvider, null, createElement(EditBar, { controller, fileName: 'my-cup', editing: true, editable: true, onEdit: nothing, ...props })),
     );
   };
-  const saveButton = (html: string) => html.slice(0, html.indexOf(text('studio.edit.review'))).split('<button').at(-1)!;
+  /** The opening tag of the save button, which has its full name also where only a short one shows. */
+  const saveButton = (html: string) => html.match(/<button[^>]*>/g)!.find((tag) => tag.includes(`aria-label="${text('studio.edit.review')}…"`))!;
 
   it('counts the changes, and saves only when there are any', () => {
     const html = bar({});
@@ -1253,7 +1267,8 @@ describe('the draft toolbar', () => {
     expect(done).toContain(text('studio.edit.notice.done', { label: 'Ban the killer X' }));
     const undone = bar({ notice: { id: 2, label: 'Ban the killer X', undone: true } });
     expect(undone).toContain(text('studio.edit.notice.undone', { label: 'Ban the killer X' }));
-    const undoButtons = (html: string) => html.split(`<span>${text('studio.edit.undo')}</span>`).length - 1;
+    // In the bar the label is one element deeper: a phone shows the icon alone.
+    const undoButtons = (html: string) => html.match(new RegExp(`>${text('studio.edit.undo')}(</span>)+</button>`, 'g'))?.length ?? 0;
     expect([undoButtons(done), undoButtons(undone)]).toEqual([2, 1]);
   });
 

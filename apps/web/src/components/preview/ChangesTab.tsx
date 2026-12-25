@@ -1,39 +1,101 @@
 import React, { useMemo, useState } from 'react';
 import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../i18n';
+import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
+import { COMPARE_BASES, PREVIEW_BASES, type PreviewBase } from '../../lib/projectPreview';
 import { PublicationReviewPanel } from '../PublicationReview';
 import { RulesetDiffView } from '../RulesetDiffView';
 import { Badge, Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
+import { ChangeList } from './edit/DraftChanges';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, selectClass, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
 
 const SHOWN = 30;
 /** Longer lists of entries are folded. */
 const LISTED = 24;
 
 /** What the files changed since the reference, and what that amounts to for each killer. */
-export function ChangesTab(): React.JSX.Element {
+export function ChangesTab({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Element {
+  const { trial } = usePreview();
+  return (
+    <div className="space-y-4">
+      {/* Without an account there is one reference: what the visitor started from. */}
+      {!trial && <BaseSelect bases={bases} />}
+      <Changes />
+    </div>
+  );
+}
+
+/** The reference of the comparison, which the marks of what changed follow in every place. */
+function BaseSelect({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Element {
   const { t } = useI18n();
-  const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial } = usePreview();
+  const { base, go } = usePreview();
+  return (
+    <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+      {t('studio.base')}
+      <select
+        value={base ?? ''}
+        disabled={bases.length === 0}
+        onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
+        className={`${selectClass} py-1.5 disabled:opacity-50`}
+      >
+        {!base && <option value="">{t('common.none')}</option>}
+        {(bases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
+          <option key={option} value={option} disabled={!bases.includes(option)}>
+            {t(`workspace.snapshot.${option}`)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Changes(): React.JSX.Element {
+  const { t } = useI18n();
+  const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial, editing } = usePreview();
   const authored = useMemo(() => (comparison ? analyzeChangeImpact(comparison.before, ruleset) : []), [comparison, ruleset]);
+  const impact = useMemo(() => comparison && summarizeImpact(comparison.diff, comparison.before, ruleset), [comparison, ruleset]);
   if (!base) return <Notice>{t('workspace.compare.none')}</Notice>;
   if (comparisonError) return <Notice tone="warning">{comparisonError}</Notice>;
-  if (!comparison) return <Loading label={t('common.loading')} />;
+  if (!comparison || !impact) return <Loading label={t('common.loading')} />;
   const name = t(`workspace.snapshot.${base}`);
+  // Reasons are only known for the files that the draft started from, not for those of another base.
+  const ownBase = base === 'saved' || base === 'start';
+  const explanations = ownBase ? (editing?.changes.filter(isExplanationOnly) ?? []) : [];
   return (
     <div className="space-y-4">
       <p className="text-xs text-slate-400">{t('studio.changes.against', { base: name })}</p>
       <Panel title={t('studio.changes.authored', { count: authored.length })} description={t('studio.changes.authoredNote')}>
         <AuthoredChanges changes={authored} />
       </Panel>
+      {explanations.length > 0 && (
+        <Panel title={t('studio.explanation.title', { count: explanations.length })} description={t('studio.explanation.note')}>
+          <ChangeList changes={explanations} />
+        </Panel>
+      )}
       <Panel title={t('studio.changes.effective')} description={t('studio.changes.effectiveNote')}>
+        <dl className="mb-1 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-300">
+          {(
+            [
+              ['matchups', impact.matchups],
+              ['killersBanned', impact.banned],
+              ['killersUnbanned', impact.unbanned],
+            ] as const
+          ).map(([key, killers]) => (
+            <div key={key} className="flex gap-1.5">
+              <dt className="text-slate-400">{t(`studio.changes.${key}`)}</dt>
+              <dd className="font-bold text-slate-100">{killers.length}</dd>
+            </div>
+          ))}
+        </dl>
+        {impact.unavailable.length > 0 && <p className="text-xs text-slate-400">{t('studio.changes.unavailable', { count: impact.unavailable.length })}</p>}
         <PublicationReviewPanel
           review={comparison.review}
           locale={gameLocale}
           title={t('workspace.compare.title', { base: name })}
           description={t(trial ? 'try.compareNote' : 'workspace.compare.note', { revision: preview.snapshot.revision })}
         />
-        <RulesetDiffView diff={comparison.diff} locale={gameLocale} />
+        <RulesetDiffView diff={comparison.diff} locale={gameLocale} unavailable={impact.unavailable} />
       </Panel>
     </div>
   );

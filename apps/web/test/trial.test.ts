@@ -6,7 +6,10 @@ import { type BalancingFileMap, mutateEntityRule, packBundleZip, unpackBundleZip
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { TrialBar, type TrialBarProps } from '../src/components/try/TrialBar.js';
+import { TrialGuide } from '../src/components/try/TrialGuide.js';
+import { runOperations } from '../src/lib/draftOperations.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
+import { editedEntry, followEdits, isGeneralBan, playerTarget, rulingByKiller, targetStatus } from '../src/lib/editingTarget.js';
 import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
 import { applyEdit, compileDraft, draftComparison, draftFiles, type FileMutation, isServerBase, redoEdit, undoEdit, withoutEdits } from '../src/lib/projectDraft.js';
 import { GENERAL_ONLY, parseTrySearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch } from '../src/lib/projectPreview.js';
@@ -197,6 +200,69 @@ describe('the trial page', () => {
 
   it('renders the player view', async () => {
     expect(await page({ mode: 'player' })).toContain(text('studio.player.note'));
+  });
+
+  it('opens the player view on what the author is changing', async () => {
+    const html = await page({ mode: 'player', tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk });
+    expect(html).toContain(text('studio.player.target'));
+    expect(html).toContain('value="Iron Will"');
+    expect(await page({ mode: 'player' })).not.toContain(text('studio.player.target'));
+  });
+
+  it('shows a power add-on on its killer\'s page, not on the General tab', async () => {
+    const [slug, addon] = Object.entries(getCatalog().powerAddons).find(([, entry]) => entry.killerSlug === 'the_wraith')!;
+    const { draft } = await sampleTrial('My League');
+    const projection = trialPreview(draft)!.projection;
+    const target = playerTarget({ tab: 'equipment', category: 'killer_power_addons', entity: slug, killer: 'the_trapper' }, projection, 'en')!;
+    expect(target).toMatchObject({ killerSlug: addon.killerSlug, owner: addon.killerSlug });
+    expect(targetStatus(projection, target, target.killerSlug)).not.toBeNull();
+    expect(playerTarget({ tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk }, projection, 'en')).toMatchObject({ killerSlug: null });
+  });
+
+  it('counts the killers that ban an entry that the General rules allow, and follows the last edit', async () => {
+    const trial = await sampleTrial('My League');
+    const perk = DEMO_EXAMPLE.bannedPerk;
+    const operations = [{ op: 'entityRule', args: { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'survivor_perks', action: 'ban', slugs: [perk] } }] as const;
+    const projection = trialPreview(edited(trial, (files) => runOperations(files, operations)).draft)!.projection;
+    const entry = editedEntry(operations);
+    expect(entry).toEqual({ category: 'survivor_perks', slug: perk, killerSlug: 'the_nurse' });
+    const target = playerTarget({ tab: 'killers', killer: 'the_nurse' }, projection, 'en', entry)!;
+    expect(target.killerSlug).toBe('the_nurse');
+    expect(targetStatus(projection, target, null)).toBe('allowed');
+    expect(targetStatus(projection, target, 'the_nurse')).toBe('banned');
+    expect(rulingByKiller(projection, target).banned).toContain('the_nurse');
+    expect(rulingByKiller(projection, target).allowed).not.toContain('the_nurse');
+  });
+
+  it('opens on an edit only while it is new and the author stays with it', async () => {
+    const trial = await sampleTrial('My League');
+    const first = edited(trial, ban).draft;
+    const second = applyEdit(first, { label: 'note', mutate: addNote });
+    const open = followEdits(null, trial.draft.steps, 'overview', false);
+    const made = followEdits(open, first.steps, 'overview', false)!;
+    expect(made.current).toBe(true);
+    expect(followEdits(made, first.steps, 'killers', true)!.current).toBe(true);
+    const left = followEdits(made, first.steps, 'killers', false);
+    expect(followEdits(left, first.steps, 'overview', false)!.current).toBe(false);
+    // Starting over, or other files; a restored draft; an Undo.
+    expect(followEdits(made, trial.draft.steps, 'overview', false)!.current).toBe(false);
+    expect(followEdits(null, first.steps, 'overview', false)!.current).toBe(false);
+    expect(followEdits(followEdits(made, second.steps, 'overview', false), undoEdit(second).steps, 'overview', false)!.current).toBe(false);
+    // Another kind of edit is the newest one, and names no entry.
+    expect(editedEntry(followEdits(made, second.steps, 'overview', false)!.step?.operations)).toBeNull();
+  });
+
+  it('takes only a General ban of the example perk for the first step of the guide', async () => {
+    const trial = await sampleTrial('My League');
+    const banned = (files: BalancingFileMap) => isGeneralBan(compileDraft(TRIAL_PROJECT, files).ruleset!, 'survivor_perks', DEMO_EXAMPLE.bannedPerk);
+    expect(banned(draftFiles(edited(trial, addNote).draft))).toBe(false);
+    expect(banned(draftFiles(edited(trial, ban).draft))).toBe(true);
+    const guide = (isBanned: boolean) =>
+      renderToStaticMarkup(
+        createElement(I18nProvider, null, createElement(TrialGuide, { origin: 'sample', banned: isBanned, restored: false, search: {}, onGo: nothing, onOpen: nothing, onRestart: nothing })),
+      );
+    expect(guide(false)).not.toContain(`aria-label="${text('try.step.done')}"`);
+    expect(guide(true).split(`aria-label="${text('try.step.done')}"`)).toHaveLength(2);
   });
 
   it('offers the project only where there is a server, and warns when nothing is kept', async () => {

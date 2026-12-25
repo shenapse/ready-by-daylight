@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { resolveEntityName } from '@rbd/catalog';
+import { type EntityCategory, resolveEntityName } from '@rbd/catalog';
 import { entitiesOf, POOL_CATEGORIES, type PoolCategory, type RuledCategory } from '@rbd/core';
 import { CircleMinus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
@@ -15,12 +15,23 @@ import { AddPicker } from './AddPicker';
 import { useConfirmedEdits, useNameList } from './confirmed';
 import { Unsaved } from './DraftChanges';
 import { RemoveButton } from './fields';
+import { FilteredEntries } from './FilteredEntries';
 import { usePendingInput } from './pending';
 import { ReasonEditor } from './ReasonEditor';
 import { POOL_CATEGORY_OF } from './RuleEditor';
 import { MapListEditor } from './RuleListEditor';
 
 const POOL = { kind: 'pool' } as const;
+
+/** What a list of the pool can hold, for searching it: add-ons and the like mix both sides or kinds. */
+const SEARCHED_IN: Record<PoolCategory, EntityCategory | EntityCategory[]> = {
+  killers: 'killer',
+  perks: 'perk',
+  items: 'item',
+  addons: ['power_addon', 'item_addon'],
+  offerings: 'offering',
+  maps: 'map',
+};
 
 /** What the event has adopted: the cutoffs, and single entries switched off or adopted despite them. */
 export function PoolEditor(): React.JSX.Element | null {
@@ -189,27 +200,31 @@ export function PoolEditor(): React.JSX.Element | null {
           <summary className="cursor-pointer text-xs font-semibold text-slate-300">
             {t(`studio.edit.poolList.${kind}`, { category: t(`manage.poolCategory.${id}`) })} <Badge tone={kind === 'disabled' ? 'bad' : 'good'}>{slugs.length}</Badge>
           </summary>
-          <ul className="flex flex-wrap gap-x-3 gap-y-1.5 pt-2">
-            {(id === 'killers' ? sortKillerSlugs(slugs, gameLocale) : slugs).map((slug) => {
-              const ruled = pooledRuleCategory(id, slug);
-              const action = kind === 'disabled' ? 'enable' : 'withdraw';
-              const name = nameIn(id, slug);
-              const label = t(`studio.edit.did.pool.${action}`, { name });
-              const operations: DraftOperation[] = [{ op: 'poolEntries', args: poolPatch(id, slug, action) }];
-              return (
-                <li key={slug} className="inline-flex max-w-full flex-wrap items-center">
-                  {ruled ? <EntityChip category={ruled} slug={slug} onClick={null} /> : <KillerChip slug={slug} fixed />}
-                  <RemoveButton
-                    label={`${t(`studio.edit.poolAction.${action}`)}: ${name}`}
-                    onClick={() =>
-                      action === 'enable' ? editing.apply(label, operations) : edits.pool(label, operations, { confirm: t('studio.edit.poolAction.withdraw'), danger: true })
-                    }
-                  />
-                  <ReasonEditor scope={POOL} entry={poolListed(id, kind, slug)} name={name} compact />
-                </li>
-              );
-            })}
-          </ul>
+          <FilteredEntries category={SEARCHED_IN[id]} slugs={slugs}>
+            {(shown) => (
+              <ul className="flex flex-wrap gap-x-3 gap-y-1.5 pt-2">
+                {(id === 'killers' ? sortKillerSlugs(slugs, gameLocale) : slugs).filter(shown).map((slug) => {
+                  const ruled = pooledRuleCategory(id, slug);
+                  const action = kind === 'disabled' ? 'enable' : 'withdraw';
+                  const name = nameIn(id, slug);
+                  const label = t(`studio.edit.did.pool.${action}`, { name });
+                  const operations: DraftOperation[] = [{ op: 'poolEntries', args: poolPatch(id, slug, action) }];
+                  return (
+                    <li key={slug} className="inline-flex max-w-full flex-wrap items-center gap-1">
+                      {ruled ? <EntityChip category={ruled} slug={slug} onClick={null} /> : <KillerChip slug={slug} fixed />}
+                      <RemoveButton
+                        label={`${t(`studio.edit.poolAction.${action}`)}: ${name}`}
+                        onClick={() =>
+                          action === 'enable' ? editing.apply(label, operations) : edits.pool(label, operations, { confirm: t('studio.edit.poolAction.withdraw'), danger: true })
+                        }
+                      />
+                      <ReasonEditor scope={POOL} entry={poolListed(id, kind, slug)} name={name} compact />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </FilteredEntries>
         </details>
       ))}
     </div>

@@ -218,6 +218,7 @@ function ListForm({
   return (
     <div className="space-y-3 rounded-xl border border-sky-500/30 bg-[#0b0f19] p-3 text-xs">
       <p className="font-semibold text-sky-200">{t('studio.edit.list.trial')}</p>
+      <p className="font-semibold text-slate-100">{t('studio.edit.list.target', { scope: scopeName })}</p>
       <Segmented
         label={t('studio.edit.list.kind')}
         options={MODES.map((mode) => ({ value: mode, label: t(`studio.edit.list.mode.${mode}`) }))}
@@ -235,6 +236,7 @@ function ListForm({
           </div>
           <AddPicker
             label={t('studio.edit.list.add')}
+            reach={scopeName}
             category={category}
             slugs={universe.filter((slug) => !next.slugs.includes(slug))}
             note={t('studio.edit.list.trial')}

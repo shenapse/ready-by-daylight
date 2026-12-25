@@ -10,8 +10,10 @@ import {
 } from '@rbd/core';
 import type { DraftChange, EntryReasons } from '../../lib/draftChanges';
 import type { DraftOperation } from '../../lib/draftOperations';
+import type { ProjectDraft } from '../../lib/projectDraft';
 import {
   type ChangeIndex,
+  entityPlace,
   indexChanges,
   type MembershipMap,
   membershipMap,
@@ -35,6 +37,28 @@ export interface PreviewNavigation {
   select: (next: Partial<PreviewSearch>) => void;
 }
 
+/**
+ * The moves of the page, which both editors share: they differ only in the address they write to.
+ * `compare` takes the new base of the comparison, which is not in the address.
+ */
+export function previewNavigation(
+  update: (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean }) => void,
+  compare: (target: CompareTarget) => void,
+): PreviewNavigation {
+  const open = (next: Partial<PreviewSearch>) => update(next, { replace: false, resetScroll: true });
+  return {
+    tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
+    killer: (killer) => open({ tab: 'killers', killer }),
+    group: (group) => open({ tab: 'groups', group }),
+    entity: (category, entity) => open(entityPlace(category, entity)),
+    compareFrom: (target) => {
+      compare(target);
+      open({ tab: 'compare' });
+    },
+    select: (next) => update(next, { replace: true, resetScroll: false }),
+  };
+}
+
 /** Present while the files are being edited; everything on display is then the unsaved draft. */
 export interface PreviewEditing {
   /** The game data the ruleset is locked to: only what it knows can be added. */
@@ -49,6 +73,8 @@ export interface PreviewEditing {
   pending: PendingInputs;
   /** What the draft on display changes in the saved files. */
   changes: readonly DraftChange[];
+  /** The edits of the draft, oldest first. */
+  steps?: ProjectDraft['steps'];
   /** Takes one of these changes back. */
   takeBack: (id: string) => Promise<void>;
 }

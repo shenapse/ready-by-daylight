@@ -10,6 +10,8 @@ import { SearchInput } from './SearchInput';
 export interface RulesetDiffViewProps {
   diff: RulesetDiff | null | undefined;
   locale: string;
+  /** Killers that cannot be played on either side, marked as such. */
+  unavailable?: readonly string[];
 }
 
 function resolveSlugLabel(slug: string, locale: string): string {
@@ -218,6 +220,7 @@ function GroupDefinitions({ groups }: { groups: RulesetDiff['groups'] }): React.
 export function RulesetDiffView({
   diff: fullDiff,
   locale,
+  unavailable,
 }: RulesetDiffViewProps): React.JSX.Element {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
@@ -409,6 +412,10 @@ export function RulesetDiffView({
                     {resolveSlugLabel(k.killerSlug, locale)}
                   </span>
                   <div className="flex flex-wrap gap-1.5 text-xs">
+                    {unavailable?.includes(k.killerSlug) && (
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">{t('studio.changes.notPlayable')}</span>
+                    )}
+                    {k.notes && <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">{t('studio.changes.notesChanged')}</span>}
                     {k.groups && (
                       <span className="rounded bg-amber-950/60 px-2 py-0.5 font-mono text-amber-300">
                         {groupChangeLabel(k.groups)}

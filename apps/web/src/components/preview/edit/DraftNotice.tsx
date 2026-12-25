@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
+import type { EditImpact } from '../../../lib/changeImpact';
 import { Button } from '../../ui';
 
 /** What has just happened to the draft. */
@@ -9,6 +10,8 @@ export interface DraftNoticeState {
   id: number;
   label: string;
   undone: boolean;
+  /** Of this step alone, not of everything changed so far. */
+  impact?: EditImpact;
 }
 
 /** Long enough to read a sentence and to reach for Undo. */
@@ -16,13 +19,23 @@ const SHOWN_MS = 8000;
 
 export function useDraftNotice(): {
   notice: DraftNoticeState | null;
-  announce: (label: string, undone?: boolean) => void;
+  announce: (label: string, undone?: boolean, impact?: EditImpact) => void;
   dismiss: () => void;
 } {
   const [notice, setNotice] = useState<DraftNoticeState | null>(null);
-  const announce = useCallback((label: string, undone = false) => setNotice((last) => ({ id: (last?.id ?? 0) + 1, label, undone })), []);
+  const announce = useCallback(
+    (label: string, undone = false, impact?: EditImpact) => setNotice((last) => ({ id: (last?.id ?? 0) + 1, label, undone, impact })),
+    [],
+  );
   const dismiss = useCallback(() => setNotice(null), []);
   return { notice, announce, dismiss };
+}
+
+function impactText(t: ReturnType<typeof useI18n>['t'], impact: EditImpact): string {
+  if (impact.kind !== 'matchups') return t(`studio.edit.notice.impact.${impact.kind}`);
+  const { matchups: count, banned, unbanned } = impact;
+  const text = t('studio.edit.notice.impact.matchups', { count });
+  return banned + unbanned > 0 ? `${text} ${t('studio.edit.notice.impact.killers', { banned, unbanned })}` : text;
 }
 
 /** Says what each edit did, right above the draft bar, so that no change goes unnoticed. */
@@ -45,7 +58,10 @@ export function DraftNotice({ notice, onUndo, onDismiss }: { notice: DraftNotice
           }`}
         >
           {notice.undone ? <Undo2 className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />}
-          <span className="wrap-anywhere min-w-0">{t(notice.undone ? 'studio.edit.notice.undone' : 'studio.edit.notice.done', { label: notice.label })}</span>
+          <span className="wrap-anywhere min-w-0">
+            {t(notice.undone ? 'studio.edit.notice.undone' : 'studio.edit.notice.done', { label: notice.label })}
+            {notice.impact && <span className="block font-normal">{impactText(t, notice.impact)}</span>}
+          </span>
           {!notice.undone && (
             <Button icon={Undo2} onClick={onUndo}>
               {t('studio.edit.undo')}

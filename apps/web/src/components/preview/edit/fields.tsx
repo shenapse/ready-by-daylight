@@ -33,6 +33,22 @@ export function useScopeLabel(): (scope: ReasonScope) => string {
   };
 }
 
+/** Whom a rule in this file is for, to be said wherever it is edited. */
+export function useReach(): (scope: MutationScope) => string {
+  const { t } = useI18n();
+  const { killerName, groupName } = usePreview();
+  return (scope) =>
+    scope.kind === 'general'
+      ? t('studio.edit.reach.general')
+      : scope.kind === 'group'
+        ? t('studio.edit.reach.group', { name: groupName(scope.groupSlug) })
+        : t('studio.edit.reach.killer', { name: killerName(scope.killerSlug) });
+}
+
+/** A button of nothing but an icon: large enough to hit, and larger for a finger. */
+export const iconButtonClass =
+  'inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md p-1 transition pointer-coarse:min-h-11 pointer-coarse:min-w-11';
+
 export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }): React.JSX.Element {
   return (
     <button
@@ -40,7 +56,7 @@ export function RemoveButton({ label, onClick }: { label: string; onClick: () =>
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="rounded-md p-1 text-slate-400 transition hover:bg-rose-950/60 hover:text-rose-200"
+      className={`${iconButtonClass} text-slate-400 hover:bg-rose-950/60 hover:text-rose-200`}
     >
       <X className="h-3.5 w-3.5" aria-hidden="true" />
     </button>

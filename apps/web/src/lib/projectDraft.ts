@@ -100,8 +100,21 @@ export function withoutEdits(draft: ProjectDraft, dropped: ReadonlySet<number>):
 
 export type DraftProject = Pick<ProjectDetail, 'slug' | 'owner'>;
 
-export const compileDraft = ({ slug, owner }: DraftProject, files: BalancingFileMap): CompileResult =>
-  compileProjectFiles({ slug, personal: owner.kind === 'personal' }, files);
+// The edit notice and the page ask for the same states of the files, one right after the other. Only the
+// latest few are kept: a draft holds every state, and their rulesets together would take much memory.
+const KEPT_COMPILED = 3;
+const lastCompiled: { files: BalancingFileMap; key: string; result: CompileResult }[] = [];
+
+/** A state of the files is never changed in place, so the same object compiles to the same result. */
+export function compileDraft({ slug, owner }: DraftProject, files: BalancingFileMap): CompileResult {
+  const personal = owner.kind === 'personal';
+  const key = `${personal}:${slug}`;
+  const at = lastCompiled.findIndex((entry) => entry.files === files && entry.key === key);
+  const entry = at < 0 ? { files, key, result: compileProjectFiles({ slug, personal }, files) } : lastCompiled.splice(at, 1)[0]!;
+  lastCompiled.unshift(entry);
+  lastCompiled.length = Math.min(lastCompiled.length, KEPT_COMPILED);
+  return entry.result;
+}
 
 const countErrors = (diagnostics: readonly ValidationDiagnostic[]) =>
   diagnostics.filter(({ severity }) => severity === 'error').length;

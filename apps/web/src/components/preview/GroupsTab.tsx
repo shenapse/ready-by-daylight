@@ -43,9 +43,10 @@ export function GroupsTab(): React.JSX.Element {
   return (
     <div className="space-y-4">
       {deleted}
-      <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      {/* Beside the menu of the page, a list in a column of its own needs a wide screen. */}
+      <div className="grid items-start gap-4 xl:grid-cols-[15rem_minmax(0,1fr)]">
       <nav aria-label={t('explorer.tab.groups')}>
-        <ul className="flex flex-wrap gap-1.5 lg:flex-col">
+        <ul className="flex flex-wrap gap-1.5 xl:flex-col">
           {ruleset.groups.map(({ slug, killerSlugs }) => (
             <li key={slug}>
               <button
