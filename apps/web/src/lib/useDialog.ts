@@ -3,9 +3,22 @@ import { useEffect, type RefObject } from 'react';
 /** Open dialogs, the topmost last: only that one listens to the keyboard. */
 const open: RefObject<HTMLElement | null>[] = [];
 
+/** Keeps the page behind the dialogs from scrolling, and its width as it is where a scrollbar takes room. */
+function lockPage(): () => void {
+  const { style, clientWidth } = document.documentElement;
+  const { overflow, scrollbarGutter } = style;
+  if (window.innerWidth > clientWidth) style.scrollbarGutter = 'stable';
+  style.overflow = 'hidden';
+  return () => {
+    style.overflow = overflow;
+    style.scrollbarGutter = scrollbarGutter;
+  };
+}
+let unlockPage: (() => void) | null = null;
+
 /**
- * Keyboard behavior of a modal dialog: Escape closes it, Tab stays inside, and the focus returns
- * to where it was once it closes.
+ * Behavior of a modal dialog: Escape closes it, Tab stays inside, the page behind it does not scroll,
+ * and the focus returns to where it was once it closes.
  */
 export function useDialog(
   panelRef: RefObject<HTMLElement | null>,
@@ -32,7 +45,13 @@ export function useDialog(
   useEffect(() => {
     if (!isOpen) return;
     open.push(panelRef);
-    return () => void open.splice(open.lastIndexOf(panelRef), 1);
+    unlockPage ??= lockPage();
+    return () => {
+      open.splice(open.lastIndexOf(panelRef), 1);
+      if (open.length > 0) return;
+      unlockPage?.();
+      unlockPage = null;
+    };
   }, [panelRef, isOpen]);
 
   useEffect(() => {
