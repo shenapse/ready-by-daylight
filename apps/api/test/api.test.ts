@@ -1752,6 +1752,45 @@ describe('dev seed', () => {
     const owner = await login('organizer');
     expect((await owner.get('/api/orgs/sample-league')).role).toBe('owner');
   });
+
+  it('adds the states that reviewers of the signed-in pages need', async () => {
+    const client = await visitor();
+    await client.post('/api/dev/seed');
+
+    const admin = await login('admin');
+    const { requests } = await admin.get('/api/admin/org-requests');
+    expect(requests.map((r: Json) => r.status).sort()).toEqual(['pending', 'pending', 'rejected']);
+    const { reports } = await admin.get('/api/admin/reports');
+    expect(reports.map((r: Json) => r.status).sort()).toEqual(['dismissed', 'open', 'open', 'resolved']);
+    const { events } = await admin.get('/api/admin/events');
+    expect(events).toHaveLength(3);
+
+    const organizer = await login('organizer');
+    const { personal, organizations } = await organizer.get('/api/projects');
+    const slugs = (projects: Json[]) => projects.map((p) => p.slug).sort();
+    expect(slugs(personal.projects)).toEqual(['broken-draft', 'old-cup', 'weekend-cup']);
+    expect(organizations.map((org: Json) => [org.slug, slugs(org.projects)])).toEqual([
+      ['sample-league', ['season-1', 'season-2']],
+      ['recheck-league', []],
+    ]);
+    const invalid = sqlite.prepare('SELECT p.slug FROM projects p WHERE p.source_snapshot_id <> p.good_snapshot_id').all();
+    expect(invalid).toEqual([{ slug: 'broken-draft' }]);
+    // Being the owner of a suspended organization would block the main account.
+    expect((await organizer.get('/api/auth/me')).eligibility.orgOwner.eligible).toBe(true);
+    const suspended = await login('organizer', 'suspended-org-owner');
+    expect((await suspended.get('/api/auth/me')).memberships).toMatchObject([
+      { orgSlug: 'suspended-league', suspendedAt: expect.any(Number) },
+    ]);
+    expect((await (await login('applicant', 'suspended-user')).get('/api/auth/me')).user.suspendedAt).toEqual(expect.any(Number));
+    expect((await (await login('collaborator')).get('/api/orgs/sample-league')).role).toBe('editor');
+
+    // Seeding again brings back only what is gone.
+    const cup = personal.projects.find((p: Json) => p.slug === 'weekend-cup');
+    await organizer.call('DELETE', `/api/projects/${cup.id}`);
+    expect((await client.post('/api/dev/seed')).seeded).toBe(true);
+    expect((await organizer.get('/api/projects')).personal.projects).toHaveLength(3);
+    expect((await client.post('/api/dev/seed')).seeded).toBe(false);
+  });
 });
 
 describe('Discord eligibility policy', () => {

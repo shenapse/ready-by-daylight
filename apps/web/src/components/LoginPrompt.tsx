@@ -32,7 +32,7 @@ export function LoginPrompt({ message }: { message: string }): React.JSX.Element
                 disabled={busy}
                 onClick={() => {
                   setBusy(true);
-                  void devLogin(persona)
+                  void devLogin({ persona })
                     .then(refreshAuth)
                     .finally(() => setBusy(false));
                 }}

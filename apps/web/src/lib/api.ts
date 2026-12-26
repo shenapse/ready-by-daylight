@@ -358,13 +358,20 @@ export function getAuthMe(): Promise<AuthMeResponse> {
   return requestJson<AuthMeResponse>('/api/auth/me');
 }
 
-export function devLogin(
-  persona: 'admin' | 'reviewer' | 'organizer' | 'collaborator' | 'applicant',
-  username?: string,
-): Promise<{ user: AuthUser }> {
+/** A development account, and the Discord facts to simulate for it. */
+export interface DevLogin {
+  persona: 'admin' | 'reviewer' | 'organizer' | 'collaborator' | 'applicant';
+  username?: string;
+  accountAgeDays?: number;
+  emailVerified?: boolean;
+  mfaEnabled?: boolean;
+  verifiedDaysAgo?: number;
+}
+
+export function devLogin(login: DevLogin): Promise<{ user: AuthUser }> {
   return requestJson('/api/auth/dev-login', {
     method: 'POST',
-    body: JSON.stringify({ persona, ...(username ? { username } : {}) }),
+    body: JSON.stringify(login),
   });
 }
 
