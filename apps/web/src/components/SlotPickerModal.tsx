@@ -45,6 +45,8 @@ export interface SlotPickerConfig {
   clearLabel?: string;
   /** Offers only these entities instead of the whole catalog category. */
   allowedSlugs?: ReadonlySet<string>;
+  /** Other choices than an entity, shown above the list. */
+  extra?: React.ReactNode;
   /** Extra badges shown on an option, such as a killer's groups. */
   getBadges?: (slug: string) => (ColorBadgeProps & { key: string })[];
   /** Single choice: the picked entity or null when cleared. With a tray: the clicked entity. */
@@ -154,6 +156,7 @@ export function SlotPickerModal({
         </div>
 
         {config.tray && <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.tray}</div>}
+        {config.extra && <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.extra}</div>}
 
         {/* The key starts another category with an empty search, scrolled to the top. */}
         <PickerList

@@ -33,6 +33,7 @@ import { PlaceButton, PlaceSidebar, PlaceTrail } from '../components/preview/Pla
 import { PoolTab } from '../components/preview/PoolTab';
 import { StatusBadge } from '../components/RuleChecks';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
+import { type ExplorerScope, ruleViewOf } from '../lib/ruleViews';
 import { Badge, Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
 import { compareProject, getProject, getProjectPreview } from '../lib/api';
@@ -619,10 +620,8 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
   const local = useExplorerState(
     target
       ? {
-          activeTab: target.killerSlug === null ? 'general' : 'killers',
-          selectedKillerSlug: target.killerSlug,
-          selectedCategory: target.category,
-          addonItemType: target.category === 'survivor_item_addons' ? 'all' : undefined,
+          scope: target.killerSlug === null ? { kind: 'general' } : { kind: 'killer', slug: target.killerSlug },
+          ruleView: ruleViewOf(target.category),
           showListMode: opening === 'allowed' ? 'allowed' : 'banned',
           ruleQuery: target.name,
         }
@@ -630,13 +629,15 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
   );
   const killer = search.killer !== undefined && Object.hasOwn(projection.killers, search.killer) ? search.killer : undefined;
   // The author view and this one share the selected killer.
+  const scope: ExplorerScope = local.scope.kind === 'killer' ? { kind: 'killer', slug: killer ?? local.scope.slug } : local.scope;
   const state = {
     ...local,
-    selectedKillerSlug: killer ?? local.selectedKillerSlug,
-    setSelectedKillerSlug: (next: React.SetStateAction<string | null>) =>
-      go.select({
-        killer: (typeof next === 'function' ? next(killer ?? local.selectedKillerSlug) : next) ?? undefined,
-      }),
+    scope,
+    setScope: (next: React.SetStateAction<ExplorerScope>) => {
+      const value = typeof next === 'function' ? next(scope) : next;
+      local.setScope(value);
+      if (value.kind === 'killer') go.select({ killer: value.slug ?? undefined });
+    },
   };
   const changelog = useMemo(() => mergeChangelog(projection.changelog), [projection]);
   // It may be another killer than the one the author had open.
@@ -645,14 +646,15 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
   useEffect(() => {
     if (opened) select({ killer: opened });
   }, []);
-  const shownKiller = state.activeTab === 'killers' ? (state.selectedKillerSlug ?? defaultKillerSlug(projection)) : null;
+  const shownKiller = scope.kind === 'killer' ? (scope.slug ?? defaultKillerSlug(projection)) : null;
   // Named only while the list below is about it.
   const onTarget =
     target !== null &&
     page === 'rules' &&
-    state.selectedCategory === target.category &&
+    state.activeTab === 'rules' &&
+    state.ruleView === ruleViewOf(target.category) &&
     state.ruleQuery === target.name &&
-    (state.activeTab === 'general' ? target.owner === undefined : state.activeTab === 'killers' && (target.owner === undefined || shownKiller === target.owner));
+    (scope.kind === 'general' ? target.owner === undefined : scope.kind === 'killer' && (target.owner === undefined || shownKiller === target.owner));
   const status = onTarget ? targetStatus(projection, target, shownKiller) : null;
   // The list turns with the ruling, after Undo or on another killer, so that the entry stays in view.
   const { setShowListMode } = local;
@@ -661,8 +663,8 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
   }, [status]);
   const byKiller = onTarget && target.owner === undefined ? rulingByKiller(projection, target) : null;
   const showKiller = (slug: string) => {
-    local.setActiveTab('killers');
-    state.setSelectedKillerSlug(slug);
+    local.setActiveTab('rules');
+    state.setScope({ kind: 'killer', slug });
   };
   return (
     <div className="space-y-4">
@@ -705,7 +707,7 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
         ]}
       />
       {page === 'rules' ? (
-        <RulesetExplorerView state={state} ruleset={projection} changelog={changelog} />
+        <RulesetExplorerView state={state} ruleset={projection} changelog={changelog} sticky={false} />
       ) : (
         <BuildTester
           ruleset={projection}

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type CompiledKiller, RULE_CATEGORIES, type RuleCategory } from '@rbd/core';
-import { Ban, CheckCircle2, ChevronDown, History, Layers, MapPin, Shield, Skull } from 'lucide-react';
+import { type AnyRuleset, type CompiledGroup, type CompiledKiller, RULE_CATEGORIES } from '@rbd/core';
+import { Ban, BookOpen, CheckCircle2, ChevronDown, History, MapPin, Shield, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { ChangelogView } from '../lib/changelog';
 import { useApp } from '../lib/context';
@@ -9,61 +9,89 @@ import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { killerMapRule, type MapRule, poolMapRule } from '../lib/mapRules';
 import { defaultKillerSlug } from '../lib/buildState';
 import { sortKillerSlugs } from '../lib/entityOrder';
-import { createSlugFilter } from '../lib/entitySearch';
 import { useEntityView } from '../lib/entityView';
-import { ADDON_ITEM_TYPES, type AddonItemTypeFilter, DEFAULT_RULE_CATEGORY, GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
+import { GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
+import {
+  type ExplorerScope,
+  loadRuleListMode,
+  type RuleListMode,
+  type RuleView,
+  saveRuleListMode,
+} from '../lib/ruleViews';
 import { ChangelogCard } from './ChangelogCard';
 import { CollapsibleNotes } from './CollapsibleNotes';
 import { ColorBadge } from './ColorBadge';
+import { ContextBar } from './ContextBar';
 import { EntityIcon } from './EntityIcon';
-import { RuleCategoryPanel, type RuleCategoryPanelProps, type RuleListMode } from './RuleCategoryPanel';
-import { SearchInput } from './SearchInput';
+import { GroupRules } from './GroupRules';
+import { RuleSectionsPanel, type RuleSectionsPanelProps } from './RuleSectionsPanel';
 import { type SlotPickerConfig, SlotPickerModal } from './SlotPickerModal';
 import { SELECTED_TAB } from './ui';
 
-type ExplorerTab = 'killers' | 'general' | 'groups' | 'changelog';
+type ExplorerTab = 'rules' | 'changelog';
 
 /** Where the explorer opens, when the page already knows what the reader is after. */
 export interface ExplorerStart {
   activeTab?: ExplorerTab;
-  selectedKillerSlug?: string | null;
-  selectedCategory?: RuleCategory;
-  addonItemType?: AddonItemTypeFilter;
+  scope?: ExplorerScope;
+  ruleView?: RuleView;
   showListMode?: RuleListMode;
   ruleQuery?: string;
 }
 
 /** What is open and selected. Kept by the page, so that loading another ruleset does not reset it. */
 export function useExplorerState(initial: ExplorerStart = {}) {
-  const [activeTab, setActiveTab] = useState<ExplorerTab>(initial.activeTab ?? 'killers');
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(initial.selectedKillerSlug ?? null);
-  const [selectedCategory, setSelectedCategory] = useState<RuleCategory>(initial.selectedCategory ?? DEFAULT_RULE_CATEGORY);
-  const [addonItemType, setAddonItemType] = useState<AddonItemTypeFilter>(
-    initial.addonItemType ?? ADDON_ITEM_TYPES[0] ?? 'med_kit',
+  const [activeTab, setActiveTab] = useState<ExplorerTab>(initial.activeTab ?? 'rules');
+  const [scope, setScope] = useState<ExplorerScope>(initial.scope ?? { kind: 'killer', slug: null });
+  const [ruleView, setRuleView] = useState<RuleView>(initial.ruleView ?? 'killer');
+  const [showListMode, setShowListMode] = useState<RuleListMode>(
+    () => initial.showListMode ?? loadRuleListMode(),
   );
-  const [showListMode, setShowListMode] = useState<RuleListMode>(initial.showListMode ?? 'banned');
   const [ruleQuery, setRuleQuery] = useState(initial.ruleQuery ?? '');
-  const [groupQuery, setGroupQuery] = useState('');
   const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
   const [entityView, setEntityView] = useEntityView('explorer');
-  const [killerPickerOpen, setKillerPickerOpen] = useState(false);
+  const [scopePickerOpen, setScopePickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
   return {
     activeTab, setActiveTab,
-    selectedKillerSlug, setSelectedKillerSlug,
-    selectedCategory, setSelectedCategory,
-    addonItemType, setAddonItemType,
+    scope, setScope,
+    ruleView, setRuleView,
     showListMode, setShowListMode,
     ruleQuery, setRuleQuery,
-    groupQuery, setGroupQuery,
     displayScale, setDisplayScale,
     entityView, setEntityView,
-    killerPickerOpen, setKillerPickerOpen,
+    scopePickerOpen, setScopePickerOpen,
     hideBannedKillers, setHideBannedKillers,
   };
 }
 
 export type ExplorerState = ReturnType<typeof useExplorerState>;
+
+/**
+ * The scope the ruleset can show: one it does not publish, or does not have, gives way to the
+ * killer it opens with.
+ */
+export function resolveExplorerScope(
+  ruleset: AnyRuleset,
+  scope: ExplorerScope,
+): { kind: 'general' } | { kind: 'group'; group: CompiledGroup } | { kind: 'killer'; killer: CompiledKiller | null } {
+  if (scope.kind === 'general' && ruleset.visibility.showGeneralRules && ruleset.general) {
+    return { kind: 'general' };
+  }
+  if (scope.kind === 'group' && ruleset.visibility.showGroups) {
+    const group = ruleset.groups?.find((entry) => entry.slug === scope.slug);
+    if (group) return { kind: 'group', group };
+  }
+  const slug = scope.kind === 'killer' ? scope.slug : null;
+  return {
+    kind: 'killer',
+    killer:
+      ruleset.killers[slug ?? defaultKillerSlug(ruleset)] ??
+      ruleset.killers[defaultKillerSlug(ruleset)] ??
+      Object.values(ruleset.killers)[0] ??
+      null,
+  };
+}
 
 export interface RulesetExplorerViewProps {
   state: ExplorerState;
@@ -71,6 +99,11 @@ export interface RulesetExplorerViewProps {
   changelog: ChangelogView[];
   /** Marks the changelog entry of the version on display. */
   currentVersion?: string;
+  /** What the page puts in the bar around the scope: the ruleset before it, what to do with it after. */
+  barLeading?: React.ReactNode;
+  barTrailing?: React.ReactNode;
+  /** Off where another header already stays in view. */
+  sticky?: boolean;
 }
 
 /** "Only these", "all except these" or simply all maps. */
@@ -98,88 +131,78 @@ function MapRuleText({ rule: { kind, slugs }, gameLocale }: { rule: MapRule; gam
   );
 }
 
-/** The rules as participants read them: per killer, general, groups and changelog, as far as `visibility` allows. */
+/** The rules as participants read them: of a killer, of everyone or of a group, as far as `visibility` allows. */
 export function RulesetExplorerView({
   state,
   ruleset: activeRuleset,
   changelog,
   currentVersion,
+  barLeading,
+  barTrailing,
+  sticky = true,
 }: RulesetExplorerViewProps): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
   const catalog = getCatalog();
   const {
     activeTab, setActiveTab,
-    selectedKillerSlug, setSelectedKillerSlug,
-    selectedCategory, setSelectedCategory,
-    addonItemType, setAddonItemType,
+    scope, setScope,
+    ruleView, setRuleView,
     showListMode, setShowListMode,
     ruleQuery, setRuleQuery,
-    groupQuery, setGroupQuery,
     displayScale, setDisplayScale,
     entityView, setEntityView,
-    killerPickerOpen, setKillerPickerOpen,
+    scopePickerOpen, setScopePickerOpen,
     hideBannedKillers, setHideBannedKillers,
   } = state;
 
-  const showGeneral = Boolean(
-    activeRuleset && activeRuleset.visibility.showGeneralRules && activeRuleset.general,
+  const showGeneral = Boolean(activeRuleset.visibility.showGeneralRules && activeRuleset.general);
+  const groups = (activeRuleset.visibility.showGroups && activeRuleset.groups) || [];
+  const shown = useMemo(() => resolveExplorerScope(activeRuleset, scope), [activeRuleset, scope]);
+  const selectedKiller = shown.kind === 'killer' ? shown.killer : null;
+
+  const groupLabel = useCallback(
+    (group: CompiledGroup) => resolveLocalizedText(group.name, gameLocale) || group.slug,
+    [gameLocale],
   );
-  const showGroups = Boolean(
-    activeRuleset &&
-      activeRuleset.visibility.showGroups &&
-      activeRuleset.groups,
+  const killerLabel = useCallback(
+    (slug: string) => (catalog.killers[slug] ? resolveEntityName(catalog.killers[slug], gameLocale) : slug),
+    [catalog, gameLocale],
   );
 
-  // Guard activeTab if visibility changes
-  useEffect(() => {
-    if (activeTab === 'general' && !showGeneral) setActiveTab('killers');
-    if (activeTab === 'groups' && !showGroups) setActiveTab('killers');
-  }, [activeTab, showGeneral, showGroups]);
-
-  const selectedKiller: CompiledKiller | null = useMemo(() => {
-    if (!activeRuleset) return null;
-    return (
-      activeRuleset.killers[selectedKillerSlug ?? defaultKillerSlug(activeRuleset)] ??
-      Object.values(activeRuleset.killers)[0] ??
-      null
-    );
-  }, [activeRuleset, selectedKillerSlug]);
-
-  const groupNameBySlug = useMemo(() => {
-    const map = new Map<string, { name: string; color?: string }>();
-    if (activeRuleset?.groups) {
-      for (const group of activeRuleset.groups) {
-        map.set(group.slug, {
-          name: resolveLocalizedText(group.name, gameLocale) || group.slug,
-          color: group.color,
-        });
-      }
-    }
-    return map;
-  }, [activeRuleset, gameLocale]);
-
-  const poolMaps = activeRuleset ? poolMapRule(activeRuleset.pool) : undefined;
+  const poolMaps = poolMapRule(activeRuleset.pool);
   const shownKillerSlug = selectedKiller?.killerSlug ?? null;
-  const killerEntity = shownKillerSlug ? catalog.killers[shownKillerSlug] : undefined;
-  const killerName = killerEntity
-    ? resolveEntityName(killerEntity, gameLocale)
-    : (shownKillerSlug ?? '');
+  const killerName = shownKillerSlug ? killerLabel(shownKillerSlug) : '';
 
   const getGroupBadges = useCallback(
     (killerSlug: string) =>
-      (showGroups ? (activeRuleset?.killers[killerSlug]?.groupSlugs ?? []) : []).flatMap((slug) => {
-        const group = groupNameBySlug.get(slug);
-        return group ? [{ key: slug, label: group.name, color: group.color }] : [];
+      (activeRuleset.killers[killerSlug]?.groupSlugs ?? []).flatMap((slug) => {
+        const group = groups.find((entry) => entry.slug === slug);
+        return group ? [{ key: slug, label: groupLabel(group), color: group.color }] : [];
       }),
-    [activeRuleset, showGroups, groupNameBySlug],
+    [activeRuleset, groups, groupLabel],
   );
-  const selectedGroupBadges = shownKillerSlug ? getGroupBadges(shownKillerSlug) : [];
+  const selectedGroups = selectedKiller
+    ? (selectedKiller.groupSlugs ?? []).flatMap((slug) => groups.find((entry) => entry.slug === slug) ?? [])
+    : [];
 
-  const killerPickerConfig: SlotPickerConfig | null = useMemo(() => {
-    if (!killerPickerOpen || !activeRuleset) return null;
+  const choose = useCallback(
+    (next: ExplorerScope) => {
+      setScope(next);
+      setActiveTab('rules');
+      setScopePickerOpen(false);
+    },
+    [setScope, setActiveTab, setScopePickerOpen],
+  );
+
+  const scopePickerConfig: SlotPickerConfig | null = useMemo(() => {
+    if (!scopePickerOpen) return null;
+    const option = (selected: boolean) =>
+      `inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+        selected ? SELECTED_TAB : 'border-slate-700 bg-[#0b0f19] text-slate-200 hover:border-slate-500'
+      }`;
     return {
-      title: t('crafter.killer.selectKiller'),
+      title: t('explorer.scope.choose'),
       category: 'killer',
       role: 'killer',
       ruleCategory: 'killers',
@@ -187,39 +210,68 @@ export function RulesetExplorerView({
       allowClear: false,
       allowedSlugs: new Set(Object.keys(activeRuleset.killers)),
       getBadges: getGroupBadges,
+      // Whose rules to read is not always a killer's: everyone's, or what a group adds.
+      extra: (showGeneral || groups.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {showGeneral && (
+            <button
+              type="button"
+              aria-pressed={shown.kind === 'general'}
+              onClick={() => choose({ kind: 'general' })}
+              className={option(shown.kind === 'general')}
+            >
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              {t('explorer.tab.general')}
+            </button>
+          )}
+          {groups.length > 0 && (
+            <span className="ml-1 text-xs font-semibold text-slate-400">{t('explorer.tab.groups')}</span>
+          )}
+          {groups.map((group) => {
+            const selected = shown.kind === 'group' && shown.group.slug === group.slug;
+            return (
+              <button
+                key={group.slug}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => choose({ kind: 'group', slug: group.slug })}
+                className={option(selected)}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: group.color ?? '#94a3b8' }}
+                />
+                {groupLabel(group)}
+                <span className="font-normal text-slate-400">{group.killerSlugs.length}</span>
+              </button>
+            );
+          })}
+        </div>
+      ),
       onSelect: (slug) => {
-        if (slug) setSelectedKillerSlug(slug);
+        if (slug) choose({ kind: 'killer', slug });
       },
     };
-  }, [killerPickerOpen, activeRuleset, shownKillerSlug, getGroupBadges, t]);
-  const closeKillerPicker = useCallback(() => setKillerPickerOpen(false), []);
+  }, [scopePickerOpen, activeRuleset, shown, shownKillerSlug, showGeneral, groups, getGroupBadges, groupLabel, choose, t]);
+  const closeScopePicker = useCallback(() => setScopePickerOpen(false), [setScopePickerOpen]);
 
-  /** Groups with their matching killers. A search drops the groups without any. */
-  const shownGroups = useMemo(() => {
-    const groups = activeRuleset?.groups ?? [];
-    const matches = createSlugFilter(
-      groupQuery,
-      'killer',
-      groups.flatMap((group) => group.killerSlugs),
-      gameLocale,
-    );
-    return groups
-      .map((group) => ({
-        ...group,
-        killerSlugs: sortKillerSlugs(matches ? group.killerSlugs.filter(matches) : group.killerSlugs, gameLocale),
-      }))
-      .filter((group) => !matches || group.killerSlugs.length > 0);
-  }, [activeRuleset, groupQuery, gameLocale]);
+  const scopeName =
+    shown.kind === 'general'
+      ? t('explorer.tab.general')
+      : shown.kind === 'group'
+        ? groupLabel(shown.group)
+        : killerName;
 
-  // Shared by the Per-Killer and General tabs, so that switching tabs keeps the view.
-  const rulePanelProps: Omit<RuleCategoryPanelProps, 'scope' | 'categories'> = {
-    category: selectedCategory,
-    onCategoryChange: (next) => {
-      setSelectedCategory(next);
-      setRuleQuery('');
-    },
+  // Shared by every scope, so that moving to another keeps the view.
+  const rulePanelProps: Omit<RuleSectionsPanelProps, 'scope' | 'categories'> = {
+    view: ruleView,
+    onViewChange: setRuleView,
     mode: showListMode,
-    onModeChange: setShowListMode,
+    onModeChange: (next) => {
+      setShowListMode(next);
+      saveRuleListMode(next);
+    },
     query: ruleQuery,
     onQueryChange: setRuleQuery,
     scale: displayScale,
@@ -227,150 +279,130 @@ export function RulesetExplorerView({
       setDisplayScale(next);
       saveDisplayScale('explorer', next);
     },
-    view: entityView,
-    onViewChange: setEntityView,
-    addonItemType,
-    onAddonItemTypeChange: (next) => {
-      setAddonItemType(next);
-      setRuleQuery('');
-    },
+    entityView,
+    onEntityViewChange: setEntityView,
     gameLocale,
+    sticky,
   };
+
+  const tabs: [ExplorerTab, LucideIcon, string][] = [
+    ['rules', BookOpen, t('explorer.tab.rules')],
+    ['changelog', History, t('explorer.tab.changelog')],
+  ];
 
   return (
     <>
-      {/* Section Tabs (strictly respecting VisibilityPolicy) */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
+      <ContextBar label={t('explorer.scope.label')} sticky={sticky}>
+        {barLeading}
         <button
           type="button"
-          onClick={() => setActiveTab('killers')}
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-            activeTab === 'killers'
-              ? SELECTED_TAB
-              : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
+          aria-haspopup="dialog"
+          aria-label={`${t('explorer.scope.label')}: ${scopeName}`}
+          title={t('explorer.scope.choose')}
+          onClick={() => setScopePickerOpen(true)}
+          className={`group inline-flex min-w-0 items-center gap-2 rounded-xl border border-slate-700/90 bg-[#0b0f19] p-1 pr-2 text-sm transition hover:border-sky-500/70 ${
+            barLeading ? 'shrink-0 sm:max-w-64' : 'flex-1'
           }`}
         >
-          <Skull className="h-4 w-4" />
-          {t('explorer.tab.killers')}
+          {shown.kind === 'killer' && shownKillerSlug ? (
+            <EntityIcon
+              category="killer"
+              slug={shownKillerSlug}
+              role="killer"
+              label={killerName}
+              alt=""
+              className="h-7 w-7 shrink-0 rounded-md"
+            />
+          ) : shown.kind === 'group' ? (
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center">
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 rounded-full"
+                style={{ backgroundColor: shown.group.color ?? '#94a3b8' }}
+              />
+            </span>
+          ) : (
+            <Shield className="h-7 w-7 shrink-0 p-1 text-sky-300" aria-hidden="true" />
+          )}
+          <span className={`truncate font-semibold text-slate-100 ${barLeading ? 'max-sm:hidden' : ''}`}>
+            {scopeName}
+          </span>
+          <ChevronDown
+            className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-sky-300"
+            aria-hidden="true"
+          />
         </button>
+        {barTrailing}
+      </ContextBar>
 
-        {showGeneral && (
+      <div className="flex gap-1.5">
+        {tabs.map(([tab, Icon, label]) => (
           <button
+            key={tab}
             type="button"
-            onClick={() => setActiveTab('general')}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-              activeTab === 'general'
+            aria-pressed={activeTab === tab}
+            onClick={() => setActiveTab(tab)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold sm:text-sm ${
+              activeTab === tab
                 ? SELECTED_TAB
                 : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
             }`}
           >
-            <Shield className="h-4 w-4" />
-            {t('explorer.tab.general')}
+            <Icon className="h-4 w-4" />
+            {label}
           </button>
-        )}
-
-        {showGroups && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('groups')}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-              activeTab === 'groups'
-                ? SELECTED_TAB
-                : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
-            }`}
-          >
-            <Layers className="h-4 w-4" />
-            {t('explorer.tab.groups')}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('changelog')}
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-            activeTab === 'changelog'
-              ? SELECTED_TAB
-              : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
-          }`}
-        >
-          <History className="h-4 w-4" />
-          {t('explorer.tab.changelog')}
-        </button>
+        ))}
       </div>
 
-      {/* PER-KILLER RULES TAB */}
-      {activeTab === 'killers' && selectedKiller && (
+      {/* A KILLER: what applies in its matches */}
+      {activeTab === 'rules' && selectedKiller && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <h2 className="min-w-0">
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  title={t('explorer.killer.change')}
-                  onClick={() => setKillerPickerOpen(true)}
-                  className="group flex max-w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0b0f19] p-2 pr-3 text-left transition hover:border-sky-500/70 hover:bg-[#161d2e]"
-                >
-                  <EntityIcon
-                    category="killer"
-                    slug={selectedKiller.killerSlug}
-                    label={killerName}
-                    alt=""
-                    className="h-14 w-14 shrink-0"
-                  />
-                  <span className="min-w-0">
-                    <span className="block break-words text-lg font-bold text-white">
-                      {killerName}
-                    </span>
-                    <span className="block text-xs font-normal text-slate-400 group-hover:text-sky-300">
-                      {t('explorer.killer.change')}
-                    </span>
-                  </span>
-                  <ChevronDown
-                    className="h-5 w-5 shrink-0 text-slate-400 group-hover:text-sky-300"
-                    aria-hidden="true"
-                  />
-                </button>
-              </h2>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {selectedGroupBadges.map(({ key, ...badge }) => (
-                  <ColorBadge key={key} {...badge} />
-                ))}
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
-                    selectedKiller.status === 'allowed'
-                      ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
-                      : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
-                  }`}
-                >
-                  {selectedKiller.status === 'allowed' ? (
-                    <>
-                      <CheckCircle2 className="h-3 w-3" />
-                      {t('explorer.killer.permitted')}
-                    </>
-                  ) : (
-                    <>
-                      <Ban className="h-3 w-3" />
-                      {t('explorer.killer.disabled')}
-                    </>
-                  )}
-                </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+              <h2 className="text-base font-bold text-white">{killerName}</h2>
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold ${
+                  selectedKiller.status === 'allowed'
+                    ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+                    : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
+                }`}
+              >
+                {selectedKiller.status === 'allowed' ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3" />
+                    {t('explorer.killer.permitted')}
+                  </>
+                ) : (
+                  <>
+                    <Ban className="h-3 w-3" />
+                    {t('explorer.killer.disabled')}
+                  </>
+                )}
+              </span>
 
-                <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
-                  {t('explorer.killer.antiFacecamp')}:{' '}
-                  <strong
-                    className={
-                      selectedKiller.antiFacecampPermitted
-                        ? 'text-emerald-300'
-                        : 'text-slate-400'
-                    }
-                  >
-                    {selectedKiller.antiFacecampPermitted
-                      ? t('explorer.killer.permitted')
-                      : t('explorer.killer.disabled')}
-                  </strong>
-                </span>
-              </div>
+              <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+                {t('explorer.killer.antiFacecamp')}:{' '}
+                <strong
+                  className={selectedKiller.antiFacecampPermitted ? 'text-emerald-300' : 'text-slate-400'}
+                >
+                  {selectedKiller.antiFacecampPermitted
+                    ? t('explorer.killer.permitted')
+                    : t('explorer.killer.disabled')}
+                </strong>
+              </span>
+
+              {/* A group leads to what it adds. */}
+              {selectedGroups.map((group) => (
+                <button
+                  key={group.slug}
+                  type="button"
+                  title={t('explorer.group.open', { group: groupLabel(group) })}
+                  onClick={() => choose({ kind: 'group', slug: group.slug })}
+                  className="rounded transition hover:brightness-150"
+                >
+                  <ColorBadge label={groupLabel(group)} color={group.color} />
+                </button>
+              ))}
             </div>
 
             {/* Notes */}
@@ -399,18 +431,14 @@ export function RulesetExplorerView({
             </div>
           </div>
 
-          <RuleCategoryPanel
-            {...rulePanelProps}
-            scope={selectedKiller}
-            categories={RULE_CATEGORIES}
-          />
+          <RuleSectionsPanel {...rulePanelProps} scope={selectedKiller} categories={RULE_CATEGORIES} />
         </div>
       )}
 
-      {/* GENERAL RULES TAB */}
-      {activeTab === 'general' && showGeneral && activeRuleset.general && (
+      {/* EVERYONE: what applies whichever the killer */}
+      {activeTab === 'rules' && shown.kind === 'general' && (
         <div className="space-y-4">
-          {activeRuleset.general.notes && (
+          {activeRuleset.general?.notes && (
             <CollapsibleNotes
               key={activeRuleset.slug}
               text={resolveLocalizedText(activeRuleset.general.notes, gameLocale)}
@@ -418,7 +446,7 @@ export function RulesetExplorerView({
           )}
 
           {activeRuleset.baseline ? (
-            <RuleCategoryPanel
+            <RuleSectionsPanel
               {...rulePanelProps}
               scope={activeRuleset.baseline}
               categories={GENERAL_RULE_CATEGORIES}
@@ -431,70 +459,63 @@ export function RulesetExplorerView({
         </div>
       )}
 
-      {/* GROUPS TAB */}
-      {activeTab === 'groups' && showGroups && activeRuleset.groups && (
-        <div className="space-y-4">
-          <SearchInput
-            value={groupQuery}
-            onChange={setGroupQuery}
-            placeholder={t('explorer.groups.search')}
-            className="sm:max-w-sm"
-          />
-          {shownGroups.length === 0 && (
-            <p role="status" className="py-6 text-center text-sm text-slate-400">
-              {groupQuery.trim()
-                ? t('explorer.groups.noMatches', { query: groupQuery.trim() })
-                : t('common.none')}
-            </p>
+      {/* A GROUP: what it adds for its killers */}
+      {activeTab === 'rules' && shown.kind === 'group' && (
+        <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="h-3 w-3 rounded-full"
+              style={{ backgroundColor: shown.group.color ?? '#94a3b8' }}
+            />
+            <h2 className="text-base font-bold text-white">{groupLabel(shown.group)}</h2>
+            <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
+              {t('explorer.groups.killerCount', { count: shown.group.killerSlugs.length })}
+            </span>
+          </div>
+          {shown.group.notes && (
+            <CollapsibleNotes
+              key={shown.group.slug}
+              text={resolveLocalizedText(shown.group.notes, gameLocale)}
+            />
           )}
-          <div className="grid gap-4 md:grid-cols-2">
-            {shownGroups.map((group) => (
-              <div
-                key={group.slug}
-                className="rounded-2xl border border-slate-800 bg-[#111623] p-4"
-              >
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="h-3 w-3 rounded-full"
-                      style={{ backgroundColor: group.color ?? '#94a3b8' }}
+
+          <div>
+            <h3 className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+              {t('explorer.group.members')}
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {shown.group.killerSlugs.length === 0 ? (
+                <span className="text-xs text-slate-400">{t('common.none')}</span>
+              ) : (
+                sortKillerSlugs(shown.group.killerSlugs, gameLocale).map((slug) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    onClick={() => choose({ kind: 'killer', slug })}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0b0f19] py-0.5 pl-0.5 pr-2.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/60"
+                  >
+                    <EntityIcon
+                      category="killer"
+                      slug={slug}
+                      role="killer"
+                      label={killerLabel(slug)}
+                      alt=""
+                      className="h-7 w-7 shrink-0 rounded-md"
                     />
-                    <h3 className="text-base font-bold text-slate-100">
-                      {resolveLocalizedText(group.name, gameLocale) || group.slug}
-                    </h3>
-                  </div>
-                  <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-slate-300">
-                    {t('explorer.groups.killerCount', { count: group.killerSlugs.length })}
-                  </span>
-                </div>
-                {group.notes && (
-                  <p className="mb-3 text-xs text-slate-400">
-                    {resolveLocalizedText(group.notes, gameLocale)}
-                  </p>
-                )}
-                <div className="flex flex-wrap gap-1.5">
-                  {group.killerSlugs.length === 0 ? (
-                    <span className="text-xs text-slate-400">{t('common.none')}</span>
-                  ) : (
-                    group.killerSlugs.map((slug) => (
-                      <button
-                        key={slug}
-                        type="button"
-                        onClick={() => {
-                          setSelectedKillerSlug(slug);
-                          setActiveTab('killers');
-                        }}
-                        className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-500/60"
-                      >
-                        {catalog.killers[slug]
-                          ? resolveEntityName(catalog.killers[slug]!, gameLocale)
-                          : slug}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            ))}
+                    {killerLabel(slug)}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-800 pt-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              {t('explorer.group.delta')}
+            </h3>
+            <p className="mb-3 mt-0.5 text-xs text-slate-400">{t('explorer.group.deltaHint')}</p>
+            <GroupRules rules={shown.group} ruleset={activeRuleset} gameLocale={gameLocale} />
           </div>
         </div>
       )}
@@ -520,12 +541,12 @@ export function RulesetExplorerView({
       )}
 
       <SlotPickerModal
-        config={killerPickerConfig}
+        config={scopePickerConfig}
         ruleset={activeRuleset}
         gameLocale={gameLocale}
         hideBanned={hideBannedKillers}
         onToggleHideBanned={setHideBannedKillers}
-        onClose={closeKillerPicker}
+        onClose={closeScopePicker}
       />
     </>
   );

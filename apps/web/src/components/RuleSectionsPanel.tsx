@@ -1,0 +1,596 @@
+import React, { useMemo, useState } from 'react';
+import { getCatalog, ITEM_TYPES, resolveEntityName, type EntityCategory, type ItemType } from '@rbd/catalog';
+import type { EffectiveScope, RuleCategory } from '@rbd/core';
+import { Gift, Link2, Skull, User, type LucideIcon } from 'lucide-react';
+import { useI18n } from '../i18n';
+import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
+import type { EntityView } from '../lib/entityView';
+import {
+  comboGroups,
+  groupRuleSlugsByItemType,
+  RULE_CATEGORY_INFO,
+  resolveRuleEntity,
+  searchRules,
+  type ComboGroup,
+  type RuleSearchResult,
+} from '../lib/ruleCategories';
+import {
+  RULE_VIEW_SECTIONS,
+  RULE_VIEWS,
+  type RuleListMode,
+  type RuleSection,
+  type RuleView,
+} from '../lib/ruleViews';
+import { CategoryConstraints } from './CategoryConstraints';
+import { DisplaySizeSlider } from './DisplaySizeSlider';
+import { EntityIcon } from './EntityIcon';
+import { EntityViewSwitch } from './EntityViewSwitch';
+import { FormerNames } from './FormerNames';
+import { IconButton } from './IconButton';
+import { SearchInput } from './SearchInput';
+import { SELECTED_SEGMENT, SELECTED_TAB } from './ui';
+
+export interface RuleSectionsPanelProps {
+  scope: EffectiveScope;
+  /** The categories the scope has rules for. Views and sections without any are left out. */
+  categories: readonly RuleCategory[];
+  view: RuleView;
+  onViewChange: (view: RuleView) => void;
+  mode: RuleListMode;
+  onModeChange: (mode: RuleListMode) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
+  /** Percentage, see DISPLAY_SCALE. */
+  scale: number;
+  onScaleChange: (scale: number) => void;
+  entityView: EntityView;
+  onEntityViewChange: (view: EntityView) => void;
+  gameLocale: string;
+  /** Keeps the heading of the section being read in view, right under a sticky `ContextBar`. */
+  sticky?: boolean;
+}
+
+/** How many out-of-pool matches to name. */
+const OUT_OF_POOL_NAMES = 5;
+/** A longer list shows its first entries, and the rest on request. */
+const FOLD_ABOVE = 36;
+const FOLDED_LENGTH = 24;
+
+const VIEW_ICONS: Record<RuleView, LucideIcon> = { killer: Skull, survivor: User, offerings: Gift };
+
+const COMBO_STYLES: Record<ComboGroup['kind'], { box: string; heading: string }> = {
+  survivorCombos: { box: 'border-rose-900/50 bg-rose-950/15', heading: 'text-rose-300' },
+  survivorTeamCombos: { box: 'border-amber-900/50 bg-amber-950/15', heading: 'text-amber-300' },
+  killerCombos: { box: 'border-rose-900/50 bg-rose-950/15', heading: 'text-rose-300' },
+};
+
+interface Entry {
+  category: RuleCategory;
+  slug: string;
+}
+
+const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0);
+
+/**
+ * The rules of one scope, a side at a time: every category of the side under its own heading, with
+ * the banned or the allowed entries. Which of the two lists says more depends on the rules.
+ */
+export function RuleSectionsPanel({
+  scope,
+  categories,
+  view,
+  onViewChange,
+  mode,
+  onModeChange,
+  query,
+  onQueryChange,
+  scale,
+  onScaleChange,
+  entityView,
+  onEntityViewChange,
+  gameLocale,
+  sticky = false,
+}: RuleSectionsPanelProps): React.JSX.Element {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** The one section a reader went for, per view. Without one, the view shows all of its sections. */
+  const [picked, setPicked] = useState<Partial<Record<RuleView, string>>>({});
+  const [itemType, setItemType] = useState<ItemType | 'all'>('all');
+
+  const offered = useMemo(
+    () =>
+      RULE_VIEWS.flatMap((option) => {
+        const sections = RULE_VIEW_SECTIONS[option]
+          .map((section) => ({
+            ...section,
+            categories: section.categories.filter((category) => categories.includes(category)),
+          }))
+          .filter((section) => section.categories.length > 0);
+        return sections.length > 0 ? [{ view: option, sections }] : [];
+      }),
+    [categories],
+  );
+  const current = offered.find((option) => option.view === view) ?? offered[0];
+  const sections: readonly RuleSection[] = current?.sections ?? [];
+  const pickedKey = current && sections.some((section) => section.key === picked[current.view])
+    ? picked[current.view]
+    : undefined;
+  // What is listed below. The counts and the search still cover the whole view.
+  const listed = pickedKey ? sections.filter((section) => section.key === pickedKey) : sections;
+  const shownCategories = useMemo(() => sections.flatMap((section) => section.categories), [sections]);
+
+  const results = useMemo(() => {
+    const byCategory = new Map<RuleCategory, RuleSearchResult>();
+    for (const category of shownCategories) {
+      byCategory.set(category, searchRules(scope, category, query, gameLocale));
+    }
+    return byCategory;
+  }, [scope, shownCategories, query, gameLocale]);
+
+  const iconsOnly = entityView === 'icons';
+  const searching = query.trim() !== '';
+  const otherMode: RuleListMode = mode === 'banned' ? 'allowed' : 'banned';
+  const countOf = (list: RuleListMode) => sum(shownCategories.map((category) => results.get(category)![list].count));
+  const totalOf = (list: RuleListMode, among: readonly RuleCategory[] = shownCategories) =>
+    sum(among.map((category) => scope.rules[category][list].length));
+  const matchCount = countOf(mode);
+  const otherMatchCount = countOf(otherMode);
+
+  const entityName = (category: RuleCategory, slug: string) => {
+    const entity = resolveRuleEntity(category, slug);
+    return entity ? resolveEntityName(entity, gameLocale) : slug;
+  };
+  const nameTooltip = (category: RuleCategory, entityCategory: EntityCategory, slug: string) => (
+    <>
+      {entityName(category, slug)}
+      {entityCategory === 'perk' && (
+        <FormerNames slug={slug} gameLocale={gameLocale} className="text-xs text-slate-300" />
+      )}
+    </>
+  );
+  const outOfPool = shownCategories.flatMap((category) =>
+    results.get(category)!.outOfPool.map((slug) => entityName(category, slug)),
+  );
+  const outOfPoolNames =
+    outOfPool.slice(0, OUT_OF_POOL_NAMES).join(t('common.listSeparator')) +
+    (outOfPool.length > OUT_OF_POOL_NAMES ? '…' : '');
+
+  const renderEntries = (key: string, entries: readonly Entry[]) => {
+    const folded = !searching && !pickedKey && !expanded.has(key) && entries.length > FOLD_ABOVE;
+    const shown = folded ? entries.slice(0, FOLDED_LENGTH) : entries;
+    const box =
+      mode === 'banned' ? 'border-rose-900/50 bg-rose-950/15' : 'border-slate-800/90 bg-[#0d1220]';
+    return (
+      <>
+        <ul className={iconsOnly ? 'rule-icon-grid' : 'rule-grid'}>
+          {shown.map(({ category, slug }) => {
+            const { entityCategory, role } = RULE_CATEGORY_INFO[category];
+            const entity = resolveRuleEntity(category, slug);
+            const name = entityName(category, slug);
+            const icon = (
+              <EntityIcon
+                category={entityCategory}
+                slug={slug}
+                rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
+                role={role}
+                itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
+                label={name}
+                alt=""
+                className="rule-icon"
+              />
+            );
+            if (iconsOnly) {
+              return (
+                <li key={`${category}-${slug}`} className="flex">
+                  <IconButton
+                    tooltip={nameTooltip(category, entityCategory, slug)}
+                    className={`flex flex-1 justify-center rounded-lg border p-1 hover:border-slate-400 ${box}`}
+                  >
+                    {icon}
+                  </IconButton>
+                </li>
+              );
+            }
+            return (
+              <li
+                key={`${category}-${slug}`}
+                className={`flex items-center gap-2.5 rounded-xl border p-2 ${box}`}
+              >
+                {icon}
+                <div className="min-w-0">
+                  <div className="rule-name font-semibold text-slate-100">{name}</div>
+                  {entityCategory === 'perk' && (
+                    <FormerNames
+                      slug={slug}
+                      gameLocale={gameLocale}
+                      className="rule-former-name text-slate-400"
+                    />
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {folded && (
+          <button
+            type="button"
+            onClick={() => setExpanded(new Set([...expanded, key]))}
+            className="mt-2 rounded-lg border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500"
+          >
+            {t('explorer.rules.showAll', { count: entries.length - shown.length })}
+          </button>
+        )}
+      </>
+    );
+  };
+
+  const renderCombos = (category: RuleCategory, groups: readonly ComboGroup[]) =>
+    groups.map(({ kind, combos }) => (
+      <div key={kind}>
+        <h4
+          className={`flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider ${COMBO_STYLES[kind].heading}`}
+        >
+          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+          {t(`explorer.rules.${kind}`)} ({combos.length})
+        </h4>
+        <p className="mb-2 mt-0.5 text-xs text-slate-400">{t(`explorer.rules.${kind}Hint`)}</p>
+        <ul className={iconsOnly ? 'icon-row' : 'rule-grid rule-grid-combos'}>
+          {combos.map(({ perks }) => (
+            <li
+              key={perks.join('+')}
+              className={`flex flex-wrap items-center rounded-xl border ${
+                iconsOnly ? 'gap-1 p-1' : 'gap-x-2 gap-y-1.5 p-2'
+              } ${COMBO_STYLES[kind].box}`}
+            >
+              {perks.map((slug, idx) => {
+                const name = entityName(category, slug);
+                const icon = (
+                  <EntityIcon
+                    category="perk"
+                    slug={slug}
+                    role={RULE_CATEGORY_INFO[category].role}
+                    label={name}
+                    alt=""
+                    className="rule-icon"
+                  />
+                );
+                return (
+                  <React.Fragment key={`${slug}-${idx}`}>
+                    {idx > 0 && <span className="rule-name font-bold text-slate-400">+</span>}
+                    {iconsOnly ? (
+                      <IconButton tooltip={nameTooltip(category, 'perk', slug)} className="rounded-lg">
+                        {icon}
+                      </IconButton>
+                    ) : (
+                      <span className="flex min-w-0 items-center gap-2">
+                        {icon}
+                        <span className="rule-name font-semibold text-slate-100">{name}</span>
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </li>
+          ))}
+        </ul>
+      </div>
+    ));
+
+  /** One category: its banned combinations, then its entries. */
+  const renderCategory = (category: RuleCategory) => {
+    const { slugs, combos } = results.get(category)![mode];
+    return (
+      <>
+        {renderCombos(category, combos)}
+        {combos.length > 0 && (slugs.length > 0 || !searching) && (
+          <h4 className="text-xs font-bold uppercase tracking-wider text-rose-300">
+            {t('explorer.rules.individualBans')} ({slugs.length})
+          </h4>
+        )}
+        {slugs.length > 0 ? (
+          renderEntries(
+            category,
+            slugs.map((slug) => ({ category, slug })),
+          )
+        ) : searching ? null : (
+          <p className="text-xs text-slate-400">
+            {combos.length > 0 ? t('explorer.rules.noIndividualBans') : t('common.none')}
+          </p>
+        )}
+      </>
+    );
+  };
+
+  /**
+   * Items and their add-ons, as a player decides: which item may be brought, then what goes on it.
+   * So every item type lists its items first, and its add-ons apart from them.
+   */
+  const renderEquipment = () => {
+    const slugsOf = (category: 'survivor_items' | 'survivor_item_addons') =>
+      new Map(
+        (groupRuleSlugsByItemType(category, results.get(category)![mode].slugs) ?? []).map(
+          (group) => [group.itemType, group.items] as const,
+        ),
+      );
+    const items = slugsOf('survivor_items');
+    const addons = slugsOf('survivor_item_addons');
+    const allowedItems = new Set(
+      (groupRuleSlugsByItemType('survivor_items', scope.rules.survivor_items.allowed) ?? []).map(
+        (group) => group.itemType,
+      ),
+    );
+    const types = ITEM_TYPES.filter((type) => items.has(type) || addons.has(type));
+    const shownTypes = types.filter((type) => itemType === 'all' || type === itemType);
+    const typeIcon = (type: ItemType, className: string) => {
+      const iconSlug = ITEM_TYPE_ICON_SLUGS[type];
+      return (
+        <EntityIcon
+          category="item"
+          slug={iconSlug}
+          rarity={getCatalog().items[iconSlug]?.rarity}
+          itemType={type}
+          label={t(`explorer.itemType.${type}`)}
+          alt=""
+          className={className}
+        />
+      );
+    };
+    const part = (label: string, key: string, category: RuleCategory, slugs: readonly string[] | undefined) => (
+      <div>
+        <h5 className="mb-1.5 text-xs font-semibold text-slate-400">
+          {label} ({slugs?.length ?? 0})
+        </h5>
+        {slugs ? (
+          renderEntries(
+            key,
+            slugs.map((slug) => ({ category, slug })),
+          )
+        ) : (
+          <p className="text-xs text-slate-400">{t('common.none')}</p>
+        )}
+      </div>
+    );
+    return (
+      <>
+        {types.length > 1 && (
+          <div
+            role="group"
+            aria-label={t('crafter.slot.item')}
+            className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] p-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={itemType === 'all'}
+              onClick={() => setItemType('all')}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                itemType === 'all'
+                  ? SELECTED_TAB
+                  : 'border-transparent text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              {t('common.all')}
+            </button>
+            {types.map((type) => (
+              <IconButton
+                key={type}
+                aria-pressed={itemType === type}
+                onClick={() => setItemType(type)}
+                tooltip={t(`explorer.itemType.${type}`)}
+                className={`rounded-lg border p-1 transition ${
+                  itemType === type
+                    ? SELECTED_TAB
+                    : 'border-transparent opacity-70 hover:border-slate-600 hover:opacity-100'
+                }`}
+              >
+                {typeIcon(type, 'h-9 w-9')}
+              </IconButton>
+            ))}
+          </div>
+        )}
+        {shownTypes.length === 0 && !searching && (
+          <p className="text-xs text-slate-400">{t('common.none')}</p>
+        )}
+        {shownTypes.map((type) => (
+          <div key={type} className="space-y-3 rounded-xl border border-slate-800 bg-[#0d1220] p-3">
+            <h4 className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-100">
+              {typeIcon(type, 'h-8 w-8 shrink-0')}
+              {t(`explorer.itemType.${type}`)}
+              {!allowedItems.has(type) && (
+                <span className="rounded border border-rose-500/40 bg-rose-950/40 px-1.5 py-0.5 text-xs font-semibold text-rose-200">
+                  {t('explorer.equipment.noItemAllowed')}
+                </span>
+              )}
+            </h4>
+            {part(t('explorer.equipment.items'), `items-${type}`, 'survivor_items', items.get(type))}
+            <div className="border-t border-slate-800 pt-3">
+              {part(t('explorer.equipment.addons'), `addons-${type}`, 'survivor_item_addons', addons.get(type))}
+            </div>
+          </div>
+        ))}
+      </>
+    );
+  };
+
+  const stickyNav = sticky ? 'sticky top-[9rem] z-10 sm:top-[7.25rem]' : '';
+
+  return (
+    <div
+      className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5"
+      style={{ '--rule-scale': scale / 100 } as React.CSSProperties}
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        {offered.length > 1 && (
+          <div
+            role="group"
+            aria-label={t('explorer.view.label')}
+            className="grid auto-cols-fr grid-flow-col rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full"
+          >
+            {offered.map(({ view: option }) => {
+              const Icon = VIEW_ICONS[option];
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={current?.view === option}
+                  onClick={() => onViewChange(option)}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-xs font-semibold transition max-sm:flex-col max-sm:gap-1 sm:px-3 sm:text-sm ${
+                    current?.view === option ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {t(`explorer.view.${option}`)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div
+          role="group"
+          aria-label={t('explorer.rules.listLabel')}
+          className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs"
+        >
+          <button
+            type="button"
+            aria-pressed={mode === 'banned'}
+            onClick={() => onModeChange('banned')}
+            className={`rounded-md px-2.5 py-1 font-semibold ${
+              mode === 'banned' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {t('explorer.killer.bannedCount', { count: totalOf('banned') })}
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'allowed'}
+            onClick={() => onModeChange('allowed')}
+            className={`rounded-md px-2.5 py-1 font-semibold ${
+              mode === 'allowed' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {t('explorer.killer.allowedCount', { count: totalOf('allowed') })}
+          </button>
+        </div>
+
+        <SearchInput value={query} onChange={onQueryChange} className="grow basis-52 sm:max-w-xs" />
+
+        {/* How it looks, apart from what is on display. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:ml-auto">
+          <EntityViewSwitch view={entityView} onChange={onEntityViewChange} />
+          <DisplaySizeSlider scale={scale} onChange={onScaleChange} />
+        </div>
+      </div>
+
+      {searching && (
+        <div
+          role="status"
+          className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-300"
+        >
+          <p className="min-w-0 break-words">
+            {matchCount > 0
+              ? t('explorer.search.matches', { count: matchCount })
+              : otherMatchCount > 0
+                ? t(`explorer.search.${mode}NoMatch`, { query: query.trim() })
+                : outOfPool.length > 0
+                  ? t('explorer.search.outOfPool', { names: outOfPoolNames })
+                  : t('common.noMatches', { query: query.trim() })}
+          </p>
+          {otherMatchCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onModeChange(otherMode)}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                otherMode === 'banned'
+                  ? 'border-rose-500/50 bg-rose-950/40 text-rose-200 hover:border-rose-400'
+                  : 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200 hover:border-emerald-400'
+              }`}
+            >
+              {t(`explorer.search.${otherMode}Show`, { count: otherMatchCount })}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Goes straight to one category, from anywhere in the list: no scrolling past the others. */}
+      {sections.length > 1 && (
+        <div
+          role="group"
+          aria-label={t('explorer.section.label')}
+          className={`${stickyNav} -mx-4 mt-4 flex gap-1.5 overflow-x-auto border-y border-slate-800 bg-[#0d1220] px-4 py-2 sm:-mx-5 sm:px-5`}
+        >
+          {[undefined, ...sections].map((section) => {
+            const selected = pickedKey === section?.key;
+            return (
+              <button
+                key={section?.key ?? 'all'}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => current && setPicked({ ...picked, [current.view]: section?.key })}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  selected ? SELECTED_TAB : 'border-slate-800 bg-[#0b0f19] text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {section ? t(`explorer.section.${section.key}`) : t('common.all')}
+                {section && (
+                  <span className="font-normal opacity-75">
+                    {totalOf(mode, section.categories)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {listed.map((section) => {
+        const comboCount = sum(
+          section.categories.flatMap((category) =>
+            comboGroups(scope, category).map((group) => group.combos.length),
+          ),
+        );
+        const count = (list: RuleListMode, tone: string) => (
+          <span
+            className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
+              mode === list ? tone : 'text-slate-400'
+            }`}
+          >
+            {t(`explorer.killer.${list}Count`, { count: totalOf(list, section.categories) })}
+          </span>
+        );
+        return (
+          <section key={section.key} aria-labelledby={`rules-${section.key}`} className="mt-5">
+            <h3
+              id={`rules-${section.key}`}
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-bold text-slate-100"
+            >
+              <span className="mr-1">{t(`explorer.section.${section.key}`)}</span>
+              {count('banned', 'bg-rose-950/60 text-rose-200')}
+              {count('allowed', 'bg-emerald-950/60 text-emerald-200')}
+              {comboCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-400/90 px-1.5 py-0.5 text-xs font-bold text-slate-950">
+                  <Link2 className="h-3 w-3" aria-hidden="true" />
+                  {t('explorer.rules.comboBadge', { count: comboCount })}
+                </span>
+              )}
+            </h3>
+            <div className="space-y-4 pt-3">
+              {section.categories.map((category) => (
+                <CategoryConstraints
+                  key={category}
+                  constraints={scope.teamConstraints}
+                  category={category}
+                  gameLocale={gameLocale}
+                />
+              ))}
+              {section.key === 'survivor_equipment' && section.categories.length > 1
+                ? renderEquipment()
+                : section.categories.map((category) => (
+                    <React.Fragment key={category}>{renderCategory(category)}</React.Fragment>
+                  ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}

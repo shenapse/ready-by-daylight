@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   Archive,
   BookOpen,
-  Building2,
   CalendarClock,
   Check,
   Eye,
@@ -21,8 +20,9 @@ import {
 } from 'lucide-react';
 import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
 import { ReportModal } from '../components/ReportModal';
-import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
-import { SearchInput } from '../components/SearchInput';
+import { ContextBar } from '../components/ContextBar';
+import { resolveExplorerScope, RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
+import { RulesetPicker } from '../components/RulesetPicker';
 import { useI18n } from '../i18n';
 import { useErrorMessage } from '../lib/eligibility';
 import {
@@ -46,13 +46,11 @@ import {
   type RecentEventEntry,
   type RecentRulesetEntry,
 } from '../lib/recentRulesets';
-import { countRulesetsByStatus, filterPublicRulesets } from '../lib/rulesetFilter';
+import { formatScopeParam, parseScopeParam } from '../lib/ruleViews';
 import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
-  RulesetEffectiveStatus,
 } from '../lib/types';
-import { SELECTED_SEGMENT } from '../components/ui';
 
 const SECONDARY_ACTION_CLASS =
   'hidden items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:border-slate-800 disabled:bg-[#0b0f19] disabled:text-slate-400 sm:inline-flex';
@@ -72,7 +70,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     gameLocale,
     sandbox,
     publicRulesets,
-    publicOrgs,
     setCraftTarget,
     showToast,
   } = useApp();
@@ -115,16 +112,20 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [expiredEventNotice, setExpiredEventNotice] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<RulesetEffectiveStatus>('active');
-  const [orgFilter, setOrgFilter] = useState<string>('');
-  const [listQuery, setListQuery] = useState<string>('');
   const [recentRulesets, setRecentRulesets] = useState<RecentRulesetEntry[]>(() =>
     loadRecentRulesets(),
   );
   const [recentEvents, setRecentEvents] = useState<RecentEventEntry[]>(() => loadRecentEvents());
   const [copiedLink, setCopiedLink] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
-  const explorer = useExplorerState();
+  const scopeParam = useRouterState({
+    select: (s) => new URLSearchParams(s.location.searchStr).get('scope') ?? undefined,
+  });
+  const onRulesPage = useRouterState({
+    select: (s) => /^\/(rules(\/|$)|e\/[^/]+$|preview\/)/.test(s.location.pathname),
+  });
+  // A link may name the killer or group whose rules it shows.
+  const explorer = useExplorerState({ scope: parseScopeParam(scopeParam) });
   const [copiedMd, setCopiedMd] = useState(false);
 
   const loadPublic = useCallback(
@@ -253,32 +254,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     loadPublic,
   ]);
 
-  const statusCounts = useMemo(
-    () => countRulesetsByStatus(publicRulesets, orgFilter),
-    [publicRulesets, orgFilter],
-  );
-
-  const filteredPublicRulesets = useMemo(
-    () =>
-      filterPublicRulesets(publicRulesets, {
-        status: statusFilter,
-        orgSlug: orgFilter,
-        query: listQuery,
-        locale: gameLocale,
-      }),
-    [publicRulesets, statusFilter, orgFilter, listQuery, gameLocale],
-  );
-
-  // Recent unlisted or out-of-filter rulesets so direct-link visitors can jump back easily
-  const listedKeys = useMemo(
-    () => new Set(filteredPublicRulesets.map((rs) => `${rs.org.slug}/${rs.slug}`)),
-    [filteredPublicRulesets],
-  );
-  const recentExtraRulesets = useMemo(
-    () => recentRulesets.filter((entry) => !listedKeys.has(`${entry.orgSlug}/${entry.rulesetSlug}`)),
-    [recentRulesets, listedKeys],
-  );
-
   // Auto-select first active published ruleset once available if still on demo and sandbox isn't active
   useEffect(() => {
     if (routeOrgSlug || routeRulesetSlug || routeEventId || isPreview) return;
@@ -302,6 +277,26 @@ export function BalancingExplorerPage(): React.JSX.Element {
   }, [sourceKey, sandbox.state?.ruleset, publicDetail, eventDetail, preview]);
 
   const canDownloadZip = Boolean(activeRuleset?.visibility.allowDataDownload);
+
+  // What is on display, which may be less than what a link asked for.
+  const shownScope = useMemo(
+    () => (activeRuleset ? resolveExplorerScope(activeRuleset, explorer.scope) : null),
+    [activeRuleset, explorer.scope],
+  );
+  const shownKillerSlug = shownScope?.kind === 'killer' ? shownScope.killer?.killerSlug : undefined;
+
+  // The address names the scope, so that a copied link opens on the same rules.
+  const nextScopeParam = formatScopeParam(explorer.scope);
+  useEffect(() => {
+    // Leaving for another page changes the address first: that one is not ours to write to.
+    if (!onRulesPage || nextScopeParam === scopeParam) return;
+    void navigate({
+      to: '.',
+      search: (prev: Record<string, unknown>) => ({ ...prev, scope: nextScopeParam }),
+      replace: true,
+      resetScroll: false,
+    } as never);
+  }, [onRulesPage, nextScopeParam, scopeParam, navigate]);
 
   const handleSourceChange = (val: string) => {
     setSourceKey(val);
@@ -350,6 +345,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       }
     }
     if (!url) return;
+    if (nextScopeParam) url.searchParams.set('scope', nextScopeParam);
     try {
       await navigator.clipboard.writeText(url.toString());
       setCopiedLink(true);
@@ -388,14 +384,16 @@ export function BalancingExplorerPage(): React.JSX.Element {
   };
 
   const handleCraftWithThis = () => {
+    // The build is for the killer whose rules were on display.
+    const killerSlug = shownKillerSlug;
     if (sourceKey === 'sandbox') {
-      setCraftTarget({ kind: 'sandbox' });
+      setCraftTarget({ kind: 'sandbox', killerSlug });
       void navigate({ to: '/', search: {} });
     } else if (sourceKey === 'demo') {
-      setCraftTarget({ kind: 'demo' });
+      setCraftTarget({ kind: 'demo', killerSlug });
       void navigate({ to: '/', search: {} });
     } else if (sourceKey.startsWith('event:') && eventDetail) {
-      setCraftTarget({ kind: 'event', eventId: eventDetail.event.id });
+      setCraftTarget({ kind: 'event', eventId: eventDetail.event.id, killerSlug });
       void navigate({ to: '/e/$eventId/craft', params: { eventId: eventDetail.event.id } });
     } else if (publicDetail) {
       setCraftTarget({
@@ -403,6 +401,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         orgSlug: publicDetail.org.slug,
         rulesetSlug: publicDetail.ruleset.slug,
         versionTag: publicDetail.versionTag,
+        killerSlug,
       });
       void navigate({
         to: '/',
@@ -482,9 +481,91 @@ export function BalancingExplorerPage(): React.JSX.Element {
     [activeRuleset, publicDetail],
   );
 
+  const rulesetOwner =
+    sourceKey.startsWith('public:') && publicDetail ? publicDetail.org.name : undefined;
+  const sandboxLabel =
+    sandbox.state?.ruleset &&
+    `⚡ ${t(sandbox.mode === 'demo' ? 'crafter.balancing.demoSandbox' : 'crafter.balancing.sandbox')} — ${
+      resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug
+    }`;
+  const demoLabel = `✨ ${t('crafter.balancing.demo')}`;
+  const sourceLabel =
+    sourceKey === 'sandbox'
+      ? (sandboxLabel ?? '')
+      : sourceKey === 'demo'
+        ? demoLabel
+        : sourceKey.startsWith('event:')
+          ? `${t('events.temporaryPrefix')} ${
+              (eventDetail && resolveLocalizedText(eventDetail.event.name, gameLocale)) ||
+              sourceKey.slice('event:'.length)
+            }`
+          : publicDetail
+            ? `${publicDetail.org.name} — ${
+                resolveLocalizedText(publicDetail.ruleset.name, gameLocale) || publicDetail.ruleset.slug
+              }`
+            : t('common.loading');
+
+  // A preview link shows one ruleset: there is none to choose, and no build page for it.
+  const barLeading = !isPreview && (
+    <>
+      <RulesetPicker
+        value={sourceKey}
+        label={sourceLabel}
+        leading={sandboxLabel ? [{ value: 'sandbox', label: sandboxLabel }] : []}
+        trailing={[{ value: 'demo', label: demoLabel }]}
+        recentRulesets={recentRulesets}
+        recentEvents={recentEvents}
+        onChange={handleSourceChange}
+      />
+    {sourceKey.startsWith('public:') && publicDetail && (
+      <select
+        aria-label={t('explorer.version')}
+        value={publicDetail.versionTag}
+        onChange={(e) => {
+          const nextTag = e.target.value;
+          void navigate({
+            to: '/rules/$orgSlug/$rulesetSlug',
+            params: {
+              orgSlug: publicDetail.org.slug,
+              rulesetSlug: publicDetail.ruleset.slug,
+            },
+            search: nextTag === publicDetail.latestVersionTag ? {} : { v: nextTag },
+          });
+          void loadPublic(
+            publicDetail.org.slug,
+            publicDetail.ruleset.slug,
+            nextTag,
+          );
+        }}
+        className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none sm:w-28 sm:px-2.5"
+      >
+        {publicDetail.versions.map((v) => (
+          <option key={v.versionTag} value={v.versionTag}>
+            {v.versionTag}
+          </option>
+        ))}
+      </select>
+    )}
+    </>
+  );
+  const barTrailing = !isPreview && (
+    <button
+      type="button"
+      disabled={!activeRuleset}
+      onClick={handleCraftWithThis}
+      aria-label={t('explorer.export.craftWithThis')}
+      title={t('explorer.export.craftWithThis')}
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-700 px-2.5 py-2 text-sm font-semibold text-white transition hover:bg-sky-600 disabled:opacity-50 lg:px-3.5"
+    >
+      <Wrench className="h-5 w-5 lg:h-4 lg:w-4" />
+      <span className="max-lg:hidden">{t('explorer.export.craftWithThis')}</span>
+    </button>
+  );
+  const showsRules = !loading && activeRuleset !== null;
+
   return (
     <div className="space-y-5">
-      {/* Header & Ruleset Picker */}
+      {/* What is on display, and what to do with all of it */}
       <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
         {isPreview ? (
           <div className="space-y-3">
@@ -508,267 +589,81 @@ export function BalancingExplorerPage(): React.JSX.Element {
             </div>
           </div>
         ) : (
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <BookOpen className="h-5 w-5 text-sky-300" />
-              <h1 className="text-lg font-bold text-slate-100 sm:text-xl">
-                {t('explorer.title')}
-              </h1>
-              {publicDetail && sourceKey.startsWith('public:') && (
-                <>
-                  {publicDetail.ruleset.effectiveStatus === 'archived' && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
-                      <Archive className="h-3 w-3" />
-                      {t('explorer.status.archived')}
-                    </span>
-                  )}
-                  {!publicDetail.ruleset.isListed && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
-                      <Link2 className="h-3 w-3" />
-                      {t('explorer.status.unlisted')}
-                    </span>
-                  )}
-                  {publicDetail.ruleset.lifecycleMode === 'event' && publicDetail.ruleset.endsAt && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/35 px-2.5 py-0.5 text-xs font-medium text-sky-200">
-                      <CalendarClock className="h-3 w-3" />
-                      {t('explorer.status.eventEnds', {
-                        date: new Date(publicDetail.ruleset.endsAt).toLocaleDateString(locale),
-                      })}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Public Ruleset Discovery Filters (Status + Verified Org + Search) */}
-            {publicRulesets.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <div
-                  className="inline-flex rounded-xl border border-slate-800 bg-[#0b0f19] p-0.5 text-xs"
-                  role="group"
-                  aria-label={t('explorer.filter.statusLabel')}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter('active')}
-                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
-                      statusFilter === 'active'
-                        ? SELECTED_SEGMENT
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {t('explorer.filter.active', { count: statusCounts.active })}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter('archived')}
-                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
-                      statusFilter === 'archived'
-                        ? SELECTED_SEGMENT
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {t('explorer.filter.archived', { count: statusCounts.archived })}
-                  </button>
-                </div>
-
-                {publicOrgs.length > 0 && (
-                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-300">
-                    <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                    <select
-                      aria-label={t('explorer.filter.orgLabel')}
-                      value={orgFilter}
-                      onChange={(e) => setOrgFilter(e.target.value)}
-                      className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
-                    >
-                      <option value="" className="bg-[#0b0f19]">
-                        {t('explorer.filter.allOrgs')}
-                      </option>
-                      {publicOrgs.map((org) => (
-                        <option key={org.slug} value={org.slug} className="bg-[#0b0f19]">
-                          {org.name} ({statusFilter === 'active' ? org.activeCount : org.archivedCount})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <BookOpen className="h-5 w-5 shrink-0 text-sky-300" />
+            {/* The ruleset is what the page is about; the navigation already says where one is. */}
+            <h1 className="wrap-anywhere min-w-0 text-lg font-bold text-slate-100 sm:text-xl">
+              {rulesetOwner && <span className="font-medium text-slate-400">{rulesetOwner} — </span>}
+              {(activeRuleset && resolveLocalizedText(activeRuleset.name, gameLocale)) ||
+                t('explorer.title')}
+            </h1>
+            {publicDetail && sourceKey.startsWith('public:') && (
+              <>
+                {publicDetail.ruleset.effectiveStatus === 'archived' && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
+                    <Archive className="h-3 w-3" />
+                    {t('explorer.status.archived')}
+                  </span>
                 )}
-
-                <div className="min-w-[180px] flex-1 sm:max-w-xs">
-                  <SearchInput
-                    value={listQuery}
-                    onChange={setListQuery}
-                    placeholder={t('explorer.filter.searchPlaceholder')}
-                  />
-                </div>
-              </div>
+                {!publicDetail.ruleset.isListed && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
+                    <Link2 className="h-3 w-3" />
+                    {t('explorer.status.unlisted')}
+                  </span>
+                )}
+                {publicDetail.ruleset.lifecycleMode === 'event' && publicDetail.ruleset.endsAt && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/35 px-2.5 py-0.5 text-xs font-medium text-sky-200">
+                    <CalendarClock className="h-3 w-3" />
+                    {t('explorer.status.eventEnds', {
+                      date: new Date(publicDetail.ruleset.endsAt).toLocaleDateString(locale),
+                    })}
+                  </span>
+                )}
+              </>
             )}
-
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <select
-                aria-label={t('explorer.selectRuleset')}
-                value={sourceKey}
-                onChange={(e) => handleSourceChange(e.target.value)}
-                className="flex-1 rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-              >
-                {sandbox.state?.ruleset && (
-                  <option value="sandbox">
-                    ⚡{' '}
-                    {sandbox.mode === 'demo'
-                      ? t('crafter.balancing.demoSandbox')
-                      : t('crafter.balancing.sandbox')}{' '}
-                    — {resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug}
-                  </option>
-                )}
-                {sourceKey.startsWith('public:') &&
-                  publicDetail &&
-                  !listedKeys.has(`${publicDetail.org.slug}/${publicDetail.ruleset.slug}`) &&
-                  !recentExtraRulesets.some(
-                    (r) =>
-                      r.orgSlug === publicDetail.org.slug &&
-                      r.rulesetSlug === publicDetail.ruleset.slug,
-                  ) && (
-                    <option value={`public:${publicDetail.org.slug}/${publicDetail.ruleset.slug}`}>
-                      {publicDetail.org.name} —{' '}
-                      {resolveLocalizedText(publicDetail.ruleset.name, gameLocale) ||
-                        publicDetail.ruleset.slug}{' '}
-                      ({publicDetail.versionTag})
-                    </option>
-                  )}
-                {filteredPublicRulesets.length > 0 && (
-                  <optgroup
-                    label={
-                      statusFilter === 'active'
-                        ? t('explorer.filter.groupActive')
-                        : t('explorer.filter.groupArchived')
-                    }
-                  >
-                    {filteredPublicRulesets.map((rs) => (
-                      <option key={rs.id} value={`public:${rs.org.slug}/${rs.slug}`}>
-                        {rs.org.name} — {resolveLocalizedText(rs.name, gameLocale) || rs.slug} (
-                        {rs.latestVersionTag})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {recentExtraRulesets.length > 0 && (
-                  <optgroup label={t('explorer.filter.groupRecent')}>
-                    {recentExtraRulesets.map((entry) => (
-                      <option
-                        key={`${entry.orgSlug}/${entry.rulesetSlug}`}
-                        value={`public:${entry.orgSlug}/${entry.rulesetSlug}`}
-                      >
-                        {entry.orgName} —{' '}
-                        {resolveLocalizedText(entry.rulesetName, gameLocale) || entry.rulesetSlug} (
-                        {entry.versionTag})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {sourceKey.startsWith('event:') &&
-                  eventDetail &&
-                  !recentEvents.some((e) => e.eventId === eventDetail.event.id) && (
-                    <option value={`event:${eventDetail.event.id}`}>
-                      {t('events.temporaryPrefix')}{' '}
-                      {resolveLocalizedText(eventDetail.event.name, gameLocale) ||
-                        eventDetail.event.id}
-                    </option>
-                  )}
-                {recentEvents.length > 0 && (
-                  <optgroup label={t('events.recentGroup')}>
-                    {recentEvents.map((entry) => (
-                      <option key={entry.eventId} value={`event:${entry.eventId}`}>
-                        {t('events.temporaryPrefix')}{' '}
-                        {resolveLocalizedText(entry.name, gameLocale) || entry.eventId}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <option value="demo">✨ {t('crafter.balancing.demo')}</option>
-              </select>
-
-              {sourceKey.startsWith('public:') && publicDetail && (
-                <select
-                  aria-label={t('explorer.version')}
-                  value={publicDetail.versionTag}
-                  onChange={(e) => {
-                    const nextTag = e.target.value;
-                    void navigate({
-                      to: '/rules/$orgSlug/$rulesetSlug',
-                      params: {
-                        orgSlug: publicDetail.org.slug,
-                        rulesetSlug: publicDetail.ruleset.slug,
-                      },
-                      search: nextTag === publicDetail.latestVersionTag ? {} : { v: nextTag },
-                    });
-                    void loadPublic(
-                      publicDetail.org.slug,
-                      publicDetail.ruleset.slug,
-                      nextTag,
-                    );
-                  }}
-                  className="rounded-xl border border-slate-700/80 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none sm:w-36"
-                >
-                  {publicDetail.versions.map((v) => (
-                    <option key={v.versionTag} value={v.versionTag}>
-                      {v.versionTag}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
           </div>
 
-          {/* Action bar */}
+          {/* What to do with the whole ruleset. Building with it is in the bar, next to the killer. */}
           <div className="relative flex flex-wrap items-center gap-2">
+          {((sourceKey.startsWith('public:') && publicDetail) ||
+            (sourceKey.startsWith('event:') && eventDetail)) && (
             <button
               type="button"
-              disabled={!activeRuleset}
-              onClick={handleCraftWithThis}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 disabled:opacity-50 sm:text-sm"
+              onClick={() => void handleCopyShareLink()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
             >
-              <Wrench className="h-4 w-4" />
-              <span>{t('explorer.export.craftWithThis')}</span>
+              {copiedLink ? <Check className="h-4 w-4 text-emerald-400" /> : <Link2 className="h-4 w-4" />}
+              <span>{t('explorer.share.copyLink')}</span>
             </button>
+          )}
 
-            {((sourceKey.startsWith('public:') && publicDetail) ||
-              (sourceKey.startsWith('event:') && eventDetail)) && (
+          {secondaryActions.map(({ key, label, icon: Icon, onSelect, href, disabled, hint }) =>
+            href ? (
+              <a key={key} href={href} download className={SECONDARY_ACTION_CLASS}>
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+              </a>
+            ) : (
               <button
+                key={key}
                 type="button"
-                onClick={() => void handleCopyShareLink()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
+                disabled={disabled}
+                title={disabled ? hint : undefined}
+                onClick={onSelect}
+                className={SECONDARY_ACTION_CLASS}
               >
-                {copiedLink ? <Check className="h-4 w-4 text-emerald-400" /> : <Link2 className="h-4 w-4" />}
-                <span>{t('explorer.share.copyLink')}</span>
+                <Icon className={`h-4 w-4 ${key === 'markdown' && copiedMd ? 'text-emerald-400' : ''}`} />
+                <span>{label}</span>
               </button>
-            )}
-
-            {secondaryActions.map(({ key, label, icon: Icon, onSelect, href, disabled, hint }) =>
-              href ? (
-                <a key={key} href={href} download className={SECONDARY_ACTION_CLASS}>
-                  <Icon className="h-4 w-4" />
-                  <span>{label}</span>
-                </a>
-              ) : (
-                <button
-                  key={key}
-                  type="button"
-                  disabled={disabled}
-                  title={disabled ? hint : undefined}
-                  onClick={onSelect}
-                  className={SECONDARY_ACTION_CLASS}
-                >
-                  <Icon className={`h-4 w-4 ${key === 'markdown' && copiedMd ? 'text-emerald-400' : ''}`} />
-                  <span>{label}</span>
-                </button>
-              ),
-            )}
-            <ActionMenu
-              label={t('common.moreActions')}
-              icon={Ellipsis}
-              items={secondaryActions}
-              className="sm:hidden"
-            />
+            ),
+          )}
+          <ActionMenu
+            label={t('common.moreActions')}
+            icon={Ellipsis}
+            items={secondaryActions}
+            className="sm:hidden"
+          />
           </div>
         </div>
         )}
@@ -831,6 +726,14 @@ export function BalancingExplorerPage(): React.JSX.Element {
         )}
       </section>
 
+      {/* Without rules to show, the ruleset can still be changed. */}
+      {!showsRules && barLeading && (
+        <ContextBar label={t('explorer.scope.label')}>
+          {barLeading}
+          {barTrailing}
+        </ContextBar>
+      )}
+
       {loading && (
         <div className="flex items-center justify-center py-16 text-slate-400">
           <Loader2 className="mr-2 h-5 w-5 animate-spin" />
@@ -860,6 +763,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
           ruleset={activeRuleset}
           changelog={changelog}
           currentVersion={publicDetail?.versionTag}
+          barLeading={barLeading}
+          barTrailing={barTrailing}
         />
       )}
 

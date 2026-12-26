@@ -41,6 +41,19 @@ export function getRuleKillerSlug(build: BuildLoadout): string | null {
     : (build.againstKillerSlug ?? null);
 }
 
+/** The same build under the rules of another killer. Power add-ons of the previous killer are dropped. */
+export function setRuleKillerSlug(build: BuildLoadout, killerSlug: string): BuildLoadout {
+  if (getRuleKillerSlug(build) === killerSlug) return build;
+  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') {
+    return { ...build, againstKillerSlug: killerSlug };
+  }
+  const { powerAddons } = getCatalog();
+  const addons = build.killer.addons.map((addon) =>
+    addon && powerAddons[addon]?.killerSlug === killerSlug ? addon : null,
+  );
+  return { ...build, killer: { ...build.killer, killerSlug, addons } };
+}
+
 /** Null when the build's mode has no such player. */
 export function getPlayer(
   build: BuildLoadout,
