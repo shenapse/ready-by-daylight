@@ -112,7 +112,7 @@ export function WatchBuildCard({
   );
 
   return (
-    <li className={`space-y-2.5 rounded-xl border bg-[#0b0f19] p-3 sm:p-4 ${broken ? 'border-rose-500/40' : 'border-slate-800'}`}>
+    <li className={`flex flex-col gap-2.5 rounded-xl border bg-[#0b0f19] p-3 sm:p-4 ${broken ? 'border-rose-500/40' : 'border-slate-800'}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="flex min-w-0 items-center gap-2 text-sm font-bold text-slate-100">
@@ -130,7 +130,7 @@ export function WatchBuildCard({
         <div className="relative flex min-w-56 items-center justify-end gap-2 max-sm:hidden">{actions}</div>
       </div>
 
-      <div className="flex items-center gap-3 overflow-x-auto p-0.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-0.5">
         {opponent && !getPlayer(build, { role: 'killer' }) && (
           <span className="flex shrink-0 items-center gap-1 text-xs text-slate-400">vs {icon(CHARACTER, opponent)}</span>
         )}

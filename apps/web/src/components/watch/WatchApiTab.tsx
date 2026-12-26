@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { KeyRound, Trash2 } from 'lucide-react';
+import { KeyRound, Terminal, Trash2 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { createWatchToken, revokeWatchToken } from '../../lib/api';
+import { formatDate } from '../../lib/eligibility';
 import { REPOSITORY_URL } from '../../lib/site';
 import type { CreatedWatchToken, WatchlistDetails, WatchTokenAccess } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
@@ -27,12 +28,13 @@ export function WatchApiTab({
   const [access, setAccess] = useState<WatchTokenAccess>('sync');
   const [expiresInDays, setExpiresInDays] = useState(90);
   const [created, setCreated] = useState<CreatedWatchToken | null>(null);
-  const formatTime = (ms: number | null) => (ms === null ? '—' : new Date(ms).toLocaleString(locale));
+  const formatTime = (ms: number | null) => formatDate(ms, locale);
   const origin = window.location.origin;
   const command = checkBuildsCommand(parseTargetPath(target.path), origin);
 
   return (
-    <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-5">
+    <div className="space-y-4">
+    <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
       <div className="space-y-1">
         <h2 className="flex items-center gap-2 text-base font-bold text-slate-100">
           <KeyRound className="h-4 w-4 text-sky-300" />
@@ -152,8 +154,15 @@ export function WatchApiTab({
         </>
       )}
 
-      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
-        <p className="text-xs leading-relaxed text-slate-300">
+    </div>
+
+      {/* The other way in: nothing is stored here, so it is not part of the Sync API. */}
+      <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+        <h2 className="flex items-center gap-2 text-base font-bold text-slate-100">
+          <Terminal className="h-4 w-4 text-sky-300" />
+          {t('watch.tokens.pipelineHeading')}
+        </h2>
+        <p className="text-xs leading-relaxed text-slate-400">
           {t('watch.tokens.pipeline')}{' '}
           <Link to="/watch/$listId" params={{ listId: watchlist.id }} search={{ tab: 'notifications' }} className="font-semibold text-sky-300 underline">
             {t('watch.tab.notifications')}

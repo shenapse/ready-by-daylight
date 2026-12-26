@@ -2245,6 +2245,7 @@
   "watch.tokens.active": "有効なトークン",
   "watch.tokens.none": "有効なトークンはありません。",
   "watch.tokens.full": "有効なトークンが上限の {{limit}} 件に達しています。先に1つ取り消してください。",
+  "watch.tokens.pipelineHeading": "自前のパイプラインで確認（CLI）",
   "watch.tokens.pipeline": "ビルドを自前のシステムで管理していますか？「ルール更新ごと」を選び、パイプラインで次のコマンドを実行してください。設定場所：",
   "watch.tokens.cliSource": "rbdコマンドはソースリポジトリに含まれています",
   "watch.invite.heading": "監視リストに参加",

@@ -25,7 +25,7 @@ import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { WatchlistDetails } from '../lib/types';
 import { useAction } from '../lib/useAction';
-import { isWebhookPaused, parseTargetPath, saveLastWatchlist, unmetForWatch, WATCH_NAME_MAX } from '../lib/watch';
+import { isWebhookPaused, parseTargetPath, saveLastWatchlist, unmetForWatch, WATCH_NAME_MAX, watchState } from '../lib/watch';
 
 const TABS = [
   { id: 'builds', icon: LayoutList },
@@ -210,7 +210,13 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
             <div className="flex flex-wrap gap-1.5">
               <WatchStateBadge list={watchlist} />
               {!org && !isOwner && <Badge>{t('watch.shared')}</Badge>}
-              <Badge>{t(`watch.mode.${watchlist.notifyMode}`)}</Badge>
+              {watchState(watchlist) !== 'pings_only' && (
+                <Badge>
+                  <BellRing className="h-3 w-3" aria-hidden="true" />
+                  <span className="sr-only">{t('watch.mode.label')}: </span>
+                  {t(`watch.mode.${watchlist.notifyMode}`)}
+                </Badge>
+              )}
             </div>
           </div>
           <div className="relative flex min-w-56 flex-wrap items-center gap-2 sm:justify-end">
@@ -278,7 +284,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
         )
       )}
 
-      <div role="tablist" aria-label={watchlist.name} className="flex gap-1.5 overflow-x-auto pb-1">
+      <div role="tablist" aria-label={watchlist.name} className="flex gap-1 overflow-x-auto pb-1 sm:gap-1.5">
         {TABS.map(({ id, icon: Icon }) => (
           <button
             key={id}
@@ -293,7 +299,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
                 replace: true,
               })
             }
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 py-2 text-xs font-semibold max-sm:flex-auto sm:px-3.5 ${
               tab === id ? SELECTED_TAB : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
             }`}
           >

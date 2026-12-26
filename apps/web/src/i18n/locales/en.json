@@ -2245,6 +2245,7 @@
   "watch.tokens.active": "Active tokens",
   "watch.tokens.none": "No active tokens.",
   "watch.tokens.full": "This watchlist already has {{limit}} active tokens. Revoke one first.",
+  "watch.tokens.pipelineHeading": "Check in your own pipeline (CLI)",
   "watch.tokens.pipeline": "Keeping builds in your own system? Choose “Every ruleset update” and run this in your pipeline. The setting is under",
   "watch.tokens.cliSource": "The rbd command is part of the source repository",
   "watch.invite.heading": "Join watchlist",

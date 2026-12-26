@@ -73,7 +73,9 @@ export function WatchBuildsTab({
       }
     });
   };
-  const dragging = useFileDrop(importFiles, canEdit);
+  // Builds cannot be added once the rules are gone; the ones there can still be removed.
+  const canAdd = canEdit && target.available;
+  const dragging = useFileDrop(importFiles, canAdd);
 
   const remove = async (build: WatchBuild) => {
     const confirmed = await confirm({
@@ -126,7 +128,7 @@ export function WatchBuildsTab({
     { only: true, label: t('watch.builds.violations', { count: watchlist.invalidBuilds }) },
   ];
   const importButton = (
-    <Button tone="info" icon={Upload} busy={busy === 'import'} disabled={!canEdit} onClick={() => input.current?.click()}>
+    <Button tone="info" icon={Upload} busy={busy === 'import'} disabled={!canAdd} onClick={() => input.current?.click()}>
       {t(builds.length === 0 ? 'watch.import.choose' : 'watch.import.action')}
     </Button>
   );
@@ -172,7 +174,7 @@ export function WatchBuildsTab({
               </button>
             ))}
           </div>
-          {importButton}
+          {target.available && importButton}
         </div>
       )}
 
