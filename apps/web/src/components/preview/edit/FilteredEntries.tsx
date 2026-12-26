@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { EntityCategory } from '@rbd/catalog';
 import { useI18n } from '../../../i18n';
 import { createSlugFilter } from '../../../lib/entitySearch';
 import { SearchInput } from '../../SearchInput';
 import { usePreview } from '../context';
+import { useKept } from '../memory';
 import { ToggleChip } from './fields';
 
 /** A shorter list is read at a glance. */
@@ -11,11 +12,14 @@ const SEARCHED_FROM = 13;
 
 /** A list of entries with a search of its own once it is long. Searching hides entries and changes nothing. */
 export function FilteredEntries({
+  id,
   category,
   slugs,
   facets = [],
   children,
 }: {
+  /** Names the list within the editor, which keeps the search until the author is back. */
+  id: string;
   /** Every kind the list mixes. */
   category: EntityCategory | EntityCategory[];
   slugs: readonly string[];
@@ -25,8 +29,8 @@ export function FilteredEntries({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = usePreview();
-  const [query, setQuery] = useState('');
-  const [facet, setFacet] = useState<string | null>(null);
+  const [query, setQuery] = useKept(`filter:${id}`, '');
+  const [facet, setFacet] = useKept<string | null>(`facet:${id}`, null);
   const searched = slugs.length >= SEARCHED_FROM;
   const offered = searched ? facets.filter(({ has }) => slugs.some(has) && !slugs.every(has)) : [];
   const chosen = offered.find(({ label }) => label === facet);

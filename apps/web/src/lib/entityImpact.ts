@@ -39,6 +39,14 @@ export function matchupImpact(
   });
 }
 
+/** Against how many of the playable killers each entity of a category is allowed. */
+export function allowedMatchups(ruleset: CompiledRuleset, category: RuleCategory): { counts: ReadonlyMap<string, number>; total: number } {
+  const playable = Object.values(ruleset.killers).filter(({ status }) => status === 'allowed');
+  const counts = new Map<string, number>();
+  for (const { rules } of playable) for (const slug of rules[category].allowed) counts.set(slug, (counts.get(slug) ?? 0) + 1);
+  return { counts, total: playable.length };
+}
+
 export interface VerdictRow {
   status: RuleStatus;
   provenance?: RuleProvenance;

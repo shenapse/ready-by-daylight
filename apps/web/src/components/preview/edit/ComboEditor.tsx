@@ -3,15 +3,17 @@ import { compareNames } from '@rbd/catalog';
 import { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, type ComboRuleMutation, type ExceptionTarget, type MutationScope } from '@rbd/core';
 import { Ban } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { sameScope } from '../../../lib/draftChanges';
+import { type DraftChange, sameScope } from '../../../lib/draftChanges';
+import { comboCardId } from '../../../lib/projectPreview';
 import { type AuthoredCombo, authoredCombos, COMBO_TARGETS, hasCombo, listableSlugs, maxComboPerks, rulesOfScope } from '../../../lib/ruleEditing';
 import { Button, Panel } from '../../ui';
 import { usePreview } from '../context';
+import { KeptDetails } from '../memory';
 import { ComboChips, comboLabel, EntityChip, selectClass, useTargetLabel } from '../parts';
 import { RuleCard } from '../RuleCard';
 import { AddPicker } from './AddPicker';
 import { Unsaved } from './DraftChanges';
-import { ExceptionTag, ExemptSelect, RemoveButton, useScopeLabel } from './fields';
+import { ExceptionTag, ExemptSelect, RemoveButton, scopeId, useScopeLabel } from './fields';
 import { usePendingInput } from './pending';
 import { ReasonEditor } from './ReasonEditor';
 
@@ -126,14 +128,34 @@ function ComboForm({ scope, kinds = COMBO_KINDS, initial = [] }: { scope: Mutati
   );
 }
 
+/** A combination takes a row of its own, so fewer of them fill a screen. */
+const OPEN_COMBOS = 6;
+
 /** The combination bans of one file, for one side of the match. */
 export function ComboEditor({ scope, kinds, children }: { scope: MutationScope; kinds: readonly ComboKind[]; children?: React.ReactNode }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset } = usePreview();
+  const { ruleset, editing } = usePreview();
+  const id = comboCardId(scope, kinds.includes('killerCombos') ? 'killer' : 'survivor');
+  const changed = (change: DraftChange) => sameScope(change.scope, scope) && change.subject.kind === 'combo' && kinds.includes(change.subject.combo);
+  const unsaved = editing?.changes.filter(changed).length ?? 0;
   const combos = authoredCombos(rulesOfScope(ruleset, scope)).filter(({ kind }) => kinds.includes(kind));
   return (
-    <RuleCard title={t('manage.section.combos')} summary={combos.length > 0 ? t('studio.card.banned', { count: combos.length }) : t('studio.card.nothing')}>
-      <Unsaved match={(change) => sameScope(change.scope, scope) && change.subject.kind === 'combo' && kinds.includes(change.subject.combo)} />
+    <RuleCard
+      title={t('manage.section.combos')}
+      summary={combos.length > 0 ? t('studio.card.banned', { count: combos.length }) : t('studio.card.nothing')}
+      fold={{ id, count: combos.length, max: OPEN_COMBOS, empty: combos.length === 0 && unsaved === 0 && !children }}
+      unsaved={unsaved}
+      // Above the list and never folded with it: a long list is no detour to a new ban, and perks chosen for one stay in sight.
+      lead={
+        <KeptDetails id={id} className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+          <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.edit.combo.new')}</summary>
+          <div className="pt-2">
+            <ComboForm scope={scope} kinds={kinds} />
+          </div>
+        </KeptDetails>
+      }
+    >
+      <Unsaved match={changed} />
       {combos.length > 0 && (
         <ul className="divide-y divide-slate-800/70">
           {combos.map((combo) => (
@@ -141,19 +163,10 @@ export function ComboEditor({ scope, kinds, children }: { scope: MutationScope; 
           ))}
         </ul>
       )}
-      <details className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
-        <summary className="cursor-pointer text-xs font-semibold text-slate-300">{t('studio.edit.combo.new')}</summary>
-        <div className="pt-2">
-          <ComboForm scope={scope} kinds={kinds} />
-        </div>
-      </details>
       {children}
     </RuleCard>
   );
 }
-
-const scopeId = (scope: MutationScope): string =>
-  scope.kind === 'general' ? 'general' : scope.kind === 'group' ? `group:${scope.groupSlug}` : `killer:${scope.killerSlug}`;
 
 /** Every file's combination bans with one perk, for the Equipment tab. */
 export function PerkCombosEditor({ category, slug }: { category: 'survivor_perks' | 'killer_perks'; slug: string }): React.JSX.Element | null {

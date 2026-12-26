@@ -1,11 +1,12 @@
 import React from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import { COMBO_CATEGORIES, type RuledCategory } from '@rbd/core';
-import { ArrowRight, Undo2 } from 'lucide-react';
+import { ArrowRight, LocateFixed, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import type { ChangeSubject, ChangeValue, DraftChange } from '../../../lib/draftChanges';
+import { changeTarget } from '../../../lib/projectPreview';
 import { Dialog } from '../../Dialog';
-import { Button, Notice } from '../../ui';
+import { Button, buttonClass, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, comboLabel, pooledRuleCategory, useLimitLabel, useTargetLabel } from '../parts';
 import { useScopeLabel } from './fields';
@@ -88,11 +89,20 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
   });
 }
 
-function ChangeRow({ change, showScope }: { change: DraftChange; showScope: boolean }): React.JSX.Element {
+interface ChangeLinks {
+  /** Each change leads to where it is edited. Not where the list stands there itself. */
+  links?: boolean;
+  /** Before a link is followed, such as to close the dialog with the list. */
+  onLeave?: () => void;
+}
+
+function ChangeRow({ change, showScope, links = false, onLeave }: { change: DraftChange; showScope: boolean } & ChangeLinks): React.JSX.Element {
   const { t } = useI18n();
-  const { editing } = usePreview();
+  const { editing, ruleset, go } = usePreview();
   const { where, what, before, after } = useChangeText()(change);
   const name = `${where}: ${what}`;
+  const target = links && editing ? changeTarget(change, ruleset) : null;
+  const openLabel = t('studio.edit.openNamed', { name });
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-xs">
       <span className="min-w-0 flex-1 basis-56">
@@ -105,19 +115,42 @@ function ChangeRow({ change, showScope }: { change: DraftChange; showScope: bool
         </span>
       </span>
       {editing && (
-        <Button icon={Undo2} aria-label={`${t('studio.edit.takeBack')}: ${name}`} onClick={() => void editing.takeBack(change.id)}>
-          {t('studio.edit.takeBack')}
-        </Button>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {target && (
+            <button
+              type="button"
+              aria-label={openLabel}
+              title={openLabel}
+              onClick={() => {
+                onLeave?.();
+                go.open(target.search, target.card);
+              }}
+              className={`${buttonClass('info')} pointer-coarse:min-h-9`}
+            >
+              <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('studio.edit.open')}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`${t('studio.edit.takeBack')}: ${name}`}
+            onClick={() => void editing.takeBack(change.id)}
+            className={`${buttonClass()} pointer-coarse:min-h-9`}
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('studio.edit.takeBack')}
+          </button>
+        </span>
       )}
     </li>
   );
 }
 
-export function ChangeList({ changes, showScope = true }: { changes: readonly DraftChange[]; showScope?: boolean }): React.JSX.Element {
+export function ChangeList({ changes, showScope = true, links, onLeave }: { changes: readonly DraftChange[]; showScope?: boolean } & ChangeLinks): React.JSX.Element {
   return (
     <ul className="divide-y divide-slate-800/70">
       {changes.map((change) => (
-        <ChangeRow key={change.id} change={change} showScope={showScope} />
+        <ChangeRow key={change.id} change={change} showScope={showScope} links={links} onLeave={onLeave} />
       ))}
     </ul>
   );
@@ -207,7 +240,7 @@ export function ChangesDialog({
           </ul>
         </Notice>
       )}
-      {changes.length === 0 ? <p className="text-xs">{t('studio.edit.review.other')}</p> : <ChangeList changes={changes} />}
+      {changes.length === 0 ? <p className="text-xs">{t('studio.edit.review.other')}</p> : <ChangeList changes={changes} links onLeave={onClose} />}
       {onSave && <p className="text-xs text-slate-400">{t('studio.edit.hint')}</p>}
     </Dialog>
   );

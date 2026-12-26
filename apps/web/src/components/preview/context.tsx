@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo } from 'react';
+import type { HistoryState } from '@tanstack/react-router';
 import { type GameCatalog, getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import {
   buildHealthReport,
@@ -21,6 +22,7 @@ import {
   type PreviewSearch,
   type PreviewTab,
 } from '../../lib/projectPreview';
+import { askReveal } from '../../lib/reveal';
 import type { EditBlocker } from '../../lib/projects';
 import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
 import type { PendingInputs } from './edit/pending';
@@ -33,19 +35,26 @@ export interface PreviewNavigation {
   entity: (category: RuledCategory, slug: string) => void;
   /** Opens the Compare tab with this as the base. */
   compareFrom: (target: CompareTarget) => void;
+  /**
+   * Opens any other place, also the player view: a new history entry, so that Back leads here again.
+   * `card` is one of that place to unfold and bring into view: see `ruleCardId`.
+   */
+  open: (next: Partial<PreviewSearch>, card?: string) => void;
   /** Changes a selection inside the open tab: no new history entry, and the page does not scroll. */
   select: (next: Partial<PreviewSearch>) => void;
 }
 
 /**
  * The moves of the page, which both editors share: they differ only in the address they write to.
+ * The page scrolls by itself (`usePlaceScroll`): the router would go to the top of the whole site.
  * `compare` takes the new base of the comparison, which is not in the address.
  */
 export function previewNavigation(
-  update: (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean }) => void,
+  update: (next: Partial<PreviewSearch>, options: { replace: boolean; resetScroll: boolean; state?: HistoryState }) => void,
   compare: (target: CompareTarget) => void,
 ): PreviewNavigation {
-  const open = (next: Partial<PreviewSearch>) => update(next, { replace: false, resetScroll: true });
+  const open = (next: Partial<PreviewSearch>, card?: string) =>
+    update(next, { replace: false, resetScroll: false, ...(card !== undefined && { state: askReveal(card, next) }) });
   return {
     tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
     killer: (killer) => open({ tab: 'killers', killer }),
@@ -55,6 +64,7 @@ export function previewNavigation(
       compare(target);
       open({ tab: 'compare' });
     },
+    open,
     select: (next) => update(next, { replace: true, resetScroll: false }),
   };
 }

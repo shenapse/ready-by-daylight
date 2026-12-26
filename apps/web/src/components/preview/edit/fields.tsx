@@ -4,10 +4,12 @@ import type { ExceptionTarget, MutationScope, ReasonScope, RuleException } from 
 import { Languages, Square, SquareCheck, X } from 'lucide-react';
 import { UI_LOCALES, useI18n } from '../../../i18n';
 import { nativeLanguageName } from '../../../lib/changelog';
-import { blockedGroups } from '../../../lib/projectPreview';
+import { blockedGroups, ruleCardId, scopeId } from '../../../lib/projectPreview';
 import { Button, inputClass, SELECTED_TAB } from '../../ui';
 import { usePreview } from '../context';
 import { selectClass } from '../parts';
+
+export { ruleCardId, scopeId };
 
 const LANGUAGES = UI_LOCALES.map(({ code }) => code);
 

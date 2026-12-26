@@ -27,6 +27,13 @@ export const RULE_VIEW_SECTIONS: Record<RuleView, readonly RuleSection[]> = {
   ],
 };
 
+/** The categories of each view, one after the other. */
+export const VIEW_CATEGORIES: Record<RuleView, readonly RuleCategory[]> = {
+  killer: RULE_VIEW_SECTIONS.killer.flatMap(({ categories }) => categories),
+  survivor: RULE_VIEW_SECTIONS.survivor.flatMap(({ categories }) => categories),
+  offerings: RULE_VIEW_SECTIONS.offerings.flatMap(({ categories }) => categories),
+};
+
 export function ruleViewOf(category: RuleCategory): RuleView {
   return RULE_VIEWS.find((view) =>
     RULE_VIEW_SECTIONS[view].some((section) => section.categories.includes(category)),

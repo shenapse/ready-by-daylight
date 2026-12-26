@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
@@ -7,6 +7,7 @@ import { PublicationReviewPanel } from '../PublicationReview';
 import { RulesetDiffView } from '../RulesetDiffView';
 import { Badge, Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
+import { useKept } from './memory';
 import { ChangeList } from './edit/DraftChanges';
 import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, selectClass, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
 
@@ -70,7 +71,7 @@ function Changes(): React.JSX.Element {
       </Panel>
       {explanations.length > 0 && (
         <Panel title={t('studio.explanation.title', { count: explanations.length })} description={t('studio.explanation.note')}>
-          <ChangeList changes={explanations} />
+          <ChangeList changes={explanations} links />
         </Panel>
       )}
       <Panel title={t('studio.changes.effective')} description={t('studio.changes.effectiveNote')}>
@@ -103,7 +104,7 @@ function Changes(): React.JSX.Element {
 
 function AuthoredChanges({ changes }: { changes: AuthoredChange[] }): React.JSX.Element {
   const { t } = useI18n();
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useKept('changes:all', false);
   if (changes.length === 0) return <p className="text-xs text-slate-400">{t('studio.changes.authoredNone')}</p>;
   return (
     <>

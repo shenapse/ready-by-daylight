@@ -9,6 +9,7 @@ import type { EditBlocker } from '../../../lib/projects';
 import type { DraftController } from '../../../lib/useProjectDraft';
 import { useConfirm } from '../../ConfirmDialog';
 import { Badge, Button, Loading, Notice } from '../../ui';
+import { BAR_CLASS, BAR_HINT_CLASS, BAR_ROW_CLASS, BAR_STATE_CLASS, BarButton, BarNotices } from './BarParts';
 import { ChangesDialog } from './DraftChanges';
 import { DraftNotice, ReviewLink } from './DraftNotice';
 import { RemoveButton } from './fields';
@@ -73,64 +74,73 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
     <>
       <section
         aria-label={t('studio.edit.bar')}
-        className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-2 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
+        className={`${BAR_CLASS} ${
           conflict ? 'border-rose-500/60 bg-[#1f1220]/95' : dirty ? 'border-amber-500/60 bg-[#1b1a1e]/95' : 'border-sky-500/40 bg-[#111a2b]/95'
         }`}
       >
         <DraftNotice notice={notice} onUndo={undo} onDismiss={dismissNotice} />
-        {restoredAt !== null && dirty && (
-          <div role="status" className="flex items-start gap-2 text-xs text-sky-100">
-            <History className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
-            <p className="min-w-0 flex-1">{t('studio.edit.restored', { date: new Date(restoredAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
-            <RemoveButton label={t('common.close')} onClick={dismissRestored} />
-          </div>
-        )}
-        {conflict && (
-          <div role="alert" className="space-y-2 text-xs text-rose-100">
-            <p className="font-bold">{t('studio.edit.conflict')}</p>
-            <p>{t('studio.edit.conflictNote')}</p>
-            <div className="flex flex-wrap gap-2">
-              {editable && (
-                <Button tone="info" icon={GitMerge} busy={busy === 'rebase'} disabled={busy !== null} onClick={() => void rebase()}>
-                  {t('studio.edit.rebase')}
+        <BarNotices>
+          {restoredAt !== null && dirty && (
+            <div role="status" className="flex items-start gap-2 text-xs text-sky-100">
+              <History className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
+              <p className="min-w-0 flex-1">{t('studio.edit.restored', { date: new Date(restoredAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
+              <RemoveButton label={t('common.close')} onClick={dismissRestored} />
+            </div>
+          )}
+          {conflict && (
+            <div role="alert" className="space-y-2 text-xs text-rose-100">
+              <p className="font-bold">{t('studio.edit.conflict')}</p>
+              <p>{t('studio.edit.conflictNote')}</p>
+              <div className="flex flex-wrap gap-2">
+                {editable && (
+                  <Button tone="info" icon={GitMerge} busy={busy === 'rebase'} disabled={busy !== null} onClick={() => void rebase()}>
+                    {t('studio.edit.rebase')}
+                  </Button>
+                )}
+                <Button icon={Download} onClick={() => downloadZip(packBundleZip(draftFiles(draft)), `${fileName}-draft.zip`)}>
+                  {t('studio.edit.download')}
                 </Button>
-              )}
-              <Button icon={Download} onClick={() => downloadZip(packBundleZip(draftFiles(draft)), `${fileName}-draft.zip`)}>
-                {t('studio.edit.download')}
-              </Button>
+              </div>
             </div>
-          </div>
-        )}
-        {errors > 0 && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-100">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
-            <p className="min-w-0 flex-1 basis-48">{t('studio.edit.invalidBar', { count: errors })}</p>
-            {onErrors && <Button onClick={onErrors}>{t('studio.source.show')}</Button>}
-          </div>
-        )}
-        {failed.length > 0 && (
-          <div role="alert" className="max-h-32 space-y-1 overflow-y-auto text-xs text-amber-100">
-            <div className="flex items-start justify-between gap-2">
-              <p className="font-bold">{t('studio.edit.rebaseFailed', { count: failed.length })}</p>
-              <RemoveButton label={t('common.close')} onClick={dismissFailed} />
+          )}
+          {errors > 0 && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-100">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+              <p className="min-w-0 flex-1 basis-48">{t('studio.edit.invalidBar', { count: errors })}</p>
+              {onErrors && <Button onClick={onErrors}>{t('studio.source.show')}</Button>}
             </div>
-            <ul className="list-disc space-y-0.5 pl-4">
-              {failed.map(({ label, reason }, index) => (
-                <li key={index}>
-                  {label} — {reason}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <FilePenLine className={`hidden h-4 w-4 shrink-0 sm:block ${dirty ? 'text-amber-300' : 'text-sky-300'}`} aria-hidden="true" />
-          <div className="min-w-0 flex-1 basis-24 text-xs sm:basis-48">
+          )}
+          {failed.length > 0 && (
+            <div role="alert" className="max-h-32 space-y-1 overflow-y-auto text-xs text-amber-100 short:max-h-none">
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-bold">{t('studio.edit.rebaseFailed', { count: failed.length })}</p>
+                <RemoveButton label={t('common.close')} onClick={dismissFailed} />
+              </div>
+              <ul className="list-disc space-y-0.5 pl-4">
+                {failed.map(({ label, reason }, index) => (
+                  <li key={index}>
+                    {label} — {reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {dirty && !kept && <p className="text-xs text-amber-200">{t('studio.edit.notKept')}</p>}
+        </BarNotices>
+        <div className={BAR_ROW_CLASS}>
+          <FilePenLine className={`h-4 w-4 shrink-0 max-sm:hidden short:hidden ${dirty ? 'text-amber-300' : 'text-sky-300'}`} aria-hidden="true" />
+          <div className={BAR_STATE_CLASS}>
             <p role="status" className="font-bold text-slate-100">
-              {dirty ? <ReviewLink onClick={() => setReviewing(true)}>{t('studio.edit.unsaved', { count })}</ReviewLink> : t('studio.edit.clean')}
+              {dirty ? (
+                <ReviewLink short={t('studio.edit.unsavedShort', { count })} onClick={() => setReviewing(true)}>
+                  {t('studio.edit.unsaved', { count })}
+                </ReviewLink>
+              ) : (
+                t('studio.edit.clean')
+              )}
             </p>
-            <p className="hidden truncate text-slate-400 sm:block">{last && dirty ? t('studio.edit.last', { label: last.label }) : t('studio.edit.hint')}</p>
-            {dirty && <p className={kept ? 'hidden text-slate-400 sm:block' : 'text-amber-200'}>{t(kept ? 'studio.edit.kept' : 'studio.edit.notKept')}</p>}
+            <p className={BAR_HINT_CLASS}>{last && dirty ? t('studio.edit.last', { label: last.label }) : t('studio.edit.hint')}</p>
+            {dirty && kept && <p className={BAR_HINT_CLASS}>{t('studio.edit.kept')}</p>}
           </div>
           {!editable && dirty && (
             <Badge tone="warning">
@@ -144,31 +154,28 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
             </Button>
           )}
           {!editable && !conflict && (
-            <Button icon={Download} title={t('studio.edit.download')} onClick={() => downloadZip(packBundleZip(draftFiles(draft)), `${fileName}-draft.zip`)}>
-              <span className="sr-only sm:not-sr-only">{t('studio.edit.download')}</span>
-            </Button>
+            <BarButton icon={Download} label={t('studio.edit.download')} onClick={() => downloadZip(packBundleZip(draftFiles(draft)), `${fileName}-draft.zip`)} />
           )}
           {/* Without anything to undo or save, the bar only says so. */}
           {editing && last && (
-            <Button icon={Undo2} disabled={busy !== null} title={last.label} onClick={undo}>
-              <span className="sr-only sm:not-sr-only">{t('studio.edit.undo')}</span>
-            </Button>
+            <BarButton icon={Undo2} label={t('studio.edit.undo')} disabled={busy !== null} title={`${t('studio.edit.undo')} – ${last.label}`} onClick={undo} />
           )}
           {editing && next && (
-            <Button icon={Redo2} disabled={busy !== null} title={next.label} onClick={redo}>
-              <span className="sr-only sm:not-sr-only">{t('studio.edit.redo')}</span>
-            </Button>
+            <BarButton icon={Redo2} label={t('studio.edit.redo')} disabled={busy !== null} title={`${t('studio.edit.redo')} – ${next.label}`} onClick={redo} />
           )}
-          {dirty && (
-            <Button tone="danger" icon={Trash2} title={t('studio.edit.discard')} disabled={busy !== null} onClick={() => void confirmDiscard()}>
-              <span className="sr-only sm:not-sr-only">{t('studio.edit.discard')}…</span>
-            </Button>
-          )}
+          {dirty && <BarButton tone="danger" icon={Trash2} label={`${t('studio.edit.discard')}…`} disabled={busy !== null} onClick={() => void confirmDiscard()} />}
           {editable && dirty && (
-            <Button tone="primary" icon={Save} busy={busy === 'save'} disabled={!canSave} aria-haspopup="dialog" aria-label={`${t('studio.edit.review')}…`} onClick={() => setReviewing(true)}>
-              <span className="sm:hidden">{t('common.save')}…</span>
-              <span className="hidden sm:inline">{t('studio.edit.review')}…</span>
-            </Button>
+            <BarButton
+              tone="primary"
+              icon={Save}
+              label={`${t('studio.edit.review')}…`}
+              shortLabel={`${t('common.save')}…`}
+              busy={busy === 'save'}
+              disabled={!canSave}
+              aria-haspopup="dialog"
+              aria-label={`${t('studio.edit.review')}…`}
+              onClick={() => setReviewing(true)}
+            />
           )}
         </div>
       </section>

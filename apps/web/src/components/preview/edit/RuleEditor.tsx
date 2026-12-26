@@ -16,21 +16,22 @@ import {
 } from '@rbd/core';
 import { Ban, Check, CircleCheck, CircleMinus, ListChecks, Plus, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { useI18n } from '../../../i18n';
-import { RULE_SIDES, type RuleSide, SIDE_CATEGORIES } from '../../../lib/projectPreview';
 import type { DraftOperation } from '../../../lib/draftOperations';
 import { type ChangeScope, type DraftChange, sameScope } from '../../../lib/draftChanges';
 import { matchupImpact } from '../../../lib/entityImpact';
 import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolReasoned, poolState, type PoolAction, rulesOfScope } from '../../../lib/ruleEditing';
+import { RULE_VIEWS, type RuleView, VIEW_CATEGORIES } from '../../../lib/ruleViews';
 import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
 import { Button, Panel, StateText } from '../../ui';
 import { usePreview } from '../context';
-import { categoryLabel, EntityChip, entityCategoryOf, useTargetLabel } from '../parts';
+import { useKept } from '../memory';
+import { categoryLabel, EntityChip, entityCategoryOf, useOfferingUser, useTargetLabel } from '../parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from '../RuleCard';
 import { AddPicker } from './AddPicker';
 import { ComboEditor } from './ComboEditor';
 import { useConfirmedEdits, useNameList } from './confirmed';
 import { Unsaved } from './DraftChanges';
-import { ExceptionTag, ExemptSelect, iconButtonClass, RemoveButton, ToggleChip, useReach, useScopeLabel } from './fields';
+import { ExceptionTag, ExemptSelect, iconButtonClass, RemoveButton, ruleCardId, scopeId, ToggleChip, useReach, useScopeLabel } from './fields';
 import { FilteredEntries } from './FilteredEntries';
 import { FinalVerdict } from './FinalVerdict';
 import { LimitsEditor } from './LimitsEditor';
@@ -192,7 +193,8 @@ export function EntityScopeRow({ scope, category, slug, showEntity = false }: { 
           <ExceptionEditor scope={scope} category={category} restriction={{ kind: 'rarity', rarity: rarity.rarity, slug }} exceptions={rarity.except} />
         </span>
       )}
-      <ImpactCheck scope={scope} category={category} slug={slug} action={banned ? 'unban' : 'ban'} />
+      {/* It foretells the button above. Once that does the opposite, the old answer must not turn into another one. */}
+      <ImpactCheck key={`${category}|${slug}|${banned}`} scope={scope} category={category} slug={slug} action={banned ? 'unban' : 'ban'} />
       {!showEntity && (
         <div className="w-full empty:hidden">
           <Unsaved match={(change) => aboutEntity(change, scope, category, slug)} />
@@ -214,16 +216,17 @@ function ImpactCheck(props: ImpactProps): React.JSX.Element {
   const { t } = useI18n();
   const reach = useReach()(props.scope);
   const [open, setOpen] = useState(false);
+  const label = t(`studio.edit.impact.check.${props.action}`);
   return (
     <div className="w-full">
       <button
         type="button"
         aria-expanded={open}
-        aria-label={t('studio.edit.withReach', { label: t('studio.edit.impact.check'), reach })}
+        aria-label={t('studio.edit.withReach', { label, reach })}
         onClick={() => setOpen(!open)}
         className="min-h-8 text-xs text-sky-300 underline underline-offset-2 hover:text-sky-200 pointer-coarse:min-h-11"
       >
-        {t('studio.edit.impact.check')}
+        {label}
       </button>
       {open && <ImpactResult {...props} />}
     </div>
@@ -246,6 +249,7 @@ function ImpactResult({ scope, category, slug, action }: ImpactProps): React.JSX
   const count = (key: string, killers: readonly string[]) => t(`studio.edit.impact.${key}`, { count: killers.length });
   return (
     <div role="status" className="space-y-1 text-slate-300">
+      <p className="font-semibold text-slate-100">{t(`studio.edit.impact.if.${action}`)}</p>
       {!impact ? (
         <p>{t('studio.edit.impact.unknown')}</p>
       ) : action === 'ban' ? (
@@ -314,49 +318,71 @@ export function PoolRow({ category, slug, name }: { category: PoolCategory; slug
   );
 }
 
-/** Every file's rule on one entity, for the Equipment tab. */
-export function EntityRulesEditor({ category, slug }: { category: RuledCategory; slug: string }): React.JSX.Element | null {
+/**
+ * Every file's rule on one entity, for the Equipment tab. An offering that both sides can use has rules
+ * for each: they stay apart, and an edit concerns only the side it stands under.
+ */
+export function EntityRulesEditor({ categories, slug }: { categories: readonly RuledCategory[]; slug: string }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { ruleset, editing, nameOf, killerName, gameLocale } = usePreview();
+  const { editing, nameOf } = usePreview();
+  const offeringUser = useOfferingUser();
   if (!editing) return null;
-  const name = nameOf(category, slug);
-  const playable = Object.values(ruleset.killers).filter(({ status }) => status !== 'out_of_pool');
-  const listed =
-    category === 'maps'
-      ? []
-      : playable.filter(({ overrides }) => {
-          const { banned, list, rarity } = authoredVerdict(overrides, category, slug);
-          return banned || list === 'whitelist' || rarity !== undefined;
-        });
-  const others = playable.filter((killer) => !listed.includes(killer)).map(({ killerSlug }) => killerSlug);
+  const [first] = categories;
+  const name = nameOf(first!, slug);
+  const userOf = (category: RuledCategory) => offeringUser(GENERAL, category);
   return (
     <Panel title={t('studio.edit.entityHeading', { name })} description={t('studio.edit.entityNote')}>
-      <FinalVerdict category={category} slug={slug} />
-      <p className="text-xs text-slate-400">{t('studio.edit.liftNote')}</p>
-      <div className="divide-y divide-slate-800/70">
-        <PoolRow category={POOL_CATEGORY_OF[category]} slug={slug} name={name} />
-        {category === 'maps' ? (
-          <p className="py-2 text-xs text-slate-400">{t('studio.edit.mapsNote')}</p>
-        ) : (
-          <>
-            <div data-guide-target="general-rule">
-              <p className="pt-2 text-xs font-bold text-slate-100">{t('studio.edit.ruleTarget', { name })}</p>
-              <EntityScopeRow scope={GENERAL} category={category} slug={slug} />
-            </div>
-            {ruleset.groups.map((group) => (
-              <EntityScopeRow key={group.slug} scope={{ kind: 'group', groupSlug: group.slug }} category={category} slug={slug} />
-            ))}
-            {listed
-              .map(({ killerSlug }) => killerSlug)
-              .sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale))
-              .map((killerSlug) => (
-                <EntityScopeRow key={killerSlug} scope={{ kind: 'killer', killerSlug }} category={category} slug={slug} />
-              ))}
-            {others.length > 0 && <BanForKiller category={category} slug={slug} killers={others} />}
-          </>
-        )}
+      <div className={categories.length > 1 ? 'grid gap-3 xl:grid-cols-2' : undefined}>
+        {categories.map((category) => (
+          <FinalVerdict key={category} category={category} slug={slug} user={userOf(category)} />
+        ))}
       </div>
+      <p className="text-xs text-slate-400">{t('studio.edit.liftNote')}</p>
+      {/* The pool knows no sides: what is out of it is out for both. */}
+      <PoolRow category={POOL_CATEGORY_OF[first!]} slug={slug} name={name} />
+      {categories.map((category) =>
+        category === 'maps' ? (
+          <p key={category} className="border-t border-slate-800/70 py-2 text-xs text-slate-400">
+            {t('studio.edit.mapsNote')}
+          </p>
+        ) : (
+          <section key={category} aria-label={userOf(category) ?? categoryLabel(t, category)} className={userOf(category) ? 'rounded-xl border border-slate-700/70 px-3 py-2' : 'border-t border-slate-800/70'}>
+            {userOf(category) && <h3 className="text-sm font-bold text-sky-200">{userOf(category)}</h3>}
+            <EntityScopeRows category={category} slug={slug} name={name} />
+          </section>
+        ),
+      )}
     </Panel>
+  );
+}
+
+/** The rules on one entity in one category: those of every file that can have one. */
+function EntityScopeRows({ category, slug, name }: { category: RuleCategory; slug: string; name: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const { ruleset, killerName, gameLocale } = usePreview();
+  const playable = Object.values(ruleset.killers).filter(({ status }) => status !== 'out_of_pool');
+  const listed = playable.filter(({ overrides }) => {
+    const { banned, list, rarity } = authoredVerdict(overrides, category, slug);
+    return banned || list === 'whitelist' || rarity !== undefined;
+  });
+  const others = playable.filter((killer) => !listed.includes(killer)).map(({ killerSlug }) => killerSlug);
+  return (
+    <div className="divide-y divide-slate-800/70">
+      <div data-guide-target="general-rule">
+        <p className="pt-2 text-xs font-bold text-slate-100">{t('studio.edit.ruleTarget', { name })}</p>
+        <EntityScopeRow scope={GENERAL} category={category} slug={slug} />
+      </div>
+      {ruleset.groups.map((group) => (
+        <EntityScopeRow key={group.slug} scope={{ kind: 'group', groupSlug: group.slug }} category={category} slug={slug} />
+      ))}
+      {listed
+        .map(({ killerSlug }) => killerSlug)
+        .sort((a, b) => compareNames(killerName(a), killerName(b), gameLocale))
+        .map((killerSlug) => (
+          <EntityScopeRow key={killerSlug} scope={{ kind: 'killer', killerSlug }} category={category} slug={slug} />
+        ))}
+      {others.length > 0 && <BanForKiller category={category} slug={slug} killers={others} />}
+    </div>
   );
 }
 
@@ -428,50 +454,43 @@ function useBanEffects(category: RuleCategory) {
   };
 }
 
-const COMBOS_OF: Record<RuleSide, readonly ComboKind[]> = { killer: ['killerCombos'], survivor: ['survivorCombos', 'survivorTeamCombos'] };
+/** Offerings are chosen one by one, so there are no combinations of them. */
+const COMBOS_OF: Record<RuleView, readonly ComboKind[]> = { killer: ['killerCombos'], survivor: ['survivorCombos', 'survivorTeamCombos'], offerings: [] };
 
 /** Whether a change concerns what one file sets for a category. */
 const inCategory = ({ scope, subject }: DraftChange, wanted: ChangeScope, category: RuledCategory): boolean =>
   sameScope(scope, wanted) && (subject.kind === 'entry' || subject.kind === 'list' || subject.kind === 'rarity') && subject.category === category;
 
-/** The rules one file sets, one card for each category, with the edits of each. */
-export function ScopeRulesEditor({ scope }: { scope: Exclude<MutationScope, { kind: 'killer' }> }): React.JSX.Element | null {
+/** One part of what one file sets: the rules of a side, those of all offerings, or the limits. */
+export function ScopeRulesEditor({ scope, section }: { scope: Exclude<MutationScope, { kind: 'killer' }>; section: RuleView | 'limits' }): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, editing } = usePreview();
-  const constraints = rulesOfScope(ruleset, scope)?.teamConstraints;
-  // Chosen once: the section stays as the person left it while the limits change.
-  const [open] = useState(constraints !== undefined || !!editing?.changes.some((change) => sameScope(change.scope, scope) && change.subject.kind === 'limit'));
   if (!editing) return null;
+  if (section === 'limits') {
+    return (
+      <RuleCard title={t('studio.teamLimits')}>
+        <LimitsEditor scope={scope} />
+      </RuleCard>
+    );
+  }
   // Single power add-ons are banned for their killer. What a group's file has on them can still be seen and lifted.
   const shown = (category: RuleCategory) =>
     category !== 'killer_power_addons' ||
     (scope.kind === 'group' && (rulesOfScope(ruleset, scope)?.rules[category] !== undefined || editing.changes.some((change) => inCategory(change, scope, category))));
-  return (
-    <div className="space-y-6">
-      {RULE_SIDES.map((side) => (
-        <SideRulesEditor key={side} side={side} scope={scope} categories={SIDE_CATEGORIES[side].filter(shown)} />
-      ))}
-      <RuleCard title={t('studio.teamLimits')}>
-        <details open={open}>
-          <summary className="cursor-pointer font-semibold text-slate-300">{t('studio.edit.limit.open')}</summary>
-          <div className="pt-2">
-            <LimitsEditor scope={scope} />
-          </div>
-        </details>
-      </RuleCard>
-    </div>
-  );
+  return <SideRulesEditor side={section} scope={scope} categories={VIEW_CATEGORIES[section].filter(shown)} />;
 }
 
-/** The rules of one file for one side of the match. */
+export const isRuleView = (section: string): section is RuleView => RULE_VIEWS.some((view) => view === section);
+
+/** The rules of one file for one side of the match, or on the offerings of both. */
 export function SideRulesEditor({
   side,
   scope,
-  categories = SIDE_CATEGORIES[side],
+  categories = VIEW_CATEGORIES[side],
   after,
   afterCombos,
 }: {
-  side: RuleSide;
+  side: RuleView;
   scope: MutationScope;
   categories?: readonly RuleCategory[];
   /** What follows the file's own rules in the card of a category. */
@@ -480,15 +499,18 @@ export function SideRulesEditor({
 }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <SideSection quiet={scope.kind === 'killer'} title={t(`studio.side.${side}`)}>
+    <SideSection quiet title={t(`studio.section.${side}`)}>
+      {side === 'offerings' && <p className="text-xs text-slate-400">{t('studio.offerings.note')}</p>}
       {categories.map((category) => (
         <CategoryRulesEditor key={category} scope={scope} category={category}>
           {after?.(category)}
         </CategoryRulesEditor>
       ))}
-      <ComboEditor scope={scope} kinds={COMBOS_OF[side]}>
-        {afterCombos}
-      </ComboEditor>
+      {COMBOS_OF[side].length > 0 && (
+        <ComboEditor scope={scope} kinds={COMBOS_OF[side]}>
+          {afterCombos}
+        </ComboEditor>
+      )}
     </SideSection>
   );
 }
@@ -499,20 +521,31 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
   const { ruleset, editing, nameOf } = usePreview();
   const edits = useRuleEdits();
   const summary = useBlockSummary();
+  const offeringUser = useOfferingUser();
   const reach = useReach()(scope);
   const reached = (label: string) => t('studio.edit.withReach', { label, reach });
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useKept<string | null>(`picked:${scopeId(scope)}:${category}`, null);
   const block = rulesOfScope(ruleset, scope)?.rules[category];
   const whitelist = block?.list === 'whitelist' ? block.whitelist : null;
+  const slugs = [...(whitelist ?? []), ...(block?.blacklist ?? []).map(({ slug }) => slug)];
+  const changed = (change: DraftChange) => inCategory(change, scope, category);
   // A group's file is no place to start such rules.
   const adds = category !== 'killer_power_addons' || scope.kind === 'killer';
   return (
-    <CategoryCard category={category} summary={scope.kind === 'killer' ? `${t('studio.killers.ownFile')}: ${summary(block)}` : summary(block)} actions={adds && <AddRules scope={scope} category={category} />}>
-      <Unsaved match={(change) => inCategory(change, scope, category)} />
+    <CategoryCard
+      category={category}
+      note={offeringUser(scope, category)}
+      summary={scope.kind === 'killer' ? `${t('studio.killers.ownFile')}: ${summary(block)}` : summary(block)}
+      actions={adds && <AddRules scope={scope} category={category} />}
+      fold={{ id: ruleCardId(scope, category), count: slugs.length }}
+      unsaved={editing?.changes.filter(changed).length}
+    >
+      <Unsaved match={changed} />
       {adds && hasRarities(category) && <RarityToggles scope={scope} category={category} />}
       <FilteredEntries
+        id={ruleCardId(scope, category)}
         category={entityCategoryOf(category)}
-        slugs={[...(whitelist ?? []), ...(block?.blacklist ?? []).map(({ slug }) => slug)]}
+        slugs={slugs}
         facets={[
           { label: t('studio.edit.filter.excepted'), has: (slug) => !!block?.blacklist.some((entry) => entry.slug === slug && entry.except.length > 0) },
           { label: t('studio.edit.filter.reasoned'), has: (slug) => editing?.reasons.get(reasonKey(scope, { kind: 'entry', category, slug })) !== undefined },
