@@ -111,6 +111,17 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                   </p>
                 </div>
 
+                {rep.targetType === 'ruleset' && /^[^/]+\/[^/]+$/.test(rep.targetLabel) && (
+                  <Link
+                    to="/rules/$orgSlug/$rulesetSlug"
+                    params={{ orgSlug: rep.targetLabel.split('/')[0]!, rulesetSlug: rep.targetLabel.split('/')[1]! }}
+                    search={{}}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
+                  >
+                    <span>{t('events.manager.open')}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                )}
                 {rep.targetType === 'ephemeral_ruleset' && (
                   <Link
                     to="/e/$eventId"

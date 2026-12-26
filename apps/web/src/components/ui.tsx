@@ -68,7 +68,7 @@ export function Panel({
   return (
     <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_14rem]">
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-100">
             {Icon && <Icon className="h-4 w-4 text-sky-300" />}
             {title}

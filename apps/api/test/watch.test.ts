@@ -248,6 +248,26 @@ describe('watchlists', () => {
     await member.delete(`${LISTS}/${list}`, 403);
   });
 
+  it('tells an invitee what the invite is to', async () => {
+    const owner = await login('owner');
+    const list = await createList(owner);
+    const { inviteToken } = await owner.post(`${LISTS}/${list}/invites`, {}, 201);
+    const preview = `/api/watch/invites/${inviteToken}`;
+    const shown = { watchlist: { name: 'Our builds' }, invitedBy: { username: 'owner' } };
+    // Before logging in too, and no more than that.
+    const anonymous = await new Client().get(preview);
+    expect(anonymous).toMatchObject(shown);
+    expect(Object.keys(anonymous).sort()).toEqual(['expiresAt', 'invitedBy', 'watchlist']);
+    expect(Object.keys(anonymous.watchlist)).toEqual(['name']);
+    const invitee = await login('invitee');
+    expect(await invitee.get(preview)).toMatchObject(shown);
+    await invitee.get('/api/watch/invites/nope', 404);
+    expect(await owner.get(preview, 409)).toMatchObject({ error: 'already_member', watchlistId: list });
+
+    await invitee.post(`${preview}/accept`);
+    expect((await (await login('late')).get(preview, 410)).error).toBe('invite_unavailable');
+  });
+
   it('uses the roles of an organization for its watchlists', async () => {
     const list = await createList(organizer, { orgSlug: 'night-league' });
     const { inviteToken } = await organizer.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);

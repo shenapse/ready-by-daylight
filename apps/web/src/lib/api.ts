@@ -69,6 +69,7 @@ import type {
   WatchBuildInput,
   WatchHistoryEntry,
   WatchInvite,
+  WatchInvitePreview,
   WatchlistDetails,
   WatchlistListResponse,
   WatchNotifyMode,
@@ -1165,6 +1166,10 @@ export const createWatchInvite = (
 
 export const revokeWatchInvite = (listId: string, inviteId: string): Promise<{ ok: true }> =>
   send(`${watchBase(listId)}/invites/${encodeURIComponent(inviteId)}`, 'DELETE');
+
+/** What an invite is to. Refused like `acceptWatchInvite` when it cannot be used. */
+export const getWatchInvite = (token: string): Promise<WatchInvitePreview> =>
+  requestJson(`/api/watch/invites/${encodeURIComponent(token)}`);
 
 export const acceptWatchInvite = (token: string): Promise<{ watchlist: { id: string; name: string } }> =>
   send(`/api/watch/invites/${encodeURIComponent(token)}/accept`, 'POST');

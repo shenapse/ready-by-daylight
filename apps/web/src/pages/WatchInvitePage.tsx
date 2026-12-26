@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { CheckCircle2, Users } from 'lucide-react';
 import { EligibilityReasons, ReconfirmButton } from '../components/DiscordEligibilityPanel';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { Button, buttonClass, Loading, Notice, Panel, StateText } from '../components/ui';
 import { useI18n } from '../i18n';
-import { acceptWatchInvite, ApiClientError } from '../lib/api';
+import { acceptWatchInvite, ApiClientError, getWatchInvite } from '../lib/api';
 import { useApp } from '../lib/context';
-import { useErrorMessage } from '../lib/eligibility';
+import { formatDate, useErrorMessage } from '../lib/eligibility';
+import type { WatchInvitePreview } from '../lib/types';
 import { unmetForWatch } from '../lib/watch';
+import { Avatar } from '../components/watch/WatchStatus';
 
 export type InviteOutcome = { kind: 'member'; listId: string } | { kind: 'full' } | { kind: 'gone' };
 
@@ -22,9 +24,9 @@ export function inviteOutcome(error: unknown): InviteOutcome | null {
   return error.status === 404 || error.code === 'invite_unavailable' ? { kind: 'gone' } : null;
 }
 
-/** Joins a personal watchlist. The API says nothing about the list before that, so neither does the page. */
+/** Joins a personal watchlist. The page names the list and who invited, before logging in too. */
 export function WatchInvitePage(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { token = '' } = useParams({ strict: false });
   const { auth, showToast } = useApp();
   const errorMessage = useErrorMessage();
@@ -32,6 +34,20 @@ export function WatchInvitePage(): React.JSX.Element {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const unmet = unmetForWatch(auth, 'edit');
+  const [preview, setPreview] = useState<WatchInvitePreview | null>(null);
+
+  useEffect(() => {
+    if (auth.loading) return;
+    let stale = false;
+    getWatchInvite(token).then(
+      (found) => !stale && setPreview(found),
+      // The page still works without the names: joining reports what is wrong.
+      (error) => !stale && setOutcome(inviteOutcome(error)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [auth.loading, auth.authenticated, token]);
 
   const join = async () => {
     setBusy(true);
@@ -86,6 +102,21 @@ export function WatchInvitePage(): React.JSX.Element {
     }
     return (
       <>
+        {preview && (
+          <div className="space-y-1">
+            <p className="break-words text-base font-bold text-slate-100">{preview.watchlist.name}</p>
+            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-400">
+              {preview.invitedBy && (
+                <>
+                  <Avatar person={preview.invitedBy} />
+                  <span>{t('watch.invite.from', { name: preview.invitedBy.displayName ?? preview.invitedBy.username })}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+              <span>{t('organizer.mcp.expires', { at: formatDate(preview.expiresAt, locale) })}</span>
+            </p>
+          </div>
+        )}
         <p className="rounded-xl border border-slate-800 bg-[#0b0f19] p-4 text-xs leading-relaxed text-slate-300">{t('watch.invite.about')}</p>
         {!auth.authenticated ? (
           <LoginPrompt message={t('watch.invite.loginFirst')} />
