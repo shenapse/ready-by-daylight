@@ -17,7 +17,7 @@ export function parsePage(slug: string, source: string, mdx: boolean): DocPage {
   if (typeof title !== 'string' || typeof description !== 'string') {
     throw new Error(`${slug || 'index'}: the frontmatter needs a title and a description`);
   }
-  const body = mapProse(match[2]!, (text) => plainAsides(mdx ? plainMdx(text) : text));
+  const body = mapProse(match[2]!, (text) => plainImages(plainAsides(mdx ? plainMdx(text) : text)));
   return { slug, title, description, body: body.replace(/\n{3,}/g, '\n\n').trim() };
 }
 
@@ -40,6 +40,9 @@ function mapProse(source: string, map: (text: string) => string): string {
   const prose = source.replace(code, (block) => `\u0000${blocks.push(block) - 1}\u0000`);
   return map(prose).replace(/\u0000(\d+)\u0000/g, (_, index: string) => blocks[Number(index)]!);
 }
+
+/** A plain-text reader cannot see an image, so its alternative text stands in for it. */
+const plainImages = (text: string): string => text.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
 
 /** `:::note[Title]` ... `:::` becomes a bold title followed by the text. */
 const plainAsides = (text: string): string =>
