@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import { devGuildVerify, discordAuthUrl } from '../lib/api';
 import { useApp } from '../lib/context';
 import { describeUnmetReason, formatDate, useErrorMessage } from '../lib/eligibility';
-import type { Eligibility, EligibilitySummary, GuildVerificationItem } from '../lib/types';
+import type { Eligibility, EligibilitySummary, EligibilityUnmetCode, EligibilityUnmetReason, GuildVerificationItem } from '../lib/types';
 
 const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
   'personalProject',
@@ -69,7 +69,10 @@ export function ReconfirmButton(): React.JSX.Element {
   );
 }
 
-/** Discord verification facts, what each role needs, and the re-confirm action. */
+/**
+ * What keeps the account from organizing, and the re-confirm action. Shows nothing to an account
+ * that can run a temporary event, until its Discord check is about to lapse.
+ */
 export function DiscordEligibilityPanel({
   capabilities = CAPABILITY_ORDER,
 }: {
@@ -85,106 +88,82 @@ export function DiscordEligibilityPanel({
   const expired = discord.reconfirmBy !== null && now >= discord.reconfirmBy;
   const needsReconfirm = discord.verifiedAt === null || expired;
   const isDevAccount = auth.user?.discordId.startsWith('dev-') ?? false;
-  const unmetCount = capabilities.filter((key) => !eligibility[key].eligible).length;
-  const allMet = unmetCount === 0 && !needsReconfirm;
+  const blocked = capabilities.filter((key) => !eligibility[key].eligible);
+  // Features with stricter requirements say so where they are used. This panel is for an account
+  // that cannot organize at all, or is about to lose that.
+  if (eligibility.temporaryEvent.eligible && !needsReconfirm && !discord.reconfirmSoon) return null;
+
+  // What the person can do about it, once each. Waiting for the account to age is not one of them:
+  // the date differs by capability, so it stays with the capability below.
+  const actions = new Map<EligibilityUnmetCode, EligibilityUnmetReason>();
+  for (const key of blocked) {
+    for (const reason of eligibility[key].unmet) {
+      if (reason.code !== 'account_too_new' && !actions.has(reason.code)) actions.set(reason.code, reason);
+    }
+  }
+  // The banner already asks for the re-confirmation.
+  if (needsReconfirm) {
+    actions.delete('discord_reconfirm_required');
+    actions.delete('discord_reconfirm_expired');
+  }
 
   return (
-    <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 text-xs sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-100">
-            <ShieldCheck className="h-4 w-4 text-indigo-300" />
-            {t('eligibility.heading')}
-          </h2>
-          <p className="mt-1 text-slate-400">{t('eligibility.intro')}</p>
-        </div>
+    <section className="space-y-3 rounded-2xl border border-amber-500/30 bg-[#111623] p-4 text-xs sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-bold text-slate-100">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+          {blocked.length > 0
+            ? t('eligibility.someUnmet', { count: blocked.length, total: capabilities.length })
+            : t('eligibility.heading')}
+        </h2>
         {!isDevAccount && <ReconfirmButton />}
       </div>
 
       {(needsReconfirm || discord.reconfirmSoon) && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-amber-100"
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            {discord.verifiedAt === null
-              ? t('eligibility.reconfirmMissing')
-              : expired
-                ? t('eligibility.reconfirmExpired', { date: formatDate(discord.reconfirmBy, locale) })
-                : t('eligibility.reconfirmSoon', { date: formatDate(discord.reconfirmBy, locale) })}
-          </span>
-        </div>
+        <p role="alert" className="text-amber-100">
+          {discord.verifiedAt === null
+            ? t('eligibility.reconfirmMissing')
+            : expired
+              ? t('eligibility.reconfirmExpired', { date: formatDate(discord.reconfirmBy, locale) })
+              : t('eligibility.reconfirmSoon', { date: formatDate(discord.reconfirmBy, locale) })}
+        </p>
       )}
-      {isDevAccount && <p className="text-amber-300/80">{t('eligibility.devNote')}</p>}
 
-      {/* Opens by itself only when something needs attention. */}
-      <details key={allMet ? 'met' : 'unmet'} open={!allMet} className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2.5 font-semibold [&::-webkit-details-marker]:hidden">
-          {allMet ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
-          )}
-          <span className={allMet ? 'text-emerald-200' : 'text-amber-200'}>
-            {unmetCount === 0
-              ? t('eligibility.allMet')
-              : t('eligibility.someUnmet', { count: unmetCount, total: capabilities.length })}
-          </span>
-          <span className="ml-auto inline-flex items-center gap-1 text-slate-400">
-            {t('eligibility.details')}
+      {actions.size > 0 && (
+        <ul className="space-y-1">
+          {[...actions.values()].map((reason) => (
+            <li key={reason.code} className="flex items-start gap-1.5 text-amber-200">
+              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <span>{describeUnmetReason(reason, t, locale)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {blocked.length > 0 && (
+        <details className="group">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-semibold text-slate-300 hover:text-slate-100 [&::-webkit-details-marker]:hidden">
+            {t('eligibility.byCapability')}
             <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
-          </span>
-        </summary>
-        <div className="mt-3 space-y-3">
-          <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <Fact label={t('eligibility.fact.verifiedAt')} value={formatDate(discord.verifiedAt, locale)} />
-            <Fact label={t('eligibility.fact.reconfirmBy')} value={formatDate(discord.reconfirmBy, locale)} />
-            <Fact
-              label={t('eligibility.fact.accountCreated')}
-              value={formatDate(discord.accountCreatedAt, locale)}
-            />
-            <Fact
-              label={t('eligibility.fact.security')}
-              value={`${t('eligibility.fact.email')}: ${yesNo(discord.emailVerified, t)} · MFA: ${yesNo(discord.mfaEnabled, t)}`}
-            />
-          </dl>
-
-          <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-[#0b0f19]">
-            {capabilities.map((key) => {
-              const item = eligibility[key];
-              return (
-                <div key={key} className="grid gap-2 p-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
-                  <div>
-                    <p className="font-semibold text-slate-200">{t(`eligibility.capability.${key}`)}</p>
-                    <p className="text-xs text-slate-400">
-                      {t('eligibility.requirement', {
-                        days: item.requiredAccountAgeDays,
-                        mfa: item.mfaRequired ? t('eligibility.mfaRequired') : t('eligibility.mfaOptional'),
-                      })}
-                    </p>
-                  </div>
-                  <EligibilityReasons eligibility={item} />
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </details>
+          </summary>
+          <ul className="mt-2 divide-y divide-slate-800 rounded-xl border border-slate-800 bg-[#0b0f19]">
+            {blocked.map((key) => (
+              <li key={key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
+                <span className="font-semibold text-slate-200">{t(`eligibility.capability.${key}`)}</span>
+                <span className="text-slate-400">
+                  {eligibility[key].unmet
+                    .map((reason) =>
+                      t(`eligibility.short.${reason.code}`, { date: formatDate(reason.eligibleAt, locale) }),
+                    )
+                    .join(' · ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {isDevAccount && <p className="mt-2 text-amber-300/80">{t('eligibility.devNote')}</p>}
+        </details>
+      )}
     </section>
-  );
-}
-
-function yesNo(value: boolean | null, t: (key: string) => string): string {
-  return value === null ? t('eligibility.unknown') : value ? '✓' : '✗';
-}
-
-function Fact({ label, value }: { label: string; value: string }): React.JSX.Element {
-  return (
-    <div className="rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5">
-      <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</dt>
-      <dd className="mt-0.5 text-slate-200">{value}</dd>
-    </div>
   );
 }
 

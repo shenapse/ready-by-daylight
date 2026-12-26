@@ -116,6 +116,8 @@ export function OrganizerPage(): React.JSX.Element {
   }, []);
 
   const [inviteTokenInput, setInviteTokenInput] = useState(initialInvite);
+  // Joining by invite is rare: its form stays closed unless the link brought a token.
+  const [inviteOpen, setInviteOpen] = useState(Boolean(initialInvite));
   const [acceptingInvite, setAcceptingInvite] = useState(false);
 
   // Selected view: '__events__', an orgSlug, or '__register__'
@@ -672,6 +674,15 @@ export function OrganizerPage(): React.JSX.Element {
           )}
           <button
             type="button"
+            aria-expanded={inviteOpen}
+            onClick={() => setInviteOpen((open) => !open)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            <span>{t('organizer.invites.acceptToggle')}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void signOut()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
           >
@@ -685,6 +696,7 @@ export function OrganizerPage(): React.JSX.Element {
       <DiscordEligibilityPanel />
 
       {/* Accept Collaborator Invite Bar (highlighted if ?invite= present) */}
+      {inviteOpen && (
       <form
         onSubmit={(e) => void handleAcceptInvite(e)}
         className={`flex flex-col gap-2 rounded-2xl border p-4 sm:flex-row sm:items-center ${
@@ -713,6 +725,7 @@ export function OrganizerPage(): React.JSX.Element {
           <span>{t('organizer.invites.acceptButton')}</span>
         </button>
       </form>
+      )}
 
       {/* Organization Switcher Pills */}
       <div className="flex gap-2 overflow-x-auto pb-1">
