@@ -45,11 +45,6 @@ Remote MCP connects your agent directly to a hosted project at `https://<your-si
   agy mcp add ready-by-daylight https://<your-site>/api/mcp
   ```
   Then start `agy` and authenticate from `/mcp`.
-- **Gemini CLI (paid API key or Enterprise license):**
-  ```bash
-  gemini mcp add --transport http ready-by-daylight https://<your-site>/api/mcp
-  ```
-  Then start `gemini` and run `/mcp auth ready-by-daylight`.
 - **JSON-configured clients:**
   ```json
   {
@@ -79,9 +74,6 @@ codex mcp add rbd-my-league --url https://<your-site>/api/mcp --bearer-token-env
 
 # Gemini (Antigravity CLI)
 agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<your-site>/api/mcp
-
-# Gemini CLI
-gemini mcp add --transport http --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<your-site>/api/mcp
 ```
 
 ChatGPT does not accept bearer tokens; connect it with OAuth.

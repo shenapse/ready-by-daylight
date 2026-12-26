@@ -16,7 +16,7 @@ Apps that implement the [MCP authorization specification](https://modelcontextpr
 - **Claude Code:** `claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp`, then `/mcp` to sign in.
 - **ChatGPT (web):** on `chatgpt.com/plugins`, select + → *Add custom MCP server*, paste the URL, choose *OAuth*, then create and install the plugin.
 - **Codex:** `codex mcp add ready-by-daylight --url https://<your-site>/api/mcp`, then `codex mcp login ready-by-daylight`.
-- **Gemini:** `agy mcp add ready-by-daylight https://<your-site>/api/mcp` (Antigravity CLI), then `/mcp` to sign in. With Gemini CLI: `gemini mcp add --transport http ready-by-daylight https://<your-site>/api/mcp`, then `/mcp auth ready-by-daylight`.
+- **Gemini:** `agy mcp add ready-by-daylight https://<your-site>/api/mcp` (Antigravity CLI), then `/mcp` to sign in.
 - **JSON-configured clients:** `{ "mcpServers": { "ready-by-daylight": { "type": "http", "url": "https://<your-site>/api/mcp" } } }`.
 
 The app opens the site's consent page (`/oauth/consent`). Log in (Discord) if needed, check the app's name and the address it returns to, then choose the project, `edit` or `read` access and a lifetime of 1–90 days, and approve. Create the project first under **Projects** if there is none. The connection then appears on the project's **Remote MCP** tab marked *OAuth*, where you (or an owner or manager of the organization) can revoke it.

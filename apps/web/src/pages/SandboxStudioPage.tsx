@@ -303,11 +303,9 @@ claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balanci
   const codexStdioCmd = `# Run inside the ready-by-daylight checkout
 codex mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
   const geminiStdioCmd = `# Run inside the ready-by-daylight checkout
-agy mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing   # Antigravity CLI
-gemini mcp add rbd-local npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing   # Gemini CLI`;
+agy mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
   const codexHttpCmd = `codex mcp add rbd-sandbox --url ${sandboxOrigin}/mcp`;
-  const geminiHttpCmd = `agy mcp add rbd-sandbox ${sandboxOrigin}/mcp                    # Antigravity CLI
-gemini mcp add --transport http rbd-sandbox ${sandboxOrigin}/mcp   # Gemini CLI`;
+  const geminiHttpCmd = `agy mcp add rbd-sandbox ${sandboxOrigin}/mcp`;
   const jsonConfig = JSON.stringify(
     {
       mcpServers: {

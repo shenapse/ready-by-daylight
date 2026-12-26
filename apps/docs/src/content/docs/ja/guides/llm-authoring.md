@@ -45,11 +45,6 @@ Ready by Daylight は、Claude・ChatGPT・Codex・Gemini などの MCP 対応 L
   agy mcp add ready-by-daylight https://<サイト>/api/mcp
   ```
   `agy` を起動して `/mcp` から認証します。
-- **Gemini CLI（有料 API キーまたは Enterprise ライセンス）：**
-  ```bash
-  gemini mcp add --transport http ready-by-daylight https://<サイト>/api/mcp
-  ```
-  `gemini` を起動して `/mcp auth ready-by-daylight` を実行します。
 - **JSON 設定を使うクライアント：**
   ```json
   {
@@ -79,9 +74,6 @@ codex mcp add rbd-my-league --url https://<サイト>/api/mcp --bearer-token-env
 
 # Gemini (Antigravity CLI)
 agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<サイト>/api/mcp
-
-# Gemini CLI
-gemini mcp add --transport http --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<サイト>/api/mcp
 ```
 
 ChatGPT は Bearer トークンに対応していないため、OAuth で接続してください。

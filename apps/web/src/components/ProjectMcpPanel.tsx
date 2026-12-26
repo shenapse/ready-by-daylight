@@ -15,7 +15,6 @@ export function remoteMcpOAuthSetup(endpoint: string, serverName: string) {
     claudeCode: `claude mcp add --transport http ${serverName} ${endpoint}`,
     codex: `codex mcp add ${serverName} --url ${endpoint}\ncodex mcp login ${serverName}`,
     antigravity: `agy mcp add ${serverName} ${endpoint}`,
-    gemini: `gemini mcp add --transport http ${serverName} ${endpoint}`,
   };
 }
 
@@ -25,7 +24,6 @@ export function remoteMcpSetup(endpoint: string, token: string, serverName: stri
     claudeCode: `claude mcp add --transport http ${serverName} ${endpoint} \\\n  --header "Authorization: Bearer ${token}"`,
     codex: `export RBD_MCP_TOKEN="${token}"\ncodex mcp add ${serverName} --url ${endpoint} --bearer-token-env-var RBD_MCP_TOKEN`,
     antigravity: `agy mcp add --header "Authorization: Bearer ${token}" ${serverName} ${endpoint}`,
-    gemini: `gemini mcp add --transport http --header "Authorization: Bearer ${token}" ${serverName} ${endpoint}`,
     json: JSON.stringify(
       { mcpServers: { [serverName]: { type: 'http', url: endpoint, headers: { Authorization: `Bearer ${token}` } } } },
       null,
@@ -129,7 +127,6 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
           <CodeBlock title="Claude Code" code={oauthSetup.claudeCode} />
           <CodeBlock title="Codex CLI" code={oauthSetup.codex} />
           <CodeBlock title="Antigravity CLI (Gemini)" code={oauthSetup.antigravity} />
-          <CodeBlock title="Gemini CLI" code={oauthSetup.gemini} />
         </section>
       )}
 
@@ -195,7 +192,6 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
             <CodeBlock title="Claude Code" code={setup.claudeCode} />
             <CodeBlock title="Codex CLI" code={setup.codex} />
             <CodeBlock title="Antigravity CLI (Gemini)" code={setup.antigravity} />
-            <CodeBlock title="Gemini CLI" code={setup.gemini} />
             <CodeBlock title={t('organizer.mcp.jsonConfig')} code={setup.json} />
             <button
               type="button"
