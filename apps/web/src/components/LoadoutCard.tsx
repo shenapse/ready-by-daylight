@@ -136,6 +136,8 @@ interface SlotButtonProps {
   view?: EntityView;
   /** Set when the content can be swapped with that of another slot: see `useSlotSwap`. */
   swap?: { key: string; active: boolean; state?: SlotSwapState };
+  /** Shows the content without offering to change it: it is chosen somewhere else. */
+  readOnly?: boolean;
   onClick: () => void;
 }
 
@@ -149,6 +151,7 @@ export function SlotButton({
   secondary = false,
   view = 'detailed',
   swap,
+  readOnly = false,
   onClick,
 }: SlotButtonProps): React.JSX.Element {
   const { t } = useI18n();
@@ -220,6 +223,31 @@ export function SlotButton({
     );
   }
 
+  if (readOnly) {
+    return (
+      <div
+        title={violationText || undefined}
+        className={`loadout-slot relative flex min-w-0 items-center rounded-xl border text-left ${
+          hasViolation
+            ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50'
+            : 'border-slate-800 bg-[#0c101b]'
+        }`}
+      >
+        {icon ?? <EmptySlotShape kind={kind} hasViolation={hasViolation} />}
+        <div className="min-w-0 flex-1">
+          <div className="loadout-slot-label font-semibold uppercase tracking-wider text-slate-400">
+            {label}
+          </div>
+          <div
+            className={`loadout-slot-name font-semibold ${hasViolation ? 'text-rose-200' : 'text-slate-100'}`}
+          >
+            {content?.name ?? emptyLabel}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <button
       type="button"
@@ -271,6 +299,8 @@ export interface LoadoutCardProps {
   onClear: () => void;
   onPickSlot: (slotRef: BuildSlotRef) => void;
   swap?: SlotSwap;
+  /** The Killer is chosen outside the card, which then only shows it. */
+  killerReadOnly?: boolean;
 }
 
 /** One player's loadout, and the Killer choice. Renders nothing when the build has no such player. */
@@ -284,6 +314,7 @@ export function LoadoutCard({
   onClear,
   onPickSlot,
   swap,
+  killerReadOnly = false,
 }: LoadoutCardProps): React.JSX.Element | null {
   const { t } = useI18n();
   const slot = getPlayer(build, player);
@@ -319,6 +350,7 @@ export function LoadoutCard({
         disabled={needsItem && !content}
         secondary={isSecondary}
         view={slotType === 'character' ? 'detailed' : view}
+        readOnly={slotType === 'character' && killerReadOnly}
         swap={
           swap && slotType !== 'character'
             ? { key: getSlotKey(slotRef), active: swap.active, state: swap.getState(slotRef) }
@@ -373,7 +405,7 @@ export function LoadoutCard({
       <div className="space-y-2.5 sm:space-y-3">
         {isKiller && (
           <div className={view === 'icons' ? 'loadout-killer-slot max-[50rem]:max-w-none' : 'loadout-killer-slot'}>
-            {renderSlot('character', t('crafter.killer.selectKiller'))}
+            {renderSlot('character', t(killerReadOnly ? 'crafter.killer.heading' : 'crafter.killer.selectKiller'))}
           </div>
         )}
         {view === 'icons' ? (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import { type AnyRuleset, type BuildLoadout, type BuildMode, validateBuild } from '@rbd/core';
 import {
@@ -17,7 +17,6 @@ import {
   RotateCcw,
   Shield,
   Skull,
-  Sparkles,
   Upload,
   User,
   Users,
@@ -26,7 +25,8 @@ import {
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
 import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
-import { LoadoutCard, SlotButton } from '../components/LoadoutCard';
+import { EntityIcon } from '../components/EntityIcon';
+import { LoadoutCard } from '../components/LoadoutCard';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { SlotPickerModal } from '../components/SlotPickerModal';
@@ -181,6 +181,8 @@ export function BuildCrafterPage(): React.JSX.Element {
     null,
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const violationsRef = useRef<HTMLElement | null>(null);
+  const rulesetFieldId = useId();
 
   // Persist draft in localStorage
   useEffect(() => {
@@ -649,6 +651,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       onClear={() => setBuild((prev) => clearPlayer(prev, player))}
       onPickSlot={setActiveSlot}
       swap={swap}
+      killerReadOnly
     />
   );
 
@@ -672,6 +675,12 @@ export function BuildCrafterPage(): React.JSX.Element {
       }
     : null;
 
+  const facesKiller = build.mode === 'solo_survivor' || build.mode === 'survivor_squad';
+  const killerLabel = t(facesKiller ? 'crafter.context.opponent' : 'crafter.killer.heading');
+  const killerName = opponent?.name ?? t('crafter.context.anyKiller');
+  const killerViolations = getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT);
+  const hasViolations = validation.violations.length > 0;
+
   return (
     <div className="space-y-5">
       <OrganizerPromo />
@@ -687,276 +696,247 @@ export function BuildCrafterPage(): React.JSX.Element {
         </div>
       )}
 
-      {/* Top Toolbar: Mode switcher + Title + Actions */}
-      <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          {/* Build Mode Segmented Control */}
-          <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-[#090d16] p-1 sm:inline-flex sm:self-start">
-            {MODE_TABS.map(({ mode, icon: Icon }) => {
-              const active = build.mode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
-                    setRoster(updateRoster(roster, build));
-                  }}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-2 text-center text-xs font-semibold transition max-sm:flex-col max-sm:gap-1 sm:px-3 sm:text-sm ${
-                    active
-                      ? SELECTED_SEGMENT
-                      : 'text-slate-400 hover:text-slate-100'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{t(`crafter.mode.${mode}`)}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Export / Import / Reset Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsExportOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 sm:text-sm"
+      {/* What the builds of this visit are made for. The ruleset comes first: it outlives every build. */}
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <label
+          htmlFor={rulesetFieldId}
+          className="text-xs font-semibold uppercase tracking-wider text-slate-400"
+        >
+          {t('crafter.balancing.label')}
+        </label>
+        {publicRulesets.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div
+              className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs"
+              role="group"
+              aria-label={t('explorer.filter.statusLabel')}
             >
-              <Download className="h-4 w-4" />
-              <span>{t('crafter.actions.exportPng')}</span>
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleImportPngFile(file);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 sm:text-sm"
-            >
-              <Upload className="h-4 w-4" />
-              <span>{t('crafter.actions.importPng')}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setBuild(createInitialBuild(build.mode, defaultKillerSlug(activeRuleset)));
-                setTitle('');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-slate-600 hover:text-slate-100 sm:text-sm"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>{t('crafter.actions.reset')}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Second row: Balancing Ruleset Selector + Version Picker + Build Title + Compliance Badge */}
-        <div className="mt-4 grid gap-3 md:grid-cols-12">
-          <div className="md:col-span-5">
-            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                {t('crafter.balancing.label')}
-              </label>
-              {publicRulesets.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div
-                    className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs"
-                    role="group"
-                    aria-label={t('explorer.filter.statusLabel')}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setStatusFilter('active')}
-                      className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
-                        statusFilter === 'active'
-                          ? SELECTED_SEGMENT
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {t('explorer.filter.active', { count: statusCounts.active })}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStatusFilter('archived')}
-                      className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
-                        statusFilter === 'archived'
-                          ? SELECTED_SEGMENT
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {t('explorer.filter.archived', { count: statusCounts.archived })}
-                    </button>
-                  </div>
-
-                  {publicOrgs.length > 1 && (
-                    <label className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b0f19] px-1.5 py-0.5 text-xs text-slate-300">
-                      <Building2 className="h-3 w-3 text-slate-400" />
-                      <select
-                        aria-label={t('explorer.filter.orgLabel')}
-                        value={orgFilter}
-                        onChange={(e) => setOrgFilter(e.target.value)}
-                        className="max-w-[120px] bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
-                      >
-                        <option value="" className="bg-[#0b0f19]">
-                          {t('explorer.filter.allOrgs')}
-                        </option>
-                        {publicOrgs.map((org) => (
-                          <option key={org.slug} value={org.slug} className="bg-[#0b0f19]">
-                            {org.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <select
-                value={selectValue}
-                onChange={(e) => handleRulesetChange(e.target.value)}
-                className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+              <button
+                type="button"
+                onClick={() => setStatusFilter('active')}
+                className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
+                  statusFilter === 'active'
+                    ? SELECTED_SEGMENT
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
               >
-                {pending && <option value="pending">{t('crafter.balancing.pending')}</option>}
-                <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
-                {sandbox.state?.ruleset && (
-                  <option value="sandbox">
-                    ⚡{' '}
-                    {sandbox.mode === 'demo'
-                      ? t('crafter.balancing.demoSandbox')
-                      : t('crafter.balancing.sandbox')}{' '}
-                    — {resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug}
-                  </option>
-                )}
-                <option value="demo">✨ {t('crafter.balancing.demo')}</option>
-                {selection.kind === 'public' &&
-                  !listedKeys.has(`${selection.orgSlug}/${selection.rulesetSlug}`) &&
-                  !recentExtraRulesets.some(
-                    (r) =>
-                      r.orgSlug === selection.orgSlug &&
-                      r.rulesetSlug === selection.rulesetSlug,
-                  ) && (
-                    <option value={`public:${selection.orgSlug}/${selection.rulesetSlug}`}>
-                      {selection.orgName} —{' '}
-                      {resolveLocalizedText(selection.rulesetName, gameLocale) ||
-                        selection.rulesetSlug}{' '}
-                      ({selection.versionTag})
-                    </option>
-                  )}
-                {filteredPublicRulesets.length > 0 && (
-                  <optgroup
-                    label={
-                      statusFilter === 'active'
-                        ? t('explorer.filter.groupActive')
-                        : t('explorer.filter.groupArchived')
-                    }
-                  >
-                    {filteredPublicRulesets.map((rs) => (
-                      <option key={rs.id} value={`public:${rs.org.slug}/${rs.slug}`}>
-                        {rs.org.name} — {resolveLocalizedText(rs.name, gameLocale) || rs.slug} (
-                        {rs.latestVersionTag})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {recentExtraRulesets.length > 0 && (
-                  <optgroup label={t('explorer.filter.groupRecent')}>
-                    {recentExtraRulesets.map((entry) => (
-                      <option
-                        key={`${entry.orgSlug}/${entry.rulesetSlug}`}
-                        value={`public:${entry.orgSlug}/${entry.rulesetSlug}`}
-                      >
-                        {entry.orgName} —{' '}
-                        {resolveLocalizedText(entry.rulesetName, gameLocale) || entry.rulesetSlug} (
-                        {entry.versionTag})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {selection.kind === 'event' &&
-                  !recentEvents.some((e) => e.eventId === selection.eventId) && (
-                    <option value={`event:${selection.eventId}`}>
-                      {t('events.temporaryPrefix')}{' '}
-                      {resolveLocalizedText(selection.eventName, gameLocale) || selection.eventId}
-                    </option>
-                  )}
-                {recentEvents.length > 0 && (
-                  <optgroup label={t('events.recentGroup')}>
-                    {recentEvents.map((entry) => (
-                      <option key={entry.eventId} value={`event:${entry.eventId}`}>
-                        {t('events.temporaryPrefix')}{' '}
-                        {resolveLocalizedText(entry.name, gameLocale) || entry.eventId}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+                {t('explorer.filter.active', { count: statusCounts.active })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('archived')}
+                className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
+                  statusFilter === 'archived'
+                    ? SELECTED_SEGMENT
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {t('explorer.filter.archived', { count: statusCounts.archived })}
+              </button>
+            </div>
 
-              {selection.kind === 'public' && publicDetail && publicDetail.versions.length > 1 && (
+            {publicOrgs.length > 1 && (
+              <label className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b0f19] px-1.5 py-0.5 text-xs text-slate-300">
+                <Building2 className="h-3 w-3 text-slate-400" />
                 <select
-                  aria-label={t('explorer.version')}
-                  value={selection.versionTag}
-                  onChange={(e) =>
-                    void loadPublicRuleset(
-                      selection.orgSlug,
-                      selection.rulesetSlug,
-                      e.target.value,
-                    )
-                  }
-                  className="w-28 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2.5 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                  aria-label={t('explorer.filter.orgLabel')}
+                  value={orgFilter}
+                  onChange={(e) => setOrgFilter(e.target.value)}
+                  className="max-w-[120px] bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
                 >
-                  {publicDetail.versions.map((v) => (
-                    <option key={v.versionTag} value={v.versionTag}>
-                      {v.versionTag}
+                  <option value="" className="bg-[#0b0f19]">
+                    {t('explorer.filter.allOrgs')}
+                  </option>
+                  {publicOrgs.map((org) => (
+                    <option key={org.slug} value={org.slug} className="bg-[#0b0f19]">
+                      {org.name}
                     </option>
                   ))}
                 </select>
-              )}
-            </div>
+              </label>
+            )}
           </div>
+        )}
+        {/* Opening a sheet replaces the ruleset and the killer as well, so it belongs up here. */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void handleImportPngFile(file);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          title={t('crafter.actions.dropHint')}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          <span>{t('crafter.actions.importPng')}</span>
+        </button>
+      </div>
 
-          <div className="md:col-span-4">
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              {t('crafter.buildTitle')}
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t('crafter.buildTitlePlaceholder')}
-              className="w-full rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="flex items-end md:col-span-3">
-            <div
-              className={`flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold ${complianceBadge.cls}`}
+      {/* Stays in view below the site header, which has a second row on phones: the ruleset, the killer, and whether the build passes. */}
+      <section
+        aria-label={t('crafter.context.label')}
+        className="sticky top-[5.75rem] z-30 flex items-center gap-2 rounded-2xl border border-slate-800/90 bg-[#111623]/95 p-2 shadow-lg shadow-black/40 backdrop-blur-md sm:top-[3.75rem] sm:p-2.5"
+      >
+        <select
+          id={rulesetFieldId}
+          value={selectValue}
+          onChange={(e) => handleRulesetChange(e.target.value)}
+          className="min-w-0 flex-1 truncate rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm font-semibold text-slate-100 focus:border-sky-500 focus:outline-none"
+        >
+          {pending && <option value="pending">{t('crafter.balancing.pending')}</option>}
+          <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
+          {sandbox.state?.ruleset && (
+            <option value="sandbox">
+              ⚡{' '}
+              {sandbox.mode === 'demo'
+                ? t('crafter.balancing.demoSandbox')
+                : t('crafter.balancing.sandbox')}{' '}
+              — {resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug}
+            </option>
+          )}
+          <option value="demo">✨ {t('crafter.balancing.demo')}</option>
+          {selection.kind === 'public' &&
+            !listedKeys.has(`${selection.orgSlug}/${selection.rulesetSlug}`) &&
+            !recentExtraRulesets.some(
+              (r) =>
+                r.orgSlug === selection.orgSlug &&
+                r.rulesetSlug === selection.rulesetSlug,
+            ) && (
+              <option value={`public:${selection.orgSlug}/${selection.rulesetSlug}`}>
+                {selection.orgName} —{' '}
+                {resolveLocalizedText(selection.rulesetName, gameLocale) ||
+                  selection.rulesetSlug}{' '}
+                ({selection.versionTag})
+              </option>
+            )}
+          {filteredPublicRulesets.length > 0 && (
+            <optgroup
+              label={
+                statusFilter === 'active'
+                  ? t('explorer.filter.groupActive')
+                  : t('explorer.filter.groupArchived')
+              }
             >
-              {loadingRuleset ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                complianceBadge.icon
-              )}
-              <span>{complianceBadge.label}</span>
-            </div>
-          </div>
-        </div>
+              {filteredPublicRulesets.map((rs) => (
+                <option key={rs.id} value={`public:${rs.org.slug}/${rs.slug}`}>
+                  {rs.org.name} — {resolveLocalizedText(rs.name, gameLocale) || rs.slug} (
+                  {rs.latestVersionTag})
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {recentExtraRulesets.length > 0 && (
+            <optgroup label={t('explorer.filter.groupRecent')}>
+              {recentExtraRulesets.map((entry) => (
+                <option
+                  key={`${entry.orgSlug}/${entry.rulesetSlug}`}
+                  value={`public:${entry.orgSlug}/${entry.rulesetSlug}`}
+                >
+                  {entry.orgName} —{' '}
+                  {resolveLocalizedText(entry.rulesetName, gameLocale) || entry.rulesetSlug} (
+                  {entry.versionTag})
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {selection.kind === 'event' &&
+            !recentEvents.some((e) => e.eventId === selection.eventId) && (
+              <option value={`event:${selection.eventId}`}>
+                {t('events.temporaryPrefix')}{' '}
+                {resolveLocalizedText(selection.eventName, gameLocale) || selection.eventId}
+              </option>
+            )}
+          {recentEvents.length > 0 && (
+            <optgroup label={t('events.recentGroup')}>
+              {recentEvents.map((entry) => (
+                <option key={entry.eventId} value={`event:${entry.eventId}`}>
+                  {t('events.temporaryPrefix')}{' '}
+                  {resolveLocalizedText(entry.name, gameLocale) || entry.eventId}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
 
-        <p className="mt-2.5 flex items-center gap-1.5 text-xs text-slate-400">
-          <Sparkles className="h-3.5 w-3.5 text-slate-500" />
-          <span>{t('crafter.actions.dropHint')}</span>
-        </p>
+        {selection.kind === 'public' && publicDetail && publicDetail.versions.length > 1 && (
+          <select
+            aria-label={t('explorer.version')}
+            value={selection.versionTag}
+            onChange={(e) =>
+              void loadPublicRuleset(
+                selection.orgSlug,
+                selection.rulesetSlug,
+                e.target.value,
+              )
+            }
+            className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none sm:w-28 sm:px-2.5"
+          >
+            {publicDetail.versions.map((v) => (
+              <option key={v.versionTag} value={v.versionTag}>
+                {v.versionTag}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+          aria-label={`${killerLabel}: ${killerName}`}
+          title={`${killerLabel}: ${killerName}`}
+          className={`inline-flex shrink-0 items-center gap-2 rounded-xl border p-1 text-sm transition sm:max-w-60 sm:pr-3 ${
+            killerViolations.length > 0
+              ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50'
+              : 'border-slate-700/90 bg-[#0b0f19] hover:border-slate-500'
+          }`}
+        >
+          {opponent ? (
+            <EntityIcon
+              category="killer"
+              slug={opponent.slug}
+              role="killer"
+              label={opponent.name}
+              alt=""
+              className="h-7 w-7 rounded-md"
+            />
+          ) : (
+            <Skull className="h-7 w-7 p-1 text-slate-500" aria-hidden="true" />
+          )}
+          <span
+            className={`hidden truncate font-semibold sm:block ${opponent ? 'text-slate-100' : 'text-slate-400'}`}
+          >
+            {facesKiller && opponent && <span className="font-medium text-slate-400">vs </span>}
+            {killerName}
+          </span>
+        </button>
+
+        {React.createElement(
+          hasViolations ? 'button' : 'div',
+          {
+            ...(hasViolations && {
+              type: 'button',
+              onClick: () =>
+                violationsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+            }),
+            'aria-label': complianceBadge.label,
+            title: complianceBadge.label,
+            className: `flex shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-sm font-bold ${complianceBadge.cls} ${
+              hasViolations ? 'transition hover:brightness-125' : ''
+            }`,
+          },
+          loadingRuleset ? <Loader2 className="h-4 w-4 animate-spin" /> : complianceBadge.icon,
+          hasViolations && <span className="sm:hidden">{validation.violations.length}</span>,
+          <span className="max-sm:hidden">{complianceBadge.label}</span>,
+        )}
       </section>
 
       {/* Temporary Event Notice Banner */}
@@ -1030,40 +1010,6 @@ export function BuildCrafterPage(): React.JSX.Element {
         </div>
       )}
 
-      {/* Violation Summary List */}
-      {validation.violations.length > 0 && (
-        <section className="rounded-2xl border border-rose-500/40 bg-rose-950/20 p-4">
-          <h3 className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-300">
-            <AlertTriangle className="h-4 w-4 text-rose-400" />
-            {t('crafter.violations.heading')} ({validation.violations.length})
-          </h3>
-          <ul className="space-y-1.5">
-            {validation.violations.map((v, idx) => {
-              const source = describeViolationSource(
-                t,
-                v,
-                activeRuleset,
-                getRuleKillerSlug(build),
-                gameLocale,
-              );
-              return (
-                <li
-                  key={`${v.code}-${idx}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
-                >
-                  <span>{localizeViolation(t, v)}</span>
-                  {source && (
-                    <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-xs text-slate-300">
-                      {t('crafter.violationSource.label', { source })}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-
       {/* Main Loadout Area */}
       <div className={notes ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]' : undefined}>
         {notes && (
@@ -1076,7 +1022,32 @@ export function BuildCrafterPage(): React.JSX.Element {
           className={`min-w-0 space-y-4 lg:col-start-1 lg:row-start-1 ${dragging ? 'cursor-grabbing select-none' : ''}`}
           style={{ '--loadout-scale': loadoutScale / 100 } as React.CSSProperties}
         >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {/* Which side the build is for: it shapes the cards, not the rules */}
+            <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full sm:mr-auto sm:inline-flex">
+              {MODE_TABS.map(({ mode, icon: Icon }) => {
+                const active = build.mode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
+                      setRoster(updateRoster(roster, build));
+                    }}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition max-sm:flex-col max-sm:gap-1 sm:px-3 ${
+                      active
+                        ? SELECTED_SEGMENT
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{t(`crafter.mode.${mode}`)}</span>
+                  </button>
+                );
+              })}
+            </div>
             {swap.active && (
               <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
                 {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
@@ -1106,19 +1077,6 @@ export function BuildCrafterPage(): React.JSX.Element {
               }}
             />
           </div>
-
-          {(build.mode === 'solo_survivor' || build.mode === 'survivor_squad') && (
-            <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
-              <SlotButton
-                kind="character"
-                label={t('crafter.survivor.againstKiller')}
-                emptyLabel={t('crafter.survivor.anyKiller')}
-                content={opponent}
-                violations={getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT)}
-                onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
-              />
-            </div>
-          )}
 
           {build.mode === 'solo_killer' && (
             <div
@@ -1153,6 +1111,73 @@ export function BuildCrafterPage(): React.JSX.Element {
               ))}
             </div>
           )}
+
+          {/* Below the cards, so that a new violation never pushes them down. The bar above counts them. */}
+          {validation.violations.length > 0 && (
+            <section
+              ref={violationsRef}
+              className="scroll-mt-32 rounded-2xl border border-rose-500/40 bg-rose-950/20 p-4"
+            >
+              <h3 className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-300">
+                <AlertTriangle className="h-4 w-4 text-rose-400" />
+                {t('crafter.violations.heading')} ({validation.violations.length})
+              </h3>
+              <ul className="space-y-1.5">
+                {validation.violations.map((v, idx) => {
+                  const source = describeViolationSource(
+                    t,
+                    v,
+                    activeRuleset,
+                    getRuleKillerSlug(build),
+                    gameLocale,
+                  );
+                  return (
+                    <li
+                      key={`${v.code}-${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
+                    >
+                      <span>{localizeViolation(t, v)}</span>
+                      {source && (
+                        <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-xs text-slate-300">
+                          {t('crafter.violationSource.label', { source })}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {/* Clearing and exporting act on the build, so they sit at its end, far from each other. */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                // The killer is part of what the build is made for, so it stays.
+                const empty = createInitialBuild(
+                  build.mode,
+                  opponentSlug ?? defaultKillerSlug(activeRuleset),
+                );
+                setBuild(
+                  'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
+                );
+                setTitle('');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/50 hover:text-rose-200 sm:text-sm"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>{t('crafter.actions.reset')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsExportOpen(true)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 max-sm:flex-1 sm:text-sm"
+            >
+              <Download className="h-4 w-4" />
+              <span>{t('crafter.actions.exportPng')}</span>
+            </button>
+          </div>
         </div>
       </div>
       {ghost}
@@ -1170,7 +1195,13 @@ export function BuildCrafterPage(): React.JSX.Element {
         onClose={closePicker}
       />
 
-      {exportSheet && <ExportSheetDialog sheet={exportSheet} onClose={closeExport} />}
+      {exportSheet && (
+        <ExportSheetDialog
+          sheet={exportSheet}
+          title={{ value: title, onChange: setTitle }}
+          onClose={closeExport}
+        />
+      )}
     </div>
   );
 }
