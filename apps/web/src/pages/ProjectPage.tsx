@@ -313,7 +313,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
 // ---------------------------------------------------------------------------
 
 function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { gameLocale } = useApp();
   const { busy, run } = useAction();
   const [comparison, setComparison] = useState<{ base: CompareBase; revision: number; data: ProjectComparison } | null>(null);
@@ -341,9 +341,11 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
       success: t('workspace.baselineSet'),
     });
 
+  const latestIsGood = project.source !== null && project.source.id === project.good?.id;
   const rows: Array<{ name: SnapshotName; snapshot: ProjectSnapshot | null }> = [
     { name: 'source', snapshot: project.source },
-    { name: 'good', snapshot: project.good },
+    // The same files twice say nothing: the newest row then stands for both.
+    ...(latestIsGood ? [] : [{ name: 'good' as const, snapshot: project.good }]),
     { name: 'previous_good', snapshot: project.previousGood },
     { name: 'baseline', snapshot: project.baseline },
   ];
@@ -417,8 +419,12 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                       {t('workspace.restore')}
                     </Button>
                   )}
-                  {(name === 'good' || name === 'previous_good') && snapshot.id !== project.baseline?.id && (
-                    <Button icon={Bookmark} disabled={busy !== null || !canAuthor} onClick={() => setBaseline(name)}>
+                  {(name === 'good' || name === 'previous_good' || (name === 'source' && latestIsGood)) && snapshot.id !== project.baseline?.id && (
+                    <Button
+                      icon={Bookmark}
+                      disabled={busy !== null || !canAuthor}
+                      onClick={() => setBaseline(name === 'source' ? 'good' : name)}
+                    >
                       {t('workspace.useAsBaseline')}
                     </Button>
                   )}
@@ -441,7 +447,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                 <p className="font-bold text-slate-200">{t('workspace.snapshot.published')}</p>
                 <p className="text-slate-400">
                   <span className="font-mono">{project.published.version.versionTag}</span> ·{' '}
-                  {new Date(project.published.version.createdAt).toLocaleString()}
+                  {formatDateTime(project.published.version.createdAt, locale)}
                 </p>
                 {project.published.version.hotfix && (
                   <div className="text-rose-200">
@@ -513,14 +519,18 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
   );
 }
 
+/** To the minute, in the language of the page. */
+const formatDateTime = (timestamp: number, locale: string): string =>
+  new Date(timestamp).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+
 function SnapshotLine({ snapshot }: { snapshot: ProjectSnapshot }): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const webEdit = snapshot.via === 'upload' && snapshot.label === 'web_edit';
   const label = webEdit ? null : snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
   return (
     <p className="text-slate-400">
       {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${webEdit ? 'web_edit' : snapshot.via}`)}
-      {label && <span className="font-mono"> {label}</span>} · {new Date(snapshot.createdAt).toLocaleString()} ·{' '}
+      {label && <span className="font-mono"> {label}</span>} · {formatDateTime(snapshot.createdAt, locale)} ·{' '}
       <span className={snapshot.valid ? 'text-emerald-300' : 'text-rose-300'}>
         {t('workspace.diagnostics', { errors: snapshot.errorCount, warnings: snapshot.warningCount })}
       </span>
@@ -549,7 +559,7 @@ export function SharePanel({ project, canAuthor, onReload }: Pick<PanelProps, 'p
       {share && (
         <p className="text-xs text-slate-300">
           {t('workspace.share.active', {
-            date: new Date(share.expiresAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+            date: formatDateTime(share.expiresAt, locale),
           })}
         </p>
       )}

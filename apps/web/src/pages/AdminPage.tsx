@@ -932,7 +932,8 @@ export function AdminPage(): React.JSX.Element {
       {/* PLATFORM USERS */}
       {activeTab === 'users' && isAdmin && (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#111623]">
-          <table className="w-full text-left text-xs">
+          {/* Wide enough that no column is crushed; phones scroll sideways. */}
+          <table className="w-full min-w-[64rem] text-left text-xs">
             <thead className="border-b border-slate-800 bg-[#0b0f19] text-xs uppercase tracking-wider text-slate-400">
               <tr>
                 <th className="px-4 py-3">{t('admin.users.col.user')}</th>
@@ -954,7 +955,7 @@ export function AdminPage(): React.JSX.Element {
                           {u.displayName || u.username}
                         </span>
                         {isSuspended && (
-                          <span className="rounded bg-rose-950/70 px-1.5 py-0.5 text-xs font-bold uppercase text-rose-300">
+                          <span className="shrink-0 whitespace-nowrap rounded bg-rose-950/70 px-1.5 py-0.5 text-xs font-bold uppercase text-rose-300">
                             {t('admin.moderation.statusSuspended')}
                           </span>
                         )}
@@ -964,7 +965,7 @@ export function AdminPage(): React.JSX.Element {
                         <div className="mt-0.5 text-xs text-rose-300">{u.suspendedReason}</div>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-mono text-slate-400">{u.discordId}</td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-400">{u.discordId}</td>
                     <td className="px-4 py-3">
                       <select
                         disabled={busyId === u.id}
@@ -979,7 +980,7 @@ export function AdminPage(): React.JSX.Element {
                     </td>
                     <td className="px-4 py-3">
                       {!isSelf && (
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex items-center gap-1.5">
                           <input
                             type="text"
                             value={userReasonById[u.id] ?? ''}
@@ -987,14 +988,14 @@ export function AdminPage(): React.JSX.Element {
                               setUserReasonById((prev) => ({ ...prev, [u.id]: e.target.value }))
                             }
                             placeholder={t('admin.moderation.reasonPlaceholder')}
-                            className="w-40 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
+                            className="w-72 rounded-lg border border-slate-700 bg-[#0b0f19] px-2 py-1 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                           />
                           {isSuspended ? (
                             <button
                               type="button"
                               disabled={busyId === `user:${u.id}`}
                               onClick={() => void handleRestoreUser(u.id)}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                              className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                             >
                               {t('admin.users.restore')}
                             </button>
@@ -1003,7 +1004,7 @@ export function AdminPage(): React.JSX.Element {
                               type="button"
                               disabled={busyId === `user:${u.id}`}
                               onClick={() => void handleSuspendUser(u.id, true)}
-                              className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                              className="shrink-0 whitespace-nowrap rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                             >
                               {t('admin.users.suspendAndPurge')}
                             </button>
@@ -1011,7 +1012,7 @@ export function AdminPage(): React.JSX.Element {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-slate-400">
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-400">
                       {new Date(u.createdAt).toLocaleDateString()}
                     </td>
                   </tr>

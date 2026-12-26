@@ -1000,10 +1000,10 @@ export function OrganizerPage(): React.JSX.Element {
                 {(
                   [
                     { id: 'projects', icon: FolderKanban, label: t('organizer.projects.tab') },
-                    { id: 'publish', icon: Upload, label: t('organizer.publish.heading') },
-                    { id: 'hotfix', icon: Flame, label: t('organizer.hotfix.heading') },
-                    { id: 'visibility', icon: Eye, label: t('organizer.visibility.heading') },
-                    { id: 'collaborators', icon: Users, label: t('organizer.invites.heading') },
+                    { id: 'publish', icon: Upload, label: t('organizer.tab.publish') },
+                    { id: 'hotfix', icon: Flame, label: t('organizer.tab.hotfix') },
+                    { id: 'visibility', icon: Eye, label: t('organizer.tab.visibility') },
+                    { id: 'collaborators', icon: Users, label: t('organizer.tab.members') },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -1574,7 +1574,9 @@ export function OrganizerPage(): React.JSX.Element {
                               {m.displayName || m.username}
                             </div>
                             <div className="text-xs text-slate-400">
-                              @{m.username} • {t(`organizer.role.${m.role}`)}
+                              @{m.username}
+                              {/* The owner's selector beside it already says the role. */}
+                              {!(orgDetails.role === 'owner' && m.role !== 'owner') && ` • ${t(`organizer.role.${m.role}`)}`}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
