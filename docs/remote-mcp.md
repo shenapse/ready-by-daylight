@@ -1,6 +1,6 @@
 # Remote MCP — LLM Editing
 
-Remote MCP is the standard way to edit a ruleset with an LLM agent (Claude Code, Cursor, Codex, Claude Desktop or any MCP client). The agent connects to the production site — the same Cloudflare Worker that serves the web app and `/api/*` — and edits one [project](projects.md), personal or of an organization, on the server. Nobody installs or runs anything locally, and **MCP never publishes**: a person reviews the project and publishes it on the website.
+Remote MCP is the standard way to edit a ruleset with an LLM agent (Claude Code, ChatGPT, Codex, Gemini, Claude Desktop or any MCP client). The agent connects to the production site — the same Cloudflare Worker that serves the web app and `/api/*` — and edits one [project](projects.md), personal or of an organization, on the server. Nobody installs or runs anything locally, and **MCP never publishes**: a person reviews the project and publishes it on the website.
 
 The local alternatives stay available for organizers who keep rules in Git: the `rbd` CLI and the local stdio MCP server (`rbd mcp <dir>`), which offer the same tools against a folder (see the README). The Docker image and Compose file were retired; run the local tools with Node.js 22+.
 
@@ -10,10 +10,13 @@ The local alternatives stay available for organizers who keep rules in Git: the 
 
 ### With OAuth (recommended)
 
-Apps that implement the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization) — claude.ai and Claude Desktop custom connectors, Claude Code, Cursor and others — need only the URL `https://<your-site>/api/mcp`:
+Apps that implement the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization) — claude.ai and Claude Desktop custom connectors, Claude Code, ChatGPT, Codex, Gemini and others — need only the URL `https://<your-site>/api/mcp`:
 
 - **claude.ai / Claude Desktop:** Settings → Connectors → *Add custom connector*, and paste the URL.
 - **Claude Code:** `claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp`, then `/mcp` to sign in.
+- **ChatGPT (web):** on `chatgpt.com/plugins`, select + → *Add custom MCP server*, paste the URL, choose *OAuth*, then create and install the plugin.
+- **Codex:** `codex mcp add ready-by-daylight --url https://<your-site>/api/mcp`, then `codex mcp login ready-by-daylight`.
+- **Gemini:** `agy mcp add ready-by-daylight https://<your-site>/api/mcp` (Antigravity CLI), then `/mcp` to sign in. With Gemini CLI: `gemini mcp add --transport http ready-by-daylight https://<your-site>/api/mcp`, then `/mcp auth ready-by-daylight`.
 - **JSON-configured clients:** `{ "mcpServers": { "ready-by-daylight": { "type": "http", "url": "https://<your-site>/api/mcp" } } }`.
 
 The app opens the site's consent page (`/oauth/consent`). Log in (Discord) if needed, check the app's name and the address it returns to, then choose the project, `edit` or `read` access and a lifetime of 1–90 days, and approve. Create the project first under **Projects** if there is none. The connection then appears on the project's **Remote MCP** tab marked *OAuth*, where you (or an owner or manager of the organization) can revoke it.
