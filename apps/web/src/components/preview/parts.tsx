@@ -5,6 +5,7 @@ import {
   COMBO_CATEGORIES,
   type ComboKind,
   type ExceptionTarget,
+  type MutationScope,
   type PoolCategory,
   type ReviewLimitKind,
   type RuledCategory,
@@ -13,18 +14,27 @@ import {
 import { AlertTriangle, Info, type LucideIcon, OctagonAlert } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { sortKillerSlugs } from '../../lib/entityOrder';
+import { findLookupEntry, isOffering, type LookupFilter } from '../../lib/lookup';
+import type { GroupSection } from '../../lib/projectPreview';
 import { usePreviewDisplay } from '../../lib/previewDisplay';
 import { RULE_CATEGORY_INFO, resolveRuleEntity } from '../../lib/ruleCategories';
 import { ColorBadge } from '../ColorBadge';
 import { EntityIcon } from '../EntityIcon';
 import { IconButton } from '../IconButton';
 import { usePreview } from './context';
+import { KeptDetails } from './memory';
 import { SELECTED_SEGMENT } from '../ui';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 export const categoryLabel = (t: Translate, category: RuledCategory): string =>
   category === 'maps' ? t('review.category.maps') : t(`explorer.category.${category}`);
+
+/** Names what the lookup is narrowed to. */
+export function useLookupLabel(): (filter: LookupFilter) => string {
+  const { t } = useI18n();
+  return (filter) => (filter === 'all' ? t('common.all') : filter === 'offerings' ? t('explorer.view.offerings') : categoryLabel(t, filter));
+}
 
 export const entityCategoryOf = (category: RuledCategory): EntityCategory =>
   category === 'maps' ? 'map' : RULE_CATEGORY_INFO[category].entityCategory;
@@ -60,21 +70,25 @@ export function KillerChip({
   slug,
   muted = false,
   fixed = false,
+  onOpen,
 }: {
   slug: string;
   muted?: boolean;
   /** Only names the killer: next to the buttons of an editor, a slip must not lead away. */
   fixed?: boolean;
+  /** Opens something more fitting than the page of the killer as it was left. */
+  onOpen?: (slug: string) => void;
 }): React.JSX.Element {
   const { killerName, go } = usePreview();
   const name = killerName(slug);
+  const open = () => (onOpen ? onOpen(slug) : go.killer(slug));
   const { style } = usePreviewDisplay();
   const box = `border-slate-700 bg-[#0b0f19] ${muted ? 'text-slate-400' : 'text-slate-200'}`;
   if (style === 'icons') {
     return (
       <IconButton
         tooltip={name}
-        onClick={fixed ? undefined : () => go.killer(slug)}
+        onClick={fixed ? undefined : open}
         className={`rounded-lg border p-0.5 transition hover:border-sky-500/60 ${box} ${muted ? 'opacity-60' : ''}`}
       >
         <EntityIcon category="killer" slug={slug} label={name} alt="" className="chip-icon-only" />
@@ -90,13 +104,13 @@ export function KillerChip({
   );
   if (fixed) return <span className={chip}>{content}</span>;
   return (
-    <button type="button" onClick={() => go.killer(slug)} className={`${chip} transition hover:border-sky-500/60`}>
+    <button type="button" onClick={open} className={`${chip} transition hover:border-sky-500/60`}>
       {content}
     </button>
   );
 }
 
-export function KillerChips({ slugs, muted }: { slugs: readonly string[]; muted?: boolean }): React.JSX.Element {
+export function KillerChips({ slugs, muted, fixed, onOpen }: { slugs: readonly string[]; muted?: boolean; fixed?: boolean; onOpen?: (slug: string) => void }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = usePreview();
   if (slugs.length === 0) return <span className="text-xs text-slate-400">{t('common.none')}</span>;
@@ -104,35 +118,35 @@ export function KillerChips({ slugs, muted }: { slugs: readonly string[]; muted?
     <ul className="flex flex-wrap gap-1.5">
       {sortKillerSlugs(slugs, gameLocale).map((slug) => (
         <li key={slug}>
-          <KillerChip slug={slug} muted={muted} />
+          <KillerChip slug={slug} muted={muted} fixed={fixed} onOpen={onOpen} />
         </li>
       ))}
     </ul>
   );
 }
 
-/** Folds a long list, so that a rule for everyone does not push the rest away. */
-export function FoldedKillers({ slugs, open = 6 }: { slugs: readonly string[]; open?: number }): React.JSX.Element {
+/** Folds a long list, so that a rule for everyone does not push the rest away. `id`: see `KeptDetails`. */
+export function FoldedKillers({ slugs, open = 6, id, fixed, onOpen }: { slugs: readonly string[]; open?: number; id?: string; fixed?: boolean; onOpen?: (slug: string) => void }): React.JSX.Element {
   const { t } = useI18n();
-  if (slugs.length <= open) return <KillerChips slugs={slugs} />;
+  if (slugs.length <= open) return <KillerChips slugs={slugs} fixed={fixed} onOpen={onOpen} />;
   return (
-    <details>
+    <KeptDetails id={id}>
       <summary className="cursor-pointer text-xs font-semibold text-sky-300 hover:text-sky-200">
         {t('studio.killerCount', { count: slugs.length })}
       </summary>
       <div className="pt-1.5">
-        <KillerChips slugs={slugs} />
+        <KillerChips slugs={slugs} fixed={fixed} onOpen={onOpen} />
       </div>
-    </details>
+    </KeptDetails>
   );
 }
 
-/** A group's name in its color; opens the group unless it is `fixed`. */
-export function GroupChip({ slug, fixed = false }: { slug: string; fixed?: boolean }): React.JSX.Element {
+/** A group's name in its color; opens the group unless it is `fixed`, on a certain part of its page if one is given, and there at a certain card. */
+export function GroupChip({ slug, fixed = false, section, card }: { slug: string; fixed?: boolean; section?: GroupSection; card?: string }): React.JSX.Element {
   const { groupName, groupColor, go } = usePreview();
   if (fixed) return <ColorBadge label={groupName(slug)} color={groupColor(slug)} />;
   return (
-    <button type="button" onClick={() => go.group(slug)} className="rounded transition hover:brightness-150">
+    <button type="button" onClick={() => (section ? go.open({ tab: 'groups', group: slug, groupSection: section }, card) : go.group(slug))} className="rounded transition hover:brightness-150">
       <ColorBadge label={groupName(slug)} color={groupColor(slug)} />
     </button>
   );
@@ -315,6 +329,21 @@ export function Segmented<T extends string>({
       ))}
     </div>
   );
+}
+
+/** Which side can use an offering, as a word beside its name. */
+export function useOfferingSide(): (slug: string) => string {
+  const { t } = useI18n();
+  return (slug) => {
+    const categories = findLookupEntry('killer_offerings', slug)?.categories ?? [];
+    return t(`studio.offerings.side.${categories.length > 1 ? 'both' : categories[0] === 'survivor_offerings' ? 'survivor' : 'killer'}`);
+  };
+}
+
+/** Who uses an offering under the rules of a scope: the two sides have rules of their own. */
+export function useOfferingUser(): (scope: MutationScope, category: RuledCategory) => string | undefined {
+  const { t } = useI18n();
+  return (scope, category) => (isOffering(category) ? t(`studio.offerings.${scope.kind}.${category === 'killer_offerings' ? 'killer' : 'survivor'}`) : undefined);
 }
 
 export const selectClass =

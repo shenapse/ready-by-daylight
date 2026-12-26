@@ -13,6 +13,7 @@ import { Button, type ButtonTone } from '../../ui';
 import { usePreview } from '../context';
 import { entityCategoryOf, RuledEntityIcon } from '../parts';
 import { chipToggleClass } from './fields';
+import { usePendingInput } from './pending';
 
 /** More than this many are not worth scrolling through: searching is quicker. */
 const SHOWN = 200;
@@ -23,6 +24,8 @@ export interface AddPickerProps {
   /** Whom the addition concerns, kept in view on the button, the title and the button that adds. */
   reach?: string;
   category: RuledCategory | 'killers';
+  /** Where the entries are of more than one category, that of each: for its name and icon. */
+  categoryOf?: (slug: string) => RuledCategory;
   /** What can be chosen. Without anything, there is no button. */
   slugs: readonly string[];
   onAdd: (slugs: string[]) => void;
@@ -61,6 +64,7 @@ export function AddDialog({
   label,
   reach,
   category,
+  categoryOf,
   slugs,
   onAdd,
   confirm,
@@ -73,7 +77,7 @@ export function AddDialog({
   initial = [],
 }: AddPickerProps & { onClose: () => void; initial?: readonly string[] }): React.JSX.Element {
   const { t } = useI18n();
-  const { killerName, nameOf, gameLocale } = usePreview();
+  const { editing, killerName, nameOf, gameLocale } = usePreview();
   // Names stay in any case: choosing the wrong icon would change the rules.
   const icons = usePreviewDisplay().style !== 'names';
   const [query, setQuery] = useState('');
@@ -82,12 +86,15 @@ export function AddDialog({
   const reached = (text: string) => (reach === undefined ? text : t('studio.edit.withReach', { label: text, reach }));
   // Finding out can mean compiling the draft: only when the choice changes, not while searching.
   const consequences = useMemo(() => (chosen.length > 0 && effects ? effects(chosen) : []), [chosen, effects]);
-  const nameIn = (slug: string) => (category === 'killers' ? killerName(slug) : nameOf(category, slug));
+  const nameIn = (slug: string) => (category === 'killers' ? killerName(slug) : nameOf(categoryOf?.(slug) ?? category, slug));
   const matches = createSlugFilter(query, category === 'killers' ? 'killer' : entityCategoryOf(category), slugs, gameLocale);
   // What there is something to say about, such as "already banned", is rarely what is looked for.
   const found = (matches ? slugs.filter(matches) : [...slugs]).sort(
     (a, b) => Number(!!hint?.(a)) - Number(!!hint?.(b)) || compareNames(nameIn(a), nameIn(b), gameLocale),
   );
+  const iconCategory = (slug: string) => (categoryOf?.(slug) ?? category) as Exclude<RuledCategory, 'maps'>;
+  // Back would close the dialog, and with it the choice.
+  usePendingInput(editing?.pending, chosen.length > 0 ? reached(label) : null);
   const add = (picked: readonly string[]) => {
     onClose();
     onAdd([...picked]);
@@ -142,7 +149,7 @@ export function AddDialog({
                   {!icons ? null : category === 'killers' ? (
                     <EntityIcon category="killer" slug={slug} label={nameIn(slug)} alt="" className="h-6 w-6" />
                   ) : (
-                    category !== 'maps' && <RuledEntityIcon category={category} slug={slug} className="h-6 w-6" />
+                    category !== 'maps' && <RuledEntityIcon category={iconCategory(slug)} slug={slug} className="h-6 w-6" />
                   )}
                   <span>
                     {nameIn(slug)}

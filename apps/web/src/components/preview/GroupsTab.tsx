@@ -3,14 +3,16 @@ import { groupDetail } from '@rbd/core';
 import { GitCompareArrows, Plus } from 'lucide-react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { useI18n } from '../../i18n';
+import { GROUP_SECTIONS } from '../../lib/projectPreview';
 import { Button, Notice, Panel } from '../ui';
 import { usePreview } from './context';
 import { Unsaved } from './edit/DraftChanges';
 import { DeleteGroup, GroupForm, GroupMembers, NewGroupPanel } from './edit/GroupEditor';
 import { NotesEditor } from './edit/NotesEditor';
-import { ScopeRulesEditor } from './edit/RuleEditor';
+import { isRuleView, ScopeRulesEditor } from './edit/RuleEditor';
 import { AuthoredRules } from './AuthoredRules';
 import { GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
+import { SectionNav, UnsavedCount } from './SectionNav';
 
 /** Each group: what it sets, what other rules make of it, and whom it covers. */
 export function GroupsTab(): React.JSX.Element {
@@ -59,6 +61,7 @@ export function GroupsTab(): React.JSX.Element {
               >
                 <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: groupColor(slug) ?? '#94a3b8' }} />
                 <span className="min-w-0 flex-1 break-words">{groupName(slug)}</span>
+                <UnsavedCount count={editing?.changes.filter((change) => change.scope.kind === 'group' && change.scope.groupSlug === slug).length ?? 0} />
                 <span className="font-normal text-slate-400">{killerSlugs.length}</span>
               </button>
             </li>
@@ -80,92 +83,139 @@ export function GroupsTab(): React.JSX.Element {
 
 function GroupView({ slug }: { slug: string }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, groupName, killerName, nameOf, gameLocale, go, editing } = usePreview();
-  const restrictionLabel = useRestrictionLabel();
-  const { group, exceptions, overlaps, exclusive } = useMemo(() => groupDetail(ruleset, slug), [ruleset, slug]);
+  const { ruleset, search, groupName, gameLocale, go, editing } = usePreview();
+  const detail = useMemo(() => groupDetail(ruleset, slug), [ruleset, slug]);
+  const { group, exclusive } = detail;
   const notes = resolveLocalizedText(group.notes, gameLocale);
+  const heading = {
+    title: groupName(slug),
+    actions: (
+      <Button tone="info" icon={GitCompareArrows} onClick={() => go.compareFrom({ kind: 'groups', groupSlugs: [slug] })}>
+        {t('studio.groups.compare')}
+      </Button>
+    ),
+  };
+  const rulesNote = t('studio.groups.rulesNote', { file: `groups/${slug}.yaml` });
+  if (!editing) {
+    return (
+      <div className="space-y-4">
+        <Panel {...heading} description={notes || undefined}>
+          <GroupFacts detail={detail} />
+        </Panel>
+        <Panel title={t('studio.groups.rules')} description={rulesNote}>
+          <AuthoredRules rules={group} />
+        </Panel>
+        <GroupExceptions detail={detail} />
+      </div>
+    );
+  }
+  const section = search.groupSection ?? 'basics';
   return (
     <div className="space-y-4">
-      <Panel
-        title={groupName(slug)}
-        description={(!editing && notes) || undefined}
-        actions={
-          <Button tone="info" icon={GitCompareArrows} onClick={() => go.compareFrom({ kind: 'groups', groupSlugs: [slug] })}>
-            {t('studio.groups.compare')}
-          </Button>
-        }
-      >
-        <NotesEditor scope={{ kind: 'group', groupSlug: slug }} />
+      <Panel {...heading} description={rulesNote} />
+      <SectionNav
+        place={{ kind: 'group', groupSlug: slug }}
+        sections={GROUP_SECTIONS}
+        value={section}
+        onChange={(next) => go.select({ groupSection: next === 'basics' ? undefined : next })}
+      />
+      <div key={section} className="space-y-4">
+        {section === 'basics' && (
+          <>
+            <Panel title={t('studio.section.basics')}>
+              <NotesEditor scope={{ kind: 'group', groupSlug: slug }} />
+              <GroupFacts detail={detail} />
+            </Panel>
+            <Panel
+              title={t('studio.edit.groupHeading')}
+              actions={
+                <DeleteGroup
+                  group={group}
+                  onDone={() => {
+                    editing.pending.clear();
+                    go.select({ group: undefined, groupSection: undefined });
+                  }}
+                />
+              }
+            >
+              {/* Starts over once its own values changed, for example by undoing. */}
+              <GroupForm key={JSON.stringify([group.name, group.color, exclusive])} group={group} />
+            </Panel>
+          </>
+        )}
+        {(isRuleView(section) || section === 'limits') && <ScopeRulesEditor scope={{ kind: 'group', groupSlug: slug }} section={section} />}
+        {section === 'exceptions' && <GroupExceptions detail={detail} />}
+      </div>
+    </div>
+  );
+}
+
+type GroupDetail = ReturnType<typeof groupDetail>;
+
+/** Whom the group covers, and how it relates to the other groups. */
+function GroupFacts({ detail: { group, overlaps, exclusive } }: { detail: GroupDetail }): React.JSX.Element {
+  const { t } = useI18n();
+  const { editing } = usePreview();
+  return (
+    <>
+      <div className="space-y-1.5">
+        <h3 className="text-xs font-semibold text-slate-300">
+          {t('studio.groups.members')} ({group.killerSlugs.length})
+        </h3>
+        {editing ? <GroupMembers group={group} /> : <KillerChips slugs={group.killerSlugs} />}
+      </div>
+      {exclusive.length > 0 && (
         <div className="space-y-1.5">
-          <h3 className="text-xs font-semibold text-slate-300">
-            {t('studio.groups.members')} ({group.killerSlugs.length})
-          </h3>
-          {editing ? <GroupMembers group={group} /> : <KillerChips slugs={group.killerSlugs} />}
+          <h3 className="text-xs font-semibold text-slate-300">{t('studio.groups.exclusive')}</h3>
+          {exclusive.map((set) => (
+            <GroupChips key={set.join('+')} slugs={set} />
+          ))}
         </div>
-        {exclusive.length > 0 && (
-          <div className="space-y-1.5">
-            <h3 className="text-xs font-semibold text-slate-300">{t('studio.groups.exclusive')}</h3>
-            {exclusive.map((set) => (
-              <GroupChips key={set.join('+')} slugs={set} />
-            ))}
-          </div>
-        )}
-        {overlaps.length > 0 && (
-          <div className="space-y-1.5">
-            <h3 className="text-xs font-semibold text-slate-300">{t('studio.groups.overlaps')}</h3>
-            <ul className="space-y-1.5">
-              {overlaps.map(({ groupSlug, killers }) => (
-                <li key={groupSlug} className="flex flex-wrap items-center gap-2">
-                  <GroupChip slug={groupSlug} />
-                  <KillerChips slugs={killers} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </Panel>
-      {editing && (
-        <Panel
-          title={t('studio.edit.groupHeading')}
-          actions={
-            <DeleteGroup
-              group={group}
-              onDone={() => {
-                editing.pending.clear();
-                go.select({ group: undefined });
-              }}
-            />
-          }
-        >
-          {/* Starts over once its own values changed, for example by undoing. */}
-          <GroupForm key={JSON.stringify([group.name, group.color, exclusive])} group={group} />
-        </Panel>
       )}
-      <Panel title={t('studio.groups.rules')} description={t('studio.groups.rulesNote', { file: `groups/${slug}.yaml` })}>
-        {editing ? <ScopeRulesEditor scope={{ kind: 'group', groupSlug: slug }} /> : <AuthoredRules rules={group} />}
-      </Panel>
-      <Panel title={t('studio.groups.exceptions')} description={t('studio.groups.exceptionsNote')}>
-        {exceptions.length === 0 ? (
-          <p className="text-xs text-slate-400">{t('common.none')}</p>
-        ) : (
-          <ul className="divide-y divide-slate-800/70 text-xs">
-            {exceptions.map(({ file, layer, owner, restriction, slug: entity }, index) => (
-              <li key={index} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
-                {layer === 'group' ? (
-                  <GroupChip slug={owner!} />
-                ) : (
-                  <span className="font-semibold text-slate-200">{layer === 'killer' ? killerName(owner!) : t('explorer.tab.general')}</span>
-                )}
-                <span className="text-slate-300">{restrictionLabel(restriction)}</span>
-                {restriction.kind !== 'combo' && restriction.kind !== 'blacklist' && entity && (
-                  <span className="text-emerald-300">{t('studio.groups.exempted', { name: nameOf(restriction.category, entity) })}</span>
-                )}
-                <span className="font-mono text-xs text-slate-400">{file}</span>
+      {overlaps.length > 0 && (
+        <div className="space-y-1.5">
+          <h3 className="text-xs font-semibold text-slate-300">{t('studio.groups.overlaps')}</h3>
+          <ul className="space-y-1.5">
+            {overlaps.map(({ groupSlug, killers }) => (
+              <li key={groupSlug} className="flex flex-wrap items-center gap-2">
+                <GroupChip slug={groupSlug} />
+                <KillerChips slugs={killers} />
               </li>
             ))}
           </ul>
-        )}
-      </Panel>
-    </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The exceptions that any file makes for the group. */
+function GroupExceptions({ detail: { exceptions } }: { detail: GroupDetail }): React.JSX.Element {
+  const { t } = useI18n();
+  const { killerName, nameOf } = usePreview();
+  const restrictionLabel = useRestrictionLabel();
+  return (
+    <Panel title={t('studio.groups.exceptions')} description={t('studio.groups.exceptionsNote')}>
+      {exceptions.length === 0 ? (
+        <p className="text-xs text-slate-400">{t('common.none')}</p>
+      ) : (
+        <ul className="divide-y divide-slate-800/70 text-xs">
+          {exceptions.map(({ file, layer, owner, restriction, slug: entity }, index) => (
+            <li key={index} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
+              {layer === 'group' ? (
+                <GroupChip slug={owner!} />
+              ) : (
+                <span className="font-semibold text-slate-200">{layer === 'killer' ? killerName(owner!) : t('explorer.tab.general')}</span>
+              )}
+              <span className="text-slate-300">{restrictionLabel(restriction)}</span>
+              {restriction.kind !== 'combo' && restriction.kind !== 'blacklist' && entity && (
+                <span className="text-emerald-300">{t('studio.groups.exempted', { name: nameOf(restriction.category, entity) })}</span>
+              )}
+              <span className="font-mono text-xs text-slate-400">{file}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }

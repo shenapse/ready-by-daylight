@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog } from '@rbd/catalog';
-import { lockCatalog } from '@rbd/core';
+import { lockCatalog, type RuleCategory } from '@rbd/core';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Eye, FilePenLine, GitCompare, Lock, OctagonAlert, RefreshCw } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
@@ -19,7 +19,7 @@ import {
   usePreview,
   usePreviewModel,
 } from '../components/preview/context';
-import { DisplaySettings } from '../components/preview/DisplaySettings';
+import { EditorRail } from '../components/preview/EditorRail';
 import { EditBar, EditBlocked } from '../components/preview/edit/EditBar';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
 import { EquipmentTab } from '../components/preview/EquipmentTab';
@@ -27,9 +27,10 @@ import { GeneralTab } from '../components/preview/GeneralTab';
 import { GroupsTab } from '../components/preview/GroupsTab';
 import { HealthTab } from '../components/preview/HealthTab';
 import { KillersTab } from '../components/preview/KillersTab';
+import { createViewMemory, ViewMemoryContext } from '../components/preview/memory';
 import { OverviewTab } from '../components/preview/OverviewTab';
 import { Segmented } from '../components/preview/parts';
-import { PlaceButton, PlaceSidebar, PlaceTrail } from '../components/preview/PlaceNav';
+import { PlaceSidebar } from '../components/preview/PlaceNav';
 import { PoolTab } from '../components/preview/PoolTab';
 import { StatusBadge } from '../components/RuleChecks';
 import { RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
@@ -43,6 +44,7 @@ import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { usePreviewDisplay } from '../lib/previewDisplay';
 import {
+  authorPlace,
   compareFromTarget,
   type CompareSelection,
   GENERAL_ONLY,
@@ -59,8 +61,8 @@ import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { runOperations } from '../lib/draftOperations';
 import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase } from '../lib/projectDraft';
 import { editBlocker } from '../lib/projects';
-import { type EditedEntry, editedEntry, followEdits, playerTarget, type RecentEdit, rulingByKiller, targetStatus } from '../lib/editingTarget';
-import { authorPlace, useModeScroll } from '../lib/useModeScroll';
+import { type EditedEntry, editedEntry, editedSide, followEdits, type PlayerTarget, playerTarget, type RecentEdit, rulingByKiller, targetStatus } from '../lib/editingTarget';
+import { usePlaceScroll } from '../lib/usePlaceScroll';
 import { useProjectDraft } from '../lib/useProjectDraft';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
 
@@ -338,7 +340,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
           changes={changes}
           onEdit={() => go.select({ edit: 1, snapshot: undefined })}
           errors={shownDraft?.sourceSnapshot?.errorCount}
-          onErrors={() => go.select({ tab: 'health', mode: undefined })}
+          onErrors={() => go.open({ tab: 'health', mode: undefined })}
         />
       }
       loading={loading}
@@ -362,48 +364,40 @@ export interface LoadedPreviewProps {
   onSelection: (selection: CompareSelection) => void;
   build: TestBuild;
   onBuild: (build: TestBuild) => void;
+  /** Changes with the files as a whole: how the places of other ones were left means nothing then. */
+  session?: number;
 }
 
+/**
+ * `--editor-top` and `--editor-bottom` are what stays in view above and below the content: the site's header with
+ * the rail of the editor, and the bar of the draft with the site's navigation. Without the rail, the page
+ * itself scrolls to right below the site's header.
+ */
+const EDITOR_CLASS =
+  'scroll-mt-24 space-y-4 [--editor-bottom:calc(9rem+env(safe-area-inset-bottom))] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
+
 /** The page once everything it shows has arrived. */
-export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh, selection, onSelection, build, onBuild }: LoadedPreviewProps): React.JSX.Element {
+export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
   const { scale } = usePreviewDisplay();
   const tab = search.tab ?? 'overview';
   const root = useRef<HTMLDivElement>(null);
-  useModeScroll(root, search);
-  // Another place starts from its top: where the last one was scrolled to means nothing in it. Nor is
-  // the place in view while what stands above the page, such as the guide for visitors, fills the screen.
-  const shownTab = useRef(tab);
-  useLayoutEffect(() => {
-    if (shownTab.current === tab) return;
-    shownTab.current = tab;
-    const element = root.current;
-    if (!element) return;
-    const { top } = element.getBoundingClientRect();
-    if (top < parseFloat(getComputedStyle(element).scrollMarginTop) || top > window.innerHeight / 4) element.scrollIntoView({ block: 'start' });
-  }, [tab]);
-  // The menu stays in view below the header, whose height depends on what it holds.
-  const header = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const element = header.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    const measure = () => root.current?.style.setProperty('--preview-header', `${element.offsetHeight}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const memory = useMemo(createViewMemory, [session]);
+  usePlaceScroll(root, search, memory);
   // The player view opens on what was just edited, as long as the author has not moved on.
   const recent = useRef<RecentEdit | null>(null);
   recent.current = followEdits(recent.current, model.editing?.steps, authorPlace(search), search.mode === 'player');
   const edited = recent.current?.current ? editedEntry(recent.current.step?.operations) : null;
+  const side = recent.current?.current && search.entity !== undefined ? editedSide(model.editing?.steps, search.entity) : undefined;
   const bases = compareBases ?? input.preview.availableCompareBases;
   return (
     <PreviewContext.Provider value={model}>
-      <div ref={root} className="scroll-mt-24 space-y-4 md:scroll-mt-16" style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
-        <PreviewHeader ref={header} loading={loading} onRefresh={onRefresh} />
+      <ViewMemoryContext.Provider value={memory}>
+      <div ref={root} className={EDITOR_CLASS} style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
+        <PreviewHeader loading={loading} onRefresh={onRefresh} />
+        <EditorRail />
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
         {search.mode === 'player' ? (
@@ -411,16 +405,14 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
           <PlayerView
             key={`${search.tab}|${search.category}|${search.entity}`}
             edited={edited}
+            side={side}
             build={build}
             onBuild={onBuild}
           />
         ) : (
           <div className="grid items-start gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
             <PlaceSidebar />
-            <div className="min-w-0 space-y-4">
-              <div className="flex justify-end">
-                <DisplaySettings />
-              </div>
+            <div className="editor-content min-w-0 space-y-4">
               {tab === 'overview' && <OverviewTab />}
               {tab === 'general' && <GeneralTab />}
               {tab === 'killers' && <KillersTab />}
@@ -436,6 +428,7 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
         )}
         {editBar}
       </div>
+      </ViewMemoryContext.Provider>
     </PreviewContext.Provider>
   );
 }
@@ -460,12 +453,11 @@ function TrialBackLink(): React.JSX.Element {
   );
 }
 
+/** What is on display, and what can be done with it as a whole. It scrolls away; the rail below it stays. */
 function PreviewHeader({
-  ref,
   loading,
   onRefresh,
 }: {
-  ref: React.Ref<HTMLElement>;
   loading: boolean;
   onRefresh: () => void;
 }): React.JSX.Element {
@@ -473,82 +465,59 @@ function PreviewHeader({
   const { project, preview, search, go, editing, editBlocker: blocker, trial } = usePreview();
   const { snapshot, isLatest, sourceSnapshot } = preview;
   const author = search.mode !== 'player';
-  // Below the site's own header, which is 3.5rem high.
   return (
-    <header ref={ref} className="z-30 space-y-2.5 rounded-2xl border border-slate-800 bg-[#111623]/95 p-3 shadow-lg shadow-black/30 backdrop-blur-md md:sticky md:top-14 sm:px-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {trial ? <TrialBackLink /> : <BackLink projectId={project.id} />}
-        <h1 className="min-w-0 break-words text-base font-bold text-slate-100">{project.name}</h1>
-        {trial ? (
-          <Badge tone="info">
-            <FilePenLine className="h-3 w-3" />
-            {t('try.badge')}
-          </Badge>
-        ) : editing ? (
-          <Badge tone="info">
-            <FilePenLine className="h-3 w-3" />
-            {t('studio.edit.badge', { revision: snapshot.revision })}
-          </Badge>
-        ) : (
-          <Badge tone="good">
-            <CheckCircle2 className="h-3 w-3" />
-            {t(`workspace.snapshot.${search.snapshot ?? 'good'}`)} #{snapshot.revision}
-          </Badge>
-        )}
-        {!editing && !isLatest && sourceSnapshot && (
-          <Badge tone={sourceSnapshot.valid ? 'warning' : 'bad'}>
-            <OctagonAlert className="h-3 w-3" />
-            {t(sourceSnapshot.valid ? 'studio.source.newer' : 'studio.source.badge', { revision: sourceSnapshot.revision })}
-          </Badge>
-        )}
-        {project.sourceErrorCode && (
-          <Badge tone="bad">
-            <OctagonAlert className="h-3 w-3" />
-            {t('workspace.state.unreadable')}
-          </Badge>
-        )}
-        <div className="ml-auto">
-          <Segmented
-            label={t('studio.mode.label')}
-            value={author ? 'author' : 'player'}
-            onChange={(mode) => go.select({ mode: mode === 'player' ? 'player' : undefined })}
-            options={[
-              { value: 'author', label: t(editing ? 'studio.mode.edit' : 'studio.mode.author') },
-              { value: 'player', label: t('studio.mode.player') },
-            ]}
-          />
-        </div>
-      </div>
-      {(author || !trial) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {!trial && (
-            <>
-              <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
-                {t('common.refresh')}
-              </Button>
-              <Button
-                tone={editing ? 'primary' : 'info'}
-                icon={blocker ? Lock : FilePenLine}
-                aria-pressed={editing !== null}
-                disabled={blocker !== null}
-                title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
-                onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
-              >
-                {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
-              </Button>
-            </>
-          )}
-          {author && (
-            <>
-              {/* Where the author is: the menu itself on a narrow screen, which has no room for it beside the content. */}
-              <PlaceButton />
-              <PlaceTrail className="hidden lg:flex" />
-              {/* Beside the content, the menu says the same. */}
-              <span className="flex flex-wrap items-center gap-2 lg:hidden">
-                <StatusBadges />
-              </span>
-            </>
-          )}
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-slate-800 bg-[#111623] p-3 sm:px-4">
+      {trial ? <TrialBackLink /> : <BackLink projectId={project.id} />}
+      <h1 className="min-w-0 break-words text-base font-bold text-slate-100">{project.name}</h1>
+      {trial ? (
+        <Badge tone="info">
+          <FilePenLine className="h-3 w-3" />
+          {t('try.badge')}
+        </Badge>
+      ) : editing ? (
+        <Badge tone="info">
+          <FilePenLine className="h-3 w-3" />
+          {t('studio.edit.badge', { revision: snapshot.revision })}
+        </Badge>
+      ) : (
+        <Badge tone="good">
+          <CheckCircle2 className="h-3 w-3" />
+          {t(`workspace.snapshot.${search.snapshot ?? 'good'}`)} #{snapshot.revision}
+        </Badge>
+      )}
+      {!editing && !isLatest && sourceSnapshot && (
+        <Badge tone={sourceSnapshot.valid ? 'warning' : 'bad'}>
+          <OctagonAlert className="h-3 w-3" />
+          {t(sourceSnapshot.valid ? 'studio.source.newer' : 'studio.source.badge', { revision: sourceSnapshot.revision })}
+        </Badge>
+      )}
+      {project.sourceErrorCode && (
+        <Badge tone="bad">
+          <OctagonAlert className="h-3 w-3" />
+          {t('workspace.state.unreadable')}
+        </Badge>
+      )}
+      {/* Beside the content, the menu says the same. */}
+      {author && (
+        <span className="flex flex-wrap items-center gap-2 lg:hidden">
+          <StatusBadges />
+        </span>
+      )}
+      {!trial && (
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
+            {t('common.refresh')}
+          </Button>
+          <Button
+            tone={editing ? 'primary' : 'info'}
+            icon={blocker ? Lock : FilePenLine}
+            aria-pressed={editing !== null}
+            disabled={blocker !== null}
+            title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
+            onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
+          >
+            {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
+          </Button>
         </div>
       )}
     </header>
@@ -609,13 +578,23 @@ function StatusBadges(): React.JSX.Element {
 }
 
 /** Exactly what the published page would show, with a build check under the same rules. */
-function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; build: TestBuild; onBuild: (build: TestBuild) => void }): React.JSX.Element {
+function PlayerView({
+  edited,
+  side,
+  build,
+  onBuild,
+}: {
+  edited: EditedEntry | null;
+  side: RuleCategory | undefined;
+  build: TestBuild;
+  onBuild: (build: TestBuild) => void;
+}): React.JSX.Element {
   const { t } = useI18n();
   const { project, preview, search, go, gameLocale, killerName }: PreviewContextValue = usePreview();
   const { projection } = preview;
   const [page, setPage] = useState<'rules' | 'build'>('rules');
   // What the view opened on; where the author looks from here does not change it.
-  const [target] = useState(() => playerTarget(search, projection, gameLocale, edited));
+  const [target, setTarget] = useState(() => playerTarget(search, projection, gameLocale, edited, side));
   const opening = target && targetStatus(projection, target, target.killerSlug);
   const local = useExplorerState(
     target
@@ -660,14 +639,22 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
   const { setShowListMode } = local;
   useEffect(() => {
     if (status !== null) setShowListMode(status === 'allowed' ? 'allowed' : 'banned');
-  }, [status]);
-  const byKiller = onTarget && target.owner === undefined ? rulingByKiller(projection, target) : null;
-  const showKiller = (slug: string) => {
+  }, [status, target?.category]);
+  // An offering that both sides can use has a ruling for each, which can differ.
+  const rulings = onTarget
+    ? (target.sides ?? [target.category]).map((category) => {
+        const about = { ...target, category };
+        return { about, status: targetStatus(projection, about, shownKiller), byKiller: target.owner === undefined ? rulingByKiller(projection, about) : null };
+      })
+    : [];
+  const showKiller = (about: PlayerTarget, slug: string) => {
+    // The list below follows the side that was asked about.
+    setTarget(about);
     local.setActiveTab('rules');
     state.setScope({ kind: 'killer', slug });
   };
   return (
-    <div className="space-y-4">
+    <div className="editor-content space-y-4">
       <Notice>{t('studio.player.note')}</Notice>
       {onTarget && (
         <div role="status" className="space-y-2 rounded-xl border border-slate-700 bg-[#111623] p-3 text-xs">
@@ -675,26 +662,40 @@ function PlayerView({ edited, build, onBuild }: { edited: EditedEntry | null; bu
             <span className="text-slate-400">{t('studio.player.target')}</span>
             <strong className="text-slate-100">{target.name}</strong>
             <span className="text-slate-400">{shownKiller === null ? t('explorer.tab.general') : killerName(shownKiller)}:</span>
-            <StatusBadge status={status ?? 'out_of_pool'} />
+            {!target.sides && <StatusBadge status={status ?? 'out_of_pool'} />}
           </p>
-          {byKiller && (
-            <div className="space-y-1.5">
-              <p className="text-slate-300">{t('studio.player.byKiller', { banned: byKiller.banned.length, allowed: byKiller.allowed.length })}</p>
-              {byKiller.banned.length > 0 && (
-                // A long list is folded away, so that it does not push the rules off the screen.
-                <details open={byKiller.banned.length <= 6}>
-                  <summary className="cursor-pointer text-sky-300">{t('studio.player.bannedFor')}</summary>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {byKiller.banned.map((slug) => (
-                      <Button key={slug} onClick={() => showKiller(slug)}>
-                        {killerName(slug)}
-                      </Button>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          )}
+          {rulings.map(({ about, status: ruling, byKiller }) => {
+            const user = target.sides && (about.category === 'killer_offerings' ? 'killer' : 'survivor');
+            const wording = user ? `.${user}` : '';
+            return (
+              <div key={about.category} className={`space-y-1.5 ${user ? 'border-t border-slate-800 pt-2' : ''}`}>
+                {user && (
+                  <p className="flex flex-wrap items-center gap-2">
+                    <strong className="text-slate-100">{t(`studio.offerings.side.${user}`)}</strong>
+                    <StatusBadge status={ruling ?? 'out_of_pool'} />
+                  </p>
+                )}
+                {byKiller && (
+                  <p className="text-slate-300">
+                    {t(`studio.player.byKiller${wording}`, { banned: byKiller.banned.length, allowed: byKiller.allowed.length })}
+                  </p>
+                )}
+                {byKiller && byKiller.banned.length > 0 && (
+                  // A long list is folded away, so that it does not push the rules off the screen.
+                  <details open={byKiller.banned.length <= 6}>
+                    <summary className="cursor-pointer text-sky-300">{t(`studio.player.bannedFor${wording}`)}</summary>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {byKiller.banned.map((slug) => (
+                        <Button key={slug} onClick={() => showKiller(about, slug)}>
+                          {killerName(slug)}
+                        </Button>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       <Segmented

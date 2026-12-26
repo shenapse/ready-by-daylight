@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import type { DraftChange } from '../../lib/draftChanges';
 import type { ProjectDraft } from '../../lib/projectDraft';
+import { BAR_CLASS, BAR_HINT_CLASS, BAR_ROW_CLASS, BAR_STATE_CLASS, BarButton, BarNotices } from '../preview/edit/BarParts';
 import { ChangesDialog } from '../preview/edit/DraftChanges';
 import { DraftNotice, type DraftNoticeState, ReviewLink } from '../preview/edit/DraftNotice';
 import type { PendingInputs } from '../preview/edit/pending';
@@ -44,54 +45,36 @@ export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, notice = 
     <>
       <section
         aria-label={t('try.bar')}
-        className={`sticky bottom-20 z-30 lg:bottom-3 space-y-2.5 rounded-2xl border p-2 shadow-xl shadow-black/50 backdrop-blur-md sm:px-4 ${
+        className={`${BAR_CLASS} ${
           stored ? 'border-sky-500/40 bg-[#111a2b]/95' : 'border-amber-500/60 bg-[#1b1a1e]/95'
         }`}
       >
         <DraftNotice notice={notice} onUndo={onUndo} onDismiss={onDismissNotice} />
-        {errors > 0 && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-100">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
-            <p className="min-w-0 flex-1 basis-48">{t('studio.edit.invalidBar', { count: errors })}</p>
-            <Button onClick={onErrors}>{t('studio.source.show')}</Button>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <FilePenLine className="hidden h-4 w-4 shrink-0 text-sky-300 sm:block" aria-hidden="true" />
-          <div className="min-w-0 flex-1 basis-24 text-xs sm:basis-48">
+        <BarNotices>
+          {errors > 0 && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-rose-100">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+              <p className="min-w-0 flex-1 basis-48">{t('studio.edit.invalidBar', { count: errors })}</p>
+              <Button onClick={onErrors}>{t('studio.source.show')}</Button>
+            </div>
+          )}
+          {!stored && <p className="text-xs text-amber-200">{t('try.notStored')}</p>}
+        </BarNotices>
+        <div className={BAR_ROW_CLASS}>
+          <FilePenLine className="h-4 w-4 shrink-0 text-sky-300 max-sm:hidden short:hidden" aria-hidden="true" />
+          <div className={BAR_STATE_CLASS}>
             <p role="status" className="font-bold text-slate-100">
               {!dirty ? t('try.noEdits') : changes ? <ReviewLink onClick={() => setReviewing(true)}>{t('try.edits', { count })}</ReviewLink> : t('try.edits', { count })}
             </p>
-            {stored ? (
-              <p className="hidden truncate text-slate-400 sm:block">{last ? t('studio.edit.last', { label: last.label }) : t('try.keptHere')}</p>
-            ) : (
-              <p className="text-amber-200">{t('try.notStored')}</p>
-            )}
+            {stored && <p className={BAR_HINT_CLASS}>{last ? t('studio.edit.last', { label: last.label }) : t('try.keptHere')}</p>}
           </div>
-          {last && (
-            <Button icon={Undo2} title={last.label} onClick={onUndo}>
-              <span className="sr-only sm:not-sr-only">{t('studio.edit.undo')}</span>
-            </Button>
-          )}
-          {next && (
-            <Button icon={Redo2} title={next.label} onClick={onRedo}>
-              <span className="sr-only sm:not-sr-only">{t('studio.edit.redo')}</span>
-            </Button>
-          )}
-          {last && (
-            <Button tone="danger" icon={Trash2} title={t('try.reset')} onClick={onReset}>
-              <span className="sr-only sm:not-sr-only">{t('try.reset')}…</span>
-            </Button>
-          )}
-          <Button tone="info" icon={Download} title={t('try.download')} onClick={onDownload}>
-            <span className="sr-only sm:not-sr-only">{t('try.download')}</span>
-          </Button>
+          {last && <BarButton icon={Undo2} label={t('studio.edit.undo')} title={`${t('studio.edit.undo')} – ${last.label}`} onClick={onUndo} />}
+          {next && <BarButton icon={Redo2} label={t('studio.edit.redo')} title={`${t('studio.edit.redo')} – ${next.label}`} onClick={onRedo} />}
+          {last && <BarButton tone="danger" icon={Trash2} label={`${t('try.reset')}…`} onClick={onReset} />}
+          <BarButton tone="info" icon={Download} label={t('try.download')} onClick={onDownload} />
           {/* The local studio has no accounts or projects. */}
           {human.backendAvailable && (
-            <Button tone="primary" icon={Save} aria-label={`${t('try.save')}…`} onClick={onSave}>
-              <span className="sm:hidden">{t('common.save')}…</span>
-              <span className="hidden sm:inline">{t('try.save')}…</span>
-            </Button>
+            <BarButton tone="primary" icon={Save} label={`${t('try.save')}…`} shortLabel={`${t('common.save')}…`} aria-label={`${t('try.save')}…`} onClick={onSave} />
           )}
         </div>
       </section>

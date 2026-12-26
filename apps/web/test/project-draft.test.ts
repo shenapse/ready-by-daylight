@@ -28,7 +28,6 @@ import {
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { EditBar } from '../src/components/preview/edit/EditBar.js';
 import { closesForms, createPendingInputs } from '../src/components/preview/edit/pending.js';
-import { sectionOfChange } from '../src/components/preview/KillersTab.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { type DraftChange, draftChanges, reasonsIn, takeBackChange } from '../src/lib/draftChanges.js';
 import { type DraftOperation, editOf, runOperations } from '../src/lib/draftOperations.js';
@@ -53,12 +52,13 @@ import {
   PLACE_GROUPS,
   type KillerSection,
   LOOKUP_CATEGORIES,
+  GENERAL_SECTIONS,
+  GROUP_SECTIONS,
   parsePreviewSearch,
   pickCompareBase,
   PREVIEW_TABS,
   type PreviewSearch,
-  RULE_SIDES,
-  SIDE_CATEGORIES,
+  sectionOfChange,
 } from '../src/lib/projectPreview.js';
 import { editBlocker } from '../src/lib/projects.js';
 import {
@@ -94,6 +94,7 @@ import {
   sameText,
   type TeamLimit,
 } from '../src/lib/ruleEditing.js';
+import { RULE_VIEWS, VIEW_CATEGORIES } from '../src/lib/ruleViews.js';
 import { SAMPLE_LEAGUE_FILES } from '../src/lib/sampleLeagueFiles.js';
 import { sampleStarterFiles } from '../src/lib/starters.js';
 import type { AuthMeResponse, ProjectDetail, ProjectPreviewResponse } from '../src/lib/types.js';
@@ -107,6 +108,7 @@ vi.mock('@tanstack/react-router', () => ({
   useBlocker: () => undefined,
   useNavigate: () => () => undefined,
   useParams: () => ({}),
+  useRouter: () => null,
   useSearch: () => ({}),
 }));
 
@@ -771,6 +773,12 @@ describe('input that is not in the draft yet', () => {
       expect(closesForms(killers, next)).toBe(true);
     }
     expect(closesForms(killers, { ...killers, category: 'maps', base: 'saved' })).toBe(false);
+    // Each page has parts of its own, and a filter of the search closes nothing.
+    expect(closesForms({ tab: 'general' }, { tab: 'general', generalSection: 'offerings' })).toBe(true);
+    expect(closesForms({ tab: 'groups' }, { tab: 'groups', groupSection: 'limits' })).toBe(true);
+    expect(closesForms({ tab: 'pool' }, { tab: 'pool', poolSection: 'maps' })).toBe(true);
+    expect(closesForms({ tab: 'general' }, { tab: 'general', poolSection: 'maps' })).toBe(false);
+    expect(closesForms({ tab: 'equipment', entity: 'dead_hard' }, { tab: 'equipment', entity: 'dead_hard', filter: 'offerings' })).toBe(false);
     expect(closesForms({ tab: 'equipment', entity: 'dead_hard' }, { tab: 'equipment', entity: 'lithe' })).toBe(true);
   });
 });
@@ -927,7 +935,7 @@ describe('the sample league as a starter', () => {
 const nothing = () => undefined;
 const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll("'", '&#x27;').replaceAll('"', '&quot;');
 const text = (key: string, params?: Record<string, string | number>) => escape(formatMessage('en', key, params));
-const go = { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing };
+const go = { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, open: nothing, select: nothing };
 
 function page(search: PreviewSearch, files = base, blocker: 'github' | null = null) {
   const preview = draftPreview(project, createDraft(files, 7), server);
@@ -985,15 +993,17 @@ describe('the preview in Edit Mode', () => {
     const killer = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section });
     for (const key of ['studio.edit.antiFacecamp', 'studio.edit.notes.add']) expect(killer()).toContain(text(key));
     expect(killer('killer')).toContain(text('studio.edit.rarities', { category: text('explorer.category.killer_power_addons') }));
-    for (const side of RULE_SIDES) {
-      for (const category of SIDE_CATEGORIES[side]) expect(killer(side)).toContain(`<section aria-label="${text(`explorer.category.${category}`)}"`);
+    for (const side of RULE_VIEWS) {
+      for (const category of VIEW_CATEGORIES[side]) expect(killer(side)).toContain(`<section aria-label="${text(`explorer.category.${category}`)}"`);
     }
     for (const section of KILLER_SECTIONS) {
       expect(killer(section)).toContain(text('studio.edit.availability'));
       expect(killer(section)).not.toMatch(/studio\.[a-z]/);
     }
-    // A power add-on has its place on the page of its killer.
-    expect(page({ tab: 'equipment', category: 'killer_power_addons' })).not.toContain(text('explorer.category.killer_power_addons'));
+    // A power add-on is found here, but has its place on the page of its killer.
+    const [addon] = Object.keys(getCatalog().powerAddons);
+    expect(page({ tab: 'equipment', category: 'killer_power_addons' })).toContain(text('studio.equipment.powerNote'));
+    expect(page({ tab: 'equipment', category: 'killer_power_addons', entity: addon })).toContain(text('studio.equipment.choose'));
     for (const category of LOOKUP_CATEGORIES) {
       const slug = (category === 'maps' ? saved.killers.the_nurse!.maps : saved.killers.the_nurse!.rules[category]).allowed[0]!;
       const html = page({ tab: 'equipment', category, entity: slug });
@@ -1005,7 +1015,11 @@ describe('the preview in Edit Mode', () => {
 
   it('offers lists, combinations and team limits in every scope, and the catalog version', () => {
     const wraith = KILLER_SECTIONS.map((section) => page({ tab: 'killers', killer: 'the_wraith', section })).join('');
-    const tabs = [page({ tab: 'general' }), page({ tab: 'groups', group: 'tier-5' }), wraith];
+    const tabs = [
+      GENERAL_SECTIONS.map((generalSection) => page({ tab: 'general', generalSection })).join(''),
+      GROUP_SECTIONS.map((groupSection) => page({ tab: 'groups', group: 'tier-5', groupSection })).join(''),
+      wraith,
+    ];
     for (const html of tabs) {
       for (const key of ['studio.edit.list.open', 'studio.edit.combo.new', 'studio.teamLimits', 'explorer.constraints.repetitionOverrides']) expect(html).toContain(text(key));
     }
@@ -1023,7 +1037,7 @@ describe('the preview in Edit Mode', () => {
     const inMenu = text('studio.place.unsaved', { count: 1 });
     expect(page({ tab: 'general' })).not.toContain(mark);
     expect(page({ tab: 'general' })).not.toContain(inMenu);
-    const lifted = page({ tab: 'general' }, unbanPerk(entry)(base));
+    const lifted = page({ tab: 'general', generalSection: 'survivor' }, unbanPerk(entry)(base));
     expect(lifted).toContain(mark);
     // The menu says where it is, from every place.
     expect(page({ tab: 'compare' }, unbanPerk(entry)(base))).toContain(inMenu);
@@ -1043,10 +1057,11 @@ describe('the preview in Edit Mode', () => {
     expect(page({ tab: 'killers', killer: 'the_nurse' }, files)).toContain(`${text('studio.edit.subject.notes')}:`);
     const entry = (section?: KillerSection) => page({ tab: 'killers', killer: 'the_nurse', section }, files).includes(text('studio.edit.liftBan', { name: entityName(getCatalog(), 'survivor_perks', slug) }));
     expect([entry(), entry('killer'), entry('survivor')]).toEqual([false, false, true]);
-    const change = (subject: DraftChange['subject'], killerSlug = 'the_nurse') => sectionOfChange({ scope: { kind: 'killer', killerSlug }, subject } as DraftChange, 'the_nurse');
+    const change = (subject: DraftChange['subject'], killerSlug = 'the_nurse') => sectionOfChange({ scope: { kind: 'killer', killerSlug }, subject } as DraftChange, { kind: 'killer', killerSlug: 'the_nurse' });
     expect(change({ kind: 'list', category: 'maps' })).toBe('maps');
     expect(change({ kind: 'rarity', category: 'killer_power_addons', rarity: 'rare' })).toBe('killer');
     expect(change({ kind: 'combo', combo: 'survivorTeamCombos', perks: [] })).toBe('survivor');
+    for (const category of ['killer_offerings', 'survivor_offerings'] as const) expect(change({ kind: 'entry', category, slug: 'x' })).toBe('offerings');
     // Above the parts, and another killer's.
     expect(change({ kind: 'status' })).toBeUndefined();
     expect(change({ kind: 'notes' }, 'the_blight')).toBeUndefined();
@@ -1068,12 +1083,12 @@ describe('the preview in Edit Mode', () => {
   it('shows the reason beside a ban, or a way to give one', () => {
     const name = (slug: string) => escape(entityName(getCatalog(), 'perk', slug));
     const files = mutateReason(banPerk(second)(banPerk(first)(base)), { scope: { kind: 'general' }, entry: { kind: 'entry', category: 'survivor_perks', slug: first }, reason: 'Too strong' });
-    for (const html of [page({ tab: 'general' }, files), page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)]) {
+    for (const html of [page({ tab: 'general', generalSection: 'survivor' }, files), page({ tab: 'equipment', category: 'survivor_perks', entity: first }, files)]) {
       expect(html).toContain('Too strong');
       expect(html).toContain(`aria-label="${text('studio.edit.reason.change')}: ${name(first)}"`);
     }
-    expect(page({ tab: 'general' }, files)).toContain(`aria-label="${text('studio.edit.reason.add')}: ${name(second)}"`);
-    expect(page({ tab: 'general' }, files)).toContain(text('studio.edit.value.reason', { state: text('studio.edit.value.banned'), reason: 'Too strong' }));
+    expect(page({ tab: 'general', generalSection: 'survivor' }, files)).toContain(`aria-label="${text('studio.edit.reason.add')}: ${name(second)}"`);
+    expect(page({ tab: 'general', generalSection: 'survivor' }, files)).toContain(text('studio.edit.value.reason', { state: text('studio.edit.value.banned'), reason: 'Too strong' }));
     const banned = page({ tab: 'killers', killer: 'the_nurse' }, mutateKillerSettings(base, 'the_nurse', { disabled: true }));
     expect(banned).toContain(`${text('studio.edit.reason.add')}…`);
   });
@@ -1089,8 +1104,8 @@ describe('the preview in Edit Mode', () => {
     const nurse = label('studio.edit.reason.change', entityName(getCatalog(), 'killer', 'the_nurse'));
     const pool = page({ tab: 'pool' }, files);
     expect(pool).toContain(nurse);
-    expect(page({ tab: 'general' }, files)).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'item', 'chinese_firecracker')));
-    expect(pool).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
+    expect(page({ tab: 'general', generalSection: 'survivor' }, files)).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'item', 'chinese_firecracker')));
+    expect(page({ tab: 'pool', poolSection: 'perks' }, files)).toContain(label('studio.edit.reason.add', entityName(getCatalog(), 'perk', first)));
     const killer = page({ tab: 'killers', killer: 'the_nurse' }, files);
     expect(killer).toContain(nurse);
     expect(killer).toContain('Not this time');
@@ -1104,18 +1119,88 @@ describe('the preview in Edit Mode', () => {
     const nurse = text('studio.edit.reach.killer', { name: entityName(getCatalog(), 'killer', 'the_nurse') });
     const toggles = (reach?: string) => `aria-label="${reached(text('studio.edit.rarities', { category: text('explorer.category.survivor_item_addons') }), reach)}"`;
     const lift = (rarity: string, reach?: string) => `aria-label="${reached(text('studio.edit.liftBan', { name: text(`studio.rarity.${rarity}`) }), reach)}"`;
-    const general = page({ tab: 'general' });
+    const general = page({ tab: 'general', generalSection: 'survivor' });
     expect(general).toContain(toggles());
     expect(general).toContain(lift('uncommon'));
     expect(general).not.toContain(lift('common'));
-    expect(page({ tab: 'groups', group: 'tier-1' })).toContain(toggles(tier));
+    expect(page({ tab: 'groups', group: 'tier-1', groupSection: 'survivor' })).toContain(toggles(tier));
     expect(page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' })).toContain(toggles(nurse));
     // Power add-ons in a group's file can only be lifted.
     const power = text('studio.edit.rarities', { category: text('explorer.category.killer_power_addons') });
     const files = mutateRarityBan(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', rarities: ['event'] });
-    const group = page({ tab: 'groups', group: 'tier-1' }, files);
+    const group = page({ tab: 'groups', group: 'tier-1', groupSection: 'killer' }, files);
     expect(group).toContain(lift('event', tier));
     expect(group).not.toContain(power);
+  });
+
+  it('has the offerings of both sides in one part of every page, apart from the sides', () => {
+    const card = (side: 'killer' | 'survivor') => `<section aria-label="${text(`explorer.category.${side}_offerings`)}"`;
+    const pages: [string, (section?: 'killer' | 'survivor' | 'offerings') => string][] = [
+      ['general', (generalSection) => page({ tab: 'general', generalSection })],
+      ['group', (groupSection) => page({ tab: 'groups', group: 'tier-1', groupSection })],
+      ['killer', (section) => page({ tab: 'killers', killer: 'the_nurse', section })],
+    ];
+    for (const [scope, open] of pages) {
+      const offerings = open('offerings');
+      for (const side of ['killer', 'survivor'] as const) {
+        expect(offerings).toContain(card(side));
+        // Whom the rules are for: against one killer, the Survivors' offerings are easily taken for its own.
+        expect(offerings).toContain(text(`studio.offerings.${scope}.${side}`));
+        expect(open(side)).not.toContain(card('killer'));
+        expect(open(side)).not.toContain(card('survivor'));
+      }
+      expect(offerings).not.toContain(text('studio.edit.combo.new'));
+      expect(offerings).not.toMatch(/studio\.[a-z]/);
+    }
+  });
+
+  it('shows an offering that both sides can use once, with rules and a verdict for each', () => {
+    const slug = 'annotated_blueprint';
+    const html = page({ tab: 'equipment', category: 'survivor_offerings', entity: slug });
+    // A link that names either side, such as an older one, leads to the same page.
+    expect(page({ tab: 'equipment', category: 'killer_offerings', entity: slug })).toBe(html.replaceAll('category=survivor_offerings', 'category=killer_offerings'));
+    for (const side of ['killer', 'survivor'] as const) expect(html).toContain(`<section aria-label="${text(`studio.offerings.general.${side}`)}"`);
+    expect(html.split(text('studio.edit.poolState.in')).length - 1).toBe(1);
+    // One result, which tells the two sides apart.
+    const results = page({ tab: 'equipment', filter: 'offerings' });
+    const name = escape(entityName(getCatalog(), 'survivor_offerings', slug));
+    expect(results.split(`>${name}</span>`).length - 1).toBe(1);
+    const row = results.slice(results.indexOf(`>${name}</span>`)).split('</li>')[0]!;
+    expect(row).toContain(`${text('studio.offerings.side.killer')}: ${text('studio.offerings.state.none')}`);
+    expect(row).toContain(`${text('studio.offerings.side.survivor')}: `);
+    expect(row.split(text('studio.offerings.state.none')).length - 1).toBe(1);
+    // An edit of one side leaves the other as it is.
+    const unlisted = mutateEntityRule(base, { scope: GENERAL, category: 'survivor_offerings', action: 'ban', slugs: [slug] });
+    expect(compile(unlisted).baseline.rules.killer_offerings).toEqual(saved.baseline.rules.killer_offerings);
+    const changes = draftChanges(saved, compile(unlisted));
+    expect(changes.map((change) => sectionOfChange(change, { kind: 'general' }))).toEqual(['offerings']);
+  });
+
+  it('takes an offering out of the pool as one entry, and says whose it is', () => {
+    const html = page({ tab: 'pool', poolSection: 'offerings' }, mutatePoolEntries(base, poolPatch('offerings', 'annotated_blueprint', 'disable')));
+    expect(html).toContain(text('studio.offerings.side.both'));
+    expect(html).toContain(text('studio.offerings.poolNote'));
+    expect(html).toContain(text('studio.edit.add.poolOut', { category: text('explorer.view.offerings') }));
+    expect(html).not.toContain(text('explorer.category.killer_offerings'));
+  });
+
+  it('counts a change on the part of the page that shows it', () => {
+    const group = { kind: 'group', groupSlug: 'tier-1' } as const;
+    const moved = draftChanges(saved, compile(mutateGroup(base, { groupSlug: 'tier-1', action: 'update', color: '#123456', notes: 'Hello' })));
+    expect(moved.map((change) => sectionOfChange(change, group))).toEqual(['basics', 'basics']);
+    const member = { id: 'x', scope: { kind: 'killer', killerSlug: 'the_nurse' }, subject: { kind: 'groups' }, before: { is: 'groups', slugs: [] }, after: { is: 'groups', slugs: ['tier-1'] } } as const;
+    expect(sectionOfChange(member, group)).toBe('basics');
+    expect(sectionOfChange(member, { kind: 'group', groupSlug: 'tier-2' })).toBeUndefined();
+    const pool = draftChanges(saved, compile(mutatePoolEntries(base, poolPatch('perks', first, 'disable'))));
+    expect(pool.map((change) => sectionOfChange(change, { kind: 'pool' }))).toEqual(['perks']);
+  });
+
+  it('says which edit the effect is foretold for', () => {
+    const at = { tab: 'equipment', category: 'survivor_perks', entity: first } as const;
+    const label = (action: 'ban' | 'unban') => text('studio.edit.withReach', { label: text(`studio.edit.impact.check.${action}`), reach: text('studio.edit.reach.general') });
+    expect(page(at)).toContain(label('ban'));
+    expect(page(at, banPerk(first)(base))).toContain(label('unban'));
+    expect(page(at, banPerk(first)(base))).not.toContain(label('ban'));
   });
 
   it('offers to delete a group, and says that one is gone', () => {
@@ -1131,8 +1216,8 @@ describe('the preview in Edit Mode', () => {
   it('lets a group ban power add-ons only as far as its file does already', () => {
     const addon = Object.keys(getCatalog().powerAddons)[0]!;
     const card = `<section aria-label="${text('explorer.category.killer_power_addons')}"`;
-    expect(page({ tab: 'groups', group: 'tier-1' })).not.toContain(card);
-    const html = page({ tab: 'groups', group: 'tier-1' }, mutateEntityRule(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', slugs: [addon] }));
+    expect(page({ tab: 'groups', group: 'tier-1', groupSection: 'killer' })).not.toContain(card);
+    const html = page({ tab: 'groups', group: 'tier-1', groupSection: 'killer' }, mutateEntityRule(base, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'killer_power_addons', action: 'ban', slugs: [addon] }));
     expect(html).toContain(card);
     expect(html).toContain(text('studio.edit.liftBan', { name: entityName(getCatalog(), 'killer_power_addons', addon) }));
     expect(html).not.toContain(text('studio.edit.add.bans', { category: text('explorer.category.killer_power_addons') }));
@@ -1182,7 +1267,7 @@ describe('the preview in Edit Mode', () => {
     expect(killer({ whitelist: [] })).toContain(text('studio.edit.mapList.killer.empty'));
     expect(killer({ blacklist: [] })).toContain(text('studio.edit.mapsAnyBlacklist'));
 
-    const pool = (patch: { whitelist?: string[]; blacklist?: string[] } | null) => page({ tab: 'pool' }, mutatePoolCutoff(base, { maps: patch }));
+    const pool = (patch: { whitelist?: string[]; blacklist?: string[] } | null) => page({ tab: 'pool', poolSection: 'maps' }, mutatePoolCutoff(base, { maps: patch }));
     expect(pool(null)).toContain(text('studio.edit.mapList.pool.none'));
     expect(pool({ blacklist: maps })).toContain(text('studio.edit.mapList.pool.blacklist'));
     expect(pool({ whitelist: [] })).toContain(text('studio.edit.mapList.pool.empty'));

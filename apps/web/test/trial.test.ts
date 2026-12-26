@@ -7,9 +7,9 @@ import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { TrialBar, type TrialBarProps } from '../src/components/try/TrialBar.js';
 import { TrialGuide } from '../src/components/try/TrialGuide.js';
-import { runOperations } from '../src/lib/draftOperations.js';
+import { type DraftOperation, runOperations } from '../src/lib/draftOperations.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
-import { editedEntry, followEdits, isGeneralBan, playerTarget, rulingByKiller, targetStatus } from '../src/lib/editingTarget.js';
+import { editedEntry, editedSide, followEdits, isGeneralBan, playerTarget, rulingByKiller, targetStatus } from '../src/lib/editingTarget.js';
 import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
 import { applyEdit, compileDraft, draftComparison, draftFiles, type FileMutation, isServerBase, redoEdit, undoEdit, withoutEdits } from '../src/lib/projectDraft.js';
 import { GENERAL_ONLY, parseTrySearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch } from '../src/lib/projectPreview.js';
@@ -36,6 +36,7 @@ vi.mock('@tanstack/react-router', () => ({
   useBlocker: () => undefined,
   useNavigate: () => () => undefined,
   useParams: () => ({}),
+  useRouter: () => null,
   useSearch: () => ({}),
 }));
 
@@ -175,7 +176,7 @@ describe('the trial page', () => {
             comparison: draftComparison(preview, compileDraft(TRIAL_PROJECT, draft.base).ruleset!),
             comparisonError: null,
             gameLocale: 'en',
-            go: { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing },
+            go: { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, open: nothing, select: nothing },
             editing: { catalog: getCatalog(), apply: () => true, compile: () => null, pending: createPendingInputs(async () => true, (key) => key), reasons: new Map(), changes: [], takeBack: async () => undefined },
             trial: true,
           },
@@ -250,6 +251,66 @@ describe('the trial page', () => {
     expect(followEdits(followEdits(made, second.steps, 'overview', false), undoEdit(second).steps, 'overview', false)!.current).toBe(false);
     // Another kind of edit is the newest one, and names no entry.
     expect(editedEntry(followEdits(made, second.steps, 'overview', false)!.step?.operations)).toBeNull();
+  });
+
+  describe('on an offering that both sides can use', () => {
+    const SHARED = 'annotated_blueprint';
+    const rule = (category: 'killer_offerings' | 'survivor_offerings', action: 'ban' | 'unban', scope: { kind: 'general' } | { kind: 'killer'; killerSlug: string } = { kind: 'general' }): DraftOperation => ({
+      op: 'entityRule',
+      args: { scope, category, action, slugs: [SHARED] },
+    });
+    const poolEdit: DraftOperation = { op: 'poolEntries', args: { add: { disabledMaps: [] } } };
+    const search = (category: 'killer_offerings' | 'survivor_offerings'): PreviewSearch => ({ mode: 'player', tab: 'equipment', category, entity: SHARED });
+
+    it('names both sides with the ruling of each, whichever side the link names', async () => {
+      for (const category of ['killer_offerings', 'survivor_offerings'] as const) {
+        const html = await page(search(category));
+        const summary = html.slice(html.indexOf(text('studio.player.target')));
+        const [killer, survivor] = (['killer', 'survivor'] as const).map((side) => summary.indexOf(`>${text(`studio.offerings.side.${side}`)}<`));
+        expect(killer).toBeGreaterThan(0);
+        expect(survivor).toBeGreaterThan(killer!);
+        expect(summary.slice(killer, survivor)).toContain(text('review.status.banned'));
+        expect(summary.slice(killer, survivor)).toContain(text('studio.player.byKiller.killer', { banned: 16, allowed: 0 }));
+        expect(summary.slice(survivor)).toContain(text('studio.player.byKiller.survivor', { banned: 0, allowed: 16 }));
+        expect(html).not.toContain(text('studio.player.byKiller', { banned: 16, allowed: 0 }));
+      }
+    });
+
+    it('leaves what only one side can use as it was', async () => {
+      const html = await page({ mode: 'player', tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk });
+      expect(html).toContain(text('studio.player.byKiller', { banned: 16, allowed: 0 }));
+      expect(html).not.toContain(`>${text('studio.offerings.side.survivor')}<`);
+    });
+
+    it('opens on the side edited last, else on the one that the link names', async () => {
+      const projection = trialPreview((await sampleTrial('My League')).draft)!.projection;
+      const opened = (category: 'killer_offerings' | 'survivor_offerings', ...steps: DraftOperation[][]) =>
+        playerTarget(search(category), projection, 'en', null, editedSide(steps.map((operations) => ({ operations })), SHARED))!;
+      expect(opened('killer_offerings').category).toBe('killer_offerings');
+      expect(opened('survivor_offerings').category).toBe('survivor_offerings');
+      const survivor = opened('killer_offerings', [rule('killer_offerings', 'unban')], [rule('survivor_offerings', 'ban')]);
+      expect(survivor).toMatchObject({ category: 'survivor_offerings', sides: ['killer_offerings', 'survivor_offerings'] });
+      expect(targetStatus(projection, survivor, null)).toBe('allowed');
+      expect(opened('survivor_offerings', [rule('survivor_offerings', 'ban')], [rule('killer_offerings', 'unban')]).category).toBe('killer_offerings');
+      // The pool is the same for both sides, and another entry says nothing about this one.
+      expect(opened('killer_offerings', [rule('survivor_offerings', 'ban')], [poolEdit]).category).toBe('survivor_offerings');
+      expect(editedSide([{ operations: [rule('survivor_offerings', 'ban')] }], 'another')).toBeUndefined();
+      expect(
+        editedSide([{ operations: [{ op: 'reason', args: { scope: { kind: 'general' }, entry: { kind: 'entry', category: 'survivor_offerings', slug: SHARED }, reason: 'Why' } }] }], SHARED),
+      ).toBe('survivor_offerings');
+    });
+
+    it('tells what one side is refused from the published rules alone', async () => {
+      const trial = await sampleTrial('My League');
+      const operations = [rule('survivor_offerings', 'ban', { kind: 'killer', killerSlug: 'the_nurse' })];
+      const projection = trialPreview(edited(trial, (files) => runOperations(files, operations)).draft)!.projection;
+      const hidden = { ...projection, visibility: { ...projection.visibility, showGeneralRules: false }, general: null, baseline: null } as unknown as typeof projection;
+      const target = playerTarget(search('killer_offerings'), hidden, 'en', null, 'survivor_offerings')!;
+      expect(target.killerSlug).not.toBeNull();
+      expect(targetStatus(hidden, target, null)).toBeNull();
+      expect(rulingByKiller(hidden, target).banned).toEqual(['the_nurse']);
+      expect(rulingByKiller(hidden, { ...target, category: 'killer_offerings' }).allowed).toEqual([]);
+    });
   });
 
   it('takes only a General ban of the example perk for the first step of the guide', async () => {

@@ -70,6 +70,12 @@ export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): Reac
   );
 }
 
+/** Whether a change concerns the maps in one killer's file. */
+export const isKillerMapChange =
+  (killerSlug: string) =>
+  ({ scope, subject }: DraftChange): boolean =>
+    scope.kind === 'killer' && scope.killerSlug === killerSlug && (subject.kind === 'entry' || subject.kind === 'list') && subject.category === 'maps';
+
 /** The maps a killer's own file allows or bans. Without editing, only what it says. */
 export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.Element {
   const { t } = useI18n();
@@ -85,11 +91,7 @@ export function KillerMaps({ killer }: { killer: CompiledKiller }): React.JSX.El
     ]);
   return (
     <>
-      <Unsaved
-        match={({ scope, subject }) =>
-          scope.kind === 'killer' && scope.killerSlug === slug && (subject.kind === 'entry' || subject.kind === 'list') && subject.category === 'maps'
-        }
-      />
+      <Unsaved match={isKillerMapChange(slug)} />
       {list === null || (blacklist && maps.length === 0) ? (
         <p className="text-slate-400">{t(blacklist ? 'studio.edit.mapsAnyBlacklist' : 'studio.edit.mapsAny')}</p>
       ) : (

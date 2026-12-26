@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Undo2 } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import type { EditImpact } from '../../../lib/changeImpact';
 import { Button } from '../../ui';
@@ -73,11 +73,18 @@ export function DraftNotice({ notice, onUndo, onDismiss }: { notice: DraftNotice
   );
 }
 
-/** The count of changes, which opens the list of them. */
-export function ReviewLink({ onClick, children }: { onClick: () => void; children: React.ReactNode }): React.JSX.Element {
+/** The count of changes, which opens the list of them. Easy to hit, although it takes no more room than text. */
+export function ReviewLink({ onClick, short, children }: { onClick: () => void; /** For a phone. */ short?: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
   return (
-    <button type="button" aria-haspopup="dialog" onClick={onClick} className="text-left text-sky-300 underline decoration-sky-500/60 underline-offset-2 hover:text-sky-200">
-      {children}
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      onClick={onClick}
+      className="-mx-1.5 -my-2.5 inline-flex items-center gap-1 rounded-lg px-1.5 py-2.5 text-left text-sky-300 underline decoration-sky-500/60 underline-offset-2 hover:bg-sky-500/10 hover:text-sky-200 active:bg-sky-500/20"
+    >
+      {short !== undefined && <span className="sm:hidden">{short}</span>}
+      <span className={short !== undefined ? 'max-sm:hidden' : undefined}>{children}</span>
+      <ChevronRight className="h-3.5 w-3.5 shrink-0 max-sm:hidden" aria-hidden="true" />
     </button>
   );
 }

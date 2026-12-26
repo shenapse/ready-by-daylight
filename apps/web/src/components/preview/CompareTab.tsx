@@ -30,6 +30,7 @@ import { ColorBadge } from '../ColorBadge';
 import { EntityIcon } from '../EntityIcon';
 import { Badge, Button, buttonClass, Notice, Panel } from '../ui';
 import { usePreview } from './context';
+import { useKept } from './memory';
 import { categoryLabel, ComboChips, comboLabel, EntityChip, KillerSelect, Segmented, useLimitLabel } from './parts';
 
 export interface CompareTabProps {
@@ -42,8 +43,8 @@ export function CompareTab({ selection, onSelection }: CompareTabProps): React.J
   const { t, locale } = useI18n();
   const { showToast } = useApp();
   const { ruleset, gameLocale } = usePreview();
-  const [display, setDisplay] = useState<'list' | 'text'>('list');
-  const [view, setView] = useState<'pairs' | 'patterns'>('pairs');
+  const [display, setDisplay] = useKept<'list' | 'text'>('compare:display', 'list');
+  const [view, setView] = useKept<'pairs' | 'patterns'>('compare:view', 'pairs');
   const { base, targets } = selection;
   const comparison = useMemo(
     () => (targets.length > 0 ? compareTargets(ruleset, base, targets) : null),

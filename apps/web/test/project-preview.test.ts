@@ -63,6 +63,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: unknown }) => children ?? null,
   useNavigate: () => () => undefined,
   useParams: () => ({}),
+  useRouter: () => null,
   useSearch: () => ({}),
 }));
 
@@ -88,6 +89,10 @@ describe('the address of the preview', () => {
       killer: 'the_nurse',
       section: 'maps',
       group: 's-tier',
+      generalSection: 'offerings',
+      groupSection: 'exceptions',
+      poolSection: 'addons',
+      filter: 'offerings',
       category: 'maps',
       entity: 'dead_hard',
     };
@@ -120,19 +125,25 @@ describe('the address of the preview', () => {
     const moves: unknown[] = [];
     const compared: CompareTarget[] = [];
     const to = previewNavigation(
-      (next, options) => moves.push([next, options.replace]),
+      (next, options) => {
+        moves.push([next, options.replace]);
+        // The editor scrolls by itself: the router would show the top of the site.
+        expect(options.resetScroll).toBe(false);
+      },
       (target) => compared.push(target),
     );
     to.tab('overview');
     to.tab('pool');
     to.killer('the_nurse');
     to.select({ section: 'maps' });
+    to.open({ mode: 'player' });
     to.compareFrom(GENERAL_ONLY);
     expect(moves).toEqual([
       [{ tab: undefined }, false],
       [{ tab: 'pool' }, false],
       [{ tab: 'killers', killer: 'the_nurse' }, false],
       [{ section: 'maps' }, true],
+      [{ mode: 'player' }, false],
       [{ tab: 'compare' }, false],
     ]);
     expect(compared).toEqual([GENERAL_ONLY]);
@@ -345,7 +356,7 @@ const preview = {
 } as unknown as ProjectPreviewResponse;
 const comparison = { snapshot: snapshot(42), diff, review, before: before.ruleset } as unknown as ProjectComparison;
 const nothing = () => undefined;
-const go = { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, select: nothing };
+const go = { tab: nothing, killer: nothing, group: nothing, entity: nothing, compareFrom: nothing, open: nothing, select: nothing };
 
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll("'", '&#x27;');
 const text = (key: string, params?: Record<string, string | number>) => escape(formatMessage('en', key, params));
@@ -458,7 +469,7 @@ describe('the preview page', () => {
     const html = page({ tab: 'killers', killer: 'the_nurse', section: 'survivor' });
     expect(html).toContain('aria-current="page"');
     // The place, the killer and the part of its page: once in the header, once on the button that opens the menu.
-    const trail = [text('studio.place.killers'), name('the_nurse'), text('studio.killers.section.survivor')].map((part) => `>${part}</span>`);
+    const trail = [text('studio.place.killers'), name('the_nurse'), text('studio.section.survivor')].map((part) => `>${part}</span>`);
     for (const part of trail) expect(html.split(part).length).toBeGreaterThan(2);
     const { matchups } = summarizeImpact(diff, before.ruleset, after.ruleset);
     expect(html).toContain(`<span aria-hidden="true">${matchups.length}</span>`);

@@ -1,12 +1,17 @@
 import { getCatalog } from '@rbd/catalog';
 import {
+  classifyPath,
   type CompareTarget,
   type CompiledKiller,
   type CompiledRuleset,
   exclusiveGroupConflicts,
+  type HealthEntry,
+  type HealthItem,
   type HotfixOverlay,
   MAX_COMPARE_TARGETS,
+  type MutationScope,
   POOL_CATEGORIES,
+  type PoolCategory,
   RULE_CATEGORIES,
   type RuleCategory,
   type RuledCategory,
@@ -15,7 +20,9 @@ import {
   type RuleStatus,
   type StatusChange,
 } from '@rbd/core';
-import type { ChangeScope } from './draftChanges';
+import { type ChangeScope, type DraftChange, sameScope } from './draftChanges';
+import { LOOKUP_FILTERS, type LookupFilter } from './lookup';
+import { RULE_VIEWS, type RuleView, ruleViewOf } from './ruleViews';
 import type { CompareBase, ProjectDetail, SnapshotName } from './types';
 
 // The state and derived data of the project preview, without any rendering.
@@ -35,6 +42,43 @@ export type PlaceGroup = (typeof PLACE_GROUPS)[number]['id'];
 export const placeOfChange = ({ scope }: { scope: ChangeScope }): PreviewTab =>
   scope.kind === 'killer' ? 'killers' : scope.kind === 'group' ? 'groups' : scope.kind === 'general' ? 'general' : 'pool';
 
+/** The page of one file. */
+export type SectionPlace = Exclude<ChangeScope, { kind: 'project' }>;
+
+/** The part of a page that shows a change of the draft; `undefined` for one that is elsewhere, or above the parts. */
+export function sectionOfChange({ scope, subject, before, after }: DraftChange, place: SectionPlace): EditorSection | undefined {
+  // Who is in a group is set for the killer, but shown on the group's page as well.
+  if (place.kind === 'group' && subject.kind === 'groups' && before.is === 'groups' && after.is === 'groups') {
+    return before.slugs.includes(place.groupSlug) !== after.slugs.includes(place.groupSlug) ? 'basics' : undefined;
+  }
+  if (!sameScope(scope, place)) return undefined;
+  switch (subject.kind) {
+    case 'group':
+    case 'name':
+    case 'color':
+    case 'exclusive':
+    case 'groups':
+    case 'antiFacecamp':
+      return 'basics';
+    case 'notes':
+      // A killer has them above the parts.
+      return place.kind === 'killer' ? undefined : 'basics';
+    case 'limit':
+      return 'limits';
+    case 'combo':
+      return subject.combo === 'killerCombos' ? 'killer' : 'survivor';
+    case 'poolEntry':
+      return subject.category;
+    case 'entry':
+    case 'list':
+    case 'rarity':
+      return subject.category === 'maps' ? 'maps' : ruleViewOf(subject.category);
+    default:
+      return undefined;
+  }
+}
+export type EditorSection = GeneralSection | KillerSection | GroupSection | PoolCategory;
+
 export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline', 'published'];
 /**
  * Two that exist only in the browser, while editing. `saved`: the saved files a draft started from.
@@ -46,17 +90,14 @@ export const RULED_CATEGORIES: readonly RuledCategory[] = [...RULE_CATEGORIES, '
 /** What the Equipment tab looks up. A power add-on concerns a single killer, whose page has everything on it. */
 export const LOOKUP_CATEGORIES: readonly RuledCategory[] = RULED_CATEGORIES.filter((category) => category !== 'killer_power_addons');
 
-/** The parts of a killer's page. */
-export const KILLER_SECTIONS = ['basics', 'killer', 'survivor', 'maps', 'limits'] as const;
+/** The parts of the pages where rules are set. Offerings belong to neither side: both have theirs in one part. */
+export const GENERAL_SECTIONS = ['basics', ...RULE_VIEWS, 'limits'] as const;
+export type GeneralSection = (typeof GENERAL_SECTIONS)[number];
+export const KILLER_SECTIONS = ['basics', ...RULE_VIEWS, 'maps', 'limits'] as const;
 export type KillerSection = (typeof KILLER_SECTIONS)[number];
-
-/** Whose equipment a category is, which is also how the rules are arranged. */
-export const SIDE_CATEGORIES = {
-  killer: ['killer_perks', 'killer_power_addons', 'killer_offerings'],
-  survivor: ['survivor_perks', 'survivor_items', 'survivor_item_addons', 'survivor_offerings'],
-} as const satisfies Record<string, readonly RuleCategory[]>;
-export type RuleSide = keyof typeof SIDE_CATEGORIES;
-export const RULE_SIDES = ['killer', 'survivor'] as const satisfies readonly RuleSide[];
+export const GROUP_SECTIONS = ['basics', ...RULE_VIEWS, 'limits', 'exceptions'] as const;
+export type GroupSection = (typeof GROUP_SECTIONS)[number];
+export const POOL_SECTIONS: readonly PoolCategory[] = ['killers', 'perks', 'items', 'addons', 'offerings', 'maps'];
 
 const SNAPSHOT_NAMES: readonly SnapshotName[] = ['source', 'good', 'previous_good', 'baseline'];
 
@@ -75,9 +116,16 @@ export interface PreviewSearch {
   /** Defaults to `overview`. */
   tab?: PreviewTab;
   killer?: string;
-  /** Defaults to `basics`. */
+  /** The part of the killer's page. Defaults to `basics`. */
   section?: KillerSection;
   group?: string;
+  /** The parts of the other pages. Each has its own, so that coming back to a page finds it as it was. */
+  generalSection?: GeneralSection;
+  groupSection?: GroupSection;
+  /** Defaults to `killers`. */
+  poolSection?: PoolCategory;
+  /** What the lookup is narrowed to. See `lookupFilterOf`. */
+  filter?: LookupFilter;
   category?: RuledCategory;
   entity?: string;
 }
@@ -100,9 +148,41 @@ export function parsePreviewSearch(search: Record<string, unknown>): PreviewSear
     killer: slug(search.killer),
     section: oneOf(KILLER_SECTIONS, search.section),
     group: slug(search.group),
+    generalSection: oneOf(GENERAL_SECTIONS, search.generalSection),
+    groupSection: oneOf(GROUP_SECTIONS, search.groupSection),
+    poolSection: oneOf(POOL_SECTIONS, search.poolSection),
+    filter: oneOf(LOOKUP_FILTERS, search.filter),
     category: oneOf(RULED_CATEGORIES, search.category),
     entity: slug(search.entity),
   };
+}
+
+/**
+ * Where the author is, as far as it has a scroll position of its own. What other places have selected
+ * is left out: it may change while the author is away.
+ */
+export function authorPlace(search: PreviewSearch): string {
+  const { tab = 'overview' } = search;
+  const { selection, section } = placeParts(search);
+  return [tab, selection, section].join('|');
+}
+
+/** What is open in a place, and which part of it. */
+export function placeParts({ tab, killer, section, group, generalSection, groupSection, poolSection, category, entity }: PreviewSearch): { selection: string; section: string } {
+  switch (tab) {
+    case 'general':
+      return { selection: '', section: generalSection ?? 'basics' };
+    case 'killers':
+      return { selection: killer ?? '', section: section ?? 'basics' };
+    case 'groups':
+      return { selection: group ?? '', section: groupSection ?? 'basics' };
+    case 'pool':
+      return { selection: '', section: poolSection ?? 'killers' };
+    case 'equipment':
+      return { selection: entity === undefined ? '' : `${category ?? ''}:${entity}`, section: '' };
+    default:
+      return { selection: '', section: '' };
+  }
 }
 
 /** Where everything about one entity is. */
@@ -111,6 +191,139 @@ export function entityPlace(category: RuledCategory, entity: string): Partial<Pr
   return owner === undefined ? { tab: 'equipment', category, entity } : { tab: 'killers', killer: owner, section: 'killer' };
 }
 
+// --- Links to what is edited ----------------------------------------------------
+
+/** Names a file in a key or the value of an option. */
+export const scopeId = (scope: MutationScope): string =>
+  scope.kind === 'general' ? 'general' : scope.kind === 'group' ? `group:${scope.groupSlug}` : `killer:${scope.killerSlug}`;
+
+/** Names the card of one category in one file, which can be folded and linked to. */
+export const ruleCardId = (scope: MutationScope, category: RuledCategory): string => `${scopeId(scope)}:${category}`;
+
+/** Names the card with the combination bans of one file for one side. */
+export const comboCardId = (scope: MutationScope, side: 'killer' | 'survivor'): string =>
+  `combo:${scopeId(scope)}:${side === 'killer' ? 'killerCombos' : 'survivorCombos'}`;
+
+/** Names the head of a killer's page, with whether it can be played and its notes. */
+export const killerHeadId = (killerSlug: string): string => `killer-head:${killerSlug}`;
+
+/** The conditions of the pool, which stand above its parts. */
+export const POOL_CONDITIONS_CARD = 'pool:conditions';
+
+/**
+ * Where a link leads, for `PreviewNavigation.open`. `search` names the whole place, with `undefined` for
+ * what is its default: a card is only found in the place that was asked for.
+ */
+export interface PlaceTarget {
+  search: Partial<PreviewSearch>;
+  card?: string;
+}
+
+const target = (search: Partial<PreviewSearch>, card?: string): PlaceTarget => ({ search: { ...search, mode: undefined }, ...(card !== undefined && { card }) });
+
+type RuleSectionOf = RuleView | 'maps' | 'limits' | undefined;
+
+/** One part of the page of one file with rules. `null` for a file that the ruleset does not have (any more). */
+function scopeTarget(scope: MutationScope, section: RuleSectionOf, card: string | undefined, ruleset: CompiledRuleset): PlaceTarget | null {
+  // Only a killer has maps of its own.
+  const shared = section === 'maps' ? undefined : section;
+  switch (scope.kind) {
+    case 'general':
+      return target({ tab: 'general', generalSection: shared }, card);
+    case 'group':
+      return ruleset.groups.some(({ slug: group }) => group === scope.groupSlug) ? target({ tab: 'groups', group: scope.groupSlug, groupSection: shared }, card) : null;
+    case 'killer':
+      return Object.hasOwn(ruleset.killers, scope.killerSlug) ? target({ tab: 'killers', killer: scope.killerSlug, section }, card) : null;
+  }
+}
+
+const sectionOfCategory = (category: RuledCategory): RuleView | 'maps' => (category === 'maps' ? 'maps' : ruleViewOf(category));
+const poolTarget = (category?: PoolCategory, card?: string) => target({ tab: 'pool', poolSection: category === 'killers' ? undefined : category }, card);
+
+/** Where a change of the draft is edited; `null` when nothing is left to edit there. */
+export function changeTarget({ scope, subject, after }: DraftChange, ruleset: CompiledRuleset): PlaceTarget | null {
+  if (scope.kind === 'project') return poolTarget(undefined, POOL_CONDITIONS_CARD);
+  if (scope.kind === 'pool') {
+    switch (subject.kind) {
+      // The part starts with what is not saved in it, so there is no card to look for.
+      case 'poolEntry':
+        return poolTarget(subject.category);
+      case 'entry':
+      case 'list':
+        return poolTarget('maps');
+      default:
+        return poolTarget(undefined, POOL_CONDITIONS_CARD);
+    }
+  }
+  const to = (section?: RuleSectionOf, card?: string) => scopeTarget(scope, section, card, ruleset);
+  switch (subject.kind) {
+    case 'entry':
+    case 'list':
+    case 'rarity':
+      return to(sectionOfCategory(subject.category), ruleCardId(scope, subject.category));
+    case 'combo': {
+      const side = subject.combo === 'killerCombos' ? 'killer' : 'survivor';
+      return to(side, comboCardId(scope, side));
+    }
+    case 'limit':
+      return to('limits');
+    case 'group':
+      return after.is === 'state' && after.state === 'deleted' ? null : to();
+    case 'status':
+    case 'notes':
+      return to(undefined, scope.kind === 'killer' ? killerHeadId(scope.killerSlug) : undefined);
+    default:
+      return to();
+  }
+}
+
+const POOL_SECTION_OF: Record<RuleCategory, PoolCategory> = {
+  killer_perks: 'perks',
+  survivor_perks: 'perks',
+  survivor_items: 'items',
+  survivor_item_addons: 'addons',
+  killer_power_addons: 'addons',
+  killer_offerings: 'offerings',
+  survivor_offerings: 'offerings',
+};
+
+/** Whether a finding is about the ruleset as a whole rather than a line of a file. */
+export const isNotice = (code: HealthEntry['code']) => code === 'killer_without_rules' || code === 'no_maps_allowed' || code === 'category_empty';
+
+/** Where a notice, which no single file causes, is seen for one of its killers. Cards exist only while `editing`. */
+export function noticeKillerTarget(code: HealthEntry['code'], category: RuleCategory | undefined, killerSlug: string, ruleset: CompiledRuleset, editing: boolean): PlaceTarget | null {
+  const scope: MutationScope = { kind: 'killer', killerSlug };
+  const about = code === 'no_maps_allowed' ? 'maps' : code === 'category_empty' ? category : undefined;
+  return scopeTarget(scope, about && sectionOfCategory(about), about && editing ? ruleCardId(scope, about) : undefined, ruleset);
+}
+
+/** Where a finding is dealt with; `null` when no place is about it, or a notice concerns several killers. */
+export function healthTarget(code: HealthEntry['code'], { scope, category, file, killers }: HealthItem, ruleset: CompiledRuleset, editing: boolean): PlaceTarget | null {
+  const [only] = killers.length === 1 ? killers : [];
+  if (isNotice(code)) return only === undefined ? null : noticeKillerTarget(code, category, only, ruleset, editing);
+  if (scope) {
+    const owner: MutationScope = scope.kind === 'general' ? scope : scope.kind === 'group' ? { kind: 'group', groupSlug: scope.slug } : { kind: 'killer', killerSlug: scope.slug };
+    return scopeTarget(owner, category && sectionOfCategory(category), category && editing ? ruleCardId(owner, category) : undefined, ruleset);
+  }
+  switch (file === undefined ? undefined : classifyPath(file).kind) {
+    case 'pool':
+      return poolTarget(category && POOL_SECTION_OF[category]);
+    case 'manifest':
+      return poolTarget(undefined, editing ? POOL_CONDITIONS_CARD : undefined);
+    case 'assignment':
+      return (
+        (only === undefined ? null : scopeTarget({ kind: 'killer', killerSlug: only }, undefined, undefined, ruleset)) ??
+        target({ tab: 'groups', group: undefined, groupSection: undefined })
+      );
+    default:
+      return null;
+  }
+}
+
+/** Whether a link would change nothing: it leads to where the author is, and asks for no card there. */
+export const leadsNowhere = (search: PreviewSearch, to: PlaceTarget): boolean =>
+  to.card === undefined && search.mode !== 'player' && authorPlace({ ...search, ...to.search }) === authorPlace(search);
+
 export interface TrySearch extends PreviewSearch {
   /** Set while the person is turning the draft into a project; survives the login. */
   save?: 1;
@@ -118,8 +331,8 @@ export interface TrySearch extends PreviewSearch {
 
 /** The same places in the editor for visitors, which has one version and is always editing. */
 export function parseTrySearch(search: Record<string, unknown>): TrySearch {
-  const { mode, tab, killer, section, group, category, entity } = parsePreviewSearch(search);
-  return { mode, tab, killer, section, group, category, entity, save: search.save === 1 || search.save === '1' ? 1 : undefined };
+  const { snapshot: _snapshot, base: _base, edit: _edit, ...places } = parsePreviewSearch(search);
+  return { ...places, save: search.save === 1 || search.save === '1' ? 1 : undefined };
 }
 
 /** The reference to compare with: the chosen one if there is one, else the version that is live. */

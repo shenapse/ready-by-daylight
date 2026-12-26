@@ -3,6 +3,7 @@ import { type AnyRuleset, RULE_CATEGORIES, type RuleCategory, type RuleStatus } 
 import { defaultKillerSlug } from './buildState';
 import type { DraftOperation } from './draftOperations';
 import type { ProjectDraft } from './projectDraft';
+import { findLookupEntry, isOffering } from './lookup';
 import type { PreviewSearch } from './projectPreview';
 import { DEFAULT_RULE_CATEGORY, resolveRuleEntity } from './ruleCategories';
 
@@ -11,6 +12,8 @@ import { DEFAULT_RULE_CATEGORY, resolveRuleEntity } from './ruleCategories';
 /** Whether the General rules themselves ban an entity, whatever a single killer's rules say. */
 export const isGeneralBan = (ruleset: AnyRuleset, category: RuleCategory, slug: string): boolean =>
   ruleset.baseline?.rules[category].banned.includes(slug) ?? false;
+
+const isRuleCategory = (category: string): category is RuleCategory => (RULE_CATEGORIES as readonly string[]).includes(category);
 
 type DraftStep = ProjectDraft['steps'][number];
 
@@ -28,6 +31,36 @@ export function editedEntry(operations: readonly DraftOperation[] = []): EditedE
     if (slugs[0] !== undefined) return { category, slug: slugs[0], ...(scope.kind === 'killer' && { killerSlug: scope.killerSlug }) };
   }
   return null;
+}
+
+/** The category that an operation on one entity is about: whose rules it changed, for an offering. */
+function categoryEdited(operation: DraftOperation, slug: string): RuleCategory | undefined {
+  switch (operation.op) {
+    case 'entityRule':
+      return operation.args.slugs.includes(slug) ? operation.args.category : undefined;
+    case 'ruleException':
+      return operation.args.restriction.slug === slug ? operation.args.category : undefined;
+    case 'reason': {
+      const { entry } = operation.args;
+      return entry.kind === 'entry' && entry.slug === slug && isRuleCategory(entry.category) ? entry.category : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The side whose rules on an offering were edited last. Edits that settle nothing for one side, such as
+ * those of the pool, are passed over.
+ */
+export function editedSide(steps: readonly Pick<DraftStep, 'operations'>[] = [], slug: string): RuleCategory | undefined {
+  for (const { operations = [] } of [...steps].reverse()) {
+    for (const operation of [...operations].reverse()) {
+      const category = categoryEdited(operation, slug);
+      if (category && isOffering(category)) return category;
+    }
+  }
+  return undefined;
 }
 
 /** The newest edit of the draft, and whether the author is still where it was made. */
@@ -59,18 +92,29 @@ export interface PlayerTarget {
   killerSlug: string | null;
   /** The only killer that has it, for a power add-on. */
   owner?: string;
+  /** Both categories of an offering that both sides can use, the killer's first: each has a ruling of its own. */
+  sides?: readonly RuleCategory[];
 }
 
 const generalRules = (projection: AnyRuleset) =>
   projection.visibility.showGeneralRules && projection.general ? projection.baseline?.rules : undefined;
 
-/** What the author is working on: the entity open in the Equipment tab, else the one just edited. */
-export function playerTarget(search: PreviewSearch, projection: AnyRuleset, gameLocale: string, edited: EditedEntry | null = null): PlayerTarget | null {
+/**
+ * What the author is working on: the entity open in the Equipment tab, else the one just edited.
+ * `side` is the one just edited of an offering that is open there; its address names either.
+ */
+export function playerTarget(
+  search: PreviewSearch,
+  projection: AnyRuleset,
+  gameLocale: string,
+  edited: EditedEntry | null = null,
+  side?: RuleCategory,
+): PlayerTarget | null {
   let wanted = edited;
   if (search.tab === 'equipment' && search.entity !== undefined) {
     const open = search.category ?? DEFAULT_RULE_CATEGORY;
     const category = RULE_CATEGORIES.find((option) => option === open);
-    wanted = category ? { category, slug: search.entity } : null;
+    wanted = category ? { category: isOffering(category) && side ? side : category, slug: search.entity } : null;
   }
   const entity = wanted && resolveRuleEntity(wanted.category, wanted.slug);
   if (!wanted || !entity) return null;
@@ -86,7 +130,15 @@ export function playerTarget(search: PreviewSearch, projection: AnyRuleset, game
         ? search.killer
         : defaultKillerSlug(projection));
   if (killerSlug !== null && !Object.hasOwn(projection.killers, killerSlug)) return null;
-  return { category, slug, name: resolveEntityName(entity, gameLocale), killerSlug, ...(owner !== undefined && { owner }) };
+  const sides = isOffering(category) ? findLookupEntry(category, slug)?.categories.filter(isOffering) : undefined;
+  return {
+    category,
+    slug,
+    name: resolveEntityName(entity, gameLocale),
+    killerSlug,
+    ...(owner !== undefined && { owner }),
+    ...(sides && sides.length > 1 && { sides }),
+  };
 }
 
 /** The ruling that one tab of the published page shows; `null` outside the pool. */

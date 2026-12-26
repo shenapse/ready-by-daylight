@@ -4,6 +4,7 @@ import { useI18n } from '../../../i18n';
 import { finalVerdicts } from '../../../lib/entityImpact';
 import { RuleChecks, StatusBadge } from '../../RuleChecks';
 import { usePreview } from '../context';
+import { KeptDetails } from '../memory';
 import { FoldedKillers } from '../parts';
 
 /**
@@ -37,8 +38,8 @@ function useGrounds(): (status: RuleStatus, provenance: RuleProvenance | undefin
   };
 }
 
-/** How one entity ends up once every file has had its say, next to the edits of those files. */
-export function FinalVerdict({ category, slug }: { category: RuledCategory; slug: string }): React.JSX.Element {
+/** How one entity ends up once every file has had its say, next to the edits of those files. `user`: which side has it, where both can. */
+export function FinalVerdict({ category, slug, user }: { category: RuledCategory; slug: string; user?: string }): React.JSX.Element {
   const { t } = useI18n();
   const { ruleset, nameOf, killerName, groupName } = usePreview();
   const grounds = useGrounds();
@@ -49,18 +50,19 @@ export function FinalVerdict({ category, slug }: { category: RuledCategory; slug
   // Builds for no particular killer are only worth a line of their own when they fare otherwise.
   const general = baseline && { ...baseline, said: grounds(baseline.status, baseline.provenance) };
   const repeated = !!general && ruled.length === 1 && ruled[0]!.status === general.status && ruled[0]!.said.join() === general.said.join();
-  const detail = (status: RuleStatus, provenance: RuleProvenance | undefined) =>
+  const detail = (status: RuleStatus, provenance: RuleProvenance | undefined, id: string) =>
     provenance?.checks?.length ? (
-      <details>
+      <KeptDetails id={`verdict:${category}:${slug}:${id}`}>
         <summary className="cursor-pointer py-1 text-slate-400 hover:text-slate-200">{t('studio.edit.verdict.detail')}</summary>
         <div className="pt-1">
           <RuleChecks status={status} provenance={provenance} killerName={killerName} groupName={groupName} />
         </div>
-      </details>
+      </KeptDetails>
     ) : null;
   return (
-    <section aria-label={title} className="space-y-2 rounded-xl border border-sky-500/30 bg-[#0b0f19] p-3 text-xs">
+    <section aria-label={user ? `${title} (${user})` : title} className="space-y-2 rounded-xl border border-sky-500/30 bg-[#0b0f19] p-3 text-xs">
       <p role="status" className="font-bold text-slate-100">
+        {user && <span className="block text-sky-200">{user}</span>}
         {title} — {t('studio.edit.verdict.counts', { allowed: count('allowed'), banned: count('banned') + count('out_of_pool') })}
       </p>
       <ul className="max-h-60 space-y-2 overflow-y-auto">
@@ -69,9 +71,9 @@ export function FinalVerdict({ category, slug }: { category: RuledCategory; slug
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={status} />
               <span className="text-slate-200">{said.join(t('common.listSeparator'))}</span>
-              <FoldedKillers slugs={killers} open={3} />
+              <FoldedKillers slugs={killers} open={3} id={`killers:${category}:${slug}:${killers[0]}`} />
             </div>
-            {detail(status, provenance)}
+            {detail(status, provenance, killers[0]!)}
           </li>
         ))}
       </ul>
@@ -82,7 +84,7 @@ export function FinalVerdict({ category, slug }: { category: RuledCategory; slug
             <StatusBadge status={general.status} />
             <span className="text-slate-200">{general.said.join(t('common.listSeparator'))}</span>
           </div>
-          {detail(general.status, general.provenance)}
+          {detail(general.status, general.provenance, '')}
         </div>
       )}
       {combos > 0 && <p className="text-amber-200">{t('studio.edit.verdict.combos', { count: combos })}</p>}

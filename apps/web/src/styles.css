@@ -100,6 +100,41 @@
     line-height: 1.35;
   }
 
+  /*
+   * The project editor. What the keyboard reaches comes to rest between the fixed parts of the page, below the
+   * parts of a place where these stay in view too. Lists and dialogs that scroll by themselves need no room.
+   */
+  .editor-content {
+    --editor-nav: 0rem;
+
+    &:has([data-section-nav]) {
+      --editor-nav: 5.5rem;
+
+      @media (width >= 48rem) {
+        --editor-nav: 3rem;
+      }
+
+      @variant short {
+        --editor-nav: 0rem;
+      }
+    }
+
+    :is(a, button, input, select, textarea, summary, [tabindex]):not(
+        [data-section-nav] *,
+        .overflow-y-auto *,
+        [role='dialog'] *
+      ) {
+      scroll-margin-block: calc(var(--editor-top) + var(--editor-nav) + 0.5rem) var(--editor-bottom);
+    }
+
+    /* There the parts of a place scroll away with the page. */
+    @variant short {
+      [data-section-nav] * {
+        scroll-margin-block: calc(var(--editor-top) + 0.5rem) var(--editor-bottom);
+      }
+    }
+  }
+
   /* Icon-only view: boxes as small as their icons. */
   .icon-row {
     display: flex;

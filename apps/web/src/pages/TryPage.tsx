@@ -243,7 +243,7 @@ export function TryPage(): React.JSX.Element {
       dirty={dirty}
       stored={stored}
       errors={preview?.sourceSnapshot?.errorCount}
-      onErrors={() => go.select({ tab: 'health', mode: undefined })}
+      onErrors={() => go.open({ tab: 'health', mode: undefined })}
       notice={notice}
       onDismissNotice={dismissNotice}
       onUndo={undo}
@@ -294,13 +294,13 @@ export function TryPage(): React.JSX.Element {
         restored={restored}
         search={search}
         onGo={(next) => {
-          go.select(next);
+          go.open(next);
           setGoal(next);
         }}
         onOpen={(file) => void open(file)}
         onRestart={() => void restart()}
       />
-      <div ref={editor} className="scroll-mt-24 md:scroll-mt-16">
+      <div ref={editor} className="scroll-mt-24 sm:scroll-mt-16">
         <LoadedPreview
           input={{
             project: { ...TRIAL_PROJECT, name },
@@ -322,6 +322,7 @@ export function TryPage(): React.JSX.Element {
           onSelection={setSelection}
           build={build}
           onBuild={setBuild}
+          session={round}
         />
       </div>
       {search.save === 1 && (
