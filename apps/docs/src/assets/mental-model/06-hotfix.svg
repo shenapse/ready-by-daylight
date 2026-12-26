@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 336" role="img" aria-labelledby="t d">
+<title id="t">A hotfix stops the entries it names, and no exception opens it</title>
+<desc id="d">Two entries are checked against killer X, who is in the group s-tier. The general gate is closed for the first entry but carries an exception for killer X, so the entry goes through, and it also passes the group gate and the gate of killer X. The last gate is the hotfix gate, which carries a list naming the first entry and has no exception: the first entry is stopped there. The second entry is not on the list and passes every gate, including the hotfix gate.</desc>
+<defs><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#718096"/></pattern></defs>
+<rect x="26" y="148" width="68" height="64" rx="32" fill="#14b8a6" fill-opacity=".1" stroke="#14b8a6" stroke-width="2.5"/>
+<text x="60" y="138" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">s-tier</text>
+<circle cx="60" cy="180" r="13" fill="#718096"/><text x="60" y="184.5" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="13" font-weight="700" fill="#fff">X</text>
+<path d="M168 130H510" stroke="#8b5cf6" stroke-width="3" stroke-linecap="round" fill="none"/>
+<rect x="141" y="121" width="18" height="18" rx="3" transform="rotate(45 150 130)" fill="#8b5cf6"/>
+<path d="M576 130H668" stroke="#718096" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round" opacity=".6" fill="none"/><circle cx="690" cy="130" r="15" fill="none" stroke="#718096" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round" opacity=".6"/>
+<path d="M168 230H660" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M652 222l9 8-9 8" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="141" y="221" width="18" height="18" rx="3" transform="rotate(45 150 230)" fill="#0ea5e9"/>
+<circle cx="690" cy="230" r="16" fill="#1faa59"/><path d="M682 230.5l5.5 5.5 10-11" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="235" y="80" width="10" height="28" rx="5" fill="#718096"/><rect x="235" y="152" width="10" height="56" rx="5" fill="#718096"/><rect x="235" y="252" width="10" height="28" rx="5" fill="#718096"/>
+<rect x="236" y="105" width="8" height="50" rx="4" fill="none" stroke="#718096" stroke-width="2"/>
+<circle cx="260" cy="100" r="9" fill="#718096"/><text x="260" y="103.6" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10" font-weight="700" fill="#fff">X</text>
+<text x="240" y="318" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">general</text>
+<rect x="335" y="80" width="10" height="28" rx="5" fill="#14b8a6"/><rect x="335" y="152" width="10" height="56" rx="5" fill="#14b8a6"/><rect x="335" y="252" width="10" height="28" rx="5" fill="#14b8a6"/>
+<text x="340" y="318" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">groups</text>
+<rect x="435" y="80" width="10" height="28" rx="5" fill="#718096"/><rect x="435" y="152" width="10" height="56" rx="5" fill="#718096"/><rect x="435" y="252" width="10" height="28" rx="5" fill="#718096"/>
+<circle cx="440" cy="66" r="9" fill="#718096"/><text x="440" y="69.6" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="10" font-weight="700" fill="#fff">X</text>
+<text x="440" y="318" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">killer</text>
+<rect x="553" y="80" width="14" height="128" rx="7" fill="url(#h)" stroke="#718096" stroke-width="2"/>
+<rect x="553" y="252" width="14" height="28" rx="7" fill="url(#h)" stroke="#718096" stroke-width="2"/>
+<rect x="532" y="26" width="56" height="40" rx="8" fill="#1e293b" stroke="#718096" stroke-width="2"/>
+<rect x="553.5" y="39.5" width="13" height="13" rx="2" transform="rotate(45 560 46)" fill="#8b5cf6"/>
+<text x="560" y="318" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">hotfix</text>
+<circle cx="528" cy="130" r="14" fill="#e5484d"/><path d="M523 125l10 10M533 125l-10 10" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+</svg>

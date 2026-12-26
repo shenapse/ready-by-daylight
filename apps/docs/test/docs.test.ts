@@ -98,6 +98,12 @@ describe('plain Markdown', () => {
     expect(page(':::caution[Careful]\nWrite <Group>.\n:::').body).toBe('**Caution: Careful**\n\nWrite <Group>.');
   });
 
+  it('replaces an image with its alternative text', () => {
+    expect(page('Before.\n\n![Two gates.](../../assets/gates.svg)\n\n`![kept](x.svg)`').body).toBe(
+      'Before.\n\nTwo gates.\n\n`![kept](x.svg)`',
+    );
+  });
+
   it('maps links outside code only', () => {
     const source = '[`a`](/a/) `[b](/b/)`\n\n```md\n[c](/c/)\n```\n\n[d]: /d/';
     expect(mapLinks(source, (href) => `X${href}`)).toBe(

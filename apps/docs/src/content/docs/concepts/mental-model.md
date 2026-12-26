@@ -7,6 +7,8 @@ Ready by Daylight resolves every perk, item, add-on, offering, map, combination,
 
 > **Every applicable restriction must pass. A single active ban is enough to prohibit an entry.**
 
+![Two entries go through the six gates in order: catalog, pool, general, groups, killer, hotfix. One passes every gate and is allowed. The other is stopped at a single closed gate and is banned.](../../../assets/mental-model/01-overview.svg)
+
 A missing rule or a later whitelist never lifts an earlier ban. To lift a restriction for a specific killer or group, record an exception (`except`) directly on that restriction.
 
 ## Evaluation pipeline
@@ -26,7 +28,15 @@ Locked Catalog -> Pool -> General -> Every Group of K -> Killer K -> Hotfix
 | **Killer** | `killers/<killer>.yaml` | Additional restrictions, maps, power add-ons, and match flags for killer $K$ alone. Takes no exceptions. |
 | **Hotfix** | Production hotfix overlay | Emergency bans applied on top of the published ruleset. Ordinary exceptions cannot lift a hotfix ban. |
 
+The locked catalog and the pool are boundaries rather than rules. The catalog holds every entry and every killer; the pool is the part of it that the event adopted. Only entries inside the pool go on to the stages that follow.
+
+![The pool is a box inside the catalog box. Entries and killers inside the pool go on to the general, groups, killer and hotfix gates. Entries and killers that are in the catalog but outside the pool go nowhere.](../../../assets/mental-model/02-catalog-pool.svg)
+
 ### Which killer applies?
+
+The entry is what goes through the stages; the killer of the match decides which stages there are. `general.yaml` applies in every match, each group adds one stage that its killers share, and each killer adds a stage of its own. The same entry can therefore be allowed against one killer and banned against another.
+
+![The same entry is checked against three killers. Killer X is in s-tier; killers Y and Z are in a-tier. All three matches share the general gate, Y and Z share the a-tier gate, and each killer has a gate of its own. The entry is stopped by the s-tier gate against X, is allowed against Y, and is stopped by the gate of killer Z against Z.](../../../assets/mental-model/03-killer-gates.svg)
 
 - **Survivor equipment** (perks, items, item add-ons, survivor offerings, survivor combos, team limits) is evaluated against the **killer the survivors face**. Builds checked without a chosen killer use `general.yaml` only.
 - **Killer equipment** (killer perks, power add-ons, killer offerings, killer combos) is evaluated for the **killer being played**.
@@ -42,6 +52,8 @@ Each restriction block in a file answers one question for **its own scope and ca
 | `whitelist` | Passes this check | Banned here |
 | No list | — | Passes this check |
 
+![Three gates, each met by the same two entries. A blacklist that names the second entry stops it and lets the first pass. A whitelist that names the second entry lets it pass and stops the first. A gate with no list lets both pass.](../../../assets/mental-model/04-lists.svg)
+
 - Use a **blacklist** when only a few entries need to be banned. An empty `blacklist: []` restricts nothing.
 - Use a **whitelist** when you want to approve each legal entry explicitly. An empty `whitelist: []` prohibits the entire category and emits an `empty_whitelist` warning.
 - **Whitelists do not override bans.** If `general.yaml` blacklists `adrenaline` and `groups/s-tier.yaml` includes `adrenaline` in a whitelist, `adrenaline` is still banned against S-Tier killers (and the compiler emits a `whitelist_entry_banned` warning). Listing an entry on a whitelist only satisfies *that* whitelist's check.
@@ -50,6 +62,8 @@ Each restriction block in a file answers one question for **its own scope and ca
 ## Exceptions (`except`)
 
 **Record an exception on the restriction it changes.** A reviewer reading a ban can immediately see everyone it affects and every exception to it.
+
+![The general gate is closed for an entry but carries exceptions for killers X and Z. Against X the entry goes through its exception and every later gate, and is allowed. Against Y there is no exception and the entry is stopped at the general gate. Against Z the entry goes through its exception but is stopped by the gate of killer Z.](../../../assets/mental-model/05-exceptions.svg)
 
 | File where the restriction lives | Allowed `except` targets | Notes |
 | --- | --- | --- |
@@ -63,6 +77,12 @@ Key rules for exceptions:
 - **One exception lifts one restriction.** If two independent restrictions prohibit the same perk (for example, `general.yaml` and `groups/s-tier.yaml`), both must be addressed before the perk is allowed. An exception that still leaves another ban in force emits an `ineffective_exception` warning.
 - **Whitelist exceptions** live on the whitelist block itself (`except: [{ slug: ..., killer|group: ... }]`), permitting an unlisted entry for the named target without adding it for everyone else.
 - **Group exceptions follow group membership.** A `group: c-tier` exception applies to every killer in `c-tier`, regardless of what other groups that killer belongs to. Therefore, **adding a killer to a group can allow something** if another restriction has an exception for that group. To keep an entry banned for a stricter group, add the ban in that stricter group's file as well.
+
+## Hotfixes
+
+A hotfix is an emergency list of bans that an organizer applies on top of the published ruleset. It names the entries, killers, or maps to stop, applies in every match, and takes no `except`: an entry that an exception lets through an earlier restriction is still stopped by the hotfix. Entries that the hotfix does not name are unaffected. To lift the ban, withdraw the hotfix. See [Emergency Hotfixes](/guides/workflows/#emergency-hotfixes) for how to apply one.
+
+![Two entries are checked against killer X. The first goes through an exception on the general gate and passes the group gate and the gate of killer X, but the hotfix gate carries a list that names it and stops it. The second entry is not on that list and passes every gate.](../../../assets/mental-model/06-hotfix.svg)
 
 ## Killer groups
 
