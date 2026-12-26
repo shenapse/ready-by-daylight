@@ -157,8 +157,9 @@ the same switches.
 With the development login on, every page of the web app has an account switcher in the bottom left
 corner. Besides the plain roles it offers the owner of a suspended organization, a suspended user, a
 new account and one whose Discord check expired. **Add sample data** there (`POST /api/dev/seed`) adds
-applications, reports, suspensions, a lapsed representative check, drafts and temporary events to
-review (`apps/api/src/dev-seed.ts`). It adds only what is missing, so it can run again.
+applications, reports, suspensions, a lapsed representative check, drafts, temporary events and Build
+Watch watchlists to review (`apps/api/src/dev-seed.ts`). It adds only what is missing, so it can run
+again.
 
 ## Rollout
 

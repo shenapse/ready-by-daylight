@@ -1784,6 +1784,26 @@ describe('dev seed', () => {
     expect((await (await login('applicant', 'suspended-user')).get('/api/auth/me')).user.suspendedAt).toEqual(expect.any(Number));
     expect((await (await login('collaborator')).get('/api/orgs/sample-league')).role).toBe('editor');
 
+    // Build Watch: the applicant plays, the collaborator is a teammate, the league has its own list.
+    const watched = async (client: Client) =>
+      (await client.get('/api/watch/lists')).watchlists.map((w: Json) => [w.name, w.status, w.totalBuilds, w.invalidBuilds]);
+    const player = await login('applicant');
+    expect(await watched(player)).toEqual([
+      ['Fog Squad', 'active', 3, 1],
+      ['Friday updates', 'active', 0, 0],
+      ['Last week', 'target_unavailable', 1, 0],
+    ]);
+    expect(await watched(organizer)).toEqual([['Recommended builds', 'active', 2, 0]]);
+    expect((await watched(await login('collaborator'))).map(([name]: Json) => name)).toEqual(['Fog Squad', 'Recommended builds']);
+    const team = await player.get('/api/watch/lists/dev-watch-team');
+    expect(team).toMatchObject({ members: [{}, {}], invites: [{}], tokens: [{}] });
+    // A check must never call the made-up address of its webhook.
+    expect(team.webhooks).toMatchObject([{ pausedAt: expect.any(Number) }]);
+    // The sample builds break the rules on purpose only, not with content that does not exist.
+    expect(team.builds.flatMap((b: Json) => b.violations.map((v: Json) => v.code)).sort()).toEqual([
+      'item_type_cap_exceeded', 'perk_repetition_exceeded',
+    ]);
+
     // Seeding again brings back only what is gone.
     const cup = personal.projects.find((p: Json) => p.slug === 'weekend-cup');
     await organizer.call('DELETE', `/api/projects/${cup.id}`);

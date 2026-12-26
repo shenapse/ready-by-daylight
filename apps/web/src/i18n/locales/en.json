@@ -335,7 +335,7 @@
   "organizer.devSeedButton": "Seed Sample League Data",
   "dev.switchAccount": "Switch account (development)",
   "dev.seed": "Add sample data",
-  "dev.seedHint": "Adds applications, reports, suspensions, drafts and events. What is already there stays.",
+  "dev.seedHint": "Adds applications, reports, suspensions, drafts, events and watchlists. What is already there stays.",
   "dev.account.none": "Logged out",
   "dev.account.organizer": "Organization owner",
   "dev.account.collaborator": "Collaborator",
