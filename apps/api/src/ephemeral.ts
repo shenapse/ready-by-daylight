@@ -24,6 +24,7 @@ import {
   requireReviewAcknowledged,
 } from './rulesets.js';
 import type { AppContext, Env, EphemeralRulesetRow, ServiceContext, UserRow } from './types.js';
+import { watchTargetChanged } from './watch.js';
 
 export const DAY_MS = 24 * 60 * 60_000;
 /** Formal updates of one event are at least this far apart; hotfixes are not limited by it. */
@@ -456,6 +457,7 @@ async function writeEventRevision(
   await c.env.STORAGE.delete([event.source_bundle_r2_key, event.compiled_ir_r2_key]).catch(
     () => undefined,
   );
+  await watchTargetChanged(c, 'ephemeral_ruleset', event.id);
   return updated;
 }
 

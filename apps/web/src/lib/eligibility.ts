@@ -77,6 +77,15 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'org_suspended',
   'no_hotfix',
   'already_member',
+  'watchlist_limit_exceeded',
+  'build_limit_exceeded',
+  'webhook_limit_exceeded',
+  'member_limit_exceeded',
+  'invite_unavailable',
+  'invalid_webhook_url',
+  'target_unavailable',
+  'build_changed',
+  'evaluation_conflict',
   'internal_error',
 ]);
 

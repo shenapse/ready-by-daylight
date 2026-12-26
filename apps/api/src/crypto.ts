@@ -124,6 +124,71 @@ export async function sha256Hex(input: string | Uint8Array<ArrayBuffer>): Promis
   return toHex(digest);
 }
 
+/** Lowercase hex HMAC-SHA256, for the signatures of outgoing webhooks. */
+export const hmacSha256Hex = async (secret: string, body: string): Promise<string> =>
+  toHex(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), encoder.encode(body))));
+
+// ---------------------------------------------------------------------------
+// Encryption at rest
+// ---------------------------------------------------------------------------
+
+const ENCRYPTION_VERSION = 'v1';
+const IV_BYTES = 12;
+
+/** An AES-256 key derived from the Worker's secret, separate from the key that signs tokens. */
+async function encryptionKey(secret: string) {
+  const material = await crypto.subtle.importKey('raw', encoder.encode(secret), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new Uint8Array(32),
+      info: encoder.encode(`rbd:encryption-at-rest:${ENCRYPTION_VERSION}`),
+    },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+/**
+ * Encrypts text for storage as `v1.<base64url(iv + ciphertext)>`. `context` names the row and column:
+ * the ciphertext decrypts only with the same context, so it cannot be moved to another row.
+ */
+export async function encryptText(plaintext: string, secret: string, context: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: encoder.encode(context) },
+      await encryptionKey(secret),
+      encoder.encode(plaintext),
+    ),
+  );
+  const bytes = new Uint8Array(IV_BYTES + encrypted.length);
+  bytes.set(iv);
+  bytes.set(encrypted, IV_BYTES);
+  return `${ENCRYPTION_VERSION}.${toBase64Url(bytes)}`;
+}
+
+/** `null` when the text was changed, belongs elsewhere, or was encrypted with another secret. */
+export async function decryptText(stored: string, secret: string, context: string): Promise<string | null> {
+  const [version, payload, ...rest] = stored.split('.');
+  if (version !== ENCRYPTION_VERSION || !payload || rest.length > 0) return null;
+  const bytes = decodeBase64(payload);
+  if (!bytes || bytes.length <= IV_BYTES) return null;
+  try {
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: bytes.slice(0, IV_BYTES), additionalData: encoder.encode(context) },
+      await encryptionKey(secret),
+      bytes.slice(IV_BYTES),
+    );
+    return new TextDecoder().decode(plaintext);
+  } catch {
+    return null;
+  }
+}
+
 export { toBase64Url };
 
 /** A URL-safe random token with `byteLength` bytes of entropy. */

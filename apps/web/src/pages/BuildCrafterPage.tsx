@@ -5,14 +5,14 @@ import {
   readBuildSheetFromBlob,
   type BuildSheetComplianceSummary,
 } from '@rbd/sheet';
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { Link, useBlocker, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
   ArrowLeftRight,
   BookOpen,
   CheckCircle2,
   Download,
-  FileImage,
+  Eye,
   Loader2,
   RotateCcw,
   Shield,
@@ -23,10 +23,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { ContextBar } from '../components/ContextBar';
+import { useConfirm } from '../components/ConfirmDialog';
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
+import { DropOverlay } from '../components/DropOverlay';
 import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { EntityIcon } from '../components/EntityIcon';
+import { LoginPrompt } from '../components/LoginPrompt';
 import { LoadoutCard } from '../components/LoadoutCard';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
@@ -34,6 +37,13 @@ import { RulesetPicker } from '../components/RulesetPicker';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
 import { useSlotSwap } from '../components/useSlotSwap';
+import {
+  WatchConflictDialog,
+  WatchFixBar,
+  WatchFixGone,
+  WatchUpdateButton,
+} from '../components/watch/WatchFixBar';
+import { type SavedToWatchlist, WatchLoginDialog, WatchSaveDialog } from '../components/watch/WatchSaveDialog';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
 import {
@@ -91,7 +101,10 @@ import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
 } from '../lib/types';
-import { SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
+import { useFileDrop } from '../lib/useFileDrop';
+import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
+import { buildFromCrafter, cleanTitle, parseTargetPath, sameBuild, watchFixState } from '../lib/watch';
+import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
 const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
   { mode: 'solo_killer', icon: Skull },
@@ -99,11 +112,45 @@ const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
   { mode: 'survivor_squad', icon: Users },
 ];
 
+/** A parameter of the Crafter's address. */
+const useCrafterParam = (name: string): string | null =>
+  useRouterState({
+    select: (s) =>
+      s.location.pathname === '/' || s.location.pathname.startsWith('/e/')
+        ? new URLSearchParams(s.location.searchStr).get(name)
+        : null,
+  });
+
+/**
+ * The Build Crafter, or with `/?watch=<list>&build=<build>` the same page on a watched build. That one
+ * is a separate page with its own state, so the person's own draft is there again afterwards.
+ */
 export function BuildCrafterPage(): React.JSX.Element {
+  const { auth } = useApp();
+  const navigate = useNavigate();
+  const listId = useCrafterParam('watch');
+  const buildId = useCrafterParam('build');
+
+  // Notifications about a whole watchlist name no build.
+  useEffect(() => {
+    if (listId && !buildId) {
+      void navigate({ to: '/watch/$listId', params: { listId }, search: { filter: 'violations' }, replace: true });
+    }
+  }, [listId, buildId, navigate]);
+
+  const watched = useMemo(() => (listId && buildId ? { listId, buildId } : null), [listId, buildId]);
+  const needsLogin = watched !== null && !auth.loading && !auth.authenticated;
+  const fixing = needsLogin ? null : watched;
+  return <Crafter key={fixing ? `${fixing.listId}/${fixing.buildId}` : 'own'} fixing={fixing} needsLogin={needsLogin} />;
+}
+
+function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needsLogin: boolean }): React.JSX.Element {
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const {
+    auth,
     gameLocale,
     sandbox,
     craftTarget,
@@ -145,7 +192,7 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [selection, setSelectionState] = useState<BalancingSelection>({ kind: 'unrestricted' });
   // The ruleset of the last visit, until it is loaded or another one is chosen.
   const [pending, setPending] = useState<SavedSelection | null>(() =>
-    urlTarget || craftTarget ? null : loadSelection(),
+    urlTarget || craftTarget || fixing ? null : loadSelection(),
   );
   // Counts choices, so that a slow answer never replaces a later one.
   const choiceRef = useRef(0);
@@ -153,8 +200,9 @@ export function BuildCrafterPage(): React.JSX.Element {
     choiceRef.current += 1;
     setSelectionState(next);
     setPending(null);
-    saveSelection(toSavedSelection(next));
-  }, []);
+    // The rules of a watched build are not the person's own choice.
+    if (!fixing) saveSelection(toSavedSelection(next));
+  }, [fixing]);
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
@@ -170,7 +218,6 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   // PNG export / drag-drop import state
   const [isExportOpen, setIsExportOpen] = useState(false);
-  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [importBanner, setImportBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -180,8 +227,8 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   // Persist draft in localStorage
   useEffect(() => {
-    saveDraftToStorage({ title, build, roster });
-  }, [title, build, roster]);
+    if (!fixing) saveDraftToStorage({ title, build, roster });
+  }, [fixing, title, build, roster]);
 
   /** The ruleset of the last visit is gone for good, so don't ask for it again. */
   const forgetPending = useCallback(() => {
@@ -335,7 +382,7 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   // Consume craftTarget from Explorer / Sandbox navigation
   useEffect(() => {
-    if (!craftTarget) return;
+    if (!craftTarget || fixing) return;
     if (craftTarget.kind === 'sandbox') {
       setSelection({ kind: 'sandbox' });
       setPublicDetail(null);
@@ -360,7 +407,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       setBuild((current) => setRuleKillerSlug(current, killerSlug));
     }
     clearCraftTarget();
-  }, [craftTarget, clearCraftTarget, loadEventRuleset, loadPublicRuleset]);
+  }, [craftTarget, fixing, clearCraftTarget, loadEventRuleset, loadPublicRuleset]);
 
   // Active compiled/projected ruleset
   const activeRuleset: AnyRuleset | null = useMemo(() => {
@@ -381,10 +428,17 @@ export function BuildCrafterPage(): React.JSX.Element {
     if (chosen) setBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
   }, [activeRuleset]);
 
+  // A watched full match opens as its Survivors, but is checked and saved as a whole.
+  const [isFullSquad, setIsFullSquad] = useState(false);
+  const wholeBuild = useMemo(
+    () => (isFullSquad ? buildFromCrafter(build, roster, true) : build),
+    [build, roster, isFullSquad],
+  );
+
   // Real-time <1ms validation
   const validation = useMemo(
-    () => validateBuild(build, activeRuleset, catalog, { locale: gameLocale }),
-    [build, activeRuleset, catalog, gameLocale],
+    () => validateBuild(wholeBuild, activeRuleset, catalog, { locale: gameLocale }),
+    [wholeBuild, activeRuleset, catalog, gameLocale],
   );
 
   // Select value string for the ruleset dropdown
@@ -445,6 +499,87 @@ export function BuildCrafterPage(): React.JSX.Element {
     gameLocale,
   });
 
+  // A watched build
+  const openLoadout = useCallback(
+    (next: BuildLoadout) => {
+      // Don't mix the previous team into the opened one.
+      const opened = openBuild(normalizeBuild(next), normalizeRoster(null));
+      // Its killer is part of it, whatever the ruleset says.
+      defaultKillerRef.current = null;
+      setBuild(opened.build);
+      setRoster(opened.roster);
+      setActiveSlot(null);
+      setIsExportOpen(false);
+    },
+    [setActiveSlot],
+  );
+  // Without its rules, nobody could tell whether a watched build is fixed.
+  const [rulesFailed, setRulesFailed] = useState(false);
+  const fix = useWatchFix(auth.authenticated ? fixing : null, (watched, details) => {
+    openLoadout(watched.build);
+    setIsFullSquad(watched.build.mode === 'full_squad');
+    setTitle(watched.title);
+    const target = parseTargetPath(details.target.path);
+    if (!target) return;
+    setRulesFailed(false);
+    const loading =
+      target.type === 'ruleset'
+        ? loadPublicRuleset(target.orgSlug, target.rulesetSlug)
+        : loadEventRuleset(target.id);
+    void loading.then((loaded) => setRulesFailed(!loaded));
+  });
+  const mine = fix.base && {
+    title: cleanTitle(title) || fix.base.title,
+    build: buildFromCrafter(build, roster, isFullSquad),
+  };
+  const isDirty =
+    fix.base !== null && mine !== null && (mine.title !== fix.base.title || !sameBuild(mine.build, fix.base.build));
+  const fixState = watchFixState({
+    loading: fix.base === null || (fix.details!.target.available && activeRuleset === null),
+    synced: fix.base !== null && fix.base.externalId !== null,
+    targetAvailable: fix.details?.target.available ?? true,
+    outdated: fix.newer !== null,
+    dirty: isDirty,
+    saved: fix.saved,
+    violationCount: validation.violations.length,
+  });
+  const saveWatched = () => {
+    if (mine) void fix.save(mine);
+  };
+  // Every way out asks first: Exit, links, the header and the browser's Back button.
+  const unsaved = isDirty && !fix.isGone;
+  useBlocker({
+    shouldBlockFn: async ({ current, next }) => {
+      const [from, to] = [current.search as Record<string, unknown>, next.search as Record<string, unknown>];
+      if (!unsaved || (current.pathname === next.pathname && from.watch === to.watch && from.build === to.build)) return false;
+      return !(await confirm({
+        title: t('watch.fix.exitConfirm'),
+        body: t('watch.fix.exitNote'),
+        confirm: t('watch.fix.discard'),
+        danger: true,
+      }));
+    },
+    enableBeforeUnload: () => unsaved,
+  });
+  const exitFix = () => void navigate({ to: '/', search: {} });
+
+  // Saving the build to a watchlist. Visitors log in first and return to the same address.
+  const wantsWatch = useCrafterParam('watchSave') === '1' && !fixing;
+  const [isWatchOpen, setIsWatchOpen] = useState(false);
+  const [watchSaved, setWatchSaved] = useState<SavedToWatchlist | null>(null);
+  const setWantsWatch = useCallback(
+    (wanted: boolean) =>
+      void navigate({ to: '.', search: (previous) => ({ ...previous, watchSave: wanted ? 1 : undefined }), replace: true }),
+    [navigate],
+  );
+  useEffect(() => {
+    if (!wantsWatch || !auth.authenticated) return;
+    setIsWatchOpen(true);
+    setWantsWatch(false);
+  }, [wantsWatch, auth.authenticated, setWantsWatch]);
+
+  const revealBanner = useCallback((element: HTMLDivElement | null) => element?.scrollIntoView({ block: 'nearest' }), []);
+
   const closeExport = useCallback(() => setIsExportOpen(false), []);
 
   // What the export dialog draws, while it is open
@@ -459,7 +594,7 @@ export function BuildCrafterPage(): React.JSX.Element {
           }
         : { status: activeRuleset ? 'compliant' : 'unrestricted', violationCount: 0 };
     return {
-      build,
+      build: wholeBuild,
       title: title.trim() || undefined,
       locale: gameLocale,
       balancing: buildBalancingContext(selection, activeRuleset, gameLocale, t),
@@ -467,7 +602,7 @@ export function BuildCrafterPage(): React.JSX.Element {
       compliance,
       catalog,
     };
-  }, [isExportOpen, build, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
+  }, [isExportOpen, wholeBuild, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
 
   // PNG Import
   const handleImportPngFile = useCallback(
@@ -478,14 +613,24 @@ export function BuildCrafterPage(): React.JSX.Element {
           setImportBanner({ tone: 'error', text: t('crafter.import.noMetadata') });
           return;
         }
-        // Don't mix the previous team into the imported one.
-        const opened = openBuild(normalizeBuild(metadata.build), normalizeRoster(null));
-        // The killer of a shared sheet is part of it, whatever its ruleset says.
-        defaultKillerRef.current = null;
-        setBuild(opened.build);
-        setRoster(opened.roster);
-        setActiveSlot(null);
-        setIsExportOpen(false);
+        // A watched build keeps its mode.
+        const watchedMode = fix.base?.build.mode;
+        if (fixing && watchedMode && metadata.build.mode !== watchedMode) {
+          const text = t('watch.fix.wrongMode', {
+            actual: t(`watch.build.mode.${metadata.build.mode}`),
+            expected: t(`watch.build.mode.${watchedMode}`),
+          });
+          setImportBanner({ tone: 'error', text });
+          showToast(text, 'error');
+          return;
+        }
+        openLoadout(metadata.build);
+        if (fixing) {
+          // Only the loadout: the watchlist decides the rules, and the build keeps its name.
+          setIsFullSquad(metadata.build.mode === 'full_squad');
+          setImportBanner({ tone: 'success', text: t('crafter.import.success') });
+          return;
+        }
         setTitle(metadata.title ?? '');
         setImportBanner({ tone: 'success', text: t('crafter.import.success') });
 
@@ -542,49 +687,11 @@ export function BuildCrafterPage(): React.JSX.Element {
         });
       }
     },
-    [t, sandbox.state?.ruleset, loadPublicRuleset],
+    [t, fixing, fix.base, showToast, openLoadout, sandbox.state?.ruleset, loadPublicRuleset],
   );
 
-  // Global drag-and-drop listener for PNG Build Sheets
-  useEffect(() => {
-    let dragCounter = 0;
-
-    const onDragEnter = (e: DragEvent) => {
-      if (e.dataTransfer?.types?.includes('Files')) {
-        dragCounter += 1;
-        setIsDraggingFile(true);
-      }
-    };
-    const onDragOver = (e: DragEvent) => {
-      if (e.dataTransfer?.types?.includes('Files')) {
-        e.preventDefault();
-      }
-    };
-    const onDragLeave = () => {
-      dragCounter = Math.max(0, dragCounter - 1);
-      if (dragCounter === 0) setIsDraggingFile(false);
-    };
-    const onDrop = (e: DragEvent) => {
-      e.preventDefault();
-      dragCounter = 0;
-      setIsDraggingFile(false);
-      const file = e.dataTransfer?.files?.[0];
-      if (file) {
-        void handleImportPngFile(file);
-      }
-    };
-
-    window.addEventListener('dragenter', onDragEnter);
-    window.addEventListener('dragover', onDragOver);
-    window.addEventListener('dragleave', onDragLeave);
-    window.addEventListener('drop', onDrop);
-    return () => {
-      window.removeEventListener('dragenter', onDragEnter);
-      window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('dragleave', onDragLeave);
-      window.removeEventListener('drop', onDrop);
-    };
-  }, [handleImportPngFile]);
+  // A Build Sheet dropped anywhere
+  const isDraggingFile = useFileDrop(([file]) => void handleImportPngFile(file!), !fixing || fix.base !== null);
 
   const complianceBadge = useMemo(() => {
     if (validation.violations.length > 0) {
@@ -699,18 +806,10 @@ export function BuildCrafterPage(): React.JSX.Element {
 
   return (
     <div className="space-y-5">
-      <OrganizerPromo />
+      {!fixing && <OrganizerPromo />}
 
       {/* Drag-and-drop full-screen overlay */}
-      {isDraggingFile && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-xs">
-          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-sky-500/80 bg-[#111623] px-10 py-8 text-center shadow-2xl">
-            <FileImage className="h-12 w-12 text-sky-300" />
-            <p className="text-lg font-bold text-white">{t('crafter.actions.importPng')}</p>
-            <p className="text-sm text-slate-400">{t('crafter.actions.dropHint')}</p>
-          </div>
-        </div>
-      )}
+      {isDraggingFile && <DropOverlay title={t('crafter.actions.importPng')} hint={t('crafter.actions.dropHint')} />}
 
       {/* What the builds of this visit are made for. The ruleset comes first: it outlives every build. */}
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -764,12 +863,16 @@ export function BuildCrafterPage(): React.JSX.Element {
           recentRulesets={recentRulesets}
           recentEvents={recentEvents}
           onChange={handleRulesetChange}
+          disabled={fixing !== null}
+          hint={t('watch.fix.lockedTarget')}
         />
 
         {selection.kind === 'public' && publicDetail && publicDetail.versions.length > 1 && (
           <select
             aria-label={t('explorer.version')}
             value={selection.versionTag}
+            disabled={fixing !== null}
+            title={fixing ? t('watch.fix.lockedTarget') : undefined}
             onChange={(e) =>
               void loadPublicRuleset(
                 selection.orgSlug,
@@ -777,7 +880,7 @@ export function BuildCrafterPage(): React.JSX.Element {
                 e.target.value,
               )
             }
-            className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none sm:w-28 sm:px-2.5"
+            className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-60 sm:w-28 sm:px-2.5"
           >
             {publicDetail.versions.map((v) => (
               <option key={v.versionTag} value={v.versionTag}>
@@ -838,6 +941,34 @@ export function BuildCrafterPage(): React.JSX.Element {
           <span className="max-sm:hidden">{complianceBadge.label}</span>,
         )}
       </ContextBar>
+
+      {needsLogin && (
+        <Notice title={t('watch.fix.loginTitle')}>
+          <LoginPrompt message={t('watch.fix.loginFirst')} />
+        </Notice>
+      )}
+      {fixing &&
+        (fix.isGone ? (
+          <WatchFixGone />
+        ) : fix.failure || rulesFailed ? (
+          <Notice tone="error">
+            <p>{fix.failure ?? t('crafter.balancing.loadFailed')}</p>
+            <Button onClick={fix.retry}>{t('common.refresh')}</Button>
+          </Notice>
+        ) : (
+          <WatchFixBar
+            listId={fixing.listId}
+            details={fix.details}
+            base={fix.base}
+            newer={fix.newer}
+            state={fixState}
+            violationCount={validation.violations.length}
+            isFullSquad={isFullSquad}
+            busy={fix.busy}
+            onSave={saveWatched}
+            onExit={exitFix}
+          />
+        ))}
 
       {/* Temporary Event Notice Banner */}
       {selection.kind === 'event' && (
@@ -910,8 +1041,11 @@ export function BuildCrafterPage(): React.JSX.Element {
         </div>
       )}
 
-      {/* Main Loadout Area */}
-      <div className={notes ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]' : undefined}>
+      {/* Main Loadout Area. Until a watched build is there, somebody else's draft would be shown. */}
+      <div
+        hidden={fixing !== null && fix.base === null}
+        className={notes ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]' : undefined}
+      >
         {notes && (
           <div className="lg:col-start-2 lg:row-start-1">
             <OrganizerNotes key={`${selectValue}:${opponentSlug ?? ''}`} notes={notes} />
@@ -932,11 +1066,13 @@ export function BuildCrafterPage(): React.JSX.Element {
                     key={mode}
                     type="button"
                     aria-pressed={active}
+                    // A watched build stays what it is; of a full match, either side can be shown.
+                    disabled={fixing !== null && !active && !(isFullSquad && mode !== 'solo_survivor')}
                     onClick={() => {
                       setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
                       setRoster(updateRoster(roster, build));
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition max-sm:flex-col max-sm:gap-1 sm:px-3 ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 max-sm:flex-col max-sm:gap-1 sm:px-3 ${
                       active
                         ? SELECTED_SEGMENT
                         : 'text-slate-400 hover:text-slate-100'
@@ -1050,34 +1186,91 @@ export function BuildCrafterPage(): React.JSX.Element {
           )}
 
           {/* Clearing and exporting act on the build, so they sit at its end, far from each other. */}
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                // The killer is part of what the build is made for, so it stays.
-                const empty = createInitialBuild(
-                  build.mode,
-                  opponentSlug ?? defaultKillerSlug(activeRuleset),
-                );
-                setBuild(
-                  'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
-                );
-                setTitle('');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/50 hover:text-rose-200 sm:text-sm"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>{t('crafter.actions.reset')}</span>
-            </button>
+          <div className="flex items-center justify-between gap-2 max-sm:flex-wrap sm:gap-3">
+            {!fixing && (
+              <button
+                type="button"
+                aria-label={t('crafter.actions.reset')}
+                onClick={() => {
+                  // The killer is part of what the build is made for, so it stays.
+                  const empty = createInitialBuild(
+                    build.mode,
+                    opponentSlug ?? defaultKillerSlug(activeRuleset),
+                  );
+                  setBuild(
+                    'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
+                  );
+                  setTitle('');
+                }}
+                className="mr-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/50 hover:text-rose-200 sm:text-sm"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span className="max-sm:hidden">{t('crafter.actions.reset')}</span>
+              </button>
+            )}
+            {!fixing && (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setWatchSaved(null);
+                  if (auth.authenticated) setIsWatchOpen(true);
+                  else setWantsWatch(true);
+                }}
+                className={`${buttonClass('info')} shrink-0 py-2 sm:text-sm`}
+              >
+                <Eye className="h-4 w-4" />
+                <span>{t('watch.save.action')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsExportOpen(true)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 max-sm:flex-1 sm:text-sm"
+              className={
+                fixing
+                  ? `${buttonClass('plain')} ml-auto justify-center max-sm:py-2`
+                  : 'inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-600 max-sm:flex-1 sm:text-sm'
+              }
             >
               <Download className="h-4 w-4" />
               <span>{t('crafter.actions.exportPng')}</span>
             </button>
+            {fixing && !fix.isGone && (
+              <WatchUpdateButton state={fixState} busy={fix.busy} onSave={saveWatched} listId={fixing.listId} />
+            )}
           </div>
+
+          {watchSaved && (
+            <div
+              // It appears below the button that was just pressed: bring it into view.
+              ref={revealBanner}
+              role="status"
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-sm ${
+                watchSaved.isSilent
+                  ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
+                  : 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+              }`}
+            >
+              <span>
+                {t(watchSaved.isSilent ? 'watch.save.savedSilent' : 'watch.save.saved', { name: watchSaved.name })}{' '}
+                <Link
+                  to="/watch/$listId"
+                  params={{ listId: watchSaved.listId }}
+                  search={watchSaved.isSilent ? { tab: 'notifications' } : {}}
+                  className="font-semibold underline"
+                >
+                  {t(watchSaved.isSilent ? 'watch.nudge.addWebhook' : 'watch.open')}
+                </Link>
+              </span>
+              <button
+                type="button"
+                onClick={() => setWatchSaved(null)}
+                className="text-xs underline opacity-80 hover:opacity-100"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
       {ghost}
@@ -1100,6 +1293,31 @@ export function BuildCrafterPage(): React.JSX.Element {
           sheet={exportSheet}
           title={{ value: title, onChange: setTitle }}
           onClose={closeExport}
+        />
+      )}
+
+      {wantsWatch && !auth.loading && !auth.authenticated && <WatchLoginDialog onClose={() => setWantsWatch(false)} />}
+      {isWatchOpen && (
+        <WatchSaveDialog
+          build={build}
+          title={title}
+          selection={pending ? { kind: 'unrestricted' } : selection}
+          onClose={() => setIsWatchOpen(false)}
+          onSaved={(saved) => {
+            setIsWatchOpen(false);
+            setWatchSaved(saved);
+            showToast(t('watch.save.saved', { name: saved.name }), 'success');
+          }}
+        />
+      )}
+      {fix.conflict && mine && (
+        <WatchConflictDialog
+          theirs={fix.conflict}
+          mine={mine}
+          busy={fix.busy}
+          onKeepEditing={fix.keepEditing}
+          onLoadTheirs={() => fix.loadTheirs()}
+          onOverwrite={() => void fix.overwrite(mine)}
         />
       )}
     </div>

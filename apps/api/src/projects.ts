@@ -519,7 +519,7 @@ export function revokeProjectAccessStatements(
 }
 
 /**
- * Ends what a former member holds or handed out for an organization's projects, so that none of it
+ * Ends what a former member holds or handed out for an organization's projects and watchlists, so that none of it
  * works again if they rejoin. Their personal projects and other organizations are not touched.
  */
 export function revokeMemberAccessStatements(
@@ -547,6 +547,13 @@ export function revokeMemberAccessStatements(
          WHERE ${ofOrg} AND user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(5)})`,
       )
       .bind(orgId, userId, now, byUserId, ...onlyIf.params),
+    db
+      .prepare(
+        `UPDATE watchlist_tokens SET revoked_at = ?3
+         WHERE watchlist_id IN (SELECT id FROM watchlists WHERE org_id = ?1) AND created_by_user_id = ?2
+           AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
+      )
+      .bind(orgId, userId, now, ...onlyIf.params),
   ];
 }
 

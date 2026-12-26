@@ -35,6 +35,7 @@ import type {
   ServiceContext,
   VersionRow,
 } from './types.js';
+import { watchTargetChanged } from './watch.js';
 
 // ---------------------------------------------------------------------------
 // Uploads
@@ -497,6 +498,7 @@ export async function publishVersion(
     throw error;
   }
 
+  await watchTargetChanged(c, 'ruleset', rulesetId);
   return {
     ok: true,
     version: versionJson(version),

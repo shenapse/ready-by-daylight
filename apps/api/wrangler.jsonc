@@ -23,7 +23,7 @@
       "bucket_name": "ready-by-daylight-storage"
     }
   ],
-  // GitHub App sync: webhooks enqueue runs here; the consumer in src/index.ts processes them.
+  // GitHub App sync and Build Watch checks share this queue; the consumer in src/index.ts tells them apart.
   // Create both queues once: `wrangler queues create rbd-github-sync` and
   // `wrangler queues create rbd-github-sync-dlq`. Retries are counted per run in D1 (5 attempts);
   // `max_retries` here only bounds lease contention, and the hourly cron re-sends anything left.

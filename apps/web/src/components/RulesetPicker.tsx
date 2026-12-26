@@ -30,6 +30,9 @@ export interface RulesetPickerProps {
   recentEvents: readonly RecentEventEntry[];
   onChange: (value: string) => void;
   id?: string;
+  disabled?: boolean;
+  /** Why it is disabled. */
+  hint?: string;
 }
 
 /**
@@ -45,6 +48,8 @@ export function RulesetPicker({
   recentEvents,
   onChange,
   id,
+  disabled = false,
+  hint,
 }: RulesetPickerProps): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale, publicRulesets, publicOrgs } = useApp();
@@ -64,7 +69,9 @@ export function RulesetPicker({
       if (!panelRef.current?.contains(target) && !buttonRef.current?.contains(target)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // A dialog around the picker stays open.
+      event.preventDefault();
       setOpen(false);
       buttonRef.current?.focus();
     };
@@ -137,9 +144,10 @@ export function RulesetPicker({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={`${t('explorer.selectRuleset')}: ${label}`}
-        title={label}
+        title={disabled && hint ? hint : label}
+        disabled={disabled}
         onClick={() => setOpen(!open)}
-        className={`flex min-w-0 flex-1 items-center gap-2 rounded-xl border bg-[#0b0f19] px-3 py-2 text-left text-sm font-semibold text-slate-100 transition hover:border-slate-500 focus:border-sky-500 focus:outline-none ${
+        className={`flex min-w-0 flex-1 items-center gap-2 rounded-xl border bg-[#0b0f19] px-3 py-2 text-left text-sm font-semibold text-slate-100 transition hover:border-slate-500 focus:border-sky-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-700/90 ${
           open ? 'border-sky-500' : 'border-slate-700/90'
         }`}
       >

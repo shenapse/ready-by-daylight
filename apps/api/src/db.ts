@@ -168,7 +168,7 @@ export async function upsertUser(
 // Row to JSON
 // ---------------------------------------------------------------------------
 
-const avatarUrl = (user: Pick<UserRow, 'discord_id' | 'discord_avatar'>): string | null =>
+export const avatarUrl = (user: Pick<UserRow, 'discord_id' | 'discord_avatar'>): string | null =>
   user.discord_avatar &&
   `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.discord_avatar}.png`;
 

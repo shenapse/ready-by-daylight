@@ -28,6 +28,15 @@ import {
   type KillerExplanation,
   SandboxError,
 } from '@rbd/mcp';
+import {
+  type CheckBuildsFormat,
+  type CheckBuildsTarget,
+  checkBuilds,
+  checkBuildsExitCode,
+  CheckBuildsError,
+  DEFAULT_API_URL,
+  formatCheckBuildsReport,
+} from './check-builds.js';
 import { runMcpStdioServer } from './mcp.js';
 import { SANDBOX_DEFAULT_PORT, startSandboxServer } from './server.js';
 import { readWorkspaceFromDisk, SandboxWorkspaceManager, writeWorkspaceToDisk } from './workspace.js';
@@ -49,6 +58,21 @@ Inspect
       reviews a first publication. The live version on the server, hotfix included, is what a
       publication (Web upload or GitHub sync) compares with.
 
+Check
+  rbd check-builds <inputs...> <target> [--format text|json|markdown] [--locale <locale>]
+                   [--api-url <url>] [--no-fail-on-invalid]
+      Inputs are PNG Build Sheets, JSON or YAML build files, or folders of them.
+      A JSON or YAML file holds one build or { title?, externalId?, build }, or a list of
+      either (also as { builds: [...] }).
+      <target> is exactly one of:
+        --dir <workspaceDir>          Local rules (--rules is the same)
+        --ruleset <org>/<slug>        Published ruleset; --version <tag> pins a version
+        --event <eventId>             Temporary event
+        --from-sheet                  The latest rules named by each PNG Build Sheet
+      --api-url defaults to $RBD_API_URL, then ${DEFAULT_API_URL}.
+      Exits with 0 if all builds are valid, 1 if any is invalid (unless --no-fail-on-invalid),
+      2 on usage, input or fetch errors.
+
 Share
   rbd export [dir] [--format zip|json|markdown|text] [--out <file>] [--locale <locale>]
       zip is the default and is written to <slug>.zip; other formats go to standard output.
@@ -67,6 +91,8 @@ Run
 export interface CliIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+  /** Replaces the network in tests. */
+  fetch?: typeof fetch;
 }
 
 const processIo: CliIo = {
@@ -209,6 +235,52 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  'check-builds': async (args, io) => {
+    const { values, positionals } = parse(
+      args,
+      [
+        'dir',
+        'rules',
+        'ruleset',
+        'version',
+        'event',
+        'from-sheet!',
+        'api-url',
+        'format',
+        'locale',
+        'fail-on-invalid!',
+        'no-fail-on-invalid!',
+      ],
+      Infinity,
+    );
+    if (positionals.length === 0) throw new UsageError('Missing <inputs...>');
+    const format = values.format ?? 'text';
+    if (!['text', 'json', 'markdown'].includes(format)) {
+      throw new UsageError(`Unknown format: ${format}`);
+    }
+    const target = checkBuildsTarget(values);
+    if (values['fail-on-invalid'] && values['no-fail-on-invalid']) {
+      throw new UsageError('Use either --fail-on-invalid or --no-fail-on-invalid');
+    }
+    try {
+      const report = await checkBuilds({
+        inputs: positionals,
+        target,
+        apiUrl: values['api-url'] ?? (process.env.RBD_API_URL || DEFAULT_API_URL),
+        locale: values.locale,
+        fetch: io.fetch,
+      });
+      io.stdout(formatCheckBuildsReport(report, format as CheckBuildsFormat));
+      return checkBuildsExitCode(report, !values['no-fail-on-invalid']);
+    } catch (error) {
+      io.stderr(`${(error as Error).message}\n`);
+      if (error instanceof CheckBuildsError && error.diagnostics) {
+        printDiagnostics(error.diagnostics, io);
+      }
+      return 2;
+    }
+  },
+
   publish: async (_args, io) => {
     io.stderr(
       'rbd publish was removed together with machine API keys.\n' +
@@ -282,6 +354,40 @@ function parse<const Spec extends OptionSpec>(
   } catch (error) {
     throw new UsageError((error as Error).message);
   }
+}
+
+/** Exactly one way of naming the rules, so that a build is never checked against a guess. */
+function checkBuildsTarget(values: {
+  dir?: string;
+  rules?: string;
+  ruleset?: string;
+  version?: string;
+  event?: string;
+  'from-sheet'?: boolean;
+  'api-url'?: string;
+}): CheckBuildsTarget {
+  const { dir, rules, ruleset, version, event } = values;
+  const given = [dir, rules, ruleset, event, values['from-sheet']].filter((v) => v !== undefined);
+  if (given.length !== 1) {
+    throw new UsageError(
+      `${given.length === 0 ? 'No target ruleset.' : 'Too many targets.'} Give exactly one of --dir, --ruleset, --event or --from-sheet`,
+    );
+  }
+  if (version !== undefined && ruleset === undefined) {
+    throw new UsageError('--version only applies to --ruleset');
+  }
+  const local = dir ?? rules;
+  if (local !== undefined) {
+    if (values['api-url'] !== undefined) throw new UsageError('--api-url does not apply to --dir');
+    return { kind: 'dir', dir: local };
+  }
+  if (ruleset !== undefined) {
+    const [org, slug, ...rest] = ruleset.split('/');
+    if (!org || !slug || rest.length > 0) throw new UsageError('--ruleset takes <org>/<slug>');
+    return { kind: 'ruleset', org, slug, ...(version !== undefined && { version }) };
+  }
+  if (event !== undefined) return { kind: 'event', eventId: event };
+  return { kind: 'from-sheet' };
 }
 
 function required(value: string | undefined, name: string): string {
