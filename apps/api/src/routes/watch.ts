@@ -15,6 +15,7 @@ import {
   publicOrigin,
   rateLimit,
   requireActiveOrg,
+  currentUser,
   requireUser,
 } from '../middleware.js';
 import { findRuleset } from '../rulesets.js';
@@ -1074,7 +1075,35 @@ const listRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   });
 
-const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', rateLimit('watch-accept', 30), async (c) => {
+const inviteRoutes = new Hono<AppEnv>()
+  // What the invite is to, for the person to decide before logging in. The link is the secret, and
+  // it shows no more than the name of the list and who invited.
+  .get('/:token', rateLimit('watch-invite', 30), async (c) => {
+    const user = await currentUser(c);
+    const db = c.env.DB;
+    const invite = await db
+      .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
+      .bind(await sha256Hex(c.req.param('token')))
+      .first<WatchlistInviteRow>();
+    const list = invite && (await findList(db, invite.watchlist_id));
+    if (!invite || !list) throw notFound('Invite');
+    if (user && (await watchAccess(c, list, user))) {
+      throw new ApiError(409, 'already_member', 'You already have access to this watchlist', { watchlistId: list.id });
+    }
+    if (invite.revoked_at !== null || invite.expires_at <= c.var.deps.now() || invite.use_count >= invite.max_uses) {
+      throw new ApiError(410, 'invite_unavailable', 'This invite is no longer usable');
+    }
+    const inviter = await db
+      .prepare('SELECT id, discord_id, discord_username, discord_display_name, discord_avatar FROM users WHERE id = ?')
+      .bind(invite.created_by_user_id)
+      .first<PersonRow>();
+    return c.json({
+      watchlist: { name: list.name },
+      invitedBy: inviter ? personJson(inviter) : null,
+      expiresAt: invite.expires_at,
+    });
+  })
+  .post('/:token/accept', rateLimit('watch-accept', 30), async (c) => {
   const user = await requireUser(c);
   const db = c.env.DB;
   const now = c.var.deps.now();

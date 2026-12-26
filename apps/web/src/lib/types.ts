@@ -978,6 +978,14 @@ export interface WatchInvite {
   createdAt: number;
 }
 
+/** What an invite link shows before the person joins. */
+export interface WatchInvitePreview {
+  watchlist: { name: string };
+  /** Null once the account that made the invite is gone. */
+  invitedBy: WatchPerson | null;
+  expiresAt: number;
+}
+
 export interface WatchlistDetails {
   watchlist: WatchlistBase & { validBuilds: number; uncheckedBuilds: number };
   target: {

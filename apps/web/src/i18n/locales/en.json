@@ -2248,6 +2248,7 @@
   "watch.tokens.pipeline": "Keeping builds in your own system? Choose “Every ruleset update” and run this in your pipeline. The setting is under",
   "watch.tokens.cliSource": "The rbd command is part of the source repository",
   "watch.invite.heading": "Join watchlist",
+  "watch.invite.from": "Invited by {{name}}",
   "watch.invite.about": "A teammate shares their Build Watch with you. You will be able to see the watchlist and add, fix and remove its builds.",
   "watch.invite.loginFirst": "Log in with Discord to join. You return to this page afterwards.",
   "watch.invite.join": "Join watchlist",

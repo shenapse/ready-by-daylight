@@ -2248,6 +2248,7 @@
   "watch.tokens.pipeline": "ビルドを自前のシステムで管理していますか？「ルール更新ごと」を選び、パイプラインで次のコマンドを実行してください。設定場所：",
   "watch.tokens.cliSource": "rbdコマンドはソースリポジトリに含まれています",
   "watch.invite.heading": "監視リストに参加",
+  "watch.invite.from": "{{name}} さんからの招待",
   "watch.invite.about": "チームメイトがビルド監視を共有しています。参加すると、監視リストの閲覧と、ビルドの追加・修正・削除ができます。",
   "watch.invite.loginFirst": "参加するにはDiscordでログインしてください。ログイン後、このページに戻ります。",
   "watch.invite.join": "参加する",
