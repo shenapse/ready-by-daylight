@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router';
 import {
   ArrowLeft,
+  BellRing,
   BookOpen,
   Building2,
   Compass,
@@ -39,6 +40,9 @@ import { OrganizerPage } from './pages/OrganizerPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { ProjectPreviewPage } from './pages/ProjectPreviewPage';
+import { WatchInvitePage } from './pages/WatchInvitePage';
+import { parseWatchlistSearch, WatchlistPage } from './pages/WatchlistPage';
+import { WatchPage } from './pages/WatchPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
 import { TryPage } from './pages/TryPage';
@@ -61,7 +65,7 @@ const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
   th: 'ไทย (TH)',
 };
 
-type NavRoute = '/' | '/rules' | '/workspace' | '/organizer' | '/try' | '/sandbox' | '/admin';
+type NavRoute = '/' | '/rules' | '/watch' | '/workspace' | '/organizer' | '/try' | '/sandbox' | '/admin';
 type NavIcon = React.ComponentType<{ className?: string }>;
 type NavItem =
   | { kind: 'route'; to: NavRoute; label: string; icon: NavIcon }
@@ -114,6 +118,7 @@ function AppShell(): React.JSX.Element {
   const playerNavItems: NavItem[] = [
     { kind: 'route', to: '/', label: t('nav.crafter'), icon: Wrench },
     { kind: 'route', to: '/rules', label: t('nav.explorer'), icon: BookOpen },
+    { kind: 'route', to: '/watch', label: t('nav.watch'), icon: BellRing },
   ];
 
   const authoringDesktopNavItems: NavItem[] = auth.authenticated
@@ -366,6 +371,11 @@ function AppShell(): React.JSX.Element {
   );
 }
 
+/** Asks the Crafter to offer saving its build to a watchlist, as after the login for it. */
+const watchSaveSearch = (search: Record<string, unknown>): { watchSave?: 1 } => ({
+  watchSave: String(search.watchSave) === '1' ? 1 : undefined,
+});
+
 // Code-based @tanstack/react-router route tree
 const rootRoute = createRootRoute({
   component: AppShell,
@@ -376,7 +386,7 @@ const crafterRoute = createRoute({
   path: '/',
   validateSearch: (
     search: Record<string, unknown>,
-  ): { ruleset?: string; v?: string; event?: string } => ({
+  ): { ruleset?: string; v?: string; event?: string; watch?: string; build?: string; watchSave?: 1 } => ({
     ruleset:
       typeof search.ruleset === 'string' && search.ruleset.trim()
         ? search.ruleset.trim()
@@ -384,6 +394,10 @@ const crafterRoute = createRoute({
     v: typeof search.v === 'string' && search.v.trim() ? search.v.trim() : undefined,
     event:
       typeof search.event === 'string' && search.event.trim() ? search.event.trim() : undefined,
+    // The watched build to fix. Notifications link here.
+    watch: typeof search.watch === 'string' && search.watch.trim() ? search.watch.trim() : undefined,
+    build: typeof search.build === 'string' && search.build.trim() ? search.build.trim() : undefined,
+    ...watchSaveSearch(search),
   }),
   component: BuildCrafterPage,
 });
@@ -403,6 +417,7 @@ const eventExplorerRoute = createRoute({
 const eventCrafterRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/e/$eventId/craft',
+  validateSearch: watchSaveSearch,
   component: BuildCrafterPage,
 });
 
@@ -470,6 +485,25 @@ const sharedPreviewRoute = createRoute({
   component: BalancingExplorerPage,
 });
 
+const watchRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/watch',
+  component: WatchPage,
+});
+
+const watchlistRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/watch/$listId',
+  validateSearch: parseWatchlistSearch,
+  component: WatchlistPage,
+});
+
+const watchInviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/watch/invite/$token',
+  component: WatchInvitePage,
+});
+
 const oauthConsentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/oauth/consent',
@@ -507,6 +541,9 @@ const routeTree = rootRoute.addChildren([
   projectRoute,
   projectPreviewRoute,
   sharedPreviewRoute,
+  watchRoute,
+  watchlistRoute,
+  watchInviteRoute,
   oauthConsentRoute,
   adminRoute,
   privacyRoute,

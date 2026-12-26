@@ -14,6 +14,7 @@ import { oauthRoutes, wellKnownRoutes } from './routes/oauth.js';
 import { organizerRoutes } from './routes/organizer.js';
 import { projectRoutes, sharedRoutes } from './routes/projects.js';
 import { publicRoutes } from './routes/public.js';
+import { watchRoutes } from './routes/watch.js';
 import type { AppContext, AppDeps, AppEnv } from './types.js';
 
 /** Larger than the biggest bundle `@rbd/core` accepts, with room for base64 or JSON escaping. */
@@ -23,6 +24,8 @@ const MAX_BODY_BYTES = 12 * 1024 * 1024;
  * exhaust the Worker's memory (GHSA-mrhx-c7xc-m3w5), so the size is limited before parsing.
  */
 const MAX_PUBLIC_BODY_BYTES = 64 * 1024;
+/** Room for a full organization watchlist in one sync request. */
+const MAX_WATCH_BODY_BYTES = 2 * 1024 * 1024;
 const PUBLIC_FORM_PATHS = ['/api/auth/*', '/api/oauth/*', '/api/public/*'];
 
 const limitBody = (maxSize: number) =>
@@ -80,6 +83,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
     if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
   });
   for (const path of PUBLIC_FORM_PATHS) app.use(path, limitBody(MAX_PUBLIC_BODY_BYTES));
+  app.use('/api/watch/*', limitBody(MAX_WATCH_BODY_BYTES));
   app.use('/api/*', limitBody(MAX_BODY_BYTES));
   app.get('/api/health', (c) => c.json({ ok: true }));
   app.route('/api/public', publicRoutes);
@@ -94,6 +98,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/api/shared', sharedRoutes);
   app.route('/api/mcp', mcpRoutes);
   app.route('/api/oauth', oauthRoutes);
+  app.route('/api/watch', watchRoutes);
   app.route('/api', organizerRoutes);
   app.all('/api/*', () => {
     throw notFound('Route');

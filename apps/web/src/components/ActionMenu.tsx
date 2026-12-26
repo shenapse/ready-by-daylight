@@ -11,6 +11,8 @@ export interface ActionMenuItem {
   disabled?: boolean;
   /** Why it is disabled. */
   hint?: string;
+  /** Takes something away. */
+  danger?: boolean;
 }
 
 export interface ActionMenuProps {
@@ -21,7 +23,7 @@ export interface ActionMenuProps {
 }
 
 const ITEM_CLASS =
-  'flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-sm font-medium text-slate-200 hover:bg-slate-800 focus-visible:bg-slate-800';
+  'flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-sm font-medium hover:bg-slate-800 focus-visible:bg-slate-800';
 
 /**
  * A button that opens a list of less common actions, for screens too narrow to show them all. The
@@ -69,10 +71,10 @@ export function ActionMenu({ label, icon: Icon, items, className = '' }: ActionM
           id={listId}
           className="absolute inset-x-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-slate-700 bg-[#0f1420] shadow-2xl shadow-black/80"
         >
-          {items.map(({ key, label: itemLabel, icon: ItemIcon, onSelect, href, disabled, hint }) => (
+          {items.map(({ key, label: itemLabel, icon: ItemIcon, onSelect, href, disabled, hint, danger }) => (
             <li key={key} className="border-b border-slate-800/80 last:border-b-0">
               {href && !disabled ? (
-                <a href={href} download onClick={() => setOpen(false)} className={ITEM_CLASS}>
+                <a href={href} download onClick={() => setOpen(false)} className={`${ITEM_CLASS} text-slate-200`}>
                   <ItemIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   {itemLabel}
                 </a>
@@ -84,7 +86,7 @@ export function ActionMenu({ label, icon: Icon, items, className = '' }: ActionM
                     setOpen(false);
                     onSelect?.();
                   }}
-                  className={`${ITEM_CLASS} disabled:text-slate-400 disabled:hover:bg-transparent`}
+                  className={`${ITEM_CLASS} ${danger ? 'text-rose-200' : 'text-slate-200'} disabled:text-slate-400 disabled:hover:bg-transparent`}
                 >
                   <ItemIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>

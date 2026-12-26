@@ -28,7 +28,8 @@ export function remoteMcpSetup(endpoint: string, token: string, serverName: stri
   };
 }
 
-function CodeBlock({ title, code }: { title: string; code: string }): React.JSX.Element {
+/** Text to copy elsewhere, such as a command or a secret. */
+export function CodeBlock({ title, code }: { title: string; code: string }): React.JSX.Element {
   const { t } = useI18n();
   const { showToast } = useApp();
   return (

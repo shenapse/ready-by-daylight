@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx src/cli.ts serve ../../examples/sample-league --port 4321",
     "build": "tsc -p tsconfig.json --noEmit && esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --tsconfig=tsconfig.bundle.json --banner:js=\"#!/usr/bin/env node\" --outfile=dist/cli.mjs",
+    "test": "vitest run --root ../.. apps/sandbox/",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

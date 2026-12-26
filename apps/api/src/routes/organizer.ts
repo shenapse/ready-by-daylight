@@ -72,6 +72,7 @@ import type {
   UserRow,
   VersionRow,
 } from '../types.js';
+import { watchTargetChanged } from '../watch.js';
 
 const HOUR_MS = 60 * 60_000;
 
@@ -827,6 +828,8 @@ const rulesetRoutes = new Hono<AppEnv>()
         now,
       }),
     ]);
+    // What is visible, or whether the ruleset is archived, may differ now.
+    await watchTargetChanged(c, 'ruleset', ruleset.id);
     return c.json({ ruleset: rulesetModerationJson(updated!.results[0]!, now) });
   })
 

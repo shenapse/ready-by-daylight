@@ -37,6 +37,7 @@ import type {
   UserRow,
   VersionRow,
 } from '../types.js';
+import { watchOrgChanged, watchTargetChanged } from '../watch.js';
 
 const reviewSchema = z
   .object({
@@ -610,6 +611,7 @@ export const adminRoutes = new Hono<AppEnv>()
       metadata: { from: before.moderation_status, to: status, reason },
       now,
     }).run();
+    await watchTargetChanged(c, 'ephemeral_ruleset', eventId);
     return c.json({ event: ephemeralEventAdminJson(updated!, now) });
   })
 
@@ -811,6 +813,7 @@ export const adminRoutes = new Hono<AppEnv>()
       metadata: { orgSlug: org.slug, reason, revokedInvites, pausedGithubLinks },
       now,
     }).run();
+    await watchOrgChanged(c, orgId);
     return c.json({ org: orgAdminJson(org, now), revokedInvites, pausedGithubLinks });
   })
 
@@ -843,6 +846,7 @@ export const adminRoutes = new Hono<AppEnv>()
       metadata: { orgSlug: org.slug, reason },
       now,
     }).run();
+    await watchOrgChanged(c, orgId);
     return c.json({ org: orgAdminJson(org, now) });
   })
 
@@ -921,6 +925,7 @@ export const adminRoutes = new Hono<AppEnv>()
       },
       now,
     }).run();
+    await watchTargetChanged(c, 'ruleset', rulesetId);
     return c.json({ ruleset: rulesetModerationJson(updated!, now) });
   })
 
@@ -972,6 +977,7 @@ export const adminRoutes = new Hono<AppEnv>()
       },
       now,
     }).run();
+    await watchTargetChanged(c, 'ruleset', rulesetId);
     return c.json({ version: versionJson(updated) });
   })
 

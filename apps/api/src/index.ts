@@ -4,8 +4,9 @@ import { purgeInactiveProjects } from './projects.js';
 import { purgeExpiredEphemeralRulesets } from './ephemeral.js';
 import { purgeExpiredOAuthState } from './oauth.js';
 import { drainPendingDeletions } from './storage-gc.js';
-import { handleSyncBatch, recoverGitHubSync, serviceContext } from './github/sync.js';
-import type { Env, GitHubSyncMessage } from './types.js';
+import { handleSyncBatch, recoverGitHubSync, serviceContext, type SyncQueueMessage } from './github/sync.js';
+import type { Env, QueueMessage } from './types.js';
+import { handleWatchBatch, isWatchMessage, sweepWatchlists, type WatchQueueMessage } from './watch.js';
 
 const app = createApp();
 
@@ -29,8 +30,18 @@ export default {
         console.error('GitHub sync recovery failed', error),
       ),
     );
+    // Events that ended by themselves, and Build Watch checks whose message was lost.
+    ctx.waitUntil(
+      sweepWatchlists(serviceContext(env, defaultDeps())).catch((error: unknown) =>
+        console.error('Build Watch sweep failed', error),
+      ),
+    );
   },
-  async queue(batch: MessageBatch<GitHubSyncMessage>, env: Env) {
-    await handleSyncBatch(batch.messages, env, defaultDeps());
+  /** One queue carries both kinds of work, so that Build Watch needs no queue of its own. */
+  async queue(batch: MessageBatch<QueueMessage>, env: Env) {
+    const watch = batch.messages.filter(({ body }) => isWatchMessage(body)) as WatchQueueMessage[];
+    const sync = batch.messages.filter(({ body }) => !isWatchMessage(body)) as SyncQueueMessage[];
+    if (watch.length > 0) await handleWatchBatch(serviceContext(env, defaultDeps()), watch);
+    if (sync.length > 0) await handleSyncBatch(sync, env, defaultDeps());
   },
 };

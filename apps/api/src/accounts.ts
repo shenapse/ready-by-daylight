@@ -9,8 +9,9 @@ export const otherActiveAdmin = (n: number): string =>
 
 /**
  * Deletes a person's account at their own request, with everything that belongs to them alone:
- * profile, server checks, personal projects, temporary events, tokens, grants and memberships. What
- * they published for an organization stays, without their name.
+ * profile, server checks, personal projects, temporary events, personal watchlists, tokens, grants and
+ * memberships. What they published for an organization stays, without their name, and so do the builds
+ * they edited in other people's and organizations' watchlists.
  *
  * Refused for organization owners (the organization would lose its owner), for the last active admin,
  * and for suspended accounts, which could otherwise return unsuspended by logging in again.
@@ -84,7 +85,8 @@ export async function deleteAccount(c: ServiceContext, user: UserRow): Promise<v
       `UPDATE audit_logs SET metadata_json = json_remove(metadata_json, '$.username')
        WHERE target_type = 'user' AND target_id = ?1`,
     ),
-    // Everything else that belongs to the person goes with this row.
+    // Everything else that belongs to the person goes with this row. Build Watch: owned watchlists,
+    // memberships and API tokens cascade, and edits elsewhere lose their author (ON DELETE SET NULL).
     db
       .prepare(`DELETE FROM users WHERE id = ?1 AND EXISTS (${deleting.sql(2)}) RETURNING id AS r2_key`)
       .bind(user.id, ...deleting.params),

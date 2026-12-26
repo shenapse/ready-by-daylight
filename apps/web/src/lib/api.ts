@@ -64,6 +64,18 @@ import type {
   RulesetSummaryItem,
   SandboxFileResponse,
   SandboxStateResponse,
+  CreatedWatchToken,
+  WatchBuild,
+  WatchBuildInput,
+  WatchHistoryEntry,
+  WatchInvite,
+  WatchlistDetails,
+  WatchlistListResponse,
+  WatchNotifyMode,
+  WatchTargetInput,
+  WatchTokenAccess,
+  WatchWebhook,
+  WatchWebhookKind,
 } from './types';
 
 export const CLOUDFLARE_TEST_SITE_KEY = '1x00000000000000000000AA';
@@ -91,6 +103,10 @@ export class ApiClientError extends Error {
       nextUpdateAt?: number;
       /** With `source_invalid`: why the repository could not be read. */
       sourceErrorCode?: string;
+      /** With `build_changed`: the build as it is now. */
+      build?: WatchBuild;
+      /** With `already_member` of a watchlist invite. */
+      watchlistId?: string;
     },
   ) {
     super(message);
@@ -102,6 +118,11 @@ export function reviewToAcknowledge(error: unknown): PublicationReview | null {
   return error instanceof ApiClientError && error.code === 'review_acknowledgement_required'
     ? (error.details?.review ?? null)
     : null;
+}
+
+/** The build as somebody else saved it meanwhile, if that is why the server refused. */
+export function buildToReconcile(error: unknown): WatchBuild | null {
+  return error instanceof ApiClientError && error.code === 'build_changed' ? (error.details?.build ?? null) : null;
 }
 
 /** The live hotfix the server wants a decision about, if that is why it refused. */
@@ -161,6 +182,8 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
       hotfix: body.hotfix && typeof body.hotfix === 'object' ? (body.hotfix as HotfixOverlay) : undefined,
       nextUpdateAt: typeof body.nextUpdateAt === 'number' ? body.nextUpdateAt : undefined,
       sourceErrorCode: typeof body.sourceErrorCode === 'string' ? body.sourceErrorCode : undefined,
+      build: body.build && typeof body.build === 'object' ? (body.build as WatchBuild) : undefined,
+      watchlistId: typeof body.watchlistId === 'string' ? body.watchlistId : undefined,
     });
   }
 
@@ -1080,3 +1103,95 @@ export function approveOAuthRequest(payload: {
 export function denyOAuthRequest(request: string): Promise<{ redirectTo: string }> {
   return requestJson('/api/oauth/requests/deny', { method: 'POST', body: JSON.stringify({ request }) });
 }
+
+// ---------------------------------------------------------------------------
+// Build Watch
+// ---------------------------------------------------------------------------
+
+const watchBase = (listId: string) => `/api/watch/lists/${encodeURIComponent(listId)}`;
+const watchBuildBase = (listId: string, buildId: string) => `${watchBase(listId)}/builds/${encodeURIComponent(buildId)}`;
+
+export const listWatchlists = (): Promise<WatchlistListResponse> => requestJson('/api/watch/lists');
+
+export const createWatchlist = (payload: {
+  name: string;
+  /** Leave out for a personal watchlist. */
+  orgSlug?: string;
+  target: WatchTargetInput;
+  notifyMode?: WatchNotifyMode;
+}): Promise<WatchlistDetails> => send('/api/watch/lists', 'POST', payload);
+
+export const getWatchlist = (listId: string): Promise<WatchlistDetails> => requestJson(watchBase(listId));
+
+export const updateWatchlist = (
+  listId: string,
+  payload: { name?: string; notifyMode?: WatchNotifyMode; notifyOnTeamFix?: boolean },
+): Promise<WatchlistDetails> => send(watchBase(listId), 'PATCH', payload);
+
+export const deleteWatchlist = (listId: string): Promise<{ ok: true }> => send(watchBase(listId), 'DELETE');
+
+/** Checks every build again now. This also happens by itself after every update of the target. */
+export const evaluateWatchlist = (listId: string): Promise<WatchlistDetails> => send(`${watchBase(listId)}/evaluate`, 'POST');
+
+/** All of them or none. */
+export const addWatchBuilds = async (listId: string, builds: WatchBuildInput[]): Promise<WatchBuild[]> =>
+  (await send<{ builds: WatchBuild[] }>(`${watchBase(listId)}/builds`, 'POST', { builds })).builds;
+
+/** Refused with `409 build_changed` when `expectedRevision` is no longer the current one. */
+export const updateWatchBuild = async (
+  listId: string,
+  buildId: string,
+  payload: Partial<WatchBuildInput> & { expectedRevision: number },
+): Promise<WatchBuild> => (await send<{ build: WatchBuild }>(watchBuildBase(listId, buildId), 'PATCH', payload)).build;
+
+export const deleteWatchBuild = (listId: string, buildId: string, expectedRevision: number): Promise<{ ok: true }> =>
+  send(`${watchBuildBase(listId, buildId)}?expectedRevision=${expectedRevision}`, 'DELETE');
+
+/** Newest first. The server keeps the last 20 revisions. */
+export const getWatchBuildHistory = async (listId: string, buildId: string): Promise<WatchHistoryEntry[]> =>
+  (await requestJson<{ history: WatchHistoryEntry[] }>(`${watchBuildBase(listId, buildId)}/history`)).history;
+
+export const createWatchInvite = (
+  listId: string,
+  payload: { maxUses: number; expiresInHours?: number },
+): Promise<{ inviteToken: string; invite: WatchInvite }> => send(`${watchBase(listId)}/invites`, 'POST', payload);
+
+export const revokeWatchInvite = (listId: string, inviteId: string): Promise<{ ok: true }> =>
+  send(`${watchBase(listId)}/invites/${encodeURIComponent(inviteId)}`, 'DELETE');
+
+export const acceptWatchInvite = (token: string): Promise<{ watchlist: { id: string; name: string } }> =>
+  send(`/api/watch/invites/${encodeURIComponent(token)}/accept`, 'POST');
+
+/** The owner removes a teammate, or a teammate leaves. */
+export const removeWatchMember = (listId: string, userId: string): Promise<{ ok: true }> =>
+  send(`${watchBase(listId)}/members/${encodeURIComponent(userId)}`, 'DELETE');
+
+/** `signingSecret` comes only with an HTTPS webhook, and only this once. */
+export const createWatchWebhook = (
+  listId: string,
+  payload: { kind: WatchWebhookKind; url: string; label?: string },
+): Promise<{ webhook: WatchWebhook; signingSecret?: string }> => send(`${watchBase(listId)}/webhooks`, 'POST', payload);
+
+const watchWebhookBase = (listId: string, webhookId: string) =>
+  `${watchBase(listId)}/webhooks/${encodeURIComponent(webhookId)}`;
+
+/** Enabling a webhook also ends its pause. */
+export const resumeWatchWebhook = (listId: string, webhookId: string): Promise<{ webhook: WatchWebhook }> =>
+  send(watchWebhookBase(listId, webhookId), 'PATCH', { enabled: true });
+
+export const deleteWatchWebhook = (listId: string, webhookId: string): Promise<{ ok: true }> =>
+  send(watchWebhookBase(listId, webhookId), 'DELETE');
+
+export const testWatchWebhook = (
+  listId: string,
+  webhookId: string,
+): Promise<{ ok: boolean; httpStatus: number | null; error: string | null; webhook: WatchWebhook }> =>
+  send(`${watchWebhookBase(listId, webhookId)}/test`, 'POST');
+
+export const createWatchToken = (
+  listId: string,
+  payload: { name: string; access: WatchTokenAccess; expiresInDays: number },
+): Promise<CreatedWatchToken> => send(`${watchBase(listId)}/tokens`, 'POST', payload);
+
+export const revokeWatchToken = (listId: string, tokenId: string): Promise<{ ok: true }> =>
+  send(`${watchBase(listId)}/tokens/${encodeURIComponent(tokenId)}`, 'DELETE');

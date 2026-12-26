@@ -25,6 +25,7 @@ import { ApiError, notFound, readJson } from '../http.js';
 import { requireEligible } from '../eligibility.js';
 import { accountRateLimit, rateLimit, requireUser } from '../middleware.js';
 import type { AppEnv, EphemeralRulesetRow } from '../types.js';
+import { watchTargetChanged } from '../watch.js';
 
 const HOUR_MS = 60 * 60_000;
 
@@ -255,6 +256,8 @@ export const eventRoutes = new Hono<AppEnv>()
       }),
     ]);
 
+    // What is visible, or whether the event has ended, may differ now.
+    await watchTargetChanged(c, 'ephemeral_ruleset', eventId);
     return c.json({ event: ephemeralEventAdminJson(result!.results[0]!, now) });
   })
 

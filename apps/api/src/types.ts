@@ -37,14 +37,27 @@ export interface Env {
   GITHUB_WEBHOOK_SECRET?: string;
   /** Defaults to `<PUBLIC_BASE_URL>/api/github/callback`. */
   GITHUB_OAUTH_REDIRECT_URI?: string;
-  /** Cloudflare Queue that carries sync runs to the consumer in `index.ts`. */
-  GITHUB_SYNC_QUEUE?: Queue<GitHubSyncMessage>;
+  /** Cloudflare Queue to the consumer in `index.ts`: GitHub sync runs and Build Watch checks. */
+  GITHUB_SYNC_QUEUE?: Queue<QueueMessage>;
 }
 
-/** The only message on the sync queue: the run to process. Everything else is read from D1. */
+/** A GitHub sync run to process. Everything else is read from D1. */
 export interface GitHubSyncMessage {
   runId: string;
 }
+
+/**
+ * Build Watch: check every watchlist of a target that changed, or one watchlist. A target's message
+ * is split into one message per watchlist.
+ */
+export type WatchEvaluateMessage = {
+  kind: 'watch_evaluate';
+  /** The site's origin for links in notifications, when `PUBLIC_BASE_URL` is not set. */
+  origin?: string;
+} & ({ targetType: WatchTargetType; targetId: string } | { watchlistId: string });
+
+/** Both kinds share one queue; only Build Watch messages have a `kind`. */
+export type QueueMessage = GitHubSyncMessage | WatchEvaluateMessage;
 
 export type TurnstileVerifier = (
   token: string,
@@ -474,4 +487,136 @@ export interface GitHubRunRow {
   created_at: number;
   updated_at: number;
   finished_at: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// Build Watch
+// ---------------------------------------------------------------------------
+
+export type WatchTargetType = 'ruleset' | 'ephemeral_ruleset';
+export type WatchNotifyMode = 'regression' | 'all_changes' | 'ruleset_updates';
+export type WatchBuildStatus = 'valid' | 'invalid' | 'unchecked';
+export type WatchWebhookKind = 'discord' | 'generic';
+export type WatchTokenAccess = 'read' | 'sync';
+export type WatchEventType =
+  | 'build_regression'
+  | 'build_resolved'
+  | 'ruleset_updated'
+  | 'team_fix'
+  | 'test';
+
+/** Exactly one of `owner_user_id` and `org_id` is set. */
+export interface WatchlistRow {
+  id: string;
+  owner_user_id: string | null;
+  org_id: string | null;
+  name: string;
+  target_type: WatchTargetType;
+  /** `null` for the other target type, or once the target was deleted. */
+  ruleset_id: string | null;
+  ephemeral_ruleset_id: string | null;
+  target_name_json: string;
+  notify_mode: WatchNotifyMode;
+  notify_on_team_fix: number;
+  status: 'active' | 'target_unavailable';
+  status_reason: string | null;
+  last_evaluated_version_key: string | null;
+  last_evaluated_at: number | null;
+  last_evaluation_id: string | null;
+  created_by_user_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WatchlistInviteRow {
+  id: string;
+  watchlist_id: string;
+  token_hash: string;
+  created_by_user_id: string;
+  expires_at: number;
+  max_uses: number;
+  use_count: number;
+  revoked_at: number | null;
+  created_at: number;
+}
+
+export interface WatchlistBuildRow {
+  id: string;
+  watchlist_id: string;
+  title: string;
+  build_json: string;
+  external_id: string | null;
+  external_url: string | null;
+  note: string | null;
+  revision: number;
+  last_status: WatchBuildStatus;
+  last_violation_count: number;
+  last_violations_json: string | null;
+  last_violations_hash: string | null;
+  last_checked_version_key: string | null;
+  last_checked_at: number | null;
+  created_by_user_id: string | null;
+  updated_by_user_id: string | null;
+  updated_by_label: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WatchlistHistoryRow {
+  id: string;
+  watchlist_id: string;
+  build_id: string;
+  revision: number;
+  action: 'created' | 'updated' | 'deleted';
+  title: string;
+  build_json: string;
+  actor_user_id: string | null;
+  actor_label: string | null;
+  created_at: number;
+}
+
+export interface WatchlistWebhookRow {
+  id: string;
+  watchlist_id: string;
+  kind: WatchWebhookKind;
+  label: string;
+  url_encrypted: string;
+  url_masked: string;
+  secret_encrypted: string | null;
+  enabled: number;
+  paused_at: number | null;
+  paused_reason: string | null;
+  consecutive_failures: number;
+  last_delivered_at: number | null;
+  last_status_code: number | null;
+  last_error: string | null;
+  created_by_user_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WatchlistTokenRow {
+  id: string;
+  watchlist_id: string;
+  name: string;
+  access: WatchTokenAccess;
+  token_prefix: string;
+  token_hash: string;
+  created_by_user_id: string;
+  expires_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+  created_at: number;
+}
+
+export interface WatchlistDeliveryRow {
+  id: string;
+  watchlist_id: string;
+  webhook_id: string | null;
+  event_type: WatchEventType;
+  version_key: string | null;
+  status: 'sent' | 'failed';
+  http_status: number | null;
+  error_message: string | null;
+  created_at: number;
 }

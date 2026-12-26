@@ -1,5 +1,7 @@
 import type { LocalizedText } from '@rbd/catalog';
 import type {
+  BuildLoadout,
+  BuildViolation,
   CompiledRuleset,
   HotfixOverlay,
   PublicationReview,
@@ -58,7 +60,9 @@ export type EligibilityCapability =
   | 'org_application'
   | 'org_owner'
   | 'org_manager'
-  | 'org_collaborator';
+  | 'org_collaborator'
+  | 'personal_watchlist'
+  | 'watchlist_member';
 
 export type EligibilityUnmetCode =
   | 'user_suspended'
@@ -100,6 +104,10 @@ export interface EligibilitySummary {
   orgManager: Eligibility;
   orgCollaborator: Eligibility;
   orgCollaboratorPublishing: Eligibility;
+  /** Owning a personal watchlist. */
+  personalWatchlist: Eligibility;
+  /** Joining somebody's personal watchlist, and editing its builds. */
+  watchlistMember: Eligibility;
 }
 
 export interface DiscordVerificationStatus {
@@ -810,4 +818,203 @@ export interface CreatedMcpToken {
   token: string;
   endpoint: string;
   mcpToken: McpTokenItem;
+}
+
+// ---------------------------------------------------------------------------
+// Build Watch
+// ---------------------------------------------------------------------------
+
+export type WatchTargetType = 'ruleset' | 'ephemeral_ruleset';
+export type WatchNotifyMode = 'regression' | 'all_changes' | 'ruleset_updates';
+/** `owner` of a personal watchlist, `manager` as an organization's owner or admin, or `editor`. */
+export type WatchRole = 'owner' | 'manager' | 'editor';
+export type WatchBuildStatus = 'unchecked' | 'valid' | 'invalid';
+export type WatchTargetUnavailableReason =
+  | 'target_deleted'
+  | 'target_hidden'
+  | 'target_archived'
+  | 'target_ended'
+  | 'org_suspended'
+  | 'not_published';
+
+/** What a new watchlist checks its builds against. It cannot be changed later. */
+export type WatchTargetInput =
+  | { type: 'ruleset'; orgSlug: string; rulesetSlug: string }
+  | { type: 'ephemeral_ruleset'; id: string };
+
+export interface WatchLimits {
+  watchlists: number;
+  builds: number;
+  /** Of all personal watchlists together. */
+  totalBuilds: number | null;
+  webhooks: number;
+  members: number | null;
+  tokens: number;
+}
+
+interface WatchlistBase {
+  id: string;
+  name: string;
+  kind: 'personal' | 'org';
+  role: WatchRole;
+  canManage: boolean;
+  org: { id: string; slug: string; name: string } | null;
+  notifyMode: WatchNotifyMode;
+  notifyOnTeamFix: boolean;
+  status: 'active' | 'target_unavailable';
+  statusReason: WatchTargetUnavailableReason | null;
+  lastEvaluatedAt: number | null;
+  totalBuilds: number;
+  invalidBuilds: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WatchlistSummary extends WatchlistBase {
+  target: {
+    type: WatchTargetType;
+    /** `null` once the target is deleted. */
+    id: string | null;
+    /** `null` while a moderator hides the target. */
+    name: LocalizedText | null;
+    /** `/rules/<org>/<ruleset>` or `/e/<event>`; `null` while it cannot be opened. */
+    path: string | null;
+    checkedVersionLabel: string | null;
+  };
+}
+
+export interface WatchlistListResponse {
+  watchlists: WatchlistSummary[];
+  limits: { personal: WatchLimits; org: WatchLimits };
+}
+
+export interface WatchPerson {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+}
+
+/** `null` when the account was deleted. */
+export type WatchActor = { kind: 'user'; user: WatchPerson } | { kind: 'token'; name: string } | null;
+
+export interface WatchBuild {
+  id: string;
+  title: string;
+  build: BuildLoadout;
+  /** Set by the Sync API, which then manages the build. */
+  externalId: string | null;
+  externalUrl: string | null;
+  note: string | null;
+  revision: number;
+  status: WatchBuildStatus;
+  violationCount: number;
+  /** Without provenance, and with names in English. */
+  violations: BuildViolation[];
+  checkedVersionKey: string | null;
+  checkedAt: number | null;
+  updatedBy: WatchActor;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WatchBuildInput {
+  title: string;
+  build: BuildLoadout;
+}
+
+export interface WatchMember extends WatchPerson {
+  role: WatchRole;
+  joinedAt: number;
+}
+
+export type WatchWebhookKind = 'discord' | 'generic';
+
+export interface WatchWebhook {
+  id: string;
+  kind: WatchWebhookKind;
+  label: string;
+  maskedUrl: string;
+  enabled: boolean;
+  pausedAt: number | null;
+  pausedReason: string | null;
+  consecutiveFailures: number;
+  lastDeliveredAt: number | null;
+  lastStatusCode: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WatchDelivery {
+  id: string;
+  webhookId: string | null;
+  eventType: 'build_regression' | 'build_resolved' | 'ruleset_updated' | 'team_fix' | 'test';
+  versionKey: string | null;
+  status: 'sent' | 'failed';
+  httpStatus: number | null;
+  error: string | null;
+  createdAt: number;
+}
+
+export type WatchTokenAccess = 'read' | 'sync';
+
+export interface WatchToken {
+  id: string;
+  name: string;
+  access: WatchTokenAccess;
+  tokenPrefix: string;
+  createdByUserId: string;
+  expiresAt: number;
+  lastUsedAt: number | null;
+  createdAt: number;
+}
+
+export interface WatchInvite {
+  id: string;
+  expiresAt: number;
+  maxUses: number;
+  useCount: number;
+  createdAt: number;
+}
+
+export interface WatchlistDetails {
+  watchlist: WatchlistBase & { validBuilds: number; uncheckedBuilds: number };
+  target: {
+    type: WatchTargetType;
+    id: string | null;
+    available: boolean;
+    reason: WatchTargetUnavailableReason | null;
+    name: LocalizedText | null;
+    path: string | null;
+    versionKey: string | null;
+    versionLabel: string | null;
+    checkedVersionKey: string | null;
+    checkedVersionLabel: string | null;
+  };
+  limits: WatchLimits;
+  builds: WatchBuild[];
+  members: WatchMember[];
+  webhooks: WatchWebhook[];
+  deliveries: WatchDelivery[];
+  /** Empty for editors, as are the invites. */
+  tokens: WatchToken[];
+  invites: WatchInvite[];
+}
+
+export interface WatchHistoryEntry {
+  id: string;
+  revision: number;
+  action: 'created' | 'updated' | 'deleted';
+  title: string;
+  build: BuildLoadout;
+  actor: WatchActor;
+  createdAt: number;
+}
+
+export interface CreatedWatchToken {
+  token: string;
+  /** Such as `https://example.com/api/watch/v1/lists/<id>`. */
+  endpoint: string;
+  apiToken: WatchToken;
 }
