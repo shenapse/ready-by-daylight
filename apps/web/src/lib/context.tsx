@@ -36,6 +36,8 @@ export interface CraftTarget {
   rulesetSlug?: string;
   versionTag?: string;
   eventId?: string;
+  /** The killer the rules were read for, to build for the same one. */
+  killerSlug?: string;
   nonce: number;
 }
 

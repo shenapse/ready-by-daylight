@@ -531,7 +531,7 @@ describe('the preview page', () => {
     expect(html).not.toContain('Secret circle');
     expect(html).not.toContain(text('studio.place.health'));
     expect(html).toContain(text('studio.player.note'));
-    expect(html).toContain(text('explorer.tab.killers'));
+    expect(html).toContain(text('explorer.scope.label'));
   });
 });
 

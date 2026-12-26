@@ -9,7 +9,7 @@ import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
   ArrowLeftRight,
-  Building2,
+  BookOpen,
   CheckCircle2,
   Download,
   FileImage,
@@ -22,6 +22,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
+import { ContextBar } from '../components/ContextBar';
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
 import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
@@ -29,6 +30,7 @@ import { EntityIcon } from '../components/EntityIcon';
 import { LoadoutCard } from '../components/LoadoutCard';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
+import { RulesetPicker } from '../components/RulesetPicker';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
 import { useSlotSwap } from '../components/useSlotSwap';
@@ -68,6 +70,7 @@ import {
   clearPlayer,
   getRuleKillerSlug,
   setPlayerLabel,
+  setRuleKillerSlug,
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
@@ -82,16 +85,11 @@ import {
   type RecentEventEntry,
   type RecentRulesetEntry,
 } from '../lib/recentRulesets';
-import {
-  countRulesetsByStatus,
-  filterPublicRulesets,
-  parseRulesetParam,
-} from '../lib/rulesetFilter';
+import { parseRulesetParam } from '../lib/rulesetFilter';
 import type {
   BalancingSelection,
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
-  RulesetEffectiveStatus,
 } from '../lib/types';
 import { SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
@@ -108,8 +106,6 @@ export function BuildCrafterPage(): React.JSX.Element {
   const {
     gameLocale,
     sandbox,
-    publicRulesets,
-    publicOrgs,
     craftTarget,
     clearCraftTarget,
     showToast,
@@ -162,8 +158,6 @@ export function BuildCrafterPage(): React.JSX.Element {
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
   const [loadingRuleset, setLoadingRuleset] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<RulesetEffectiveStatus>('active');
-  const [orgFilter, setOrgFilter] = useState<string>('');
   const [recentRulesets, setRecentRulesets] = useState<RecentRulesetEntry[]>(() =>
     loadRecentRulesets(),
   );
@@ -339,31 +333,6 @@ export function BuildCrafterPage(): React.JSX.Element {
     }
   }, [pending, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
 
-  const statusCounts = useMemo(
-    () => countRulesetsByStatus(publicRulesets, orgFilter),
-    [publicRulesets, orgFilter],
-  );
-
-  const filteredPublicRulesets = useMemo(
-    () =>
-      filterPublicRulesets(publicRulesets, {
-        status: statusFilter,
-        orgSlug: orgFilter,
-        query: '',
-        locale: gameLocale,
-      }),
-    [publicRulesets, statusFilter, orgFilter, gameLocale],
-  );
-
-  const listedKeys = useMemo(
-    () => new Set(filteredPublicRulesets.map((rs) => `${rs.org.slug}/${rs.slug}`)),
-    [filteredPublicRulesets],
-  );
-  const recentExtraRulesets = useMemo(
-    () => recentRulesets.filter((entry) => !listedKeys.has(`${entry.orgSlug}/${entry.rulesetSlug}`)),
-    [recentRulesets, listedKeys],
-  );
-
   // Consume craftTarget from Explorer / Sandbox navigation
   useEffect(() => {
     if (!craftTarget) return;
@@ -383,6 +352,12 @@ export function BuildCrafterPage(): React.JSX.Element {
         craftTarget.rulesetSlug,
         craftTarget.versionTag,
       );
+    }
+    const { killerSlug } = craftTarget;
+    if (killerSlug) {
+      // Chosen on the rules page, so the ruleset's own opening killer does not replace it.
+      defaultKillerRef.current = null;
+      setBuild((current) => setRuleKillerSlug(current, killerSlug));
     }
     clearCraftTarget();
   }, [craftTarget, clearCraftTarget, loadEventRuleset, loadPublicRuleset]);
@@ -675,6 +650,47 @@ export function BuildCrafterPage(): React.JSX.Element {
       }
     : null;
 
+  const sandboxLabel =
+    sandbox.state?.ruleset &&
+    `⚡ ${t(sandbox.mode === 'demo' ? 'crafter.balancing.demoSandbox' : 'crafter.balancing.sandbox')} — ${
+      resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug
+    }`;
+  const demoLabel = `✨ ${t('crafter.balancing.demo')}`;
+  const selectionLabel = pending
+    ? t('crafter.balancing.pending')
+    : selection.kind === 'unrestricted'
+      ? t('crafter.balancing.unrestricted')
+      : selection.kind === 'sandbox'
+        ? (sandboxLabel ?? '')
+        : selection.kind === 'demo'
+          ? demoLabel
+          : selection.kind === 'event'
+            ? `${t('events.temporaryPrefix')} ${
+                resolveLocalizedText(selection.eventName, gameLocale) || selection.eventId
+              }`
+            : `${selection.orgName} — ${
+                resolveLocalizedText(selection.rulesetName, gameLocale) || selection.rulesetSlug
+              }`;
+
+  // The same ruleset and killer on the rules page. Only published rules have an address there.
+  const scope = opponentSlug ?? 'general';
+  const rulesLink =
+    selection.kind === 'public'
+      ? () =>
+          void navigate({
+            to: '/rules/$orgSlug/$rulesetSlug',
+            params: { orgSlug: selection.orgSlug, rulesetSlug: selection.rulesetSlug },
+            search: { ...(selection.isOutdated ? { v: selection.versionTag } : {}), scope },
+          })
+      : selection.kind === 'event'
+        ? () =>
+            void navigate({
+              to: '/e/$eventId',
+              params: { eventId: selection.eventId },
+              search: { scope },
+            })
+        : null;
+
   const facesKiller = build.mode === 'solo_survivor' || build.mode === 'survivor_squad';
   const killerLabel = t(facesKiller ? 'crafter.context.opponent' : 'crafter.killer.heading');
   const killerName = opponent?.name ?? t('crafter.context.anyKiller');
@@ -698,64 +714,18 @@ export function BuildCrafterPage(): React.JSX.Element {
 
       {/* What the builds of this visit are made for. The ruleset comes first: it outlives every build. */}
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <label
-          htmlFor={rulesetFieldId}
-          className="text-xs font-semibold uppercase tracking-wider text-slate-400"
-        >
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           {t('crafter.balancing.label')}
-        </label>
-        {publicRulesets.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div
-              className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs"
-              role="group"
-              aria-label={t('explorer.filter.statusLabel')}
-            >
-              <button
-                type="button"
-                onClick={() => setStatusFilter('active')}
-                className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
-                  statusFilter === 'active'
-                    ? SELECTED_SEGMENT
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {t('explorer.filter.active', { count: statusCounts.active })}
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('archived')}
-                className={`rounded-md px-1.5 py-0.5 font-semibold transition ${
-                  statusFilter === 'archived'
-                    ? SELECTED_SEGMENT
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {t('explorer.filter.archived', { count: statusCounts.archived })}
-              </button>
-            </div>
-
-            {publicOrgs.length > 1 && (
-              <label className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0b0f19] px-1.5 py-0.5 text-xs text-slate-300">
-                <Building2 className="h-3 w-3 text-slate-400" />
-                <select
-                  aria-label={t('explorer.filter.orgLabel')}
-                  value={orgFilter}
-                  onChange={(e) => setOrgFilter(e.target.value)}
-                  className="max-w-[120px] bg-transparent text-xs font-medium text-slate-200 focus:outline-none"
-                >
-                  <option value="" className="bg-[#0b0f19]">
-                    {t('explorer.filter.allOrgs')}
-                  </option>
-                  {publicOrgs.map((org) => (
-                    <option key={org.slug} value={org.slug} className="bg-[#0b0f19]">
-                      {org.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
+        </span>
+        {rulesLink && (
+          <button
+            type="button"
+            onClick={rulesLink}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>{t('crafter.balancing.viewRules')}</span>
+          </button>
         )}
         {/* Opening a sheet replaces the ruleset and the killer as well, so it belongs up here. */}
         <input
@@ -780,91 +750,21 @@ export function BuildCrafterPage(): React.JSX.Element {
         </button>
       </div>
 
-      {/* Stays in view below the site header, which has a second row on phones: the ruleset, the killer, and whether the build passes. */}
-      <section
-        aria-label={t('crafter.context.label')}
-        className="sticky top-[5.75rem] z-30 flex items-center gap-2 rounded-2xl border border-slate-800/90 bg-[#111623]/95 p-2 shadow-lg shadow-black/40 backdrop-blur-md sm:top-[3.75rem] sm:p-2.5"
-      >
-        <select
+      <ContextBar label={t('crafter.context.label')}>
+        <RulesetPicker
           id={rulesetFieldId}
           value={selectValue}
-          onChange={(e) => handleRulesetChange(e.target.value)}
-          className="min-w-0 flex-1 truncate rounded-xl border border-slate-700/90 bg-[#0b0f19] px-3 py-2 text-sm font-semibold text-slate-100 focus:border-sky-500 focus:outline-none"
-        >
-          {pending && <option value="pending">{t('crafter.balancing.pending')}</option>}
-          <option value="unrestricted">{t('crafter.balancing.unrestricted')}</option>
-          {sandbox.state?.ruleset && (
-            <option value="sandbox">
-              ⚡{' '}
-              {sandbox.mode === 'demo'
-                ? t('crafter.balancing.demoSandbox')
-                : t('crafter.balancing.sandbox')}{' '}
-              — {resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug}
-            </option>
-          )}
-          <option value="demo">✨ {t('crafter.balancing.demo')}</option>
-          {selection.kind === 'public' &&
-            !listedKeys.has(`${selection.orgSlug}/${selection.rulesetSlug}`) &&
-            !recentExtraRulesets.some(
-              (r) =>
-                r.orgSlug === selection.orgSlug &&
-                r.rulesetSlug === selection.rulesetSlug,
-            ) && (
-              <option value={`public:${selection.orgSlug}/${selection.rulesetSlug}`}>
-                {selection.orgName} —{' '}
-                {resolveLocalizedText(selection.rulesetName, gameLocale) ||
-                  selection.rulesetSlug}{' '}
-                ({selection.versionTag})
-              </option>
-            )}
-          {filteredPublicRulesets.length > 0 && (
-            <optgroup
-              label={
-                statusFilter === 'active'
-                  ? t('explorer.filter.groupActive')
-                  : t('explorer.filter.groupArchived')
-              }
-            >
-              {filteredPublicRulesets.map((rs) => (
-                <option key={rs.id} value={`public:${rs.org.slug}/${rs.slug}`}>
-                  {rs.org.name} — {resolveLocalizedText(rs.name, gameLocale) || rs.slug} (
-                  {rs.latestVersionTag})
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {recentExtraRulesets.length > 0 && (
-            <optgroup label={t('explorer.filter.groupRecent')}>
-              {recentExtraRulesets.map((entry) => (
-                <option
-                  key={`${entry.orgSlug}/${entry.rulesetSlug}`}
-                  value={`public:${entry.orgSlug}/${entry.rulesetSlug}`}
-                >
-                  {entry.orgName} —{' '}
-                  {resolveLocalizedText(entry.rulesetName, gameLocale) || entry.rulesetSlug} (
-                  {entry.versionTag})
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {selection.kind === 'event' &&
-            !recentEvents.some((e) => e.eventId === selection.eventId) && (
-              <option value={`event:${selection.eventId}`}>
-                {t('events.temporaryPrefix')}{' '}
-                {resolveLocalizedText(selection.eventName, gameLocale) || selection.eventId}
-              </option>
-            )}
-          {recentEvents.length > 0 && (
-            <optgroup label={t('events.recentGroup')}>
-              {recentEvents.map((entry) => (
-                <option key={entry.eventId} value={`event:${entry.eventId}`}>
-                  {t('events.temporaryPrefix')}{' '}
-                  {resolveLocalizedText(entry.name, gameLocale) || entry.eventId}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
+          label={selectionLabel}
+          leading={[
+            ...(pending ? [{ value: 'pending', label: t('crafter.balancing.pending') }] : []),
+            { value: 'unrestricted', label: t('crafter.balancing.unrestricted') },
+            ...(sandboxLabel ? [{ value: 'sandbox', label: sandboxLabel }] : []),
+            { value: 'demo', label: demoLabel },
+          ]}
+          recentRulesets={recentRulesets}
+          recentEvents={recentEvents}
+          onChange={handleRulesetChange}
+        />
 
         {selection.kind === 'public' && publicDetail && publicDetail.versions.length > 1 && (
           <select
@@ -937,7 +837,7 @@ export function BuildCrafterPage(): React.JSX.Element {
           hasViolations && <span className="sm:hidden">{validation.violations.length}</span>,
           <span className="max-sm:hidden">{complianceBadge.label}</span>,
         )}
-      </section>
+      </ContextBar>
 
       {/* Temporary Event Notice Banner */}
       {selection.kind === 'event' && (

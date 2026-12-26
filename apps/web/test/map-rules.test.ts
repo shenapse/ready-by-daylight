@@ -45,7 +45,7 @@ describe('map rules for participants', () => {
     );
     const View = () => {
       const state = useExplorerState();
-      return createElement(RulesetExplorerView, { state: { ...state, activeTab: 'killers', selectedKillerSlug: 'the_nurse' }, ruleset, changelog: [] });
+      return createElement(RulesetExplorerView, { state: { ...state, scope: { kind: 'killer', slug: 'the_nurse' } }, ruleset, changelog: [] });
     };
     const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(View)));
     for (const key of ['explorer.maps.except', 'explorer.pool.maps']) expect(html).toContain(text(key));

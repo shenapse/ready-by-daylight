@@ -388,9 +388,15 @@ const crafterRoute = createRoute({
   component: BuildCrafterPage,
 });
 
+/** Whose rules a link to the rules page opens on. */
+const scopeSearch = (search: Record<string, unknown>): { scope?: string } => ({
+  scope: typeof search.scope === 'string' && search.scope.trim() ? search.scope.trim() : undefined,
+});
+
 const eventExplorerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/e/$eventId',
+  validateSearch: scopeSearch,
   component: BalancingExplorerPage,
 });
 
@@ -403,14 +409,16 @@ const eventCrafterRoute = createRoute({
 const explorerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/rules',
+  validateSearch: scopeSearch,
   component: BalancingExplorerPage,
 });
 
 const explorerPermalinkRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/rules/$orgSlug/$rulesetSlug',
-  validateSearch: (search: Record<string, unknown>): { v?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { v?: string; scope?: string } => ({
     v: typeof search.v === 'string' && search.v.trim() ? search.v.trim() : undefined,
+    ...scopeSearch(search),
   }),
   component: BalancingExplorerPage,
 });
@@ -458,6 +466,7 @@ const projectPreviewRoute = createRoute({
 const sharedPreviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/preview/$token',
+  validateSearch: scopeSearch,
   component: BalancingExplorerPage,
 });
 
