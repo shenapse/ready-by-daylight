@@ -300,7 +300,15 @@ pnpm rbd serve ./my-league`;
   const claudeStdioCmd = `# Run inside the ready-by-daylight checkout
 claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
   const claudeHttpCmd = `claude mcp add --transport http rbd-sandbox ${sandboxOrigin}/mcp`;
-  const cursorJson = JSON.stringify(
+  const codexStdioCmd = `# Run inside the ready-by-daylight checkout
+codex mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
+  const geminiStdioCmd = `# Run inside the ready-by-daylight checkout
+agy mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing   # Antigravity CLI
+gemini mcp add rbd-local npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing   # Gemini CLI`;
+  const codexHttpCmd = `codex mcp add rbd-sandbox --url ${sandboxOrigin}/mcp`;
+  const geminiHttpCmd = `agy mcp add rbd-sandbox ${sandboxOrigin}/mcp                    # Antigravity CLI
+gemini mcp add --transport http rbd-sandbox ${sandboxOrigin}/mcp   # Gemini CLI`;
+  const jsonConfig = JSON.stringify(
     {
       mcpServers: {
         'rbd-local': {
@@ -352,11 +360,22 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
   );
   // A running `rbd serve` takes edits here: the Studio itself only reviews them.
   const httpMcpBlock = (
-    <CopyCodeBlock
-      title={t('sandbox.mcp.claudeHttp')}
-      code={claudeHttpCmd}
-      onCopied={() => showToast(t('common.copied'), 'success')}
-    />
+    <>
+      {(
+        [
+          ['sandbox.mcp.claudeHttp', claudeHttpCmd],
+          ['sandbox.mcp.codexHttp', codexHttpCmd],
+          ['sandbox.mcp.geminiHttp', geminiHttpCmd],
+        ] as const
+      ).map(([title, code]) => (
+        <CopyCodeBlock
+          key={title}
+          title={t(title)}
+          code={code}
+          onCopied={() => showToast(t('common.copied'), 'success')}
+        />
+      ))}
+    </>
   );
 
   return (
@@ -870,8 +889,18 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           <CopyCodeBlock
+            title={t('sandbox.mcp.codexStdio')}
+            code={codexStdioCmd}
+            onCopied={() => showToast(t('common.copied'), 'success')}
+          />
+          <CopyCodeBlock
+            title={t('sandbox.mcp.geminiStdio')}
+            code={geminiStdioCmd}
+            onCopied={() => showToast(t('common.copied'), 'success')}
+          />
+          <CopyCodeBlock
             title={t('sandbox.mcp.jsonConfig')}
-            code={cursorJson}
+            code={jsonConfig}
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           {isDemo && httpMcpBlock}
