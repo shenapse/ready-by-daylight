@@ -281,7 +281,7 @@ export function OrganizerPage(): React.JSX.Element {
   ) => {
     setDevBusy(true);
     try {
-      await devLogin(persona);
+      await devLogin({ persona });
       await Promise.all([refreshAuth(), refreshHumanStatus()]);
       await refreshPublicRulesets();
       showToast(`Signed in as dev ${persona}.`, 'success');

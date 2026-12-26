@@ -26,6 +26,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { ConfirmProvider } from './components/ConfirmDialog';
+import { DevAccountSwitcher } from './components/DevAccountSwitcher';
 import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
@@ -350,6 +351,8 @@ function AppShell(): React.JSX.Element {
           })}
         </div>
       </nav>
+
+      <DevAccountSwitcher />
 
       {/* Transient Toast */}
       {toast && (
