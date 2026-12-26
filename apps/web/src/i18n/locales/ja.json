@@ -335,7 +335,7 @@
   "organizer.devSeedButton": "サンプル大会データを投入",
   "dev.switchAccount": "アカウント切り替え（開発用）",
   "dev.seed": "サンプルデータを追加",
-  "dev.seedHint": "申請・通報・停止・下書き・イベントを追加します。既存のデータはそのまま残ります。",
+  "dev.seedHint": "申請・通報・停止・下書き・イベント・Build Watch を追加します。既存のデータはそのまま残ります。",
   "dev.account.none": "未ログイン",
   "dev.account.organizer": "団体オーナー",
   "dev.account.collaborator": "共同編集者",

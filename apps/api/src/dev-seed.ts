@@ -8,6 +8,7 @@
 import type { D1PreparedStatement } from '@cloudflare/workers-types';
 import { type BalancingFileMap, createStarterWorkspace } from '@rbd/core';
 import { DAY_MS, evaluateEligibility } from './eligibility.js';
+import { seedWatchlists } from './dev-seed-watch.js';
 import { createEvent } from './ephemeral.js';
 import { ApiError } from './http.js';
 import { findOrg } from './middleware.js';
@@ -297,8 +298,8 @@ export async function seedDevData(c: AppContext): Promise<boolean> {
   }
 
   // Temporary events: running, ended, and hidden by an admin. They leave the organizer one free slot.
-  await ensureEvent(organizer, 'Friday Scrim');
-  await ensureEvent(organizer, 'Last Week Scrim (ended)', (id) =>
+  const activeEventId = await ensureEvent(organizer, 'Friday Scrim');
+  const endedEventId = await ensureEvent(organizer, 'Last Week Scrim (ended)', (id) =>
     db
       .prepare('UPDATE ephemeral_rulesets SET created_at = ?1, updated_at = ?1, ends_at = ?2, purge_at = ?3 WHERE id = ?4')
       .bind(now - 9 * DAY_MS, now - 2 * DAY_MS, now + 12 * DAY_MS, id),
@@ -339,5 +340,13 @@ export async function seedDevData(c: AppContext): Promise<boolean> {
     );
   }
 
-  return added;
+  const addedWatchlists = await seedWatchlists(c, {
+    player: applicant,
+    teammate: collaborator,
+    org: league,
+    rulesetId: ruleset.id,
+    activeEventId,
+    endedEventId,
+  });
+  return added || addedWatchlists;
 }
