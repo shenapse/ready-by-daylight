@@ -35,6 +35,7 @@ export type DiagnosticCode =
   | 'unused_exception'
   | 'category_fully_banned'
   | 'overruled_team_limit'
+  | 'unsatisfiable_requirement'
   | 'unknown_catalog_version'
   | 'catalog_update_available'
   | 'duplicate_group'
@@ -82,6 +83,8 @@ export type RestrictionKind =
   | 'blacklist'
   | 'whitelist'
   | 'rarity'
+  | 'require'
+  | 'perk_repetition'
   | 'combo'
   | 'maps'
   | 'killer_disabled'
@@ -199,9 +202,18 @@ export interface BlacklistEntry {
   except: RuleException[];
 }
 
+export interface RequiredEntry {
+  /** One required entity (`slug`), or two or more candidates (`any_of`). */
+  slugs: string[];
+  /** Minimum survivors (for survivor categories) or equipped slots (for killer categories); >= 1. */
+  count: number;
+  /** Targets only. */
+  except: RuleException[];
+}
+
 /** One authored rule block, as written in a single file. Each scope answers only for itself. */
 export interface RuleBlock {
-  /** `undefined` when the block only bans rarities. */
+  /** `undefined` when the block only bans rarities or requires entries. */
   list?: RuleListKind;
   /** Blacklist entries with their exceptions; empty for whitelists. */
   blacklist: BlacklistEntry[];
@@ -210,18 +222,37 @@ export interface RuleBlock {
   /** Whitelist exceptions: unlisted entities permitted for a killer or group. */
   whitelistExceptions: RuleException[];
   banRarities: RarityBan[];
+  /** Equipment requirements authored in this scope. */
+  require: RequiredEntry[];
+}
+
+export interface PerkRepetitionException extends ExceptionTarget {
+  slug: string;
+  /** Copies allowed for this target (0..4; omitted in YAML defaults to 4). */
+  limit: number;
 }
 
 export interface TeamConstraintValues {
+  maxSurvivors?: number;
+  maxPerksPerSurvivor?: number;
+  maxTotalPerks?: number;
   maxPerkRepetition?: number;
   perkRepetitionOverrides: Record<string, number>;
+  /** Targeted exceptions to perk repetition limits (authored scopes only). */
+  perkRepetitionExceptions?: PerkRepetitionException[];
   itemTypeCaps: Partial<Record<ItemType, number>>;
+}
+
+export interface KillerConstraintValues {
+  maxPerks?: number;
+  maxPowerAddons?: number;
 }
 
 /** Rules authored in one scope file. Absent categories inherit unchanged. */
 export interface ScopeRules {
   notes?: LocalizedText;
   teamConstraints?: TeamConstraintValues;
+  killerConstraints?: KillerConstraintValues;
   rules: Partial<Record<RuleCategory, RuleBlock>>;
   survivorCombos: ComboBan[];
   survivorTeamCombos: ComboBan[];
@@ -250,19 +281,46 @@ export interface ComboRule {
   provenance?: RuleProvenance;
 }
 
-export interface EffectiveTeamConstraints extends TeamConstraintValues {
+/** An equipment requirement in force for a matchup. Requirements lifted by an exception are left out. */
+export interface EffectiveRequirement {
+  /** One required entity, or two or more candidates of which at least `count` must be equipped. */
+  slugs: string[];
+  /** Minimum survivors (for survivor categories) or equipped slots (for killer categories). */
+  count: number;
+  provenance?: RuleProvenance;
+}
+
+export interface EffectiveTeamConstraints extends Omit<TeamConstraintValues, 'perkRepetitionExceptions'> {
+  /** Always resolved; 4 means standard 4-survivor team. */
+  maxSurvivors: number;
+  /** Always resolved; 4 means standard 4 perks per survivor. */
+  maxPerksPerSurvivor: number;
+  /** Always resolved; 16 means unrestricted across 4 survivors. */
+  maxTotalPerks: number;
   /** Always resolved; 4 means unrestricted. */
   maxPerkRepetition: number;
   /** Keyed by YAML path, e.g. `max_perk_repetition` or `item_type_caps.med_kit`. */
   provenance?: Record<string, ConstraintProvenance>;
 }
 
+export interface EffectiveKillerConstraints {
+  /** Always resolved; 4 means unrestricted. */
+  maxPerks: number;
+  /** Always resolved; 2 means unrestricted. */
+  maxPowerAddons: number;
+  /** Keyed by YAML path, e.g. `killer.max_perks` or `killer.max_power_addons`. */
+  provenance?: Record<string, ConstraintProvenance>;
+}
+
 export interface EffectiveScope {
   rules: Record<RuleCategory, EffectiveRules>;
+  /** Keyed by category; categories without requirements are omitted. */
+  requirements?: Partial<Record<RuleCategory, EffectiveRequirement[]>>;
   survivorCombos: ComboRule[];
   survivorTeamCombos: ComboRule[];
   killerCombos: ComboRule[];
   teamConstraints: EffectiveTeamConstraints;
+  killerConstraints: EffectiveKillerConstraints;
 }
 
 export interface CompiledKiller extends EffectiveScope {
@@ -486,7 +544,12 @@ export type BuildViolationCode =
   | 'combo_banned'
   | 'team_combo_banned'
   | 'perk_repetition_exceeded'
-  | 'item_type_cap_exceeded';
+  | 'team_perk_cap_exceeded'
+  | 'item_type_cap_exceeded'
+  | 'killer_required_missing'
+  | 'killer_required_any_missing'
+  | 'survivor_required_missing'
+  | 'survivor_required_any_missing';
 
 export interface BuildViolation {
   code: BuildViolationCode;

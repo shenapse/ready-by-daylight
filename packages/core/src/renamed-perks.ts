@@ -26,6 +26,7 @@ const currentBlock = (block: RuleBlock): RuleBlock => ({
   blacklist: block.blacklist.map((entry) => ({ ...entry, slug: current(entry.slug) })),
   whitelist: block.whitelist.map(current),
   whitelistExceptions: block.whitelistExceptions.map(currentException),
+  require: (block.require ?? []).map((entry) => ({ ...entry, slugs: entry.slugs.map(current) })),
 });
 
 function currentScope<T extends ScopeRules>(scope: T): T {
@@ -45,6 +46,12 @@ function currentScope<T extends ScopeRules>(scope: T): T {
       teamConstraints: {
         ...teamConstraints,
         perkRepetitionOverrides: currentKeys(teamConstraints.perkRepetitionOverrides),
+        ...(teamConstraints.perkRepetitionExceptions && {
+          perkRepetitionExceptions: teamConstraints.perkRepetitionExceptions.map((exc) => ({
+            ...exc,
+            slug: current(exc.slug),
+          })),
+        }),
       },
     }),
   };
@@ -61,20 +68,36 @@ function currentEffectiveScope<T extends EffectiveScope>(scope: T): T {
       ...(provenance && { provenance: currentKeys(provenance) }),
     };
   }
+  const requirements = scope.requirements && { ...scope.requirements };
+  if (requirements) {
+    for (const category of PERK_CATEGORIES) {
+      if (requirements[category]) {
+        requirements[category] = requirements[category]!.map((req) => ({
+          ...req,
+          slugs: req.slugs.map(current),
+        }));
+      }
+    }
+  }
   const { provenance, ...limits } = scope.teamConstraints;
   const currentPath = (path: string) =>
     path.startsWith(CONSTRAINT_PATH) ? CONSTRAINT_PATH + current(path.slice(CONSTRAINT_PATH.length)) : path;
   return {
     ...scope,
     rules,
+    ...(requirements && Object.keys(requirements).length > 0 && { requirements }),
     survivorCombos: currentCombos(scope.survivorCombos),
     survivorTeamCombos: currentCombos(scope.survivorTeamCombos),
     killerCombos: currentCombos(scope.killerCombos),
     teamConstraints: {
       ...limits,
+      maxSurvivors: limits.maxSurvivors ?? 4,
+      maxPerksPerSurvivor: limits.maxPerksPerSurvivor ?? 4,
+      maxTotalPerks: limits.maxTotalPerks ?? 16,
       perkRepetitionOverrides: currentKeys(limits.perkRepetitionOverrides),
       ...(provenance && { provenance: currentKeys(provenance, currentPath) }),
     },
+    killerConstraints: scope.killerConstraints ?? { maxPerks: 4, maxPowerAddons: 2 },
   };
 }
 

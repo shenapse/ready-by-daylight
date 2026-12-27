@@ -4,10 +4,12 @@ import type {
   ComboRule,
   CompiledKiller,
   CompiledRuleset,
+  EffectiveRequirement,
   EffectiveRules,
   EffectiveScope,
   PublicRulesetProjection,
   RestrictionCheck,
+  RuleCategory,
   RuleProvenance,
   ScopeRules,
   VisibilityPolicy,
@@ -60,8 +62,20 @@ export function projectPublicRuleset(
     if (showGroups) return rules;
     const combos = (list: ComboBan[]) =>
       list.map((combo) => ({ ...combo, except: combo.except.filter((e) => e.group === undefined) }));
+    const tc = rules.teamConstraints;
+    const filteredRepExceptions = tc?.perkRepetitionExceptions?.filter((e) => e.group === undefined);
+    const teamConstraints =
+      tc && {
+        ...tc,
+        perkRepetitionExceptions: undefined,
+        ...(filteredRepExceptions?.length && { perkRepetitionExceptions: filteredRepExceptions }),
+      };
+    if (teamConstraints && !teamConstraints.perkRepetitionExceptions) {
+      delete teamConstraints.perkRepetitionExceptions;
+    }
     return {
       ...rules,
+      ...(teamConstraints && { teamConstraints }),
       rules: Object.fromEntries(
         Object.entries(rules.rules).map(([category, block]) => [
           category,
@@ -75,6 +89,10 @@ export function projectPublicRuleset(
             banRarities: block.banRarities.map((ban) => ({
               ...ban,
               except: ban.except.filter((e) => e.group === undefined),
+            })),
+            require: (block.require ?? []).map((req) => ({
+              ...req,
+              except: req.except.filter((e) => e.group === undefined),
             })),
           },
         ]),
@@ -104,25 +122,53 @@ export function projectPublicRuleset(
           .map((rule) => ({ perks: [...rule.perks].sort(compareStrings) }))
           .sort((a, b) => compareStrings(comboKey(a.perks), comboKey(b.perks)));
 
+  const reqs = (rules: EffectiveRequirement[]): EffectiveRequirement[] =>
+    showAllLayers
+      ? rules.map((rule) => ({ slugs: rule.slugs, count: rule.count, provenance: provenance(rule.provenance) }))
+      : rules
+          .map((rule) => ({ slugs: rule.slugs.length > 1 ? [...rule.slugs].sort(compareStrings) : rule.slugs, count: rule.count }))
+          .sort((a, b) => compareStrings(comboKey(a.slugs), comboKey(b.slugs)));
+
+  const constraintProvenance = (sources: Record<string, { layer: RuleProvenance['layer']; file: string; reason?: string }> | undefined) =>
+    showAllLayers && sources && Object.keys(sources).length > 0
+      ? Object.fromEntries(
+          Object.entries(sources).map(([key, { reason, ...rest }]) => [
+            key,
+            visibility.allowDataDownload ? { ...rest, reason } : rest,
+          ]),
+        )
+      : undefined;
+
   const scope = (source: EffectiveScope): EffectiveScope => {
     const { provenance: constraintSources, ...constraints } = source.teamConstraints;
+    const { provenance: killerSources, ...killerLimits } = source.killerConstraints ?? { maxPerks: 4, maxPowerAddons: 2 };
+    const requirements =
+      source.requirements &&
+      (Object.fromEntries(
+        Object.entries(source.requirements)
+          .filter(([, list]) => list && list.length > 0)
+          .map(([cat, list]) => [cat, reqs(list!)]),
+      ) as Partial<Record<RuleCategory, EffectiveRequirement[]>>);
+    const teamProv = constraintProvenance(constraintSources);
+    const killerProv = constraintProvenance(killerSources);
     return {
       rules: Object.fromEntries(
         Object.entries(source.rules).map(([category, rules]) => [category, effectiveRules(rules)]),
       ) as EffectiveScope['rules'],
+      ...(requirements && Object.keys(requirements).length > 0 && { requirements }),
       survivorCombos: combos(source.survivorCombos),
       survivorTeamCombos: combos(source.survivorTeamCombos),
       killerCombos: combos(source.killerCombos),
       teamConstraints: {
         ...constraints,
-        ...(showAllLayers && {
-          provenance: Object.fromEntries(
-            Object.entries(constraintSources ?? {}).map(([key, { reason, ...rest }]) => [
-              key,
-              visibility.allowDataDownload ? { ...rest, reason } : rest,
-            ]),
-          ),
-        }),
+        maxSurvivors: constraints.maxSurvivors ?? 4,
+        maxPerksPerSurvivor: constraints.maxPerksPerSurvivor ?? 4,
+        maxTotalPerks: constraints.maxTotalPerks ?? 16,
+        ...(teamProv && { provenance: teamProv }),
+      },
+      killerConstraints: {
+        ...killerLimits,
+        ...(killerProv && { provenance: killerProv }),
       },
     };
   };

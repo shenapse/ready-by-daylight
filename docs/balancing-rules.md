@@ -102,11 +102,13 @@ Suppose the event has adopted all five perks below and no hotfix is active.
 
 Against another S-Tier killer, Unbreakable remains banned by General. If the organizer later removes Unbreakable from the S-Tier whitelist, it becomes prohibited against The Nurse too. The General exception still exists, but it has no effect on the S-Tier restriction.
 
-## Combination bans and team limits
+## Combination bans, equipment requirements and team limits
 
 **Combination bans accumulate.** Each applicable scope can ban perks that are illegal together: on one survivor, anywhere in the survivor team, or in the killer’s build. To lift a combination ban for one killer or group, record the exception on that combination ban, as with any other restriction. If another scope bans the same combination, it stays banned.
 
-**Team limits can only tighten.** General, Group and Per-killer rules can each limit copies of a perk, items of one type and perks of one tag across the team. The strictest applicable limit holds, including across all groups of a killer. Within one scope, a per-perk allowance can exceed that scope’s own repetition limit. It can never exceed a stricter limit set by another scope.
+**Equipment requirements accumulate.** Any scope can require that the Killer or at least $N$ Survivors on the team equip a specific perk, item, add-on or offering—or choose from a candidate list (`any_of`). Exceptions recorded on a requirement lift it for the named killer or group. If bans or slot limits leave no legal build that can satisfy a requirement, the compiler emits an `unsatisfiable_requirement` warning.
+
+**Team and slot limits can only tighten.** General, Group and Per-killer rules can each limit the number of Survivors on the team (`max_survivors`), perks per Survivor (`max_perks_per_survivor`), total perks across the Survivor team (`max_total_perks`), copies of a perk (`max_perk_repetition` / `perk_repetition_overrides`), items of one type (`item_type_caps`), Killer perks (`killer.max_perks`), and Killer power add-ons (`killer.max_power_addons`). The strictest applicable limit holds, including across all groups of a killer. Within one scope, a per-perk allowance (or a targeted `except` entry under `perk_repetition_overrides` for a killer or group) can exceed that scope’s own repetition limit. It can never exceed a stricter limit set by another scope.
 
 For example, General allows one copy of each perk but two copies of Borrowed Time. If the S-Tier file also allows one copy of each perk, S-Tier killers face a limit of one Borrowed Time. A Group or Per-killer limit looser than the General one has no effect and is reported as a warning.
 

@@ -31,6 +31,7 @@ export {
   buildSlotMonogram,
   computeBuildSheetLayout,
   getSheetLoreIconKey,
+  isRequirementShortage,
   type Rect,
   type SlotShape,
   type SlotKind,

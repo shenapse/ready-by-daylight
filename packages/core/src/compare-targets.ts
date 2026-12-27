@@ -191,19 +191,32 @@ function diffScopes(from: ComparedScope, to: ComparedScope, categories: readonly
 
 const combosByKey = (combos: readonly ComboRule[]) => new Map(combos.map((combo) => [comboKey(combo.perks), combo]));
 
+const DEFAULT_LIMITS_BY_KIND: Partial<Record<ReviewLimitKind, number>> = {
+  max_survivors: 4,
+  max_perks_per_survivor: 4,
+  max_total_perks: 16,
+  max_perk_repetition: 4,
+  killer_max_perks: 4,
+  killer_max_power_addons: 2,
+};
+
 /** Every limit any of the scopes sets, with its effective value in each: a perk without its own cap follows the general one. */
 function alignLimits(scopes: readonly EffectiveScope[]): { limit: ReviewLimitKind; key?: string; rulings: LimitRuling[] }[] {
   const perks = [...new Set(scopes.flatMap(({ teamConstraints }) => Object.keys(teamConstraints.perkRepetitionOverrides)))].sort(compareStrings);
-  const values = scopes.map(({ teamConstraints }) => limitValues(teamConstraints, perks));
+  const values = scopes.map(({ teamConstraints, killerConstraints }) => limitValues(teamConstraints, perks, killerConstraints));
   return [...new Set(values.flatMap((limits) => [...limits.keys()]))].map((id) => {
     const { limit, key } = values.map((limits) => limits.get(id)).find((value) => value !== undefined)!;
+    const fallback = DEFAULT_LIMITS_BY_KIND[limit] ?? null;
     return {
       limit,
       ...(key !== undefined && { key }),
       rulings: values.map((limits, index): LimitRuling => {
         const value = limits.get(id);
-        const provenance = value && lookup(scopes[index]!.teamConstraints.provenance, value.path);
-        return { value: value?.value ?? null, ...(provenance && { provenance }) };
+        const provSource = value?.path.startsWith('killer.')
+          ? scopes[index]!.killerConstraints?.provenance
+          : scopes[index]!.teamConstraints.provenance;
+        const provenance = value && lookup(provSource, value.path);
+        return { value: value?.value ?? fallback, ...(provenance && { provenance }) };
       }),
     };
   });
@@ -264,7 +277,7 @@ const limitPatterns = (scopes: readonly ComparedScope[]): TargetComparison['patt
 
 /** Explanations the compiler writes when a rule has no comment. */
 const GENERATED_REASON =
-  /^(Listed in |Set by team_constraints\.|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|Allowed: no restriction)/;
+  /^(Listed in |Required by |Set by (team_constraints\.|killer\.|killer_max_perks|max_power_addons)|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|Allowed: no restriction)/;
 
 /** The organizer's own explanation, if there is one: a generated one only repeats where the rule is. */
 export const authoredReason = (reason: string | undefined): string | undefined =>
@@ -434,10 +447,25 @@ export function formatTargetComparison(
   const entity = (category: RuledCategory, slug: string) => entityName(catalog, category === 'maps' ? 'map' : category, slug, entityLocale);
   const categoryName = (category: RuleCategory) => capitalize(rulebook.categories[category]);
   const comboName = (perks: readonly string[]) => perks.map((slug) => entityName(catalog, 'perk', slug, entityLocale)).join(' + ');
-  const limitName = (limit: ReviewLimitKind, key?: string) =>
-    limit === 'item_type_cap'
-      ? `${rulebook.itemCaps} (${lookup(rulebook.terms, key!) ?? key})`
-      : `${rulebook.maxRepetition}${key === undefined ? '' : ` (${entityName(catalog, 'perk', key, entityLocale)})`}`;
+  const limitName = (limit: ReviewLimitKind, key?: string) => {
+    switch (limit) {
+      case 'max_survivors':
+        return rulebook.maxSurvivors;
+      case 'max_perks_per_survivor':
+        return rulebook.maxPerksPerSurvivor;
+      case 'max_total_perks':
+        return rulebook.maxTotalPerks;
+      case 'killer_max_perks':
+        return rulebook.killerMaxPerks;
+      case 'killer_max_power_addons':
+        return rulebook.killerMaxPowerAddons;
+      case 'item_type_cap':
+        return `${rulebook.itemCaps} (${lookup(rulebook.terms, key!) ?? key})`;
+      case 'max_perk_repetition':
+      case 'perk_repetition':
+        return `${rulebook.maxRepetition}${key === undefined ? '' : ` (${entityName(catalog, 'perk', key, entityLocale)})`}`;
+    }
+  };
   const limitText = (value: number | null) => value?.toString() ?? labels.noLimit;
   const quote = (sources: { where: string; reason?: string }[]) =>
     sources.map(({ where, reason }) => (reason ? `${where}: ${reason}` : where)).join('; ');

@@ -100,9 +100,9 @@ survivor:
 | --- | --- | --- |
 | `group` | `string` | Optional explicit group slug. If provided, must match the filename `<group>.yaml`. |
 | `notes` | `LocalizedText` | Optional group-level notes (max 10,000 chars per locale). |
-| `team_constraints` | `TeamConstraints` | Tightens `max_perk_repetition`, `perk_repetition_overrides`, or `item_type_caps` for killers in this group. Looser values than `general.yaml` have no effect (`overruled_team_limit` warning). |
-| `survivor` | `SurvivorRules` | Additional survivor restrictions (`perks`, `combo_perks_ban`, `team_combo_perks_ban`, `items`, `item_addons`, `offerings`). |
-| `killer` | `KillerRules` | Additional killer restrictions (`perks`, `combo_perks_ban`, `power_addons`, `offerings`). Unlike `general.yaml`, `killer.power_addons` **is** allowed here. |
+| `team_constraints` | `TeamConstraints` | Tightens `max_survivors`, `max_perks_per_survivor`, `max_total_perks`, `max_perk_repetition`, `perk_repetition_overrides` (including targeted `except` for killers or overlapping groups), or `item_type_caps` for killers in this group. Looser values than `general.yaml` have no effect (`overruled_team_limit` warning). |
+| `survivor` | `SurvivorRules` | Additional survivor restrictions and `require` entries (`perks`, `combo_perks_ban`, `team_combo_perks_ban`, `items`, `item_addons`, `offerings`). |
+| `killer` | `KillerRules` | Additional killer restrictions, slot limits (`max_perks`, `max_power_addons`), and `require` entries (`perks`, `combo_perks_ban`, `power_addons`, `offerings`). Unlike `general.yaml`, `killer.power_addons` **is** allowed here. |
 
 `maps` is not allowed in group files; configure maps in [`pool.yaml`](/schema/pool/#maps) and [`killers/<killer>.yaml`](/schema/killers/#maps).
 

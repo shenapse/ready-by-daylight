@@ -105,6 +105,14 @@ function authoredScope(
       if (comment !== undefined) own.set(commentKey(file, [...SHARED_COMBO_PATHS[kind], index]), comment);
     });
   }
+  for (const category of RULE_CATEGORIES) {
+    (rules.rules[category]?.require ?? []).forEach((req, index) => {
+      const comment = comments.get(requireCommentKey(file, category, req.slugs));
+      if (comment !== undefined) {
+        own.set(commentKey(file, [...SHARED_BLOCK_PATHS[category], 'require', index]), comment);
+      }
+    });
+  }
   return {
     layer,
     file,
@@ -114,11 +122,17 @@ function authoredScope(
       RULE_CATEGORIES.filter((category) => rules.rules[category]).map((category) => [category, SHARED_BLOCK_PATHS[category]]),
     ),
     comboPaths: SHARED_COMBO_PATHS,
+    killerConstraintPaths: {
+      maxPerks: ['killer', 'max_perks'],
+      maxPowerAddons: ['killer', 'max_power_addons'],
+    },
   };
 }
 
 const commentKey = (file: string, path: YamlPath): string => `${file}#${path.join('.')}`;
 const comboCommentKey = (file: string, kind: ComboKind, perks: readonly string[]): string => `${file}#${kind}#${comboKey(perks)}`;
+const requireCommentKey = (file: string, category: string, slugs: readonly string[]): string =>
+  `${file}#require:${category}#${comboKey(slugs)}`;
 
 /** Answers with the comments that the compiled ruleset quotes; the file itself is not at hand. */
 class RecordedSource extends YamlSource {
@@ -158,12 +172,20 @@ function recordedComments(ruleset: CompiledRuleset): Map<string, string> {
         if (provenance) record(comboCommentKey(provenance.file, kind, perks), provenance.reason);
       }
     }
+    for (const category of RULE_CATEGORIES) {
+      for (const { slugs, provenance } of scope.requirements?.[category] ?? []) {
+        if (provenance) record(requireCommentKey(provenance.file, category, slugs), provenance.reason);
+      }
+    }
     for (const [key, { file, reason }] of Object.entries(scope.teamConstraints.provenance ?? {})) {
       // A perk limit may come from the `max_perk_repetition` of its file: then it quotes that key's comment.
       const [group, perk] = key.split('.');
       const limits = scopesByFile.get(file)?.teamConstraints;
       if (group === 'perk_repetition_overrides' && lookup(limits?.perkRepetitionOverrides, perk!) === undefined) continue;
-      record(commentKey(file, ['team_constraints', key]), reason);
+      record(commentKey(file, ['team_constraints', ...key.split('.')]), reason);
+    }
+    for (const [key, { file, reason }] of Object.entries(scope.killerConstraints?.provenance ?? {})) {
+      record(commentKey(file, key.split('.')), reason);
     }
   }
   return comments;

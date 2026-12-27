@@ -25,7 +25,7 @@ import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
 import { Button, Panel, StateText } from '../../ui';
 import { usePreview } from '../context';
 import { useKept } from '../memory';
-import { categoryLabel, EntityChip, entityCategoryOf, useOfferingUser, useTargetLabel } from '../parts';
+import { categoryLabel, EntityChip, entityCategoryOf, selectClass, useOfferingUser, useTargetLabel } from '../parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from '../RuleCard';
 import { AddPicker } from './AddPicker';
 import { ComboEditor } from './ComboEditor';
@@ -459,7 +459,9 @@ const COMBOS_OF: Record<RuleView, readonly ComboKind[]> = { killer: ['killerComb
 
 /** Whether a change concerns what one file sets for a category. */
 const inCategory = ({ scope, subject }: DraftChange, wanted: ChangeScope, category: RuledCategory): boolean =>
-  sameScope(scope, wanted) && (subject.kind === 'entry' || subject.kind === 'list' || subject.kind === 'rarity') && subject.category === category;
+  sameScope(scope, wanted) &&
+  (subject.kind === 'entry' || subject.kind === 'list' || subject.kind === 'rarity' || subject.kind === 'require') &&
+  subject.category === category;
 
 /** One part of what one file sets: the rules of a side, those of all offerings, or the limits. */
 export function ScopeRulesEditor({ scope, section }: { scope: Exclude<MutationScope, { kind: 'killer' }>; section: RuleView | 'limits' }): React.JSX.Element | null {
@@ -637,8 +639,218 @@ function CategoryRulesEditor({ scope, category, children }: { scope: MutationSco
         </div>
       ))}
       {(adds || block?.list) && <RuleListEditor scope={scope} category={category} />}
+      {(adds || (block?.require?.length ?? 0) > 0) && <RequireEditor scope={scope} category={category} canAdd={adds} />}
       {children}
     </CategoryCard>
+  );
+}
+
+function maxRequirementCount(category: RuleCategory, candidateCount: number): number {
+  if (category.startsWith('survivor_')) return 4;
+  if (category === 'killer_offerings') return 1;
+  const maxSlots = category === 'killer_perks' ? 4 : 2;
+  return candidateCount <= 1 ? 1 : Math.min(maxSlots, candidateCount);
+}
+
+function RequireEditor({
+  scope,
+  category,
+  canAdd,
+}: {
+  scope: MutationScope;
+  category: RuleCategory;
+  canAdd: boolean;
+}): React.JSX.Element | null {
+  const { t } = useI18n();
+  const { ruleset, editing, nameOf } = usePreview();
+  const scopeLabel = useScopeLabel();
+  const targetLabel = useTargetLabel();
+  const reach = useReach()(scope);
+  // Kept across a fold of the card, so a half-built list of candidates is not lost when it collapses.
+  const [buildingAnyOf, setBuildingAnyOf] = useKept<boolean>(`anyOf:${scopeId(scope)}:${category}`, false);
+  const [candidates, setCandidates] = useKept<string[]>(`anyOfPicks:${scopeId(scope)}:${category}`, []);
+  if (!editing) return null;
+
+  const block = rulesOfScope(ruleset, scope)?.rules[category];
+  const requirements = block?.require ?? [];
+  const isSurvivor = category.startsWith('survivor_');
+  const available = listableSlugs(ruleset, editing.catalog, scope, category);
+  const singleTaken = new Set(requirements.filter((r) => r.slugs.length === 1).map((r) => r.slugs[0]!));
+
+  const formatNames = (slugs: readonly string[]) => slugs.map((slug) => nameOf(category, slug)).join(' / ');
+
+  /** Whether a requirement with exactly this set of candidates already exists, whatever the order. */
+  const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && new Set([...a, ...b]).size === a.length;
+  const candidateSetTaken = candidates.length >= 2 && requirements.some((req) => sameSet(req.slugs, candidates));
+
+  /** Returns whether the edit was recorded, so the caller can keep its selection when it was not. */
+  const setRequirement = (slugs: readonly string[], count = 1): boolean =>
+    editing.apply(
+      t('studio.edit.did.require.set', { name: formatNames(slugs), scope: scopeLabel(scope) }),
+      [{ op: 'requirement', args: { scope, category, action: 'set', slugs: [...slugs], count } }],
+    );
+
+  const removeRequirement = (slugs: readonly string[]) => {
+    editing.apply(
+      t('studio.edit.did.require.remove', { name: formatNames(slugs), scope: scopeLabel(scope) }),
+      [{ op: 'requirement', args: { scope, category, action: 'remove', slugs: [...slugs] } }],
+    );
+  };
+
+  const updateException = (slugs: readonly string[], target: ExceptionTarget, action: 'add' | 'remove') => {
+    editing.apply(
+      t(`studio.edit.did.require.exception.${action}`, {
+        name: formatNames(slugs),
+        target: targetLabel(target),
+        scope: scopeLabel(scope),
+      }),
+      [
+        {
+          op: 'requirement',
+          args: {
+            scope,
+            category,
+            action: action === 'add' ? 'add_exception' : 'remove_exception',
+            slugs: [...slugs],
+            target,
+          },
+        },
+      ],
+    );
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">
+      <p className="text-xs font-semibold text-sky-300">{t('studio.edit.require.heading')}</p>
+      {requirements.length > 0 && (
+        <ul className="divide-y divide-slate-800/70">
+          {requirements.map((req) => {
+            const key = req.slugs.join('|');
+            const names = formatNames(req.slugs);
+            const maxCount = maxRequirementCount(category, req.slugs.length);
+            return (
+              <li key={key} className="flex flex-wrap items-center gap-2 py-2">
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  {req.slugs.length > 1 && <span className="mr-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-semibold text-sky-200">{t('review.anyOf')}</span>}
+                  {req.slugs.map((slug, idx) => (
+                    <React.Fragment key={slug}>
+                      {idx > 0 && <span className="font-bold text-slate-400">/</span>}
+                      <EntityChip category={category} slug={slug} tone="allowed" onClick={null} />
+                    </React.Fragment>
+                  ))}
+                </span>
+                {maxCount > 1 && (
+                  <label className="inline-flex items-center gap-1 text-slate-300">
+                    <span>{t(isSurvivor ? 'studio.edit.require.countSurvivors' : 'studio.edit.require.countSlots')}:</span>
+                    <select
+                      aria-label={`${names} — ${t(isSurvivor ? 'studio.edit.require.countSurvivors' : 'studio.edit.require.countSlots')}`}
+                      value={req.count}
+                      onChange={(e) => setRequirement(req.slugs, Number(e.target.value))}
+                      className={`${selectClass} py-0.5`}
+                    >
+                      {Array.from({ length: maxCount }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <RemoveButton
+                  label={t('studio.edit.require.remove', { name: names })}
+                  onClick={() => removeRequirement(req.slugs)}
+                />
+                {scope.kind !== 'killer' && (
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    {req.except.map((ex) => {
+                      const target: ExceptionTarget = ex.killer ? { killer: ex.killer } : { group: ex.group! };
+                      return (
+                        <ExceptionTag
+                          key={`${ex.killer ?? ''}|${ex.group ?? ''}`}
+                          target={targetLabel(ex)}
+                          onRemove={() => updateException(req.slugs, target, 'remove')}
+                        />
+                      );
+                    })}
+                    <ExemptSelect
+                      scope={scope}
+                      label={t('studio.edit.addException')}
+                      exceptions={req.except}
+                      onPick={(target) => updateException(req.slugs, target, 'add')}
+                    />
+                  </span>
+                )}
+                <ReasonEditor scope={scope} entry={{ kind: 'require', category, slugs: req.slugs }} name={names} compact />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {canAdd && (
+        <div className="flex flex-wrap items-center gap-2">
+          <AddPicker
+            label={t('studio.edit.require.addSingle', { category: categoryLabel(t, category) })}
+            reach={reach}
+            category={category}
+            slugs={available.filter((slug) => !singleTaken.has(slug))}
+            max={1}
+            icon={CircleCheck}
+            onAdd={([slug]) => slug && setRequirement([slug], 1)}
+          />
+          <Button
+            icon={Plus}
+            aria-expanded={buildingAnyOf}
+            // Only toggle visibility: a half-built list is kept, and cleared only once the requirement is saved.
+            onClick={() => setBuildingAnyOf(!buildingAnyOf)}
+          >
+            {t('studio.edit.require.addAnyOf')}
+          </Button>
+        </div>
+      )}
+      {canAdd && buildingAnyOf && (
+        <div className="space-y-2 rounded-lg border border-sky-500/30 bg-[#0d1322] p-2.5">
+          <p className="text-xs font-semibold text-slate-300">{t('studio.edit.require.anyOfChosen')}</p>
+          {candidates.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {candidates.map((slug, idx) => (
+                <React.Fragment key={slug}>
+                  {idx > 0 && <span className="font-bold text-slate-400">/</span>}
+                  <span className="inline-flex items-center gap-0.5">
+                    <EntityChip category={category} slug={slug} tone="allowed" onClick={null} />
+                    <RemoveButton
+                      label={t('common.removeNamed', { name: nameOf(category, slug) })}
+                      onClick={() => setCandidates(candidates.filter((s) => s !== slug))}
+                    />
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <AddPicker
+              label={t('studio.edit.list.add')}
+              category={category}
+              slugs={available.filter((slug) => !candidates.includes(slug))}
+              onAdd={(chosen) => setCandidates([...candidates, ...chosen])}
+            />
+            <Button
+              tone="info"
+              icon={Check}
+              disabled={candidates.length < 2 || candidateSetTaken}
+              onClick={() => {
+                if (setRequirement(candidates, 1)) {
+                  setCandidates([]);
+                  setBuildingAnyOf(false);
+                }
+              }}
+            >
+              {t('studio.edit.require.anyOfSave')}
+            </Button>
+          </div>
+          {candidateSetTaken && <p className="text-xs text-amber-200">{t('studio.edit.require.anyOfDuplicate')}</p>}
+        </div>
+      )}
+    </div>
   );
 }
 

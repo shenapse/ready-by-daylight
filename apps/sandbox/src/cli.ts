@@ -451,6 +451,9 @@ function formatExplanation(explanation: KillerExplanation): string {
   const limits = Object.entries(teamConstraints.provenance ?? {}).map(([key, entry]) => {
     const [group, item] = key.split('.');
     const values = {
+      max_survivors: teamConstraints.maxSurvivors,
+      max_perks_per_survivor: teamConstraints.maxPerksPerSurvivor,
+      max_total_perks: teamConstraints.maxTotalPerks,
       max_perk_repetition: teamConstraints.maxPerkRepetition,
       perk_repetition_overrides: teamConstraints.perkRepetitionOverrides,
       item_type_caps: teamConstraints.itemTypeCaps,
@@ -459,6 +462,21 @@ function formatExplanation(explanation: KillerExplanation): string {
     return `  ${key}: ${value} - ${source(entry)}`;
   });
   if (limits.length > 0) lines.push('', 'Team constraints', ...limits);
+
+  const killerConstraints = explanation.killerConstraints;
+  const killerLimits = Object.entries(killerConstraints?.provenance ?? {}).map(([key, entry]) => {
+    const value = key === 'killer.max_perks' ? killerConstraints.maxPerks : killerConstraints.maxPowerAddons;
+    return `  ${key}: ${value} - ${source(entry)}`;
+  });
+  if (killerLimits.length > 0) lines.push('', 'Killer constraints', ...killerLimits);
+
+  const reqLines = Object.entries(explanation.requirements ?? {}).flatMap(([cat, list]) =>
+    list.map(
+      (req) =>
+        `  ${CATEGORIES[cat as keyof typeof CATEGORIES].label}: ${req.names.join(' / ')}${req.count > 1 || cat.startsWith('survivor_') ? ` x${req.count}` : ''} - ${source(req.provenance)}`,
+    ),
+  );
+  if (reqLines.length > 0) lines.push('', 'Requirements', ...reqLines);
 
   const combos = Object.entries({
     Survivor: comboBans.survivor,

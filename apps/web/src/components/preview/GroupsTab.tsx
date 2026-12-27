@@ -208,9 +208,13 @@ function GroupExceptions({ detail: { exceptions } }: { detail: GroupDetail }): R
                 <span className="font-semibold text-slate-200">{layer === 'killer' ? killerName(owner!) : t('explorer.tab.general')}</span>
               )}
               <span className="text-slate-300">{restrictionLabel(restriction)}</span>
-              {restriction.kind !== 'combo' && restriction.kind !== 'blacklist' && entity && (
-                <span className="text-emerald-300">{t('studio.groups.exempted', { name: nameOf(restriction.category, entity) })}</span>
-              )}
+              {restriction.kind !== 'combo' &&
+                restriction.kind !== 'perk_repetition' &&
+                restriction.kind !== 'blacklist' &&
+                restriction.kind !== 'require' &&
+                entity && (
+                  <span className="text-emerald-300">{t('studio.groups.exempted', { name: nameOf(restriction.category, entity) })}</span>
+                )}
               <span className="font-mono text-xs text-slate-400">{file}</span>
             </li>
           ))}

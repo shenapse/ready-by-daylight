@@ -407,18 +407,19 @@ function KillerRuleButton({ killer, category, slug, status }: { killer: Compiled
   );
 }
 
-/** The team limits in force, each with the file that sets it. */
+/** The team and killer limits in force, each with the file that sets it. */
 export function KillerLimits({ killer }: { killer: CompiledKiller }): React.JSX.Element {
   const { t } = useI18n();
   const { comparison } = usePreview();
   const limitLabel = useLimitLabel();
-  const { teamConstraints } = killer;
+  const { teamConstraints, killerConstraints } = killer;
   const changes = comparison?.diff.killers.find(({ killerSlug }) => killerSlug === killer.killerSlug)?.constraints ?? [];
   // Limits that were lifted since the reference have a row too.
   const changedKeys = (path: string) => changes.flatMap(({ key }) => (key.startsWith(`${path}.`) ? [key.slice(path.length + 1)] : []));
   const values = limitValues(
     teamConstraints,
     new Set([...Object.keys(teamConstraints.perkRepetitionOverrides), ...changedKeys('perk_repetition_overrides')]),
+    killerConstraints,
   );
   for (const key of changedKeys('item_type_caps')) {
     const path = `item_type_caps.${key}`;
@@ -427,7 +428,7 @@ export function KillerLimits({ killer }: { killer: CompiledKiller }): React.JSX.
   return (
     <ul className="divide-y divide-slate-800/70 text-xs text-slate-300">
       {[...values].map(([id, { limit, key, value, path }]) => {
-        const provenance = teamConstraints.provenance?.[path];
+        const provenance = killerConstraints?.provenance?.[path] ?? teamConstraints.provenance?.[path];
         const change = changes.find((candidate) => candidate.key === id);
         return (
           <li key={id} className="flex flex-wrap items-center gap-2 py-2">

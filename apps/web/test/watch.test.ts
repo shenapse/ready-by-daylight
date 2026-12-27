@@ -39,6 +39,13 @@ const nurse = (perks: string[] = [], playerLabel?: string): BuildLoadout =>
   ({ mode: 'solo_killer', killer: { killerSlug: 'the_nurse', perks, addons: [], playerLabel } }) as unknown as BuildLoadout;
 
 const survivor = (perk: string) => ({ perks: [perk], addons: [] });
+/** A Survivor squad of `count` players carrying no loadout. */
+const emptySquad = (count: number): BuildLoadout =>
+  ({
+    mode: 'survivor_squad',
+    againstKillerSlug: null,
+    survivors: Array.from({ length: count }, () => ({ perks: [], addons: [] })),
+  }) as unknown as BuildLoadout;
 const fullSquad = {
   mode: 'full_squad',
   killer: { killerSlug: 'the_nurse', perks: ['corrupt_intervention'], addons: [], playerLabel: 'Ana' },
@@ -134,9 +141,24 @@ describe('build changes', () => {
   });
 
   it('finds nothing between equal builds, however they are written', () => {
-    expect(diffBuilds(nurse(), canonicalBuild(nurse([], '  ')), 'en')).toEqual({ mode: null, slots: [], labels: [] });
+    expect(diffBuilds(nurse(), canonicalBuild(nurse([], '  ')), 'en')).toEqual({ mode: null, teamSize: null, slots: [], labels: [] });
     expect(sameBuild(nurse(), nurse([], ' '))).toBe(true);
     expect(sameBuild(nurse(), nurse(['lethal_pursuer']))).toBe(false);
+  });
+
+  it('reports a changed team size, even when the added or removed Survivors carry no loadout', () => {
+    const grown = diffBuilds(emptySquad(2), emptySquad(4), 'en');
+    expect(grown.teamSize).toEqual({ before: 2, after: 4 });
+    // The empty seats leave no slot or label changes, so the count is the only signal.
+    expect(grown.slots).toEqual([]);
+    expect(grown.labels).toEqual([]);
+    expect(grown.mode).toBeNull();
+    // Builds that differ only in team size are not the same build.
+    expect(sameBuild(emptySquad(2), emptySquad(4))).toBe(false);
+    // An unchanged count adds no team-size row.
+    expect(diffBuilds(emptySquad(3), emptySquad(3), 'en').teamSize).toBeNull();
+    // A mode change already carries the change; the squad count is not reported on top of it.
+    expect(diffBuilds(nurse(), emptySquad(2), 'en').teamSize).toBeNull();
   });
 
   it('compares each revision with the one before it', () => {

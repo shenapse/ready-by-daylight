@@ -136,17 +136,24 @@ function wrapExplainResult(result: ReturnType<typeof explainKiller>) {
       },
     ]),
   );
-  const teamConstraints = result.teamConstraints.provenance
-    ? {
-        ...result.teamConstraints,
-        provenance: Object.fromEntries(
-          Object.entries(result.teamConstraints.provenance).map(([key, prov]) => [
-            key,
-            wrapProvenance(prov),
-          ]),
-        ),
-      }
-    : result.teamConstraints;
+  const wrapConstraintProv = <T extends { provenance?: Record<string, { reason?: string; checks?: RestrictionCheck[] }> }>(
+    constraints: T,
+  ): T =>
+    constraints.provenance
+      ? {
+          ...constraints,
+          provenance: Object.fromEntries(
+            Object.entries(constraints.provenance).map(([key, prov]) => [key, wrapProvenance(prov)]),
+          ),
+        }
+      : constraints;
+  const teamConstraints = wrapConstraintProv(result.teamConstraints);
+  const killerConstraints = wrapConstraintProv(result.killerConstraints);
+  const requirements =
+    result.requirements &&
+    Object.fromEntries(
+      Object.entries(result.requirements).map(([cat, list]) => [cat, wrapComboList(list)]),
+    );
   return {
     ...result,
     provenance: result.provenance ? wrapProvenance(result.provenance) : result.provenance,
@@ -160,6 +167,8 @@ function wrapExplainResult(result: ReturnType<typeof explainKiller>) {
       killer: result.notes.killer !== undefined ? asOrganizerText(result.notes.killer) : undefined,
     },
     teamConstraints,
+    killerConstraints,
+    ...(requirements && { requirements }),
     comboBans: {
       survivor: wrapComboList(result.comboBans.survivor),
       survivorTeam: wrapComboList(result.comboBans.survivorTeam),
@@ -202,6 +211,7 @@ function wrapDiffResult({ review, reviewSummary, diff, ...result }: ReturnType<t
     newlyAllowedCount: review.newlyAllowed.length,
     relaxedComboCount: review.relaxedCombos.length,
     relaxedLimitCount: review.relaxedLimits.length,
+    relaxedRequirementCount: (review.relaxedRequirements ?? []).length,
   };
 }
 

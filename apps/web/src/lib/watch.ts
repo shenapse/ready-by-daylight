@@ -242,6 +242,8 @@ export interface SlotChange {
 
 export interface BuildDiff {
   mode: { before: BuildMode; after: BuildMode } | null;
+  /** Non-null only when the number of Survivors changed within the same (squad) mode. */
+  teamSize: { before: number; after: number } | null;
   slots: SlotChange[];
   labels: Array<{ player: PlayerRef; before: string; after: string }>;
 }
@@ -272,7 +274,16 @@ export function diffBuilds(before: BuildLoadout, after: BuildLoadout, gameLocale
     const [was, is] = [getPlayer(from, player)?.playerLabel ?? '', getPlayer(to, player)?.playerLabel ?? ''];
     if (was !== is) labels.push({ player, before: was, after: is });
   }
-  return { mode: from.mode === to.mode ? null : { before: from.mode, after: to.mode }, slots, labels };
+  // A changed team size is otherwise invisible when the added or removed Survivors carry no loadout.
+  const [fromSize, toSize] = [squadSize(from), squadSize(to)];
+  const teamSize =
+    fromSize !== null && toSize !== null && fromSize !== toSize ? { before: fromSize, after: toSize } : null;
+  return { mode: from.mode === to.mode ? null : { before: from.mode, after: to.mode }, teamSize, slots, labels };
+}
+
+/** How many Survivors a squad build has, or null for modes that have no team. */
+function squadSize(build: BuildLoadout): number | null {
+  return build.mode === 'survivor_squad' || build.mode === 'full_squad' ? build.survivors.length : null;
 }
 
 /** An unknown slug keeps its place, unlike in `createInitialBuild`. */

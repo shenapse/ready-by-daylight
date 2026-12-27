@@ -858,8 +858,8 @@ function drawLoadoutRow(
     '#0b1120',
   );
   ctx.fill();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-  ctx.lineWidth = 1.25;
+  ctx.strokeStyle = row.hasViolation ? '#ef4444' : 'rgba(148, 163, 184, 0.16)';
+  ctx.lineWidth = row.hasViolation ? 2.5 : 1.25;
   ctx.stroke();
 
   // Left role accent bar

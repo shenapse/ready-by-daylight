@@ -228,7 +228,9 @@ function fileChanges(context: Context, versions: Versions): FileChange[] {
 
   changes.push(...exceptionChanges(context, versions, covered));
 
-  const limits = [versions.before, versions.after].map((file) => authoredLimits(file?.rules.teamConstraints)) as [Limits, Limits];
+  const limits = [versions.before, versions.after].map((file) =>
+    authoredLimits(file?.rules.teamConstraints, file?.rules.killerConstraints),
+  ) as [Limits, Limits];
   for (const id of [...new Set([...limits[0].keys(), ...limits[1].keys()])].sort(compareStrings)) {
     const [was, now] = [limits[0].get(id), limits[1].get(id)];
     if (was?.value === now?.value) continue;
@@ -292,13 +294,33 @@ function blockChanges(
   for (const { change, key: rarity } of keyChanges(...rarities)) {
     changes.push({ change, rule: { kind: 'rarity', category, rarity }, impact: impact(ofRarity(context.catalog, category, rarity)) });
   }
+
+  const reqs = [was, now].map(
+    (block) => new Map((block?.require ?? []).map((req) => [comboKey(req.slugs), req])),
+  ) as [Map<string, RuleBlock['require'][number]>, Map<string, RuleBlock['require'][number]>];
+  for (const key of new Set([...reqs[0].keys(), ...reqs[1].keys()])) {
+    const [prevReq, nextReq] = [reqs[0].get(key), reqs[1].get(key)];
+    if (prevReq?.count === nextReq?.count) continue;
+    const template = (nextReq ?? prevReq)!;
+    changes.push({
+      change: !prevReq ? 'added' : !nextReq ? 'removed' : 'changed',
+      rule: { kind: 'require', category, slugs: template.slugs, count: template.count },
+      values: { before: prevReq?.count ?? null, after: nextReq?.count ?? null },
+      impact: requirementImpact(context, covered, category, template.slugs),
+    });
+  }
   return changes;
 }
 
 function exceptionChanges(context: Context, versions: Versions, covered: readonly string[]): FileChange[] {
   const exceptions = [versions.before, versions.after].map((file) => new Map((file ? exceptionsIn(file) : []).map((exception) => {
     const { restriction, slug, killer, group } = exception;
-    const on = restriction.kind === 'combo' ? [restriction.comboKind, comboKey(restriction.perks)] : restriction;
+    const on =
+      restriction.kind === 'combo'
+        ? [restriction.comboKind, comboKey(restriction.perks)]
+        : restriction.kind === 'require'
+          ? ['require', restriction.category, comboKey(restriction.slugs)]
+          : restriction;
     return [JSON.stringify([on, slug, killer, group]), exception];
   }))) as [Map<string, ReturnType<typeof exceptionsIn>[number]>, Map<string, ReturnType<typeof exceptionsIn>[number]>];
   return keyChanges(...exceptions).map(({ change, key }) => {
@@ -312,7 +334,11 @@ function exceptionChanges(context: Context, versions: Versions, covered: readonl
     const impact =
       restriction.kind === 'combo'
         ? comboImpact(context, killers, restriction.comboKind, restriction.perks)
-        : entityImpact(context, killers, [restriction.category], slug !== undefined ? [slug] : restriction.kind === 'rarity' ? ofRarity(context.catalog, restriction.category, restriction.rarity) : []);
+        : restriction.kind === 'require'
+          ? requirementImpact(context, killers, restriction.category, restriction.slugs)
+          : restriction.kind === 'perk_repetition'
+            ? limitImpact(context, killers, `perk_repetition_overrides.${restriction.slug}`, restriction.slug)
+            : entityImpact(context, killers, [restriction.category], slug !== undefined ? [slug] : restriction.kind === 'rarity' ? ofRarity(context.catalog, restriction.category, restriction.rarity) : []);
     return { change, rule: { kind: 'exception', restriction, target, ...(slug !== undefined && { slug }) }, impact };
   });
 }
@@ -381,8 +407,19 @@ function scopeImpact({ before, after }: Context, killers: readonly string[]): Ch
       const [old, next] = [was, now].map((scope) => new Set(scope[kind].map(({ perks }) => comboKey(perks)))) as [Set<string>, Set<string>];
       for (const key of new Set([...old, ...next])) outcomes.push(outcomeOf(!old.has(key), !next.has(key)));
     }
+    for (const category of RULE_CATEGORIES) {
+      const [oldReqs, nextReqs] = [was, now].map(
+        (scope) => new Map((scope.requirements?.[category] ?? []).map((r) => [comboKey(r.slugs), r.count])),
+      ) as [Map<string, number>, Map<string, number>];
+      for (const key of new Set([...oldReqs.keys(), ...nextReqs.keys()])) {
+        const [fromCount, toCount] = [oldReqs.get(key) ?? 0, nextReqs.get(key) ?? 0];
+        if (fromCount !== toCount) outcomes.push(toCount > fromCount ? 'restricted' : 'relaxed');
+      }
+    }
     const perks = [was, now].flatMap(({ teamConstraints }) => Object.keys(teamConstraints.perkRepetitionOverrides));
-    const [old, next] = [was, now].map(({ teamConstraints }) => limitValues(teamConstraints, perks)) as [ReturnType<typeof limitValues>, ReturnType<typeof limitValues>];
+    const [old, next] = [was, now].map(({ teamConstraints, killerConstraints }) =>
+      limitValues(teamConstraints, perks, killerConstraints),
+    ) as [ReturnType<typeof limitValues>, ReturnType<typeof limitValues>];
     for (const id of new Set([...old.keys(), ...next.keys()])) {
       const [from, to] = [old.get(id)?.value ?? Infinity, next.get(id)?.value ?? Infinity];
       if (from !== to) outcomes.push(to < from ? 'restricted' : 'relaxed');
@@ -398,9 +435,37 @@ function comboImpact({ before, after }: Context, killers: readonly string[], kin
   return classify(killers, (killer) => [outcomeOf(allowed(lookup(before.killers, killer)), allowed(lookup(after.killers, killer)))]);
 }
 
+function requirementImpact(
+  { before, after }: Context,
+  killers: readonly string[],
+  category: RuleCategory,
+  slugs: readonly string[],
+): ChangeImpact {
+  const key = comboKey(slugs);
+  const requiredCount = (scope: EffectiveScope | undefined) =>
+    scope?.requirements?.[category]?.find((r) => comboKey(r.slugs) === key)?.count ?? 0;
+  return classify(killers, (killer) => {
+    const [was, now] = [requiredCount(lookup(before.killers, killer)), requiredCount(lookup(after.killers, killer))];
+    if (now > was) return ['restricted'];
+    if (now < was) return ['relaxed'];
+    return [now > 0 ? 'stillProhibited' : 'stillAllowed'];
+  });
+}
+
+const DEFAULT_LIMITS: Record<string, number> = {
+  max_survivors: 4,
+  max_perks_per_survivor: 4,
+  max_total_perks: 16,
+  max_perk_repetition: 4,
+  'killer.max_perks': 4,
+  'killer.max_power_addons': 2,
+};
+
 function limitImpact({ before, after }: Context, killers: readonly string[], id: string, key: string | undefined): ChangeImpact {
+  const fallback = DEFAULT_LIMITS[id] ?? Infinity;
   const effective = (killer: CompiledKiller | undefined) =>
-    (killer && limitValues(killer.teamConstraints, key === undefined ? [] : [key]).get(id)?.value) ?? Infinity;
+    (killer && limitValues(killer.teamConstraints, key === undefined ? [] : [key], killer.killerConstraints).get(id)?.value) ??
+    fallback;
   return classify(killers, (killer) => {
     const [was, now] = [effective(lookup(before.killers, killer)), effective(lookup(after.killers, killer))];
     // An unchanged limit is decided by a stricter one elsewhere.
@@ -410,8 +475,20 @@ function limitImpact({ before, after }: Context, killers: readonly string[], id:
 
 type Limits = Map<string, { limit: ReviewLimitKind; key?: string; value: number }>;
 
-function authoredLimits(constraints: TeamConstraintValues | undefined): Limits {
+function authoredLimits(
+  constraints: TeamConstraintValues | undefined,
+  killerConstraints?: { maxPerks?: number; maxPowerAddons?: number },
+): Limits {
   const limits: Limits = new Map();
+  if (constraints?.maxSurvivors !== undefined) {
+    limits.set('max_survivors', { limit: 'max_survivors', value: constraints.maxSurvivors });
+  }
+  if (constraints?.maxPerksPerSurvivor !== undefined) {
+    limits.set('max_perks_per_survivor', { limit: 'max_perks_per_survivor', value: constraints.maxPerksPerSurvivor });
+  }
+  if (constraints?.maxTotalPerks !== undefined) {
+    limits.set('max_total_perks', { limit: 'max_total_perks', value: constraints.maxTotalPerks });
+  }
   if (constraints?.maxPerkRepetition !== undefined) {
     limits.set('max_perk_repetition', { limit: 'max_perk_repetition', value: constraints.maxPerkRepetition });
   }
@@ -420,6 +497,12 @@ function authoredLimits(constraints: TeamConstraintValues | undefined): Limits {
   }
   for (const [key, value] of Object.entries(constraints?.itemTypeCaps ?? {})) {
     limits.set(`item_type_caps.${key}`, { limit: 'item_type_cap', key, value });
+  }
+  if (killerConstraints?.maxPerks !== undefined) {
+    limits.set('killer.max_perks', { limit: 'killer_max_perks', value: killerConstraints.maxPerks });
+  }
+  if (killerConstraints?.maxPowerAddons !== undefined) {
+    limits.set('killer.max_power_addons', { limit: 'killer_max_power_addons', value: killerConstraints.maxPowerAddons });
   }
   return limits;
 }
@@ -434,11 +517,22 @@ export function withoutProvenance(ruleset: CompiledRuleset): CompiledRuleset {
   const rules = ({ allowed, banned, outOfPool }: EffectiveRules): EffectiveRules => ({ allowed, banned, outOfPool });
   const scope = <T extends EffectiveScope>(value: T): T => {
     const { provenance: _, ...teamConstraints } = value.teamConstraints;
+    const { provenance: __, ...killerConstraints } = value.killerConstraints ?? { maxPerks: 4, maxPowerAddons: 2 };
+    const requirements =
+      value.requirements &&
+      (Object.fromEntries(
+        Object.entries(value.requirements).map(([cat, list]) => [
+          cat,
+          (list ?? []).map(({ slugs, count }) => ({ slugs, count })),
+        ]),
+      ) as Partial<Record<RuleCategory, { slugs: string[]; count: number }[]>>);
     return {
       ...value,
       rules: Object.fromEntries(Object.entries(value.rules).map(([category, block]) => [category, rules(block)])),
+      ...(requirements && { requirements }),
       ...Object.fromEntries(COMBO_KINDS.map((kind) => [kind, value[kind].map(({ perks }) => ({ perks }))])),
       teamConstraints,
+      killerConstraints,
     };
   };
   return {

@@ -3,13 +3,23 @@ import type {
   GeneralDoc,
   KillerDoc,
   KillerRulesDoc,
+  RequireEntryDoc,
   RuleBlockDoc,
   SurvivorRulesDoc,
   TeamConstraintsDoc,
   GroupDoc,
 } from './schema.js';
 import type { YamlPath, YamlSource } from './source.js';
-import type { ComboBan, RuleBlock, RuleCategory, ScopeRules, TeamConstraintValues } from './types.js';
+import type {
+  ComboBan,
+  KillerConstraintValues,
+  PerkRepetitionException,
+  RequiredEntry,
+  RuleBlock,
+  RuleCategory,
+  ScopeRules,
+  TeamConstraintValues,
+} from './types.js';
 
 /** A successfully parsed YAML file. */
 export interface SourceDoc<T> {
@@ -38,6 +48,7 @@ export interface AuthoredScope {
   rules: ScopeRules;
   blockPaths: Partial<Record<RuleCategory, YamlPath>>;
   comboPaths: Record<ComboKind, YamlPath>;
+  killerConstraintPaths: { maxPerks: YamlPath; maxPowerAddons: YamlPath };
 }
 
 /** Where the rule blocks are in `general.yaml` and in group files. */
@@ -57,6 +68,12 @@ export const SHARED_COMBO_PATHS: Record<ComboKind, YamlPath> = {
   killerCombos: ['killer', 'combo_perks_ban'],
 };
 
+function toRequired(doc: RequireEntryDoc): RequiredEntry {
+  if (typeof doc === 'string') return { slugs: [doc], count: 1, except: [] };
+  if ('slug' in doc) return { slugs: [doc.slug], count: doc.count ?? 1, except: doc.except ?? [] };
+  return { slugs: doc.any_of, count: doc.count ?? 1, except: doc.except ?? [] };
+}
+
 function toBlock(doc: RuleBlockDoc): RuleBlock {
   return {
     list: doc.whitelist ? 'whitelist' : doc.blacklist ? 'blacklist' : undefined,
@@ -68,6 +85,7 @@ function toBlock(doc: RuleBlockDoc): RuleBlock {
     banRarities: (doc.ban_rarities ?? []).map((ban) =>
       typeof ban === 'string' ? { rarity: ban, except: [] } : { rarity: ban.rarity, except: ban.except ?? [] },
     ),
+    require: (doc.require ?? []).map(toRequired),
   };
 }
 
@@ -76,10 +94,33 @@ const toCombos = (docs: ComboDoc[] | undefined): ComboBan[] =>
     Array.isArray(doc) ? { perks: doc, except: [] } : { perks: doc.perks, except: doc.except ?? [] },
   );
 
+const UNRESTRICTED_REPETITION = 4;
+
 function toConstraints(doc: TeamConstraintsDoc): TeamConstraintValues {
+  const perkRepetitionOverrides: Record<string, number> = {};
+  const perkRepetitionExceptions: PerkRepetitionException[] = [];
+  for (const [slug, raw] of Object.entries(doc.perk_repetition_overrides ?? {})) {
+    if (typeof raw === 'number') {
+      perkRepetitionOverrides[slug] = raw;
+      continue;
+    }
+    if (raw.limit !== undefined) perkRepetitionOverrides[slug] = raw.limit;
+    for (const entry of raw.except ?? []) {
+      perkRepetitionExceptions.push({
+        slug,
+        limit: entry.limit ?? UNRESTRICTED_REPETITION,
+        ...(entry.killer !== undefined && { killer: entry.killer }),
+        ...(entry.group !== undefined && { group: entry.group }),
+      });
+    }
+  }
   return {
-    maxPerkRepetition: doc.max_perk_repetition,
-    perkRepetitionOverrides: doc.perk_repetition_overrides ?? {},
+    ...(doc.max_survivors !== undefined && { maxSurvivors: doc.max_survivors }),
+    ...(doc.max_perks_per_survivor !== undefined && { maxPerksPerSurvivor: doc.max_perks_per_survivor }),
+    ...(doc.max_total_perks !== undefined && { maxTotalPerks: doc.max_total_perks }),
+    ...(doc.max_perk_repetition !== undefined && { maxPerkRepetition: doc.max_perk_repetition }),
+    perkRepetitionOverrides,
+    ...(perkRepetitionExceptions.length > 0 && { perkRepetitionExceptions }),
     itemTypeCaps: doc.item_type_caps ?? {},
   };
 }
@@ -100,6 +141,10 @@ function buildScope(
     offerings: LocatedBlock;
     combos: ComboDoc[] | undefined;
     combosPath: YamlPath;
+    maxPerks?: number;
+    maxPerksPath: YamlPath;
+    maxPowerAddons?: number;
+    maxPowerAddonsPath: YamlPath;
   },
 ): AuthoredScope {
   const located: Record<RuleCategory, LocatedBlock> = {
@@ -118,6 +163,13 @@ function buildScope(
     rules[category] = toBlock(doc);
     blockPaths[category] = path;
   }
+  const killerConstraints: KillerConstraintValues | undefined =
+    killer.maxPerks !== undefined || killer.maxPowerAddons !== undefined
+      ? {
+          ...(killer.maxPerks !== undefined && { maxPerks: killer.maxPerks }),
+          ...(killer.maxPowerAddons !== undefined && { maxPowerAddons: killer.maxPowerAddons }),
+        }
+      : undefined;
   return {
     layer,
     file,
@@ -125,6 +177,7 @@ function buildScope(
     rules: {
       notes: shared.notes,
       teamConstraints: shared.team_constraints && toConstraints(shared.team_constraints),
+      ...(killerConstraints && { killerConstraints }),
       rules,
       survivorCombos: toCombos(survivor.combo_perks_ban),
       survivorTeamCombos: toCombos(survivor.team_combo_perks_ban),
@@ -134,6 +187,10 @@ function buildScope(
     comboPaths: {
       ...SHARED_COMBO_PATHS,
       killerCombos: killer.combosPath,
+    },
+    killerConstraintPaths: {
+      maxPerks: killer.maxPerksPath,
+      maxPowerAddons: killer.maxPowerAddonsPath,
     },
   };
 }
@@ -151,12 +208,18 @@ export function sharedScope(
     offerings: { doc: killer.offerings, path: SHARED_BLOCK_PATHS.killer_offerings },
     combos: killer.combo_perks_ban,
     combosPath: SHARED_COMBO_PATHS.killerCombos,
+    maxPerks: killer.max_perks,
+    maxPerksPath: ['killer', 'max_perks'],
+    maxPowerAddons: killer.max_power_addons,
+    maxPowerAddonsPath: ['killer', 'max_power_addons'],
   });
   return group === undefined ? scope : { ...scope, group };
 }
 
 /** Top-level shorthand in a killer file -> the equivalent key of its `killer:` block. */
 export const KILLER_SHORTHANDS = {
+  killer_max_perks: 'max_perks',
+  max_power_addons: 'max_power_addons',
   killer_perks: 'perks',
   power_addons: 'power_addons',
   killer_offerings: 'offerings',
@@ -181,5 +244,9 @@ export function killerScope(source: SourceDoc<KillerDoc>): AuthoredScope {
     combosPath: data.killer_combo_perks_ban
       ? ['killer_combo_perks_ban']
       : ['killer', 'combo_perks_ban'],
+    maxPerks: data.killer_max_perks ?? block.max_perks,
+    maxPerksPath: data.killer_max_perks !== undefined ? ['killer_max_perks'] : ['killer', 'max_perks'],
+    maxPowerAddons: data.max_power_addons ?? block.max_power_addons,
+    maxPowerAddonsPath: data.max_power_addons !== undefined ? ['max_power_addons'] : ['killer', 'max_power_addons'],
   });
 }

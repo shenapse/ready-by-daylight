@@ -204,6 +204,22 @@ power_addons:
 - When lists of several files together ban every entry of a category for a killer, although none does alone, a `category_fully_banned` warning names them.
 - A whitelist entry that another scope bans, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
 
+**Equipment requirements (`require`)** may be included in any restriction block alongside `blacklist`, `whitelist` and `ban_rarities`, and accumulate across applicable scopes:
+
+```yaml
+perks:
+  require:
+    - borrowed_time                      # At least 1 Survivor (or the Killer) must equip it
+    - slug: kindred
+      count: 2                           # At least 2 Survivors must equip Kindred
+      except:
+        - killer: the_nurse
+    - any_of: [sprint_burst, lithe]      # Candidate list: at least 2 Survivors must equip one of these
+      count: 2
+```
+
+- Requiring an entry banned by the same block is a `conflicting_rule` error; if cross-scope bans or slot/team limits make a requirement impossible to satisfy for a matchup, an `unsatisfiable_requirement` warning is emitted.
+
 **Combination bans** accumulate across every applicable scope. Each entry is a list of perks, or a map with exceptions:
 
 ```yaml
@@ -223,9 +239,17 @@ notes:
   en: "No duplicate perks across survivors unless explicitly noted."
 
 team_constraints:
-  max_perk_repetition: 1         # Copies of one perk across the 4 survivors (4 = unrestricted)
+  max_survivors: 4               # Max Survivors on the team (1..4; 4 = standard)
+  max_perks_per_survivor: 4      # Max perks per individual Survivor (0..4; 0 = perkless)
+  max_total_perks: 16            # Max total perks across the Survivor team (0..16)
+  max_perk_repetition: 1         # Copies of one perk across the Survivors (4 = unrestricted)
   perk_repetition_overrides:
     borrowed_time: 2
+    kindred:                     # Targeted exceptions to this scope's repetition limit
+      limit: 1
+      except:
+        - killer: the_wraith
+          limit: 3               # Omitting limit inside except defaults to 4 (unrestricted)
   item_type_caps:                # Items of one type across the team; 0 bans the type
     med_kit: 2
     toolbox: 1

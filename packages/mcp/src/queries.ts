@@ -37,6 +37,7 @@ import {
   reviewPublication,
   RULE_CATEGORIES,
   type PublicationReview,
+  type RuleCategory,
   type RuleProvenance,
   type RulesetDiff,
   type RuleStatus,
@@ -89,7 +90,10 @@ const survivorSlot = z.strictObject({
 const againstKillerSlug = slot
   .optional()
   .describe('The opposing killer. Without it only the general rules apply.');
-const survivorSlots = z.array(survivorSlot).describe('Up to 4 survivors.');
+const survivorSlots = z
+  .array(survivorSlot)
+  .min(1, 'Provide at least one survivor.')
+  .describe('1 to 4 survivors.');
 
 export const checkBuildSchema = z.strictObject({
   build: z.discriminatedUnion('mode', [
@@ -337,6 +341,22 @@ export function explainKiller(
       names: perks.map((slug) => entityName(slug, locale, 'perks')),
       provenance,
     }));
+  const requirements = Object.fromEntries(
+    Object.entries(killer.requirements ?? {})
+      .filter(([, list]) => list && list.length > 0)
+      .map(([cat, list]) => {
+        const { section } = CATEGORIES[cat as RuleCategory];
+        return [
+          cat,
+          list!.map(({ slugs, count, provenance }) => ({
+            slugs,
+            names: slugs.map((slug) => entityName(slug, locale, section)),
+            count,
+            provenance,
+          })),
+        ];
+      }),
+  );
 
   return {
     killerSlug,
@@ -355,6 +375,8 @@ export function explainKiller(
       banned: mapNames(killer.maps.banned),
     },
     teamConstraints: killer.teamConstraints,
+    killerConstraints: killer.killerConstraints,
+    ...(Object.keys(requirements).length > 0 && { requirements }),
     comboBans: {
       survivor: combos(killer.survivorCombos),
       survivorTeam: combos(killer.survivorTeamCombos),

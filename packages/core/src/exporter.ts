@@ -10,8 +10,11 @@ import {
 import {
   type AnyRuleset,
   type CompiledKiller,
+  type EffectiveKillerConstraints,
+  type EffectiveRequirement,
   type EffectiveRules,
   type EffectiveTeamConstraints,
+  type KillerConstraintValues,
   type PoolCategory,
   RULE_CATEGORIES,
   type RuleBlock,
@@ -58,15 +61,23 @@ interface Labels {
   antiFacecamp: string;
   noChanges: string;
   hotfix: string;
+  maxSurvivors: string;
+  maxPerksPerSurvivor: string;
+  maxTotalPerks: string;
+  killerMaxPerks: string;
+  killerMaxPowerAddons: string;
   maxRepetition: string;
   exceptions: string;
   itemCaps: string;
   combos: string;
   teamCombos: string;
   liftedCombos: string;
+  liftedRequirements: (what: string) => string;
   banned: (what: string) => string;
   allowed: (what: string) => string;
   only: (what: string) => string;
+  required: (what: string) => string;
+  anyOfJoiner: string;
   bannedRarities: (what: string) => string;
   exceptFor: (list: string) => string;
   against: (who: string) => string;
@@ -96,15 +107,23 @@ const EN: Labels = {
   antiFacecamp: 'Anti-facecamp mechanic permitted',
   noChanges: 'Same as the general rules.',
   hotfix: 'Emergency hotfix',
+  maxSurvivors: 'Max Survivors per team',
+  maxPerksPerSurvivor: 'Max perks per Survivor',
+  maxTotalPerks: 'Max total perks per Survivor team',
+  killerMaxPerks: 'Max Killer perks',
+  killerMaxPowerAddons: 'Max Killer power add-ons',
   maxRepetition: 'Copies of one perk per Survivor team',
   exceptions: 'exceptions',
   itemCaps: 'Items per team',
   combos: 'Banned combinations',
   teamCombos: 'Banned combinations across the team',
   liftedCombos: 'Combinations allowed again',
+  liftedRequirements: (what) => `Waived required ${what}`,
   banned: (what) => `Banned ${what}`,
   allowed: (what) => `Allowed ${what}`,
   only: (what) => `Only these ${what} are allowed`,
+  required: (what) => `Required ${what}`,
+  anyOfJoiner: ' / ',
   bannedRarities: (what) => `Banned rarities for ${what}`,
   exceptFor: (list) => `except ${list}`,
   against: (who) => `against ${who}`,
@@ -142,15 +161,23 @@ const JA: Labels = {
   antiFacecamp: 'アンチフェイスキャンプ機能の使用を許可',
   noChanges: '共通ルールと同じです。',
   hotfix: '緊急修正',
+  maxSurvivors: 'サバイバーチームの最大人数',
+  maxPerksPerSurvivor: '各サバイバーの最大パーク数',
+  maxTotalPerks: 'サバイバーチーム全体の最大パーク総数',
+  killerMaxPerks: 'キラーの最大パーク数',
+  killerMaxPowerAddons: 'キラーの最大パワーアドオン数',
   maxRepetition: 'サバイバーチーム内の同一パーク上限',
   exceptions: '例外',
   itemCaps: 'チーム内のアイテム上限',
   combos: '禁止コンボ',
   teamCombos: 'チーム全体での禁止コンボ',
   liftedCombos: '解禁コンボ',
+  liftedRequirements: (what) => `必須解除された${what}`,
   banned: (what) => `禁止${what}`,
   allowed: (what) => `許可${what}`,
   only: (what) => `使用可能な${what}（以下のみ）`,
+  required: (what) => `必須${what}`,
+  anyOfJoiner: ' / ',
   bannedRarities: (what) => `禁止${what}のレアリティ`,
   exceptFor: (list) => `${list}を除く`,
   against: (who) => `${who}戦`,
@@ -293,10 +320,16 @@ class RulebookWriter {
     if (killer.antiFacecampPermitted) this.#lines.push(`- ${labels.antiFacecamp}`);
 
     this.#shorterList('killer_power_addons', killer.rules.killer_power_addons);
+    this.#effectiveRequirements('killer_power_addons', undefined, killer.requirements?.killer_power_addons);
     for (const category of RULE_CATEGORIES) {
       if (category === 'killer_power_addons') continue;
       if (baseline) this.#changes(category, baseline.rules[category], killer.rules[category]);
       else this.#shorterList(category, killer.rules[category]);
+      this.#effectiveRequirements(
+        category,
+        baseline?.requirements?.[category],
+        killer.requirements?.[category],
+      );
     }
 
     const kinds = ['survivorCombos', 'killerCombos', 'survivorTeamCombos'] as const;
@@ -313,7 +346,12 @@ class RulebookWriter {
     this.#constraints(
       baseline
         ? changedLimits(baseline.teamConstraints, killer.teamConstraints)
-        : killer.teamConstraints,
+        : effectiveTeamLimitsToPrint(killer.teamConstraints),
+    );
+    this.#killerConstraints(
+      baseline
+        ? changedKillerLimits(baseline.killerConstraints, killer.killerConstraints)
+        : effectiveKillerLimitsToPrint(killer.killerConstraints),
     );
     if (this.#lines.length === start && baseline) this.#lines.push(labels.noChanges);
   }
@@ -321,6 +359,7 @@ class RulebookWriter {
   #scope(scope: ScopeRules): void {
     this.#paragraph(scope.notes);
     if (scope.teamConstraints) this.#constraints(scope.teamConstraints);
+    if (scope.killerConstraints) this.#killerConstraints(scope.killerConstraints);
     for (const category of RULE_CATEGORIES) {
       const block = scope.rules[category];
       if (block) this.#block(category, block);
@@ -357,6 +396,48 @@ class RulebookWriter {
           .map(({ slug, except }) => ({ name: this.#entityNames(category, [slug]), except }))
           .sort((a, b) => (category.endsWith('perks') ? compareNames(a.name, b.name, this.locale) : 0))
           .map(({ name, except }) => `${name}${this.#except(except)}`),
+      );
+    }
+    if ((block.require ?? []).length > 0) {
+      this.#list(
+        labels.required(what),
+        block.require.map(({ slugs, count, except }) => `${this.#formatRequirement(category, slugs, count)}${this.#except(except)}`),
+      );
+    }
+  }
+
+  #formatRequirement(category: RuleCategory, slugs: readonly string[], count: number): string {
+    const type = category.endsWith('perks')
+      ? 'perks'
+      : category.endsWith('addons')
+        ? 'addons'
+        : category.endsWith('offerings')
+          ? 'offerings'
+          : 'items';
+    const names = this.#nameList(type, slugs).join(this.#labels.anyOfJoiner);
+    return count > 1 || category.startsWith('survivor_') ? `${names} ×${count}` : names;
+  }
+
+  #effectiveRequirements(
+    category: RuleCategory,
+    inherited: readonly EffectiveRequirement[] | undefined,
+    own: readonly EffectiveRequirement[] | undefined,
+  ): void {
+    const baseMap = new Map((inherited ?? []).map((r) => [comboKey(r.slugs), r.count]));
+    const ownMap = new Map((own ?? []).map((r) => [comboKey(r.slugs), r.count]));
+    const addedOrRaised = (own ?? []).filter((r) => baseMap.get(comboKey(r.slugs)) !== r.count);
+    const waived = (inherited ?? []).filter((r) => !ownMap.has(comboKey(r.slugs)));
+    const what = this.#labels.categories[category];
+    if (addedOrRaised.length > 0) {
+      this.#list(
+        this.#labels.required(what),
+        addedOrRaised.map(({ slugs, count }) => this.#formatRequirement(category, slugs, count)),
+      );
+    }
+    if (waived.length > 0) {
+      this.#list(
+        this.#labels.liftedRequirements(what),
+        waived.map(({ slugs, count }) => this.#formatRequirement(category, slugs, count)),
       );
     }
   }
@@ -406,9 +487,20 @@ class RulebookWriter {
 
   #constraints(limits: TeamConstraintValues): void {
     const labels = this.#labels;
+    if (limits.maxSurvivors !== undefined) this.#bullet(labels.maxSurvivors, String(limits.maxSurvivors));
+    if (limits.maxPerksPerSurvivor !== undefined) {
+      this.#bullet(labels.maxPerksPerSurvivor, String(limits.maxPerksPerSurvivor));
+    }
+    if (limits.maxTotalPerks !== undefined) this.#bullet(labels.maxTotalPerks, String(limits.maxTotalPerks));
     const caps = (values: Record<string, number>, name: (key: string) => string) =>
       Object.entries(values).map(([key, limit]) => `${name(key)} ×${limit}`);
-    const exceptions = caps(limits.perkRepetitionOverrides, (slug) => this.#names('perks', [slug]));
+    const targetedExceptions = (limits.perkRepetitionExceptions ?? []).map(
+      ({ slug, limit, killer, group }) => `${this.#names('perks', [slug])} ×${limit}${this.#except([{ killer, group }])}`,
+    );
+    const exceptions = [
+      ...caps(limits.perkRepetitionOverrides, (slug) => this.#names('perks', [slug])),
+      ...targetedExceptions,
+    ];
     const { maxPerkRepetition } = limits;
     const note = `${labels.exceptions}${labels.colon}${exceptions.join(labels.separator)}`;
     if (maxPerkRepetition !== undefined) {
@@ -419,6 +511,15 @@ class RulebookWriter {
     }
     const term = (key: string) => this.#term(key);
     this.#list(labels.itemCaps, caps(limits.itemTypeCaps as Record<string, number>, term));
+  }
+
+  #killerConstraints(limits: KillerConstraintValues | undefined): void {
+    if (!limits) return;
+    const labels = this.#labels;
+    if (limits.maxPerks !== undefined) this.#bullet(labels.killerMaxPerks, String(limits.maxPerks));
+    if (limits.maxPowerAddons !== undefined) {
+      this.#bullet(labels.killerMaxPowerAddons, String(limits.maxPowerAddons));
+    }
   }
 
   // --- Names -----------------------------------------------------------------
@@ -543,10 +644,49 @@ function changedLimits(
 ): TeamConstraintValues {
   const changed = <T extends Partial<Record<string, number>>>(before: T, after: T): T =>
     Object.fromEntries(Object.entries(after).filter(([key, limit]) => before[key] !== limit)) as T;
+  const diffNum = (a: number | undefined, b: number | undefined, fallback: number) =>
+    (a ?? fallback) === (b ?? fallback) ? undefined : (b ?? fallback);
   return {
+    maxSurvivors: diffNum(inherited.maxSurvivors, own.maxSurvivors, 4),
+    maxPerksPerSurvivor: diffNum(inherited.maxPerksPerSurvivor, own.maxPerksPerSurvivor, 4),
+    maxTotalPerks: diffNum(inherited.maxTotalPerks, own.maxTotalPerks, 16),
     maxPerkRepetition:
       own.maxPerkRepetition === inherited.maxPerkRepetition ? undefined : own.maxPerkRepetition,
     perkRepetitionOverrides: changed(inherited.perkRepetitionOverrides, own.perkRepetitionOverrides),
     itemTypeCaps: changed(inherited.itemTypeCaps, own.itemTypeCaps),
+  };
+}
+
+function effectiveTeamLimitsToPrint(own: EffectiveTeamConstraints): TeamConstraintValues {
+  return {
+    ...(own.maxSurvivors !== undefined && own.maxSurvivors < 4 && { maxSurvivors: own.maxSurvivors }),
+    ...(own.maxPerksPerSurvivor !== undefined &&
+      own.maxPerksPerSurvivor < 4 && { maxPerksPerSurvivor: own.maxPerksPerSurvivor }),
+    ...(own.maxTotalPerks !== undefined && own.maxTotalPerks < 16 && { maxTotalPerks: own.maxTotalPerks }),
+    maxPerkRepetition: own.maxPerkRepetition,
+    perkRepetitionOverrides: own.perkRepetitionOverrides,
+    itemTypeCaps: own.itemTypeCaps,
+  };
+}
+
+function changedKillerLimits(
+  inherited: EffectiveKillerConstraints | undefined,
+  own: EffectiveKillerConstraints | undefined,
+): KillerConstraintValues | undefined {
+  if (!own) return undefined;
+  const base = inherited ?? { maxPerks: 4, maxPowerAddons: 2 };
+  return {
+    ...(own.maxPerks !== base.maxPerks && { maxPerks: own.maxPerks }),
+    ...(own.maxPowerAddons !== base.maxPowerAddons && { maxPowerAddons: own.maxPowerAddons }),
+  };
+}
+
+function effectiveKillerLimitsToPrint(
+  own: EffectiveKillerConstraints | undefined,
+): KillerConstraintValues | undefined {
+  if (!own) return undefined;
+  return {
+    ...(own.maxPerks < 4 && { maxPerks: own.maxPerks }),
+    ...(own.maxPowerAddons < 2 && { maxPowerAddons: own.maxPowerAddons }),
   };
 }

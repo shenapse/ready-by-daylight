@@ -101,9 +101,9 @@ survivor:
 | --- | --- | --- |
 | `group` | `string` | 任意のグループスラッグ明示指定。書く場合はファイル名 `<group>.yaml` と一致している必要があります。 |
 | `notes` | `LocalizedText` | 任意のグループ向け運営メモ（各言語最大 10,000 文字）。 |
-| `team_constraints` | `TeamConstraints` | このグループのキラーに対して `max_perk_repetition`・`perk_repetition_overrides`・`item_type_caps` を厳格化します。`general.yaml` より緩い値を書いても効力がなく、`overruled_team_limit` 警告が出ます。 |
-| `survivor` | `SurvivorRules` | サバイバー側の追加制限（`perks`、`combo_perks_ban`、`team_combo_perks_ban`、`items`、`item_addons`、`offerings`）。 |
-| `killer` | `KillerRules` | キラー側の追加制限（`perks`、`combo_perks_ban`、`power_addons`、`offerings`）。`general.yaml` と異なり、ここでは `killer.power_addons` を使用できます。 |
+| `team_constraints` | `TeamConstraints` | このグループのキラーに対して `max_survivors`・`max_perks_per_survivor`・`max_total_perks`・`max_perk_repetition`・`perk_repetition_overrides`（特定キラーや重複グループ向けの `except` を含む）・`item_type_caps` を厳格化します。`general.yaml` より緩い値を書いても効力がなく、`overruled_team_limit` 警告が出ます。 |
+| `survivor` | `SurvivorRules` | サバイバー側の追加制限および `require`（`perks`、`combo_perks_ban`、`team_combo_perks_ban`、`items`、`item_addons`、`offerings`）。 |
+| `killer` | `KillerRules` | キラー側の追加制限、スロット上限（`max_perks`、`max_power_addons`）、および `require`（`perks`、`combo_perks_ban`、`power_addons`、`offerings`）。`general.yaml` と異なり、ここでは `killer.power_addons` を使用できます。 |
 
 グループファイルでは `maps` は使用できません。マップは [`pool.yaml`](/ja/schema/pool/#maps) と [`killers/<killer>.yaml`](/ja/schema/killers/#maps) で設定します。
 

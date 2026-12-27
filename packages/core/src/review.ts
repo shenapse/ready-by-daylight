@@ -8,12 +8,15 @@ import {
   type ComboRule,
   type CompiledKiller,
   type CompiledRuleset,
+  type EffectiveKillerConstraints,
+  type EffectiveRequirement,
   type EffectiveScope,
   type EffectiveTeamConstraints,
   type EffectiveRules,
   type HotfixOverlay,
   POOL_CATEGORIES,
   type PoolCategory,
+  type RequiredEntry,
   RULE_CATEGORIES,
   type RuleCategory,
   type RuleProvenance,
@@ -21,7 +24,7 @@ import {
   type ScopeRules,
   type ValidationDiagnostic,
 } from './types.js';
-import { compareStrings, coversMatchup, lookup, statusIndex } from './util.js';
+import { comboKey, compareStrings, coversMatchup, lookup, statusIndex } from './util.js';
 
 /*
  * What an organizer checks before publishing: the rulings that change, starting with content that
@@ -86,9 +89,31 @@ export interface ReviewComboRelaxation {
 }
 
 export type ReviewLimitKind =
+  | 'max_survivors'
+  | 'max_perks_per_survivor'
+  | 'max_total_perks'
   | 'max_perk_repetition'
   | 'perk_repetition'
-  | 'item_type_cap';
+  | 'item_type_cap'
+  | 'killer_max_perks'
+  | 'killer_max_power_addons';
+
+/** An equipment requirement that is removed or has its required count lowered for some matchups. */
+export interface ReviewRequirementRelaxation {
+  category: RuleCategory;
+  /** Sorted candidate slugs (1 for a single entity, >= 2 for any_of). */
+  slugs: string[];
+  /** English entity names, in the order of `slugs`. */
+  names: string[];
+  /** Previous required count (`null` when newly required). */
+  from: number | null;
+  /** Proposed required count (`null` when requirement is removed/exempted). */
+  to: number | null;
+  killers: string[];
+  baseline: boolean;
+  causes: string[];
+  details: ReviewCause[];
+}
 
 /** A team limit that becomes looser for some matchups. `null` means no limit. */
 export interface ReviewLimitRelaxation {
@@ -141,6 +166,14 @@ export interface PublicationReview {
    * set above the matchup's `max_perk_repetition`. Covered by the same acknowledgement.
    */
   relaxedLimits: ReviewLimitRelaxation[];
+  /**
+   * Equipment requirements lifted or reduced in count for some matchups. Covered by the same acknowledgement.
+   */
+  relaxedRequirements?: ReviewRequirementRelaxation[];
+  /**
+   * Equipment requirements newly added or increased in count for some matchups. Informational.
+   */
+  newlyRequired?: ReviewRequirementRelaxation[];
   /** On a first publication, every exception counts as added. */
   exceptions: { added: ReviewException[]; removed: ReviewException[] };
   poolInclusions: { added: { category: PoolCategory; slug: string }[]; removed: { category: PoolCategory; slug: string }[] };
@@ -162,6 +195,7 @@ const REVIEW_WARNING_CODES = new Set<ValidationDiagnostic['code']>([
   'whitelist_entry_banned',
   'unused_exception',
   'overruled_team_limit',
+  'unsatisfiable_requirement',
   'empty_whitelist',
   'category_fully_banned',
   'out_of_pool_reference',
@@ -200,6 +234,8 @@ export function reviewPublication(
   const limits = new LimitGrouper(!live, (killer) => count(killer, 'combos'));
   const relaxed = new ComboGrouper(live, next, (slug) => name('survivor_perks', slug), (killer) => count(killer, 'combos'));
   const tightened = new ComboGrouper(live, next, (slug) => name('survivor_perks', slug), () => {}, 'banned');
+  const relaxedReqs = new RequirementGrouper(live, next, name, (killer) => count(killer, 'combos'), 'relaxed');
+  const tightenedReqs = new RequirementGrouper(live, next, name, () => {}, 'tightened');
   const prohibited = new Grouper(name);
   const perKiller = new Map<string, { allowed: number; prohibited: number; combos: number }>();
   const count = (killer: string, key: 'allowed' | 'prohibited' | 'combos') => {
@@ -254,16 +290,22 @@ export function reviewPublication(
     compare('maps', before?.maps, after.maps, slug);
     relaxed.compare(before, after, slug, after.groupSlugs);
     tightened.compare(before, after, slug, after.groupSlugs);
-    limits.compare(before?.teamConstraints, after.teamConstraints, slug);
+    relaxedReqs.compare(before, after, slug, after.groupSlugs);
+    tightenedReqs.compare(before, after, slug, after.groupSlugs);
+    limits.compare(before?.teamConstraints, after.teamConstraints, slug, before?.killerConstraints, after.killerConstraints);
   }
   for (const category of RULE_CATEGORIES) {
     compare(category, live?.baseline.rules[category], next.baseline.rules[category], undefined);
   }
   relaxed.compare(live?.baseline, next.baseline, undefined);
   tightened.compare(live?.baseline, next.baseline, undefined);
-  limits.compare(live?.baseline.teamConstraints, next.baseline.teamConstraints, undefined);
+  relaxedReqs.compare(live?.baseline, next.baseline, undefined);
+  tightenedReqs.compare(live?.baseline, next.baseline, undefined);
+  limits.compare(live?.baseline.teamConstraints, next.baseline.teamConstraints, undefined, live?.baseline.killerConstraints, next.baseline.killerConstraints);
   const relaxedCombos = relaxed.entries();
   const relaxedLimits = limits.entries();
+  const relaxedRequirements = relaxedReqs.entries();
+  const newlyRequired = tightenedReqs.entries();
 
   const diff = live ? diffCompiledRulesets(live, next, catalog) : undefined;
   const newlyAllowed = allowed.entries();
@@ -292,6 +334,8 @@ export function reviewPublication(
     relaxedCombos,
     newlyBannedCombos: tightened.entries(),
     relaxedLimits,
+    ...(relaxedRequirements.length > 0 && { relaxedRequirements }),
+    ...(newlyRequired.length > 0 && { newlyRequired }),
     exceptions: {
       added: exceptionsAfter.filter(missingFrom(exceptionsBefore)),
       removed: exceptionsBefore.filter(missingFrom(exceptionsAfter)),
@@ -309,26 +353,34 @@ export function reviewPublication(
     withdrawnHotfixBans: withdrawnHotfixBans(live?.hotfix, next.hotfix),
     warnings: diagnostics.filter((d) => d.severity === 'warning' && REVIEW_WARNING_CODES.has(d.code)),
     acknowledgement: {
-      required: newlyAllowed.length > 0 || relaxedCombos.length > 0 || relaxedLimits.length > 0,
-      token: acknowledgementToken(!live, newlyAllowed, relaxedCombos, relaxedLimits),
+      required:
+        newlyAllowed.length > 0 ||
+        relaxedCombos.length > 0 ||
+        relaxedLimits.length > 0 ||
+        relaxedRequirements.length > 0,
+      token: acknowledgementToken(!live, newlyAllowed, relaxedCombos, relaxedLimits, relaxedRequirements),
     },
   };
 }
 
-/** The token an acknowledgement must quote: it identifies the reviewed newly allowed list and relaxed combinations. */
+/** The token an acknowledgement must quote: it identifies the reviewed newly allowed list and relaxed restrictions. */
 export function acknowledgementToken(
   firstPublication: boolean,
   entries: readonly ReviewEntry[],
   combos: readonly ReviewComboRelaxation[] = [],
   limits: readonly ReviewLimitRelaxation[] = [],
+  requirements: readonly ReviewRequirementRelaxation[] = [],
 ): string {
   const canonical = JSON.stringify([
     firstPublication,
     entries.map((entry) => [entry.category, entry.slug, entry.from, entry.to, entry.killers, entry.baseline]),
     combos.map((combo) => [combo.kind, combo.perks, combo.killers, combo.baseline]),
     limits.map((limit) => [limit.limit, limit.key ?? null, limit.from, limit.to, limit.killers, limit.baseline]),
+    ...(requirements.length > 0
+      ? [requirements.map((req) => [req.category, req.slugs, req.from, req.to, req.killers, req.baseline])]
+      : []),
   ]);
-  return `ack-${entries.length + combos.length + limits.length}-${fnv1a64(canonical)}`;
+  return `ack-${entries.length + combos.length + limits.length + requirements.length}-${fnv1a64(canonical)}`;
 }
 
 const LIMIT_MAPS = [
@@ -337,9 +389,29 @@ const LIMIT_MAPS = [
 
 export type LimitValue = { limit: ReviewLimitKind; key?: string; value: number | null; path: string };
 
-/** Every effective team limit of a matchup, per-perk caps included, keyed for comparison. */
-export function limitValues(constraints: EffectiveTeamConstraints, perks: Iterable<string>): Map<string, LimitValue> {
+/** Every effective team and killer limit of a matchup, per-perk caps included, keyed for comparison. */
+export function limitValues(
+  constraints: EffectiveTeamConstraints,
+  perks: Iterable<string>,
+  killerConstraints?: EffectiveKillerConstraints,
+): Map<string, LimitValue> {
   const values = new Map<string, LimitValue>();
+  const maxSurvivors = constraints.maxSurvivors ?? 4;
+  if (maxSurvivors < 4 || constraints.provenance?.['max_survivors']) {
+    values.set('max_survivors', { limit: 'max_survivors', value: maxSurvivors, path: 'max_survivors' });
+  }
+  const maxPerksPerSurvivor = constraints.maxPerksPerSurvivor ?? 4;
+  if (maxPerksPerSurvivor < 4 || constraints.provenance?.['max_perks_per_survivor']) {
+    values.set('max_perks_per_survivor', {
+      limit: 'max_perks_per_survivor',
+      value: maxPerksPerSurvivor,
+      path: 'max_perks_per_survivor',
+    });
+  }
+  const maxTotalPerks = constraints.maxTotalPerks ?? 16;
+  if (maxTotalPerks < 16 || constraints.provenance?.['max_total_perks']) {
+    values.set('max_total_perks', { limit: 'max_total_perks', value: maxTotalPerks, path: 'max_total_perks' });
+  }
   values.set('max_perk_repetition', { limit: 'max_perk_repetition', value: constraints.maxPerkRepetition, path: 'max_perk_repetition' });
   for (const perk of perks) {
     const override = lookup(constraints.perkRepetitionOverrides, perk);
@@ -355,8 +427,33 @@ export function limitValues(constraints: EffectiveTeamConstraints, perks: Iterab
       values.set(`${yaml}.${key}`, { limit, key, value, path: `${yaml}.${key}` });
     }
   }
+  if (killerConstraints) {
+    if (killerConstraints.maxPerks < 4 || killerConstraints.provenance?.['killer.max_perks']) {
+      values.set('killer.max_perks', {
+        limit: 'killer_max_perks',
+        value: killerConstraints.maxPerks,
+        path: 'killer.max_perks',
+      });
+    }
+    if (killerConstraints.maxPowerAddons < 2 || killerConstraints.provenance?.['killer.max_power_addons']) {
+      values.set('killer.max_power_addons', {
+        limit: 'killer_max_power_addons',
+        value: killerConstraints.maxPowerAddons,
+        path: 'killer.max_power_addons',
+      });
+    }
+  }
   return values;
 }
+
+const DEFAULT_LIMIT_VALUES: Partial<Record<ReviewLimitKind, number>> = {
+  max_survivors: 4,
+  max_perks_per_survivor: 4,
+  max_total_perks: 16,
+  max_perk_repetition: 4,
+  killer_max_perks: 4,
+  killer_max_power_addons: 2,
+};
 
 const looser = (from: number | null, to: number | null): boolean => (to === null ? from !== null : from !== null && to > from);
 
@@ -369,8 +466,22 @@ class LimitGrouper {
     private readonly onKiller: (killer: string) => void,
   ) {}
 
-  compare(before: EffectiveTeamConstraints | undefined, after: EffectiveTeamConstraints, killer: string | undefined): void {
-    const where = (constraints: EffectiveTeamConstraints | undefined, path: string) => {
+  compare(
+    before: EffectiveTeamConstraints | undefined,
+    after: EffectiveTeamConstraints,
+    killer: string | undefined,
+    beforeKiller?: EffectiveKillerConstraints,
+    afterKiller?: EffectiveKillerConstraints,
+  ): void {
+    const where = (
+      constraints: EffectiveTeamConstraints | undefined,
+      kc: EffectiveKillerConstraints | undefined,
+      path: string,
+    ) => {
+      if (path.startsWith('killer.')) {
+        const prov = kc?.provenance?.[path];
+        return prov ? `${prov.file} ${path}` : undefined;
+      }
       const provenance = constraints?.provenance?.[path];
       return provenance ? `${provenance.file} team_constraints.${path}` : undefined;
     };
@@ -378,7 +489,7 @@ class LimitGrouper {
       // No previous rulings: only per-perk caps deliberately set above the matchup's maximum.
       for (const [perk, cap] of Object.entries(after.perkRepetitionOverrides)) {
         if (cap <= after.maxPerkRepetition) continue;
-        const set = where(after, `perk_repetition_overrides.${perk}`);
+        const set = where(after, afterKiller, `perk_repetition_overrides.${perk}`);
         this.#add({ limit: 'perk_repetition', key: perk, from: after.maxPerkRepetition, to: cap }, killer, [
           ...(set ? [{ text: `Set by ${set}`, detail: { kind: 'limit_set', where: set } } as Cause] : []),
         ]);
@@ -387,18 +498,19 @@ class LimitGrouper {
     }
     if (!before) return;
     const perks = new Set([...Object.keys(before.perkRepetitionOverrides), ...Object.keys(after.perkRepetitionOverrides)]);
-    const was = limitValues(before, perks);
-    const now = limitValues(after, perks);
+    const was = limitValues(before, perks, beforeKiller);
+    const now = limitValues(after, perks, afterKiller);
     const keys = new Set([...was.keys(), ...now.keys()]);
     for (const key of keys) {
       const previous = was.get(key);
       const next = now.get(key);
       const template = next ?? previous!;
-      const from = previous?.value ?? null;
-      const to = next?.value ?? null;
+      const fallback = DEFAULT_LIMIT_VALUES[template.limit] ?? null;
+      const from = previous?.value ?? fallback;
+      const to = next?.value ?? fallback;
       if (!looser(from, to)) continue;
-      const set = next && where(after, next.path);
-      const old = previous && where(before, previous.path);
+      const set = next && where(after, afterKiller, next.path);
+      const old = previous && where(before, beforeKiller, previous.path);
       this.#add({ limit: template.limit, ...(template.key !== undefined && { key: template.key }), from, to }, killer, [
         ...(set ? [{ text: `Now set by ${set}`, detail: { kind: 'limit_set', where: set } } as Cause] : []),
         ...(old ? [{ text: `Was limited by ${old}`, detail: { kind: 'was_limited', where: old } } as Cause] : []),
@@ -429,11 +541,179 @@ class LimitGrouper {
   }
 
   entries(): ReviewLimitRelaxation[] {
-    const order: ReviewLimitKind[] = ['max_perk_repetition', 'perk_repetition', 'item_type_cap'];
+    const order: ReviewLimitKind[] = [
+      'max_survivors',
+      'max_perks_per_survivor',
+      'max_total_perks',
+      'max_perk_repetition',
+      'perk_repetition',
+      'item_type_cap',
+      'killer_max_perks',
+      'killer_max_power_addons',
+    ];
     return [...this.#groups.values()].sort(
       (a, b) =>
         order.indexOf(a.limit) - order.indexOf(b.limit) ||
         compareStrings(a.key ?? '', b.key ?? '') ||
+        (a.from ?? Infinity) - (b.from ?? Infinity),
+    );
+  }
+}
+
+const REQUIRE_PATHS: Record<RuleCategory, string> = {
+  survivor_perks: 'survivor.perks.require',
+  survivor_items: 'survivor.items.require',
+  survivor_item_addons: 'survivor.item_addons.require',
+  survivor_offerings: 'survivor.offerings.require',
+  killer_perks: 'killer.perks.require',
+  killer_power_addons: 'killer.power_addons.require',
+  killer_offerings: 'killer.offerings.require',
+};
+
+/** Groups equipment requirements that are lifted/reduced (`relaxed`) or newly added/increased (`tightened`). */
+class RequirementGrouper {
+  readonly #groups = new Map<string, ReviewRequirementRelaxation>();
+
+  constructor(
+    private readonly live: CompiledRuleset | null | undefined,
+    private readonly next: CompiledRuleset,
+    private readonly entityName: (category: ReviewCategory, slug: string) => string,
+    private readonly onKiller: (killer: string) => void,
+    private readonly direction: 'relaxed' | 'tightened',
+  ) {}
+
+  compare(
+    before: EffectiveScope | undefined,
+    after: EffectiveScope,
+    killer: string | undefined,
+    groups: readonly string[] = [],
+  ): void {
+    for (const category of RULE_CATEGORIES) {
+      const path = REQUIRE_PATHS[category];
+      const was = new Map((before?.requirements?.[category] ?? []).map((r) => [comboKey(r.slugs), r]));
+      const now = new Map((after.requirements?.[category] ?? []).map((r) => [comboKey(r.slugs), r]));
+
+      if (this.direction === 'tightened') {
+        if (!this.live || !before) continue;
+        for (const [key, req] of now) {
+          const prev = was.get(key);
+          if (prev && prev.count >= req.count) continue;
+          const where = req.provenance ? `${req.provenance.file} ${path}` : undefined;
+          this.#add(
+            category,
+            req.slugs,
+            prev?.count ?? null,
+            req.count,
+            killer,
+            where ? [{ text: `Required by ${where}`, detail: { kind: 'limit_set', where } }] : [],
+          );
+        }
+        continue;
+      }
+
+      const exempted = this.#exempted(category, path, killer, groups);
+      if (!this.live) {
+        // First publication: only requirements lifted by an exception need review.
+        for (const [key, { slugs, count, causes }] of exempted) {
+          const current = now.get(key);
+          if (current && current.count >= count) continue;
+          this.#add(category, slugs, count, current?.count ?? null, killer, causes);
+          if (killer) this.onKiller(killer);
+        }
+        continue;
+      }
+
+      for (const [key, prev] of was) {
+        const current = now.get(key);
+        if (current && current.count >= prev.count) continue;
+        const causes: Cause[] = [...(exempted.get(key)?.causes ?? [])];
+        if (prev.provenance) {
+          const where = `${prev.provenance.file} ${path}`;
+          causes.push({ text: `Was required by ${where}`, detail: { kind: 'was_limited', where } });
+        }
+        this.#add(category, prev.slugs, prev.count, current?.count ?? null, killer, causes);
+        if (killer) this.onKiller(killer);
+      }
+    }
+  }
+
+  #exempted(
+    category: RuleCategory,
+    path: string,
+    killer: string | undefined,
+    groups: readonly string[],
+  ): Map<string, { slugs: string[]; count: number; causes: Cause[] }> {
+    const result = new Map<string, { slugs: string[]; count: number; causes: Cause[] }>();
+    if (killer === undefined) return result;
+    const scopes: [string, ScopeRules | undefined][] = [
+      ['general.yaml', this.next.general],
+      ...groups.map((slug): [string, ScopeRules | undefined] => [
+        groupPath(slug),
+        this.next.groups.find((group) => group.slug === slug),
+      ]),
+    ];
+    for (const [file, rules] of scopes) {
+      for (const req of (rules?.rules[category]?.require ?? []) as RequiredEntry[]) {
+        const exception = req.except.find((e) => coversMatchup(e, { killer, groups }));
+        if (!exception) continue;
+        const key = comboKey(req.slugs);
+        const entry = result.get(key) ?? { slugs: [...new Set(req.slugs)], count: req.count, causes: [] };
+        if (req.count > entry.count) entry.count = req.count;
+        const where = `${file} ${path}`;
+        entry.causes.push({
+          text: `Exception for ${target(exception)} on ${where}`,
+          detail: {
+            kind: 'exception',
+            where,
+            ...(exception.killer !== undefined && { killer: exception.killer }),
+            ...(exception.group !== undefined && { group: exception.group }),
+          },
+        });
+        result.set(key, entry);
+      }
+    }
+    return result;
+  }
+
+  #add(
+    category: RuleCategory,
+    slugs: readonly string[],
+    from: number | null,
+    to: number | null,
+    killer: string | undefined,
+    causes: Cause[],
+  ): void {
+    const sorted = slugs.length > 1 ? [...new Set(slugs)].sort(compareStrings) : [...slugs];
+    const groupKey = JSON.stringify([category, sorted, from, to]);
+    let entry = this.#groups.get(groupKey);
+    if (!entry) {
+      entry = {
+        category,
+        slugs: sorted,
+        names: sorted.map((s) => this.entityName(category, s)),
+        from,
+        to,
+        killers: [],
+        baseline: false,
+        causes: [],
+        details: [],
+      };
+      this.#groups.set(groupKey, entry);
+    }
+    if (killer) entry.killers.push(killer);
+    else entry.baseline = true;
+    for (const { text, detail } of causes) {
+      if (entry.causes.includes(text)) continue;
+      entry.causes.push(text);
+      entry.details.push(detail);
+    }
+  }
+
+  entries(): ReviewRequirementRelaxation[] {
+    return [...this.#groups.values()].sort(
+      (a, b) =>
+        compareStrings(a.category, b.category) ||
+        compareStrings(a.slugs.join('+'), b.slugs.join('+')) ||
         (a.from ?? Infinity) - (b.from ?? Infinity),
     );
   }
@@ -685,6 +965,10 @@ function restrictionText(restriction: AuthoredRestriction): string {
       return `${restriction.category} whitelist`;
     case 'rarity':
       return `${restriction.category} rarity ${restriction.rarity}`;
+    case 'require':
+      return `${restriction.category} require ${[...restriction.slugs].sort(compareStrings).join('/')}`;
+    case 'perk_repetition':
+      return `perk_repetition_overrides ${restriction.slug}`;
     case 'combo':
       return `${restriction.comboKind} ${[...restriction.perks].sort(compareStrings).join('+')}`;
   }

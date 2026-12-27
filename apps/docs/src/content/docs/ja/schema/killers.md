@@ -52,17 +52,19 @@ survivor:
 
 | フィールド | 型 | 説明 |
 | --- | --- | --- |
-| `killer` | `string` または `object` | 任意。ファイル名と一致するキラースラッグ（`the_nurse`）、または `{ slug?, perks?, combo_perks_ban?, power_addons?, offerings? }` をまとめたオブジェクト。 |
+| `killer` | `string` または `object` | 任意。ファイル名と一致するキラースラッグ（`the_nurse`）、または `{ slug?, max_perks?, max_power_addons?, perks?, combo_perks_ban?, power_addons?, offerings? }` をまとめたオブジェクト。 |
 | `disabled` | `boolean` | `true` にすると、大会でこのキラーを使用禁止にします（プールごと除外して `out_of_pool` にしたい場合は `pool.yaml` の `disabled_killers` を使います）。 |
 | `anti_facecamp_permitted` | `boolean` | このキラーの試合でフェイスキャンプ対策メーターによる自力脱出を許可するかを示すフラグ。 |
 | `notes` | `LocalizedText` | このキラー対面向けの運営メモ（各言語最大 10,000 文字）。 |
 | `maps` | `string[]` または `{ whitelist?, blacklist? }` | このキラーで使用できるマップの制限（下の [`maps`](#maps) を参照）。 |
-| `team_constraints` | `TeamConstraints` | このキラー対面での `max_perk_repetition`・`perk_repetition_overrides`・`item_type_caps` を厳格化します。`general.yaml` や所属グループより緩い値を書いても効力がなく、`overruled_team_limit` 警告が出ます。 |
-| `power_addons` | アドオン制限ブロック | `killer.power_addons` の短縮記法。`@rbd/catalog` 上でこのキラーに属するアドオンのみ指定できます。 |
-| `killer_perks` | 制限ブロック | `killer.perks` の短縮記法。 |
+| `team_constraints` | `TeamConstraints` | このキラー対面での `max_survivors`・`max_perks_per_survivor`・`max_total_perks`・`max_perk_repetition`・`perk_repetition_overrides`・`item_type_caps` を厳格化します。`general.yaml` や所属グループより緩い値を書いても効力がなく、`overruled_team_limit` 警告が出ます。 |
+| `killer_max_perks` | `integer`（`0`〜`4`） | `killer.max_perks` の短縮記法。このキラーが装備できる最大パーク数。 |
+| `max_power_addons` | `integer`（`0`〜`2`） | `killer.max_power_addons` の短縮記法。このキラーが装備できるパワーアドオン最大数。 |
+| `power_addons` | アドオン制限ブロック（`require` 対応） | `killer.power_addons` の短縮記法。`@rbd/catalog` 上でこのキラーに属するアドオンのみ指定できます。 |
+| `killer_perks` | 制限ブロック（`require` 対応） | `killer.perks` の短縮記法。 |
 | `killer_combo_perks_ban` | コンボ禁止リスト | `killer.combo_perks_ban` の短縮記法。 |
-| `killer_offerings` | 制限ブロック | `killer.offerings` の短縮記法。 |
-| `survivor` | `SurvivorRules` | このキラーに対面するサバイバー向けの追加制限（`perks`、`combo_perks_ban`、`team_combo_perks_ban`、`items`、`item_addons`、`offerings`）。 |
+| `killer_offerings` | 制限ブロック（`require` 対応） | `killer.offerings` の短縮記法。 |
+| `survivor` | `SurvivorRules` | このキラーに対面するサバイバー向けの追加制限および `require`（`perks`、`combo_perks_ban`、`team_combo_perks_ban`、`items`、`item_addons`、`offerings`）。 |
 
 ### 短縮記法と `killer:` オブジェクト記法
 

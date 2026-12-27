@@ -5,7 +5,12 @@ export {
   compileRuleset,
   DEFAULT_VISIBILITY,
   describeCheck,
+  UNRESTRICTED_KILLER_ADDONS,
+  UNRESTRICTED_KILLER_PERKS,
   UNRESTRICTED_PERK_REPETITION,
+  UNRESTRICTED_PERKS_PER_SURVIVOR,
+  UNRESTRICTED_SURVIVORS,
+  UNRESTRICTED_TOTAL_SURVIVOR_PERKS,
 } from './compiler.js';
 export * from './compile-for.js';
 export * from './diff.js';

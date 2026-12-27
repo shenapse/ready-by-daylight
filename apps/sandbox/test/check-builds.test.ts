@@ -130,6 +130,18 @@ describe('rbd check-builds with a local workspace', () => {
     expect(report.errors.at(-1)).toMatchObject({ source: `${join(temp, 'typo.json')}#2` });
   });
 
+  it('rejects a squad build with an empty survivors array', async () => {
+    await write('full.json', JSON.stringify({ mode: 'full_squad', killer: { killerSlug: 'the_nurse' }, survivors: [] }));
+    await write('squad.json', JSON.stringify({ mode: 'survivor_squad', survivors: [] }));
+    const { code, stdout } = await run([temp, '--dir', SAMPLE, '--format', 'json']);
+    const report = JSON.parse(stdout);
+    expect(code).toBe(2);
+    expect(report.summary).toEqual({ total: 0, valid: 0, invalid: 0, errors: 2 });
+    for (const error of report.errors) {
+      expect(error.message).toContain('Provide at least one survivor.');
+    }
+  });
+
   it.each([
     [['--dir', SAMPLE], 'Missing <inputs...>'],
     [['x.json'], 'No target ruleset'],

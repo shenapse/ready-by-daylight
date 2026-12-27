@@ -32,6 +32,7 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'err
   unused_exception: { severity: 'warning', help: 'The exception matches no matchup: its target is not covered by the rule, or the entity is not restricted by it. Correct the target or remove it.' },
   category_fully_banned: { severity: 'warning', help: 'Several scopes together leave nothing allowed in a category, often through whitelists of overlapping groups. `affected.blockedBy` names the rules.' },
   overruled_team_limit: { severity: 'warning', help: 'The limit is looser than that of a broader scope, so it has no effect. Limits only tighten: loosen the broader one, or remove this one.' },
+  unsatisfiable_requirement: { severity: 'warning', help: 'An equipment requirement in force cannot be satisfied legally (candidates banned or out of pool, count exceeds team size or perk repetition cap, or required slots exceed slot limits). `affected.blockedBy` names the conflicting rules.' },
   unknown_catalog_version: { severity: 'error', help: 'workspace_status lists the available `catalogVersions`. `selected_from_catalog` must not be newer than `catalog_version`.' },
   catalog_update_available: { severity: 'warning', help: 'A newer catalog exists. Nothing is wrong: update with mutate_catalog_version only when the organizer wants newer content.' },
   duplicate_group: { severity: 'error', help: 'A group is declared twice under `groups` in `groups/assignment.yaml`. Keep one.' },
@@ -99,9 +100,17 @@ maps:                            # Instead of disabled_maps: one of whitelist or
 
 \`\`\`yaml
 notes: "..."                     # Localized text
-team_constraints:                # Across the 4 survivors
-  max_perk_repetition: 1         # 1-4; 4 = no limit
-  perk_repetition_overrides: { borrowed_time: 2 }   # 0-4
+team_constraints:                # Across the survivor team
+  max_survivors: 4               # 1-4; max survivors on the team (default 4)
+  max_perks_per_survivor: 4      # 0-4; max perks each survivor may equip (default 4)
+  max_total_perks: 16            # 0-16; max total perks across the survivor team (default 16)
+  max_perk_repetition: 1         # 1-4; copies of one perk across the team (4 = no limit)
+  perk_repetition_overrides:     # Per-perk repetition caps and targeted exceptions
+    borrowed_time: 2             # 0-4 for all matchups in this scope
+    unbreakable:                 # Or targeted exceptions to max_perk_repetition (or a base limit)
+      except:
+        - { group: s-tier, limit: 2 }
+        - { killer: the_spirit } # Omitted limit defaults to 4 (unrestricted)
   item_type_caps: { med_kit: 2 } # 0-4; 0 bans the type
 survivor:                        # perks, items, item_addons, offerings,
   perks:                         #   combo_perks_ban, team_combo_perks_ban
@@ -111,6 +120,10 @@ survivor:                        # perks, items, item_addons, offerings,
         except:
           - group: s-tier        # The reason of this exception
           - killer: the_spirit
+    require:                     # Equipment requirements (accumulate across scopes)
+      - borrowed_time            # At least 1 survivor must equip this
+      - { slug: kindred, count: 2, except: [{ group: a-tier }] }
+      - { any_of: [sprint_burst, lithe], count: 1 }
   items:
     whitelist: [flashlight]      # Bans what is not listed
     except: [{ slug: emergency_med_kit, group: s-tier }]
@@ -122,9 +135,12 @@ survivor:                        # perks, items, item_addons, offerings,
     - [will_to_live, dead_hard]
   team_combo_perks_ban:          # Not together anywhere in the team
     - { perks: [prove_thyself, hyperfocus], except: [{ killer: the_nurse }] }
-killer:                          # perks, power_addons, offerings, combo_perks_ban
+killer:                          # max_perks (0-4), max_power_addons (0-2), perks, power_addons, offerings, combo_perks_ban
+  max_perks: 4
+  max_power_addons: 2
   perks:
     blacklist: [corrupt_intervention]
+    require: [shadowborn]
 \`\`\`
 
 - A block has a \`blacklist\` or a \`whitelist\`, never both.
@@ -153,8 +169,9 @@ killer: the_nurse
 disabled: false                  # true: nobody may play this killer
 anti_facecamp_permitted: false
 maps: { whitelist: [coal_tower_1] }  # Or blacklist
-power_addons: { ban_rarities: [ultra_rare] }   # Short forms of killer.*, also
-killer_perks: { blacklist: [grim_embrace] }    #   killer_offerings, killer_combo_perks_ban
+killer_max_perks: 3              # Short forms of killer.*, also max_power_addons,
+power_addons: { ban_rarities: [ultra_rare] }   #   killer_perks, killer_offerings, killer_combo_perks_ban
+killer_perks: { blacklist: [grim_embrace] }
 survivor: {}                     # Restrictions of survivors against this killer
 \`\`\`
 
@@ -174,8 +191,8 @@ locked catalog -> pool -> general -> every group of the killer -> killer -> hotf
 2. **Every applicable scope must allow an entity.** One ban prohibits it. No later or more specific file lifts a ban, and neither does a whitelist elsewhere.
 3. A ban is lifted only by an exception recorded on that ban, for the matchups its target covers. A \`group\` target covers every killer of the group, whatever other groups they are in. So joining a group can also allow something.
 4. An exception lifts one restriction. When several scopes ban an entity, each needs its own.
-5. Combination bans of all scopes accumulate.
-6. Team limits only tighten: the strictest value of all scopes holds for each limit. A \`perk_repetition_overrides\` entry can exceed \`max_perk_repetition\` of its own scope only.
+5. Combination bans and equipment requirements (\`require\`) of all scopes accumulate; for identical required candidate sets, the highest \`count\` holds.
+6. Team and killer slot limits only tighten: the strictest value of all scopes holds for each limit. A \`perk_repetition_overrides\` entry (or its targeted \`except\` entries) can exceed \`max_perk_repetition\` of its own scope only.
 7. Hotfix bans take no exceptions. Hotfixes are managed on the website, not here.
 8. Survivors are judged by the killer they face. Without a known opponent only the general rules apply.
 

@@ -7,11 +7,13 @@ import {
   compareCatalogVersions,
   compiledPoolMapList,
   type CompiledRuleset,
+  coversMatchup,
   entitiesOf,
   entityPool,
   knownCatalogVersions,
   type MapList,
   type MapListPatch,
+  type Matchup,
   type MutationScope,
   type PoolEntriesPatch,
   POOL_CATEGORIES,
@@ -226,9 +228,9 @@ export const authoredCombos = (rules: ScopeRules | undefined, perk?: string): Au
 export const hasCombo = (rules: ScopeRules | undefined, kind: ComboKind, perks: readonly string[]): boolean =>
   (rules?.[kind] ?? []).some((combo) => new Set([...combo.perks, ...perks]).size === new Set(perks).size && new Set(combo.perks).size === new Set(perks).size);
 
-// --- Team limits -------------------------------------------------------------------
+// --- Team & Killer limits ----------------------------------------------------------
 
-/** One limit for the Survivor team; `key` is a perk or an item type. */
+/** One limit for the Survivor team or Killer; `key` is a perk or an item type. */
 export interface TeamLimit {
   limit: ReviewLimitKind;
   key?: string;
@@ -237,15 +239,40 @@ export interface TeamLimit {
 const ownValue = (record: Record<string, number | undefined> | undefined, key: string): number | undefined =>
   record && Object.hasOwn(record, key) ? record[key] : undefined;
 
+type LimitSource = Pick<ScopeRules, 'teamConstraints' | 'killerConstraints'> | TeamConstraintValues | undefined;
+
+function splitLimitSource(source: LimitSource): {
+  team: TeamConstraintValues | undefined;
+  killer: ScopeRules['killerConstraints'];
+} {
+  if (!source) return { team: undefined, killer: undefined };
+  if ('teamConstraints' in source || 'killerConstraints' in source || 'rules' in source) {
+    const scope = source as Pick<ScopeRules, 'teamConstraints' | 'killerConstraints'>;
+    return { team: scope.teamConstraints, killer: scope.killerConstraints };
+  }
+  return { team: source as TeamConstraintValues, killer: undefined };
+}
+
 /** What one file says about a limit, if anything. */
-export function authoredLimit(values: TeamConstraintValues | undefined, { limit, key = '' }: TeamLimit): number | undefined {
+export function authoredLimit(source: LimitSource, { limit, key = '' }: TeamLimit): number | undefined {
+  const { team, killer } = splitLimitSource(source);
   switch (limit) {
+    case 'max_survivors':
+      return team?.maxSurvivors;
+    case 'max_perks_per_survivor':
+      return team?.maxPerksPerSurvivor;
+    case 'max_total_perks':
+      return team?.maxTotalPerks;
     case 'max_perk_repetition':
-      return values?.maxPerkRepetition;
+      return team?.maxPerkRepetition;
     case 'perk_repetition':
-      return ownValue(values?.perkRepetitionOverrides, key);
+      return ownValue(team?.perkRepetitionOverrides, key);
     case 'item_type_cap':
-      return ownValue(values?.itemTypeCaps, key);
+      return ownValue(team?.itemTypeCaps, key);
+    case 'killer_max_perks':
+      return killer?.maxPerks;
+    case 'killer_max_power_addons':
+      return killer?.maxPowerAddons;
   }
 }
 
@@ -255,18 +282,38 @@ export interface BroaderLimit {
 }
 
 /**
+ * The perk-repetition cap one file sets for a matchup: its base (the perk's own override, or else the
+ * file's `max_perk_repetition`), raised by any targeted exception that covers the matchup. Within one
+ * file the strictest answer is the base and the most generous covering exception, i.e. their maximum —
+ * an exception can only relax the cap, never tighten it, and one at or below the base has no effect.
+ */
+function perkRepetitionCapFor(scopeRules: ScopeRules | undefined, key: string, matchup: Matchup): number | undefined {
+  const team = scopeRules?.teamConstraints;
+  const base = ownValue(team?.perkRepetitionOverrides, key) ?? team?.maxPerkRepetition;
+  if (base === undefined) return undefined;
+  return (team?.perkRepetitionExceptions ?? [])
+    .filter((ex) => ex.slug === key && coversMatchup(ex, matchup))
+    .reduce((best, ex) => Math.max(best, ex.limit), base);
+}
+
+/**
  * The strictest value that broader files already set: the General rules for a group, and also the
  * killer's groups for a killer. As limits only tighten, a looser value has no effect. A perk without
- * a limit of its own follows the general number of copies of its file.
+ * a limit of its own follows the general number of copies of its file. For a per-perk repetition cap,
+ * a broader file's targeted exceptions that cover this killer or one of its groups raise that file's
+ * cap, so the figure shown is what actually binds this scope — not the untargeted base.
  */
 export function broaderLimit(ruleset: CompiledRuleset, scope: MutationScope, limit: TeamLimit): BroaderLimit | undefined {
   if (scope.kind === 'general') return undefined;
   const groups = scope.kind === 'killer' && Object.hasOwn(ruleset.killers, scope.killerSlug) ? (ruleset.killers[scope.killerSlug]!.groupSlugs ?? []) : [];
   const broader: MutationScope[] = [{ kind: 'general' }, ...groups.map((groupSlug): MutationScope => ({ kind: 'group', groupSlug }))];
+  // The matchup the edited scope stands for, so broader files' targeted exceptions apply to it.
+  const matchup: Matchup = scope.kind === 'killer' ? { killer: scope.killerSlug, groups } : { groups: [scope.groupSlug] };
   let strictest: BroaderLimit | undefined;
   for (const other of broader) {
-    const values = rulesOfScope(ruleset, other)?.teamConstraints;
-    const value = authoredLimit(values, limit) ?? (limit.limit === 'perk_repetition' ? values?.maxPerkRepetition : undefined);
+    const scopeRules = rulesOfScope(ruleset, other);
+    const value =
+      limit.limit === 'perk_repetition' ? perkRepetitionCapFor(scopeRules, limit.key ?? '', matchup) : authoredLimit(scopeRules, limit);
     if (value !== undefined && (!strictest || value < strictest.value)) strictest = { value, scope: other };
   }
   return strictest;
@@ -274,13 +321,32 @@ export function broaderLimit(ruleset: CompiledRuleset, scope: MutationScope, lim
 
 export function limitPatch({ limit, key = '' }: TeamLimit, value: number | null): TeamConstraintsPatch {
   switch (limit) {
+    case 'max_survivors':
+      return { maxSurvivors: value };
+    case 'max_perks_per_survivor':
+      return { maxPerksPerSurvivor: value };
+    case 'max_total_perks':
+      return { maxTotalPerks: value };
     case 'max_perk_repetition':
       return { maxPerkRepetition: value };
     case 'perk_repetition':
       return { perkRepetitionOverrides: { [key]: value } };
     case 'item_type_cap':
       return { itemTypeCaps: { [key]: value } };
+    case 'killer_max_perks':
+    case 'killer_max_power_addons':
+      return {};
   }
+}
+
+export function limitOperation(scope: MutationScope, limit: TeamLimit, value: number | null): DraftOperation {
+  if (limit.limit === 'killer_max_perks') {
+    return { op: 'killerConstraints', args: { scope, patch: { maxPerks: value } } };
+  }
+  if (limit.limit === 'killer_max_power_addons') {
+    return { op: 'killerConstraints', args: { scope, patch: { maxPowerAddons: value } } };
+  }
+  return { op: 'teamConstraints', args: { scope, patch: limitPatch(limit, value) } };
 }
 
 // --- Catalog -----------------------------------------------------------------------

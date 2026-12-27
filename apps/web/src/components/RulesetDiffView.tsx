@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { getCatalog, type LocalizedText, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { groupChangeLabel, type RuleCategory, type RulesetDiff, type ScopeDiff, type StatusChange } from '@rbd/core';
+import {
+  groupChangeLabel,
+  type RequirementChange,
+  type RuleCategory,
+  type RulesetDiff,
+  type ScopeDiff,
+  type StatusChange,
+} from '@rbd/core';
 import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { searchDiff } from '../lib/diffSearch';
@@ -82,14 +89,30 @@ function ScopeDiffSection({
 }): React.JSX.Element {
   const { t } = useI18n();
   const limitLabel = (key: string) => {
+    if (key === 'killer.max_perks') return t('review.limit.killer_max_perks');
+    if (key === 'killer.max_power_addons') return t('review.limit.killer_max_power_addons');
     const [kind, name] = key.split('.');
     if (kind === 'item_type_caps' && name) return t('review.limit.item_type_cap', { name: t(`explorer.itemType.${name}`) });
     if (kind === 'perk_repetition_overrides' && name) {
       return t('review.limit.perk_repetition', { name: resolveSlugLabel(name, locale) });
     }
-    return kind === 'max_perk_repetition' ? t('review.limit.max_perk_repetition') : key;
+    if (
+      kind === 'max_perk_repetition' ||
+      kind === 'max_survivors' ||
+      kind === 'max_perks_per_survivor' ||
+      kind === 'max_total_perks'
+    ) {
+      return t(`review.limit.${kind}`);
+    }
+    return key;
   };
   const ruleEntries = Object.entries(scope.rules) as [RuleCategory, StatusChange][];
+  const reqEntries = Object.entries(scope.requirements ?? {}) as [RuleCategory, RequirementChange][];
+  const flattenReqChanges = (change: RequirementChange) => [
+    ...change.added.map(({ slugs, count }) => ({ slugs, before: null as number | null, after: count as number | null })),
+    ...change.removed.map(({ slugs, count }) => ({ slugs, before: count as number | null, after: null as number | null })),
+    ...change.changed.map(({ slugs, before, after }) => ({ slugs, before: before as number | null, after: after as number | null })),
+  ];
   return (
     <div className="space-y-2">
       {ruleEntries.map(([cat, change]) => (
@@ -100,6 +123,36 @@ function ScopeDiffSection({
           locale={locale}
         />
       ))}
+
+      {reqEntries.length > 0 && (
+        <div className="rounded-lg border border-slate-800/80 bg-[#0c101a] p-2.5 text-xs">
+          <div className="mb-1.5 font-semibold text-slate-300">{t('diff.requirements')}</div>
+          <ul className="space-y-1 text-slate-300">
+            {reqEntries.flatMap(([cat, change]) =>
+              flattenReqChanges(change).map((req) => (
+                <li key={`${cat}-${req.slugs.join('|')}`} className="flex flex-wrap items-center gap-2">
+                  <span className="text-slate-400">{t(`explorer.category.${cat}`)}:</span>
+                  <span className="font-medium text-slate-200">
+                    {req.slugs.length > 1 && <span className="mr-1 text-sky-200">{t('review.anyOf')}</span>}
+                    {req.slugs.map((s) => resolveSlugLabel(s, locale)).join(' / ')}
+                  </span>
+                  <span className="text-slate-400">
+                    {req.before === null
+                      ? t('review.requirementNone')
+                      : t(cat.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count: req.before })}
+                  </span>
+                  <ArrowRight className="h-3 w-3 text-slate-500" />
+                  <span className="text-slate-300">
+                    {req.after === null
+                      ? t('review.requirementNone')
+                      : t(cat.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count: req.after })}
+                  </span>
+                </li>
+              )),
+            )}
+          </ul>
+        </div>
+      )}
 
       {scope.constraints.length > 0 && (
         <div className="rounded-lg border border-slate-800/80 bg-[#0c101a] p-2.5 text-xs">
@@ -250,6 +303,7 @@ export function RulesetDiffView({
 
   const hasGeneralChanges =
     Object.keys(diff.general.rules).length > 0 ||
+    Object.keys(diff.general.requirements ?? {}).length > 0 ||
     diff.general.constraints.length > 0 ||
     Boolean(diff.general.survivorCombos) ||
     Boolean(diff.general.survivorTeamCombos) ||

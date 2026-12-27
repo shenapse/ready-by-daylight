@@ -51,17 +51,19 @@ survivor:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `killer` | `string` or `object` | Optional. Either the killer's slug (`the_nurse`) matching the filename, or a structured `{ slug?, perks?, combo_perks_ban?, power_addons?, offerings? }` block. |
+| `killer` | `string` or `object` | Optional. Either the killer's slug (`the_nurse`) matching the filename, or a structured `{ slug?, max_perks?, max_power_addons?, perks?, combo_perks_ban?, power_addons?, offerings? }` block. |
 | `disabled` | `boolean` | When `true`, marks this killer as disabled for the event. (To exclude a killer from the pool entirely as `out_of_pool`, use `disabled_killers` in `pool.yaml`.) |
 | `anti_facecamp_permitted` | `boolean` | Match flag indicating whether anti-facecamp unhook rules are permitted for this killer. |
 | `notes` | `LocalizedText` | Matchup-specific notes for players (max 10,000 chars per locale). |
 | `maps` | `string[]` or `{ whitelist?, blacklist? }` | Per-killer map restriction (see [`maps`](#maps) below). |
-| `team_constraints` | `TeamConstraints` | Tightens `max_perk_repetition`, `perk_repetition_overrides`, or `item_type_caps` against this killer. Looser values than `general.yaml` or the killer's groups have no effect (`overruled_team_limit` warning). |
-| `power_addons` | Add-on restriction block | Shorthand for `killer.power_addons`. Scoped to this killer's power add-ons in `@rbd/catalog`. |
-| `killer_perks` | Restriction block | Shorthand for `killer.perks`. |
+| `team_constraints` | `TeamConstraints` | Tightens `max_survivors`, `max_perks_per_survivor`, `max_total_perks`, `max_perk_repetition`, `perk_repetition_overrides`, or `item_type_caps` against this killer. Looser values than `general.yaml` or the killer's groups have no effect (`overruled_team_limit` warning). |
+| `killer_max_perks` | `integer` (`0`–`4`) | Shorthand for `killer.max_perks`. Maximum perks this killer may equip. |
+| `max_power_addons` | `integer` (`0`–`2`) | Shorthand for `killer.max_power_addons`. Maximum power add-ons this killer may equip. |
+| `power_addons` | Add-on restriction block (+ `require`) | Shorthand for `killer.power_addons`. Scoped to this killer's power add-ons in `@rbd/catalog`. |
+| `killer_perks` | Restriction block (+ `require`) | Shorthand for `killer.perks`. |
 | `killer_combo_perks_ban` | Combo ban list | Shorthand for `killer.combo_perks_ban`. |
-| `killer_offerings` | Restriction block | Shorthand for `killer.offerings`. |
-| `survivor` | `SurvivorRules` | Additional restrictions for survivors facing this killer (`perks`, `combo_perks_ban`, `team_combo_perks_ban`, `items`, `item_addons`, `offerings`). |
+| `killer_offerings` | Restriction block (+ `require`) | Shorthand for `killer.offerings`. |
+| `survivor` | `SurvivorRules` | Additional restrictions and `require` entries for survivors facing this killer (`perks`, `combo_perks_ban`, `team_combo_perks_ban`, `items`, `item_addons`, `offerings`). |
 
 ### Shorthands vs. `killer:` object block
 

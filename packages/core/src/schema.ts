@@ -139,6 +139,16 @@ const blacklistEntry = z.union([
   z.object({ slug, except: z.array(targetException).optional() }).strict(),
 ]);
 
+const anyOfSlugs = z.array(slug).refine((slugs) => new Set(slugs).size >= 2, {
+  message: 'List at least two different candidates in "any_of", or use "slug" for a single required entry',
+});
+const requireCount = z.number().int().min(1).max(4);
+const requireEntry = z.union([
+  slug,
+  z.object({ slug, count: requireCount.optional(), except: z.array(targetException).optional() }).strict(),
+  z.object({ any_of: anyOfSlugs, count: requireCount.optional(), except: z.array(targetException).optional() }).strict(),
+]);
+
 const comboPerks = z.array(slug).refine((perks) => new Set(perks).size >= 2, {
   message: 'A combo ban needs at least two different perks',
 });
@@ -154,6 +164,8 @@ const ruleBlock = z
     whitelist: slugList.optional(),
     /** Whitelist exceptions. Blacklist exceptions are written on the entry itself. */
     except: z.array(whitelistException).optional(),
+    /** Required entries or candidate sets for this category. */
+    require: z.array(requireEntry).optional(),
   })
   .strict();
 const rarityBan = z.union([
@@ -162,10 +174,32 @@ const rarityBan = z.union([
 ]);
 const addonRuleBlock = ruleBlock.extend({ ban_rarities: z.array(rarityBan).optional() }).strict();
 
+const perkRepetitionLimit = z.number().int().min(0).max(4);
+const perkRepetitionException = z
+  .object({ limit: perkRepetitionLimit.optional(), ...target })
+  .strict()
+  .refine(oneTarget, ONE_TARGET);
+const perkRepetitionOverride = z.union([
+  perkRepetitionLimit,
+  z
+    .object({
+      limit: perkRepetitionLimit.optional(),
+      except: z.array(perkRepetitionException).min(1).optional(),
+    })
+    .strict()
+    .refine(
+      (value) => value.limit !== undefined || (value.except !== undefined && value.except.length > 0),
+      'Specify "limit", "except", or both',
+    ),
+]);
+
 const teamConstraints = z
   .object({
+    max_survivors: z.number().int().min(1).max(4).optional(),
+    max_perks_per_survivor: z.number().int().min(0).max(4).optional(),
+    max_total_perks: z.number().int().min(0).max(16).optional(),
     max_perk_repetition: z.number().int().min(1).max(4).optional(),
-    perk_repetition_overrides: z.record(z.string(), z.number().int().min(0).max(4)).optional(),
+    perk_repetition_overrides: z.record(z.string(), perkRepetitionOverride).optional(),
     item_type_caps: z.record(z.string(), z.number().int().min(0).max(4)).optional(),
   })
   .strict();
@@ -183,6 +217,8 @@ const survivorRules = z
 
 const killerRules = z
   .object({
+    max_perks: z.number().int().min(0).max(4).optional(),
+    max_power_addons: z.number().int().min(0).max(2).optional(),
     perks: ruleBlock.optional(),
     combo_perks_ban: comboList.optional(),
     power_addons: addonRuleBlock.optional(),
@@ -309,6 +345,8 @@ export const killerSchema = z
     maps: z.union([slugList, mapListBlock]).optional(),
     team_constraints: teamConstraints.optional(),
     // Shorthands for the matching `killer.*` keys, usable while `killer` is a plain slug.
+    killer_max_perks: z.number().int().min(0).max(4).optional(),
+    max_power_addons: z.number().int().min(0).max(2).optional(),
     power_addons: addonRuleBlock.optional(),
     killer_perks: ruleBlock.optional(),
     killer_combo_perks_ban: comboList.optional(),
@@ -349,5 +387,7 @@ export type TeamConstraintsDoc = z.infer<typeof teamConstraints>;
 export type SurvivorRulesDoc = z.infer<typeof survivorRules>;
 export type KillerRulesDoc = z.infer<typeof killerRules>;
 export type RuleBlockDoc = z.infer<typeof addonRuleBlock>;
+export type RequireEntryDoc = z.infer<typeof requireEntry>;
+export type PerkRepetitionOverrideDoc = z.infer<typeof perkRepetitionOverride>;
 export type MapListDoc = z.infer<typeof mapListBlock>;
 export type ComboDoc = z.infer<typeof combo>;

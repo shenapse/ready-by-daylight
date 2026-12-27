@@ -13,6 +13,7 @@ import {
   mutateEntityRule,
   mutateGeneralNotes,
   mutateGroup,
+  mutateKillerConstraints,
   mutateKillerGroups,
   mutateKillerSettings,
   mutateManifest,
@@ -20,6 +21,7 @@ import {
   mutatePoolEntries,
   mutateRarityBan,
   mutateReason,
+  mutateRequirement,
   mutateRuleException,
   mutateRuleList,
   mutateTeamConstraints,
@@ -87,6 +89,9 @@ const reasonedEntry = z.discriminatedUnion('kind', [
   z
     .strictObject({ kind: z.literal('entry'), category: z.enum([...RULE_CATEGORIES, 'maps']), slug: z.string() })
     .describe('An entry of a blacklist or whitelist. "maps" is for the list of maps of a killer or the pool.'),
+  z
+    .strictObject({ kind: z.literal('require'), category: z.enum(RULE_CATEGORIES), slugs: slugs.min(1) })
+    .describe('An equipment requirement entry (`require`): pass the single slug or all `any_of` slugs.'),
   z.strictObject({ kind: z.literal('pool'), list: z.enum(POOL_ENTRY_LISTS), slug: z.string() }).describe('An entry of another list of the pool; needs the scope {"kind": "pool"}.'),
   z.strictObject({ kind: z.literal('rarity'), category: z.enum(RARITY_CATEGORIES), rarity: z.enum(RARITIES) }).describe('The ban of a rarity.'),
   z.strictObject({ kind: z.literal('combo'), combo: z.enum(COMBO_KINDS), perks: slugs.min(2) }).describe('A combination ban.'),
@@ -94,25 +99,36 @@ const reasonedEntry = z.discriminatedUnion('kind', [
     .strictObject({
       kind: z.literal('team_constraint'),
       key: z.union([
+        z.literal('max_survivors'),
+        z.literal('max_perks_per_survivor'),
+        z.literal('max_total_perks'),
         z.literal('max_perk_repetition'),
         z.templateLiteral(['perk_repetition_overrides.', z.string()]),
         z.templateLiteral(['item_type_caps.', z.enum(ITEM_TYPES)]),
       ]),
     })
-    .describe('A limit of team_constraints by its path, as in teamConstraints.provenance of explain_killer_rules: "max_perk_repetition", "perk_repetition_overrides.<perk>" or "item_type_caps.<item type>".'),
+    .describe('A limit of team_constraints by its path, as in teamConstraints.provenance of explain_killer_rules: "max_survivors", "max_perks_per_survivor", "max_total_perks", "max_perk_repetition", "perk_repetition_overrides.<perk>" or "item_type_caps.<item type>".'),
+  z
+    .strictObject({
+      kind: z.literal('killer_constraint'),
+      key: z.enum(['killer.max_perks', 'killer.max_power_addons']),
+    })
+    .describe('A Killer slot limit: "killer.max_perks" or "killer.max_power_addons".'),
   z.strictObject({ kind: z.literal('killer') }).describe('The ban of the killer whose file the scope names.'),
   z
     .strictObject({
       kind: z.literal('exception'),
-      category: z.enum(RULE_CATEGORIES).optional().describe('Required, except for a combination ban.'),
+      category: z.enum(RULE_CATEGORIES).optional().describe('Required, except for a combination ban or perk_repetition exception.'),
       restriction: z.discriminatedUnion('kind', [
         ...restrictions,
+        z.strictObject({ kind: z.literal('require'), slugs: slugs.min(1) }),
+        z.strictObject({ kind: z.literal('perk_repetition'), slug: z.string() }),
         z.strictObject({ kind: z.literal('combo'), combo: z.enum(COMBO_KINDS), perks: slugs.min(2) }),
       ]),
       target: target.optional(),
     })
     .describe(
-      'An exception recorded in general.yaml or a group file. Name restriction and target exactly as they were passed to mutate_rule_exception or mutate_combo_rule: a rarity exception with a slug and a target is another one than that with the slug alone.',
+      'An exception recorded in general.yaml or a group file. Name restriction and target exactly as they were passed to mutate_rule_exception, mutate_requirement, mutate_team_constraints, or mutate_combo_rule.',
     ),
 ]);
 const limit = (min: number, max: number) => z.number().int().min(min).max(max).nullable();
@@ -316,6 +332,19 @@ const SINGLE_MUTATIONS = {
     }),
     apply: (files, mutation, catalog) => mutateRuleException(files, mutation, catalog),
   }),
+  requirement: define({
+    description:
+      'Require specific equipment or a choice from candidates (`require`) in one scope, remove such a requirement, or record/withdraw an exception on it for one killer or group. Pass one slug in `slugs` to require that entity, or two or more slugs to require equipping from those candidates (`any_of`). For Survivor categories, `count` (1-4, default 1) is the minimum number of Survivors on the team who must equip it; for Killer categories, `count` is the minimum number of equipped slots from `any_of` (always 1 for a single entity or offering). Requirements accumulate across scopes. Power add-ons (killer_power_addons) can only be required in a group or killer scope.',
+    schema: z.strictObject({
+      scope,
+      category: z.enum(RULE_CATEGORIES),
+      action: z.enum(['set', 'remove', 'add_exception', 'remove_exception']),
+      slugs: slugs.min(1).describe('One required entity slug, or two or more candidate slugs (`any_of`).'),
+      count: z.number().int().min(1).max(4).optional().describe('Minimum Survivors (survivor_*) or Killer slots (killer_*); defaults to 1 for "set".'),
+      target: target.optional().describe('Required for add_exception and remove_exception.'),
+    }),
+    apply: (files, mutation, catalog) => mutateRequirement(files, mutation, catalog),
+  }),
   combo_rule: define({
     description:
       'Ban a combination of perks, lift such a ban, or record/withdraw an exception on it for one killer or group. Combination bans of every scope accumulate. Perk order does not matter.',
@@ -335,20 +364,44 @@ const SINGLE_MUTATIONS = {
   }),
   team_constraints: define({
     description:
-      'Set limits for the Survivor team. Only the limits you pass change; null removes a limit from this scope. Limits only tighten: the strictest value of the General scope, every group of the killer and the Killer scope applies, so a looser group or killer value has no effect (warning overruled_team_limit). Within one scope, a per-perk override may exceed that scope\'s own maxPerkRepetition.',
+      'Set limits for the Survivor team. Only the limits you pass change; null removes a limit from this scope. Limits only tighten across scopes: the strictest value of General, every group of the killer and the Killer scope applies (warning overruled_team_limit). Within one scope, a per-perk override or targeted perkRepetitionExceptions entry may exceed that scope\'s own maxPerkRepetition.',
     schema: z.strictObject({
       scope,
+      maxSurvivors: limit(1, 4).optional().describe('Maximum Survivors on the team (1-4; 4 = standard 4-survivor team).'),
+      maxPerksPerSurvivor: limit(0, 4).optional().describe('Maximum perks each individual Survivor can equip (0-4; 0 = perkless).'),
+      maxTotalPerks: limit(0, 16).optional().describe('Maximum total perks equipped across the entire Survivor team (0-16).'),
       maxPerkRepetition: limit(1, 4).optional().describe('Copies of one perk across the team; 4 means no limit.'),
       perkRepetitionOverrides: z
         .record(z.string(), limit(0, 4))
         .optional()
-        .describe('Exceptions to maxPerkRepetition, keyed by perk slug.'),
+        .describe('Exceptions to maxPerkRepetition for all matchups in this scope, keyed by perk slug.'),
+      perkRepetitionExceptions: z
+        .array(
+          z.strictObject({
+            slug: z.string().describe('Survivor perk slug or English name.'),
+            action: z.enum(['add', 'remove']),
+            target,
+            limit: z.number().int().min(0).max(4).optional().describe('Copies allowed for this target (0-4; defaults to 4 = unrestricted on "add").'),
+          }),
+        )
+        .optional()
+        .describe('Targeted exceptions to this scope\'s repetition limit on specific perks for one killer or group (General and Group scopes only).'),
       itemTypeCaps: z
         .partialRecord(z.enum(ITEM_TYPES), limit(0, 4))
         .optional()
         .describe('Items of one type across the team; 0 bans the type.'),
     }),
     apply: (files, { scope, ...patch }, catalog) => mutateTeamConstraints(files, { scope, patch }, catalog),
+  }),
+  killer_constraints: define({
+    description:
+      'Set Killer slot limits (`max_perks` 0-4, `max_power_addons` 0-2) in general.yaml, a group file, or a killer file. Only the limits you pass change; null removes a limit from this scope. Limits only tighten across scopes.',
+    schema: z.strictObject({
+      scope,
+      maxPerks: limit(0, 4).optional().describe('Maximum perks the Killer can equip (0-4; 0 = perkless).'),
+      maxPowerAddons: limit(0, 2).optional().describe('Maximum power add-ons the Killer can equip (0-2; 0 = no add-ons).'),
+    }),
+    apply: (files, { scope, ...patch }, catalog) => mutateKillerConstraints(files, { scope, patch }, catalog),
   }),
   killer_settings: define({
     description:

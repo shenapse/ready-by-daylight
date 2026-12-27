@@ -65,8 +65,25 @@ export function formatRulesetDiff(diff: RulesetDiff, locale = 'en'): string {
       ? [...listed(`${label} added`, show(change.added)), ...listed(`${label} removed`, show(change.removed))]
       : [];
   };
+  const requirements = (key: RuleCategory, change: NonNullable<ScopeDiff['requirements']>[RuleCategory]): string[] => {
+    if (!change) return [];
+    const { label, section } = CATEGORIES[key];
+    const show = (slugs: string[], count: number) =>
+      `${slugs.map((s) => entityName(s, locale, section)).join(' / ')}${count > 1 || key.startsWith('survivor_') ? ` x${count}` : ''}`;
+    return [
+      ...listed(`${label} newly required`, change.added.map((r) => show(r.slugs, r.count)).join('; ')),
+      ...listed(`${label} no longer required`, change.removed.map((r) => show(r.slugs, r.count)).join('; ')),
+      ...listed(
+        `${label} required count changed`,
+        change.changed.map((r) => `${r.slugs.map((s) => entityName(s, locale, section)).join(' / ')} ${r.before} -> ${r.after}`).join('; '),
+      ),
+    ];
+  };
   const scope = (change: ScopeDiff): string[] => [
     ...(Object.keys(change.rules) as RuleCategory[]).flatMap((key) => status(key, change.rules[key])),
+    ...(Object.keys(change.requirements ?? {}) as RuleCategory[]).flatMap((key) =>
+      requirements(key, change.requirements?.[key]),
+    ),
     ...combos('Survivor combo bans', change.survivorCombos),
     ...combos('Survivor team combo bans', change.survivorTeamCombos),
     ...combos('Killer combo bans', change.killerCombos),
@@ -207,9 +224,14 @@ export function formatPublicationReview(
     review.relaxedCombos.flatMap(combo),
   );
   const LIMIT_LABELS = {
+    max_survivors: 'Max Survivors per team',
+    max_perks_per_survivor: 'Max perks per Survivor',
+    max_total_perks: 'Max total perks per Survivor team',
     max_perk_repetition: 'Copies of one perk per team',
     perk_repetition: 'Copies per team of',
     item_type_cap: 'Items per team of type',
+    killer_max_perks: 'Max Killer perks',
+    killer_max_power_addons: 'Max Killer power add-ons',
   } as const;
   const limitValue = (value: number | null) => (value === null ? 'no limit' : String(value));
   const limit = ({ limit: kind, key, from, to, killers, baseline, causes }: PublicationReview['relaxedLimits'][number]): string[] => {
@@ -224,6 +246,31 @@ export function formatPublicationReview(
     ];
   };
   block(`Restrictions relaxed: team limits loosened (${review.relaxedLimits.length})`, review.relaxedLimits.flatMap(limit));
+  const formatReq = ({
+    category,
+    slugs,
+    from,
+    to,
+    killers,
+    baseline,
+    causes,
+  }: NonNullable<PublicationReview['relaxedRequirements']>[number]): string[] => {
+    const { label, section: catSection } = CATEGORIES[category];
+    const where = [
+      ...(killers.length > 0 ? [`against ${killers.map((killer) => entityName(killer, locale, 'killers')).join(', ')}`] : []),
+      ...(baseline ? ['without an opponent'] : []),
+    ].join('; ');
+    const namesText = slugs.map((s) => entityName(s, locale, catSection)).join(' / ');
+    const countValue = (v: number | null) => (v === null ? 'not required' : `x${v}`);
+    return [
+      `${label} requirement: ${namesText} [${slugs.join('/')}] ${countValue(from)} -> ${countValue(to)}${where ? ` (${where})` : ''}`,
+      ...causes.map((cause) => `    ${cause}`),
+    ];
+  };
+  const relaxedReqs = review.relaxedRequirements ?? [];
+  block(`Restrictions relaxed: equipment requirements lifted or lowered (${relaxedReqs.length})`, relaxedReqs.flatMap(formatReq));
+  const addedReqs = review.newlyRequired ?? [];
+  block(`Equipment requirements added (${addedReqs.length})`, addedReqs.flatMap(formatReq));
   block(
     `Combination bans added (${review.newlyBannedCombos.length})`,
     review.newlyBannedCombos.flatMap((entry) => combo(entry).map((line, index) => (index === 0 ? line.replace(' ban lifted', ' banned') : line))),

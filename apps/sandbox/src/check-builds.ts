@@ -304,6 +304,7 @@ const survivorSlot = z.strictObject({
   offering: slug.optional(),
   playerLabel: z.string().optional(),
 });
+const survivorSlots = z.array(survivorSlot).min(1, 'Provide at least one survivor.');
 const buildSchema = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('solo_killer'), killer: killerSlot }),
   z.strictObject({
@@ -314,12 +315,12 @@ const buildSchema = z.discriminatedUnion('mode', [
   z.strictObject({
     mode: z.literal('full_squad'),
     killer: killerSlot,
-    survivors: z.array(survivorSlot),
+    survivors: survivorSlots,
   }),
   z.strictObject({
     mode: z.literal('survivor_squad'),
     againstKillerSlug: slug.optional(),
-    survivors: z.array(survivorSlot),
+    survivors: survivorSlots,
   }),
 ]);
 
