@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "ready-by-daylight-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "5e02ea5c-14ad-4109-b768-5fc3c82a85fe",
       "migrations_dir": "migrations"
     }
   ],
