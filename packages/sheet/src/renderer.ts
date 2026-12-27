@@ -1,4 +1,5 @@
 import type { ItemType, Rarity } from '@rbd/catalog';
+import { BRAND_COLORS, BRAND_MARK, BRAND_WORDMARK } from './brand.js';
 import {
   type BuildSheetLayout,
   type BuildSheetLayoutOptions,
@@ -9,7 +10,7 @@ import {
   computeBuildSheetLayout,
   getSheetLoreIconKey,
 } from './layout.js';
-import type { BuildSheetMetadataPayload } from './png-codec.js';
+import type { BuildSheetComplianceStatus, BuildSheetMetadataPayload } from './png-codec.js';
 import { makeFont, truncateText, wrapText } from './text.js';
 
 export interface CanvasGradientLike {
@@ -70,6 +71,7 @@ export interface Canvas2DContextLike {
     counterclockwise?: boolean,
   ): void;
   quadraticCurveTo?(cpx: number, cpy: number, x: number, y: number): void;
+  bezierCurveTo?(cp1x: number, cp1y: number, cp2x: number, cp2y: number, x: number, y: number): void;
   clip?(): void;
   fill(): void;
   stroke(): void;
@@ -82,6 +84,14 @@ export interface Canvas2DContextLike {
   measureText(text: string): { readonly width: number };
 
   createLinearGradient?(x0: number, y0: number, x1: number, y1: number): CanvasGradientLike;
+  createRadialGradient?(
+    x0: number,
+    y0: number,
+    r0: number,
+    x1: number,
+    y1: number,
+    r1: number,
+  ): CanvasGradientLike;
   setLineDash?(segments: number[]): void;
   drawImage?(
     image: CanvasImageSourceLike,
@@ -102,6 +112,43 @@ export interface RenderBuildSheetContextOptions
   /** Whether to apply `ctx.scale(pixelRatio, pixelRatio)`. Defaults to `true`. */
   applyPixelRatioScale?: boolean;
 }
+
+/*
+ * The sheet's own colors. The game's icons bring strong colors of their own, so the sheet stays a
+ * neutral ink, as dark as the site, and keeps color for meaning: sky and sunlight are the brand,
+ * blood red is the Killer, sky the Survivors, and rose marks what breaks a rule, as on the site.
+ */
+const INK = {
+  backgroundTop: '#0c0f16',
+  backgroundBottom: '#07080c',
+  panelTop: '#151a24',
+  panelBottom: '#0e1119',
+  hairline: 'rgba(148, 163, 184, 0.15)',
+  hairlineFaint: 'rgba(148, 163, 184, 0.1)',
+  empty: '#0c0f16',
+  emptyBorder: '#3a4557',
+  text: '#f8fafc',
+  textSoft: '#e2e8f0',
+  textMuted: '#a7b2c2',
+  textDim: '#6b778a',
+} as const;
+
+/** Daylight from above: the site's sky, with sunlight at its core. As `r, g, b`. */
+const DAYLIGHT = { sky: '56, 148, 214', sun: '255, 212, 71' } as const;
+
+/** As `r, g, b`, for tints. */
+const ROLE_COLORS = {
+  killer: { solid: '#c81e2f', rgb: '200, 30, 47', light: '#f87171' },
+  survivor: { solid: '#38bdf8', rgb: '56, 189, 248', light: '#7dd3fc' },
+} as const;
+
+const VIOLATION = {
+  stroke: '#f43f5e',
+  badge: '#e11d48',
+  light: '#fda4af',
+  pale: '#fecdd3',
+  rgb: '244, 63, 94',
+} as const;
 
 interface RarityPalette {
   primary: string;
@@ -257,47 +304,66 @@ function traceShield(ctx: Canvas2DContextLike, cx: number, cy: number, size: num
 // Background & Frame
 // ---------------------------------------------------------------------------
 
-function drawBackground(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
-  const { width, height } = layout;
+const FRAME_LINE_HEIGHT = 2;
 
-  // Obsidian gradient base
-  ctx.fillStyle = makeVerticalGradient(ctx, 0, 0, height, '#070a12', '#0d1322');
-  ctx.fillRect(0, 0, width, height);
+type SheetLayer = (ctx: Canvas2DContextLike, layout: BuildSheetLayout) => void;
 
-  // Subtle tactical grid
+/** From the back to the front. */
+const BACKGROUND_LAYERS: readonly SheetLayer[] = [
+  // Ink
+  (ctx, { width, height }) => {
+    ctx.fillStyle = makeVerticalGradient(ctx, 0, 0, height, INK.backgroundTop, INK.backgroundBottom);
+    ctx.fillRect(0, 0, width, height);
+  },
+  // Daylight falling in from above the logo: a wide sky, and sunlight at its core.
+  (ctx, { width, height, header }) => {
+    if (!ctx.createRadialGradient) return;
+    const centerX = header.brand.bounds.x + header.brand.bounds.width / 2;
+    const lights: Array<[radius: number, rgb: string, alpha: number]> = [
+      [width * 0.62, DAYLIGHT.sky, 0.16],
+      [300, DAYLIGHT.sun, 0.09],
+    ];
+    for (const [radius, rgb, alpha] of lights) {
+      const light = ctx.createRadialGradient(centerX, -40, 0, centerX, -40, radius);
+      light.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+      light.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = light;
+      ctx.fillRect(0, 0, width, Math.min(height, radius));
+    }
+  },
+];
+
+/** `behind` draws under what is already on the canvas, such as the Killer's portrait. */
+function drawBackground(ctx: Canvas2DContextLike, layout: BuildSheetLayout, behind = false): void {
   ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.045)';
-  ctx.lineWidth = 1;
-  const gridStep = 40;
-  for (let x = gridStep; x < width; x += gridStep) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-    ctx.stroke();
-  }
-  for (let y = gridStep; y < height; y += gridStep) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
+  // Drawing behind puts each layer under the ones before it, so the front one goes first.
+  if (behind) ctx.globalCompositeOperation = 'destination-over';
+  for (const layer of behind ? [...BACKGROUND_LAYERS].reverse() : BACKGROUND_LAYERS) {
+    layer(ctx, layout);
   }
   ctx.restore();
 }
 
+/**
+ * The frame: a thin line of sky along the top edge, brightest above the logo and gone at the
+ * corners, as the edge of the daylight behind it; and a hairline around the sheet.
+ */
 function drawFrame(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
   const { width, height } = layout;
 
-  // Top accent bar colored by compliance
   ctx.save();
-  ctx.fillStyle = makeDiagonalGradient(ctx, 0, 0, width, 0, layout.accentColor, '#1e293b');
-  ctx.fillRect(0, 0, width, 5);
-  ctx.restore();
+  if (ctx.createLinearGradient) {
+    const line = ctx.createLinearGradient(0, 0, width, 0);
+    line.addColorStop(0, `rgba(${DAYLIGHT.sky}, 0)`);
+    line.addColorStop(0.5, `rgba(${DAYLIGHT.sky}, 0.9)`);
+    line.addColorStop(1, `rgba(${DAYLIGHT.sky}, 0)`);
+    ctx.fillStyle = line;
+    ctx.fillRect(0, 0, width, FRAME_LINE_HEIGHT);
+  }
 
-  // Outer tactical hairline frame
-  ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.strokeStyle = INK.hairlineFaint;
   ctx.lineWidth = 1;
-  ctx.strokeRect(12, 12, width - 24, height - 24);
+  ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
   ctx.restore();
 }
 
@@ -384,13 +450,17 @@ function drawLoreNameplate(ctx: Canvas2DContextLike, lore: SheetLoreLayout): voi
     ctx.font = makeFont(800, fontSize);
   }
   const name = truncateText(ctx, lore.killerName, maxWidth);
-  ctx.fillStyle = lore.hasViolation ? '#fca5a5' : '#f8fafc';
+  ctx.fillStyle = lore.hasViolation ? VIOLATION.light : INK.text;
   ctx.fillText(name, x, bottom);
   const nameWidth = ctx.measureText(name).width;
 
   const tagY = bottom - fontSize - 6;
   ctx.font = makeFont(800, tagFontSize);
-  ctx.fillStyle = lore.hasViolation ? '#ef4444' : lore.relation === 'player' ? '#f87171' : '#94a3b8';
+  ctx.fillStyle = lore.hasViolation
+    ? VIOLATION.stroke
+    : lore.relation === 'player'
+      ? ROLE_COLORS.killer.light
+      : INK.textMuted;
   ctx.fillText(lore.tag, x, tagY);
   ctx.restore();
 
@@ -404,34 +474,161 @@ function drawLoreNameplate(ctx: Canvas2DContextLike, lore: SheetLoreLayout): voi
 // Header
 // ---------------------------------------------------------------------------
 
-function drawHeader(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
-  const { bounds, serviceName, title, balancingLabel } = layout.header;
+interface PathCommand {
+  type: 'M' | 'L' | 'C';
+  values: number[];
+}
+
+const parsedPaths = new Map<string, PathCommand[]>();
+
+/** Reads the `d` of an SVG path that has only absolute M, L and C commands. */
+function parsePath(d: string): PathCommand[] {
+  let commands = parsedPaths.get(d);
+  if (!commands) {
+    commands = [...d.matchAll(/([MLC])([^MLC]*)/g)].map(([, type, values]) => ({
+      type: type as PathCommand['type'],
+      values: (values!.match(/-?[\d.]+/g) ?? []).map(Number),
+    }));
+    parsedPaths.set(d, commands);
+  }
+  return commands;
+}
+
+function fillPath(ctx: Canvas2DContextLike, d: string): void {
+  ctx.beginPath();
+  for (const { type, values } of parsePath(d)) {
+    const [a, b, c, e, f, g] = values as [number, number, number, number, number, number];
+    if (type === 'M') ctx.moveTo(a, b);
+    else if (type === 'L') ctx.lineTo(a, b);
+    else ctx.bezierCurveTo!(a, b, c, e, f, g);
+  }
+  ctx.fill();
+}
+
+/** The logo's mark, in a square of `size` from the top left corner at `x`, `y`. */
+function drawBrandMark(ctx: Canvas2DContextLike, x: number, y: number, size: number): void {
+  const { ring, zone, check } = BRAND_MARK;
+  const angleOf = ([px, py]: readonly [number, number]) => Math.atan2(py - ring.cy, px - ring.cx);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / BRAND_MARK.size, size / BRAND_MARK.size);
+
+  ctx.beginPath();
+  ctx.arc(ring.cx, ring.cy, ring.r, 0, Math.PI * 2);
+  ctx.strokeStyle = BRAND_COLORS.ring;
+  ctx.lineWidth = ring.width;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(ring.cx, ring.cy, ring.r, angleOf(zone.from), angleOf(zone.to));
+  ctx.strokeStyle = BRAND_COLORS.zone;
+  ctx.lineWidth = zone.width;
+  ctx.stroke();
+
+  ctx.beginPath();
+  check.points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+  ctx.strokeStyle = BRAND_COLORS.check;
+  ctx.lineWidth = check.width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The logo as on the site: the mark, then the name as outlines, with "by" held back. */
+function drawBrand(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
+  const { serviceName, brand } = layout.header;
+  const centerY = brand.bounds.y + brand.bounds.height / 2;
+
+  if (!ctx.bezierCurveTo) {
+    // Without curves the name is plain text, in the logo's place.
+    ctx.save();
+    ctx.font = makeFont(800, 28);
+    ctx.fillStyle = INK.text;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(serviceName, brand.bounds.x + brand.bounds.width / 2, centerY);
+    ctx.restore();
+    return;
+  }
+
+  drawBrandMark(ctx, brand.bounds.x, centerY - brand.markSize / 2, brand.markSize);
+
+  const { box, ready, by, daylight } = BRAND_WORDMARK;
+  const scale = brand.wordmark.width / box.width;
+  ctx.save();
+  ctx.translate(brand.wordmark.x - box.x * scale, brand.wordmark.y - box.y * scale);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = INK.text;
+  fillPath(ctx, ready);
+  fillPath(ctx, daylight);
+  ctx.fillStyle = BRAND_COLORS.quiet;
+  fillPath(ctx, by);
+  ctx.restore();
+}
+
+const STATUS_MARK_RADIUS = 9;
+const STATUS_MARK_GAP = 9;
+
+/** Before the balancing's name: a check when the build follows it. */
+function drawCompliantMark(ctx: Canvas2DContextLike, x: number, y: number, color: string): void {
+  const r = STATUS_MARK_RADIUS;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x - r * 0.45, y + r * 0.02);
+  ctx.lineTo(x - r * 0.12, y + r * 0.36);
+  ctx.lineTo(x + r * 0.46, y - r * 0.32);
+  ctx.strokeStyle = INK.backgroundBottom;
+  ctx.lineWidth = 2.25;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawHeader(
+  ctx: Canvas2DContextLike,
+  layout: BuildSheetLayout,
+  status: BuildSheetComplianceStatus,
+): void {
+  const { bounds, brand, title, balancingLabel } = layout.header;
   const textY = bounds.y + bounds.height / 2;
+  const sideWidth = brand.bounds.x - bounds.x - 32;
+
+  drawBrand(ctx, layout);
 
   ctx.save();
   ctx.textBaseline = 'middle';
-
-  ctx.font = makeFont(800, 28);
-  ctx.fillStyle = '#f8fafc';
-  ctx.textAlign = 'center';
-  ctx.fillText(serviceName, bounds.x + bounds.width / 2, textY);
-  const sideWidth = (bounds.width - ctx.measureText(serviceName).width) / 2 - 32;
-
-  ctx.fillStyle = '#cbd5e1';
   if (title) {
     ctx.font = makeFont(700, 22);
+    ctx.fillStyle = INK.text;
     ctx.textAlign = 'left';
     ctx.fillText(truncateText(ctx, title, sideWidth), bounds.x, textY);
   }
 
   // A second line keeps the version at the end of long names visible.
-  ctx.font = makeFont(700, 18);
+  const hasMark = balancingLabel !== '' && status !== 'unrestricted';
+  const markSpace = hasMark ? STATUS_MARK_RADIUS * 2 + STATUS_MARK_GAP : 0;
+  ctx.font = makeFont(600, 17);
+  ctx.fillStyle = INK.textMuted;
   ctx.textAlign = 'right';
-  const lines = wrapText(ctx, balancingLabel, sideWidth, 2);
-  lines.forEach((line, i) => {
-    ctx.fillText(line, bounds.x + bounds.width, textY + (i - (lines.length - 1) / 2) * 22);
-  });
+  const right = bounds.x + bounds.width;
+  const lines = wrapText(ctx, balancingLabel, sideWidth - markSpace, 2);
+  const lineY = (i: number) => textY + (i - (lines.length - 1) / 2) * 22;
+  lines.forEach((line, i) => ctx.fillText(line, right, lineY(i)));
+  const firstLineWidth = lines.length > 0 ? ctx.measureText(lines[0]!).width : 0;
   ctx.restore();
+
+  if (hasMark) {
+    const markX = right - firstLineWidth - STATUS_MARK_GAP - STATUS_MARK_RADIUS;
+    if (status === 'violations') drawViolationBadge(ctx, markX, lineY(0), STATUS_MARK_RADIUS);
+    else drawCompliantMark(ctx, markX, lineY(0), layout.accentColor);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -453,9 +650,9 @@ function drawViolationBadge(ctx: Canvas2DContextLike, x: number, y: number, radi
   ctx.save();
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = '#dc2626';
+  ctx.fillStyle = VIOLATION.badge;
   ctx.fill();
-  ctx.strokeStyle = '#fecaca';
+  ctx.strokeStyle = VIOLATION.pale;
   ctx.lineWidth = 1.75;
   ctx.stroke();
 
@@ -558,16 +755,16 @@ function drawDiamondPerkSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): 
   const half = size / 2;
 
   const isKiller = role === 'killer';
-  const fillTop = isEmpty ? '#0b1120' : isKiller ? '#2d121a' : '#12261e';
-  const fillBot = isEmpty ? '#090d16' : '#0f0c18';
+  const fillTop = isEmpty ? INK.empty : isKiller ? '#2d121a' : '#12261e';
+  const fillBot = isEmpty ? INK.backgroundBottom : '#0f0c18';
   const borderColor = hasViolation
-    ? '#ef4444'
+    ? VIOLATION.stroke
     : isEmpty
-      ? '#334155'
+      ? INK.emptyBorder
       : isKiller
         ? '#dc2626'
         : '#16a34a';
-  const accentColor = hasViolation ? '#fca5a5' : isKiller ? '#f87171' : '#4ade80';
+  const accentColor = hasViolation ? VIOLATION.light : isKiller ? '#f87171' : '#4ade80';
 
   // Rotated 45° DbD diamond frame
   ctx.save();
@@ -617,21 +814,21 @@ function drawBevelSquareSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): 
   ctx.save();
   traceBevelSquare(ctx, cx, cy, size);
   ctx.fillStyle = isEmpty
-    ? '#0b1120'
+    ? INK.empty
     : makeVerticalGradient(ctx, cx, cy - size / 2, cy + size / 2, palette.primary, palette.dark);
   ctx.fill();
 
   if (isEmpty && !hasViolation && ctx.setLineDash) {
     ctx.setLineDash([4, 4]);
   }
-  ctx.strokeStyle = hasViolation ? '#ef4444' : isEmpty ? '#334155' : palette.primary;
+  ctx.strokeStyle = hasViolation ? VIOLATION.stroke : isEmpty ? INK.emptyBorder : palette.primary;
   ctx.lineWidth = hasViolation ? 3 : 2.25;
   ctx.stroke();
 
   if (!isEmpty) {
     if (ctx.setLineDash) ctx.setLineDash([]);
     traceBevelSquare(ctx, cx, cy, size - 7);
-    ctx.strokeStyle = hasViolation ? '#fca5a5' : palette.accent;
+    ctx.strokeStyle = hasViolation ? VIOLATION.light : palette.accent;
     ctx.globalAlpha = 0.45;
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -661,21 +858,21 @@ function drawHexagonOfferingSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayou
   ctx.save();
   traceHexagon(ctx, cx, cy, radius);
   ctx.fillStyle = isEmpty
-    ? '#0b1120'
+    ? INK.empty
     : makeDiagonalGradient(ctx, cx - radius, cy - radius, cx + radius, cy + radius, palette.primary, palette.dark);
   ctx.fill();
 
   if (isEmpty && !hasViolation && ctx.setLineDash) {
     ctx.setLineDash([4, 4]);
   }
-  ctx.strokeStyle = hasViolation ? '#ef4444' : isEmpty ? '#334155' : palette.primary;
+  ctx.strokeStyle = hasViolation ? VIOLATION.stroke : isEmpty ? INK.emptyBorder : palette.primary;
   ctx.lineWidth = hasViolation ? 3 : 2.25;
   ctx.stroke();
 
   if (!isEmpty) {
     if (ctx.setLineDash) ctx.setLineDash([]);
     traceHexagon(ctx, cx, cy, radius - 4);
-    ctx.strokeStyle = hasViolation ? '#fca5a5' : palette.accent;
+    ctx.strokeStyle = hasViolation ? VIOLATION.light : palette.accent;
     ctx.globalAlpha = 0.45;
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -707,10 +904,10 @@ function drawHexagonOfferingSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayou
 function drawPortraitShieldSlot(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   const { centerX: cx, centerY: cy, size, role, isEmpty, hasViolation } = slot;
   const isKiller = role === 'killer';
-  const topColor = isEmpty ? '#0b1120' : isKiller ? '#3b0d15' : '#0c2738';
-  const botColor = isEmpty ? '#0b1120' : '#0f172a';
+  const topColor = isEmpty ? INK.empty : isKiller ? '#3b0d15' : '#0c2738';
+  const botColor = isEmpty ? INK.empty : '#0f172a';
   const borderColor =
-    hasViolation || (isKiller && !isEmpty) ? '#ef4444' : isEmpty ? '#334155' : '#38bdf8';
+    hasViolation ? VIOLATION.stroke : isKiller && !isEmpty ? ROLE_COLORS.killer.solid : isEmpty ? INK.emptyBorder : '#38bdf8';
   const accentColor = isKiller ? '#fca5a5' : '#bae6fd';
 
   ctx.save();
@@ -770,7 +967,7 @@ function drawImageSlot(
     } else {
       traceRoundedRect(ctx, cx - size / 2, cy - size / 2, size, size, 5);
     }
-    ctx.strokeStyle = '#ef4444';
+    ctx.strokeStyle = VIOLATION.stroke;
     ctx.lineWidth = 3;
     ctx.stroke();
   }
@@ -790,7 +987,7 @@ function drawSlotLabel(ctx: Canvas2DContextLike, slot: SlotVisualLayout): void {
   const { lines, x, y, fontSize, lineHeight } = slot.label;
   ctx.save();
   ctx.font = makeFont(600, fontSize);
-  ctx.fillStyle = slot.hasViolation ? '#fca5a5' : '#e2e8f0';
+  ctx.fillStyle = slot.hasViolation ? VIOLATION.light : INK.textSoft;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   lines.forEach((line, i) => ctx.fillText(line, x, y + i * lineHeight));
@@ -837,44 +1034,58 @@ function drawSlot(
 // Loadout Row
 // ---------------------------------------------------------------------------
 
+const ROW_RADIUS = 10;
+const ROLE_EDGE_WIDTH = 4;
+const ROLE_TINT_WIDTH = 300;
+
 function drawLoadoutRow(
   ctx: Canvas2DContextLike,
   row: LoadoutRowLayout,
   icons?: Record<string, CanvasImageSourceLike>,
 ): void {
   const { bounds } = row;
-  const isKiller = row.role === 'killer';
-  const stripeColor = isKiller ? '#ef4444' : '#38bdf8';
+  const role = ROLE_COLORS[row.role];
+  const bottom = bounds.y + bounds.height;
 
-  // Panel background
+  // Panel
   ctx.save();
-  traceRoundedRect(ctx, bounds.x, bounds.y, bounds.width, bounds.height, 12);
-  ctx.fillStyle = makeVerticalGradient(
-    ctx,
-    bounds.x,
-    bounds.y,
-    bounds.y + bounds.height,
-    '#111827',
-    '#0b1120',
-  );
+  traceRoundedRect(ctx, bounds.x, bounds.y, bounds.width, bounds.height, ROW_RADIUS);
+  ctx.fillStyle = makeVerticalGradient(ctx, bounds.x, bounds.y, bottom, INK.panelTop, INK.panelBottom);
   ctx.fill();
-  ctx.strokeStyle = row.hasViolation ? '#ef4444' : 'rgba(148, 163, 184, 0.16)';
-  ctx.lineWidth = row.hasViolation ? 2.5 : 1.25;
-  ctx.stroke();
 
-  // Left role accent bar
-  traceRoundedRect(ctx, bounds.x, bounds.y, 5, bounds.height, 3);
-  ctx.fillStyle = stripeColor;
-  ctx.fill();
+  // The side's color: an edge at the left, whose light falls off into the panel.
+  ctx.save();
+  if (ctx.clip) {
+    ctx.clip();
+    if (ctx.createLinearGradient) {
+      const tint = ctx.createLinearGradient(bounds.x, 0, bounds.x + ROLE_TINT_WIDTH, 0);
+      tint.addColorStop(0, `rgba(${role.rgb}, 0.16)`);
+      tint.addColorStop(1, `rgba(${role.rgb}, 0)`);
+      ctx.fillStyle = tint;
+      ctx.fillRect(bounds.x, bounds.y, ROLE_TINT_WIDTH, bounds.height);
+    }
+    ctx.fillStyle = role.solid;
+    ctx.fillRect(bounds.x, bounds.y, ROLE_EDGE_WIDTH, bounds.height);
+  } else {
+    traceRoundedRect(ctx, bounds.x, bounds.y, ROLE_EDGE_WIDTH, bounds.height, 3);
+    ctx.fillStyle = role.solid;
+    ctx.fill();
+  }
   ctx.restore();
 
-  // Subtle vertical divider between perks & equipment
+  traceRoundedRect(ctx, bounds.x, bounds.y, bounds.width, bounds.height, ROW_RADIUS);
+  ctx.strokeStyle = row.hasViolation ? VIOLATION.stroke : INK.hairline;
+  ctx.lineWidth = row.hasViolation ? 2.5 : 1;
+  ctx.stroke();
+  ctx.restore();
+
+  // Between perks and equipment
   ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+  ctx.strokeStyle = INK.hairline;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(row.dividerX, bounds.y + 20);
-  ctx.lineTo(row.dividerX, bounds.y + bounds.height - 20);
+  ctx.lineTo(row.dividerX, bottom - 20);
   ctx.stroke();
   ctx.restore();
 
@@ -885,7 +1096,7 @@ function drawLoadoutRow(
     const { lines, x, y, fontSize } = row.nickname;
     ctx.save();
     ctx.font = makeFont(600, fontSize);
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = INK.textSoft;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText(lines[0]!, x, y);
@@ -921,21 +1132,21 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
   if (boxRect) {
     ctx.save();
     traceRoundedRect(ctx, boxRect.x, boxRect.y, boxRect.width, boxRect.height, 8);
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.1)';
+    ctx.fillStyle = `rgba(${VIOLATION.rgb}, 0.1)`;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.38)';
+    ctx.strokeStyle = `rgba(${VIOLATION.rgb}, 0.4)`;
     ctx.lineWidth = 1.25;
     ctx.stroke();
 
     ctx.font = makeFont(800, 10.5);
-    ctx.fillStyle = '#f87171';
+    ctx.fillStyle = VIOLATION.light;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText(footer.violationsTitle, boxRect.x + 14, boxRect.y + 8);
 
     // Render up to 4 violation messages in a clean 2x2 grid
     ctx.font = makeFont(500, 11.5);
-    ctx.fillStyle = '#fecaca';
+    ctx.fillStyle = VIOLATION.pale;
     const colGap = 24;
     const colWidth = (boxRect.width - 28 - colGap) / 2;
     for (let i = 0; i < footer.violationMessages.length; i += 1) {
@@ -949,20 +1160,24 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
     ctx.restore();
   }
 
-  // Bottom bar: timestamp (left), localized import hint (right)
-  const barY = bounds.y + bounds.height - 8;
+  // Bottom line: where the sheet comes from and when (left), how to import it (right)
+  const lineY = bounds.y + bounds.height - 8;
   ctx.save();
-  ctx.font = makeFont(600, 11.5);
-  ctx.fillStyle = '#64748b';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(footer.timestampText, bounds.x, barY);
+  ctx.font = makeFont(700, 13);
+  ctx.fillStyle = INK.textSoft;
+  ctx.fillText(footer.siteUrl, bounds.x, lineY);
+  const urlWidth = ctx.measureText(footer.siteUrl).width;
+
+  ctx.font = makeFont(600, 12);
+  ctx.fillStyle = INK.textDim;
+  ctx.fillText(footer.timestampText, bounds.x + urlWidth + 16, lineY);
 
   if (footer.importHint) {
-    ctx.font = makeFont(600, 12);
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = INK.textMuted;
     ctx.textAlign = 'right';
-    ctx.fillText(footer.importHint, bounds.x + bounds.width, barY);
+    ctx.fillText(footer.importHint, bounds.x + bounds.width, lineY);
   }
   ctx.restore();
 }
@@ -998,15 +1213,12 @@ export function renderBuildSheetToContext(
   if (layout.lore && portrait) {
     ctx.clearRect?.(0, 0, layout.width, layout.height);
     drawLorePortrait(ctx, layout.lore, portrait);
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-over';
-    drawBackground(ctx, layout);
-    ctx.restore();
+    drawBackground(ctx, layout, true);
   } else {
     drawBackground(ctx, layout);
   }
   drawFrame(ctx, layout);
-  drawHeader(ctx, layout);
+  drawHeader(ctx, layout, payload.compliance.status);
   if (layout.lore) drawLoreNameplate(ctx, layout.lore);
 
   for (const row of layout.rows) {

@@ -21,17 +21,26 @@ import type {
   BuildSheetComplianceStatus,
   BuildSheetMetadataPayload,
 } from './png-codec.js';
+import { BRAND_WORDMARK } from './brand.js';
 import { type TextMeasurer, createTextEstimator, makeFont, wrapText } from './text.js';
 
 export const SHEET_WIDTH = 1440;
 export const DEFAULT_PIXEL_RATIO = 2;
 /** Shown on every sheet, in every language. */
 export const SERVICE_NAME = 'Ready by Daylight';
+/** Where the service lives, as written on every sheet: without the scheme. */
+export const SERVICE_URL = 'ready-by-daylight.shena47.workers.dev';
 
 const MARGIN_X = 36;
 const ROW_WIDTH = SHEET_WIDTH - MARGIN_X * 2;
 const HEADER_Y = 28;
 const HEADER_HEIGHT = 44;
+/** The logo in the header: the mark, then the wordmark at this size per em. */
+const BRAND_MARK_SIZE = 36;
+const BRAND_GAP = 11;
+const BRAND_WORDMARK_EM = 27;
+/** The line at the bottom with the site's address. */
+const FOOTER_LINE_HEIGHT = 18;
 const FIRST_ROW_Y = 88;
 const ROW_PADDING = 14;
 const ROW_GAP = 10;
@@ -197,6 +206,8 @@ export interface LoadoutRowLayout {
 export interface BuildSheetHeaderLayout {
   bounds: Rect;
   serviceName: string;
+  /** The logo, centered in the header: the mark in a square at the left, the wordmark after it. */
+  brand: { bounds: Rect; markSize: number; wordmark: Rect };
   /** The build's title. Empty if it has none. */
   title: string;
   /** Empty without a balancing. */
@@ -209,6 +220,8 @@ export interface BuildSheetFooterLayout {
   violationsBox?: Rect;
   violationsTitle: string;
   violationMessages: string[];
+  /** The site's address, at the bottom left. */
+  siteUrl: string;
   timestampText: string;
   /** Empty if hidden. */
   importHint: string;
@@ -456,7 +469,7 @@ function getAccentColor(status: BuildSheetComplianceStatus): string {
     case 'compliant':
       return '#10b981';
     case 'violations':
-      return '#ef4444';
+      return '#f43f5e';
     case 'unrestricted':
     default:
       return '#94a3b8';
@@ -868,7 +881,7 @@ export function computeBuildSheetLayout(
       : (options.validation?.violations.map((v) => v.message) ?? []);
   const violationMessages =
     payload.compliance.violationCount > 0 ? rawSummary.slice(0, 4) : [];
-  const footerY = rowsEnd + 14;
+  const footerY = rowsEnd + 18;
   const violationsBox: Rect | undefined =
     violationMessages.length > 0
       ? {
@@ -883,8 +896,15 @@ export function computeBuildSheetLayout(
     x: MARGIN_X,
     y: footerY,
     width: contentWidth,
-    height: (violationsBox ? violationsBox.height + 12 : 0) + 16,
+    height: (violationsBox ? violationsBox.height + 12 : 0) + FOOTER_LINE_HEIGHT,
   };
+
+  const wordmarkScale = BRAND_WORDMARK_EM / 100;
+  const wordmarkWidth = BRAND_WORDMARK.box.width * wordmarkScale;
+  const wordmarkHeight = BRAND_WORDMARK.box.height * wordmarkScale;
+  const brandWidth = BRAND_MARK_SIZE + BRAND_GAP + wordmarkWidth;
+  const brandX = MARGIN_X + (contentWidth - brandWidth) / 2;
+  const headerCenterY = HEADER_Y + HEADER_HEIGHT / 2;
 
   const height = footerBounds.y + footerBounds.height + 24;
 
@@ -900,6 +920,16 @@ export function computeBuildSheetLayout(
     header: {
       bounds: { x: MARGIN_X, y: HEADER_Y, width: contentWidth, height: HEADER_HEIGHT },
       serviceName: SERVICE_NAME,
+      brand: {
+        bounds: { x: brandX, y: headerCenterY - BRAND_MARK_SIZE / 2, width: brandWidth, height: BRAND_MARK_SIZE },
+        markSize: BRAND_MARK_SIZE,
+        wordmark: {
+          x: brandX + BRAND_MARK_SIZE + BRAND_GAP,
+          y: headerCenterY - wordmarkHeight / 2,
+          width: wordmarkWidth,
+          height: wordmarkHeight,
+        },
+      },
       title: payload.title?.trim() ?? '',
       balancingLabel: formatBalancingLabel(payload.balancing),
     },
@@ -910,6 +940,7 @@ export function computeBuildSheetLayout(
       violationsBox,
       violationsTitle: strings.violationsTitle,
       violationMessages,
+      siteUrl: SERVICE_URL,
       timestampText: formatTimestamp(payload.createdAt),
       importHint: display.showImportHint ? strings.importHint : '',
     },

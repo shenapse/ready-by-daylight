@@ -23,6 +23,7 @@ export {
 export {
   SHEET_WIDTH,
   SERVICE_NAME,
+  SERVICE_URL,
   SHEET_DISPLAY_RANGES,
   DEFAULT_SHEET_DISPLAY,
   normalizeSheetDisplay,
@@ -66,3 +67,5 @@ export {
   type RenderBuildSheetOptions,
   type RenderBuildSheetResult,
 } from './browser.js';
+
+export { BRAND_COLORS, BRAND_MARK, BRAND_WORDMARK } from './brand.js';

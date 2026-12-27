@@ -9,6 +9,7 @@ import {
   PngCodecError,
   SHEET_METADATA_KEYWORD,
   SHEET_DISPLAY_RANGES,
+  SERVICE_URL,
   SHEET_WIDTH,
   type SlotVisualLayout,
   buildSlotMonogram,
@@ -515,6 +516,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
         'DbD Competitive League / Season 12 Main @ v1.4.2',
         'Kuro',
         ...slots.map((slot) => slot.monogram),
+        'ready-by-daylight.shena47.workers.dev',
         '2026-12-19 14:30 UTC',
         'Drop this PNG onto the site to import & edit',
         'Ready by Daylight',
@@ -538,8 +540,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       locale,
       build: { mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors: [] },
     }, { display: { showPerkNames: true, showEquipmentNames: true } });
-    // The last two are the footer.
-    expect(texts.slice(0, -2)).toEqual(['Ready by Daylight']);
+    // The last three are the footer: the site's address, the time and the import hint.
+    expect(texts.slice(0, -3)).toEqual(['Ready by Daylight']);
   });
 
   it('keeps the balancing name at the top right when there are violations', () => {
@@ -559,19 +561,41 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const balancing = ctx.texts.find(({ x }) => x === bounds.x + bounds.width)!;
     expect(balancing.text).toBe('DbD Competitive League / Season 12 Main @ v1.4.2');
     expect(layout.rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
-    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(2);
+    // One on each perk, and one before the balancing name.
+    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(3);
     expect(ctx.allTextJoined()).toContain('Hope is equipped twice.');
     expect(layout.footer.violationsBox).toBeDefined();
     expect(computeBuildSheetLayout(SURVIVOR_SQUAD_PAYLOAD).footer.violationsBox).toBeUndefined();
   });
 
-  it('shortens a long title and ruleset name so that they do not overlap the centered service name', () => {
+  it('draws the logo as outlines where the canvas has curves, and writes the site address', () => {
+    const fills: unknown[] = [];
+    const ctx = new (class extends MockCanvas2DContext {
+      bezierCurveTo(): void {}
+      override fill(): void {
+        fills.push(this.fillStyle);
+      }
+    })();
+    const layout = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD);
+    const texts = ctx.texts.map(({ text }) => text);
+    expect(texts).not.toContain('Ready by Daylight');
+    expect(texts).toContain(SERVICE_URL);
+    // "by" is held back in gray.
+    expect(fills).toContain('#94a3b8');
+
+    const { bounds, brand } = layout.header;
+    expect(brand.bounds.x + brand.bounds.width / 2).toBe(bounds.x + bounds.width / 2);
+    expect(brand.wordmark.x + brand.wordmark.width).toBeCloseTo(brand.bounds.x + brand.bounds.width);
+    expect(layout.footer.siteUrl).toBe(SERVICE_URL);
+  });
+
+  it('shortens a long title and ruleset name so that they do not overlap the centered logo', () => {
     const ctx = new MockCanvas2DContext();
-    renderBuildSheetToContext(ctx, {
+    const { brand } = renderBuildSheetToContext(ctx, {
       ...SOLO_KILLER_PAYLOAD,
       title: 'Long title '.repeat(20),
       balancing: { rulesetSlug: 'long', rulesetName: 'Very Long Ruleset Name '.repeat(20) },
-    });
+    }).header;
     const widthOf = (entry: (typeof ctx.texts)[number]) => {
       ctx.font = entry.font;
       return ctx.measureText(entry.text).width;
@@ -580,8 +604,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const balancing = ctx.texts.find(({ text }) => text.startsWith('Very Long'))!;
     const service = ctx.texts.find(({ text }) => text === 'Ready by Daylight')!;
     expect(service.x).toBe(SHEET_WIDTH / 2);
-    expect(title.x + widthOf(title)).toBeLessThan(service.x - widthOf(service) / 2);
-    expect(service.x + widthOf(service) / 2).toBeLessThan(balancing.x - widthOf(balancing));
+    expect(title.x + widthOf(title)).toBeLessThan(brand.bounds.x);
+    expect(brand.bounds.x + brand.bounds.width).toBeLessThan(balancing.x - widthOf(balancing));
   });
 
   it('shows perk names and equipment names independently', () => {
