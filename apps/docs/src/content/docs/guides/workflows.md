@@ -35,7 +35,7 @@ Inside any Ready by Daylight–managed project on <a href="/workspace">Projects<
 
 ## 2. Remote MCP
 
-Connect an MCP client directly to `https://<your-site>/api/mcp` using **OAuth 2.1** (recommended) or a **project token** created on the project's **Remote MCP** tab. Each `mutate_*` call saves a new snapshot immediately, preserves YAML comments, and returns compiler diagnostics.
+Connect an MCP client directly to `https://ready-by-daylight.shena47.workers.dev/api/mcp` using **OAuth 2.1** (recommended) or a **project token** created on the project's **Remote MCP** tab. Each `mutate_*` call saves a new snapshot immediately, preserves YAML comments, and returns compiler diagnostics.
 
 See [Authoring with LLMs & MCP](/guides/llm-authoring/) for connection commands, the full tool list, and recommended agent workflows.
 

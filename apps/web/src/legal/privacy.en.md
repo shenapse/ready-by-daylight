@@ -1,4 +1,4 @@
-Last updated: 25 December 2026
+Last updated: 28 December 2026
 
 This Privacy Policy ("Policy") explains how {{operator}} ("the Operator") collects, uses, stores, and deletes information about users of **Ready by Daylight** ("the Service").
 
@@ -98,7 +98,7 @@ While signed in, you can delete your account at any time from **Organizers** →
 
 Depending on applicable law (including Japan's Act on the Protection of Personal Information and, where applicable, GDPR or other local data-protection laws), you may have the right to request access to, correction of, deletion of, or restriction of processing of your personal data.
 
-To submit a privacy inquiry or request, please contact the Operator on Discord ({{discord_contact}}). We may ask you to verify your identity via your Discord account before fulfilling a request. Please do **not** post personal information on [GitHub Issues]({{contact}}), as it is public.
+To submit a privacy inquiry or request, please join [our Discord community]({{contact}}) and either send a direct message to a member with the staff or administrator role, or contact us privately through Ticket Tool. We may ask you to verify your identity via your Discord account before fulfilling a request. Please do **not** post personal information in public Discord channels or on [GitHub Issues]({{issues}}).
 
 ## 9. Changes to This Policy
 

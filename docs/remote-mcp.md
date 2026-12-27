@@ -10,14 +10,14 @@ The local alternatives stay available for organizers who keep rules in Git: the 
 
 ### With OAuth (recommended)
 
-Apps that implement the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization) — claude.ai and Claude Desktop custom connectors, Claude Code, ChatGPT, Codex, Gemini and others — need only the URL `https://<your-site>/api/mcp`:
+Apps that implement the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization) — claude.ai and Claude Desktop custom connectors, Claude Code, ChatGPT, Codex, Gemini and others — need only the URL `https://ready-by-daylight.shena47.workers.dev/api/mcp`:
 
 - **claude.ai / Claude Desktop:** Settings → Connectors → *Add custom connector*, and paste the URL.
-- **Claude Code:** `claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp`, then `/mcp` to sign in.
+- **Claude Code:** `claude mcp add --transport http ready-by-daylight https://ready-by-daylight.shena47.workers.dev/api/mcp`, then `/mcp` to sign in.
 - **ChatGPT (web):** on `chatgpt.com/plugins`, select + → *Add custom MCP server*, paste the URL, choose *OAuth*, then create and install the plugin.
-- **Codex:** `codex mcp add ready-by-daylight --url https://<your-site>/api/mcp`, then `codex mcp login ready-by-daylight`.
-- **Gemini:** `agy mcp add ready-by-daylight https://<your-site>/api/mcp` (Antigravity CLI), then `/mcp` to sign in.
-- **JSON-configured clients:** `{ "mcpServers": { "ready-by-daylight": { "type": "http", "url": "https://<your-site>/api/mcp" } } }`.
+- **Codex:** `codex mcp add ready-by-daylight --url https://ready-by-daylight.shena47.workers.dev/api/mcp`, then `codex mcp login ready-by-daylight`.
+- **Gemini:** `agy mcp add ready-by-daylight https://ready-by-daylight.shena47.workers.dev/api/mcp` (Antigravity CLI), then `/mcp` to sign in.
+- **JSON-configured clients:** `{ "mcpServers": { "ready-by-daylight": { "type": "http", "url": "https://ready-by-daylight.shena47.workers.dev/api/mcp" } } }`.
 
 The app opens the site's consent page (`/oauth/consent`). Log in (Discord) if needed, check the app's name and the address it returns to, then choose the project, `edit` or `read` access and a lifetime of 1–90 days, and approve. Create the project first under **Projects** if there is none. The connection then appears on the project's **Remote MCP** tab marked *OAuth*, where you (or an owner or manager of the organization) can revoke it.
 
@@ -30,7 +30,7 @@ For clients that cannot sign in with OAuth:
 3. Copy the command shown once with the token, for example:
 
 ```bash
-claude mcp add --transport http rbd-night-league-main https://<your-site>/api/mcp \
+claude mcp add --transport http rbd-night-league-main https://ready-by-daylight.shena47.workers.dev/api/mcp \
   --header "Authorization: Bearer rbd_mcp_..."
 ```
 
@@ -41,7 +41,7 @@ Clients configured with JSON use:
   "mcpServers": {
     "rbd-night-league-main": {
       "type": "http",
-      "url": "https://<your-site>/api/mcp",
+      "url": "https://ready-by-daylight.shena47.workers.dev/api/mcp",
       "headers": { "Authorization": "Bearer rbd_mcp_..." }
     }
   }
@@ -103,7 +103,7 @@ The token, registration, revocation and metadata endpoints allow CORS from any o
 ## 6. Operations
 
 - Initialize a fresh D1 database with [the initial schema](../apps/api/migrations/0001_initial.sql) before deployment. It includes the project and OAuth tables and the R2 cleanup triggers. See the [development setup](../README.md#5-run-cloudflare-production-stack-locally) for older databases.
-- **Set `PUBLIC_BASE_URL`** to the public origin (e.g. `https://rbd.example.com`). It is the OAuth issuer and resource identifier: clients reject metadata whose `issuer` differs from the URL they fetched, and tokens are bound to `<PUBLIC_BASE_URL>/api/mcp`.
+- **Set `PUBLIC_BASE_URL`** to the public origin (e.g. `https://ready-by-daylight.shena47.workers.dev`). It is the OAuth issuer and resource identifier: clients reject metadata whose `issuer` differs from the URL they fetched, and tokens are bound to `<PUBLIC_BASE_URL>/api/mcp`.
 - `wrangler.jsonc` runs the Worker first for `/.well-known/*` (OAuth discovery) besides `/api/*`. `/oauth/consent` is a page of the web app.
 - Project snapshots live in the existing R2 bucket under `projects/<projectId>/`.
 - **R2 cleanup:** a D1 trigger lists a snapshot's zip in `r2_pending_deletions` whenever its row disappears: when a newer snapshot replaces it (kept 10 minutes for readers of the old one), or when its project, organization or owner is deleted. Each write lists its new zip before uploading and unlists it in the transaction that commits the row, so uploads whose commit fails or loses a race are cleaned up as well (after 1 hour). The hourly cron deletes due keys in batches, never one that a snapshot still uses, and keeps failed ones with `attempts`/`last_error` for the next run. To check: `SELECT reason, COUNT(*), MAX(attempts) FROM r2_pending_deletions GROUP BY reason`.

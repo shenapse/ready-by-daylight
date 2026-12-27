@@ -1,4 +1,4 @@
-import { CONTACT_URL, OPERATOR_DISCORD, OPERATOR_NAME, SECURITY_URL } from './site';
+import { CONTACT_URL, ISSUES_URL, OPERATOR_NAME, SECURITY_URL } from './site';
 
 export type LegalDocument = 'privacy' | 'terms';
 
@@ -13,7 +13,7 @@ export function legalDocument(name: LegalDocument, locale: string): { text: stri
       .replaceAll('{{contact}}', CONTACT_URL)
       .replaceAll('{{security}}', SECURITY_URL)
       .replaceAll('{{operator}}', OPERATOR_NAME)
-      .replaceAll('{{discord_contact}}', OPERATOR_DISCORD),
+      .replaceAll('{{issues}}', ISSUES_URL),
     lang: translated ? locale : 'en',
   };
 }

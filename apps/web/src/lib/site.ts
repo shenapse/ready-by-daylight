@@ -2,17 +2,17 @@ import { docsUrl as localizedDocsUrl } from './docs';
 
 export const REPOSITORY_URL = 'https://github.com/shenapse/ready-by-daylight';
 
-/** Where people reach the operator for public issues. Shown in the footer, the terms and the privacy policy. */
-export const CONTACT_URL = `${REPOSITORY_URL}/issues`;
+/** Where users reach the operator: the service's Discord community. Shown in the footer, the terms and the privacy policy. */
+export const CONTACT_URL = 'https://discord.gg/C6WepHbntZ';
+
+/** Public bug reports and feature requests. */
+export const ISSUES_URL = `${REPOSITORY_URL}/issues`;
 
 /** GitHub's form for reporting a vulnerability privately. Needs "Private vulnerability reporting" in the repository settings. */
 export const SECURITY_URL = `${REPOSITORY_URL}/security/advisories/new`;
 
 /** Operator name shown in the terms and the privacy policy. */
 export const OPERATOR_NAME = 'shenapse';
-
-/** Operator's Discord contact for private inquiries (moderation appeals, privacy requests). */
-export const OPERATOR_DISCORD = 'TODO: @operator-discord-handle';
 
 /**
  * Builds a URL into the static documentation site (`apps/docs`, served at `/docs/`).

@@ -60,11 +60,11 @@ Create the App under the GitHub account that operates the platform (**Settings â
 
 | Setting | Value |
 |---|---|
-| Homepage URL | `https://<your-domain>` |
-| Callback URL | `https://<your-domain>/api/github/callback` |
+| Homepage URL | `https://ready-by-daylight.shena47.workers.dev` |
+| Callback URL | `https://ready-by-daylight.shena47.workers.dev/api/github/callback` |
 | Request user authorization (OAuth) during installation | **On** |
 | Setup URL | leave empty; *Redirect on update* off |
-| Webhook | Active, URL `https://<your-domain>/api/github/webhook`, with a random secret |
+| Webhook | Active, URL `https://ready-by-daylight.shena47.workers.dev/api/github/webhook`, with a random secret |
 | Repository permissions | **Contents: Read-only**, **Metadata: Read-only**. Nothing else. |
 | Subscribe to events | **Push**, **Release**. *Installation* and *installation repositories* events are delivered automatically. |
 | Where can it be installed | Any account, if organizers use their own GitHub organizations |

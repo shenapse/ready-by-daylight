@@ -1,4 +1,4 @@
-Last updated: 24 December 2026
+Last updated: 28 December 2026
 
 These Terms of Service ("Terms") govern your use of **Ready by Daylight** ("the Service"), operated by {{operator}} ("the Operator"). By using the Service, you agree to these Terms. If you do not agree, please do not use the Service.
 
@@ -68,4 +68,4 @@ The Operator may amend these Terms due to legal changes, service updates, or oth
 - **Severability:** If any provision of these Terms is held invalid or unenforceable, the remaining provisions remain in full force and effect.
 - **Governing law and jurisdiction:** These Terms are governed by and construed in accordance with the laws of Japan. Any dispute between you and the Operator arising out of or relating to the Service shall be subject to the exclusive jurisdiction of the Tokyo District Court in the first instance.
 - **Controlling language:** The Japanese version of these Terms is the authoritative original. This English translation is provided for convenience only; in the event of any discrepancy, the Japanese version prevails.
-- **Contact:** For inquiries regarding these Terms, moderation appeals, or rights infringement notices, please contact the Operator on Discord ({{discord_contact}}). Please report security vulnerabilities through [GitHub's private vulnerability reporting]({{security}}) (GitHub account required), not in public Issues. For general bug reports and feature requests, you may also use [GitHub Issues]({{contact}}).
+- **Contact:** For inquiries regarding these Terms, moderation appeals, or rights infringement notices, please join [our Discord community]({{contact}}) and either send a direct message to a member with the staff or administrator role, or contact us privately through Ticket Tool; do not post private details in public channels. Please report security vulnerabilities through [GitHub's private vulnerability reporting]({{security}}) (GitHub account required), not in public Issues. For general bug reports and feature requests, you may also use [GitHub Issues]({{issues}}).

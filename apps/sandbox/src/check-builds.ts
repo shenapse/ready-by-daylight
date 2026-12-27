@@ -26,7 +26,7 @@ import {
 import ja from '../../web/src/i18n/locales/ja.json' with { type: 'json' };
 import { readWorkspaceFromDisk } from './workspace.js';
 
-export const DEFAULT_API_URL = 'https://readybydaylight.com';
+export const DEFAULT_API_URL = 'https://ready-by-daylight.shena47.workers.dev';
 const FETCH_TIMEOUT_MS = 30_000;
 
 export type CheckBuildsTarget =
