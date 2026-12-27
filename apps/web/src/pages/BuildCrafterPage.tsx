@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type BuildLoadout, type BuildMode, validateBuild } from '@rbd/core';
+import { type AnyRuleset, type BuildLoadout, validateBuild } from '@rbd/core';
 import {
   readBuildSheetFromBlob,
   type BuildSheetComplianceSummary,
@@ -18,7 +18,6 @@ import {
   Shield,
   Skull,
   Upload,
-  User,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -35,6 +34,7 @@ import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { RulesetPicker } from '../components/RulesetPicker';
 import { SlotPickerModal } from '../components/SlotPickerModal';
+import { SurvivorSizeControl, TeamOfOneNotice } from '../components/SurvivorTeamControls';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
 import { useSlotSwap } from '../components/useSlotSwap';
 import {
@@ -47,26 +47,26 @@ import { type SavedToWatchlist, WatchLoginDialog, WatchSaveDialog } from '../com
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
 import {
+  type BuildSide,
   buildBalancingContext,
   createInitialBuild,
   DEFAULT_KILLER_SLUG,
   defaultKillerSlug,
   describeViolationSource,
+  getBuildSide,
   getDemoRuleset,
   getSlotViolations,
+  getSoleCheck,
   loadDraftFromStorage,
-  effectiveMaxSurvivors,
   localizeViolation,
   MAX_SURVIVORS,
-  MIN_SURVIVORS,
   normalizeBuild,
   normalizeRoster,
   openBuild,
   replaceDefaultKiller,
+  type Roster,
   saveDraftToStorage,
-  setSurvivorCount,
-  switchBuildMode,
-  updateRoster,
+  switchBuildSide,
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import {
@@ -83,6 +83,7 @@ import { useEntityView } from '../lib/entityView';
 import {
   clearPlayer,
   getRuleKillerSlug,
+  getSurvivors,
   setPlayerLabel,
   setRuleKillerSlug,
   type PlayerRef,
@@ -107,13 +108,12 @@ import type {
 } from '../lib/types';
 import { useFileDrop } from '../lib/useFileDrop';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
-import { buildFromCrafter, cleanTitle, parseTargetPath, sameBuild, watchFixState } from '../lib/watch';
+import { buildFromCrafter, cleanTitle, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
-const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
-  { mode: 'solo_killer', icon: Skull },
-  { mode: 'solo_survivor', icon: User },
-  { mode: 'survivor_squad', icon: Users },
+const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
+  { side: 'killer', icon: Skull },
+  { side: 'survivor', icon: Users },
 ];
 
 /** A parameter of the Crafter's address. */
@@ -227,6 +227,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const violationsRef = useRef<HTMLElement | null>(null);
+  const sizeRef = useRef<HTMLDivElement | null>(null);
   const rulesetFieldId = useId();
 
   // Persist draft in localStorage
@@ -619,12 +620,16 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         }
         // A watched build keeps its mode.
         const watchedMode = fix.base?.build.mode;
-        if (fixing && watchedMode && metadata.build.mode !== watchedMode) {
+        const mismatch = fixing && watchedMode ? sheetMismatch(metadata.build, watchedMode) : null;
+        if (mismatch) {
           const text = t('watch.fix.wrongMode', {
             actual: t(`watch.build.mode.${metadata.build.mode}`),
             expected: t(`watch.build.mode.${watchedMode}`),
           });
-          setImportBanner({ tone: 'error', text });
+          setImportBanner({
+            tone: 'error',
+            text: mismatch === 'team_of_one' ? `${text} ${t('watch.fix.teamOfOneHint', { action: t('crafter.survivor.teamOfOneToPersonal') })}` : text,
+          });
           showToast(text, 'error');
           return;
         }
@@ -803,6 +808,12 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         : null;
 
   const facesKiller = build.mode === 'solo_survivor' || build.mode === 'survivor_squad';
+  // A watched build keeps its mode, and with it how it is checked.
+  const lockedMode = fixing ? (fix.base?.build.mode ?? build.mode) : null;
+  const changeTeam = (next: { build: BuildLoadout; roster: Roster }) => {
+    setBuild(next.build);
+    setRoster(next.roster);
+  };
   const killerLabel = t(facesKiller ? 'crafter.context.opponent' : 'crafter.killer.heading');
   const killerName = opponent?.name ?? t('crafter.context.anyKiller');
   const killerViolations = getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT);
@@ -1062,72 +1073,38 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {/* Which side the build is for: it shapes the cards, not the rules */}
-            <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full sm:mr-auto sm:inline-flex">
-              {MODE_TABS.map(({ mode, icon: Icon }) => {
-                const active = build.mode === mode;
+            <div className="grid grid-cols-2 rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full sm:mr-auto sm:inline-flex">
+              {SIDE_TABS.map(({ side, icon: Icon }) => {
+                const active = getBuildSide(build) === side;
                 return (
                   <button
-                    key={mode}
+                    key={side}
                     type="button"
                     aria-pressed={active}
                     // A watched build stays what it is; of a full match, either side can be shown.
-                    disabled={fixing !== null && !active && !(isFullSquad && mode !== 'solo_survivor')}
-                    onClick={() => {
-                      setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
-                      setRoster(updateRoster(roster, build));
-                    }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 max-sm:flex-col max-sm:gap-1 sm:px-3 ${
+                    disabled={fixing !== null && !active && !isFullSquad}
+                    title={fixing && !active && !isFullSquad ? t('watch.fix.lockedMode') : undefined}
+                    onClick={() => changeTeam(switchBuildSide(build, roster, side, defaultKillerSlug(activeRuleset)))}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 ${
                       active
                         ? SELECTED_SEGMENT
                         : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{t(`crafter.mode.${mode}`)}</span>
+                    <span>{t(`crafter.role.${side}`)}</span>
                   </button>
                 );
               })}
             </div>
-            {build.mode === 'survivor_squad' &&
-              (() => {
-                const maxTeam = effectiveMaxSurvivors(activeRuleset, opponentSlug);
-                return (
-                  <div className="inline-flex shrink-0 items-center gap-1.5">
-                    <span className="text-xs font-semibold text-slate-400">{t('crafter.survivor.teamSize')}</span>
-                    <div
-                      role="group"
-                      aria-label={t('crafter.survivor.teamSize')}
-                      className="inline-flex items-center rounded-xl border border-slate-800 bg-[#090d16] p-0.5 text-xs"
-                    >
-                      {Array.from({ length: MAX_SURVIVORS - MIN_SURVIVORS + 1 }, (_, i) => {
-                        const count = MIN_SURVIVORS + i;
-                        const active = build.survivors.length === count;
-                        // Past the ruleset's limit the team is in violation, but the choice stays open and the size is never changed for you.
-                        const overLimit = count > maxTeam;
-                        return (
-                          <button
-                            key={count}
-                            type="button"
-                            aria-pressed={active}
-                            title={overLimit ? t('crafter.survivor.overLimit', { limit: maxTeam }) : undefined}
-                            onClick={() => {
-                              const next = setSurvivorCount(build, roster, count);
-                              setBuild(next.build);
-                              setRoster(next.roster);
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition ${
-                              active ? SELECTED_SEGMENT : overLimit ? 'text-amber-300 hover:text-amber-200' : 'text-slate-400 hover:text-slate-100'
-                            }`}
-                          >
-                            {t('crafter.survivor.teamSizeCount', { count })}
-                            {overLimit && <AlertTriangle className="h-3 w-3" aria-label={t('crafter.survivor.overLimit', { limit: maxTeam })} />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
+            <SurvivorSizeControl
+              ref={sizeRef}
+              build={build}
+              roster={roster}
+              onChange={changeTeam}
+              lockedMode={lockedMode}
+              ruleset={activeRuleset}
+            />
             {swap.active && (
               <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
                 {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
@@ -1158,6 +1135,18 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             />
           </div>
 
+          {!fixing && (
+            <TeamOfOneNotice
+              build={build}
+              onChange={(next) => {
+                setBuild(next);
+                showToast(t('crafter.survivor.teamOfOneDone'), 'success');
+                // The button is about to go: keep the keyboard next to it.
+                sizeRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+              }}
+            />
+          )}
+
           {build.mode === 'solo_killer' && (
             <div
               className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
@@ -1170,13 +1159,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
               {renderCard({ role: 'killer' })}
             </div>
           )}
-          {build.mode === 'solo_survivor' && (
-            <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
-              {renderCard({ role: 'survivor', survivorIndex: 0 })}
-            </div>
-          )}
-
-          {build.mode === 'survivor_squad' && (
+          {build.mode !== 'solo_killer' && (
             <div
               className={
                 entityView === 'icons'
@@ -1184,7 +1167,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                   : 'loadout-solo space-y-3 sm:space-y-4'
               }
             >
-              {build.survivors.map((_, survivorIndex) => (
+              {getSurvivors(build).map((_, survivorIndex) => (
                 <React.Fragment key={survivorIndex}>
                   {renderCard({ role: 'survivor', survivorIndex })}
                 </React.Fragment>
@@ -1239,7 +1222,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                   // The killer and team size are part of what the build is made for, so they stay.
                   const count = 'survivors' in build ? build.survivors.length : MAX_SURVIVORS;
                   const empty = createInitialBuild(
-                    build.mode,
+                    // A new build of one Survivor is a personal one, also after an opened team of one.
+                    getSoleCheck(build) ? 'solo_survivor' : build.mode,
                     opponentSlug ?? defaultKillerSlug(activeRuleset),
                     count,
                   );

@@ -358,21 +358,24 @@ function AppShell(): React.JSX.Element {
       <DevAccountSwitcher />
 
       {/* Transient Toast */}
-      {toast && (
-        <div className="pointer-events-none fixed bottom-20 right-4 z-50 lg:bottom-5">
-          <div
-            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl shadow-black/60 ${
-              toast.tone === 'success'
-                ? 'border-emerald-500/50 bg-emerald-950/95 text-emerald-100'
-                : toast.tone === 'error'
-                  ? 'border-rose-500/50 bg-rose-950/95 text-rose-100'
-                  : 'border-slate-700 bg-[#111623]/95 text-slate-100'
-            }`}
-          >
-            {toast.text}
+      {/* Always there: screen readers only announce what changes inside it. */}
+      <div role="status">
+        {toast && (
+          <div className="pointer-events-none fixed bottom-20 right-4 z-50 lg:bottom-5">
+            <div
+              className={`rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl shadow-black/60 ${
+                toast.tone === 'success'
+                  ? 'border-emerald-500/50 bg-emerald-950/95 text-emerald-100'
+                  : toast.tone === 'error'
+                    ? 'border-rose-500/50 bg-rose-950/95 text-rose-100'
+                    : 'border-slate-700 bg-[#111623]/95 text-slate-100'
+              }`}
+            >
+              {toast.text}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

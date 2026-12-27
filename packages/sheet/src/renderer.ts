@@ -536,24 +536,32 @@ function drawBrandMark(ctx: Canvas2DContextLike, x: number, y: number, size: num
   ctx.restore();
 }
 
-/** The logo as on the site: the mark, then the name as outlines, with "by" held back. */
-function drawBrand(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
-  const { serviceName, brand } = layout.header;
+/**
+ * The logo as on the site: the mark, then the name as outlines, with "by" held back. Returns
+ * where the logo starts.
+ */
+function drawBrand(ctx: Canvas2DContextLike, layout: BuildSheetLayout): number {
+  const { bounds, serviceName, brand } = layout.header;
   const centerY = brand.bounds.y + brand.bounds.height / 2;
+  const markY = centerY - brand.markSize / 2;
 
   if (!ctx.bezierCurveTo) {
-    // Without curves the name is plain text, in the logo's place.
+    // Without curves the name is plain text, centered together with the mark.
+    const gap = brand.wordmark.x - brand.bounds.x - brand.markSize;
     ctx.save();
     ctx.font = makeFont(800, 28);
     ctx.fillStyle = INK.text;
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(serviceName, brand.bounds.x + brand.bounds.width / 2, centerY);
+    const width = brand.markSize + gap + ctx.measureText(serviceName).width;
+    const x = bounds.x + (bounds.width - width) / 2;
+    ctx.fillText(serviceName, x + brand.markSize + gap, centerY);
     ctx.restore();
-    return;
+    drawBrandMark(ctx, x, markY, brand.markSize);
+    return x;
   }
 
-  drawBrandMark(ctx, brand.bounds.x, centerY - brand.markSize / 2, brand.markSize);
+  drawBrandMark(ctx, brand.bounds.x, markY, brand.markSize);
 
   const { box, ready, by, daylight } = BRAND_WORDMARK;
   const scale = brand.wordmark.width / box.width;
@@ -566,6 +574,7 @@ function drawBrand(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
   ctx.fillStyle = BRAND_COLORS.quiet;
   fillPath(ctx, by);
   ctx.restore();
+  return brand.bounds.x;
 }
 
 const STATUS_MARK_RADIUS = 9;
@@ -596,11 +605,10 @@ function drawHeader(
   layout: BuildSheetLayout,
   status: BuildSheetComplianceStatus,
 ): void {
-  const { bounds, brand, title, balancingLabel } = layout.header;
+  const { bounds, title, checkLabel, balancingLabel } = layout.header;
   const textY = bounds.y + bounds.height / 2;
-  const sideWidth = brand.bounds.x - bounds.x - 32;
-
-  drawBrand(ctx, layout);
+  // The logo is centered, so it leaves as much room at its right.
+  const sideWidth = drawBrand(ctx, layout) - bounds.x - 32;
 
   ctx.save();
   ctx.textBaseline = 'middle';
@@ -608,7 +616,13 @@ function drawHeader(
     ctx.font = makeFont(700, 22);
     ctx.fillStyle = INK.text;
     ctx.textAlign = 'left';
-    ctx.fillText(truncateText(ctx, title, sideWidth), bounds.x, textY);
+    ctx.fillText(truncateText(ctx, title, sideWidth), bounds.x, checkLabel ? textY - 10 : textY);
+  }
+  if (checkLabel) {
+    ctx.font = makeFont(600, 15);
+    ctx.fillStyle = ROLE_COLORS.survivor.light;
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, checkLabel, sideWidth), bounds.x, title ? textY + 14 : textY);
   }
 
   // A second line keeps the version at the end of long names visible.
@@ -1160,24 +1174,29 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
     ctx.restore();
   }
 
-  // Bottom line: where the sheet comes from and when (left), how to import it (right)
+  // Bottom line: timestamp (left), import hint and the site's address (right)
   const lineY = bounds.y + bounds.height - 8;
   ctx.save();
-  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.font = makeFont(700, 13);
-  ctx.fillStyle = INK.textSoft;
-  ctx.fillText(footer.siteUrl, bounds.x, lineY);
-  const urlWidth = ctx.measureText(footer.siteUrl).width;
-
   ctx.font = makeFont(600, 12);
   ctx.fillStyle = INK.textDim;
-  ctx.fillText(footer.timestampText, bounds.x + urlWidth + 16, lineY);
+  ctx.textAlign = 'left';
+  ctx.fillText(footer.timestampText, bounds.x, lineY);
+  const timestampWidth = ctx.measureText(footer.timestampText).width;
 
+  const right = bounds.x + bounds.width;
+  ctx.font = makeFont(700, 15);
+  ctx.fillStyle = INK.textSoft;
+  ctx.textAlign = 'right';
+  ctx.fillText(footer.serviceHost, right, lineY);
+  const hostWidth = ctx.measureText(footer.serviceHost).width;
+
+  // The hint gets what the address leaves over.
   if (footer.importHint) {
+    ctx.font = makeFont(600, 12);
     ctx.fillStyle = INK.textMuted;
-    ctx.textAlign = 'right';
-    ctx.fillText(footer.importHint, bounds.x + bounds.width, lineY);
+    const hintWidth = bounds.width - timestampWidth - hostWidth - 48;
+    ctx.fillText(truncateText(ctx, footer.importHint, hintWidth), right - hostWidth - 16, lineY);
   }
   ctx.restore();
 }
