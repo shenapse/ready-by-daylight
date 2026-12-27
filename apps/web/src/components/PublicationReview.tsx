@@ -1,6 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { getCatalog, resolveEntityName } from '@rbd/catalog';
-import { groupChangeLabel, type PublicationReview, type ReviewCause, type ReviewComboRelaxation, type ReviewEntry, type ReviewLimitRelaxation } from '@rbd/core';
+import {
+  groupChangeLabel,
+  type PublicationReview,
+  type ReviewCause,
+  type ReviewComboRelaxation,
+  type ReviewEntry,
+  type ReviewLimitRelaxation,
+} from '@rbd/core';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { sortByKiller, sortKillerSlugs } from '../lib/entityOrder';
@@ -232,6 +239,72 @@ function LimitList({ limits, locale }: { limits: ReviewLimitRelaxation[]; locale
   );
 }
 
+type ReviewRequirementItem = NonNullable<PublicationReview['relaxedRequirements']>[number];
+
+function RequirementList({
+  requirements,
+  locale,
+  tone = 'relaxed',
+}: {
+  requirements: ReviewRequirementItem[];
+  locale: string;
+  tone?: 'relaxed' | 'required';
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const causeText = useCauseText(locale);
+  const separator = t('common.listSeparator');
+  const countText = (count: number | null, category: string) =>
+    count === null
+      ? t('review.requirementNone')
+      : t(category.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count });
+  return (
+    <ul className="space-y-1.5">
+      {requirements.map((req) => (
+        <li
+          key={`${req.category}|${req.slugs.join('/')}|${req.from}|${req.to}`}
+          className={`rounded-lg border px-3 py-2 text-xs ${
+            tone === 'relaxed'
+              ? 'border-amber-500/35 bg-amber-950/20 text-amber-100'
+              : 'border-slate-700 bg-slate-900/50 text-slate-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="font-semibold">
+              {req.slugs.length > 1 && <span className="mr-1 font-normal text-slate-400">{t('review.anyOf')}</span>}
+              {req.slugs.map((slug) => entityLabel(req.category, slug, locale)).join(' / ')}
+            </span>
+            <span className="text-xs text-slate-400">{t(`explorer.category.${req.category}`)}</span>
+            <span className="font-mono text-xs text-slate-400">
+              {countText(req.from, req.category)} → {countText(req.to, req.category)}
+            </span>
+          </div>
+          {(req.killers.length > 0 || req.baseline) && (
+            <div className="mt-0.5 text-xs text-slate-300">
+              {req.killers.length > 0 &&
+                t('review.against', {
+                  killers: sortKillerSlugs(req.killers, locale)
+                    .map((slug) => killerLabel(slug, locale))
+                    .join(separator),
+                })}
+              {req.killers.length > 0 && req.baseline && separator}
+              {req.baseline && t('review.withoutOpponent')}
+            </div>
+          )}
+          {req.details.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
+              {req.details.map((cause, index) => (
+                <li key={index} className="font-mono">
+                  {causeText(cause)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export interface PublicationReviewPanelProps {
   review: PublicationReview;
   locale: string;
@@ -339,6 +412,26 @@ export function PublicationReviewPanel({
         </div>
       )}
 
+      {(review.relaxedRequirements ?? []).length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
+            {t('review.relaxedRequirements', { count: review.relaxedRequirements!.length })}
+          </h4>
+          <RequirementList requirements={review.relaxedRequirements!} locale={locale} tone="relaxed" />
+        </div>
+      )}
+
+      {(review.newlyRequired ?? []).length > 0 && (
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-300">
+            {t('review.newlyRequired', { count: review.newlyRequired!.length })}
+          </summary>
+          <div className="mt-2">
+            <RequirementList requirements={review.newlyRequired!} locale={locale} tone="required" />
+          </div>
+        </details>
+      )}
+
       {(review.newlyBannedCombos ?? []).length > 0 && (
         <details className="space-y-2">
           <summary className="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-300">
@@ -389,7 +482,10 @@ export function PublicationReviewPanel({
             <span>
               {t('review.acknowledge', {
                 count: review.newlyAllowed.length,
-                relaxed: (review.relaxedCombos ?? []).length + (review.relaxedLimits ?? []).length,
+                relaxed:
+                  (review.relaxedCombos ?? []).length +
+                  (review.relaxedLimits ?? []).length +
+                  (review.relaxedRequirements ?? []).length,
               })}
             </span>
           </label>

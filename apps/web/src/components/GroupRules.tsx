@@ -85,8 +85,34 @@ export function GroupRules({ rules, ruleset, gameLocale }: GroupRulesProps): Rea
     );
   };
 
-  const block = (category: RuleCategory, { list, whitelist, whitelistExceptions, blacklist, banRarities }: RuleBlock) => (
+  const block = (category: RuleCategory, { list, whitelist, whitelistExceptions, blacklist, banRarities, require: required = [] }: RuleBlock) => (
     <>
+      {required.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="font-semibold text-sky-300">{t('explorer.constraints.required')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {required.map((req) => (
+              <span key={req.slugs.join('|')} className="inline-flex flex-wrap items-center gap-1.5">
+                {req.slugs.length > 1 && (
+                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-semibold text-sky-200">{t('review.anyOf')}</span>
+                )}
+                {req.slugs.map((slug, idx) => (
+                  <React.Fragment key={slug}>
+                    {idx > 0 && <span className="font-bold text-slate-400">/</span>}
+                    {chip(category, slug, 'allowed')}
+                  </React.Fragment>
+                ))}
+                {req.count > 1 && (
+                  <span className="font-semibold text-sky-200">
+                    {t(category.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count: req.count })}
+                  </span>
+                )}
+                {exceptions(req.except)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       {list === 'whitelist' && (
         <div className="space-y-1.5">
           <p className="text-slate-400">{t('studio.onlyThese', { count: whitelist.length })}</p>
@@ -126,18 +152,41 @@ export function GroupRules({ rules, ruleset, gameLocale }: GroupRulesProps): Rea
   });
   const combos = COMBO_KINDS.flatMap((kind) => rules[kind].map((combo) => ({ kind, ...combo })));
   const limits = rules.teamConstraints;
-  const limitRows: [string, number][] = [
-    ...(limits?.maxPerkRepetition !== undefined
-      ? [[t('review.limit.max_perk_repetition', { name: '' }), limits.maxPerkRepetition] as [string, number]]
+  const killerLimits = rules.killerConstraints;
+  const limitRows: [string, string][] = [
+    ...(limits?.maxSurvivors !== undefined
+      ? [[t('review.limit.max_survivors'), String(limits.maxSurvivors)] as [string, string]]
       : []),
-    ...Object.entries(limits?.perkRepetitionOverrides ?? {}).map(([perk, value]): [string, number] => [
+    ...(limits?.maxPerksPerSurvivor !== undefined
+      ? [[t('review.limit.max_perks_per_survivor'), String(limits.maxPerksPerSurvivor)] as [string, string]]
+      : []),
+    ...(limits?.maxTotalPerks !== undefined
+      ? [[t('review.limit.max_total_perks'), String(limits.maxTotalPerks)] as [string, string]]
+      : []),
+    ...(limits?.maxPerkRepetition !== undefined
+      ? [[t('review.limit.max_perk_repetition', { name: '' }), String(limits.maxPerkRepetition)] as [string, string]]
+      : []),
+    ...Object.entries(limits?.perkRepetitionOverrides ?? {}).map(([perk, value]): [string, string] => [
       t('review.limit.perk_repetition', { name: nameOf('survivor_perks', perk) }),
-      value,
+      String(value),
     ]),
-    ...Object.entries(limits?.itemTypeCaps ?? {}).map(([type, value]): [string, number] => [
+    ...([...new Set((limits?.perkRepetitionExceptions ?? []).map((ex) => ex.slug))]).map((perk): [string, string] => [
+      t('review.limit.perk_repetition', { name: nameOf('survivor_perks', perk) }),
+      (limits?.perkRepetitionExceptions ?? [])
+        .filter((ex) => ex.slug === perk)
+        .map((ex) => `${targetLabel(ex)}: ${ex.limit}`)
+        .join(t('common.listSeparator')),
+    ]),
+    ...Object.entries(limits?.itemTypeCaps ?? {}).map(([type, value]): [string, string] => [
       t('review.limit.item_type_cap', { name: t(`explorer.itemType.${type}`) }),
-      value,
+      String(value),
     ]),
+    ...(killerLimits?.maxPerks !== undefined
+      ? [[t('review.limit.killer_max_perks'), String(killerLimits.maxPerks)] as [string, string]]
+      : []),
+    ...(killerLimits?.maxPowerAddons !== undefined
+      ? [[t('review.limit.killer_max_power_addons'), String(killerLimits.maxPowerAddons)] as [string, string]]
+      : []),
   ];
 
   if (blocks.length + combos.length + limitRows.length === 0) {

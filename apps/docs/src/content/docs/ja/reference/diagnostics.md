@@ -161,12 +161,13 @@ Ready by Daylight のコンパイラはワークスペース内のすべての�
 - **重要度：** エラー
 - **発生条件：** 1 つのファイルまたはブロック内に矛盾する指定がある。
   - 制限ブロックに `blacklist` と `whitelist` の両方が書かれている。
+  - 制限ブロックの `require`（装備必須）に、同じブロックで禁止されている項目（`blacklist` に記載、`whitelist` から除外、または免除なしの `ban_rarities` に該当）が含まれている。
   - `maps` ブロック（`pool.yaml` または `killers/<slug>.yaml`）に `blacklist` と `whitelist` の両方がある。
   - `pool.yaml` で同じスラッグが `include_*` と `disabled_*` の両方にある。
   - `pool.yaml` で空でない `disabled_maps` と `maps.whitelist` を併用している。
   - `pool.yaml` で同じマップが `include_maps` と `maps.blacklist` の両方にある。
   - `pool.yaml` で `include_maps` に書いたマップが `maps.whitelist` から抜けている。
-- **対処法：** 1 ブロックにつきリストは 1 つ（`blacklist` か `whitelist`）にし、`pool.yaml` の矛盾を解消してください（`maps.whitelist` を使う場合は、`include_maps` に書いたマップも必ずホワイトリストに並記します）。
+- **対処法：** 1 ブロックにつきリストは 1 つ（`blacklist` か `whitelist`）にし、`require` の対象が同一ブロック内で許可されていることを確認し、`pool.yaml` の矛盾を解消してください（`maps.whitelist` を使う場合は、`include_maps` に書いたマップも必ずホワイトリストに並記します）。
 
 ### `invalid_exception`
 
@@ -291,6 +292,16 @@ Ready by Daylight のコンパイラはワークスペース内のすべての�
 ### `overruled_team_limit`
 
 - **重要度：** 警告
-- **発生条件：** グループファイルまたはキラー別ファイルの `team_constraints` に、より広いスコープ（グループにとっては共通ルール、キラーにとっては共通ルールや所属グループ）より**緩い（大きい）**値が書かれている。
-- **影響：** チーム制限は厳しい値のみが採用されるため、緩い値は効力を持ちません。
-- **対処法：** グループやキラー別ファイル側の緩い指定を削除するか、より広いスコープ側の上限を緩めてください（なお、**同一ファイル内**であれば、他のスコープにさらに厳しい制限がない限り、`perk_repetition_overrides` にそのファイルの `max_perk_repetition` より大きい値を書くことは可能です）。
+- **発生条件：** グループファイルまたはキラー別ファイルの `team_constraints` やキラースロット上限（`killer.max_perks`、`killer.max_power_addons`）に、より広いスコープ（グループにとっては共通ルール、キラーにとっては共通ルールや所属グループ）より**緩い（大きい）**値が書かれている。
+- **影響：** 上限はスコープをまたいで厳しい値のみが採用されるため、緩い値は効力を持ちません。
+- **対処法：** グループやキラー別ファイル側の緩い指定を削除するか、より広いスコープ側の上限を緩めるか、特定キラー・グループだけパーク重複上限を緩和したい場合は広いスコープ側の `perk_repetition_overrides` に `except:` を記述してください（なお、**同一ファイル内**であれば、他のスコープにさらに厳しい制限がない限り、`perk_repetition_overrides` にそのファイルの `max_perk_repetition` より大きい値を書くことは可能です）。
+
+### `unsatisfiable_requirement`
+
+- **重要度：** 警告
+- **発生条件：** 1 体以上のキラー対面において、`require`（装備必須ルール）を有効なルール下で満たすことが不可能になっている。たとえば：
+  - `require` の候補がすべて別スコープのルールやプール制限で禁止・プール外になっている。
+  - サバイバー側の必要人数 `count` が `max_survivors`、有効なパーク重複上限、`item_type_caps`、`max_perks_per_survivor`、または `max_total_perks` を超えている。
+  - キラー側の必須ルールが要求する枠数が `killer.max_perks` / `killer.max_power_addons`（またはオファリング 1 枠などの上限）を超えている。
+- **影響：** 矛盾を解消するまで、該当する対面では合法なビルドを組めなくなります。
+- **対処法：** `count` を下げる、`require` または競合している禁止・上限ルールに対象キラー／グループの `except:` を追加する、あるいは競合している人数・スロット上限を引き上げてください。

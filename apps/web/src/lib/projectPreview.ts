@@ -72,6 +72,7 @@ export function sectionOfChange({ scope, subject, before, after }: DraftChange, 
     case 'entry':
     case 'list':
     case 'rarity':
+    case 'require':
       return subject.category === 'maps' ? 'maps' : ruleViewOf(subject.category);
     default:
       return undefined;
@@ -260,6 +261,7 @@ export function changeTarget({ scope, subject, after }: DraftChange, ruleset: Co
     case 'entry':
     case 'list':
     case 'rarity':
+    case 'require':
       return to(sectionOfCategory(subject.category), ruleCardId(scope, subject.category));
     case 'combo': {
       const side = subject.combo === 'killerCombos' ? 'killer' : 'survivor';

@@ -58,8 +58,19 @@ function GeneralSummary({ onOpen }: { onOpen: (section: GeneralSection) => void 
   const { general } = ruleset;
   const summary = useBlockSummary();
   const counted = (count: number) => (count > 0 ? t('studio.card.banned', { count }) : t('studio.card.nothing'));
-  const { teamConstraints: limits } = general;
-  const limitCount = Number(limits?.maxPerkRepetition !== undefined) + Object.keys(limits?.perkRepetitionOverrides ?? {}).length + Object.keys(limits?.itemTypeCaps ?? {}).length;
+  const { teamConstraints: limits, killerConstraints } = general;
+  const limitCount =
+    Number(limits?.maxSurvivors !== undefined) +
+    Number(limits?.maxPerksPerSurvivor !== undefined) +
+    Number(limits?.maxTotalPerks !== undefined) +
+    Number(limits?.maxPerkRepetition !== undefined) +
+    new Set([
+      ...Object.keys(limits?.perkRepetitionOverrides ?? {}),
+      ...(limits?.perkRepetitionExceptions ?? []).map((ex) => ex.slug),
+    ]).size +
+    Object.keys(limits?.itemTypeCaps ?? {}).length +
+    Number(killerConstraints?.maxPerks !== undefined) +
+    Number(killerConstraints?.maxPowerAddons !== undefined);
   const linesOf = (section: GeneralSection): [string, string][] => {
     if (!isRuleView(section)) return [[t('studio.teamLimits'), limitCount > 0 ? t('studio.general.limits', { count: limitCount }) : t('studio.card.nothing')]];
     const combos = COMBO_KINDS.filter((kind) => SIDE_OF_COMBO[kind] === section);

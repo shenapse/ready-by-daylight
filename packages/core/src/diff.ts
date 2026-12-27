@@ -4,6 +4,8 @@ import {
   type CompiledKiller,
   type CompiledRuleset,
   type CompiledGroup,
+  type EffectiveKillerConstraints,
+  type EffectiveRequirement,
   type EffectiveRules,
   type EffectiveScope,
   POOL_CATEGORIES,
@@ -38,13 +40,25 @@ export interface ComboChange {
   removed: string[][];
 }
 
+export interface RequirementDiffEntry {
+  slugs: string[];
+  count: number;
+}
+
+export interface RequirementChange {
+  added: RequirementDiffEntry[];
+  removed: RequirementDiffEntry[];
+  changed: { slugs: string[]; before: number; after: number }[];
+}
+
 export interface ConstraintChange extends ValueChange<number> {
-  /** YAML path inside `team_constraints`, e.g. `item_type_caps.med_kit`. */
+  /** YAML path inside `team_constraints` or `killer`, e.g. `item_type_caps.med_kit` or `killer.max_perks`. */
   key: string;
 }
 
 export interface ScopeDiff {
   rules: Partial<Record<RuleCategory, StatusChange>>;
+  requirements?: Partial<Record<RuleCategory, RequirementChange>>;
   survivorCombos?: ComboChange;
   survivorTeamCombos?: ComboChange;
   killerCombos?: ComboChange;
@@ -180,19 +194,49 @@ function diffScope(
   after: EffectiveScope | undefined,
 ): ScopeDiff {
   const rules: ScopeDiff['rules'] = {};
+  const requirements: Partial<Record<RuleCategory, RequirementChange>> = {};
   for (const category of RULE_CATEGORIES) {
     const change = diffStatuses(before?.rules[category], after?.rules[category]);
     if (change) rules[category] = change;
+    const reqChange = diffRequirements(before?.requirements?.[category], after?.requirements?.[category]);
+    if (reqChange) requirements[category] = reqChange;
   }
   return {
     rules,
     ...defined({
+      requirements: isEmpty(requirements) ? undefined : requirements,
       survivorCombos: diffCombos(before?.survivorCombos, after?.survivorCombos),
       survivorTeamCombos: diffCombos(before?.survivorTeamCombos, after?.survivorTeamCombos),
       killerCombos: diffCombos(before?.killerCombos, after?.killerCombos),
     }),
-    constraints: diffConstraints(before?.teamConstraints, after?.teamConstraints),
+    constraints: diffConstraints(
+      before?.teamConstraints,
+      after?.teamConstraints,
+      before?.killerConstraints,
+      after?.killerConstraints,
+    ),
   };
+}
+
+function diffRequirements(
+  before: EffectiveRequirement[] = [],
+  after: EffectiveRequirement[] = [],
+): RequirementChange | undefined {
+  const was = new Map(before.map((r) => [comboKey(r.slugs), r]));
+  const now = new Map(after.map((r) => [comboKey(r.slugs), r]));
+  const added: RequirementDiffEntry[] = [];
+  const removed: RequirementDiffEntry[] = [];
+  const changedCounts: RequirementChange['changed'] = [];
+  for (const [key, req] of now) {
+    const prev = was.get(key);
+    if (!prev) added.push({ slugs: req.slugs, count: req.count });
+    else if (prev.count !== req.count) changedCounts.push({ slugs: req.slugs, before: prev.count, after: req.count });
+  }
+  for (const [key, req] of was) {
+    if (!now.has(key)) removed.push({ slugs: req.slugs, count: req.count });
+  }
+  const result: RequirementChange = { added, removed, changed: changedCounts };
+  return isEmpty(result) ? undefined : result;
 }
 
 function diffStatuses(
@@ -227,19 +271,28 @@ function diffCombos(before: ComboRule[] = [], after: ComboRule[] = []): ComboCha
 function flattenConstraints(
   constraints: TeamConstraintValues | undefined,
   perks: Iterable<string>,
+  killerConstraints?: EffectiveKillerConstraints,
 ): Map<string, number> {
   const flat = new Map<string, number>();
-  if (!constraints) return flat;
-  if (constraints.maxPerkRepetition !== undefined) {
-    flat.set('max_perk_repetition', constraints.maxPerkRepetition);
+  if (constraints) {
+    if (constraints.maxSurvivors !== undefined) flat.set('max_survivors', constraints.maxSurvivors);
+    if (constraints.maxPerksPerSurvivor !== undefined) flat.set('max_perks_per_survivor', constraints.maxPerksPerSurvivor);
+    if (constraints.maxTotalPerks !== undefined) flat.set('max_total_perks', constraints.maxTotalPerks);
+    if (constraints.maxPerkRepetition !== undefined) {
+      flat.set('max_perk_repetition', constraints.maxPerkRepetition);
+    }
+    for (const perk of perks) {
+      // The compiler drops overrides equal to the maximum, so a missing one is not a missing limit.
+      const limit = lookup(constraints.perkRepetitionOverrides, perk) ?? constraints.maxPerkRepetition;
+      if (limit !== undefined) flat.set(`perk_repetition_overrides.${perk}`, limit);
+    }
+    for (const [type, limit] of Object.entries(constraints.itemTypeCaps)) {
+      flat.set(`item_type_caps.${type}`, limit);
+    }
   }
-  for (const perk of perks) {
-    // The compiler drops overrides equal to the maximum, so a missing one is not a missing limit.
-    const limit = lookup(constraints.perkRepetitionOverrides, perk) ?? constraints.maxPerkRepetition;
-    if (limit !== undefined) flat.set(`perk_repetition_overrides.${perk}`, limit);
-  }
-  for (const [type, limit] of Object.entries(constraints.itemTypeCaps)) {
-    flat.set(`item_type_caps.${type}`, limit);
+  if (killerConstraints) {
+    flat.set('killer.max_perks', killerConstraints.maxPerks);
+    flat.set('killer.max_power_addons', killerConstraints.maxPowerAddons);
   }
   return flat;
 }
@@ -247,13 +300,24 @@ function flattenConstraints(
 function diffConstraints(
   before: TeamConstraintValues | undefined,
   after: TeamConstraintValues | undefined,
+  beforeKiller?: EffectiveKillerConstraints,
+  afterKiller?: EffectiveKillerConstraints,
 ): ConstraintChange[] {
   const perks = new Set([
     ...Object.keys(before?.perkRepetitionOverrides ?? {}),
     ...Object.keys(after?.perkRepetitionOverrides ?? {}),
   ]);
-  const left = flattenConstraints(before, perks);
-  const right = flattenConstraints(after, perks);
+  const hasKiller = Boolean(beforeKiller || afterKiller);
+  const left = flattenConstraints(
+    before,
+    perks,
+    hasKiller ? (beforeKiller ?? { maxPerks: 4, maxPowerAddons: 2 }) : undefined,
+  );
+  const right = flattenConstraints(
+    after,
+    perks,
+    hasKiller ? (afterKiller ?? { maxPerks: 4, maxPowerAddons: 2 }) : undefined,
+  );
   return [...new Set([...left.keys(), ...right.keys()])]
     .filter((key) => left.get(key) !== right.get(key))
     .sort(compareStrings)

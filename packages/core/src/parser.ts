@@ -60,6 +60,7 @@ import {
   type ValidationDiagnostic,
 } from './types.js';
 import {
+  comboKey,
   compareStrings,
   didYouMean,
   type PreparedCandidate,
@@ -702,7 +703,7 @@ class WorkspaceParser {
     if (block) {
       for (const [shorthand, key] of Object.entries(KILLER_SHORTHANDS) as [keyof typeof KILLER_SHORTHANDS, (typeof KILLER_SHORTHANDS)[keyof typeof KILLER_SHORTHANDS]][]) {
         if (this.#diagnostics.isFileErrorTruncated(source.file)) break;
-        if (data[shorthand] && block[key]) {
+        if (data[shorthand] !== undefined && block[key] !== undefined) {
           this.#report('error', 'duplicate_definition', source, source.locateKey([], shorthand), `"${shorthand}" and "killer.${key}" define the same rules; keep only one.`);
         }
       }
@@ -1086,6 +1087,7 @@ class WorkspaceParser {
         }
         if (this.#checkTargets(scope, ban.except, exceptPath)) return;
       }
+      if (this.#checkRequirements(scope, category, path, block, owner)) return;
       if (stop()) return;
     }
     for (const [combos, kind] of COMBO_KINDS) {
@@ -1168,12 +1170,160 @@ class WorkspaceParser {
     this.#report('warning', code, source, source.locate(path), message);
   }
 
-  #checkConstraints({ source, rules: { teamConstraints } }: AuthoredScope): void {
+  #checkRequirements(
+    scope: AuthoredScope,
+    category: RuleCategory,
+    path: YamlPath,
+    block: NonNullable<AuthoredScope['rules']['rules'][RuleCategory]>,
+    owner: EntityScope,
+  ): boolean {
+    const { source } = scope;
+    const isKillerCategory = category.startsWith('killer_');
+    const killerSlotLimit =
+      category === 'killer_offerings' ? 1 : category === 'killer_power_addons' ? 2 : 4;
+    const isUnconditionallyBannedHere = (slug: string): boolean => {
+      if (block.list === 'blacklist' && block.blacklist.some((entry) => entry.slug === slug && entry.except.length === 0)) {
+        return true;
+      }
+      if (
+        block.list === 'whitelist' &&
+        !block.whitelist.includes(slug) &&
+        !block.whitelistExceptions.some((exception) => exception.slug === slug)
+      ) {
+        return true;
+      }
+      const rarity =
+        this.catalog.powerAddons[slug]?.rarity ?? this.catalog.itemAddons[slug]?.rarity;
+      return (
+        rarity !== undefined &&
+        block.banRarities.some((ban) => ban.rarity === rarity && ban.except.length === 0)
+      );
+    };
+
+    // The candidate set is the identity an edit (set/remove) keys on, so the same set must not
+    // appear twice in one block: `set` would touch only the first and `remove` would drop both,
+    // leaving the entry uneditable. Differing counts or exceptions do not disambiguate the key.
+    const seenCandidates = new Map<string, number>();
+
+    for (let index = 0; index < block.require.length; index++) {
+      const req = block.require[index]!;
+      const reqPath = [...path, 'require', index];
+      const candidateKey = comboKey(req.slugs);
+      const firstIndex = seenCandidates.get(candidateKey);
+      if (firstIndex !== undefined) {
+        if (!this.#diagnostics.canEmitError(source.file)) {
+          this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+          return true;
+        }
+        const label = req.slugs.length === 1 ? `"${req.slugs[0]}"` : req.slugs.join(' / ');
+        this.#report(
+          'error',
+          'duplicate_definition',
+          source,
+          source.locate(reqPath),
+          `${formatPath(path)} requires ${label} more than once (also at require[${firstIndex}]); keep only one entry.`,
+        );
+        continue;
+      }
+      seenCandidates.set(candidateKey, index);
+      const rawReq = this.#rawAt(source, reqPath);
+      const isMapEntry = typeof rawReq === 'object' && rawReq !== null && !Array.isArray(rawReq);
+      const hasAnyOf = isMapEntry && 'any_of' in rawReq;
+      if (hasAnyOf) {
+        if (this.#checkReferences(source, [...reqPath, 'any_of'], category, req.slugs, owner)) return true;
+      } else {
+        const slugPath = isMapEntry ? [...reqPath, 'slug'] : reqPath;
+        if (this.#checkReference(source, slugPath, category, req.slugs[0]!, owner)) return true;
+      }
+      if (this.#checkTargets(scope, req.except, [...reqPath, 'except'])) return true;
+
+      if (isKillerCategory) {
+        const distinctCount = new Set(req.slugs).size;
+        const maxAllowed = Math.min(killerSlotLimit, distinctCount);
+        if (req.count > maxAllowed) {
+          if (!this.#diagnostics.canEmitError(source.file)) {
+            this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+            return true;
+          }
+          const why =
+            distinctCount === 1
+              ? `a Killer cannot equip "${req.slugs[0]}" more than once`
+              : killerSlotLimit < req.count
+                ? `a Killer has at most ${killerSlotLimit} slot${killerSlotLimit === 1 ? '' : 's'} in ${formatPath(path)}`
+                : `only ${distinctCount} distinct candidates are listed`;
+          this.#report(
+            'error',
+            'schema_violation',
+            source,
+            source.locate([...reqPath, 'count']),
+            `${formatPath([...reqPath, 'count'])}: Required count ${req.count} cannot be met because ${why}.`,
+          );
+          continue;
+        }
+      }
+
+      if (req.except.length === 0) {
+        const availableHere = [...new Set(req.slugs)].filter((slug) => !isUnconditionallyBannedHere(slug));
+        const neededHere = isKillerCategory ? req.count : 1;
+        if (availableHere.length < neededHere) {
+          if (!this.#diagnostics.canEmitError(source.file)) {
+            this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+            return true;
+          }
+          const label = req.slugs.length === 1 ? `"${req.slugs[0]}"` : `require[${index}]`;
+          this.#report(
+            'error',
+            'conflicting_rule',
+            source,
+            source.locate(reqPath),
+            `${formatPath(path)} requires ${label} while banning ${availableHere.length === 0 ? (req.slugs.length === 1 ? 'it' : 'every candidate') : 'too many of its candidates'} in the same block.`,
+          );
+        }
+      }
+    }
+    return false;
+  }
+
+  #checkConstraints(scope: AuthoredScope): void {
+    const { source, rules: { teamConstraints } } = scope;
     if (!teamConstraints || this.#diagnostics.isFileErrorTruncated(source.file)) return;
     const base = ['team_constraints', 'perk_repetition_overrides'];
-    for (const slug of Object.keys(teamConstraints.perkRepetitionOverrides)) {
+    const perkSlugs = new Set([
+      ...Object.keys(teamConstraints.perkRepetitionOverrides),
+      ...(teamConstraints.perkRepetitionExceptions ?? []).map((entry) => entry.slug),
+    ]);
+    for (const slug of perkSlugs) {
       if (this.#checkReference(source, [...base, slug], 'survivor_perks', slug, {}, () => source.locateKey(base, slug))) {
         return;
+      }
+    }
+    const byPerk = new Map<string, RuleException[]>();
+    for (const entry of teamConstraints.perkRepetitionExceptions ?? []) {
+      const list = byPerk.get(entry.slug) ?? [];
+      list.push({ ...(entry.killer !== undefined && { killer: entry.killer }), ...(entry.group !== undefined && { group: entry.group }) });
+      byPerk.set(entry.slug, list);
+    }
+    for (const [slug, exceptions] of byPerk) {
+      const exceptPath = [...base, slug, 'except'];
+      if (this.#checkTargets(scope, exceptions, exceptPath)) return;
+      const seenTargets = new Set<string>();
+      for (let i = 0; i < exceptions.length; i++) {
+        const { killer, group } = exceptions[i]!;
+        const targetKey = killer !== undefined ? `killer:${killer}` : `group:${group}`;
+        if (seenTargets.has(targetKey)) {
+          if (!this.#diagnostics.canEmitError(source.file)) {
+            this.#diagnostics.recordOmittedErrors(source.file, 1, true);
+            return;
+          }
+          this.#report(
+            'error',
+            'duplicate_definition',
+            source,
+            source.locate([...exceptPath, i]),
+            `Duplicate repetition exception for ${killer ?? `group "${group}"`} on "${slug}"; keep only one.`,
+          );
+        }
+        seenTargets.add(targetKey);
       }
     }
     const known = new Set<string>(ITEM_TYPES);

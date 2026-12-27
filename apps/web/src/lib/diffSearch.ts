@@ -3,6 +3,7 @@ import type {
   ComboChange,
   KillerDiff,
   ListChange,
+  RequirementChange,
   RuleCategory,
   RulesetDiff,
   ScopeDiff,
@@ -57,9 +58,23 @@ function filterEntries<K extends string, V>(
   return Object.fromEntries(entries) as Partial<Record<K, V>>;
 }
 
+function filterRequirements(
+  change: RequirementChange,
+  matches: SlugFilter,
+): RequirementChange | undefined {
+  const added = change.added.filter((req) => req.slugs.some(matches));
+  const removed = change.removed.filter((req) => req.slugs.some(matches));
+  const changed = change.changed.filter((req) => req.slugs.some(matches));
+  return added.length + removed.length + changed.length > 0 ? { added, removed, changed } : undefined;
+}
+
 function filterScope(scope: ScopeDiff, matches: SlugFilter): ScopeDiff {
+  const requirements = scope.requirements
+    ? filterEntries<RuleCategory, RequirementChange>(scope.requirements, (change) => filterRequirements(change, matches))
+    : undefined;
   return {
     rules: filterEntries<RuleCategory, StatusChange>(scope.rules, (c) => filterStatus(c, matches)),
+    ...(requirements && Object.keys(requirements).length > 0 ? { requirements } : {}),
     survivorCombos: filterCombos(scope.survivorCombos, matches),
     survivorTeamCombos: filterCombos(scope.survivorTeamCombos, matches),
     killerCombos: filterCombos(scope.killerCombos, matches),
@@ -74,6 +89,7 @@ function filterScope(scope: ScopeDiff, matches: SlugFilter): ScopeDiff {
 function scopeHasChanges(scope: ScopeDiff): boolean {
   return (
     Object.keys(scope.rules).length > 0 ||
+    Object.keys(scope.requirements ?? {}).length > 0 ||
     scope.constraints.length > 0 ||
     Boolean(scope.survivorCombos ?? scope.survivorTeamCombos ?? scope.killerCombos)
   );

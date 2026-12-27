@@ -18,6 +18,7 @@ export interface ImpactSummary {
 const changesUse = (killer: KillerDiff): boolean =>
   Boolean(killer.availability || killer.antiFacecampPermitted || killer.maps || killer.survivorCombos || killer.survivorTeamCombos || killer.killerCombos) ||
   Object.keys(killer.rules).length > 0 ||
+  Object.keys(killer.requirements ?? {}).length > 0 ||
   killer.constraints.length > 0;
 
 export function summarizeImpact(diff: RulesetDiff, before: CompiledRuleset, after: CompiledRuleset): ImpactSummary {
@@ -36,7 +37,16 @@ export function summarizeImpact(diff: RulesetDiff, before: CompiledRuleset, afte
 /** A change of what the files say about a rule: its reason, notes, or how a group is shown. */
 export function isExplanationOnly({ subject, before, after }: DraftChange): boolean {
   if (subject.kind === 'notes' || subject.kind === 'name' || subject.kind === 'color') return true;
-  return before.is === 'state' && after.is === 'state' && before.state === after.state && JSON.stringify(before.except) === JSON.stringify(after.except);
+  if (before.is === 'state' && after.is === 'state') {
+    return before.state === after.state && JSON.stringify(before.except) === JSON.stringify(after.except);
+  }
+  if (before.is === 'require' && after.is === 'require') {
+    return before.count === after.count && JSON.stringify(before.except) === JSON.stringify(after.except);
+  }
+  if (before.is === 'number' && after.is === 'number') {
+    return before.value === after.value && JSON.stringify(before.except) === JSON.stringify(after.except);
+  }
+  return false;
 }
 
 export type EditImpact =

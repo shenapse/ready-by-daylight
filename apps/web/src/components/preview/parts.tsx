@@ -281,6 +281,9 @@ export function useRestrictionLabel(): (restriction: AuthoredRestriction) => str
       const names = restriction.perks.map((perk) => nameOf(COMBO_CATEGORIES[restriction.comboKind], perk)).join(' + ');
       return t('studio.rule.combo', { kind: comboLabel(t, restriction.comboKind), names });
     }
+    if (restriction.kind === 'perk_repetition') {
+      return t('studio.rule.perk_repetition', { name: nameOf('survivor_perks', restriction.slug) });
+    }
     const category = categoryLabel(t, restriction.category);
     switch (restriction.kind) {
       case 'blacklist':
@@ -289,6 +292,11 @@ export function useRestrictionLabel(): (restriction: AuthoredRestriction) => str
         return t('studio.rule.whitelist', { category });
       case 'rarity':
         return t('studio.rule.rarity', { category, rarity: t(`studio.rarity.${restriction.rarity}`) });
+      case 'require':
+        return t('studio.rule.require', {
+          category,
+          names: restriction.slugs.map((slug) => nameOf(restriction.category, slug)).join(' / '),
+        });
     }
   };
 }

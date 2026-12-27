@@ -27,6 +27,8 @@ export type AuthoredRestriction =
   | { kind: 'blacklist'; category: RuleCategory; slug: string }
   | { kind: 'whitelist'; category: RuleCategory }
   | { kind: 'rarity'; category: RuleCategory; rarity: string }
+  | { kind: 'require'; category: RuleCategory; slugs: string[]; count: number }
+  | { kind: 'perk_repetition'; slug: string }
   | { kind: 'combo'; comboKind: ComboKind; perks: string[] };
 
 export interface AuthoredException extends ExceptionTarget {
@@ -64,9 +66,19 @@ export function exceptionsIn({ file, layer, slug: owner, rules }: AuthoredFile):
     for (const entry of block.blacklist) push({ kind: 'blacklist', category, slug: entry.slug }, entry.except, entry.slug);
     push({ kind: 'whitelist', category }, block.whitelistExceptions);
     for (const { rarity, except } of block.banRarities) push({ kind: 'rarity', category, rarity }, except);
+    for (const req of block.require ?? []) {
+      push(
+        { kind: 'require', category, slugs: req.slugs, count: req.count },
+        req.except,
+        req.slugs.length === 1 ? req.slugs[0] : undefined,
+      );
+    }
   }
   for (const comboKind of COMBO_KINDS) {
     for (const { perks, except } of rules[comboKind]) push({ kind: 'combo', comboKind, perks }, except);
+  }
+  for (const exc of rules.teamConstraints?.perkRepetitionExceptions ?? []) {
+    push({ kind: 'perk_repetition', slug: exc.slug }, [exc], exc.slug);
   }
   return result;
 }

@@ -92,8 +92,22 @@ export function canonicalizePerkRefs(catalog: GameCatalog, doc: Document): Repea
       else list(child(combo, 'perks'));
     }
   };
+  const required = (node: unknown): void => {
+    if (!isSeq(node)) return;
+    node.items.forEach((_, index) => {
+      plainPerkEntry(catalog, node, index);
+      const item = resolved(node.items[index]);
+      if (isMap(item)) {
+        scalar(child(item, 'slug'));
+        list(child(item, 'any_of'));
+      } else {
+        scalar(item);
+      }
+    });
+  };
   const block = (node: unknown): void => {
     for (const key of ['blacklist', 'whitelist', 'except']) list(child(node, key));
+    required(child(node, 'require'));
   };
 
   const root = doc.contents;

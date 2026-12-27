@@ -47,6 +47,11 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
         return t('studio.edit.subject.list', { category: categoryLabel(t, subject.category) });
       case 'rarity':
         return t('studio.rule.rarity', { category: categoryLabel(t, subject.category), rarity: t(`studio.rarity.${subject.rarity}`) });
+      case 'require':
+        return t('studio.rule.require', {
+          category: categoryLabel(t, subject.category),
+          names: subject.slugs.map((slug) => nameOf(subject.category, slug)).join(' / '),
+        });
       case 'combo':
         return t('studio.rule.combo', {
           kind: comboLabel(t, subject.combo),
@@ -69,12 +74,27 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
         );
         return t('studio.edit.value.except', { state: said, targets: join(targets) });
       }
+      case 'require': {
+        const survivorReq = subject.kind === 'require' && subject.category.startsWith('survivor_');
+        const state =
+          shown.count === null
+            ? t('review.requirementNone')
+            : t(survivorReq ? 'review.requirementSurvivors' : 'review.requirementSlots', { count: shown.count });
+        const said = shown.reason === undefined ? state : t('studio.edit.value.reason', { state, reason: shown.reason });
+        if (!shown.except) return said;
+        return t('studio.edit.value.except', { state: said, targets: join(shown.except.map(targetLabel)) });
+      }
       case 'text': {
         const text = resolveLocalizedText(shown.text, gameLocale);
         return !text ? t('common.none') : subject.kind === 'untilChapter' ? chapterName(text) : text;
       }
-      case 'number':
-        return shown.value === undefined ? t('studio.edit.limit.unset') : String(shown.value);
+      case 'number': {
+        const base = shown.value === undefined ? t('studio.edit.limit.unset') : String(shown.value);
+        const said = shown.reason === undefined ? base : t('studio.edit.value.reason', { state: base, reason: shown.reason });
+        if (!shown.except) return said;
+        const targets = shown.except.map((ex) => t('studio.edit.limit.exceptionTag', { target: targetLabel(ex), limit: ex.limit }));
+        return t('studio.edit.value.except', { state: said, targets: join(targets) });
+      }
       case 'groups':
         return join(shown.slugs.map(groupName));
       case 'list':

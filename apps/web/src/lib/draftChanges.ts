@@ -1,10 +1,11 @@
-import { type LocalizedText, RARITIES, type Rarity } from '@rbd/catalog';
+import { type ItemType, type LocalizedText, RARITIES, type Rarity } from '@rbd/catalog';
 import {
   type BalancingFileMap,
   COMBO_KINDS,
   type ComboKind,
   type CompiledRuleset,
   entryReasons,
+  type PerkRepetitionException,
   POOL_CATEGORIES,
   type PoolCategory,
   type ReasonedEntry,
@@ -34,6 +35,7 @@ export type ChangeSubject =
   | { kind: 'list'; category: RuledCategory }
   | { kind: 'entry'; category: RuledCategory; slug: string }
   | { kind: 'rarity'; category: RuledCategory; rarity: Rarity }
+  | { kind: 'require'; category: RuleCategory; slugs: readonly string[] }
   | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
   | { kind: 'limit'; limit: TeamLimit }
   | { kind: 'status' | 'antiFacecamp' | 'groups' | 'notes' }
@@ -43,8 +45,9 @@ export type ChangeState = 'none' | 'banned' | 'allowed' | 'listed' | 'unlisted' 
 
 export type ChangeValue =
   | { is: 'state'; state: ChangeState; except?: readonly RuleException[]; reason?: string }
+  | { is: 'require'; count: number | null; except?: readonly RuleException[]; reason?: string }
   | { is: 'text'; text: LocalizedText | undefined }
-  | { is: 'number'; value: number | undefined }
+  | { is: 'number'; value: number | undefined; except?: readonly PerkRepetitionException[]; reason?: string }
   | { is: 'groups'; slugs: readonly string[] }
   | { is: 'list'; list: RuleListKind | null; count: number };
 
@@ -131,10 +134,47 @@ function blockChanges(category: RuleCategory, before: RuleBlock | undefined, aft
     const ban = (side === 'before' ? before : after)?.banRarities.find((candidate) => candidate.rarity === rarity);
     return ban ? state('banned', ban.except, reason(side, { kind: 'rarity', category, rarity })) : state('none');
   };
+  const [reqWas, reqNow] = [before?.require ?? [], after?.require ?? []];
+  const reqMap = new Map([...reqWas, ...reqNow].map(({ slugs }) => [comboId(slugs), slugs]));
+  const reqValue = (side: Side, id: string): ChangeValue => {
+    const found = (side === 'before' ? reqWas : reqNow).find(({ slugs }) => comboId(slugs) === id);
+    if (!found) return { is: 'require', count: null };
+    const why = reason(side, { kind: 'require', category, slugs: found.slugs });
+    return {
+      is: 'require',
+      count: found.count,
+      ...(found.except.length > 0 && { except: found.except }),
+      ...(why !== undefined && { reason: why }),
+    };
+  };
   return [
     ...listChanges(category, ruleListState(before), ruleListState(after), 'banned', (side, slug) => exceptionsOf(side === 'before' ? before : after, slug), excepted, reason),
     ...RARITIES.map((rarity): Found => ({ key: `rarity:${category}:${rarity}`, subject: { kind: 'rarity', category, rarity }, before: rarityOf('before', rarity), after: rarityOf('after', rarity) })),
+    ...[...reqMap].map(([id, slugs]): Found => ({
+      key: `require:${category}:${id}`,
+      subject: { kind: 'require', category, slugs },
+      before: reqValue('before', id),
+      after: reqValue('after', id),
+    })),
   ];
+}
+
+function limitReasonEntry({ limit, key = '' }: TeamLimit): ReasonedEntry {
+  switch (limit) {
+    case 'max_survivors':
+    case 'max_perks_per_survivor':
+    case 'max_total_perks':
+    case 'max_perk_repetition':
+      return { kind: 'team_constraint', key: limit };
+    case 'perk_repetition':
+      return { kind: 'team_constraint', key: `perk_repetition_overrides.${key}` };
+    case 'item_type_cap':
+      return { kind: 'team_constraint', key: `item_type_caps.${key as ItemType}` };
+    case 'killer_max_perks':
+      return { kind: 'killer_constraint', key: 'killer.max_perks' };
+    case 'killer_max_power_addons':
+      return { kind: 'killer_constraint', key: 'killer.max_power_addons' };
+  }
 }
 
 function rulesChanges(before: ScopeRules | undefined, after: ScopeRules | undefined, reason: ReasonOn): Found[] {
@@ -148,20 +188,46 @@ function rulesChanges(before: ScopeRules | undefined, after: ScopeRules | undefi
     return [...all].map(([id, perks]): Found => ({ key: `combo:${combo}:${id}`, subject: { kind: 'combo', combo, perks }, before: value('before', id), after: value('after', id) }));
   });
   const [was, now] = [before?.teamConstraints, after?.teamConstraints];
-  const keys = (field: 'perkRepetitionOverrides' | 'itemTypeCaps') => union(Object.keys(was?.[field] ?? {}), Object.keys(now?.[field] ?? {}));
+  const perkKeys = union(
+    Object.keys(was?.perkRepetitionOverrides ?? {}),
+    Object.keys(now?.perkRepetitionOverrides ?? {}),
+    (was?.perkRepetitionExceptions ?? []).map((ex) => ex.slug),
+    (now?.perkRepetitionExceptions ?? []).map((ex) => ex.slug),
+  );
+  const itemKeys = union(Object.keys(was?.itemTypeCaps ?? {}), Object.keys(now?.itemTypeCaps ?? {}));
   const limits: TeamLimit[] = [
+    { limit: 'max_survivors' },
+    { limit: 'max_perks_per_survivor' },
+    { limit: 'max_total_perks' },
     { limit: 'max_perk_repetition' },
-    ...keys('perkRepetitionOverrides').map((key): TeamLimit => ({ limit: 'perk_repetition', key })),
-    ...keys('itemTypeCaps').map((key): TeamLimit => ({ limit: 'item_type_cap', key })),
+    ...perkKeys.map((key): TeamLimit => ({ limit: 'perk_repetition', key })),
+    ...itemKeys.map((key): TeamLimit => ({ limit: 'item_type_cap', key })),
+    { limit: 'killer_max_perks' },
+    { limit: 'killer_max_power_addons' },
   ];
+  const limitValue = (side: Side, limit: TeamLimit): ChangeValue => {
+    const scopeRules = side === 'before' ? before : after;
+    const value = authoredLimit(scopeRules, limit);
+    const except =
+      limit.limit === 'perk_repetition' && limit.key
+        ? scopeRules?.teamConstraints?.perkRepetitionExceptions?.filter((ex) => ex.slug === limit.key)
+        : undefined;
+    const why = value !== undefined || except?.length ? reason(side, limitReasonEntry(limit)) : undefined;
+    return {
+      is: 'number',
+      value,
+      ...(except?.length ? { except } : {}),
+      ...(why !== undefined ? { reason: why } : {}),
+    };
+  };
   return [
     ...RULE_CATEGORIES.flatMap((category) => blockChanges(category, before?.rules[category], after?.rules[category], reason)),
     ...combos,
     ...limits.map((limit): Found => ({
       key: `limit:${limit.limit}:${limit.key ?? ''}`,
       subject: { kind: 'limit', limit },
-      before: { is: 'number', value: authoredLimit(was, limit) },
-      after: { is: 'number', value: authoredLimit(now, limit) },
+      before: limitValue('before', limit),
+      after: limitValue('after', limit),
     })),
   ];
 }

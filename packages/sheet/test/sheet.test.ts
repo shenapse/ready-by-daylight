@@ -820,6 +820,41 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       expect(layout.lore).toBeUndefined();
       expect(layout.rows[0]!.characterSlot?.slug).toBe('the_trapper');
     });
+
+    it('renders 1 to 3 survivor rows when fewer than 4 survivors are configured and marks excess survivor rows', () => {
+      const threeSurvivors: BuildSheetMetadataPayload = {
+        ...SURVIVOR_SQUAD_PAYLOAD,
+        build: {
+          mode: 'survivor_squad',
+          againstKillerSlug: 'the_wraith',
+          survivors: SQUAD_SURVIVORS.slice(0, 3),
+        },
+      };
+      const layout3 = renderBuildSheetToContext(new MockCanvas2DContext(), threeSurvivors);
+      expect(layout3.rows).toHaveLength(3);
+      expect(layout3.rows.map((r) => r.survivorIndex)).toEqual([0, 1, 2]);
+
+      const ctx = new MockCanvas2DContext();
+      const layout4 = renderBuildSheetToContext(ctx, SURVIVOR_SQUAD_PAYLOAD, {
+        validation: {
+          isValid: false,
+          mode: 'survivor_squad',
+          violations: [
+            {
+              code: 'too_many_survivors',
+              message: 'Max 3 Survivors allowed.',
+              i18nKey: 'violation.too_many_survivors',
+              i18nParams: { count: 4, limit: 3 },
+              slotRef: { role: 'survivor', survivorIndex: 3, slotType: 'character' },
+              entitySlugs: [],
+            },
+          ],
+        },
+      });
+      expect(layout4.rows).toHaveLength(4);
+      expect(layout4.rows[2]!.hasViolation).toBeFalsy();
+      expect(layout4.rows[3]!.hasViolation).toBe(true);
+    });
   });
 });
 

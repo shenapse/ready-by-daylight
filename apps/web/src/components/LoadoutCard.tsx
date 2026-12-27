@@ -1,5 +1,6 @@
 import React from 'react';
 import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
+import { isRequirementShortage } from '@rbd/sheet';
 import { AlertTriangle, Eraser, Plus, Skull, User } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getSlotViolations, localizeViolation, rarityBorderClass } from '../lib/buildState';
@@ -317,6 +318,10 @@ export function LoadoutCard({
   killerReadOnly = false,
 }: LoadoutCardProps): React.JSX.Element | null {
   const { t } = useI18n();
+  // The card's violation reason is reachable by touch and keyboard, not hover alone: the badge is a
+  // button that discloses the reasons below the heading (title stays for pointer hover).
+  const [showCardReasons, setShowCardReasons] = React.useState(false);
+  const cardReasonsId = React.useId();
   const slot = getPlayer(build, player);
   if (!slot) return null;
 
@@ -325,6 +330,15 @@ export function LoadoutCard({
     ? t('crafter.killer.heading')
     : t('crafter.survivor.heading', { index: (player.survivorIndex ?? 0) + 1 });
   const addons = getAddonAvailability(build, player);
+  // A requirement shortage names an entity the whole build is missing. When there is no open slot
+  // to point at, the validator targets the `character` slot — but that is not the Killer portrait's
+  // fault, so it is shown on the card, not as a red border on the character slot. Survivors have no
+  // character slot button in the card, so every character violation shows on the card for them.
+  const characterViolations = getSlotViolations(violations, { ...player, slotType: 'character' });
+  const cardViolations = isKiller
+    ? characterViolations.filter(isRequirementShortage)
+    : characterViolations;
+  const hasCardViolation = cardViolations.length > 0;
 
   const renderSlot = (
     slotType: BuildSlotRef['slotType'],
@@ -339,6 +353,12 @@ export function LoadoutCard({
     const content = getSlotContent(build, slotRef, gameLocale);
     const needsItem = slotType === 'addon' && addons === 'no_item';
     const isSecondary = !isKiller && slotType !== 'perk';
+    // Keep requirement shortages off the character slot: they are shown on the card instead.
+    const slotViolations = getSlotViolations(violations, slotRef);
+    const shownViolations =
+      slotType === 'character'
+        ? slotViolations.filter((v) => !isRequirementShortage(v))
+        : slotViolations;
     return (
       <SlotButton
         key={`${slotType}-${slotIndex ?? 0}`}
@@ -346,7 +366,7 @@ export function LoadoutCard({
         label={label}
         emptyLabel={needsItem ? t('crafter.slot.selectItemFirst') : t('crafter.slot.empty')}
         content={content}
-        violations={getSlotViolations(violations, slotRef)}
+        violations={shownViolations}
         disabled={needsItem && !content}
         secondary={isSecondary}
         view={slotType === 'character' ? 'detailed' : view}
@@ -372,14 +392,37 @@ export function LoadoutCard({
   return (
     <section
       aria-label={heading}
-      className="@container rounded-2xl border border-slate-800 bg-[#111623] p-3 shadow-lg shadow-black/30 sm:p-4"
+      className={`@container rounded-2xl border p-3 shadow-lg shadow-black/30 sm:p-4 ${
+        hasCardViolation
+          ? 'border-rose-500/85 bg-rose-950/20 ring-2 ring-rose-500/40'
+          : 'border-slate-800 bg-[#111623]'
+      }`}
     >
       <div className="mb-2.5 flex items-center gap-2 sm:mb-3">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800/70 text-slate-200">
+        <span
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+            hasCardViolation
+              ? 'border-rose-500/70 bg-rose-950/60 text-rose-200'
+              : 'border-slate-700 bg-slate-800/70 text-slate-200'
+          }`}
+        >
           {isKiller ? <Skull className="h-4 w-4" /> : <User className="h-4 w-4" />}
         </span>
-        <h3 className="mr-auto shrink-0 text-sm font-bold tracking-wide text-slate-100">
+        <h3 className="mr-auto flex shrink-0 items-center gap-1.5 text-sm font-bold tracking-wide text-slate-100">
           {heading}
+          {hasCardViolation && (
+            <button
+              type="button"
+              onClick={() => setShowCardReasons((open) => !open)}
+              aria-expanded={showCardReasons}
+              aria-controls={cardReasonsId}
+              title={cardViolations.map((v) => localizeViolation(t, v)).join('\n')}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white transition hover:bg-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-1 focus-visible:ring-offset-rose-950"
+            >
+              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+              <span className="sr-only">{t('crafter.slot.violation')}</span>
+            </button>
+          )}
         </h3>
         <input
           type="text"
@@ -401,6 +444,20 @@ export function LoadoutCard({
           <span className="hidden @xs:inline">{t('crafter.actions.clearPlayer')}</span>
         </button>
       </div>
+
+      {hasCardViolation && showCardReasons && (
+        <div
+          id={cardReasonsId}
+          role="status"
+          className="mb-2.5 rounded-lg border border-rose-500/50 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 sm:mb-3"
+        >
+          <ul className="space-y-1">
+            {cardViolations.map((violation, i) => (
+              <li key={i}>{localizeViolation(t, violation)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="space-y-2.5 sm:space-y-3">
         {isKiller && (

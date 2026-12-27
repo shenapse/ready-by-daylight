@@ -55,12 +55,16 @@ import {
   getDemoRuleset,
   getSlotViolations,
   loadDraftFromStorage,
+  effectiveMaxSurvivors,
   localizeViolation,
+  MAX_SURVIVORS,
+  MIN_SURVIVORS,
   normalizeBuild,
   normalizeRoster,
   openBuild,
   replaceDefaultKiller,
   saveDraftToStorage,
+  setSurvivorCount,
   switchBuildMode,
   updateRoster,
 } from '../lib/buildState';
@@ -1084,6 +1088,46 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 );
               })}
             </div>
+            {build.mode === 'survivor_squad' &&
+              (() => {
+                const maxTeam = effectiveMaxSurvivors(activeRuleset, opponentSlug);
+                return (
+                  <div className="inline-flex shrink-0 items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-400">{t('crafter.survivor.teamSize')}</span>
+                    <div
+                      role="group"
+                      aria-label={t('crafter.survivor.teamSize')}
+                      className="inline-flex items-center rounded-xl border border-slate-800 bg-[#090d16] p-0.5 text-xs"
+                    >
+                      {Array.from({ length: MAX_SURVIVORS - MIN_SURVIVORS + 1 }, (_, i) => {
+                        const count = MIN_SURVIVORS + i;
+                        const active = build.survivors.length === count;
+                        // Past the ruleset's limit the team is in violation, but the choice stays open and the size is never changed for you.
+                        const overLimit = count > maxTeam;
+                        return (
+                          <button
+                            key={count}
+                            type="button"
+                            aria-pressed={active}
+                            title={overLimit ? t('crafter.survivor.overLimit', { limit: maxTeam }) : undefined}
+                            onClick={() => {
+                              const next = setSurvivorCount(build, roster, count);
+                              setBuild(next.build);
+                              setRoster(next.roster);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition ${
+                              active ? SELECTED_SEGMENT : overLimit ? 'text-amber-300 hover:text-amber-200' : 'text-slate-400 hover:text-slate-100'
+                            }`}
+                          >
+                            {t('crafter.survivor.teamSizeCount', { count })}
+                            {overLimit && <AlertTriangle className="h-3 w-3" aria-label={t('crafter.survivor.overLimit', { limit: maxTeam })} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             {swap.active && (
               <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
                 {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
@@ -1192,10 +1236,12 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 type="button"
                 aria-label={t('crafter.actions.reset')}
                 onClick={() => {
-                  // The killer is part of what the build is made for, so it stays.
+                  // The killer and team size are part of what the build is made for, so they stay.
+                  const count = 'survivors' in build ? build.survivors.length : MAX_SURVIVORS;
                   const empty = createInitialBuild(
                     build.mode,
                     opponentSlug ?? defaultKillerSlug(activeRuleset),
+                    count,
                   );
                   setBuild(
                     'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,

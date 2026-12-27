@@ -12,6 +12,7 @@ import type {
   BuildSlotRef,
   BuildValidationResult,
   BuildViolation,
+  BuildViolationCode,
   KillerBuildSlot,
   SurvivorBuildSlot,
 } from '@rbd/core';
@@ -181,6 +182,8 @@ export interface LoadoutRowLayout {
   role: 'killer' | 'survivor';
   survivorIndex?: number;
   bounds: Rect;
+  hasViolation?: boolean;
+  violationMessages?: string[];
   characterSlot?: SlotVisualLayout;
   /** The player's nickname, if any, at the top left of the row. */
   nickname?: SlotLabelLayout;
@@ -357,31 +360,71 @@ function slotRefKey(ref: BuildSlotRef): string {
   return `${ref.role}:${ref.survivorIndex ?? ''}:${ref.slotType}:${ref.slotIndex ?? ''}`;
 }
 
+const REQUIREMENT_SHORTAGE_CODES: ReadonlySet<BuildViolationCode> = new Set([
+  'killer_required_missing',
+  'killer_required_any_missing',
+  'survivor_required_missing',
+  'survivor_required_any_missing',
+]);
+
+/**
+ * A "requirement shortage": the build is missing an entity the ruleset requires. When no open
+ * perk or add-on slot is free to point at, the validator targets the player's `character` slot.
+ * Such a violation is not the fault of whatever occupies that slot — a Killer is not "wrong" for
+ * being themselves — so it is surfaced at the card/row level instead of as a red border on the
+ * Killer's portrait.
+ */
+export function isRequirementShortage(violation: Pick<BuildViolation, 'code'>): boolean {
+  return REQUIREMENT_SHORTAGE_CODES.has(violation.code);
+}
+
+interface SlotViolationEntry {
+  /** Every message at this slot, de-duplicated, in order. */
+  messages: string[];
+  /** Messages whose red highlight belongs on the slot itself (bans, over-capacity). */
+  blocking: string[];
+  /** Requirement-shortage messages, shown at the card/row level, never on the `character` slot. */
+  shortage: string[];
+}
+
 function indexViolationsBySlot(
   violations: readonly BuildViolation[] | undefined,
-): Map<string, string[]> {
-  const map = new Map<string, string[]>();
+): Map<string, SlotViolationEntry> {
+  const map = new Map<string, SlotViolationEntry>();
   if (!violations) return map;
 
-  const push = (ref: BuildSlotRef, message: string) => {
+  const push = (ref: BuildSlotRef, message: string, shortage: boolean) => {
     const key = slotRefKey(ref);
-    const list = map.get(key);
-    if (list) {
-      if (!list.includes(message)) list.push(message);
-    } else {
-      map.set(key, [message]);
+    let entry = map.get(key);
+    if (!entry) {
+      entry = { messages: [], blocking: [], shortage: [] };
+      map.set(key, entry);
     }
+    if (!entry.messages.includes(message)) entry.messages.push(message);
+    const bucket = shortage ? entry.shortage : entry.blocking;
+    if (!bucket.includes(message)) bucket.push(message);
   };
 
   for (const violation of violations) {
-    push(violation.slotRef, violation.message);
+    const shortage = isRequirementShortage(violation);
+    push(violation.slotRef, violation.message, shortage);
     if (violation.relatedSlotRefs) {
       for (const related of violation.relatedSlotRefs) {
-        push(related, violation.message);
+        push(related, violation.message, shortage);
       }
     }
   }
   return map;
+}
+
+/**
+ * The messages that mark a slot as violating. The `character` slot stands for the whole player, so
+ * a requirement shortage there is shown at the row level, not as a red border on the portrait; a
+ * free perk or add-on slot still highlights, since it points at where the missing entity would go.
+ */
+function slotViolationMessages(entry: SlotViolationEntry | undefined, kind: SlotKind): string[] {
+  if (!entry) return [];
+  return kind === 'character' ? entry.blocking : entry.messages;
 }
 
 function formatBalancingLabel(
@@ -456,7 +499,7 @@ function getLineHeight(fontSize: number): number {
 interface RowContext {
   catalog: GameCatalog;
   locale: string;
-  violationMap: Map<string, string[]>;
+  violationMap: Map<string, SlotViolationEntry>;
   display: BuildSheetDisplayOptions;
   measurer: TextMeasurer;
   /** Width of the portrait column left of the rows, 0 without one. */
@@ -490,7 +533,7 @@ function buildRow(
     };
     const entity = slug ? findSlotEntity(catalog, slotRef, slug) : undefined;
     const displayName = slug ? (entity ? resolveEntityName(entity, locale) : slug) : '';
-    const violationMessages = violationMap.get(slotRefKey(slotRef)) ?? [];
+    const violationMessages = slotViolationMessages(violationMap.get(slotRefKey(slotRef)), kind);
     return {
       slotRef,
       kind,
@@ -573,10 +616,27 @@ function buildRow(
     };
   }
 
+  // The `character` slot stands for the whole player. A Survivor has no portrait drawn, so every
+  // character violation marks the row. A Killer keeps bans on the portrait, so only a requirement
+  // shortage — which has no portrait of its own to blame — marks the Killer's row.
+  const characterEntry = violationMap.get(
+    slotRefKey(
+      isKiller
+        ? { role: 'killer', slotType: 'character' }
+        : { role: 'survivor', survivorIndex: player.survivorIndex, slotType: 'character' },
+    ),
+  );
+  const rowViolations = characterEntry
+    ? isKiller
+      ? characterEntry.shortage
+      : characterEntry.messages
+    : [];
+
   return {
     id: isKiller ? 'killer' : `survivor-${player.survivorIndex}`,
     ...player,
     bounds: { x: rowX, y: 0, width: rowWidth, height: 0 },
+    ...(rowViolations.length > 0 && { hasViolation: true, violationMessages: rowViolations }),
     characterSlot,
     nickname,
     perkSlots,
@@ -668,9 +728,11 @@ function buildRows(build: BuildSheetMetadataPayload['build'], context: RowContex
   const killerRow = (slot: KillerBuildSlot) => buildRow(slot, { role: 'killer' }, context);
   const survivorRow = (slot: SurvivorBuildSlot, survivorIndex: number) =>
     buildRow(slot, { role: 'survivor', survivorIndex }, context);
-  // Always four rows; seats missing from the build are drawn empty.
+  // Draws the configured 1..4 rows; an empty list still draws one blank row.
   const squadRows = (survivors: readonly SurvivorBuildSlot[]) =>
-    Array.from({ length: 4 }, (_, i) => survivorRow(survivors[i] ?? EMPTY_SURVIVOR, i));
+    Array.from({ length: Math.max(1, Math.min(4, survivors.length)) }, (_, i) =>
+      survivorRow(survivors[i] ?? EMPTY_SURVIVOR, i),
+    );
 
   switch (build.mode) {
     case 'solo_killer':
@@ -725,7 +787,9 @@ function buildLore(
   const isSolo = killer.kind === 'solo';
   const columnRight = MARGIN_X + loreWidth;
   const clipTop = HEADER_Y + HEADER_HEIGHT + 4;
-  const violationMessages = violationMap.get(slotRefKey({ role: 'killer', slotType: 'character' })) ?? [];
+  // A requirement shortage is surfaced on the Killer's row, not as a red portrait: the Killer is
+  // not at fault for a perk the team forgot. Only bans and the like mark the portrait.
+  const violationMessages = violationMap.get(slotRefKey({ role: 'killer', slotType: 'character' }))?.blocking ?? [];
   return {
     killerSlug: killer.slug,
     iconKey: killerPortraitPath(killer.slug),
@@ -782,7 +846,8 @@ export function computeBuildSheetLayout(
 
   let lore: SheetLoreLayout | undefined;
   if (loreKiller) {
-    if (loreKiller.kind === 'solo') {
+    const effectiveLore = rows.length === 1 ? { ...loreKiller, kind: 'solo' as const } : loreKiller;
+    if (effectiveLore.kind === 'solo') {
       // The row sits in the middle of a band where the Killer's upper body fits.
       const extra = FIRST_ROW_Y + LORE_SOLO_BAND_HEIGHT - rowsEnd;
       if (extra > 0) {
@@ -790,7 +855,7 @@ export function computeBuildSheetLayout(
         rowsEnd += extra;
       }
     }
-    lore = buildLore(loreKiller, { top: FIRST_ROW_Y, bottom: rowsEnd }, context);
+    lore = buildLore(effectiveLore, { top: FIRST_ROW_Y, bottom: rowsEnd }, context);
   }
   // The rows of a Killer without the shield end where those of the Survivors do.
   const contentRight = Math.max(...rows.map(({ bounds }) => bounds.x + bounds.width));

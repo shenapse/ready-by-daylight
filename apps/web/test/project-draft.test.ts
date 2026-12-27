@@ -1021,7 +1021,8 @@ describe('the preview in Edit Mode', () => {
       wraith,
     ];
     for (const html of tabs) {
-      for (const key of ['studio.edit.list.open', 'studio.edit.combo.new', 'studio.teamLimits', 'explorer.constraints.repetitionOverrides']) expect(html).toContain(text(key));
+      // Every scope offers the limits section (its nav label) and the per-perk repetition editor inside it.
+      for (const key of ['studio.edit.list.open', 'studio.edit.combo.new', 'studio.section.limits', 'explorer.constraints.repetitionOverrides']) expect(html).toContain(text(key));
     }
     const pool = page({ tab: 'pool' });
     expect(pool).toContain(text('studio.edit.catalog.note'));

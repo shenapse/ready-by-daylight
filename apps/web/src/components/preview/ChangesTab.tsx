@@ -122,7 +122,7 @@ function AuthoredChanges({ changes }: { changes: AuthoredChange[] }): React.JSX.
 
 /** Which outcomes are worth a line depends on the change: lifting a ban has no "already banned". */
 function impactLabels({ change, rule }: AuthoredChange): [keyof ChangeImpact, string][] {
-  if (rule.kind === 'limit') {
+  if (rule.kind === 'limit' || rule.kind === 'require') {
     return [
       ['restricted', 'studio.impact.tightened'],
       ['relaxed', 'studio.impact.loosened'],
@@ -218,7 +218,14 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
         return restrictionLabel(rule);
     }
     const { restriction, slug, target } = rule;
-    const entity = slug !== undefined && restriction.kind !== 'combo' && restriction.kind !== 'blacklist' ? `${nameOf(restriction.category, slug)} — ` : '';
+    const entity =
+      slug !== undefined &&
+      restriction.kind !== 'combo' &&
+      restriction.kind !== 'perk_repetition' &&
+      restriction.kind !== 'blacklist' &&
+      restriction.kind !== 'require'
+        ? `${nameOf(restriction.category, slug)} — `
+        : '';
     return `${entity}${t('manage.exceptionFor', { target: targetLabel(target) })} (${restrictionLabel(restriction)})`;
   };
   const limit = (value: number | null) => value ?? t('review.limit.none');

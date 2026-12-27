@@ -161,12 +161,13 @@ Two codes—[`unknown_file`](#unknown_file) and [`diagnostics_truncated`](#diagn
 - **Severity:** Error
 - **When it triggers:** One file or rule block makes two contradictory statements:
   - A rule block defines both `blacklist` and `whitelist`.
+  - A rule block requires (`require`) an entry that the same block bans (listed in `blacklist`, omitted from `whitelist`, or covered by `ban_rarities` without exemption).
   - A `maps` block (in `pool.yaml` or `killers/<slug>.yaml`) defines both `blacklist` and `whitelist`.
   - `pool.yaml` lists the same slug in both `include_*` and `disabled_*`.
   - `pool.yaml` has non-empty `disabled_maps` alongside `maps.whitelist`.
   - `pool.yaml` lists a map in `include_maps` and also in `maps.blacklist`.
   - `pool.yaml` lists a map in `include_maps` but omits it from `maps.whitelist`.
-- **How to fix:** Keep a single list per block (`blacklist` or `whitelist`) and resolve the contradiction in `pool.yaml` (if using `maps.whitelist`, also list every `include_maps` entry on the whitelist).
+- **How to fix:** Keep a single list per block (`blacklist` or `whitelist`), ensure required entries are permitted in the same block, and resolve any contradiction in `pool.yaml` (if using `maps.whitelist`, also list every `include_maps` entry on the whitelist).
 
 ### `invalid_exception`
 
@@ -291,6 +292,16 @@ Warnings never grant permission and never lift a ban. Always review them before 
 ### `overruled_team_limit`
 
 - **Severity:** Warning
-- **When it triggers:** A `team_constraints` value in a group file or killer file is **looser** (higher) than a limit set by a broader scope (General for a group; General or a group for a killer).
-- **Effect:** Team limits can only tighten, so the stricter value wins and the looser value has no effect.
-- **How to fix:** Remove the looser value from the group or killer file, or loosen the stricter value in the broader scope. (Note: within a *single* file, `perk_repetition_overrides` is allowed to exceed that same file's `max_perk_repetition`, as long as no other applicable scope sets a stricter limit.)
+- **When it triggers:** A `team_constraints` or killer slot limit (`killer.max_perks`, `killer.max_power_addons`) value in a group file or killer file is **looser** (higher) than a limit set by a broader scope (General for a group; General or a group for a killer).
+- **Effect:** Limits can only tighten across scopes, so the stricter value wins and the looser value has no effect.
+- **How to fix:** Remove the looser value from the group or killer file, loosen the stricter value in the broader scope, or record a targeted `except:` entry under `perk_repetition_overrides` on the broader scope where the repetition cap is defined. (Note: within a *single* file, `perk_repetition_overrides` is allowed to exceed that same file's `max_perk_repetition`, as long as no other applicable scope sets a stricter limit.)
+
+### `unsatisfiable_requirement`
+
+- **Severity:** Warning
+- **When it triggers:** For one or more matchups, an active `require` rule cannot be satisfied under the effective rules—for example:
+  - Every candidate in `require` is banned or out of pool for that matchup.
+  - A Survivor requirement demands `count` Survivors, which exceeds `max_survivors`, the effective perk repetition cap, an `item_type_caps` limit, `max_perks_per_survivor`, or `max_total_perks`.
+  - Killer requirements demand more perks or power add-ons than `killer.max_perks` / `killer.max_power_addons` (or more distinct items/offerings than slots exist).
+- **Effect:** No build can be compliant in the affected matchups until the contradiction is resolved.
+- **How to fix:** Lower `count`, exempt the affected killer/group on either the `require` entry or the conflicting ban/limit (`except:`), or raise the conflicting slot/team limit.

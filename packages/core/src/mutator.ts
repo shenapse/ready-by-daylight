@@ -741,6 +741,140 @@ export type RestrictionRef =
   /** A rarity ban; `slug` exempts one entity, alone or together with a target. */
   | { kind: 'rarity'; rarity: Rarity; slug?: string };
 
+export interface RequirementMutation {
+  scope: MutationScope;
+  category: RuleCategory;
+  /**
+   * `set`: adds the requirement or updates its `count`.
+   * `remove`: withdraws the requirement from this scope.
+   * `add_exception` / `remove_exception`: records or withdraws an exception on it for `target`.
+   */
+  action: 'set' | 'remove' | 'add_exception' | 'remove_exception';
+  /** One required entity (`slug`), or two or more candidate entities (`any_of`). Order does not matter. */
+  slugs: readonly string[];
+  /** Minimum required survivors (1-4) or killer slots (1-4); defaults to 1 for `set`. */
+  count?: number;
+  target?: ExceptionTarget;
+}
+
+/**
+ * Adds, updates or removes an equipment requirement in one scope, or records/withdraws an exception
+ * on it for one killer or group. Power add-on requirements need a group or killer scope.
+ */
+export function mutateRequirement(
+  files: BalancingFileMap,
+  { scope, category, action, slugs: given, count: givenCount, target }: RequirementMutation,
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  requireRuleScope(scope, category);
+  const canonical = canonicalFor(catalog, category);
+  const unique = [...new Set(given.map(canonical))];
+  if (unique.length === 0) {
+    throw new MutationError('invalid_argument', 'Name at least one required entity.');
+  }
+  const owner = scope.kind === 'killer' ? scope.killerSlug : undefined;
+  const count = givenCount ?? 1;
+  if (action === 'set') {
+    if (!Number.isInteger(count) || count < 1 || count > 4) {
+      throw new MutationError('invalid_argument', 'Required count must be an integer between 1 and 4.');
+    }
+    if (category.startsWith('killer_')) {
+      const slotLimit = category === 'killer_offerings' ? 1 : category === 'killer_power_addons' ? 2 : 4;
+      const maxAllowed = Math.min(slotLimit, unique.length);
+      if (count > maxAllowed) {
+        throw new MutationError(
+          'invalid_argument',
+          unique.length === 1
+            ? `A Killer cannot equip "${unique[0]}" more than once; count must be 1.`
+            : `Required count (${count}) exceeds the Killer limit (${maxAllowed}) for these candidates.`,
+        );
+      }
+    }
+    requireEntities(catalog, category, unique, owner);
+  }
+  if (action === 'add_exception') requireTarget(files, scope, target, false, catalog);
+
+  return editScope(files, scope, catalog, (editor) => {
+    editor.perks = isPerkCategory(category) ? catalog : undefined;
+    const creates = action === 'set';
+    const block = editor.mapAt(rulePath(editor, scope, category), creates);
+    const seq = block && editor.seq(block, 'require', creates);
+    const wanted = comboKey(unique);
+    const matches = (item: unknown): boolean => entryKey(item, editor.perks) === wanted;
+
+    if (action === 'remove') {
+      const index = seq?.items.findIndex(matches) ?? -1;
+      if (index < 0) {
+        requireEntities(catalog, category, unique, owner);
+        return;
+      }
+      for (let i = seq!.items.length - 1; i >= 0; i--) {
+        if (matches(seq!.items[i])) editor.removeAt(seq!, i);
+      }
+      if (seq!.items.length === 0) editor.set(block!, 'require', null);
+      return;
+    }
+
+    if (action === 'set') {
+      const index = seq!.items.findIndex(matches);
+      if (index < 0) {
+        if (unique.length === 1 && count === 1) {
+          editor.append(seq!, unique[0]!);
+        } else if (unique.length === 1) {
+          editor.append(seq!, { slug: unique[0]!, count });
+        } else {
+          const map = new YAMLMap(editor.doc.schema);
+          const anyOf = editor.doc.createNode(unique) as YAMLSeq;
+          anyOf.flow = true;
+          map.add(editor.doc.createPair('any_of', anyOf));
+          if (count > 1) map.add(editor.doc.createPair('count', editor.doc.createNode(count)));
+          editor.append(seq!, map);
+        }
+        return;
+      }
+      if (editor.perks) plainPerkEntry(editor.perks, seq!, index);
+      let entry = seq!.items[index];
+      if (!isMap(entry)) {
+        if (count === 1) return;
+        const map = new YAMLMap(editor.doc.schema);
+        map.add(editor.doc.createPair('slug', entry));
+        map.add(editor.doc.createPair('count', editor.doc.createNode(count)));
+        seq!.items[index] = map;
+        return;
+      }
+      editor.set(entry, 'count', count === 1 ? null : count);
+      if (unique.length === 1 && count === 1 && !entry.has('except')) {
+        editor.shortenEntry(seq!, entry, ['slug']);
+      }
+      return;
+    }
+
+    const index = seq?.items.findIndex(matches) ?? -1;
+    if (index < 0) {
+      if (action === 'remove_exception') return;
+      throw new MutationError(
+        'invalid_argument',
+        `There is no requirement for ${unique.join(' / ')} in ${RULE_PATHS[category].join('.')} of this scope.`,
+      );
+    }
+    if (editor.perks) plainPerkEntry(editor.perks, seq!, index);
+    const current = seq!.items[index];
+    let entry: YAMLMap;
+    if (isMap(current)) {
+      entry = current;
+    } else {
+      entry = new YAMLMap(editor.doc.schema);
+      entry.add(editor.doc.createPair('slug', current));
+      seq!.items[index] = entry;
+    }
+    if (action === 'add_exception') {
+      editor.addException(entry, { ...target });
+    } else {
+      editor.removeException(seq!, entry, { ...target }, 'slug');
+    }
+  });
+}
+
 export interface ExceptionMutation {
   scope: MutationScope;
   category: RuleCategory;
@@ -924,11 +1058,30 @@ export function mutateComboRule(
   });
 }
 
+export interface PerkRepetitionExceptionMutation {
+  slug: string;
+  action: 'add' | 'remove';
+  target: ExceptionTarget;
+  /** Copies allowed for this target (0..4; omitted on `add` defaults to 4 = unrestricted). */
+  limit?: number;
+}
+
 /** `null` removes a limit from this file, falling back to the inherited one. */
 export interface TeamConstraintsPatch {
+  maxSurvivors?: number | null;
+  maxPerksPerSurvivor?: number | null;
+  maxTotalPerks?: number | null;
   maxPerkRepetition?: number | null;
   perkRepetitionOverrides?: Record<string, number | null>;
+  perkRepetitionExceptions?: readonly PerkRepetitionExceptionMutation[];
   itemTypeCaps?: Record<string, number | null>;
+}
+
+function checkIntRange(value: number | null | undefined, min: number, max: number, name: string): void {
+  if (value === undefined || value === null) return;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new MutationError('invalid_argument', `${name} must be an integer between ${min} and ${max}.`);
+  }
 }
 
 export function mutateTeamConstraints(
@@ -936,44 +1089,187 @@ export function mutateTeamConstraints(
   { scope, patch }: { scope: MutationScope; patch: TeamConstraintsPatch },
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
+  checkIntRange(patch.maxSurvivors, 1, 4, 'maxSurvivors');
+  checkIntRange(patch.maxPerksPerSurvivor, 0, 4, 'maxPerksPerSurvivor');
+  checkIntRange(patch.maxTotalPerks, 0, 16, 'maxTotalPerks');
+  checkIntRange(patch.maxPerkRepetition, 1, 4, 'maxPerkRepetition');
   const overrides = Object.entries(patch.perkRepetitionOverrides ?? {}).map(
     ([slug, limit]) => [canonicalPerk(catalog, slug), limit] as const,
   );
   if (new Set(overrides.map(([slug]) => slug)).size < overrides.length) {
     throw new MutationError('invalid_argument', 'Two of the per-perk limits name the same perk; keep only one.');
   }
+  for (const [, limit] of overrides) checkIntRange(limit, 0, 4, 'perkRepetitionOverrides limit');
+  for (const [, limit] of Object.entries(patch.itemTypeCaps ?? {})) checkIntRange(limit, 0, 4, 'itemTypeCaps limit');
   requireEntities(
     catalog,
     'survivor_perks',
     overrides.filter(([, limit]) => limit !== null).map(([slug]) => slug),
   );
+  const exceptions = (patch.perkRepetitionExceptions ?? []).map((item) => ({
+    ...item,
+    slug: canonicalPerk(catalog, item.slug),
+  }));
+  for (const item of exceptions) {
+    if (item.action === 'add') {
+      requireEntities(catalog, 'survivor_perks', [item.slug]);
+      requireTarget(files, scope, item.target, false, catalog);
+      checkIntRange(item.limit, 0, 4, 'perkRepetitionExceptions limit');
+    }
+  }
   const groups = {
     perk_repetition_overrides: patch.perkRepetitionOverrides && Object.fromEntries(overrides),
     item_type_caps: patch.itemTypeCaps,
   };
   const limits = [
+    patch.maxSurvivors,
+    patch.maxPerksPerSurvivor,
+    patch.maxTotalPerks,
     patch.maxPerkRepetition,
     ...Object.values(groups).flatMap((group) => Object.values(group ?? {})),
   ];
-  const adds = limits.some((limit) => limit !== null && limit !== undefined);
+  const adds =
+    limits.some((limit) => limit !== null && limit !== undefined) ||
+    exceptions.some((item) => item.action === 'add');
 
   return editScope(files, scope, catalog, (editor) => {
     const constraints = editor.map(editor.root, 'team_constraints', adds);
     if (!constraints) return;
-    editor.set(constraints, 'max_perk_repetition', patch.maxPerkRepetition, { first: true });
+    editor.set(constraints, 'max_survivors', patch.maxSurvivors);
+    editor.set(constraints, 'max_perks_per_survivor', patch.maxPerksPerSurvivor);
+    editor.set(constraints, 'max_total_perks', patch.maxTotalPerks);
+    editor.set(constraints, 'max_perk_repetition', patch.maxPerkRepetition, { first: patch.maxSurvivors === undefined && patch.maxPerksPerSurvivor === undefined && patch.maxTotalPerks === undefined });
+
+    // Apply base perkRepetitionOverrides & itemTypeCaps
     for (const [key, values] of Object.entries(groups)) {
       const entries = Object.entries(values ?? {});
-      const group = editor.map(constraints, key, entries.some(([, limit]) => limit !== null));
+      const createsGroup =
+        entries.some(([, limit]) => limit !== null) ||
+        (key === 'perk_repetition_overrides' && exceptions.some((e) => e.action === 'add'));
+      const group = editor.map(constraints, key, createsGroup);
       if (!group) continue;
       for (const [name, limit] of entries) {
-        // A limit already written under another name of the perk is the one to change.
         const written =
           key === 'perk_repetition_overrides'
             ? group.items.map((pair) => String(valueOf(pair.key))).find((other) => canonicalPerk(catalog, other) === name)
             : undefined;
-        editor.set(group, written ?? name, limit);
+        const prop = written ?? name;
+        const existing = group.get(prop, true);
+        if (key === 'perk_repetition_overrides' && isMap(existing)) {
+          editor.set(existing, 'limit', limit, { first: true });
+          if (!existing.has('except')) {
+            editor.set(group, prop, limit);
+          }
+        } else {
+          editor.set(group, prop, limit);
+        }
       }
     }
+
+    // Apply targeted perkRepetitionExceptions
+    if (exceptions.length > 0) {
+      const group = editor.map(
+        constraints,
+        'perk_repetition_overrides',
+        exceptions.some((e) => e.action === 'add'),
+      );
+      if (group) {
+        for (const item of exceptions) {
+          const written =
+            group.items
+              .map((pair) => String(valueOf(pair.key)))
+              .find((other) => canonicalPerk(catalog, other) === item.slug) ?? item.slug;
+          const existing = group.get(written, true);
+          const wantedTarget = exceptionKey({ ...item.target });
+          if (item.action === 'add') {
+            let holder: YAMLMap;
+            if (isMap(existing)) {
+              holder = existing;
+            } else {
+              holder = new YAMLMap(editor.doc.schema);
+              if (isScalar(existing) && typeof existing.value === 'number') {
+                holder.add(editor.doc.createPair('limit', existing));
+              }
+              editor.putNode(group, written, holder);
+            }
+            const exceptSeq = editor.seq(holder, 'except', true)!;
+            const foundIdx = exceptSeq.items.findIndex(
+              (node) => isMap(node) && exceptionKey(targetOf(node) as Record<string, unknown>) === wantedTarget,
+            );
+            if (foundIdx >= 0) {
+              const found = exceptSeq.items[foundIdx] as YAMLMap;
+              editor.set(found, 'limit', item.limit ?? null);
+            } else {
+              editor.append(exceptSeq, {
+                ...item.target,
+                ...(item.limit !== undefined && { limit: item.limit }),
+              });
+            }
+          } else if (isMap(existing)) {
+            const exceptSeq = editor.seq(existing, 'except', false);
+            if (exceptSeq) {
+              for (let i = exceptSeq.items.length - 1; i >= 0; i--) {
+                const node = exceptSeq.items[i];
+                if (isMap(node) && exceptionKey(targetOf(node) as Record<string, unknown>) === wantedTarget) {
+                  editor.removeAt(exceptSeq, i);
+                }
+              }
+              if (exceptSeq.items.length === 0) editor.set(existing, 'except', null);
+            }
+            if (!existing.has('except')) {
+              const baseLimit = existing.get('limit', true);
+              if (isScalar(baseLimit) && typeof baseLimit.value === 'number') {
+                editor.putNode(group, written, baseLimit);
+              } else {
+                editor.set(group, written, null);
+              }
+            }
+          }
+        }
+        if (group.items.length === 0) editor.set(constraints, 'perk_repetition_overrides', null);
+      }
+    }
+  });
+}
+
+export interface KillerConstraintsPatch {
+  maxPerks?: number | null;
+  maxPowerAddons?: number | null;
+}
+
+/**
+ * Sets Killer slot limits (`max_perks` 0..4, `max_power_addons` 0..2) in `general.yaml`, a group file,
+ * or a killer file. `null` removes the limit from that file.
+ */
+export function mutateKillerConstraints(
+  files: BalancingFileMap,
+  { scope, patch }: { scope: MutationScope; patch: KillerConstraintsPatch },
+  catalog: GameCatalog = getCatalog(),
+): BalancingFileMap {
+  checkIntRange(patch.maxPerks, 0, 4, 'maxPerks');
+  checkIntRange(patch.maxPowerAddons, 0, 2, 'maxPowerAddons');
+  const adds = patch.maxPerks != null || patch.maxPowerAddons != null;
+  return editScope(files, scope, catalog, (editor) => {
+    if (scope.kind === 'killer') {
+      const useBlockForPerks = editor.hasKillerBlock() && !editor.root.has('killer_max_perks');
+      const useBlockForAddons = editor.hasKillerBlock() && !editor.root.has('max_power_addons');
+      if (useBlockForPerks || useBlockForAddons) {
+        const killerMap = editor.map(editor.root, 'killer', false)!;
+        if (useBlockForPerks) editor.set(killerMap, 'max_perks', patch.maxPerks);
+        else editor.set(editor.root, 'killer_max_perks', patch.maxPerks);
+        if (useBlockForAddons) editor.set(killerMap, 'max_power_addons', patch.maxPowerAddons);
+        else editor.set(editor.root, 'max_power_addons', patch.maxPowerAddons);
+      } else {
+        editor.set(editor.root, 'killer_max_perks', patch.maxPerks);
+        editor.set(editor.root, 'max_power_addons', patch.maxPowerAddons);
+      }
+      return;
+    }
+    const killerMap = editor.map(editor.root, 'killer', adds);
+    if (!killerMap) return;
+    editor.set(killerMap, 'max_perks', patch.maxPerks, { first: true });
+    editor.set(killerMap, 'max_power_addons', patch.maxPowerAddons);
+    if (killerMap.items.length === 0) editor.set(editor.root, 'killer', null);
   });
 }
 
@@ -1053,7 +1349,15 @@ export function mutateKillerSettings(
 // ---------------------------------------------------------------------------
 
 /** A limit by its YAML path inside `team_constraints`, as `teamConstraints.provenance` of a compiled scope names it. */
-export type TeamConstraintKey = 'max_perk_repetition' | `perk_repetition_overrides.${string}` | `item_type_caps.${ItemType}`;
+export type TeamConstraintKey =
+  | 'max_survivors'
+  | 'max_perks_per_survivor'
+  | 'max_total_perks'
+  | 'max_perk_repetition'
+  | `perk_repetition_overrides.${string}`
+  | `item_type_caps.${ItemType}`;
+
+export type KillerConstraintKey = 'killer.max_perks' | 'killer.max_power_addons';
 
 const PERK_LIMIT = 'perk_repetition_overrides.';
 
@@ -1061,6 +1365,8 @@ const PERK_LIMIT = 'perk_repetition_overrides.';
 export type ReasonedEntry =
   /** An entry of a blacklist or whitelist. Only killer files and the pool have such a list of maps. */
   | { kind: 'entry'; category: RuledCategory; slug: string }
+  /** An equipment requirement entry (`require`). */
+  | { kind: 'require'; category: RuleCategory; slugs: readonly string[] }
   /** An entry of any other list of `pool.yaml`. */
   | { kind: 'pool'; list: Exclude<PoolList, 'disabledMaps'>; slug: string }
   | { kind: 'rarity'; category: RuleCategory; rarity: Rarity }
@@ -1069,14 +1375,20 @@ export type ReasonedEntry =
   | { kind: 'killer' }
   /** A limit of `team_constraints`. */
   | { kind: 'team_constraint'; key: TeamConstraintKey }
+  /** A killer slot limit (`killer.max_perks` or `killer.max_power_addons`). */
+  | { kind: 'killer_constraint'; key: KillerConstraintKey }
   /**
-   * An exception recorded on a restriction. `category` is required except for a combination ban, whose
-   * kind already names it. Exceptions are found by exactly what they name, as in {@link mutateRuleException}.
+   * An exception recorded on a restriction. `category` is required except for a combination ban or
+   * perk repetition exception, whose kind already names it. Exceptions are found by exactly what they name.
    */
   | { kind: 'exception'; category?: RuleCategory; restriction: ExceptionRestriction; target?: ExceptionTarget };
 
 /** Any restriction that can carry exceptions. */
-export type ExceptionRestriction = RestrictionRef | { kind: 'combo'; combo: ComboKind; perks: readonly string[] };
+export type ExceptionRestriction =
+  | RestrictionRef
+  | { kind: 'require'; slugs: readonly string[] }
+  | { kind: 'perk_repetition'; slug: string }
+  | { kind: 'combo'; combo: ComboKind; perks: readonly string[] };
 
 /** The file that holds the entry. */
 export type ReasonScope = MutationScope | { kind: 'pool' };
@@ -1087,6 +1399,8 @@ export function reasonKey(scope: ReasonScope, entry: ReasonedEntry): string {
   switch (entry.kind) {
     case 'entry':
       return `${file}|${entry.category}|${entry.slug}`;
+    case 'require':
+      return `${file}|${entry.category}|require:${comboKey(entry.slugs)}`;
     case 'pool':
       return `${file}|${entry.list}|${entry.slug}`;
     case 'rarity':
@@ -1097,10 +1411,18 @@ export function reasonKey(scope: ReasonScope, entry: ReasonedEntry): string {
       return `${file}|killer`;
     case 'team_constraint':
       return `${file}|team_constraints|${entry.key}`;
+    case 'killer_constraint':
+      return `${file}|${entry.key}`;
     case 'exception': {
       const { restriction, target } = entry;
       if (restriction.kind === 'combo') {
         return `${file}|${restriction.combo}|${comboKey(restriction.perks)}|except:${exceptionKey({ ...target })}`;
+      }
+      if (restriction.kind === 'perk_repetition') {
+        return `${file}|team_constraints|perk_repetition_overrides.${restriction.slug}|except:${exceptionKey({ ...target })}`;
+      }
+      if (restriction.kind === 'require') {
+        return `${file}|${entry.category}|require:${comboKey(restriction.slugs)}|except:${exceptionKey({ ...target })}`;
       }
       const { kind, slug } = restriction;
       // A blacklist entry names the entity itself; the other exceptions do.
@@ -1184,6 +1506,24 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     for (const item of lenient(() => editor.seq(block, 'ban_rarities', false))?.items ?? []) {
       collectExceptions(item, ({ slug, target }) => ({ kind: 'exception', category, restriction: { kind: 'rarity', rarity: entryKey(item) as Rarity, slug }, target }));
     }
+    const reqSeq = lenient(() => editor.seq(block, 'require', false));
+    for (const item of reqSeq?.items ?? []) {
+      if (!isNode(item) || isAlias(item)) continue;
+      const slugs = requireSlugs(item, perks);
+      const prefixed = perks && isMap(item) && writtenPerk(perks, item) !== undefined;
+      const named = !isMap(item)
+        ? undefined
+        : prefixed
+          ? item.items[0]!.value
+          : (item.get('any_of', true) ?? item.get('slug', true));
+      add({ entry: { kind: 'require', category, slugs }, node: item, ...(isNode(named) && { named }) });
+      collectExceptions(item, ({ target }) => ({
+        kind: 'exception',
+        category,
+        restriction: { kind: 'require', slugs },
+        target,
+      }));
+    }
   }
   for (const combo of COMBO_KINDS) {
     const [side, key] = SHARED_COMBO_PATHS[combo] as [string, string];
@@ -1203,11 +1543,40 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
       add({ entry: { kind: 'team_constraint', key: keyOf(String(valueOf(key))) as TeamConstraintKey }, node: value });
     }
   };
-  // Its only number is `max_perk_repetition`.
+  // Top-level numbers in team_constraints (`max_survivors`, `max_perks_per_survivor`, `max_total_perks`, `max_perk_repetition`).
   collectLimits(constraints, (name) => name);
   if (constraints) {
-    collectLimits(lenient(() => editor.map(constraints, 'perk_repetition_overrides', false)), (perk) => PERK_LIMIT + canonicalPerk(catalog, perk));
+    const overridesMap = lenient(() => editor.map(constraints, 'perk_repetition_overrides', false));
+    for (const { key, value } of overridesMap?.items ?? []) {
+      const perkSlug = canonicalPerk(catalog, String(valueOf(key)));
+      if (isScalar(value) && typeof value.value === 'number') {
+        add({ entry: { kind: 'team_constraint', key: `${PERK_LIMIT}${perkSlug}` }, node: value });
+      } else if (isMap(value)) {
+        const limitNode = value.get('limit', true);
+        if (isScalar(limitNode) && typeof limitNode.value === 'number') {
+          add({ entry: { kind: 'team_constraint', key: `${PERK_LIMIT}${perkSlug}` }, node: limitNode });
+        }
+        collectExceptions(value, ({ target }) => ({
+          kind: 'exception',
+          restriction: { kind: 'perk_repetition', slug: perkSlug },
+          target,
+        }));
+      }
+    }
     collectLimits(lenient(() => editor.map(constraints, 'item_type_caps', false)), (type) => `item_type_caps.${type}`);
+  }
+  const killerMap = lenient(() => editor.map(editor.root, 'killer', false));
+  const collectKillerLimit = (node: unknown, key: KillerConstraintKey) => {
+    if (isScalar(node) && typeof node.value === 'number') {
+      add({ entry: { kind: 'killer_constraint', key }, node });
+    }
+  };
+  if (scope.kind === 'killer') {
+    collectKillerLimit(editor.root.get('killer_max_perks', true) ?? killerMap?.get('max_perks', true), 'killer.max_perks');
+    collectKillerLimit(editor.root.get('max_power_addons', true) ?? killerMap?.get('max_power_addons', true), 'killer.max_power_addons');
+  } else if (killerMap) {
+    collectKillerLimit(killerMap.get('max_perks', true), 'killer.max_perks');
+    collectKillerLimit(killerMap.get('max_power_addons', true), 'killer.max_power_addons');
   }
   if (scope.kind === 'killer') {
     collectMaps(lenient(() => killerMaps(editor)));
@@ -1215,6 +1584,14 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     if (isScalar(disabled) && disabled.value === true) add({ entry: { kind: 'killer' }, node: disabled });
   }
   return found;
+}
+
+function requireSlugs(item: Node, perks?: GameCatalog): string[] {
+  if (isMap(item)) {
+    const anyOf = item.get('any_of', true);
+    if (isSeq(anyOf)) return anyOf.items.map((node) => entryKey(node, perks));
+  }
+  return [entryKey(item, perks)];
 }
 
 function comboPerks(item: Node, catalog: GameCatalog): string[] {
@@ -1282,7 +1659,7 @@ export function mutateReason(
 }
 
 function requireExceptionEntry({ category, restriction, target }: Extract<ReasonedEntry, { kind: 'exception' }>): void {
-  if (restriction.kind !== 'combo' && !category) {
+  if (restriction.kind !== 'combo' && restriction.kind !== 'perk_repetition' && !category) {
     throw new MutationError('invalid_argument', 'Name the category of the rule that the exception is recorded on.');
   }
   const named = [target?.killer, target?.group].filter((value) => value !== undefined).length;
@@ -1297,6 +1674,8 @@ function canonicalEntry(catalog: GameCatalog, entry: ReasonedEntry): ReasonedEnt
   switch (entry.kind) {
     case 'combo':
       return { ...entry, perks: entry.perks.map((perk) => canonicalPerk(catalog, perk)) };
+    case 'require':
+      return { ...entry, slugs: entry.slugs.map(canonicalFor(catalog, entry.category)) };
     case 'entry':
       return entry.category === 'maps' ? entry : { ...entry, slug: canonicalFor(catalog, entry.category)(entry.slug) };
     case 'team_constraint':
@@ -1309,6 +1688,14 @@ function canonicalEntry(catalog: GameCatalog, entry: ReasonedEntry): ReasonedEnt
       const { restriction, category } = entry;
       if (restriction.kind === 'combo') {
         return { ...entry, restriction: { ...restriction, perks: restriction.perks.map((perk) => canonicalPerk(catalog, perk)) } };
+      }
+      if (restriction.kind === 'perk_repetition') {
+        return { ...entry, restriction: { ...restriction, slug: canonicalPerk(catalog, restriction.slug) } };
+      }
+      if (restriction.kind === 'require') {
+        return !category
+          ? entry
+          : { ...entry, restriction: { ...restriction, slugs: restriction.slugs.map(canonicalFor(catalog, category)) } };
       }
       if (restriction.kind === 'rarity' || !category) return entry;
       return { ...entry, restriction: { ...restriction, slug: canonicalFor(catalog, category)(restriction.slug) } };
@@ -1339,7 +1726,7 @@ function openAround(parent: unknown, target: Node): boolean {
   holder.flow = false;
   if (!holder.comment) return true;
   // Below the opened lines, the comment would belong to something else.
-  const named = isMap(holder) ? ['slug', 'rarity', 'perks'].map((key) => holder.get(key, true)).find((value) => isScalar(value) || isSeq(value)) : undefined;
+  const named = isMap(holder) ? ['slug', 'rarity', 'perks', 'any_of', 'limit'].map((key) => holder.get(key, true)).find((value) => isScalar(value) || isSeq(value)) : undefined;
   if (isNode(named)) named.comment = joinComments(named.comment, holder.comment);
   else holder.commentBefore = joinComments(holder.commentBefore, holder.comment);
   holder.comment = undefined;
@@ -1577,6 +1964,8 @@ function entryKey(node: unknown, perks?: GameCatalog): string {
   if (isMap(node)) {
     const combo = node.get('perks', true);
     if (isSeq(combo)) return entryKey(combo, perks);
+    const anyOf = node.get('any_of', true);
+    if (isSeq(anyOf)) return entryKey(anyOf, perks);
     const slug = node.get('slug');
     if (slug != null) return perks ? canonicalPerk(perks, String(slug)) : String(slug);
     return String(node.get('rarity') ?? '');
@@ -1759,6 +2148,14 @@ class YamlEditor {
     this.addValues(entry, 'except', [exception]);
   }
 
+  putNode(parent: YAMLMap, key: string, value: Node, first = false): void {
+    this.#put(parent, key, value, first);
+  }
+
+  shortenEntry(seq: YAMLSeq, entry: YAMLMap, keyNames: readonly string[]): void {
+    this.#shorten(seq, entry, keyNames);
+  }
+
   /** Withdraws an exception. An entry left without exceptions goes back to its short form. */
   removeException(
     seq: YAMLSeq,
@@ -1803,6 +2200,24 @@ class YamlEditor {
       }
     };
     visit(this.root);
+
+    // Clean up perk_repetition_overrides maps whose `except` list was emptied.
+    const constraints = this.map(this.root, 'team_constraints', false);
+    const overrides = constraints && this.map(constraints, 'perk_repetition_overrides', false);
+    if (overrides) {
+      for (const pair of [...overrides.items]) {
+        const key = String(valueOf(pair.key));
+        const val = pair.value;
+        if (!isMap(val) || val.has('except')) continue;
+        const limitNode = val.get('limit', true);
+        if (isScalar(limitNode) && typeof limitNode.value === 'number') {
+          this.#put(overrides, key, limitNode, false);
+        } else {
+          this.#deleteKey(overrides, key);
+        }
+      }
+      if (overrides.items.length === 0) this.#deleteKey(constraints!, 'perk_repetition_overrides');
+    }
   }
 
   /**

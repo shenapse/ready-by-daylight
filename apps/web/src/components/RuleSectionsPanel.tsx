@@ -578,6 +578,8 @@ export function RuleSectionsPanel({
                 <CategoryConstraints
                   key={category}
                   constraints={scope.teamConstraints}
+                  killerConstraints={scope.killerConstraints}
+                  requirements={scope.requirements?.[category]}
                   category={category}
                   gameLocale={gameLocale}
                 />

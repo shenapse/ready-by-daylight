@@ -10,6 +10,7 @@ import {
   normalizeBuild,
   openBuild,
   saveDraftToStorage,
+  setSurvivorCount,
   switchBuildMode,
   updateRoster,
 } from '../src/lib/buildState.js';
@@ -45,7 +46,7 @@ const PERKS = ['dead_hard', 'adrenaline', 'resilience', 'lithe'] as const;
 function squad(...perks: (string | null)[][]): SurvivorSquadBuild {
   return normalizeBuild({
     mode: 'survivor_squad',
-    survivors: perks.map((p) => ({ ...createEmptySurvivorSlot(), perks: p })),
+    survivors: [0, 1, 2, 3].map((i) => ({ ...createEmptySurvivorSlot(), perks: perks[i] ?? [] })),
   }) as SurvivorSquadBuild;
 }
 
@@ -130,8 +131,33 @@ describe('build modes', () => {
     });
   });
 
-  it('fills a squad up to four Survivors', () => {
-    expect(squad(['dead_hard']).survivors).toHaveLength(4);
+  it('preserves 1 to 4 Survivors and remembers hidden seats when resizing', () => {
+    const empty = normalizeBuild({ mode: 'survivor_squad', survivors: [] }) as SurvivorSquadBuild;
+    expect(empty.survivors).toHaveLength(4);
+
+    const three = normalizeBuild({
+      mode: 'survivor_squad',
+      survivors: [createEmptySurvivorSlot('A'), createEmptySurvivorSlot('B'), createEmptySurvivorSlot('C')],
+    }) as SurvivorSquadBuild;
+    expect(three.survivors).toHaveLength(3);
+
+    const four = squad(['dead_hard'], ['lithe'], ['sprint_burst'], ['adrenaline']);
+    const shrunk = setSurvivorCount(four, normalizeRoster(null), 2);
+    expect(getSurvivors(shrunk.build)).toHaveLength(2);
+
+    // Switching to solo_killer and back keeps the 2-survivor team size.
+    const asKiller = switchBuildMode(shrunk.build, 'solo_killer', shrunk.roster);
+    const backToTwo = switchBuildMode(asKiller, 'survivor_squad', shrunk.roster);
+    expect(getSurvivors(backToTwo)).toHaveLength(2);
+
+    // Growing back to 4 restores Survivor 3 and Survivor 4's perks from the roster.
+    const grown = setSurvivorCount(backToTwo, shrunk.roster, 4);
+    expect(getSurvivors(grown.build).map((s) => s.perks[0])).toEqual([
+      'dead_hard',
+      'lithe',
+      'sprint_burst',
+      'adrenaline',
+    ]);
   });
 
   describe('drafts', () => {

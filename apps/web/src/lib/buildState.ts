@@ -66,23 +66,40 @@ const BUILD_MODES: readonly BuildMode[] = [
   'full_squad',
 ];
 
-/** Always returns four Survivors. */
-function createSquad(
+export const MIN_SURVIVORS = 1;
+export const MAX_SURVIVORS = 4;
+
+export function clampSurvivorCount(count: number | undefined): number {
+  if (typeof count !== 'number' || !Number.isFinite(count)) return MAX_SURVIVORS;
+  return Math.max(MIN_SURVIVORS, Math.min(MAX_SURVIVORS, Math.trunc(count)));
+}
+
+/** Always returns four Survivors (used by Roster to remember hidden seats). */
+function createFourSurvivors(
   survivors: readonly (Partial<SurvivorBuildSlot> | undefined)[] = [],
 ): SurvivorBuildSlot[] {
   return [0, 1, 2, 3].map((i) => normalizeSurvivorSlot(survivors[i]));
 }
 
-export function createInitialBuild(mode: BuildMode = 'solo_killer', killerSlug?: string): BuildLoadout {
+/** Preserves 1 to 4 configured Survivors; defaults an empty list to `fallbackCount` (4). */
+function createSquad(
+  survivors: readonly (Partial<SurvivorBuildSlot> | undefined)[] = [],
+  fallbackCount = MAX_SURVIVORS,
+): SurvivorBuildSlot[] {
+  const count = survivors.length > 0 ? clampSurvivorCount(survivors.length) : clampSurvivorCount(fallbackCount);
+  return Array.from({ length: count }, (_, i) => normalizeSurvivorSlot(survivors[i]));
+}
+
+export function createInitialBuild(mode: BuildMode = 'solo_killer', killerSlug?: string, survivorCount = MAX_SURVIVORS): BuildLoadout {
   switch (mode) {
     case 'solo_killer':
       return { mode, killer: createDefaultKillerSlot(killerSlug) };
     case 'solo_survivor':
       return { mode, againstKillerSlug: null, survivor: createEmptySurvivorSlot() };
     case 'survivor_squad':
-      return { mode, againstKillerSlug: null, survivors: createSquad() };
+      return { mode, againstKillerSlug: null, survivors: createSquad([], survivorCount) };
     case 'full_squad':
-      return { mode, killer: createDefaultKillerSlot(killerSlug), survivors: createSquad() };
+      return { mode, killer: createDefaultKillerSlot(killerSlug), survivors: createSquad([], survivorCount) };
   }
 }
 
@@ -150,12 +167,15 @@ export interface Roster {
   killer: KillerBuildSlot | null;
   /** Always four. */
   survivors: SurvivorBuildSlot[];
+  /** Active team size (1..4) when returning to squad modes; defaults to 4. */
+  survivorCount?: number;
 }
 
 export function normalizeRoster(roster: Partial<Roster> | null | undefined): Roster {
   return {
     killer: roster?.killer ? normalizeKillerSlot(roster.killer) : null,
-    survivors: createSquad(Array.isArray(roster?.survivors) ? roster.survivors : []),
+    survivors: createFourSurvivors(Array.isArray(roster?.survivors) ? roster.survivors : []),
+    ...(roster?.survivorCount !== undefined && { survivorCount: clampSurvivorCount(roster.survivorCount) }),
   };
 }
 
@@ -167,15 +187,20 @@ export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
       : build.mode === 'solo_survivor'
         ? [build.survivor]
         : build.survivors;
-  const survivors = createSquad(roster.survivors.map((slot, i) => shown[i] ?? slot));
+  const survivors = createFourSurvivors(roster.survivors.map((slot, i) => shown[i] ?? slot));
+  const survivorCount =
+    build.mode === 'survivor_squad' || build.mode === 'full_squad'
+      ? clampSurvivorCount(build.survivors.length)
+      : roster.survivorCount;
+  const countField = survivorCount !== undefined && survivorCount !== MAX_SURVIVORS ? { survivorCount } : {};
   if (build.mode === 'solo_killer' || build.mode === 'full_squad') {
-    return { killer: normalizeKillerSlot(build.killer), survivors };
+    return { killer: normalizeKillerSlot(build.killer), survivors, ...countField };
   }
 
   // The opponent and the Killer are the same choice, and add-ons only fit their own killer.
   const opponent = build.againstKillerSlug;
   const { killer } = roster;
-  if (!opponent || killer?.killerSlug === opponent) return { killer, survivors };
+  if (!opponent || killer?.killerSlug === opponent) return { killer, survivors, ...countField };
   const { powerAddons } = getCatalog();
   return {
     killer: normalizeKillerSlot({
@@ -184,6 +209,32 @@ export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
       addons: killer?.addons.map((a) => (a && powerAddons[a]?.killerSlug === opponent ? a : null)),
     }),
     survivors,
+    ...countField,
+  };
+}
+
+/**
+ * Adjusts the number of configured Survivors (1..4) on a squad build while keeping hidden seats
+ * remembered in `roster` so growing the team again restores their loadouts.
+ */
+export function setSurvivorCount(
+  build: BuildLoadout,
+  roster: Roster,
+  nextCount: number,
+): { build: BuildLoadout; roster: Roster } {
+  const count = clampSurvivorCount(nextCount);
+  const updated = updateRoster(roster, build);
+  const nextRoster: Roster = {
+    killer: updated.killer,
+    survivors: updated.survivors,
+    ...(count !== MAX_SURVIVORS && { survivorCount: count }),
+  };
+  if (build.mode !== 'survivor_squad' && build.mode !== 'full_squad') {
+    return { build, roster: nextRoster };
+  }
+  return {
+    build: { ...build, survivors: updated.survivors.slice(0, count) },
+    roster: nextRoster,
   };
 }
 
@@ -211,7 +262,8 @@ export function switchBuildMode(
 ): BuildLoadout {
   if (current.mode === nextMode) return current;
 
-  const { killer, survivors } = updateRoster(roster, current);
+  const { killer, survivors, survivorCount } = updateRoster(roster, current);
+  const teamSurvivors = survivors.slice(0, clampSurvivorCount(survivorCount ?? MAX_SURVIVORS));
   const againstKillerSlug =
     current.mode === 'solo_survivor' || current.mode === 'survivor_squad'
       ? (current.againstKillerSlug ?? null)
@@ -223,9 +275,9 @@ export function switchBuildMode(
     case 'solo_survivor':
       return { mode: nextMode, againstKillerSlug, survivor: survivors[0]! };
     case 'survivor_squad':
-      return { mode: nextMode, againstKillerSlug, survivors };
+      return { mode: nextMode, againstKillerSlug, survivors: teamSurvivors };
     case 'full_squad':
-      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(killerSlug), survivors };
+      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(killerSlug), survivors: teamSurvivors };
   }
 }
 
@@ -384,6 +436,15 @@ export function resolveEffectiveScope(
     return ruleset.baseline;
   }
   return null;
+}
+
+/**
+ * How many Survivors the ruleset allows for this matchup: the facing killer's limit, or the baseline
+ * when no killer is set. Mirrors the validator, so a team size past this is what flags a violation.
+ */
+export function effectiveMaxSurvivors(ruleset: AnyRuleset | null | undefined, killerSlug?: string | null): number {
+  const scope = resolveEffectiveScope(ruleset, killerSlug);
+  return Math.min(MAX_SURVIVORS, scope?.teamConstraints.maxSurvivors ?? MAX_SURVIVORS);
 }
 
 export function getEntityRuleStatus(

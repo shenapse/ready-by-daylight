@@ -86,30 +86,55 @@ killer:
 
 | キー | 型 | 範囲 | 説明 |
 | --- | --- | --- | --- |
-| `max_perk_repetition` | `integer` | `1`〜`4` | サバイバー 4 人全体での同一パーク最大採用数（`4` は実質無制限）。 |
-| `perk_repetition_overrides` | `Record<perk, integer>` | `0`〜`4` | パークごとのチーム内重複上限。`general.yaml` 自身の `max_perk_repetition` より緩くも厳しくも設定できます。 |
+| `max_survivors` | `integer` | `1`〜`4` | サバイバーチームの最大人数（`4` は通常の 4 人チーム）。 |
+| `max_perks_per_survivor` | `integer` | `0`〜`4` | 各サバイバーが装備できる最大パーク数（`0` はノーパーク、`4` は無制限）。 |
+| `max_total_perks` | `integer` | `0`〜`16` | サバイバーチーム全体で装備できるパーク総数の上限（`16` は無制限）。 |
+| `max_perk_repetition` | `integer` | `1`〜`4` | サバイバーチーム全体での同一パーク最大採用数（`4` は実質無制限）。 |
+| `perk_repetition_overrides` | `Record<perk, integer \| { limit?, except? }>` | `0`〜`4` | パークごとのチーム内重複上限。数値のほか、`{ limit?: 0..4, except?: [{ killer \| group, limit?: 0..4 }] }` 形式で特定のキラーやグループにだけ重複制限の例外を設定できます（`except` 内の `limit` 省略時は `4`＝無制限）。 |
 | `item_type_caps` | `Record<itemType, integer>` | `0`〜`4` | チーム内のアイテム種別上限。指定できるキーは `med_kit`、`toolbox`、`flashlight`、`key`、`map`、`firecracker` の 6 種。`0` でその種別を禁止します。 |
 
-グループファイルやキラー別ファイルでは、`team_constraints` は**厳しくする方向**にしか効きません。詳しくは [ルール評価の仕組みと基本思想](/ja/concepts/mental-model/#チーム制限は厳しくなる方向にのみ働く) を参照してください。
+グループファイルやキラー別ファイルでは、`team_constraints` は**厳しくする方向**にしか効きません。特定キラー・グループだけ `general.yaml` の重複上限を緩めたい場合は `perk_repetition_overrides.<perk>.except` を使用します。詳しくは [ルール評価の仕組みと基本思想](/ja/concepts/mental-model/#チーム制限は厳しくなる方向にのみ働く) を参照してください。
 
 ## `survivor`
 
 | キー | ブロック形式 | 説明 |
 | --- | --- | --- |
-| `perks` | 制限ブロック（`blacklist` または `whitelist` + `except`） | サバイバーパークの制限。スラッグまたは英語パーク名を使用できます。 |
+| `perks` | 制限ブロック（`blacklist` または `whitelist` + `except`、`require` 対応） | サバイバーパークの制限と必須パーク。スラッグまたは英語パーク名を使用できます。 |
 | `combo_perks_ban` | コンボ禁止リスト | **同一サバイバー**での併用を禁止するパークの組み合わせ。 |
 | `team_combo_perks_ban` | コンボ禁止リスト | **サバイバーチーム全体**での併用を禁止するパークの組み合わせ。 |
-| `items` | 制限ブロック | サバイバーアイテムの制限。 |
-| `item_addons` | アドオン制限ブロック（`blacklist` または `whitelist` + `except`、`ban_rarities` 対応） | サバイバーアイテムアドオンの制限。 |
-| `offerings` | 制限ブロック | サバイバーオファリングの制限（サバイバー用および共通オファリングが対象）。 |
+| `items` | 制限ブロック（`require` 対応） | サバイバーアイテムの制限と必須アイテム。 |
+| `item_addons` | アドオン制限ブロック（`blacklist` または `whitelist` + `except`、`ban_rarities`、`require` 対応） | サバイバーアイテムアドオンの制限と必須アドオン。 |
+| `offerings` | 制限ブロック（`require` 対応） | サバイバーオファリングの制限と必須オファリング（サバイバー用および共通オファリングが対象）。 |
 
 ## `killer`
 
 | キー | ブロック形式 | 説明 |
 | --- | --- | --- |
-| `perks` | 制限ブロック | キラーパークの制限。スラッグまたは英語パーク名を使用できます。 |
+| `max_perks` | `integer`（`0`〜`4`） | キラーが装備できる最大パーク数（`0` はノーパーク、`4` は無制限）。スコープ間で厳しい値のみ採用。 |
+| `max_power_addons` | `integer`（`0`〜`2`） | キラーが装備できるパワーアドオン最大数（`0` はアドオン禁止、`2` は無制限）。スコープ間で厳しい値のみ採用。 |
+| `perks` | 制限ブロック（`require` 対応） | キラーパークの制限と必須パーク。スラッグまたは英語パーク名を使用できます。 |
 | `combo_perks_ban` | コンボ禁止リスト | キラーのビルド内での併用を禁止するパークの組み合わせ。 |
-| `offerings` | 制限ブロック | キラーオファリングの制限（キラー用および共通オファリングが対象）。 |
+| `offerings` | 制限ブロック（`require` 対応） | キラーオファリングの制限と必須オファリング（キラー用および共通オファリングが対象）。 |
+
+## 装備必須ルール（`require`）
+
+すべての制限ブロック（`survivor.*` および `killer.*`）には、`blacklist`・`whitelist`・`ban_rarities` と並んで任意の `require` リストを記述できます。必須ルールは適用されるすべてのスコープで**累積**します。
+
+```yaml
+survivor:
+  perks:
+    require:
+      - borrowed_time                      # 短縮記法：チームの少なくとも1人が装備必須
+      - slug: kindred
+        count: 2                           # チームの少なくとも2人が血族を装備必須
+        except:
+          - killer: the_nurse
+      - any_of: [sprint_burst, lithe]      # 候補リスト：少なくとも2人がいずれかを装備必須
+        count: 2
+```
+
+- `survivor.*` カテゴリでは、`count`（`1`〜`4`、省略時 `1`）はその装備（または `any_of` のいずれか）を付ける必要があるサバイバーの最小人数です。
+- `killer.*` カテゴリでは、`count`（省略時 `1`）は `any_of` から装備する必要がある最小スロット数です（単一指定およびオファリングは常に `1`）。
 
 ### `general.yaml` で `killer.power_addons` がエラーになる理由
 

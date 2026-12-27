@@ -7,10 +7,14 @@ import { compareBuildValidity } from '../../lib/buildCheck';
 import {
   createInitialBuild,
   describeViolationSource,
+  effectiveMaxSurvivors,
   getSlotViolations,
   localizeViolation,
+  MAX_SURVIVORS,
+  MIN_SURVIVORS,
   normalizeRoster,
   type Roster,
+  setSurvivorCount,
   switchBuildMode,
   updateRoster,
 } from '../../lib/buildState';
@@ -143,11 +147,41 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
             ),
           }))}
         />
+        {'survivors' in build && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-400">{t('crafter.survivor.teamSize')}</span>
+            <Segmented
+              label={t('crafter.survivor.teamSize')}
+              value={String(build.survivors.length)}
+              onChange={(next) => onChange(setSurvivorCount(build, roster, Number(next)))}
+              options={Array.from({ length: MAX_SURVIVORS - MIN_SURVIVORS + 1 }, (_, i) => {
+                const count = MIN_SURVIVORS + i;
+                // Over the ruleset limit stays selectable and is flagged; the size is never changed automatically.
+                const overLimit = count > effectiveMaxSurvivors(ruleset, opponent);
+                return {
+                  value: String(count),
+                  label: (
+                    <span className="inline-flex items-center gap-1">
+                      {t('crafter.survivor.teamSizeCount', { count })}
+                      {overLimit && (
+                        <AlertTriangle className="h-3 w-3 text-amber-400" aria-label={t('crafter.survivor.overLimit', { limit: effectiveMaxSurvivors(ruleset, opponent) })} />
+                      )}
+                    </span>
+                  ),
+                };
+              })}
+            />
+          </span>
+        )}
         <EntityViewSwitch view={view} onChange={setView} />
         <Button
           icon={RotateCcw}
           onClick={() => {
-            const empty = { build: createInitialBuild(build.mode), roster: normalizeRoster(null) };
+            const count = 'survivors' in build ? build.survivors.length : MAX_SURVIVORS;
+            const empty = {
+              build: createInitialBuild(build.mode, undefined, count),
+              roster: normalizeRoster(count !== MAX_SURVIVORS ? { survivorCount: count } : null),
+            };
             onChange(opponent ? againstKiller(empty, opponent) : empty);
           }}
         >

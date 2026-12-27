@@ -59,6 +59,16 @@ function diffRows(t: Translate, diff: BuildDiff, title?: { before: string; after
           },
         ]
       : []),
+    ...(diff.teamSize
+      ? [
+          {
+            key: 'teamSize',
+            label: t('crafter.survivor.teamSize'),
+            before: t('crafter.survivor.teamSizeCount', { count: diff.teamSize.before }),
+            after: t('crafter.survivor.teamSizeCount', { count: diff.teamSize.after }),
+          },
+        ]
+      : []),
     ...diff.slots.map(({ slot, before, after }) => ({
       key: slotKey(slot),
       label: slot.slotType === 'character' ? playerName(t, slot) : `${playerName(t, slot)} · ${getSlotLabel(t, slot)}`,
@@ -89,7 +99,7 @@ export function BuildComparison({
   const { t } = useI18n();
   const { gameLocale } = useApp();
   const diff = diffBuilds(theirs.build, mine.build, gameLocale);
-  const sameLoadout = !diff.mode && diff.slots.length === 0 && diff.labels.length === 0;
+  const sameLoadout = !diff.mode && !diff.teamSize && diff.slots.length === 0 && diff.labels.length === 0;
   const rows = diffRows(t, diff, theirs.title === mine.title ? null : { before: theirs.title, after: mine.title });
   const column = (heading: string, side: 'before' | 'after') => (
     <section className="min-w-0 space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3">

@@ -27,8 +27,35 @@ function Exceptions({ category, list }: { category?: RuledCategory; list: readon
 export function AuthoredBlock({ category, block }: { category: RuleCategory; block: RuleBlock | undefined }): React.JSX.Element | null {
   const { t } = useI18n();
   if (!block) return null;
+  const required = block.require ?? [];
   return (
     <>
+      {required.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="font-semibold text-sky-300">{t('explorer.constraints.required')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {required.map((req) => (
+              <span key={req.slugs.join('|')} className="inline-flex flex-wrap items-center gap-1.5">
+                {req.slugs.length > 1 && (
+                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-semibold text-sky-200">{t('review.anyOf')}</span>
+                )}
+                {req.slugs.map((slug, idx) => (
+                  <React.Fragment key={slug}>
+                    {idx > 0 && <span className="font-bold text-slate-400">/</span>}
+                    <EntityChip category={category} slug={slug} tone="allowed" />
+                  </React.Fragment>
+                ))}
+                {req.count > 1 && (
+                  <span className="font-semibold text-sky-200">
+                    {t(category.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count: req.count })}
+                  </span>
+                )}
+                <Exceptions list={req.except} />
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       {block.list === 'whitelist' && (
         <div className="space-y-1.5">
           <p className="text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
@@ -66,12 +93,25 @@ export function AuthoredBlock({ category, block }: { category: RuleCategory; blo
 export function AuthoredRules({ rules }: { rules: ScopeRules }): React.JSX.Element {
   const { t } = useI18n();
   const limitLabel = useLimitLabel();
+  const targetLabel = useTargetLabel();
   const summary = useBlockSummary();
-  const { teamConstraints: limits } = rules;
-  const limitRows: [string, number][] = [
-    ...(limits?.maxPerkRepetition !== undefined ? [[limitLabel('max_perk_repetition'), limits.maxPerkRepetition] as [string, number]] : []),
-    ...Object.entries(limits?.perkRepetitionOverrides ?? {}).map(([perk, value]): [string, number] => [limitLabel('perk_repetition', perk), value]),
-    ...Object.entries(limits?.itemTypeCaps ?? {}).map(([type, value]): [string, number] => [limitLabel('item_type_cap', type), value]),
+  const { teamConstraints: limits, killerConstraints } = rules;
+  const limitRows: [string, string][] = [
+    ...(limits?.maxSurvivors !== undefined ? [[limitLabel('max_survivors'), String(limits.maxSurvivors)] as [string, string]] : []),
+    ...(limits?.maxPerksPerSurvivor !== undefined ? [[limitLabel('max_perks_per_survivor'), String(limits.maxPerksPerSurvivor)] as [string, string]] : []),
+    ...(limits?.maxTotalPerks !== undefined ? [[limitLabel('max_total_perks'), String(limits.maxTotalPerks)] as [string, string]] : []),
+    ...(limits?.maxPerkRepetition !== undefined ? [[limitLabel('max_perk_repetition'), String(limits.maxPerkRepetition)] as [string, string]] : []),
+    ...Object.entries(limits?.perkRepetitionOverrides ?? {}).map(([perk, value]): [string, string] => [limitLabel('perk_repetition', perk), String(value)]),
+    ...([...new Set((limits?.perkRepetitionExceptions ?? []).map((ex) => ex.slug))]).map((perk): [string, string] => [
+      `${limitLabel('perk_repetition', perk)} (${t('studio.section.exceptions')})`,
+      (limits?.perkRepetitionExceptions ?? [])
+        .filter((ex) => ex.slug === perk)
+        .map((ex) => `${targetLabel(ex)}: ${ex.limit}`)
+        .join(t('common.listSeparator')),
+    ]),
+    ...Object.entries(limits?.itemTypeCaps ?? {}).map(([type, value]): [string, string] => [limitLabel('item_type_cap', type), String(value)]),
+    ...(killerConstraints?.maxPerks !== undefined ? [[limitLabel('killer_max_perks'), String(killerConstraints.maxPerks)] as [string, string]] : []),
+    ...(killerConstraints?.maxPowerAddons !== undefined ? [[limitLabel('killer_max_power_addons'), String(killerConstraints.maxPowerAddons)] as [string, string]] : []),
   ];
   const blocks = RULE_CATEGORIES.flatMap((category) => {
     const block = rules.rules[category];

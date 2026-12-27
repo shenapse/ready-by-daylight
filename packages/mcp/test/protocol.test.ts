@@ -583,4 +583,99 @@ describe('formatRulesetDiff', () => {
     expect(text).toContain('item_type_caps.med_kit: 1 -> no limit');
     expect(text).toContain('item_type_caps.toolbox: no limit -> 1');
   });
+
+  it('mutates requirements, team limits, perk repetition exceptions, and killer slot limits over MCP', async () => {
+    const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+    const call = async (name: string, args: unknown) => {
+      const { result } = await rpc(workspace, 'tools/call', { name, arguments: args });
+      return result.isError ? { error: JSON.parse(result.content[0].text) } : JSON.parse(result.content[0].text);
+    };
+
+    expect(
+      await call('mutate_requirement', {
+        scope: { kind: 'general' },
+        category: 'survivor_perks',
+        action: 'set',
+        slugs: ['borrowed_time'],
+        count: 2,
+      }),
+    ).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+
+    expect(
+      await call('mutate_requirement', {
+        scope: { kind: 'general' },
+        category: 'survivor_perks',
+        action: 'add_exception',
+        slugs: ['borrowed_time'],
+        target: { killer: 'the_nurse' },
+      }),
+    ).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+
+    expect(
+      await call('mutate_team_constraints', {
+        scope: { kind: 'general' },
+        maxSurvivors: 3,
+        maxPerksPerSurvivor: 3,
+        maxTotalPerks: 8,
+        maxPerkRepetition: 1,
+        perkRepetitionOverrides: { dead_hard: 2 },
+        perkRepetitionExceptions: [
+          { slug: 'borrowed_time', action: 'add', target: { killer: 'the_wraith' }, limit: 3 },
+        ],
+      }),
+    ).toMatchObject({ ok: true, changedFiles: ['general.yaml'] });
+
+    expect(
+      await call('mutate_killer_constraints', {
+        scope: { kind: 'killer', killerSlug: 'the_wraith' },
+        maxPerks: 2,
+        maxPowerAddons: 1,
+      }),
+    ).toMatchObject({ ok: true, changedFiles: ['killers/the_wraith.yaml'] });
+
+    const wraithRules = await call('explain_killer_rules', { killerSlug: 'the_wraith' });
+    expect(wraithRules.teamConstraints).toMatchObject({
+      maxSurvivors: 3,
+      maxPerksPerSurvivor: 3,
+      maxTotalPerks: 8,
+      maxPerkRepetition: 1,
+      perkRepetitionOverrides: { dead_hard: 2, borrowed_time: 3 },
+    });
+    expect(wraithRules.killerConstraints).toMatchObject({ maxPerks: 2, maxPowerAddons: 1 });
+    expect(wraithRules.requirements).toMatchObject({
+      survivor_perks: [{ slugs: ['borrowed_time'], count: 2 }],
+    });
+
+    const nurseRules = await call('explain_killer_rules', { killerSlug: 'the_nurse' });
+    expect(nurseRules.requirements).toBeUndefined();
+
+    const check = await call('check_build', {
+      build: {
+        mode: 'full_squad',
+        killer: { killerSlug: 'the_wraith', perks: ['agitation', 'brutal_strength', 'enduring'], addons: [] },
+        survivors: [
+          { perks: ['borrowed_time'], addons: [] },
+          { perks: [], addons: [] },
+          { perks: [], addons: [] },
+          { perks: [], addons: [] },
+        ],
+      },
+    });
+    expect(check.isValid).toBe(false);
+    expect(check.violations.map((v: any) => v.code)).toEqual(
+      expect.arrayContaining(['too_many_perks', 'too_many_survivors', 'survivor_required_missing']),
+    );
+  });
+
+  it('rejects check_build for a team with no survivors', async () => {
+    const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
+    for (const build of [
+      { mode: 'survivor_squad', survivors: [] },
+      { mode: 'full_squad', killer: { killerSlug: 'the_nurse', perks: [], addons: [] }, survivors: [] },
+    ]) {
+      const { result } = await rpc(workspace, 'tools/call', { name: 'check_build', arguments: { build } });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/at least one survivor/i);
+    }
+  });
 });
