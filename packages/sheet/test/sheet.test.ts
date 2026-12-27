@@ -561,13 +561,35 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const balancing = ctx.texts.find(({ x, y }) => x === bounds.x + bounds.width && y < bounds.y + bounds.height)!;
     expect(balancing.text).toBe('DbD Competitive League / Season 12 Main @ v1.4.2');
     expect(layout.rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
-    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(2);
+    // One on each perk, and one before the balancing name.
+    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(3);
     expect(ctx.allTextJoined()).toContain('Hope is equipped twice.');
     expect(layout.footer.violationsBox).toBeDefined();
     expect(computeBuildSheetLayout(SURVIVOR_SQUAD_PAYLOAD).footer.violationsBox).toBeUndefined();
   });
 
-  it('shortens a long title and ruleset name so that they do not overlap the centered service name', () => {
+  it('draws the logo as outlines where the canvas has curves, and writes the site address', () => {
+    const fills: unknown[] = [];
+    const ctx = new (class extends MockCanvas2DContext {
+      bezierCurveTo(): void {}
+      override fill(): void {
+        fills.push(this.fillStyle);
+      }
+    })();
+    const layout = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD);
+    const texts = ctx.texts.map(({ text }) => text);
+    expect(texts).not.toContain('Ready by Daylight');
+    expect(texts).toContain(SERVICE_HOST);
+    // "by" is held back in gray.
+    expect(fills).toContain('#94a3b8');
+
+    const { bounds, brand } = layout.header;
+    expect(brand.bounds.x + brand.bounds.width / 2).toBe(bounds.x + bounds.width / 2);
+    expect(brand.wordmark.x + brand.wordmark.width).toBeCloseTo(brand.bounds.x + brand.bounds.width);
+    expect(layout.footer.serviceHost).toBe(SERVICE_HOST);
+  });
+
+  it('shortens a long title and ruleset name so that they do not overlap the centered logo', () => {
     const ctx = new MockCanvas2DContext();
     renderBuildSheetToContext(ctx, {
       ...SOLO_KILLER_PAYLOAD,
