@@ -57,7 +57,7 @@ export function SaveTrialDialog({
       >
         <div className="flex items-start justify-between gap-2">
           <h2 id="save-trial-title" className="text-base font-bold text-slate-100">
-            {t('try.save')}
+            {t('editor.save')}
           </h2>
           <button type="button" onClick={onClose} aria-label={t('common.close')} className="rounded-lg p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
@@ -66,7 +66,7 @@ export function SaveTrialDialog({
         {auth.loading ? (
           <Loading label={t('common.loading')} />
         ) : !auth.authenticated ? (
-          <LoginPrompt message={t('try.loginNote')} />
+          <LoginPrompt message={t('editor.loginNote')} />
         ) : unmet ? (
           <Notice tone="warning" title={t('workspace.notEligible')}>
             <EligibilityReasons eligibility={unmet} />
@@ -79,7 +79,7 @@ export function SaveTrialDialog({
               void create();
             }}
           >
-            <p className="text-sm text-slate-300">{t('try.createNote')}</p>
+            <p className="text-sm text-slate-300">{t('editor.createNote')}</p>
             <label className="block text-xs font-semibold text-slate-400">
               {t('workspace.name')}
               <input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} className={`mt-1 ${inputClass}`} />
@@ -90,9 +90,9 @@ export function SaveTrialDialog({
           </form>
         )}
         <div className="space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-400">
-          <p>{t('try.downloadNote')}</p>
+          <p>{t('editor.downloadNote')}</p>
           <Button icon={Download} onClick={onDownload}>
-            {t('try.download')}
+            {t('editor.download')}
           </Button>
         </div>
       </div>

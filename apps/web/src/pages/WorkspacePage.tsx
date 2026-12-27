@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { type BalancingFileMap, unpackBundleZip } from '@rbd/core';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Building2, FolderKanban, GitBranch, Plus, RefreshCw, Upload, UserRound } from 'lucide-react';
+import { ArrowRight, Building2, FolderKanban, GitBranch, Plus, RefreshCw, Upload, UserRound } from 'lucide-react';
 import { EligibilityReasons } from '../components/DiscordEligibilityPanel';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
@@ -105,7 +105,15 @@ export function WorkspacePage(): React.JSX.Element {
             {t('common.refresh')}
           </Button>
         }
-      />
+      >
+        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-slate-400">
+          {t('workspace.withoutProject')}
+          <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <Link to="/editor" className="font-semibold text-sky-300 underline decoration-dotted underline-offset-2 transition hover:text-white">
+            {t('nav.editor')}
+          </Link>
+        </p>
+      </Panel>
       {!list && (failed ? <Notice tone="error">{t('workspace.loadFailed')}</Notice> : <Loading label={t('common.loading')} />)}
       {list && (
         <>

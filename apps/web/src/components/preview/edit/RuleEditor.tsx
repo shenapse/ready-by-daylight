@@ -368,7 +368,7 @@ function EntityScopeRows({ category, slug, name }: { category: RuleCategory; slu
   const others = playable.filter((killer) => !listed.includes(killer)).map(({ killerSlug }) => killerSlug);
   return (
     <div className="divide-y divide-slate-800/70">
-      <div data-guide-target="general-rule">
+      <div>
         <p className="pt-2 text-xs font-bold text-slate-100">{t('studio.edit.ruleTarget', { name })}</p>
         <EntityScopeRow scope={GENERAL} category={category} slug={slug} />
       </div>

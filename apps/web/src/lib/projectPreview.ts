@@ -82,7 +82,7 @@ export type EditorSection = GeneralSection | KillerSection | GroupSection | Pool
 export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline', 'published'];
 /**
  * Two that exist only in the browser, while editing. `saved`: the saved files a draft started from.
- * `start`: what somebody without an account started from (`/try`), where nothing is saved.
+ * `start`: what somebody without an account started from (`/editor`), where nothing is saved.
  */
 export type PreviewBase = CompareBase | 'saved' | 'start';
 export const PREVIEW_BASES: readonly PreviewBase[] = ['saved', ...COMPARE_BASES];
@@ -324,13 +324,13 @@ export function healthTarget(code: HealthEntry['code'], { scope, category, file,
 export const leadsNowhere = (search: PreviewSearch, to: PlaceTarget): boolean =>
   to.card === undefined && search.mode !== 'player' && authorPlace({ ...search, ...to.search }) === authorPlace(search);
 
-export interface TrySearch extends PreviewSearch {
+export interface EditorSearch extends PreviewSearch {
   /** Set while the person is turning the draft into a project; survives the login. */
   save?: 1;
 }
 
-/** The same places in the editor for visitors, which has one version and is always editing. */
-export function parseTrySearch(search: Record<string, unknown>): TrySearch {
+/** The same places in the Web Editor, which has one version and is always editing. */
+export function parseEditorSearch(search: Record<string, unknown>): EditorSearch {
   const { snapshot: _snapshot, base: _base, edit: _edit, ...places } = parsePreviewSearch(search);
   return { ...places, save: search.save === 1 || search.save === '1' ? 1 : undefined };
 }

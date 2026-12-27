@@ -13,7 +13,7 @@ const prefixUrl = (node, ctx) => {
 
 /** @type {(node: any, ctx: any) => void} */
 const prefixHref = (node, ctx) => {
-  // Components only: a plain `<a href="/try">` is a link to the app.
+  // Components only: a plain `<a href="/editor">` is a link to the app.
   if (!/^[A-Z]/.test(node.name ?? '')) return;
   const attributes = node.attributes.map((/** @type {any} */ attribute) =>
     attribute.name === 'href' && isRootRelative(attribute.value)

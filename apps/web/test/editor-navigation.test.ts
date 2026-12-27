@@ -5,7 +5,7 @@ import { entitiesOf } from '@rbd/core';
 import { getCatalog } from '@rbd/catalog';
 import { createViewMemory, KeptDetails, useKept, ViewMemoryContext } from '../src/components/preview/memory.js';
 import { findLookupEntry, lookupEntries, lookupFilterOf, searchLookup } from '../src/lib/lookup.js';
-import { authorPlace, parsePreviewSearch, parseTrySearch, type PreviewSearch } from '../src/lib/projectPreview.js';
+import { authorPlace, parsePreviewSearch, parseEditorSearch, type PreviewSearch } from '../src/lib/projectPreview.js';
 import { scrollMove } from '../src/lib/usePlaceScroll.js';
 
 vi.mock('@tanstack/react-router', () => ({ useRouter: () => null }));
@@ -46,7 +46,7 @@ describe('the address', () => {
   it('keeps the part of each page apart, and links from before the parts', () => {
     const parts = { generalSection: 'offerings', groupSection: 'exceptions', poolSection: 'maps', section: 'killer', filter: 'maps' } as const;
     expect(parsePreviewSearch(parts)).toMatchObject(parts);
-    expect(parseTrySearch(parts)).toMatchObject(parts);
+    expect(parseEditorSearch(parts)).toMatchObject(parts);
     expect(parsePreviewSearch({ generalSection: 'maps', groupSection: 'maps', poolSection: 'basics', filter: 'perks' })).toMatchObject({
       generalSection: undefined,
       groupSection: undefined,

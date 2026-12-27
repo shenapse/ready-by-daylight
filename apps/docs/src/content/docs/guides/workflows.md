@@ -9,18 +9,18 @@ Ready by Daylight separates **authoring** from **publishing**. You edit and prev
 
 | Path | Best for | Requires account? | Edits raw YAML? | Can publish? |
 | --- | --- | --- | --- | --- |
-| **Web Editor** (<a href="/try">/try</a> & Project Edit Mode) | Visual editing without installing tools; quick rule & group adjustments | Optional (`/try` works without login; Projects require Discord) | No (uses structured mutators; preserves comments) | Yes, via Project Review & Publish |
+| **Web Editor** (<a href="/editor">/editor</a> & Project Edit Mode) | Visual editing without installing tools; quick rule & group adjustments | Optional (`/editor` works without login; Projects require Discord) | No (uses structured mutators; preserves comments) | Yes, via Project Review & Publish |
 | **Remote MCP** (OAuth 2.1 / project token) | Editing a hosted project with Claude, Cursor, Claude Code, or other LLM agents | Yes (project + OAuth or token) | No (structured `mutate_*` tools; preserves comments) | **Never** — a human publishes on the web |
 | **GitHub App Sync** | Leagues managing YAML in Git with PR reviews and release tags | Yes (with Discord MFA) | Yes (in your Git repository) | Manual on web, or automatic on `push` / `release` (orgs only; pauses for approval on unlocks) |
 | **Local CLI & Studio** (`rbd`) | Offline editing, CI validation, scripting, local stdio MCP | No | Yes (in your local folder) | **Never** — export `.zip` to upload or push to GitHub |
 
 ---
 
-## 1. Web Editor (<a href="/try">/try</a> & Project Edit Mode)
+## 1. Web Editor (<a href="/editor">/editor</a> & Project Edit Mode)
 
-### Trying without an account (<a href="/try">/try</a>)
+### Editing without an account (<a href="/editor">/editor</a>)
 
-The <a href="/try">Visitor Editor</a> lets anyone open the sample league or upload a `.zip` and edit rules directly in the browser. Nothing is sent to the server—drafts persist in `localStorage` across reloads. You can **Save to device** (`.zip`) at any time, or click **Save as a project** to sign in with Discord and create a personal project.
+The <a href="/editor">Web Editor</a> opens on the Sample League; you can also start a new ruleset or open a `.zip`, and edit rules directly in the browser. Nothing is sent to the server—drafts persist in `localStorage` across reloads. You can **Save to device** (`.zip`) at any time, or click **Save as a project** to sign in with Discord and create a personal project.
 
 ### Project Edit Mode
 

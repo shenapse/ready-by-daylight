@@ -253,5 +253,5 @@ rbd review ./my-ruleset
 
 `rbd validate` でエラーが 0 件になったら、次のいずれかの方法で運用を始められます。
 - `rbd export ./my-ruleset --format zip` で ZIP 化し、<a href="/workspace">プロジェクト</a> にアップロードする
-- <a href="/try">体験版エディタ</a> でブラウザ上から確認・編集する
+- <a href="/editor">Web エディタ</a> でブラウザ上から確認・編集する
 - GitHub リポジトリにコミットし、[GitHub App 連携](/ja/guides/workflows/#3-github-app-連携) を設定する

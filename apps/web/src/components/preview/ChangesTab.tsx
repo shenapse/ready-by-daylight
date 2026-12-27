@@ -94,7 +94,7 @@ function Changes(): React.JSX.Element {
           review={comparison.review}
           locale={gameLocale}
           title={t('workspace.compare.title', { base: name })}
-          description={t(trial ? 'try.compareNote' : 'workspace.compare.note', { revision: preview.snapshot.revision })}
+          description={t(trial ? 'editor.compareNote' : 'workspace.compare.note', { revision: preview.snapshot.revision })}
         />
         <RulesetDiffView diff={comparison.diff} locale={gameLocale} unavailable={impact.unavailable} />
       </Panel>

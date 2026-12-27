@@ -35,9 +35,8 @@ const marginOf = (element: Element): number => parseFloat(getComputedStyle(eleme
 const PART_TOP = '[data-part-top]';
 
 /**
- * Brings the author back to where they were in each place, and otherwise the editor into view: what
- * stands above it, such as the guide for visitors, can fill the screen. A link can ask for one card instead. The router leaves the page alone
- * for the moves of the editor, but scrolls to the very top after Back and Forward.
+ * Brings the author back to where they were in each place, and otherwise the editor into view.
+ * A link can ask for one card instead. The router leaves the page alone for the moves of the editor, but scrolls to the very top after Back and Forward.
  */
 export function usePlaceScroll(root: RefObject<HTMLElement | null>, search: PreviewSearch, memory: Map<string, unknown>): void {
   const router = useRouter({ warn: false });

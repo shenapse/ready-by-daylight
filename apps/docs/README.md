@@ -12,7 +12,7 @@ pnpm build:site   # builds the app and this site, and copies this one to apps/we
 - Pages are in `src/content/docs/`. Each needs a `title` and a `description`, which also appear in `llms.txt`.
 - To add a page, also list it in `SIDEBAR` in `site.config.ts`. The build fails if the two do not match.
 - Link to other pages from the root of this site, without `/docs`: `[pool.yaml](/schema/pool/#maps)`. The build adds the base and fails on a link to a missing page. Anchors are not checked.
-- Link to the app with HTML: `<a href="/try">`.
+- Link to the app with HTML: `<a href="/editor">`.
 
 ## Generated files
 

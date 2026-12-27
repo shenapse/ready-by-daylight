@@ -6,17 +6,19 @@ import { type BalancingFileMap, mutateEntityRule, packBundleZip, unpackBundleZip
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { TrialBar, type TrialBarProps } from '../src/components/try/TrialBar.js';
-import { TrialGuide } from '../src/components/try/TrialGuide.js';
+import { FileActions } from '../src/components/try/FileActions.js';
 import { type DraftOperation, runOperations } from '../src/lib/draftOperations.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
-import { editedEntry, editedSide, followEdits, isGeneralBan, playerTarget, rulingByKiller, targetStatus } from '../src/lib/editingTarget.js';
+import { editedEntry, editedSide, followEdits, playerTarget, rulingByKiller, targetStatus } from '../src/lib/editingTarget.js';
 import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
 import { applyEdit, compileDraft, draftComparison, draftFiles, type FileMutation, isServerBase, redoEdit, undoEdit, withoutEdits } from '../src/lib/projectDraft.js';
-import { GENERAL_ONLY, parseTrySearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch } from '../src/lib/projectPreview.js';
+import { GENERAL_ONLY, parseEditorSearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch } from '../src/lib/projectPreview.js';
 import {
+  blankTrial,
   createTrial,
   decodeTrial,
   encodeTrial,
+  hasTrialEdits,
   isWorthKeeping,
   loadTrial,
   sampleTrial,
@@ -27,7 +29,7 @@ import {
   trialPreview,
   trialProjectFiles,
 } from '../src/lib/trial.js';
-import { LoadedPreview } from '../src/pages/ProjectPreviewPage.js';
+import { LoadedPreview, type LoadedPreviewProps } from '../src/pages/ProjectPreviewPage.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
 vi.mock('../src/lib/context', () => ({ useApp }));
@@ -69,6 +71,18 @@ describe('a trial', () => {
     expect(allowed(after)).toBe(0);
   });
 
+  it('starts from a small ruleset, whatever the script of its name', () => {
+    for (const [name, slug] of [['My League', 'my-league'], ['マイリーグ', 'my-balancing']] as const) {
+      const trial = blankTrial(name);
+      expect(trial).toMatchObject({ origin: 'blank', draft: { steps: [] } });
+      expect(trial.draft.base['manifest.yaml']).toContain(`slug: "${slug}"`);
+      expect(compileDraft(TRIAL_PROJECT, trial.draft.base).ruleset).toMatchObject({ name });
+      expect(trialPreview(trial.draft)).toMatchObject({ isLatest: true });
+      expect([isWorthKeeping(trial), hasTrialEdits(trial)]).toEqual([false, false]);
+      expect([isWorthKeeping(edited(trial, ban)), hasTrialEdits(edited(trial, ban))]).toEqual([true, true]);
+    }
+  });
+
   it('survives a reload with every step, so that each can still be undone', async () => {
     const trial = edited(await sampleTrial('My League'), ban, addNote, dropNote);
     const restored = decodeTrial(encodeTrial(trial))!;
@@ -77,6 +91,8 @@ describe('a trial', () => {
     expect(restored.draft.steps.map(({ label, files }) => ({ label, files }))).toEqual(trial.draft.steps.map(({ label, files }) => ({ label, files })));
     expect(draftFiles(undoEdit(restored.draft))).toEqual(addNote(ban(trial.draft.base)));
     expect(encodeTrial(restored)).toBe(encodeTrial(trial));
+    const blank = edited(blankTrial('My League'), ban);
+    expect(decodeTrial(encodeTrial(blank))).toMatchObject({ origin: 'blank', draft: { base: blank.draft.base } });
   });
 
   it('ignores stored data of another form', () => {
@@ -116,11 +132,18 @@ describe('a trial', () => {
       const sample = await sampleTrial('My League');
       expect(storeTrial(sample)).toBe(true);
       expect(items.size).toBe(0);
+      const blank = blankTrial('My League');
+      expect(storeTrial(blank)).toBe(true);
+      expect(items.size).toBe(0);
+      // Before the login, which leaves the page.
+      expect(storeTrial(blank, { untouched: true })).toBe(true);
+      expect(loadTrial()).toMatchObject({ origin: 'blank' });
       expect(storeTrial(edited(sample, ban))).toBe(true);
       expect(items.has(TRIAL_STORAGE_KEY)).toBe(true);
       expect(loadTrial()!.draft.steps).toHaveLength(1);
       full = true;
       expect(storeTrial(edited(sample, ban))).toBe(false);
+      expect(storeTrial(blank, { untouched: true })).toBe(false);
       expect(storeTrial(null)).toBe(true);
       expect(loadTrial()).toBeNull();
     } finally {
@@ -139,6 +162,9 @@ describe('a trial', () => {
     const sample = edited(await sampleTrial('My League'), ban);
     expect(compileDraft(TRIAL_PROJECT, trialProjectFiles(sample, 'Friday Cup', 'My League')).ruleset).toMatchObject({ name: 'Friday Cup' });
     expect(trialProjectFiles(sample, 'Friday Cup', 'My League')['manifest.yaml']).toContain('slug: friday-cup');
+    const blank = trialProjectFiles(blankTrial('My League'), 'Friday Cup', 'My League');
+    expect(blank['manifest.yaml']).toMatch(/slug: "?friday-cup/);
+    expect(compileDraft(TRIAL_PROJECT, blank).ruleset).toMatchObject({ name: 'Friday Cup' });
     const zip = createTrial('zip', sample.draft.base);
     expect(trialProjectFiles(zip, 'My League', 'My League')).toBe(zip.draft.base);
     expect(compileDraft(TRIAL_PROJECT, trialProjectFiles(zip, 'Friday Cup', 'My League')).ruleset).toMatchObject({ name: 'Friday Cup' });
@@ -153,14 +179,14 @@ describe('a trial', () => {
   });
 
   it('keeps its place in the address, without what only a project has', () => {
-    expect(parseTrySearch({ tab: 'equipment', save: '1', snapshot: 'source', base: 'published', edit: 1 })).toEqual({ tab: 'equipment', save: 1 });
+    expect(parseEditorSearch({ tab: 'equipment', save: '1', snapshot: 'source', base: 'published', edit: 1 })).toEqual({ tab: 'equipment', save: 1 });
     expect(pickCompareBase(undefined, ['start'])).toBe('start');
     expect(isServerBase('start')).toBe(false);
   });
 });
 
 describe('the trial page', () => {
-  async function page(search: PreviewSearch) {
+  async function page(search: PreviewSearch, props: Partial<LoadedPreviewProps> = {}) {
     const { draft } = edited(await sampleTrial('My League'), ban);
     const preview = trialPreview(draft)!;
     return renderToStaticMarkup(
@@ -187,6 +213,7 @@ describe('the trial page', () => {
           onSelection: nothing,
           build: createTestBuild(),
           onBuild: nothing,
+          ...props,
         }),
       ),
     );
@@ -194,9 +221,23 @@ describe('the trial page', () => {
 
   it.each(PREVIEW_TABS)('renders the %s tab without the controls of a project', async (tab) => {
     const html = await page({ tab });
-    expect(html).toContain(text('try.badge'));
+    expect(html).toContain(text('editor.badge.stored'));
     for (const key of ['preview.back', 'studio.edit.stop', 'studio.base']) expect(html).not.toContain(`>${text(key)}<`);
-    expect(html).not.toMatch(/(studio|try)\.[a-z]/);
+    expect(html).not.toMatch(/(studio|editor)\.[a-z]/);
+  });
+
+  it('says in the head when nothing is kept, and holds what the caller puts there', async () => {
+    const html = await page({}, { stored: false, headerActions: createElement('i', null, 'files') });
+    const head = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+    expect(head).toContain(text('editor.badge.notStored'));
+    expect(head).not.toContain(text('editor.badge.stored'));
+    expect(head).toContain('<i>files</i>');
+  });
+
+  it('offers other files as buttons, and as one menu where there is no room', () => {
+    const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(FileActions, { onNew: nothing, onSample: nothing, onOpen: nothing })));
+    for (const key of ['editor.new', 'editor.sample', 'editor.open', 'editor.guide']) expect(html).toContain(`<span>${text(key)}</span>`);
+    expect(html).toMatch(new RegExp(`aria-expanded="false"[^>]*>.*<span>${text('editor.file')}</span>`));
   });
 
   it('renders the player view', async () => {
@@ -313,19 +354,6 @@ describe('the trial page', () => {
     });
   });
 
-  it('takes only a General ban of the example perk for the first step of the guide', async () => {
-    const trial = await sampleTrial('My League');
-    const banned = (files: BalancingFileMap) => isGeneralBan(compileDraft(TRIAL_PROJECT, files).ruleset!, 'survivor_perks', DEMO_EXAMPLE.bannedPerk);
-    expect(banned(draftFiles(edited(trial, addNote).draft))).toBe(false);
-    expect(banned(draftFiles(edited(trial, ban).draft))).toBe(true);
-    const guide = (isBanned: boolean) =>
-      renderToStaticMarkup(
-        createElement(I18nProvider, null, createElement(TrialGuide, { origin: 'sample', banned: isBanned, restored: false, search: {}, onGo: nothing, onOpen: nothing, onRestart: nothing })),
-      );
-    expect(guide(false)).not.toContain(`aria-label="${text('try.step.done')}"`);
-    expect(guide(true).split(`aria-label="${text('try.step.done')}"`)).toHaveLength(2);
-  });
-
   it('offers the project only where there is a server, and warns when nothing is kept', async () => {
     const { draft } = edited(await sampleTrial('My League'), ban);
     const bar = (props: Partial<TrialBarProps> = {}) =>
@@ -336,11 +364,11 @@ describe('the trial page', () => {
           createElement(TrialBar, { draft, dirty: true, stored: true, onErrors: nothing, onUndo: nothing, onReset: nothing, onDownload: nothing, onSave: nothing, ...props }),
         ),
       );
-    expect(bar()).toContain(text('try.edits', { count: 1 }));
-    expect(bar()).toContain(text('try.save'));
-    expect(bar({ stored: false })).toContain(text('try.notStored'));
+    expect(bar()).toContain(text('editor.edits', { count: 1 }));
+    expect(bar()).toContain(text('editor.save'));
+    expect(bar({ stored: false })).toContain(text('editor.notStored'));
     useApp.mockReturnValue({ human: { backendAvailable: false } });
-    expect(bar()).not.toContain(text('try.save'));
-    expect(bar()).toContain(text('try.download'));
+    expect(bar()).not.toContain(text('editor.save'));
+    expect(bar()).toContain(text('editor.download'));
   });
 });

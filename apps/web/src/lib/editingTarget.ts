@@ -9,10 +9,6 @@ import { DEFAULT_RULE_CATEGORY, resolveRuleEntity } from './ruleCategories';
 
 // What the author is working on, so that the player view can open on it.
 
-/** Whether the General rules themselves ban an entity, whatever a single killer's rules say. */
-export const isGeneralBan = (ruleset: AnyRuleset, category: RuleCategory, slug: string): boolean =>
-  ruleset.baseline?.rules[category].banned.includes(slug) ?? false;
-
 const isRuleCategory = (category: string): category is RuleCategory => (RULE_CATEGORIES as readonly string[]).includes(category);
 
 type DraftStep = ProjectDraft['steps'][number];

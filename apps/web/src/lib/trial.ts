@@ -1,14 +1,15 @@
-import { type BalancingFileMap, mutateManifest, SAFE_SLUG } from '@rbd/core';
+import { type BalancingFileMap, createStarterWorkspace, mutateManifest, SAFE_SLUG } from '@rbd/core';
 import { decodeDraft, encodeDraft, isRecord, type StoredDraft } from './draftStorage';
 import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, isDirty, type ProjectDraft } from './projectDraft';
 import { slugFromName } from './projects';
 import { sampleStarterFiles } from './starters';
 import type { ProjectDetail, ProjectPreviewResponse } from './types';
 
-// Editing without an account (`/try`). The files stay in this browser until the person creates a
+// Editing without an account (`/editor`). The files stay in this browser until the person creates a
 // project from them.
 
-export type TrialOrigin = 'sample' | 'zip';
+const TRIAL_ORIGINS = ['sample', 'blank', 'zip'] as const;
+export type TrialOrigin = (typeof TRIAL_ORIGINS)[number];
 
 export interface Trial {
   origin: TrialOrigin;
@@ -34,7 +35,13 @@ export const createTrial = (origin: TrialOrigin, files: BalancingFileMap): Trial
 
 export const sampleTrial = async (name: string): Promise<Trial> => createTrial('sample', await sampleStarterFiles(name));
 
-/** An untouched sample can be loaded again at any time; everything else is the person's own. */
+/** The small starter ruleset under the given name. */
+export function blankTrial(name: string): Trial {
+  const slug = slugFromName(name);
+  return createTrial('blank', createStarterWorkspace({ name, ...(SAFE_SLUG.test(slug) && { slug }) }));
+}
+
+/** An untouched sample or starter ruleset can be loaded again at any time; everything else is the person's own. */
 export const isWorthKeeping = ({ origin, draft }: Trial): boolean => origin === 'zip' || draft.steps.length > 0;
 
 /** The draft as the preview shows it, or `null` when even the files it started from no longer compile. */
@@ -45,7 +52,7 @@ export function trialPreview(draft: ProjectDraft, project: DraftProject = TRIAL_
   return draftPreview(project, draft, start as unknown as ProjectPreviewResponse);
 }
 
-/** The files for a new project. A copy of the sample takes the project's name and slug; a person's own files only a new name. */
+/** The files for a new project. A copy of the sample or the starter ruleset takes the project's name and slug; a person's own files only a new name. */
 export function trialProjectFiles({ origin, draft }: Trial, name: string, shownName: string): BalancingFileMap {
   const files = draftFiles(draft);
   if (origin === 'zip') return name === shownName ? files : mutateManifest(files, { name });
@@ -67,9 +74,10 @@ export function decodeTrial(raw: string | null): Trial | null {
   if (!raw) return null;
   try {
     const stored: unknown = JSON.parse(raw);
-    if (!isRecord(stored) || stored.v !== 1 || (stored.origin !== 'sample' && stored.origin !== 'zip')) return null;
-    const draft = decodeDraft(stored, 1);
-    return draft && { origin: stored.origin, draft };
+    if (!isRecord(stored) || stored.v !== 1) return null;
+    const origin = TRIAL_ORIGINS.find((known) => known === stored.origin);
+    const draft = origin && decodeDraft(stored, 1);
+    return draft ? { origin, draft } : null;
   } catch {
     return null;
   }
@@ -83,14 +91,18 @@ export function loadTrial(): Trial | null {
   }
 }
 
-/** Keeps the trial for the next visit. Returns `false` when the browser refuses, for example for lack of space. */
-export function storeTrial(trial: Trial | null): boolean {
+/**
+ * Keeps the trial for the next visit. Returns `false` when the browser refuses, for example for lack of space.
+ * With `untouched`, files that nobody has edited are kept as well.
+ */
+export function storeTrial(trial: Trial | null, { untouched = false } = {}): boolean {
+  const keep = trial !== null && (untouched || isWorthKeeping(trial));
   try {
-    if (trial && isWorthKeeping(trial)) window.localStorage.setItem(TRIAL_STORAGE_KEY, encodeTrial(trial));
+    if (keep) window.localStorage.setItem(TRIAL_STORAGE_KEY, encodeTrial(trial));
     else window.localStorage.removeItem(TRIAL_STORAGE_KEY);
     return true;
   } catch {
-    return trial === null || !isWorthKeeping(trial);
+    return !keep;
   }
 }
 
