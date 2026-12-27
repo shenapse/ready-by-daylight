@@ -24,25 +24,25 @@ Every page on this documentation site is published in LLM-friendly formats along
 
 ### Remote MCP (Recommended — no local install)
 
-Remote MCP connects your agent directly to a hosted project at `https://<your-site>/api/mcp` over MCP Streamable HTTP.
+Remote MCP connects your agent directly to a hosted project at `https://ready-by-daylight.shena47.workers.dev/api/mcp` over MCP Streamable HTTP.
 
 #### Option A: OAuth 2.1 (Claude, ChatGPT, Codex, Gemini)
 
-- **claude.ai / Claude Desktop:** Settings → Connectors → *Add custom connector* → paste `https://<your-site>/api/mcp`.
+- **claude.ai / Claude Desktop:** Settings → Connectors → *Add custom connector* → paste `https://ready-by-daylight.shena47.workers.dev/api/mcp`.
 - **Claude Code:**
   ```bash
-  claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp
+  claude mcp add --transport http ready-by-daylight https://ready-by-daylight.shena47.workers.dev/api/mcp
   ```
   Then run `/mcp` to complete Discord sign-in and consent.
-- **ChatGPT (web):** on [chatgpt.com/plugins](https://chatgpt.com/plugins), select + → *Add custom MCP server*, paste `https://<your-site>/api/mcp`, choose *OAuth*, then create and install the plugin. Availability depends on your plan and workspace settings.
+- **ChatGPT (web):** on [chatgpt.com/plugins](https://chatgpt.com/plugins), select + → *Add custom MCP server*, paste `https://ready-by-daylight.shena47.workers.dev/api/mcp`, choose *OAuth*, then create and install the plugin. Availability depends on your plan and workspace settings.
 - **Codex:**
   ```bash
-  codex mcp add ready-by-daylight --url https://<your-site>/api/mcp
+  codex mcp add ready-by-daylight --url https://ready-by-daylight.shena47.workers.dev/api/mcp
   codex mcp login ready-by-daylight
   ```
 - **Gemini (Antigravity CLI):**
   ```bash
-  agy mcp add ready-by-daylight https://<your-site>/api/mcp
+  agy mcp add ready-by-daylight https://ready-by-daylight.shena47.workers.dev/api/mcp
   ```
   Then start `agy` and authenticate from `/mcp`.
 - **JSON-configured clients:**
@@ -51,7 +51,7 @@ Remote MCP connects your agent directly to a hosted project at `https://<your-si
     "mcpServers": {
       "ready-by-daylight": {
         "type": "http",
-        "url": "https://<your-site>/api/mcp"
+        "url": "https://ready-by-daylight.shena47.workers.dev/api/mcp"
       }
     }
   }
@@ -65,15 +65,15 @@ For clients without OAuth support, open your project on <a href="/workspace">Pro
 
 ```bash
 # Claude Code
-claude mcp add --transport http rbd-my-league https://<your-site>/api/mcp \
+claude mcp add --transport http rbd-my-league https://ready-by-daylight.shena47.workers.dev/api/mcp \
   --header "Authorization: Bearer rbd_mcp_..."
 
 # Codex
 export RBD_MCP_TOKEN="rbd_mcp_..."
-codex mcp add rbd-my-league --url https://<your-site>/api/mcp --bearer-token-env-var RBD_MCP_TOKEN
+codex mcp add rbd-my-league --url https://ready-by-daylight.shena47.workers.dev/api/mcp --bearer-token-env-var RBD_MCP_TOKEN
 
 # Gemini (Antigravity CLI)
-agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<your-site>/api/mcp
+agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://ready-by-daylight.shena47.workers.dev/api/mcp
 ```
 
 ChatGPT does not accept bearer tokens; connect it with OAuth.

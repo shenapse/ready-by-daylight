@@ -24,25 +24,25 @@ Ready by Daylight は、Claude・ChatGPT・Codex・Gemini などの MCP 対応 L
 
 ### リモート MCP（推奨・ローカル導入不要）
 
-リモート MCP を使うと、MCP Streamable HTTP 経由でエージェントをクラウド上のプロジェクト（`https://<サイト>/api/mcp`）へ直接接続できます。
+リモート MCP を使うと、MCP Streamable HTTP 経由でエージェントをクラウド上のプロジェクト（`https://ready-by-daylight.shena47.workers.dev/api/mcp`）へ直接接続できます。
 
 #### 方法 A：OAuth 2.1（Claude・ChatGPT・Codex・Gemini）
 
-- **claude.ai / Claude Desktop：** 設定 → コネクタ → *カスタムコネクタを追加* → `https://<サイト>/api/mcp` を貼り付けます。
+- **claude.ai / Claude Desktop：** 設定 → コネクタ → *カスタムコネクタを追加* → `https://ready-by-daylight.shena47.workers.dev/api/mcp` を貼り付けます。
 - **Claude Code：**
   ```bash
-  claude mcp add --transport http ready-by-daylight https://<サイト>/api/mcp
+  claude mcp add --transport http ready-by-daylight https://ready-by-daylight.shena47.workers.dev/api/mcp
   ```
   続いて `/mcp` を実行し、ブラウザで Discord ログインと承認を完了します。
-- **ChatGPT（Web）：** [chatgpt.com/plugins](https://chatgpt.com/plugins) の「+」→ *Add custom MCP server* で `https://<サイト>/api/mcp` を貼り付け、認証は *OAuth* を選んで、プラグインを作成・インストールします。利用可否はプランとワークスペースの設定によります。
+- **ChatGPT（Web）：** [chatgpt.com/plugins](https://chatgpt.com/plugins) の「+」→ *Add custom MCP server* で `https://ready-by-daylight.shena47.workers.dev/api/mcp` を貼り付け、認証は *OAuth* を選んで、プラグインを作成・インストールします。利用可否はプランとワークスペースの設定によります。
 - **Codex：**
   ```bash
-  codex mcp add ready-by-daylight --url https://<サイト>/api/mcp
+  codex mcp add ready-by-daylight --url https://ready-by-daylight.shena47.workers.dev/api/mcp
   codex mcp login ready-by-daylight
   ```
 - **Gemini（Antigravity CLI）：**
   ```bash
-  agy mcp add ready-by-daylight https://<サイト>/api/mcp
+  agy mcp add ready-by-daylight https://ready-by-daylight.shena47.workers.dev/api/mcp
   ```
   `agy` を起動して `/mcp` から認証します。
 - **JSON 設定を使うクライアント：**
@@ -51,7 +51,7 @@ Ready by Daylight は、Claude・ChatGPT・Codex・Gemini などの MCP 対応 L
     "mcpServers": {
       "ready-by-daylight": {
         "type": "http",
-        "url": "https://<サイト>/api/mcp"
+        "url": "https://ready-by-daylight.shena47.workers.dev/api/mcp"
       }
     }
   }
@@ -65,15 +65,15 @@ OAuth でサインインできないクライアントの場合は、<a href="/w
 
 ```bash
 # Claude Code
-claude mcp add --transport http rbd-my-league https://<サイト>/api/mcp \
+claude mcp add --transport http rbd-my-league https://ready-by-daylight.shena47.workers.dev/api/mcp \
   --header "Authorization: Bearer rbd_mcp_..."
 
 # Codex
 export RBD_MCP_TOKEN="rbd_mcp_..."
-codex mcp add rbd-my-league --url https://<サイト>/api/mcp --bearer-token-env-var RBD_MCP_TOKEN
+codex mcp add rbd-my-league --url https://ready-by-daylight.shena47.workers.dev/api/mcp --bearer-token-env-var RBD_MCP_TOKEN
 
 # Gemini (Antigravity CLI)
-agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<サイト>/api/mcp
+agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://ready-by-daylight.shena47.workers.dev/api/mcp
 ```
 
 ChatGPT は Bearer トークンに対応していないため、OAuth で接続してください。

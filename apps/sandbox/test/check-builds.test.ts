@@ -189,7 +189,7 @@ describe('rbd check-builds with a published ruleset', () => {
     expect(report.summary).toEqual({ total: 2, valid: 2, invalid: 0, errors: 2 });
     expect(checkBuildsExitCode(report)).toBe(2);
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-      'https://readybydaylight.com/api/public/rulesets/org/league',
+      'https://ready-by-daylight.shena47.workers.dev/api/public/rulesets/org/league',
     ]);
   });
 
