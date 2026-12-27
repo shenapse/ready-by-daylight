@@ -24,6 +24,7 @@ import {
   preferredWatchlist,
   readSheets,
   sameBuild,
+  sheetMismatch,
   sortWatchlists,
   suggestBuildTitle,
   targetOfPickerValue,
@@ -184,6 +185,16 @@ describe('build changes', () => {
     const t = (key: string) => UI_LOCALES[0]!.messages[key] ?? key;
     expect(suggestBuildTitle(nurse(), t, 'en')).toContain('Nurse');
     expect(suggestBuildTitle(fullSquad, t, 'en')).toMatch(/^Full match · .*Nurse/);
+  });
+
+  it('refuses sheets of another mode, and knows which one can be converted', () => {
+    const personal = { mode: 'solo_survivor', survivor: survivor('lithe') } as unknown as BuildLoadout;
+    expect(sheetMismatch(personal, 'solo_survivor')).toBeNull();
+    expect(sheetMismatch(emptySquad(1), 'survivor_squad')).toBeNull();
+    expect(sheetMismatch(emptySquad(1), 'solo_survivor')).toBe('team_of_one');
+    expect(sheetMismatch(emptySquad(2), 'solo_survivor')).toBe('mode');
+    expect(sheetMismatch(personal, 'survivor_squad')).toBe('mode');
+    expect(sheetMismatch(emptySquad(1), 'full_squad')).toBe('mode');
   });
 
   it('says where a fix stands', () => {

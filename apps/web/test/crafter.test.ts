@@ -11,8 +11,10 @@ import {
   openBuild,
   saveDraftToStorage,
   setSurvivorCount,
+  switchBuildSide,
   switchBuildMode,
   updateRoster,
+  withSoleCheck,
 } from '../src/lib/buildState.js';
 import {
   canSwapSlots,
@@ -160,6 +162,72 @@ describe('build modes', () => {
     ]);
   });
 
+  describe('one Survivor', () => {
+    const start = () => ({
+      build: { ...squad(['dead_hard'], ['lithe'], ['bond']), againstKillerSlug: 'the_nurse' } as BuildLoadout,
+      roster: normalizeRoster(null),
+    });
+    const resize = ({ build, roster }: ReturnType<typeof start>, count: number) => setSurvivorCount(build, roster, count);
+
+    it('is a personal build whenever the size is chosen', () => {
+      const personal = resize(start(), 1);
+      expect(personal.build).toMatchObject({ mode: 'solo_survivor', survivor: { perks: ['dead_hard', null, null, null] } });
+
+      const grown = resize(personal, 3);
+      expect(grown.build.mode).toBe('survivor_squad');
+      expect(getSurvivors(grown.build).map((s) => s.perks[0])).toEqual(['dead_hard', 'lithe', 'bond']);
+      expect(resize(grown, 1).build).toEqual(personal.build);
+    });
+
+    it('is a team only as long as an opened team of one keeps its size', () => {
+      const opened = { build: withSoleCheck(resize(start(), 1).build, 'team'), roster: normalizeRoster(null) };
+      expect(opened.build).toMatchObject({ mode: 'survivor_squad', survivors: [{ perks: ['dead_hard', null, null, null] }] });
+      expect(resize(opened, 1).build).toEqual(opened.build);
+      expect(resize(resize(opened, 2), 1).build).toEqual(withSoleCheck(opened.build, 'personal'));
+    });
+
+    it('is checked as asked where authors choose, or where the build has to stay a team', () => {
+      const { build, roster } = start();
+      const team = setSurvivorCount(build, roster, 1, 'team');
+      expect(team.build).toMatchObject({ mode: 'survivor_squad', survivors: [{}] });
+      const three = setSurvivorCount(team.build, team.roster, 3, 'team');
+      expect(setSurvivorCount(three.build, three.roster, 1, 'team').build).toEqual(team.build);
+      const match = switchBuildMode(build, 'full_squad');
+      expect(setSurvivorCount(match, roster, 1).build.mode).toBe('full_squad');
+    });
+
+    it.each(['personal', 'team'] as const)('comes back from the Killer side with the same check (%s)', (check) => {
+      const one = resize(start(), 1);
+      const build = withSoleCheck(one.build, check);
+      const killer = switchBuildSide(build, one.roster, 'killer');
+      expect(killer.build.mode).toBe('solo_killer');
+      // As after a reload.
+      const roster = normalizeRoster(JSON.parse(JSON.stringify(killer.roster)));
+      const back = switchBuildSide(killer.build, roster, 'survivor');
+      expect(back.build).toEqual(build);
+      expect(getSurvivors(resize(back, 2).build).map((s) => s.perks[0])).toEqual(['dead_hard', 'lithe']);
+    });
+
+    it('comes back as a team when the team was larger', () => {
+      const three = resize(resize(start(), 1), 3);
+      const killer = switchBuildSide(three.build, three.roster, 'killer');
+      expect(switchBuildSide(killer.build, killer.roster, 'survivor').build).toEqual(three.build);
+    });
+
+    it('keeps the mode of saved builds of either kind', () => {
+      const survivor = createEmptySurvivorSlot('Dee');
+      for (const saved of [
+        { mode: 'solo_survivor', survivor },
+        { mode: 'survivor_squad', survivors: [survivor] },
+      ] as BuildLoadout[]) {
+        const opened = openBuild(normalizeBuild(saved), normalizeRoster(null));
+        expect(opened.build.mode).toBe(saved.mode);
+        // Choosing the size it already has changes nothing.
+        expect(setSurvivorCount(opened.build, opened.roster, 1).build).toEqual(opened.build);
+      }
+    });
+  });
+
   describe('drafts', () => {
     afterEach(() => vi.unstubAllGlobals());
 
@@ -179,6 +247,11 @@ describe('build modes', () => {
       // Drafts saved before players were remembered.
       store.set(DRAFT_STORAGE_KEY, JSON.stringify({ title: 'Scrim', build }));
       expect(loadDraftFromStorage()).toMatchObject({ build, roster: normalizeRoster(null) });
+
+      // A team of one is not turned into a personal build.
+      const teamOfOne = { ...build, survivors: build.survivors.slice(0, 1) };
+      saveDraftToStorage({ title: '', build: teamOfOne, roster });
+      expect(loadDraftFromStorage().build).toEqual(teamOfOne);
 
       store.set(DRAFT_STORAGE_KEY, JSON.stringify({ title: 'x', build: { mode: 'duo' } }));
       expect(loadDraftFromStorage().build.mode).toBe('solo_killer');

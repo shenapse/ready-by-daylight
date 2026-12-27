@@ -27,6 +27,8 @@ export const SHEET_WIDTH = 1440;
 export const DEFAULT_PIXEL_RATIO = 2;
 /** Shown on every sheet, in every language. */
 export const SERVICE_NAME = 'Ready by Daylight';
+/** Where the site is, as printed on every sheet. */
+export const SERVICE_HOST = 'ready-by-daylight.shena47.workers.dev';
 
 const MARGIN_X = 36;
 const ROW_WIDTH = SHEET_WIDTH - MARGIN_X * 2;
@@ -199,6 +201,8 @@ export interface BuildSheetHeaderLayout {
   serviceName: string;
   /** The build's title. Empty if it has none. */
   title: string;
+  /** Tells a single build of a larger team from a whole team of one. Empty on other sheets. */
+  checkLabel: string;
   /** Empty without a balancing. */
   balancingLabel: string;
 }
@@ -210,6 +214,8 @@ export interface BuildSheetFooterLayout {
   violationsTitle: string;
   violationMessages: string[];
   timestampText: string;
+  /** The site's address, always shown. */
+  serviceHost: string;
   /** Empty if hidden. */
   importHint: string;
 }
@@ -282,6 +288,10 @@ export interface BuildSheetLayoutOptions {
 export interface SheetStrings {
   violationsTitle: string;
   importHint: string;
+  /** On the sheet of one Survivor whose teammates are not part of it. */
+  personalCheck: string;
+  /** On the sheet of a team that has one Survivor. */
+  teamOfOne: string;
   lorePlayer: string;
   loreOpponent: string;
   /** Articles that monograms leave out at the start of a name. */
@@ -293,6 +303,8 @@ export interface SheetStrings {
 const EN_STRINGS: SheetStrings = {
   violationsTitle: 'RULE VIOLATIONS',
   importHint: 'Drop this PNG onto the site to import & edit',
+  personalCheck: 'Individual build · teammates not shown',
+  teamOfOne: 'Whole team of 1',
   lorePlayer: 'PLAYING AS',
   loreOpponent: 'VS',
   articles: ['the'],
@@ -302,6 +314,8 @@ const EN_STRINGS: SheetStrings = {
 const JA_STRINGS: SheetStrings = {
   violationsTitle: 'ルール違反',
   importHint: 'このPNGをサイトにドロップして編集',
+  personalCheck: '個人ビルド・味方は未表示',
+  teamOfOne: '1人チーム全体',
   lorePlayer: '使用キラー',
   loreOpponent: '対戦キラー',
   articles: [],
@@ -436,6 +450,12 @@ function formatBalancingLabel(
   const base = org ? `${org} / ${ruleset}` : ruleset;
   const version = balancing.versionTag ? ` @ ${balancing.versionTag}` : '';
   return `${base}${version}`;
+}
+
+/** The same loadout can pass one check and fail the other, so the sheet says which one it had. */
+function getCheckLabel(build: BuildSheetMetadataPayload['build'], strings: SheetStrings): string {
+  if (build.mode === 'solo_survivor') return strings.personalCheck;
+  return build.mode === 'survivor_squad' && build.survivors.length === 1 ? strings.teamOfOne : '';
 }
 
 function formatTimestamp(iso: string): string {
@@ -901,6 +921,7 @@ export function computeBuildSheetLayout(
       bounds: { x: MARGIN_X, y: HEADER_Y, width: contentWidth, height: HEADER_HEIGHT },
       serviceName: SERVICE_NAME,
       title: payload.title?.trim() ?? '',
+      checkLabel: getCheckLabel(payload.build, strings),
       balancingLabel: formatBalancingLabel(payload.balancing),
     },
     ...(lore && { lore }),
@@ -911,6 +932,7 @@ export function computeBuildSheetLayout(
       violationsTitle: strings.violationsTitle,
       violationMessages,
       timestampText: formatTimestamp(payload.createdAt),
+      serviceHost: SERVICE_HOST,
       importHint: display.showImportHint ? strings.importHint : '',
     },
   };

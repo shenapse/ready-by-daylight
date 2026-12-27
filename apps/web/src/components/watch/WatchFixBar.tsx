@@ -134,7 +134,10 @@ export function WatchFixBar({
           {t('watch.build.updatedBy', { name: actor })} · <RelativeTime at={base.updatedAt} /> ·{' '}
           {t('watch.build.revision', { revision: base.revision })}
         </p>
-        {isFullSquad && <p className="text-slate-400">{t('watch.fix.fullSquad')}</p>}
+        {/* In words as well: a disabled control has no tooltip on touch screens. */}
+        <p className="text-slate-400">
+          {isFullSquad ? t('watch.fix.fullSquad') : t('watch.fix.lockedModeNote', { mode: t(`watch.build.mode.${base.build.mode}`) })}
+        </p>
       </div>
       <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
         {state === 'synced' && base.externalUrl && (

@@ -222,6 +222,18 @@ survivor:
       catalog,
     );
     expect(withKindred.violations).toEqual([]);
+
+    // The same loadout as a whole team of one has no teammates to rely on.
+    const teamOfOne = validateBuild(
+      {
+        mode: 'survivor_squad',
+        againstKillerSlug: 'the_nurse',
+        survivors: [emptySurvivor({ perks: ['kindred', null, null, null] })],
+      },
+      ruleset,
+      catalog,
+    );
+    expect(teamOfOne.violations.map((v) => v.entitySlugs)).toEqual([['borrowed_time'], ['kindred']]);
   });
 
   it('rejects same-block contradictions and invalid killer requirement counts as errors, and warns on cross-scope unsatisfiable requirements', () => {
