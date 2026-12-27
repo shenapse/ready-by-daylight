@@ -12,3 +12,6 @@ allowBuilds:
 # Starlight 0.43 ships Markdown processor 0.4, but @astrojs/mdx 8.2 needs 0.5. Remove once Starlight moves on.
 overrides:
   "@astrojs/starlight>@astrojs/mdx": ~8.1.1
+  # Remove once SVGO supports patched versions of domutils and css-what.
+  "svgo@4.1.0>css-select": 7.0.0
+  "svgo@4.1.0>css-what": 8.1.0
