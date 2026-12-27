@@ -121,11 +121,11 @@ A new project starts from the starter ruleset (or the live version, for an organ
 
 ### Without an account
 
-`/try`, linked from the organizer page, opens the same editor for visitors, on the sample league or on a `.zip` of their own.
+The Web Editor at `/editor` (formerly `/try`, which redirects to it) is the same editor without a login. It opens on the sample league; the header switches to the starter ruleset or to a `.zip` of one's own, and asks first when edits would be lost.
 
-- **Nothing is sent to the server** until the person creates a project. The files and every edit are kept in the browser's `localStorage` (`rbd:trialDraft`), so a reload, a later visit and the login all continue where they left off. When the browser refuses to store them, the page says so and asks before it is left.
-- **Save to device** downloads a `.zip`, which opens again in `/try`, in a new project and in the local tools.
-- **Save as a project** asks for the Discord login, returns to `/try`, and creates a personal project under the usual requirements. People who miss them see why, and can still download the files. The copy in the browser is removed once the project exists.
+- **Nothing is sent to the server** until the person creates a project. Files that were uploaded or edited are kept, with every edit, in the browser's `localStorage` (`rbd:trialDraft`), so a reload, a later visit and the login all continue where they left off. When the browser refuses to store them, the page says so and asks before it is left.
+- **Save to device** downloads a `.zip`, which opens again in `/editor`, in a new project and in the local tools.
+- **Save as a project** asks for the Discord login, returns to `/editor`, and creates a personal project under the usual requirements. People who miss them see why, and can still download the files. The copy in the browser is removed once the project exists.
 - Files with errors cannot be opened. There are no revisions, preview links, MCP or publishing.
 
 ## 6. Temporary events

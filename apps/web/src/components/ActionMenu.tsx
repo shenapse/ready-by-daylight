@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { ChevronDown, ExternalLink, type LucideIcon } from 'lucide-react';
 
 export interface ActionMenuItem {
   key: string;
@@ -8,6 +8,10 @@ export interface ActionMenuItem {
   /** Either runs something or, with `href`, downloads a file. */
   onSelect?: () => void;
   href?: string;
+  /** The `href` is a page, opened in a new tab, rather than a file. */
+  external?: boolean;
+  /** Sets the item apart from those before it. */
+  divided?: boolean;
   disabled?: boolean;
   /** Why it is disabled. */
   hint?: string;
@@ -20,6 +24,10 @@ export interface ActionMenuProps {
   icon: LucideIcon;
   items: readonly ActionMenuItem[];
   className?: string;
+  /** Marks the button as a menu, where its label alone would not. */
+  chevron?: boolean;
+  /** Where the list is, how wide, and above what. */
+  listClass?: string;
 }
 
 const ITEM_CLASS =
@@ -29,7 +37,7 @@ const ITEM_CLASS =
  * A button that opens a list of less common actions, for screens too narrow to show them all. The
  * list takes the width of the nearest positioned ancestor, usually the row of buttons.
  */
-export function ActionMenu({ label, icon: Icon, items, className = '' }: ActionMenuProps): React.JSX.Element {
+export function ActionMenu({ label, icon: Icon, items, className = '', chevron = false, listClass = 'inset-x-0 z-30' }: ActionMenuProps): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -65,18 +73,24 @@ export function ActionMenu({ label, icon: Icon, items, className = '' }: ActionM
       >
         <Icon className="h-4 w-4" aria-hidden="true" />
         <span>{label}</span>
+        {chevron && <ChevronDown className="h-3.5 w-3.5 opacity-75" aria-hidden="true" />}
       </button>
       {open && (
         <ul
           id={listId}
-          className="absolute inset-x-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-slate-700 bg-[#0f1420] shadow-2xl shadow-black/80"
+          className={`absolute top-full mt-1.5 overflow-hidden rounded-xl border border-slate-700 bg-[#0f1420] shadow-2xl shadow-black/80 ${listClass}`}
         >
-          {items.map(({ key, label: itemLabel, icon: ItemIcon, onSelect, href, disabled, hint, danger }) => (
-            <li key={key} className="border-b border-slate-800/80 last:border-b-0">
+          {items.map(({ key, label: itemLabel, icon: ItemIcon, onSelect, href, external, divided, disabled, hint, danger }) => (
+            <li key={key} className={`border-slate-800/80 ${divided ? 'border-t-4' : 'not-first:border-t'}`}>
               {href && !disabled ? (
-                <a href={href} download onClick={() => setOpen(false)} className={`${ITEM_CLASS} text-slate-200`}>
+                <a
+                  href={href}
+                  {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : { download: true })}
+                  onClick={() => setOpen(false)} className={`${ITEM_CLASS} text-slate-200`}
+                >
                   <ItemIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   {itemLabel}
+                  {external && <ExternalLink className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />}
                 </a>
               ) : (
                 <button

@@ -6,6 +6,7 @@ import {
   createRouter,
   Link,
   Outlet,
+  redirect,
   RouterProvider,
   useRouterState,
 } from '@tanstack/react-router';
@@ -31,12 +32,13 @@ import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
-import { parsePreviewSearch, parseTrySearch } from './lib/projectPreview';
+import { parseEditorSearch, parsePreviewSearch } from './lib/projectPreview';
 import { docsUrl } from './lib/site';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
 import { BuildCrafterPage } from './pages/BuildCrafterPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPage';
+import { EditorPage } from './pages/EditorPage';
 import { OrganizerPage } from './pages/OrganizerPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
 import { ProjectPage } from './pages/ProjectPage';
@@ -46,7 +48,6 @@ import { parseWatchlistSearch, WatchlistPage } from './pages/WatchlistPage';
 import { WatchPage } from './pages/WatchPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { SandboxStudioPage } from './pages/SandboxStudioPage';
-import { TryPage } from './pages/TryPage';
 import { SELECTED_SEGMENT } from './components/ui';
 
 const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
@@ -66,7 +67,7 @@ const GAME_LOCALE_LABELS: Record<GameLocaleCode, string> = {
   th: 'ไทย (TH)',
 };
 
-type NavRoute = '/' | '/rules' | '/watch' | '/workspace' | '/organizer' | '/try' | '/sandbox' | '/admin';
+type NavRoute = '/' | '/rules' | '/watch' | '/workspace' | '/organizer' | '/editor' | '/sandbox' | '/admin';
 type NavIcon = React.ComponentType<{ className?: string }>;
 type NavItem =
   | { kind: 'route'; to: NavRoute; label: string; icon: NavIcon }
@@ -78,8 +79,8 @@ function isAuthoringPath(pathname: string): boolean {
     pathname.startsWith('/organizer/') ||
     pathname === '/workspace' ||
     pathname.startsWith('/workspace/') ||
-    pathname === '/try' ||
-    pathname.startsWith('/try/') ||
+    pathname === '/editor' ||
+    pathname.startsWith('/editor/') ||
     pathname === '/sandbox' ||
     pathname.startsWith('/sandbox/') ||
     pathname === '/admin' ||
@@ -125,6 +126,7 @@ function AppShell(): React.JSX.Element {
   const authoringDesktopNavItems: NavItem[] = auth.authenticated
     ? [
         { kind: 'route', to: '/workspace', label: t('nav.workspace'), icon: FolderKanban },
+        { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
         { kind: 'route', to: '/organizer', label: t('nav.organizer'), icon: Building2 },
         ...(showSandboxNav
           ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
@@ -136,16 +138,17 @@ function AppShell(): React.JSX.Element {
       ]
     : [
         { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
-        { kind: 'route', to: '/try', label: t('nav.try'), icon: FilePenLine },
+        { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
         { kind: 'route', to: '/sandbox', label: t('nav.sandbox'), icon: Terminal },
         docsNavItem,
       ];
 
+  // With an account, phones have no room for the Web Editor here; the projects page links to it.
   const authoringMobileNavItems: NavItem[] = auth.authenticated
-    ? authoringDesktopNavItems
+    ? authoringDesktopNavItems.filter((item) => item.kind !== 'route' || item.to !== '/editor')
     : [
         { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
-        { kind: 'route', to: '/try', label: t('nav.try'), icon: FilePenLine },
+        { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
         ...(showSandboxNav
           ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
           : []),
@@ -447,12 +450,22 @@ const sandboxRoute = createRoute({
   component: SandboxStudioPage,
 });
 
-/** The editor for visitors: no login, and nothing leaves the browser. */
+/** The Web Editor: no login, and nothing leaves the browser. */
+const editorRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/editor',
+  validateSearch: parseEditorSearch,
+  component: EditorPage,
+});
+
+/** The former address of the Web Editor, which bookmarks and logins under way still lead to. */
 const tryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/try',
-  validateSearch: parseTrySearch,
-  component: TryPage,
+  validateSearch: parseEditorSearch,
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: '/editor', search, replace: true });
+  },
 });
 
 const organizerRoute = createRoute({
@@ -538,6 +551,7 @@ const routeTree = rootRoute.addChildren([
   eventExplorerRoute,
   eventCrafterRoute,
   sandboxRoute,
+  editorRoute,
   tryRoute,
   organizerRoute,
   workspaceRoute,

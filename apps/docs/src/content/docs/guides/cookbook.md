@@ -252,5 +252,5 @@ rbd review ./my-ruleset
 
 Once `rbd validate` passes with zero errors, you can:
 - Zip and upload it on <a href="/workspace">Projects</a> (`rbd export ./my-ruleset --format zip`),
-- Try it in the browser via the <a href="/try">Visitor Editor</a>, or
+- Open it in the browser with the <a href="/editor">Web Editor</a>, or
 - Commit it to a GitHub repository and connect [GitHub App Sync](/guides/workflows/#github-app-sync).

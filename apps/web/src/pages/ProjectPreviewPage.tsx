@@ -358,6 +358,10 @@ export interface LoadedPreviewProps {
   /** The references on offer; defaults to those of the server. */
   compareBases?: readonly PreviewBase[];
   editBar?: React.ReactNode;
+  /** In the Web Editor: what can be done with the files as a whole. */
+  headerActions?: React.ReactNode;
+  /** In the Web Editor: the browser keeps the draft. */
+  stored?: boolean;
   loading: boolean;
   onRefresh: () => void;
   selection: CompareSelection;
@@ -377,7 +381,7 @@ const EDITOR_CLASS =
   'scroll-mt-24 space-y-4 [--editor-bottom:calc(9rem+env(safe-area-inset-bottom))] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
 
 /** The page once everything it shows has arrived. */
-export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
+export function LoadedPreview({ input, compareBases, editBar, headerActions, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
@@ -396,7 +400,7 @@ export function LoadedPreview({ input, compareBases, editBar, loading, onRefresh
     <PreviewContext.Provider value={model}>
       <ViewMemoryContext.Provider value={memory}>
       <div ref={root} className={EDITOR_CLASS} style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
-        <PreviewHeader loading={loading} onRefresh={onRefresh} />
+        <PreviewHeader loading={loading} onRefresh={onRefresh} actions={headerActions} stored={stored} />
         <EditorRail />
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
@@ -443,23 +447,17 @@ function BackLink({ projectId }: { projectId: string }): React.JSX.Element {
   );
 }
 
-function TrialBackLink(): React.JSX.Element {
-  const { t } = useI18n();
-  return (
-    <Link to="/organizer" className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200">
-      <ArrowLeft className="h-3.5 w-3.5" />
-      {t('try.back')}
-    </Link>
-  );
-}
-
 /** What is on display, and what can be done with it as a whole. It scrolls away; the rail below it stays. */
 function PreviewHeader({
   loading,
   onRefresh,
+  actions,
+  stored,
 }: {
   loading: boolean;
   onRefresh: () => void;
+  actions: React.ReactNode;
+  stored: boolean;
 }): React.JSX.Element {
   const { t } = useI18n();
   const { project, preview, search, go, editing, editBlocker: blocker, trial } = usePreview();
@@ -467,12 +465,12 @@ function PreviewHeader({
   const author = search.mode !== 'player';
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-slate-800 bg-[#111623] p-3 sm:px-4">
-      {trial ? <TrialBackLink /> : <BackLink projectId={project.id} />}
+      {!trial && <BackLink projectId={project.id} />}
       <h1 className="min-w-0 break-words text-base font-bold text-slate-100">{project.name}</h1>
       {trial ? (
-        <Badge tone="info">
-          <FilePenLine className="h-3 w-3" />
-          {t('try.badge')}
+        <Badge tone={stored ? 'info' : 'warning'}>
+          {stored ? <FilePenLine className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+          {t(stored ? 'editor.badge.stored' : 'editor.badge.notStored')}
         </Badge>
       ) : editing ? (
         <Badge tone="info">
@@ -503,7 +501,9 @@ function PreviewHeader({
           <StatusBadges />
         </span>
       )}
-      {!trial && (
+      {trial ? (
+        actions && <div className="ml-auto">{actions}</div>
+      ) : (
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button icon={RefreshCw} busy={loading} onClick={onRefresh}>
             {t('common.refresh')}

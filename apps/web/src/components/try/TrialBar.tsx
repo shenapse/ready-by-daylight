@@ -44,7 +44,7 @@ export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, notice = 
   return (
     <>
       <section
-        aria-label={t('try.bar')}
+        aria-label={t('editor.bar')}
         className={`${BAR_CLASS} ${
           stored ? 'border-sky-500/40 bg-[#111a2b]/95' : 'border-amber-500/60 bg-[#1b1a1e]/95'
         }`}
@@ -58,23 +58,23 @@ export function TrialBar({ draft, dirty, stored, errors = 0, onErrors, notice = 
               <Button onClick={onErrors}>{t('studio.source.show')}</Button>
             </div>
           )}
-          {!stored && <p className="text-xs text-amber-200">{t('try.notStored')}</p>}
+          {!stored && <p className="text-xs text-amber-200">{t('editor.notStored')}</p>}
         </BarNotices>
         <div className={BAR_ROW_CLASS}>
           <FilePenLine className="h-4 w-4 shrink-0 text-sky-300 max-sm:hidden short:hidden" aria-hidden="true" />
           <div className={BAR_STATE_CLASS}>
             <p role="status" className="font-bold text-slate-100">
-              {!dirty ? t('try.noEdits') : changes ? <ReviewLink onClick={() => setReviewing(true)}>{t('try.edits', { count })}</ReviewLink> : t('try.edits', { count })}
+              {!dirty ? t('editor.noEdits') : changes ? <ReviewLink onClick={() => setReviewing(true)}>{t('editor.edits', { count })}</ReviewLink> : t('editor.edits', { count })}
             </p>
-            {stored && <p className={BAR_HINT_CLASS}>{last ? t('studio.edit.last', { label: last.label }) : t('try.keptHere')}</p>}
+            {stored && <p className={BAR_HINT_CLASS}>{last ? t('studio.edit.last', { label: last.label }) : t('editor.keptHere')}</p>}
           </div>
           {last && <BarButton icon={Undo2} label={t('studio.edit.undo')} title={`${t('studio.edit.undo')} – ${last.label}`} onClick={onUndo} />}
           {next && <BarButton icon={Redo2} label={t('studio.edit.redo')} title={`${t('studio.edit.redo')} – ${next.label}`} onClick={onRedo} />}
-          {last && <BarButton tone="danger" icon={Trash2} label={`${t('try.reset')}…`} onClick={onReset} />}
-          <BarButton tone="info" icon={Download} label={t('try.download')} onClick={onDownload} />
+          {last && <BarButton tone="danger" icon={Trash2} label={`${t('editor.reset')}…`} onClick={onReset} />}
+          <BarButton tone="info" icon={Download} label={t('editor.download')} onClick={onDownload} />
           {/* The local studio has no accounts or projects. */}
           {human.backendAvailable && (
-            <BarButton tone="primary" icon={Save} label={`${t('try.save')}…`} shortLabel={`${t('common.save')}…`} aria-label={`${t('try.save')}…`} onClick={onSave} />
+            <BarButton tone="primary" icon={Save} label={`${t('editor.save')}…`} shortLabel={`${t('common.save')}…`} aria-label={`${t('editor.save')}…`} onClick={onSave} />
           )}
         </div>
       </section>

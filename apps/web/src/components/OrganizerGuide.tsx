@@ -91,12 +91,12 @@ const PRIMARY_BUTTON = `${BUTTON} bg-sky-600 text-white shadow-lg shadow-sky-950
 const DISCORD_BUTTON = `${BUTTON} bg-[#5865F2] text-white hover:bg-[#4752C4]`;
 const MOCK_FRAME = 'rounded-xl border border-slate-800 bg-[#0b0e16] p-4 shadow-inner shadow-black/40 sm:p-5';
 
-function TryButton(): React.JSX.Element {
+function EditorButton(): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <Link to="/try" className={PRIMARY_BUTTON}>
+    <Link to="/editor" className={PRIMARY_BUTTON}>
       <FilePenLine className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span>{t('organizerGuide.ctaTry')}</span>
+      <span>{t('organizerGuide.ctaEditor')}</span>
     </Link>
   );
 }
@@ -431,7 +431,7 @@ export function OrganizerGuide(): React.JSX.Element {
 
         <div className="mt-8 flex flex-col items-center gap-3">
           <div className="flex flex-wrap justify-center gap-2.5">
-            <TryButton />
+            <EditorButton />
             <DiscordButton />
           </div>
           <p className="max-w-2xl text-xs leading-relaxed text-slate-400">{t('organizerGuide.ctaNote')}</p>
@@ -591,7 +591,7 @@ export function OrganizerGuide(): React.JSX.Element {
         </p>
         <div className="mt-6 flex flex-col items-center gap-3">
           <div className="flex flex-wrap justify-center gap-2.5">
-            <TryButton />
+            <EditorButton />
             <DiscordButton />
           </div>
           <SandboxLink />

@@ -2,29 +2,28 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import { type BalancingFileMap, lockCatalog, packBundleZip, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { FilePenLine, RefreshCw, RotateCcw } from 'lucide-react';
+import { BookOpen, FilePenLine, FilePlus2, RefreshCw } from 'lucide-react';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Diagnostics } from '../components/Diagnostics';
 import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import { type PreviewEditing, type PreviewNavigation, previewNavigation } from '../components/preview/context';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
+import { FileActions } from '../components/try/FileActions';
 import { SaveTrialDialog } from '../components/try/SaveTrialDialog';
 import { TrialBar } from '../components/try/TrialBar';
-import { TrialGuide } from '../components/try/TrialGuide';
 import { Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
 import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
-import { DEMO_EXAMPLE } from '../lib/demoSandbox';
 import { useApp } from '../lib/context';
 import { downloadZip } from '../lib/download';
-import { isGeneralBan } from '../lib/editingTarget';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { runOperations } from '../lib/draftOperations';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
-import { compareFromTarget, type CompareSelection, GENERAL_ONLY, parseTrySearch, type PreviewSearch } from '../lib/projectPreview';
+import { compareFromTarget, type CompareSelection, GENERAL_ONLY, parseEditorSearch } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
 import { useDraftEdits } from '../lib/useDraftEdits';
 import {
+  blankTrial,
   createTrial,
   hasTrialEdits,
   isWorthKeeping,
@@ -38,18 +37,19 @@ import {
 } from '../lib/trial';
 import { LoadedPreview } from './ProjectPreviewPage';
 
-/** The rules editor without an account: the sample league, or a person's own `.zip`, in the browser only. */
-export function TryPage(): React.JSX.Element {
+/** The Web Editor: the sample league, a new ruleset or a person's own `.zip`, without an account and in the browser only. */
+export function EditorPage(): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale, showToast } = useApp();
   const navigate = useNavigate();
   const rawSearch = useSearch({ strict: false }) as Record<string, unknown>;
-  const search = useMemo(() => parseTrySearch(rawSearch), [rawSearch]);
+  const search = useMemo(() => parseEditorSearch(rawSearch), [rawSearch]);
 
   const [trial, setTrial] = useState<Trial | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [restored, setRestored] = useState(false);
   const [stored, setStored] = useState(true);
+  /** Counts the files that were opened. */
+  const [round, setRound] = useState(0);
   const [rejected, setRejected] = useState<{ name: string; diagnostics: ValidationDiagnostic[] } | null>(null);
   const [selection, setSelection] = useState<CompareSelection>({ base: GENERAL_ONLY, targets: [] });
   const [build, setBuild] = useState<TestBuild>(createTestBuild);
@@ -68,18 +68,18 @@ export function TryPage(): React.JSX.Element {
     [show],
   );
 
-  const sampleName = t('try.sampleName');
+  const defaultName = t('editor.defaultName');
+  /** The sample, while there is nothing else to show. */
   const startSample = useCallback(async () => {
     setLoadFailed(false);
     try {
-      change(await sampleTrial(sampleName));
+      change(await sampleTrial(defaultName));
       setRound((current) => current + 1);
       setRejected(null);
-      setRestored(false);
     } catch {
       setLoadFailed(true);
     }
-  }, [change, sampleName]);
+  }, [change, defaultName]);
 
   // Once: switching the language later must not replace the files.
   const started = useRef(false);
@@ -89,11 +89,12 @@ export function TryPage(): React.JSX.Element {
     const kept = loadTrial();
     if (kept) {
       show(kept);
-      setRestored(true);
+      // Files that no longer compile get a page of their own, which says so.
+      if (compileDraft(TRIAL_PROJECT, kept.draft.base).ruleset) showToast(t('editor.restored'));
     } else {
       void startSample();
     }
-  }, [show, startSample]);
+  }, [show, startSample, showToast, t]);
 
   // A second tab shows the same draft instead of overwriting it with an older one.
   useEffect(() => {
@@ -120,16 +121,6 @@ export function TryPage(): React.JSX.Element {
   }, [startRuleset]);
 
   const confirm = useConfirm();
-  // Other files are another round of the guide.
-  const [round, setRound] = useState(0);
-  const sampleBanned = Boolean(
-    preview &&
-      startRuleset &&
-      isGeneralBan(preview.ruleset, 'survivor_perks', DEMO_EXAMPLE.bannedPerk) &&
-      !isGeneralBan(startRuleset, 'survivor_perks', DEMO_EXAMPLE.bannedPerk),
-  );
-  // Where the guide leads; scrolled to once the page shows it.
-  const [goal, setGoal] = useState<Partial<PreviewSearch> | null>(null);
   const pending = usePendingInputs();
   const read = useCallback(() => latest.current?.draft ?? null, []);
   const write = useCallback((next: ProjectDraft) => latest.current && change({ ...latest.current, draft: next }), [change]);
@@ -160,7 +151,7 @@ export function TryPage(): React.JSX.Element {
   const go: PreviewNavigation = useMemo(
     () =>
       previewNavigation(
-        (next, options) => void navigate({ to: '/try', search: (previous: Record<string, unknown>) => parseTrySearch({ ...previous, ...next }), ...options }),
+        (next, options) => void navigate({ to: '/editor', search: (previous: Record<string, unknown>) => parseEditorSearch({ ...previous, ...next }), ...options }),
         (target) => setSelection((current) => compareFromTarget(current, target)),
       ),
     [navigate],
@@ -168,41 +159,66 @@ export function TryPage(): React.JSX.Element {
   const setSaving = useCallback(
     (open: boolean) =>
       void navigate({
-        to: '/try',
-        search: (previous: Record<string, unknown>) => parseTrySearch({ ...previous, save: open ? 1 : undefined }),
+        to: '/editor',
+        search: (previous: Record<string, unknown>) => parseEditorSearch({ ...previous, save: open ? 1 : undefined }),
         replace: true,
         resetScroll: false,
       }),
     [navigate],
   );
-  const editor = useRef<HTMLDivElement>(null);
   const closeSaving = useCallback(() => setSaving(false), [setSaving]);
-  useEffect(() => {
-    if (!goal || Object.entries(goal).some(([key, value]) => search[key as keyof PreviewSearch] !== value)) return;
-    const target = goal.entity !== undefined && goal.mode === undefined ? editor.current?.querySelector('[data-guide-target="general-rule"]') : null;
-    if (target) target.scrollIntoView({ block: 'center' });
-    // The guide fills most of the first screen: bring what the step is about into view.
-    else editor.current?.scrollIntoView({ block: 'start' });
-    setGoal(null);
-  }, [goal, search]);
-
   // The browser keeps the draft, so leaving is safe unless it refused to.
   const atRisk = trial !== null && isWorthKeeping(trial) && !stored;
   const created = useRef(false);
-  useLeaveGuard({ pending, unsaved: atRisk, unsavedNote: t('try.leaveNote'), done: () => created.current });
+  useLeaveGuard({ pending, unsaved: atRisk, unsavedNote: t('editor.leaveNote'), done: () => created.current });
 
   const name = preview ? resolveLocalizedText(preview.ruleset.name, gameLocale) || preview.ruleset.slug : '';
   const download = () => {
     if (trial) downloadZip(packBundleZip(draftFiles(trial.draft)), `${slugFromName(name) || 'ruleset'}.zip`);
   };
-  const replaceFiles = (title: string, confirmLabel: string) => confirm({ title, body: t('studio.edit.discardNote'), confirm: confirmLabel, danger: true });
-  const restart = async () => {
-    if (trial && isWorthKeeping(trial) && !(await replaceFiles(t('try.restartConfirm'), t('try.restart')))) return;
-    dismissNotice();
-    void startSample();
+  // --- Other files -------------------------------------------------------------------
+
+  /** Asks before edits are lost. Files without any can be opened again. */
+  const mayDiscard = async () => {
+    const current = latest.current;
+    return (
+      !hasTrialEdits(current) ||
+      confirm({
+        title: t('editor.discardConfirm', { count: current!.draft.steps.length }),
+        body: t('editor.discardNote'),
+        confirm: t('editor.discard'),
+        danger: true,
+      })
+    );
   };
-  const open = async (file: File) => {
-    if (dirty && !(await replaceFiles(t('try.openConfirm'), t('try.openAnyway')))) return;
+  const replaceWith = (next: Trial, message: string) => {
+    // Agreed to already; otherwise leaving the place on display would ask again.
+    pending.clear();
+    dismissNotice();
+    setRejected(null);
+    change(next);
+    setRound((current) => current + 1);
+    window.scrollTo({ top: 0 });
+    // The place on display may not exist in the new files.
+    void navigate({ to: '/editor', search: {}, replace: true, resetScroll: false });
+    showToast(message, 'success');
+  };
+  const openNew = async () => {
+    if ((await pending.confirmOmission()) && (await mayDiscard())) replaceWith(blankTrial(defaultName), t('editor.newOpened'));
+  };
+  const openSample = async () => {
+    if (!(await pending.confirmOmission()) || !(await mayDiscard())) return;
+    let next: Trial;
+    try {
+      next = await sampleTrial(defaultName);
+    } catch {
+      showToast(t('editor.sampleFailed'), 'error');
+      return;
+    }
+    replaceWith(next, t('editor.sampleOpened'));
+  };
+  const openZip = async (file: File) => {
+    if (!(await pending.confirmOmission())) return;
     let files: BalancingFileMap;
     try {
       files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
@@ -210,24 +226,20 @@ export function TryPage(): React.JSX.Element {
       showToast(error instanceof Error ? error.message : String(error), 'error');
       return;
     }
+    // Checked first: nobody should give up their edits for files that cannot be opened.
     const { ruleset, diagnostics } = compileDraft(TRIAL_PROJECT, files);
     if (!ruleset) {
       setRejected({ name: file.name, diagnostics });
       window.scrollTo({ top: 0 });
       return;
     }
-    setRejected(null);
-    setRestored(false);
-    dismissNotice();
-    change(createTrial('zip', files));
-    setRound((current) => current + 1);
-    showToast(t('try.opened', { name: file.name }), 'success');
+    if (await mayDiscard()) replaceWith(createTrial('zip', files), t('editor.opened', { name: file.name }));
   };
 
   if (!trial || !draft) {
     return loadFailed ? (
       <Notice tone="error">
-        <p>{t('sandbox.demo.loadFailed')}</p>
+        <p>{t('editor.sampleFailed')}</p>
         <Button icon={RefreshCw} onClick={() => void startSample()}>
           {t('common.refresh')}
         </Button>
@@ -252,24 +264,40 @@ export function TryPage(): React.JSX.Element {
       pending={pending}
       onReset={async () => {
         const { origin, draft: current } = latest.current!;
-        if (!(await replaceFiles(t('try.resetConfirm', { count: current.steps.length }), t('try.reset')))) return;
+        const confirmed = await confirm({
+          title: t('editor.resetConfirm', { count: current.steps.length }),
+          body: t('studio.edit.discardNote'),
+          confirm: t('editor.reset'),
+          danger: true,
+        });
+        if (!confirmed) return;
         dismissNotice();
         change({ origin, draft: createDraft(current.base, current.revision) });
       }}
       onDownload={async () => (await pending.confirmOmission()) && download()}
-      onSave={async () => (await pending.confirmOmission()) && setSaving(true)}
+      onSave={async () => {
+        if (!(await pending.confirmOmission())) return;
+        // The login leaves the page, and must not come back to the sample instead of a new ruleset.
+        if (latest.current?.origin === 'blank') setStored(storeTrial(latest.current, { untouched: true }));
+        setSaving(true);
+      }}
     />
   );
   // Files kept from an earlier visit may not fit the game data of today. They can still be taken away.
   if (!preview || !startRuleset) {
     return (
       <div className="space-y-4">
-        <Panel title={t('try.heading')} icon={FilePenLine}>
-          <Notice tone="error" title={t('try.outdated')}>
-            <p>{t('try.outdatedNote')}</p>
-            <Button icon={RotateCcw} onClick={() => void restart()}>
-              {t('try.restart')}
-            </Button>
+        <Panel title={t('nav.editor')} icon={FilePenLine}>
+          <Notice tone="error" title={t('editor.outdated')}>
+            <p>{t('editor.outdatedNote')}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button icon={FilePlus2} title={t('editor.newNote')} onClick={() => void openNew()}>
+                {t('editor.new')}
+              </Button>
+              <Button icon={BookOpen} title={t('editor.sampleNote')} onClick={() => void openSample()}>
+                {t('editor.sample')}
+              </Button>
+            </div>
           </Notice>
           <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} />
         </Panel>
@@ -281,50 +309,37 @@ export function TryPage(): React.JSX.Element {
   return (
     <div className="space-y-4">
       {rejected && (
-        <Notice tone="error" title={t('try.rejected', { name: rejected.name })}>
-          <p>{t('try.rejectedNote')}</p>
+        <Notice tone="error" title={t('editor.rejected', { name: rejected.name })}>
+          <p>{t('editor.rejectedNote')}</p>
           <Diagnostics items={rejected.diagnostics} />
           <Button onClick={() => setRejected(null)}>{t('common.close')}</Button>
         </Notice>
       )}
-      <TrialGuide
-        key={round}
-        origin={trial.origin}
-        banned={sampleBanned}
-        restored={restored}
-        search={search}
-        onGo={(next) => {
-          go.open(next);
-          setGoal(next);
+      <LoadedPreview
+        input={{
+          project: { ...TRIAL_PROJECT, name },
+          preview,
+          search: { ...search, edit: 1 },
+          base: 'start',
+          comparison,
+          comparisonError: null,
+          gameLocale,
+          go,
+          editing,
+          trial: true,
         }}
-        onOpen={(file) => void open(file)}
-        onRestart={() => void restart()}
+        compareBases={['start']}
+        editBar={bar}
+        headerActions={<FileActions onNew={() => void openNew()} onSample={() => void openSample()} onOpen={(file) => void openZip(file)} />}
+        stored={stored}
+        loading={false}
+        onRefresh={() => undefined}
+        selection={selection}
+        onSelection={setSelection}
+        build={build}
+        onBuild={setBuild}
+        session={round}
       />
-      <div ref={editor} className="scroll-mt-24 sm:scroll-mt-16">
-        <LoadedPreview
-          input={{
-            project: { ...TRIAL_PROJECT, name },
-            preview,
-            search: { ...search, edit: 1 },
-            base: 'start',
-            comparison,
-            comparisonError: null,
-            gameLocale,
-            go,
-            editing,
-            trial: true,
-          }}
-          compareBases={['start']}
-          editBar={bar}
-          loading={false}
-          onRefresh={() => undefined}
-          selection={selection}
-          onSelection={setSelection}
-          build={build}
-          onBuild={setBuild}
-          session={round}
-        />
-      </div>
       {search.save === 1 && (
         <SaveTrialDialog
           trial={trial}

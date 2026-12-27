@@ -112,7 +112,7 @@ export function SourceError({ link = true }: { link?: boolean }): React.JSX.Elem
     <Notice tone="error" title={t(!sourceHealth ? 'workspace.sourceUnreadable' : editing ? 'studio.edit.invalid' : 'workspace.sourceInvalid')}>
       {sourceHealth && sourceSnapshot && (
         <p>
-          {t(trial ? 'try.invalidNote' : editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
+          {t(trial ? 'editor.invalidNote' : editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
             newest: sourceSnapshot.revision,
             count: sourceSnapshot.errorCount,
             shown: snapshot.revision,

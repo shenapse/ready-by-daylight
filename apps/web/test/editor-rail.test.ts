@@ -113,13 +113,13 @@ describe('the draft bar on a phone', () => {
     for (const [key, title] of [
       ['studio.edit.undo', `${text('studio.edit.undo')} – first`],
       ['studio.edit.redo', `${text('studio.edit.redo')} – second`],
-      ['try.reset', `${text('try.reset')}…`],
-      ['try.download', text('try.download')],
+      ['editor.reset', `${text('editor.reset')}…`],
+      ['editor.download', text('editor.download')],
     ] as const) {
       expect(bar).toContain(`title="${title}"`);
       expect(bar).toMatch(new RegExp(`<span class="max-sm:sr-only short:sr-only">${text(key).replace(/[.()]/g, '\\$&')}`));
     }
-    const warning = bar.match(new RegExp(`<p class="([^"]*)">${text('try.notStored').replace(/[.()]/g, '\\$&')}`))!;
+    const warning = bar.match(new RegExp(`<p class="([^"]*)">${text('editor.notStored').replace(/[.()]/g, '\\$&')}`))!;
     expect(warning[1]).not.toContain('hidden');
   });
 });

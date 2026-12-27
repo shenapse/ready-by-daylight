@@ -169,12 +169,23 @@ export function ZipButton({
   disabled?: boolean;
   onFile: (file: File) => void;
 }): React.JSX.Element {
-  const inputRef = React.useRef<HTMLInputElement>(null);
+  const { input, pick } = useZipPicker(label, onFile);
   return (
     <>
-      <Button tone={tone} icon={Icon} busy={busy} disabled={disabled} onClick={() => inputRef.current?.click()}>
+      <Button tone={tone} icon={Icon} busy={busy} disabled={disabled} onClick={pick}>
         {label}
       </Button>
+      {input}
+    </>
+  );
+}
+
+/** Lets anything open the file dialog for a `.zip`. The `input` has to stay on the page until the file is chosen. */
+export function useZipPicker(label: string, onFile: (file: File) => void): { input: React.JSX.Element; pick: () => void } {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  return {
+    pick: () => inputRef.current?.click(),
+    input: (
       <input
         ref={inputRef}
         type="file"
@@ -187,6 +198,6 @@ export function ZipButton({
           if (file) onFile(file);
         }}
       />
-    </>
-  );
+    ),
+  };
 }
