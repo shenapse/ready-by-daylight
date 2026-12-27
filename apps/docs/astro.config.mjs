@@ -52,6 +52,7 @@ export default defineConfig({
       },
       favicon: '/favicon.svg',
       social: [
+        { icon: 'discord', label: 'Discord', href: 'https://discord.gg/C6WepHbntZ' },
         { icon: 'github', label: 'GitHub', href: 'https://github.com/shenapse/ready-by-daylight' },
       ],
     }),

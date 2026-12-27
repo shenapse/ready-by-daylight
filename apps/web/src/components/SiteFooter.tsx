@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from '@tanstack/react-router';
 import { useI18n } from '../i18n';
-import { CONTACT_URL, docsUrl, REPOSITORY_URL } from '../lib/site';
+import { CONTACT_URL, docsUrl, ISSUES_URL, REPOSITORY_URL } from '../lib/site';
 
 const LINK = 'underline-offset-2 hover:text-slate-200 hover:underline';
 
@@ -27,6 +27,9 @@ export function SiteFooter({ inAuthoring = false }: { inAuthoring?: boolean }): 
           </Link>
           <a href={CONTACT_URL} target="_blank" rel="noopener noreferrer" className={LINK}>
             {t('footer.contact')}
+          </a>
+          <a href={ISSUES_URL} target="_blank" rel="noopener noreferrer" className={LINK}>
+            {t('footer.reportBug')}
           </a>
           <a href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer" className={LINK}>
             {t('footer.source')}
