@@ -3,7 +3,7 @@ title: "Authoring with LLMs & MCP"
 description: "How LLM agents and human organizers edit Ready by Daylight rulesets using Remote MCP, local MCP, and the site's machine-readable docs and JSON Schemas."
 ---
 
-Ready by Daylight is designed to be authored collaboratively with LLM agents (Claude, Claude Code, Cursor, Codex, and other MCP clients) while keeping human review and publication safety strictly enforced.
+Ready by Daylight is designed to be authored collaboratively with LLM agents (Claude, ChatGPT, Codex, Gemini, and other MCP clients) while keeping human review and publication safety strictly enforced.
 
 ---
 
@@ -26,7 +26,7 @@ Every page on this documentation site is published in LLM-friendly formats along
 
 Remote MCP connects your agent directly to a hosted project at `https://<your-site>/api/mcp` over MCP Streamable HTTP.
 
-#### Option A: OAuth 2.1 (Claude, Claude Desktop, Claude Code, Cursor)
+#### Option A: OAuth 2.1 (Claude, ChatGPT, Codex, Gemini)
 
 - **claude.ai / Claude Desktop:** Settings → Connectors → *Add custom connector* → paste `https://<your-site>/api/mcp`.
 - **Claude Code:**
@@ -34,6 +34,17 @@ Remote MCP connects your agent directly to a hosted project at `https://<your-si
   claude mcp add --transport http ready-by-daylight https://<your-site>/api/mcp
   ```
   Then run `/mcp` to complete Discord sign-in and consent.
+- **ChatGPT (web):** on [chatgpt.com/plugins](https://chatgpt.com/plugins), select + → *Add custom MCP server*, paste `https://<your-site>/api/mcp`, choose *OAuth*, then create and install the plugin. Availability depends on your plan and workspace settings.
+- **Codex:**
+  ```bash
+  codex mcp add ready-by-daylight --url https://<your-site>/api/mcp
+  codex mcp login ready-by-daylight
+  ```
+- **Gemini (Antigravity CLI):**
+  ```bash
+  agy mcp add ready-by-daylight https://<your-site>/api/mcp
+  ```
+  Then start `agy` and authenticate from `/mcp`.
 - **JSON-configured clients:**
   ```json
   {
@@ -53,9 +64,19 @@ On the consent page, choose the target project, `edit` or `read` access, and a l
 For clients without OAuth support, open your project on <a href="/workspace">Projects</a> → **Remote MCP** tab, create a token (`read` or `edit`, 1–90 days), and pass it as a Bearer header:
 
 ```bash
+# Claude Code
 claude mcp add --transport http rbd-my-league https://<your-site>/api/mcp \
   --header "Authorization: Bearer rbd_mcp_..."
+
+# Codex
+export RBD_MCP_TOKEN="rbd_mcp_..."
+codex mcp add rbd-my-league --url https://<your-site>/api/mcp --bearer-token-env-var RBD_MCP_TOKEN
+
+# Gemini (Antigravity CLI)
+agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<your-site>/api/mcp
 ```
+
+ChatGPT does not accept bearer tokens; connect it with OAuth.
 
 > **Note:** While a project is managed by GitHub App Sync, Remote MCP is automatically **read-only** regardless of token scope.
 

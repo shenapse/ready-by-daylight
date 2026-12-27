@@ -13,6 +13,8 @@ import { Notice } from './ui';
 export function remoteMcpOAuthSetup(endpoint: string, serverName: string) {
   return {
     claudeCode: `claude mcp add --transport http ${serverName} ${endpoint}`,
+    codex: `codex mcp add ${serverName} --url ${endpoint}\ncodex mcp login ${serverName}`,
+    antigravity: `agy mcp add ${serverName} ${endpoint}`,
   };
 }
 
@@ -20,6 +22,8 @@ export function remoteMcpOAuthSetup(endpoint: string, serverName: string) {
 export function remoteMcpSetup(endpoint: string, token: string, serverName: string) {
   return {
     claudeCode: `claude mcp add --transport http ${serverName} ${endpoint} \\\n  --header "Authorization: Bearer ${token}"`,
+    codex: `export RBD_MCP_TOKEN="${token}"\ncodex mcp add ${serverName} --url ${endpoint} --bearer-token-env-var RBD_MCP_TOKEN`,
+    antigravity: `agy mcp add --header "Authorization: Bearer ${token}" ${serverName} ${endpoint}`,
     json: JSON.stringify(
       { mcpServers: { [serverName]: { type: 'http', url: endpoint, headers: { Authorization: `Bearer ${token}` } } } },
       null,
@@ -115,9 +119,14 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
           <ol className="list-decimal space-y-1 pl-5 text-xs leading-relaxed text-slate-300">
             <li>{t('organizer.mcp.oauthStepClaudeAi')}</li>
             <li>{t('organizer.mcp.oauthStepClaudeCode')}</li>
+            <li>{t('organizer.mcp.oauthStepChatGpt')}</li>
+            <li>{t('organizer.mcp.oauthStepCodex')}</li>
+            <li>{t('organizer.mcp.oauthStepGemini')}</li>
             <li>{t('organizer.mcp.oauthStepConsent')}</li>
           </ol>
           <CodeBlock title="Claude Code" code={oauthSetup.claudeCode} />
+          <CodeBlock title="Codex CLI" code={oauthSetup.codex} />
+          <CodeBlock title="Antigravity CLI (Gemini)" code={oauthSetup.antigravity} />
         </section>
       )}
 
@@ -181,6 +190,8 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
           <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3">
             <p className="text-xs font-semibold text-amber-100">{t('organizer.mcp.shownOnce')}</p>
             <CodeBlock title="Claude Code" code={setup.claudeCode} />
+            <CodeBlock title="Codex CLI" code={setup.codex} />
+            <CodeBlock title="Antigravity CLI (Gemini)" code={setup.antigravity} />
             <CodeBlock title={t('organizer.mcp.jsonConfig')} code={setup.json} />
             <button
               type="button"

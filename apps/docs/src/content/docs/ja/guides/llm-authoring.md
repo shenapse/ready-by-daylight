@@ -3,7 +3,7 @@ title: "LLM・MCP を使ったルール編集"
 description: "リモート MCP・ローカル MCP・機械可読ドキュメント・JSON Schema を活用して、LLM エージェントと安全にルールセットを共同編集する方法を解説します。"
 ---
 
-Ready by Daylight は、Claude・Claude Code・Cursor・Codex などの MCP 対応 LLM エージェントと共同でルールを編集できるよう設計されています。一方で、最終的な差分確認と公開は必ず人間が行う安全設計になっています。
+Ready by Daylight は、Claude・ChatGPT・Codex・Gemini などの MCP 対応 LLM エージェントと共同でルールを編集できるよう設計されています。一方で、最終的な差分確認と公開は必ず人間が行う安全設計になっています。
 
 ---
 
@@ -26,7 +26,7 @@ Ready by Daylight は、Claude・Claude Code・Cursor・Codex などの MCP 対�
 
 リモート MCP を使うと、MCP Streamable HTTP 経由でエージェントをクラウド上のプロジェクト（`https://<サイト>/api/mcp`）へ直接接続できます。
 
-#### 方法 A：OAuth 2.1（Claude・Claude Desktop・Claude Code・Cursor）
+#### 方法 A：OAuth 2.1（Claude・ChatGPT・Codex・Gemini）
 
 - **claude.ai / Claude Desktop：** 設定 → コネクタ → *カスタムコネクタを追加* → `https://<サイト>/api/mcp` を貼り付けます。
 - **Claude Code：**
@@ -34,6 +34,17 @@ Ready by Daylight は、Claude・Claude Code・Cursor・Codex などの MCP 対�
   claude mcp add --transport http ready-by-daylight https://<サイト>/api/mcp
   ```
   続いて `/mcp` を実行し、ブラウザで Discord ログインと承認を完了します。
+- **ChatGPT（Web）：** [chatgpt.com/plugins](https://chatgpt.com/plugins) の「+」→ *Add custom MCP server* で `https://<サイト>/api/mcp` を貼り付け、認証は *OAuth* を選んで、プラグインを作成・インストールします。利用可否はプランとワークスペースの設定によります。
+- **Codex：**
+  ```bash
+  codex mcp add ready-by-daylight --url https://<サイト>/api/mcp
+  codex mcp login ready-by-daylight
+  ```
+- **Gemini（Antigravity CLI）：**
+  ```bash
+  agy mcp add ready-by-daylight https://<サイト>/api/mcp
+  ```
+  `agy` を起動して `/mcp` から認証します。
 - **JSON 設定を使うクライアント：**
   ```json
   {
@@ -53,9 +64,19 @@ Ready by Daylight は、Claude・Claude Code・Cursor・Codex などの MCP 対�
 OAuth でサインインできないクライアントの場合は、<a href="/workspace">プロジェクト</a> → **リモート MCP** タブでトークン（`read` または `edit`、1〜90 日）を作成し、Bearer ヘッダーで渡します。
 
 ```bash
+# Claude Code
 claude mcp add --transport http rbd-my-league https://<サイト>/api/mcp \
   --header "Authorization: Bearer rbd_mcp_..."
+
+# Codex
+export RBD_MCP_TOKEN="rbd_mcp_..."
+codex mcp add rbd-my-league --url https://<サイト>/api/mcp --bearer-token-env-var RBD_MCP_TOKEN
+
+# Gemini (Antigravity CLI)
+agy mcp add --header "Authorization: Bearer rbd_mcp_..." rbd-my-league https://<サイト>/api/mcp
 ```
+
+ChatGPT は Bearer トークンに対応していないため、OAuth で接続してください。
 
 > **注意：** GitHub App 連携で管理中のプロジェクトでは、トークン権限にかかわらずリモート MCP は自動的に**読み取り専用**になります。
 

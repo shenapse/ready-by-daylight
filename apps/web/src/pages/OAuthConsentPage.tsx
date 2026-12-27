@@ -28,7 +28,7 @@ function readSearch(): { request: string | null; error: string | null } {
 }
 
 /**
- * Remote MCP consent: an app (claude.ai, Claude Code, Cursor…) asks to connect. The logged-in person
+ * Remote MCP consent: an app (claude.ai, Claude Code, ChatGPT…) asks to connect. The logged-in person
  * chooses one project and the access to grant, sees where the browser goes
  * back to, and approves or declines. Nothing here can publish.
  */
