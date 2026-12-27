@@ -8,7 +8,7 @@
 
 - **Desktop & Mobile Comfort:** Responsive high-density desktop grids paired with thumb-friendly mobile bottom-sheet slot pickers and `<1ms` live build validation.
 - **Multi-Language UI & Official DbD Locales:** Ships English (`en`) and Japanese (`ja`) UI out of the box with 14 official DbD game-entity locale overlays (`en`, `ja`, `ko`, `fr`, `de`, `es`, `pt-BR`, `ru`, `pl`, `zh-Hans`, `zh-Hant`, `it`, `tr`, `th`) and a 1-file PR surface for new translations.
-- **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Solo Killer**, **Solo Survivor**, and **Survivor Squad** builds, embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
+- **Lossless Build Sheet PNGs (`@rbd/sheet`):** Client-side Canvas 2D infographic cards for **Killer** builds and **Survivor** builds of 1 to 4 players, carrying the service's logo and address and embedding compressed build metadata inside a standard **PNG `iTXt` chunk (`rbd:build.v1`)** so dropping any Build Sheet PNG back onto the site restores the editable build.
 - **Human-Readable Multi-File YAML Balancing (`@rbd/core`):** One file per semantic scope, with killer groups that may overlap (`manifest.yaml`, `pool.yaml`, `general.yaml`, `groups/assignment.yaml`, `groups/<group>.yaml`, `killers/<killer>.yaml`, `changelog/*.md`) with comment-preserving YAML CST mutations and legacy *Balanced by Daylight* JSON import.
 - **Remote MCP for LLM Editing (`@rbd/mcp` + `@rbd/api`):** The standard way to edit balancing in natural language. claude.ai, Claude Code, ChatGPT, Codex, Gemini or any MCP client connects to `https://ready-by-daylight.shena47.workers.dev/api/mcp` (Streamable HTTP) — signing in with OAuth 2.1 (the MCP authorization spec: PKCE, consent on the site) or with a token from the project page — and edits one **project** on the server with comment-preserving tools. Tokens (`read` or `edit`) are bound to one project, expire, and stop working when their owner loses access. MCP never publishes: a person reviews the project and publishes it on the website.
 - **Projects:** Personal and organization workspaces that keep a ruleset's files apart from what is published. Edit rules on the website, upload, connect an agent or GitHub, preview, compare, share a seven-day preview link, and publish temporary events (personal) or the organization's ruleset. See [Projects](docs/projects.md).
@@ -147,7 +147,7 @@ It also merges into the files kept here (`--dry-run` shows what would change):
 
 Icons are written to `apps/web/public/game-icons/`, which the web app and the Build Sheets load them from. Sync them before `pnpm build` to include them. Survivors, maps and event-only entities are skipped. The production site uses the game's icons, so a deployment without them is refused (below).
 
-The sync also copies each Killer's full-body portrait to `killers/portrait/`, cropping its transparent margins. Build Sheets show it left of the build: beside a Solo Killer build, or beside a Solo Survivor or Survivor Squad build that names the Killer faced. Without the portrait, the sheet keeps its plain layout.
+The sync also copies each Killer's full-body portrait to `killers/portrait/`, cropping its transparent margins. Build Sheets show it left of the build: beside a Killer build, or beside a Survivor build that names the Killer faced. Without the portrait, the sheet keeps its plain layout.
 
 ---
 

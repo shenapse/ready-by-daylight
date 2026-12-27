@@ -23,6 +23,7 @@ export {
 export {
   SHEET_WIDTH,
   SERVICE_NAME,
+  SERVICE_HOST,
   SHEET_DISPLAY_RANGES,
   DEFAULT_SHEET_DISPLAY,
   normalizeSheetDisplay,

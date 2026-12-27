@@ -102,7 +102,7 @@ ChatGPT は Bearer トークンに対応していないため、OAuth で接続�
 | `workspace_validate` | ファイル・行・列・修正候補付きの全コンパイラエラー／警告を取得。 |
 | `read_workspace_file` | 単一ファイルの生テキスト（コメント含む）を読み取り。 |
 | `explain_killer_rules` | 指定キラーの実効ルール全体（状態、グループ、マップ、メモ、チーム制限、コンボ禁止、例外で解除されたコンボ禁止（`comboBans.exempt`）、許可／禁止項目）と各チェックの適用根拠を取得。 |
-| `check_build` | `solo_killer`、`solo_survivor`、`survivor_squad`、`full_squad` のビルドを現在のワークスペースに対して検証。 |
+| `check_build` | `solo_killer`、`solo_survivor`、`survivor_squad`、`full_squad` のビルドを現在のワークスペースに対して検証。サバイバー1人の場合、`solo_survivor` はチームの必須条件を表示されていない味方が満たせるものとして扱い、1人だけの `survivor_squad` はすべて1人で満たす必要がある。 |
 | `diff_workspace` | 基準版（団体プロジェクトでは公開版＋ホットフィックス）との実効差分を集計。**新たに許可される項目**と緩和される制限を先頭に出力。 |
 | `export_rulebook` | 指定言語で `discord_markdown` または `plain_text` 形式のルールブックを生成。 |
 

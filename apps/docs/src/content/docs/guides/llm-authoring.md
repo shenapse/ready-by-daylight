@@ -102,7 +102,7 @@ Both Remote MCP and local MCP expose the exact same tools and resources from `@r
 | `workspace_validate` | Full list of compiler errors and warnings with file, line, column, and suggested fixes. |
 | `read_workspace_file` | Read the raw text (including comments) of a single workspace file. |
 | `explain_killer_rules` | Full effective rules for one killer (status, groups, maps, notes, team limits, combo bans, combo bans lifted by an exception (`comboBans.exempt`), allowed/banned entries) with every applicable check and provenance reason. |
-| `check_build` | Validate a `solo_killer`, `solo_survivor`, `survivor_squad`, or `full_squad` build against the current workspace. |
+| `check_build` | Validate a `solo_killer`, `solo_survivor`, `survivor_squad`, or `full_squad` build against the current workspace. For one Survivor, `solo_survivor` lets unseen teammates meet team requirements; a `survivor_squad` of one must meet them alone. |
 | `diff_workspace` | Summarize all effective changes since the baseline (for org projects: live version + hotfix), highlighting **newly allowed** content and relaxed restrictions first. |
 | `export_rulebook` | Render the ruleset as `discord_markdown` or `plain_text` in a chosen locale. |
 

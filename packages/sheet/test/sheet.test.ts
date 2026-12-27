@@ -9,6 +9,7 @@ import {
   PngCodecError,
   SHEET_METADATA_KEYWORD,
   SHEET_DISPLAY_RANGES,
+  SERVICE_HOST,
   SHEET_WIDTH,
   type SlotVisualLayout,
   buildSlotMonogram,
@@ -517,6 +518,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
         ...slots.map((slot) => slot.monogram),
         '2026-12-19 14:30 UTC',
         'Drop this PNG onto the site to import & edit',
+        SERVICE_HOST,
         'Ready by Daylight',
       ].sort(),
     );
@@ -538,8 +540,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       locale,
       build: { mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors: [] },
     }, { display: { showPerkNames: true, showEquipmentNames: true } });
-    // The last two are the footer.
-    expect(texts.slice(0, -2)).toEqual(['Ready by Daylight']);
+    // The last three are the footer.
+    expect(texts.slice(0, -3)).toEqual(['Ready by Daylight']);
   });
 
   it('keeps the balancing name at the top right when there are violations', () => {
@@ -556,7 +558,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const layout = renderBuildSheetToContext(ctx, payload, { validation });
 
     const { bounds } = layout.header;
-    const balancing = ctx.texts.find(({ x }) => x === bounds.x + bounds.width)!;
+    const balancing = ctx.texts.find(({ x, y }) => x === bounds.x + bounds.width && y < bounds.y + bounds.height)!;
     expect(balancing.text).toBe('DbD Competitive League / Season 12 Main @ v1.4.2');
     expect(layout.rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
     expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(2);
@@ -579,9 +581,56 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const title = ctx.texts.find(({ text }) => text.startsWith('Long title'))!;
     const balancing = ctx.texts.find(({ text }) => text.startsWith('Very Long'))!;
     const service = ctx.texts.find(({ text }) => text === 'Ready by Daylight')!;
-    expect(service.x).toBe(SHEET_WIDTH / 2);
-    expect(title.x + widthOf(title)).toBeLessThan(service.x - widthOf(service) / 2);
-    expect(service.x + widthOf(service) / 2).toBeLessThan(balancing.x - widthOf(balancing));
+    // The mark sits left of the name, and both are centered together.
+    const brandRight = service.x + widthOf(service);
+    const brandLeft = SHEET_WIDTH - brandRight;
+    expect(service.x - brandLeft).toBeGreaterThan(30);
+    expect(title.x + widthOf(title)).toBeLessThan(brandLeft);
+    expect(brandRight).toBeLessThan(balancing.x - widthOf(balancing));
+  });
+
+  it("draws the brand's mark in the header of every sheet", () => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+      const strokes: unknown[] = [];
+      const ctx = new MockCanvas2DContext();
+      ctx.stroke = () => void strokes.push(ctx.strokeStyle);
+      renderBuildSheetToContext(ctx, payload);
+      expect(strokes.filter((color) => color === '#0d4a73' || color === '#ffd447')).toEqual(['#0d4a73', '#ffd447']);
+    }
+  });
+
+  it('shows the address of the site on every sheet, and shortens the import hint before it', () => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+      const ctx = new MockCanvas2DContext();
+      const layout = renderBuildSheetToContext(ctx, payload);
+      const widthOf = (entry: (typeof ctx.texts)[number]) => {
+        ctx.font = entry.font;
+        return ctx.measureText(entry.text).width;
+      };
+      const host = ctx.texts.find(({ text }) => text === SERVICE_HOST)!;
+      const hint = ctx.texts.find(({ text }) => /Drop this PNG|このPNG/.test(text))!;
+      const { bounds } = layout.footer;
+      expect(host.x).toBe(bounds.x + bounds.width);
+      expect(hint.x).toBeLessThan(host.x - widthOf(host));
+      expect(drawnTexts(payload, { display: { showImportHint: false } })).toContain(SERVICE_HOST);
+    }
+  });
+
+  it('tells a single build of a larger team from a whole team of one', () => {
+    if (SOLO_SURVIVOR_PAYLOAD.build.mode !== 'solo_survivor') throw new Error('Expected solo_survivor fixture');
+    const { survivor } = SOLO_SURVIVOR_PAYLOAD.build;
+    // Without an opponent there is no portrait either.
+    const personal: BuildSheetMetadataPayload = { ...SOLO_SURVIVOR_PAYLOAD, build: { mode: 'solo_survivor', survivor } };
+    const team: BuildSheetMetadataPayload = { ...SOLO_SURVIVOR_PAYLOAD, build: { mode: 'survivor_squad', survivors: [survivor] } };
+    for (const locale of ['en', 'ja']) {
+      const { personalCheck, teamOfOne } = getSheetStrings(locale);
+      expect(drawnTexts({ ...personal, locale })).toContain(personalCheck);
+      expect(drawnTexts({ ...team, locale })).toContain(teamOfOne);
+      expect(drawnTexts({ ...team, locale })).not.toContain(personalCheck);
+    }
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+      expect(computeBuildSheetLayout(payload).header.checkLabel).toBe('');
+    }
   });
 
   it('shows perk names and equipment names independently', () => {

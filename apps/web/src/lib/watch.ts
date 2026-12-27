@@ -4,6 +4,7 @@ import type { BuildSheetMetadataPayload } from '@rbd/sheet';
 import {
   type Roster,
   createInitialBuild,
+  getSoleCheck,
   matchesSlotRef,
   normalizeBuild,
   switchBuildMode,
@@ -338,6 +339,15 @@ export function watchFixState(input: {
   if (input.dirty) return input.violationCount > 0 ? 'dirty_broken' : 'dirty_valid';
   if (input.saved) return input.violationCount > 0 ? 'saved_broken' : 'saved';
   return input.violationCount > 0 ? 'broken' : 'valid';
+}
+
+/**
+ * Why a sheet cannot replace the loadout of a watched build, which keeps its mode. Null if it can.
+ * `team_of_one` is the one that the Crafter can turn into the watched, personal build.
+ */
+export function sheetMismatch(sheet: BuildLoadout, watchedMode: BuildMode): 'mode' | 'team_of_one' | null {
+  if (sheet.mode === watchedMode) return null;
+  return watchedMode === 'solo_survivor' && getSoleCheck(sheet) === 'team' ? 'team_of_one' : 'mode';
 }
 
 // ---------------------------------------------------------------------------
