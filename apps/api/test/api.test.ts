@@ -1797,9 +1797,15 @@ describe('dev seed', () => {
       ['Fog Squad', 'active', 3, 1],
       ['Friday updates', 'active', 0, 0],
       ['Last week', 'target_unavailable', 1, 0],
+      ['Gallery showcase', 'active', 12, 2],
     ]);
-    expect(await watched(organizer)).toEqual([['Recommended builds', 'active', 2, 0]]);
-    expect((await watched(await login('collaborator'))).map(([name]: Json) => name)).toEqual(['Fog Squad', 'Recommended builds']);
+    expect(await watched(organizer)).toEqual([
+      ['Recommended builds', 'active', 2, 0],
+      ['Starter builds', 'active', 3, 1],
+    ]);
+    expect((await watched(await login('collaborator'))).map(([name]: Json) => name)).toEqual([
+      'Fog Squad', 'Recommended builds', 'Starter builds',
+    ]);
     const team = await player.get('/api/watch/lists/dev-watch-team');
     expect(team).toMatchObject({ members: [{}, {}], invites: [{}], tokens: [{}] });
     // A check must never call the made-up address of its webhook.
@@ -1808,6 +1814,16 @@ describe('dev seed', () => {
     expect(team.builds.flatMap((b: Json) => b.violations.map((v: Json) => v.code)).sort()).toEqual([
       'item_type_cap_exceeded', 'perk_repetition_exceeded',
     ]);
+
+    // The galleries have fixed addresses, and only content that exists.
+    for (const [id, sheets] of [['dev-showcase', 11], ['dev-anonymous', 3]] as const) {
+      const gallery = await client.get(`/api/public/galleries/${id}`);
+      expect(gallery.sheets).toHaveLength(sheets);
+      const codes = gallery.sheets.flatMap((s: Json) => s.violations.map((v: Json) => v.code));
+      expect([...new Set(codes)].sort()).toEqual(
+        id === 'dev-showcase' ? ['item_type_cap_exceeded', 'perk_repetition_exceeded'] : ['item_type_cap_exceeded'],
+      );
+    }
 
     // Seeding again brings back only what is gone.
     const cup = personal.projects.find((p: Json) => p.slug === 'weekend-cup');
