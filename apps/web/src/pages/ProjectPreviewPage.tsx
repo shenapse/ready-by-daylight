@@ -374,11 +374,11 @@ export interface LoadedPreviewProps {
 
 /**
  * `--editor-top` and `--editor-bottom` are what stays in view above and below the content: the site's header with
- * the rail of the editor, and the bar of the draft with the site's navigation. Without the rail, the page
+ * the rail of the editor, and the bar of the draft. The page itself allows for the site's navigation. Without the rail, the page
  * itself scrolls to right below the site's header.
  */
 const EDITOR_CLASS =
-  'scroll-mt-24 space-y-4 [--editor-bottom:calc(9rem+env(safe-area-inset-bottom))] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
+  'scroll-mt-24 space-y-4 [--editor-bottom:4.75rem] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
 
 /** The page once everything it shows has arrived. */
 export function LoadedPreview({ input, compareBases, editBar, headerActions, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {

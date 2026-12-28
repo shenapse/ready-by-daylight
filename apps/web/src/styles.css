@@ -15,6 +15,13 @@
     min-height: 100%;
     background-color: #090b10;
   }
+
+  /* What takes the focus or is scrolled to stays above the site's navigation on phones and tablets. */
+  @media (width < 64rem) {
+    html:has(.bottom-nav) {
+      scroll-padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+    }
+  }
 }
 
 /* Custom tactical scrollbars */
