@@ -58,28 +58,29 @@ describe('the Builds tab', () => {
       }),
     );
 
-  it('names the side in the heading if there is only one', () => {
+  it('names the Killer alone in a heading, also with one side only', () => {
     const html = render([...BUILDS, watched('Second', killer('the_trapper'))]);
-    expect(headings(html, 'h2')).toEqual([`The Nurse(2)${text('gallery.count.folded', { count: 1 })}`, 'Playing The Trapper(2)']);
+    expect(headings(html, 'h2')).toEqual([`The Nurse(2)${text('gallery.count.folded', { count: 1 })}`, 'The Trapper(2)']);
     // The cards follow right below it, without a level in between.
-    expect(headings(html, 'h3')).toEqual(['Playing The Nurse(1)', 'Against The Nurse(1)', 'Alone', 'Second']);
+    expect(headings(html, 'h3')).toEqual(['Killer(1)', 'Survivor(1)', 'Alone', 'Second']);
   });
 
-  it('says on a card without a heading whether the Killer is played or faced', () => {
+  it('names the Killer on a card without a heading, and not the side', () => {
     const html = render([watched('One', killer('the_trapper')), watched('Two', solo('the_nurse')), watched('Three', solo(null))]);
     expect(count(html, 'gallery-sheets-alone')).toBe(1);
     expect(html).not.toContain('sticky');
     // By the name of the Killer, as everywhere.
     expect(headings(html, 'h2')).toEqual(['Two', 'One', 'Three']);
-    for (const words of ['Against The Nurse', 'Playing The Trapper', text('gallery.commonRules')]) expect(html).toContain(`>${words}<`);
+    for (const words of ['The Nurse', 'The Trapper', text('gallery.commonRules')]) expect(html).toContain(`>${words}<`);
+    expect(html).not.toMatch(/Against|Playing/);
   });
 
   it('gives a heading to Killers with several builds only', () => {
     expect(headings(render(), 'h2')).toEqual([`The Nurse(2)${text('gallery.count.folded', { count: 1 })}`, 'Alone']);
-    expect(headings(render(), 'h3')).toEqual(['Playing The Nurse(1)', 'Against The Nurse(1)']);
+    expect(headings(render(), 'h3')).toEqual(['Killer(1)', 'Survivor(1)']);
     expect(headings(render(), 'h4')).toEqual(['Playing', 'Against']);
     // The filter leaves one of two, which keeps its heading. That all are broken goes without saying there.
-    expect(headings(render(BUILDS, true), 'h2')).toEqual(['Against The Nurse(1)']);
+    expect(headings(render(BUILDS, true), 'h2')).toEqual(['The Nurse(1)']);
   });
 
   it('shows all the reasons, with the filter and without', () => {

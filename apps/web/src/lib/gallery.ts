@@ -206,7 +206,13 @@ export function takeGroups<T extends HasBuild>(groups: readonly SheetGroup<T>[],
   return taken;
 }
 
-/** "Playing" or "Against" and the Killer, which tells the side too. */
+/** What a heading or a card calls its builds. The side is left out, because the builds show it. */
+export function headingName(t: Translate, { kind, killer }: Pick<SheetSection, 'kind' | 'killer'>, gameLocale: string): string {
+  if (kind === 'full_squad') return t('watch.build.mode.full_squad');
+  return killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale);
+}
+
+/** "Playing" or "Against" and the Killer, for a sentence that has to tell the side. */
 export function matchupName(t: Translate, { kind, killer }: Pick<SheetSection, 'kind' | 'killer'>, gameLocale: string): string {
   if (kind === 'full_squad') return t('watch.build.mode.full_squad');
   return killer === NO_KILLER ? t('gallery.commonRules') : t(`gallery.section.${kind}`, { killer: killerName(killer, gameLocale) });

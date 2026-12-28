@@ -9,7 +9,7 @@ import {
 import type { AnyRuleset, RuleCategory } from '@rbd/core';
 import { Ban, Check, EyeOff, Search, Trash2, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getEntityRuleStatus, rarityBadgeClass, rarityBorderClass } from '../lib/buildState';
+import { getEntityRuleStatus, rarityBadgeClass } from '../lib/buildState';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { groupByItemType, ITEM_TYPE_ICON_SLUGS, sortPickerItems } from '../lib/entityOrder';
 import { useEntityView } from '../lib/entityView';
@@ -280,7 +280,7 @@ function PickerList({
     const box = `rounded-xl border outline-offset-4 transition-colors ${
       isRestricted
         ? 'border-rose-900/70 bg-rose-950/25 hover:border-rose-500/60'
-        : `${rarityBorderClass(item.rarity)} ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
+        : `border-slate-700/80 ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
     } ${isRestricted && !isOwn && !teammates ? 'opacity-75 hover:opacity-100' : ''} ${
       isOwn ? 'picker-equipped' : ''
     } ${teammates ? 'picker-teammate' : ''}`;

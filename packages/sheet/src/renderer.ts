@@ -136,8 +136,8 @@ const INK = {
 /** Daylight from above: the site's sky, with sunlight at its core. As `r, g, b`. */
 const DAYLIGHT = { sky: '56, 148, 214', sun: '255, 212, 71' } as const;
 
-/** As `r, g, b`, for tints. */
-const ROLE_COLORS = {
+/** The sides' colors, `rgb` as `r, g, b` for tints. Build Watch and Build Gallery use them too. */
+export const ROLE_COLORS = {
   killer: { solid: '#c81e2f', rgb: '200, 30, 47', light: '#f87171' },
   survivor: { solid: '#38bdf8', rgb: '56, 189, 248', light: '#7dd3fc' },
 } as const;

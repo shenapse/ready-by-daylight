@@ -1,8 +1,10 @@
 import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
+import { ROLE_COLORS, SLOT_GAP_RATIOS, SLOT_SIZE_RATIOS } from '@rbd/sheet';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { BuildOverview, nextStop, type Stop } from '../src/components/BuildOverview.js';
+import { SheetGrid } from '../src/components/SheetGrid.js';
 import { ViolationList } from '../src/components/ViolationList.js';
 import { GallerySheetCard } from '../src/components/gallery/GallerySheetCard.js';
 import { WatchBuildCard } from '../src/components/watch/WatchBuildCard.js';
@@ -46,10 +48,11 @@ const SLOT = /[" ]build-slot /g;
 const slots = (html: string) => html.match(SLOT)?.length ?? 0;
 
 describe('the Killer of a build', () => {
-  it('is an opponent for Survivors, and not in a Killer build', () => {
-    const words = (kind: string) => `>${text(`gallery.section.${kind}`, { killer: 'The Nurse' })}<`;
-    expect(render(team())).toContain(words('survivor'));
-    expect(render(nurse)).toContain(words('killer'));
+  it('is named alone, because the build shows the side', () => {
+    for (const build of [team(), nurse]) {
+      expect(render(build)).toContain('>The Nurse<');
+      expect(render(build)).not.toMatch(/Against|Playing/);
+    }
   });
 
   it('gives way to the common rules if none is named', () => {
@@ -66,10 +69,31 @@ describe('the slots', () => {
     expect(slots(render(nurse))).toBe(7);
   });
 
-  it('are smaller for add-ons only, of both sides and in both views', () => {
+  it('have no frame, whatever the rarity', () => {
+    const equipped: BuildLoadout = {
+      mode: 'solo_survivor',
+      againstKillerSlug: null,
+      survivor: { ...survivor(['bond']), item: 'commodious_toolbox', addons: ['wire_spool'] },
+    };
+    for (const view of ['icons', 'detailed'] as const) expect(render(equipped, [], view)).not.toMatch(/class="[^"]*build-slot [^"]*\b(border|bg)-/);
+  });
+
+  it('show the outline over an icon only for a violation, and never a plus', () => {
+    const outlines = (html: string) => count(html, 'viewBox="0 0 100 100"');
+    expect(outlines(render(nurse))).toBe(6);
+    const broken = render(nurse, [violation({ role: 'killer', slotType: 'perk', slotIndex: 0 })]);
+    expect(outlines(broken)).toBe(7);
+    // The icon stays visible below it.
+    expect(count(broken, 'stroke-rose-500 fill-none')).toBe(1);
+    expect(broken).not.toContain('lucide-plus');
+    expect(broken).not.toContain('group-hover');
+  });
+
+  it('have the size of their kind, on both sides and in both views', () => {
     const addons = (html: string) => count(html, 'build-slot-addon');
     expect(addons(render(team()))).toBe(4 * 2);
     expect(addons(render(nurse))).toBe(2);
+    expect([count(render(team()), 'build-slot-item'), count(render(nurse), 'build-slot-item')]).toEqual([4, 0]);
     const equipped: BuildLoadout = {
       mode: 'solo_survivor',
       againstKillerSlug: null,
@@ -118,6 +142,20 @@ describe('the slots', () => {
     expect(slots(html)).toBe(7 + 2 * 8);
     expect(html).toContain(`>${text('watch.build.mode.full_squad')}<`);
     expect(html).toContain('>The Nurse<');
+    expect(count(html, 'build-player-killer')).toBe(1);
+  });
+});
+
+describe('the grid of cards', () => {
+  it('takes the sizes of the slots, the gaps between them and the colors of the sides from the Build Sheet', () => {
+    const html = page(createElement(SheetGrid, { kind: 'killer', children: null }));
+    for (const [name, ratio] of Object.entries(SLOT_SIZE_RATIOS)) expect(html).toContain(`--${name}-ratio:${ratio}`);
+    for (const role of ['killer', 'survivor'] as const) {
+      expect(html).toContain(`--${role}-color:${ROLE_COLORS[role].solid}`);
+      for (const [name, ratio] of Object.entries(SLOT_GAP_RATIOS[role])) {
+        expect(html).toContain(`--${role}-gap-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}:${ratio}`);
+      }
+    }
   });
 });
 
@@ -194,7 +232,7 @@ describe('violations', () => {
     const related = violation(perk(0, 0), { relatedSlotRefs: [perk(0, 0), perk(1, 0), perk(2, 3)] });
     for (const view of ['icons', 'detailed'] as const) {
       const html = render(team(), [related], view);
-      expect(count(html, 'ring-rose-500')).toBe(3);
+      expect(count(html, 'stroke-rose-500')).toBe(3);
       expect(count(html, 'lucide-triangle-alert')).toBe(3);
     }
     // The empty slot has a reason to tell now.
@@ -219,7 +257,7 @@ describe('violations', () => {
     expect(below(team(), [violation(perk(0, 0))])).not.toContain('build-killer');
     const marked = below(team(), [violation({ role: 'killer', slotType: 'character' })]);
     expect(marked).toMatch(/<button[^>]*build-face[^"]*ring-rose-500(?:(?!<\/button>).)*Not allowed here/s);
-    expect(marked).toContain('>Against The Nurse<');
+    expect(marked).toContain('>The Nurse<');
   });
 
   it('about something missing are on the player, not on the face', () => {

@@ -269,19 +269,53 @@
     line-height: 1.35;
   }
 
-  /* A build to read, in Build Watch and Build Gallery. A card is never narrower than one row
-     of slots with perks of 3rem needs, unless the page is. So columns give way before the icons shrink. */
+  /*
+   * Builds to read, in Build Watch and Build Gallery. A second column appears only where a row still has
+   * icons of full size in it, and never a third. No card is wider than a row that is spread as on the
+   * Build Sheet, so that no band runs on empty. `SheetGrid` sets the ratios, the gaps and the colors.
+   */
   .gallery-sheets {
-    /* Padding and border of the card, and the padding of the overview in it. */
-    --sheet-frame: calc(1.5rem + 2px);
-    /* The slots and the divider. At this width the nine gaps of a Killer are 1% each: see .build-slots. */
-    --sheet-killer: calc((3rem * 6.7 + 1px) / 0.91 + var(--sheet-frame));
-    /* Here they have their full size. */
-    --sheet-team: calc(3rem * 7.7 + 2.5rem + 1px + var(--sheet-frame));
-    --sheet-width: var(--sheet-killer);
+    /* The full size of a perk's box. */
+    --perk-size: 4.5rem;
+    /* Widths of a row in perks: four of them, two add-ons and the offering. Survivors have an item too. */
+    --killer-units: calc(4 + 2 * var(--addon-ratio) + var(--offering-ratio));
+    --survivor-units: calc(var(--killer-units) + var(--item-ratio));
+    /* The colored edge of a player's band, and its padding at the sides. */
+    --band-edge: 0.25rem;
+    --band-padding: 0.5rem;
+    /* Padding and border of the card, the padding of the overview in it, and the band. */
+    --sheet-frame: calc(1.5rem + 2px + var(--band-edge) + 2 * var(--band-padding));
+    /* The gap between icons that just reached their full size, and all gaps of a spread row, in perks too. */
+    --close-gap: calc(1 / 18);
+    --killer-gaps: calc(
+      3 * var(--killer-gap-perk) + var(--killer-gap-before-divider) + var(--killer-gap-after-divider) + var(--killer-gap-addon) +
+        var(--killer-gap-offering)
+    );
+    --survivor-gaps: calc(
+      3 * var(--survivor-gap-perk) + var(--survivor-gap-before-divider) + var(--survivor-gap-after-divider) + var(--survivor-gap-item) +
+        var(--survivor-gap-addon) + var(--survivor-gap-offering)
+    );
+    /* From the first slot to the last, with the divider: close together, then spread. See .build-slots. */
+    --killer-row: calc(var(--perk-size) * (var(--killer-units) + 9 * var(--close-gap)) + 1px);
+    --survivor-row: calc(var(--perk-size) * (var(--survivor-units) + 10 * var(--close-gap)) + 1px);
+    --killer-card-max: calc(var(--perk-size) * (var(--killer-units) + var(--killer-gaps)) + 1px + var(--sheet-frame));
+    --survivor-card-max: calc(var(--perk-size) * (var(--survivor-units) + var(--survivor-gaps)) + 1px + var(--sheet-frame));
+    --sheet-width: calc(var(--killer-row) + var(--sheet-frame));
+    --card-max: var(--killer-card-max);
     display: grid;
     gap: 0.75rem;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--sheet-width)), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--sheet-width), (100% - 0.75rem) / 2)), 1fr));
+    /* Two of the widest cards stand next to each other, with the rest of the page at their right. */
+    max-width: calc(2 * var(--card-max) + 0.75rem);
+
+    article {
+      max-width: var(--card-max);
+    }
+
+    /* Also among wider cards, where builds of both sides share a grid. */
+    article:has(.build-player-killer:only-child) {
+      max-width: var(--killer-card-max);
+    }
   }
 
   /* Builds with another number of players are not alike, and not as high: they start a new row. */
@@ -302,13 +336,14 @@
   }
 
   .gallery-sheets-survivor,
-  .gallery-sheets-full_squad {
-    --sheet-width: var(--sheet-team);
+  .gallery-sheets-full_squad,
+  .gallery-sheets-alone {
+    --sheet-width: calc(var(--survivor-row) + var(--sheet-frame));
+    --card-max: var(--survivor-card-max);
   }
 
-  /* Builds that are the only one for their Killer. Two at most next to each other, and each of its own height. */
+  /* Builds that are the only one for their Killer, each of its own height. */
   .gallery-sheets-alone {
-    --sheet-width: max(var(--sheet-team), calc((100% - 0.75rem) / 2));
     align-items: start;
   }
 
@@ -325,7 +360,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    /* Room for the marks of violations at the edges. */
+    /* Room for the mark of a violation on the face, and for the focus. */
     padding: 0.125rem;
   }
 
@@ -341,14 +376,28 @@
     min-width: 0;
   }
 
+  /* A band as on the Build Sheet: the side's color at the left edge, falling off into the panel. */
   .build-player {
+    --role-color: var(--survivor-color);
     position: relative;
     display: grid;
+    align-content: center;
     gap: 0.25rem;
     min-width: 0;
+    border-radius: 0.5rem;
+    background:
+      linear-gradient(to right, var(--role-color) var(--band-edge), transparent var(--band-edge)),
+      linear-gradient(to right, color-mix(in srgb, var(--role-color) 16%, transparent), transparent 13rem),
+      linear-gradient(#151a24, #0e1119);
+    box-shadow: inset 0 0 0 1px rgb(148 163 184 / 0.15);
+    padding: 0.375rem var(--band-padding) 0.375rem calc(var(--band-edge) + var(--band-padding));
   }
 
-  /* The slots measure this, the room that the Killer beside them leaves. */
+  .build-player-killer {
+    --role-color: var(--killer-color);
+  }
+
+  /* The slots measure this: the inside of the band. */
   .build-row {
     container-type: inline-size;
     min-width: 0;
@@ -358,37 +407,75 @@
   .build-slots > ul {
     display: flex;
     align-items: center;
-    gap: var(--build-gap);
   }
 
   /*
    * Names stand above the slots, so that no name takes room from them and the perks of a team form
-   * columns. Always one row. The slots grow until they fill it, and shrink together on phones.
+   * columns. Always one row. The slots grow until they fill it, and shrink together on phones. Once
+   * they have their full size, the gaps grow instead, each up to its width on the Build Sheet.
    */
   .build-slots {
-    /* In perks: four of them, the item, the offering and two add-ons. */
-    --build-units: 7.7;
+    --row: var(--survivor-row);
+    --row-units: var(--survivor-units);
+    --row-gaps: var(--survivor-gaps);
+    --gap-perk: var(--survivor-gap-perk);
+    --gap-before-divider: var(--survivor-gap-before-divider);
+    --gap-after-divider: var(--survivor-gap-after-divider);
+    --gap-item: var(--survivor-gap-item);
+    --gap-addon: var(--survivor-gap-addon);
+    --gap-offering: var(--survivor-gap-offering);
     /* Six within the lists, and four at the divider. */
     --build-gaps: 10;
-    --build-gap: clamp(0.125rem, 1cqi, 0.25rem);
-    --build-slot: min(4.5rem, calc((100cqi - var(--build-gaps) * var(--build-gap) - 1px) / var(--build-units)));
+    --build-gap: clamp(0.125rem, 1cqi, calc(var(--perk-size) * var(--close-gap)));
+    --build-slot: min(var(--perk-size), calc((100cqi - var(--build-gaps) * var(--build-gap) - 1px) / var(--row-units)));
+    /* Nothing in a close row, a perk's box in a spread one. Each gap takes its share of the free room by it. */
+    --spread: clamp(0px, calc((100cqi - var(--row)) / (var(--row-gaps) - var(--build-gaps) * var(--close-gap))), var(--perk-size));
+
+    > ul:first-child {
+      gap: calc(var(--build-gap) + var(--spread) * (var(--gap-perk) - var(--close-gap)));
+    }
 
     > ul + ul {
-      margin-left: var(--build-gap);
+      align-self: stretch;
+      margin-left: calc(2 * var(--build-gap) + var(--spread) * (var(--gap-before-divider) - 2 * var(--close-gap)));
       border-left: 1px solid var(--color-slate-700);
-      padding-left: calc(2 * var(--build-gap));
+      padding-left: calc(2 * var(--build-gap) + var(--spread) * (var(--gap-after-divider) - 2 * var(--close-gap)));
+
+      /* Counted from the end, because Killers have no item: the first add-on, the second, the offering. */
+      > li:nth-last-child(3) {
+        margin-left: calc(var(--build-gap) + var(--spread) * (var(--gap-item) - var(--close-gap)));
+      }
+
+      > li:nth-last-child(2) {
+        margin-left: calc(var(--build-gap) + var(--spread) * (var(--gap-addon) - var(--close-gap)));
+      }
+
+      > li:last-child {
+        margin-left: calc(var(--build-gap) + var(--spread) * (var(--gap-offering) - var(--close-gap)));
+      }
     }
   }
 
-  /* Killers have no item. */
+  /* The Killer's row of the sheet has gaps of its own. */
   .build-player:only-child .build-slots-killer {
-    --build-units: 6.7;
+    --row: var(--killer-row);
+    --row-units: var(--killer-units);
+    --row-gaps: var(--killer-gaps);
+    --gap-perk: var(--killer-gap-perk);
+    --gap-before-divider: var(--killer-gap-before-divider);
+    --gap-after-divider: var(--killer-gap-after-divider);
+    --gap-addon: var(--killer-gap-addon);
+    --gap-offering: var(--killer-gap-offering);
     --build-gaps: 9;
+
+    > ul + ul > li:first-child {
+      margin-left: 0;
+    }
   }
 
-  /* Next to Survivors, a gap in its place keeps the same columns. */
+  /* Next to Survivors, their gaps and room in place of the item keep the same columns. */
   .build-player:not(:only-child) .build-slots-killer > ul + ul::before {
-    width: var(--build-slot);
+    width: calc(var(--build-slot) * var(--item-ratio));
     content: '';
   }
 
@@ -404,16 +491,35 @@
   }
 
   .build-slot {
-    width: var(--build-slot);
-    height: var(--build-slot);
+    --slot-size: calc(var(--build-slot) * var(--slot-ratio, 1));
+    width: var(--slot-size);
+    height: var(--slot-size);
+  }
+
+  .build-slot-item {
+    --slot-ratio: var(--item-ratio);
   }
 
   .build-slot-addon {
-    width: calc(var(--build-slot) * 0.85);
-    height: calc(var(--build-slot) * 0.85);
+    --slot-ratio: var(--addon-ratio);
   }
 
-  /* These two measure the row, which is narrower than the overview by its padding. */
+  .build-slot-offering {
+    --slot-ratio: var(--offering-ratio);
+  }
+
+  /* Names start at the same place, however large the icon is. */
+  .build-slots-detailed .build-slot {
+    margin-inline: calc((var(--build-slot) - var(--slot-size)) / 2);
+  }
+
+  /* Smaller on small icons, so that it does not hide them. */
+  .build-badge {
+    width: clamp(0.75rem, 45%, 1.25rem);
+    aspect-ratio: 1;
+  }
+
+  /* These two measure the row, which is narrower than the overview by its padding and the band's. */
   @container (width >= 20.75rem) {
     .build-slots-detailed > ul {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -427,19 +533,6 @@
 
       > li {
         grid-column: var(--slot-column);
-      }
-    }
-  }
-
-  /* A single row leaves room for the Killer beside it. Of a fixed width, because the row measures the rest. */
-  @container (width >= 43.5rem) {
-    .build-overview-body:not(:has(.build-player-name, .build-slots-detailed)) {
-      flex-direction: row;
-      align-items: center;
-      gap: 0.75rem;
-
-      > .build-killer {
-        flex: 0 0 10.25rem;
       }
     }
   }

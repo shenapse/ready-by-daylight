@@ -592,25 +592,6 @@ export function buildBalancingContext(
   };
 }
 
-export function rarityBorderClass(rarity?: Rarity): string {
-  switch (rarity) {
-    case 'common':
-      return 'border-amber-900/70';
-    case 'uncommon':
-      return 'border-yellow-600/70';
-    case 'rare':
-      return 'border-emerald-600/70';
-    case 'very_rare':
-      return 'border-purple-500/75';
-    case 'ultra_rare':
-      return 'border-rose-500/80';
-    case 'event':
-      return 'border-amber-400/80';
-    default:
-      return 'border-slate-700/80';
-  }
-}
-
 export function rarityBadgeClass(rarity?: Rarity): string {
   switch (rarity) {
     case 'common':

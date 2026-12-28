@@ -3,9 +3,9 @@ import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
 import { isRequirementShortage } from '@rbd/sheet';
 import { AlertTriangle, Info } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getSlotViolations, localizeViolation, rarityBorderClass } from '../lib/buildState';
+import { getSlotViolations, localizeViolation } from '../lib/buildState';
 import type { EntityView } from '../lib/entityView';
-import { killerName, matchupName, sectionKind } from '../lib/gallery';
+import { headingName, killerName, sectionKind } from '../lib/gallery';
 import {
   getPlayer,
   getRuleKillerSlug,
@@ -24,11 +24,22 @@ import { playerName } from './watch/WatchBuildDiff';
 
 const KILLER: BuildSlotRef = { role: 'killer', slotType: 'character' };
 
-/** Marks a violation by its shape too, so that it does not depend on seeing the red border. */
-function ViolationBadge({ label }: { label?: string }): React.JSX.Element {
+/** Where the badge touches the outline of what it marks. */
+const BADGE_PLACES: Record<BuildSlotRef['slotType'], string> = {
+  character: 'right-[6%] top-[6%]',
+  perk: 'right-[24%] top-[24%]',
+  item: 'right-[8%] top-[8%]',
+  addon: 'right-[8%] top-[8%]',
+  offering: 'right-[14%] top-[19%]',
+};
+
+/** Marks a violation by its shape too, so that it does not depend on seeing the red outline. */
+function ViolationBadge({ kind, label }: { kind: BuildSlotRef['slotType']; label?: string }): React.JSX.Element {
   return (
-    <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white">
-      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+    <span
+      className={`build-badge absolute flex -translate-y-1/2 translate-x-1/2 items-center justify-center rounded-full bg-rose-600 text-white ${BADGE_PLACES[kind]}`}
+    >
+      <AlertTriangle className="h-3/5 w-3/5" aria-hidden="true" />
       {label && <span className="sr-only">{label}</span>}
     </span>
   );
@@ -133,9 +144,9 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
   const broken = violations.length > 0;
   const label = getSlotLabel(t, slot);
   const name = content?.name ?? t('crafter.slot.empty');
-  const box = `build-slot relative block shrink-0 rounded-md ${slot.slotType === 'addon' ? 'build-slot-addon ' : ''}${
-    content ? `border bg-[#141a2b] ${broken ? 'border-rose-500' : rarityBorderClass(content.rarity)}` : ''
-  } ${broken ? 'ring-2 ring-rose-500/60' : ''}`;
+  const kind = slot.slotType;
+  // The game's icons have a frame of their own, so the slot adds none.
+  const box = `build-slot build-slot-${kind} relative block shrink-0 rounded-md`;
   const image = content && (
     <EntityIcon
       category={content.category}
@@ -145,16 +156,22 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
       itemType={content.itemType}
       label={content.name}
       alt=""
-      className="h-full w-full rounded-md"
+      className="h-full w-full"
     />
+  );
+  const picture = (
+    <>
+      {image}
+      {(broken || !content) && <SlotOutline kind={kind} hasViolation={broken} isOverlay={content !== null} />}
+    </>
   );
 
   if (view === 'detailed') {
     return (
       <li className="flex min-w-0 items-center gap-2 text-xs" style={{ '--slot-column': (column % 4) + 1 } as React.CSSProperties}>
         <span className={box}>
-          {image ?? <SlotOutline kind={slot.slotType} hasViolation={broken} />}
-          {broken && <ViolationBadge label={t('crafter.slot.violation')} />}
+          {picture}
+          {broken && <ViolationBadge kind={kind} label={t('crafter.slot.violation')} />}
         </span>
         <span className={`wrap-anywhere min-w-0 ${broken ? 'text-rose-300' : content ? 'text-slate-200' : 'text-slate-400'}`}>
           <span className="sr-only">{label}: </span>
@@ -167,7 +184,7 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
   if (!content && !broken) {
     return (
       <li className={box}>
-        <SlotOutline kind={slot.slotType} hasViolation={false} label={`${label}: ${name}`} />
+        <SlotOutline kind={kind} hasViolation={false} label={`${label}: ${name}`} />
       </li>
     );
   }
@@ -185,8 +202,8 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
           </>
         }
       >
-        {image ?? <SlotOutline kind={slot.slotType} hasViolation />}
-        {broken && <ViolationBadge />}
+        {picture}
+        {broken && <ViolationBadge kind={kind} />}
       </IconButton>
     </li>
   );
@@ -222,7 +239,7 @@ function PlayerRow({
   const render = (entry: SlotEntry) => <Slot key={entry.key} entry={entry} view={view} stop={stop} />;
 
   return (
-    <li className="build-player">
+    <li className={`build-player${player.role === 'killer' ? ' build-player-killer' : ''}`}>
       {!isVisible && isTeam && number}
       {isVisible && (
         <div className="build-player-name flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-300">
@@ -262,8 +279,8 @@ function PlayerRow({
 
 /**
  * What a build consists of, for reading only: whose rules apply, then one row of slots per player.
- * It sizes itself by the width of its container. Watch and Gallery share it. Memoized, because the
- * cards around it change more often than the build.
+ * It sizes itself by the width of its card, which stands in a `SheetGrid`. Watch and Gallery share
+ * it. Memoized, because the cards around it change more often than the build.
  */
 export const BuildOverview = memo(function BuildOverview({
   title,
@@ -344,13 +361,13 @@ export const BuildOverview = memo(function BuildOverview({
                 tooltip={<ViolationReasons violations={onKiller} />}
               >
                 {face}
-                <ViolationBadge />
+                <ViolationBadge kind="character" />
               </IconButton>
             ) : (
               <span className="build-face relative shrink-0 rounded-lg bg-[#141a2b]">{face}</span>
             )}
             <span className={`wrap-anywhere min-w-0 text-sm font-bold ${broken ? 'text-rose-300' : 'text-slate-100'}`}>
-              {matchupName(t, { kind, killer: killerSlug }, gameLocale)}
+              {headingName(t, { kind, killer: killerSlug }, gameLocale)}
               {/* "Full match" does not say whose. */}
               {kind === 'full_squad' && <span className="block text-xs">{killerName(killerSlug, gameLocale)}</span>}
             </span>
