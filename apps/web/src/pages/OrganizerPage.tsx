@@ -76,6 +76,7 @@ import { downloadBlob } from '../lib/buildState';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { useSignOut } from '../lib/signOut';
 import type {
   HotfixResolution,
   OrgDetailsResponse,
@@ -104,8 +105,9 @@ type OrgTab = 'projects' | 'publish' | 'hotfix' | 'visibility' | 'collaborators'
 
 export function OrganizerPage(): React.JSX.Element {
   const { t, locale } = useI18n();
-  const { gameLocale, auth, refreshAuth, signOut, refreshPublicRulesets, refreshHumanStatus, showToast } =
+  const { gameLocale, auth, refreshAuth, refreshPublicRulesets, refreshHumanStatus, showToast } =
     useApp();
+  const { signOut, busy: signingOut } = useSignOut();
   const errorMessage = useErrorMessage();
   useDiscordRedirectNotice();
 
@@ -683,8 +685,10 @@ export function OrganizerPage(): React.JSX.Element {
           </button>
           <button
             type="button"
+            // Not `disabled`, which would drop the keyboard focus.
+            aria-disabled={signingOut}
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500 aria-disabled:cursor-not-allowed aria-disabled:text-slate-400"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>{t('organizer.logout')}</span>

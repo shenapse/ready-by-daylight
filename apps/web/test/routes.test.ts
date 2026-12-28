@@ -1,6 +1,7 @@
 import { createMemoryHistory, isRedirect } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
 import { router } from '../src/App';
+import { loginReturnTo } from '../src/lib/returnTo';
 
 async function visit(address: string) {
   router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [address] }) });
@@ -25,5 +26,13 @@ describe('the address of the Web Editor', () => {
       thrown = error;
     }
     expect(isRedirect(thrown) && thrown.options).toMatchObject({ to: '/editor', search, replace: true });
+  });
+});
+
+describe('a login', () => {
+  it('returns to every page there is', () => {
+    const pages = Object.keys(router.routesByPath).map((path) => path.replace(/\$\w+/g, 'some-id1'));
+    expect(pages).toEqual(expect.arrayContaining(['/', '/rules', '/terms', '/privacy', '/admin', '/workspace/some-id1/preview']));
+    for (const pathname of pages) expect(loginReturnTo({ pathname, search: '?x=1' }), pathname).toBe(`${pathname}?x=1`);
   });
 });

@@ -240,11 +240,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const signOut = useCallback(async () => {
-    try {
-      await apiLogout();
-    } finally {
-      await refreshAuth();
-    }
+    // After a failure the person is still logged in, and the page keeps what they typed.
+    await apiLogout();
+    await refreshAuth();
   }, [refreshAuth]);
 
   const refreshSandbox = useCallback(async () => {

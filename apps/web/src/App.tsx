@@ -26,6 +26,7 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
+import { AccountMenu } from './components/AccountMenu';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import { DevAccountSwitcher } from './components/DevAccountSwitcher';
 import { LogoMark, LogoWordmark } from './components/Logo';
@@ -33,6 +34,7 @@ import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
 import { parseEditorSearch, parsePreviewSearch } from './lib/projectPreview';
+import { SignOutProvider } from './lib/signOut';
 import { docsUrl } from './lib/site';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
@@ -158,6 +160,10 @@ function AppShell(): React.JSX.Element {
   const desktopNavItems = inAuthoring ? authoringDesktopNavItems : playerNavItems;
   const mobileNavItems = inAuthoring ? authoringMobileNavItems : playerNavItems;
 
+  // Six entries, for platform staff with the Review Studio open, leave no room for the name at any width.
+  const crowded = desktopNavItems.length > 5;
+  const wordmarkBesideNav = crowded ? 'lg:hidden' : inAuthoring ? 'lg:max-xl:hidden' : '';
+
   const isRouteActive = (to: NavRoute) => {
     if (to === '/') return pathname === '/' || /^\/e\/[^/]+\/craft$/.test(pathname);
     if (to === '/rules') {
@@ -183,8 +189,8 @@ function AppShell(): React.JSX.Element {
             className="flex min-w-0 items-center gap-2.5"
           >
             <LogoMark className="h-8 w-8 shrink-0" />
-            {/* The name does not fit beside the controls on the narrowest phones. */}
-            <div className="hidden min-w-0 min-[420px]:block">
+            {/* Only where the name fits beside the controls: `sm` adds the game language, `lg` the navigation. */}
+            <div className={`hidden min-w-0 min-[34rem]:max-sm:block md:block ${wordmarkBesideNav}`}>
               <LogoWordmark className="h-[18px] w-auto text-white" />
               <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
                 {inAuthoring ? t('nav.authoring') : t('app.subtitle')}
@@ -227,7 +233,7 @@ function AppShell(): React.JSX.Element {
             })}
           </nav>
 
-          {/* Right Controls: View Switch + UI Locale + Game Data Locale */}
+          {/* Right Controls: View Switch + UI Locale + Game Data Locale + Account */}
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
             {/* Switch between Player View and Authoring View */}
             {inAuthoring ? (
@@ -236,7 +242,7 @@ function AppShell(): React.JSX.Element {
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#111623] px-2 py-1 text-xs font-semibold text-slate-300 transition hover:border-sky-500/60 hover:text-white"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                <span>{t('nav.playerView')}</span>
+                <span className={crowded ? 'lg:max-xl:sr-only' : ''}>{t('nav.playerView')}</span>
               </Link>
             ) : (
               <Link
@@ -284,6 +290,8 @@ function AppShell(): React.JSX.Element {
                 ))}
               </select>
             </label>
+
+            <AccountMenu />
           </div>
         </div>
 
@@ -586,7 +594,9 @@ export function App(): React.JSX.Element {
     <I18nProvider>
       <AppProvider>
         <ConfirmProvider>
-          <RouterProvider router={router} />
+          <SignOutProvider>
+            <RouterProvider router={router} />
+          </SignOutProvider>
         </ConfirmProvider>
       </AppProvider>
     </I18nProvider>

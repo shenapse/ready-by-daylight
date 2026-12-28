@@ -914,6 +914,13 @@ describe('Remote MCP OAuth', () => {
       expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent(`${editor}/evil`)}`)).status).toBe(400);
       expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent(`${editor}evil`)}`)).status).toBe(400);
     }
+    const statusFor = async (page: string) => (await send(`/api/auth/discord?returnTo=${encodeURIComponent(page)}`)).status;
+    for (const page of ['/rules', '/rules/night-league/season-1?v=1.0.0', '/e/abc_DEF-1', '/e/abc/craft', '/terms', '/privacy', '/admin', '/sandbox', '/preview/abc_DEF-1', '/workspace/0a1b-2c3d/preview?edit=1']) {
+      expect(await statusFor(page), page).toBe(302);
+    }
+    for (const page of ['/unknown', '/rules/night-league', '/rules//evil.example', '/rules/../api/x', '/terms/evil', '/admin@evil.example', '/api/auth/logout', '/\\evil.example', '/terms#x', '/terms\n']) {
+      expect(await statusFor(page), page).toBe(400);
+    }
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/workspace//evil.example')}`)).status).toBe(400);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('//evil.example/')}`)).status).toBe(400);
   });
