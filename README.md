@@ -6,7 +6,7 @@ Ready by Daylight helps *Dead by Daylight* players check Killer or Survivor buil
 
 ## Play and organize
 
-- **Build and check a loadout.** Use Build Crafter without signing in. Build for a Killer, an individual Survivor, or a Survivor team, and see which choices violate the selected ruleset. Export a Build Sheet as a PNG and drop it back into the app to resume editing.
+- **Build and check a loadout.** Use Build Crafter without signing in. Build for a Killer or for one to four Survivors, and see which choices violate the selected ruleset. Export a Build Sheet as a PNG and drop it back into the app to resume editing.
 - **Track builds as rules change.** Build Watch rechecks saved builds after ruleset updates and can send Discord notifications when a build breaks. Sign in with Discord to set up a watchlist. [Build Watch](https://ready-by-daylight.shena47.workers.dev/watch)
 - **Write and publish tournament rules.** Try editing and validating a ruleset in the browser without an account. Use Projects to compare changes, share previews, and publish rules for players. The Review Demo shows the effect of an example change to a sample league's rules. [Web Editor](https://ready-by-daylight.shena47.workers.dev/editor) · [Organizer Guide](https://ready-by-daylight.shena47.workers.dev/organizer)
 - **Work with GitHub or an AI assistant.** Sync rules from a GitHub repository, or use Remote MCP to give an assistant access to a project draft. Publishing from an MCP-edited draft goes through review on the website. [GitHub App Sync](docs/github-app-sync.md) · [Remote MCP](docs/remote-mcp.md)
@@ -32,7 +32,7 @@ pnpm build
 - [Development](docs/development.md) covers the repository layout, local Cloudflare stack, CLI, and asset and catalog sync.
 - [Production deployment](docs/deployment.md) covers build checks, deployment, and Cloudflare configuration.
 - [Architecture](docs/architecture.md) and the [i18n guide](docs/i18n-guide.md) cover the system design and translations.
-- [Documentation](https://ready-by-daylight.shena47.workers.dev/docs/) covers the ruleset schema and publishing workflows. See also the [project reference](docs/projects.md).
+- [Documentation](https://ready-by-daylight.shena47.workers.dev/docs/) covers build validation, Build Watch, Build Gallery, ruleset authoring, and publishing workflows. See also the [project reference](docs/projects.md).
 
 ## Contact
 

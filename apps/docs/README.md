@@ -1,6 +1,6 @@
 # @rbd/docs
 
-The documentation site for ruleset authors, built with [Astro Starlight](https://starlight.astro.build/) and served at `/docs/` by the same Worker as the app.
+The reference site for builds, rulesets, publishing and integrations, built with [Astro Starlight](https://starlight.astro.build/) and served at `/docs/` by the same Worker as the app.
 
 ```bash
 pnpm dev:docs     # http://localhost:4322/docs/

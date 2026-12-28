@@ -1,61 +1,65 @@
 ---
 title: 概要
-description: Ready by Daylight の Dead by Daylight 大会・リーグ向けバランスルールセット（YAML スキーマ v3）の書き方、検証、公開手順をまとめたドキュメントです。
+description: Ready by Daylight のリファレンスです。ビルドの検証、バランスルールの評価と YAML での書き方、ルールセットの公開、外部ツールとの連携について、仕様と運用の詳細をまとめています。
 ---
 
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+Ready by Daylight は、Dead by Daylight の大会やリーグのルールに照らしてビルドを検証します。ここでは、判定の仕組み、公開・更新時の挙動、外部サービスとの連携仕様を分野別に調べられます。
 
-Ready by Daylight のバランスルールセットは、Dead by Daylight の大会やリーグで使用できるパーク・アイテム・アドオン・オファリング・マップ・禁止コンボ・チーム制限を定義するものです。ルールセットは Git で扱いやすい小さな YAML ファイル群（必要に応じて Markdown 形式の更新履歴も追加可能）で構成され、コンパイルすることでプレイヤー・審判・ビルド作成画面向けの「キラー別最終ルール」が自動生成されます。
+## ビルド
 
-## まずはここから
+ビルドをルールセットに照らして検証する仕組みと、ルールが変わったときの保存済みビルドの扱いです。
 
-<CardGrid>
-  <LinkCard
-    title="ルール評価の仕組みと基本思想"
-    description="固定カタログ、プール、共通ルール、グループ、キラー別ルール、例外、ホットフィックスがどう組み合わさるかを解説します。"
-    href="/ja/concepts/mental-model/"
-  />
-  <LinkCard
-    title="調整項目とスコープ対応表"
-    description="どの設定をどのファイルに書くべきか、関連するキー同士がスコープ間でどう作用するかを一覧で確認できます。"
-    href="/ja/concepts/adjustment-matrix/"
-  />
-  <LinkCard
-    title="ファイル構成・スラッグ・共通構文"
-    description="スキーマ v3 のディレクトリ構成、最小 2 ファイル構成、パーク名の書き方、制限ブロック構文、サイズ上限をまとめています。"
-    href="/ja/schema/overview/"
-  />
-  <LinkCard
-    title="実践レシピ・パターン集"
-    description="大会バランス調整でよく使う YAML パターンを、そのままコピーして使える形で紹介しています。"
-    href="/ja/guides/cookbook/"
-  />
-</CardGrid>
+- [ビルドの検証範囲](/ja/concepts/build-validation/)：キラーのビルドと 1〜4 人のサバイバーのビルドで検証される範囲と、対面キラーやルールセットのバージョンによる判定の違い。
+- [ビルド監視](/ja/guides/build-watch/)：監視リスト、チームメイトとの共同編集、ルールセット更新後の再検証、通知。
+- [ビルドギャラリー](/ja/guides/build-gallery/)：リンクや埋め込みで見える情報、公開中のコピーの再検証、更新と掲載終了。
 
-## YAML スキーマ v3 リファレンス
+アプリの画面：<a href="/">ビルド作成</a>、<a href="/watch">ビルド監視</a>
 
-| ファイル | 必須 | 役割 |
-| --- | :---: | --- |
-| [`manifest.yaml`](/ja/schema/manifest/) | 必須 | ルールセットの基本情報、固定する `catalog_version`、公開時の `visibility` デフォルト設定。 |
-| [`pool.yaml`](/ja/schema/pool/) | 任意 | 採用するコンテンツのカットオフ（区切り）、除外設定、プール例外（`include_*`）、マッププール。 |
-| [`general.yaml`](/ja/schema/general/) | 必須 | 大会全体に適用される制限、禁止コンボ、チーム制限。 |
-| [`groups/assignment.yaml` & `groups/<group>.yaml`](/ja/schema/groups/) | 任意 | キラーグループの定義、排他セット、所属キラー、グループごとの追加制限。 |
-| [`killers/<killer>.yaml`](/ja/schema/killers/) | 任意 | キラー別のマップ、キラーアドオン、運営メモ、試合フラグ、対面ルール。 |
-| [`changelog/<version>[.<locale>].md`](/ja/schema/changelog/) | 任意 | バージョンごとの更新履歴（Markdown 形式・多言語対応）。 |
+## バランスルール
 
-## 編集と公開のワークフロー
+ルールセットから、キラーごとに適用されるルールが決まるまでの仕組みです。
 
-- **ブラウザで編集する：** アカウント不要でルールを編集・検証できる <a href="/editor">Web エディタ</a> を開くか、複数ティアを使った完成例を確認できる <a href="/sandbox">レビューデモ</a> をご覧ください。
-- **大会向けに公開する：** <a href="/workspace">プロジェクト</a> でルールセットや GitHub 連携を管理できます。詳しくは <a href="/organizer">運営者向けガイド</a>、[編集ワークフローと公開手順](/ja/guides/workflows/)、[公開範囲設定とプレイヤーへの表示](/ja/guides/visibility/) を参照してください。
-- **検証エラーを調べる：** エラー・警告コードの原因と対処法は [エラー・警告リファレンス](/ja/reference/diagnostics/) で確認できます。
-- **AI エージェントと共同編集する：** Claude・ChatGPT・Codex・Gemini などの MCP クライアントをルールセットに直接接続する方法は [LLM・MCP を使ったルール編集](/ja/guides/llm-authoring/) をご覧ください。
+- [ルール評価の仕組みと基本思想](/ja/concepts/mental-model/)：固定カタログ、プール、共通ルール、グループ、キラー別ルール、例外、ホットフィックスがどう組み合わさるか。
+- [調整項目とスコープ対応表](/ja/concepts/adjustment-matrix/)：どの設定をどのファイルに書くか、関連するキーがスコープをまたいでどう作用するか。
+- [実践レシピ・パターン集](/ja/guides/cookbook/)：よくあるバランス調整を、そのままコピーして使える YAML で紹介。
+
+アプリの画面：<a href="/rules">バランス閲覧</a>
+
+## プロジェクトと公開
+
+ルールセットを下書きから、プレイヤーが見る公開版にするまでの流れです。
+
+- [編集ワークフローと公開手順](/ja/guides/workflows/)：編集方法（Web エディタ、リモート MCP、GitHub 連携、ローカル CLI）、プロジェクトのスナップショット、プレビューリンク、公開審査、緊急ホットフィックス。
+- [公開範囲設定とプレイヤーへの表示](/ja/guides/visibility/)：公開したルールセットのうちプレイヤーに見える範囲と、非公開の情報が公開データに含まれない仕組み。
+
+アプリの画面：<a href="/organizer">大会運営</a>、<a href="/workspace">プロジェクト</a>、<a href="/editor">Web エディタ</a>（アカウント不要）、<a href="/sandbox">レビュースタジオ</a>（複数ティアを使った完成例）
+
+## 外部連携
+
+AI アシスタントや外部サービスから、RBD のデータを読み書きする方法です。
+
+- [GitHub App 連携](/ja/guides/workflows/#3-github-app-連携)：同期対象の選択、自動公開と承認の条件。
+- [LLM・MCP を使ったルール編集](/ja/guides/llm-authoring/)：Claude・ChatGPT・Codex・Gemini などの MCP クライアントをルールセットに接続する方法と、利用できるツール。
+- [ビルド監視 API と Webhook](/ja/reference/watch-api/)：外部サービスで管理しているビルドの同期と、RBD が送信する Webhook。
+- [機械可読ファイル](#機械可読ドキュメントと-json-schema)：`llms.txt`、各ページの Markdown 版、JSON Schema。
+
+## YAML スキーマ (v3)
+
+ルールセットは YAML ファイルのフォルダで、Markdown の更新履歴を追加できます。ディレクトリ構成、最小構成、名前の書き方、制限ブロック、サイズ上限は、まず [ファイル構成・スラッグ・共通構文](/ja/schema/overview/) を参照してください。
+
+- 必須ファイルは [manifest.yaml](/ja/schema/manifest/)（基本情報とカタログ）と [general.yaml](/ja/schema/general/)（大会共通の制限）です。
+- 必要に応じて[プール](/ja/schema/pool/)、[グループ](/ja/schema/groups/)、[キラー別ルール](/ja/schema/killers/)、[更新履歴](/ja/schema/changelog/)を追加できます。
+
+## リファレンス
+
+- [エラー・警告リファレンス](/ja/reference/diagnostics/)：検証で出るすべてのコードと、その原因・対処法。
 
 ## 機械可読ドキュメントと JSON Schema
 
-LLM エージェントや IDE の YAML 補完、自動化ツールから利用する場合は、ビルド時に自動生成される以下のファイル（英語版ドキュメントおよびスキーマ）を直接取得できます。
+LLM エージェント、エディタの YAML 補完、自動化ツール向けのファイルです。サイトのビルド時に生成され、内容は英語版のドキュメントとスキーマです。
 
-- <a href="/docs/llms.txt">llms.txt</a> — 全ドキュメントページ、Markdown 版リンク、JSON Schema の一覧。
-- <a href="/docs/llms-full.txt">llms-full.txt</a> — 全ドキュメントを 1 ファイルにまとめた Markdown。
+- <a href="/docs/llms.txt">llms.txt</a>：全ドキュメントページ、その Markdown 版、JSON Schema の一覧。
+- <a href="/docs/llms-full.txt">llms-full.txt</a>：全ドキュメントを 1 ファイルにまとめた Markdown。
 - **JSON Schema（Draft 7）：**
   - <a href="/docs/schemas/manifest.schema.json">manifest.schema.json</a>（`manifest.yaml`）
   - <a href="/docs/schemas/pool.schema.json">pool.schema.json</a>（`pool.yaml`）

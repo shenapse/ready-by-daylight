@@ -74,9 +74,9 @@ const find = (view: GallerySearch, locale = 'en') => ids(filterSheets(SHEETS, vi
 
 describe('the view in the address', () => {
   it('keeps what it knows', () => {
-    expect(parseGallerySearch({ group: 'side', kind: 'team', killer: 'the_nurse', q: 9, other: 1 })).toEqual({
+    expect(parseGallerySearch({ group: 'side', kind: 'survivor', killer: 'the_nurse', q: 9, other: 1 })).toEqual({
       group: 'side',
-      kind: 'team',
+      kind: 'survivor',
       killer: 'the_nurse',
       q: '9',
     });
@@ -84,8 +84,8 @@ describe('the view in the address', () => {
   });
 
   it('is in shared links, but not in the embed code', () => {
-    expect(galleryUrl('https://x.test', 'abc', { kind: 'solo', q: 'デッド', killer: undefined })).toBe(
-      'https://x.test/gallery/abc?kind=solo&q=%E3%83%87%E3%83%83%E3%83%89',
+    expect(galleryUrl('https://x.test', 'abc', { kind: 'survivor', q: 'デッド', killer: undefined })).toBe(
+      'https://x.test/gallery/abc?kind=survivor&q=%E3%83%87%E3%83%83%E3%83%89',
     );
     expect(embedCode('https://x.test', 'abc', 'A "B" <c>', 'ja')).toContain('src="https://x.test/embed/gallery/abc?lang=ja" title="A &quot;B&quot; &lt;c&gt;"');
   });
@@ -94,9 +94,11 @@ describe('the view in the address', () => {
 describe('filters and groups', () => {
   it('tells kinds and Killers apart', () => {
     expect(find({})).toEqual(['general', 'versus', 'killer', 'alone']);
-    expect(find({ kind: 'solo' })).toEqual(['general']);
-    // A team of one is still checked as a team.
-    expect(find({ kind: 'team' })).toEqual(['versus', 'alone']);
+    expect(find({ kind: 'survivor' })).toEqual(['general', 'versus', 'alone']);
+    expect(find({ kind: 'killer' })).toEqual(['killer']);
+    for (const kind of ['solo', 'team']) {
+      expect(parseGallerySearch({ kind }).kind).toBe('survivor');
+    }
     expect(find({ killer: 'the_nurse' })).toEqual(['versus', 'killer']);
     expect(find({ killer: 'none' })).toEqual(['general']);
   });
@@ -120,8 +122,7 @@ describe('filters and groups', () => {
     ]);
     expect(groupSheets(SHEETS, 'side', 'en').map(({ key, sheets }) => [key, ids(sheets)])).toEqual([
       ['killer', ['killer']],
-      ['solo', ['general']],
-      ['team', ['versus', 'alone']],
+      ['survivor', ['general', 'versus', 'alone']],
     ]);
   });
 });
