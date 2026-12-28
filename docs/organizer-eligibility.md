@@ -161,6 +161,10 @@ applications, reports, suspensions, a lapsed representative check, drafts, tempo
 Watch watchlists to review (`apps/api/src/dev-seed.ts`). It adds only what is missing, so it can run
 again.
 
+Two galleries have fixed addresses and need no login to view: `/gallery/dev-showcase` shows every kind
+of sheet with the publisher's profile, `/gallery/dev-anonymous` is anonymous with violations collapsed.
+The Gallery tab of **Gallery showcase** (applicant account) also has changes waiting to be published.
+
 ## Rollout
 
 1. Apply the migration: `wrangler d1 migrations apply ready-by-daylight-db --remote`.

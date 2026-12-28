@@ -1,25 +1,19 @@
 /** Sample watchlists for the Build Watch pages; part of the development data in `dev-seed.ts`. */
 import type { BuildLoadout } from '@rbd/core';
 import { randomToken, sha256Hex } from './crypto.js';
+import { fillAnonymous, fillShowcase, input, survivor } from './dev-seed-gallery.js';
 import { DAY_MS } from './eligibility.js';
 import { publishGallery } from './gallery.js';
 import type { AppContext, OrgRow, UserRow, WatchlistBuildRow, WatchlistRow } from './types.js';
-import { type BuildInput, evaluateWatchlist, writeBuilds } from './watch.js';
+import { evaluateWatchlist, writeBuilds } from './watch.js';
 import { encryptWebhookField, maskWebhookUrl } from './watch-webhooks.js';
 
-const slots = (size: number, slugs: string[]) => Array.from({ length: size }, (_, i) => slugs[i] ?? null);
-const survivor = (playerLabel: string, perks: string[], item: string | null = null) => ({
-  perks: slots(4, perks),
-  item,
-  addons: slots(2, []),
-  offering: null,
-  playerLabel,
-});
 const solo = (...perks: string[]): BuildLoadout => ({
   mode: 'solo_survivor',
   againstKillerSlug: null,
   survivor: survivor('Meg', perks),
 });
+const slots = (size: number, slugs: string[]) => Array.from({ length: size }, (_, i) => slugs[i] ?? null);
 const squad = (thirdItem: string, fourthPerk: string): BuildLoadout => ({
   mode: 'survivor_squad',
   againstKillerSlug: 'the_nurse',
@@ -29,15 +23,6 @@ const squad = (thirdItem: string, fourthPerk: string): BuildLoadout => ({
     survivor('Claudette', ['kindred', 'iron_will'], thirdItem),
     survivor('Jake', [fourthPerk, 'off_the_record']),
   ],
-});
-
-const input = (title: string, build: BuildLoadout, extra: Partial<BuildInput> = {}): BuildInput => ({
-  title,
-  build,
-  externalId: null,
-  externalUrl: null,
-  note: null,
-  ...extra,
 });
 
 export interface WatchSeed {
@@ -243,6 +228,14 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
       { label: 'League site' },
     );
   });
+
+  // Larger galleries, for reviewing the public page itself.
+  await ensure('dev-watch-showcase', 'Gallery showcase', { user: player }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
+    fillShowcase(c, list, player),
+  );
+  await ensure('dev-watch-anonymous', 'Starter builds', { org }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
+    fillAnonymous(c, list, { id: org.owner_user_id }),
+  );
 
   return added;
 }
