@@ -121,7 +121,8 @@ export function WatchGalleryTab({
     enableBeforeUnload: () => isDirty,
   });
 
-  const candidates = useMemo(() => galleryCandidates({ builds, gallery }), [builds, gallery]);
+  const { showPlayerNames } = draft.settings;
+  const candidates = useMemo(() => galleryCandidates({ builds, gallery }, { showPlayerNames }), [builds, gallery, showPlayerNames]);
   const hasViolations = candidates.some(({ build, published }) => build.status === 'invalid' || published?.status === 'invalid');
   const rules = useWatchRules(hasViolations ? target.path : null, target.versionKey);
   const setSheet = useCallback((buildId: string, sheet: GalleryDraft['sheets'][string] | null) => {
@@ -132,7 +133,7 @@ export function WatchGalleryTab({
   const chosen = candidates.filter((candidate) => matchesFilter(candidate, 'chosen', draft));
   const listed = candidates.filter((candidate) => matchesFilter(candidate, filter, draft) || touched.has(candidate.build.id));
   const inPlace = (candidate: GalleryCandidate) => ({ build: groupedBuild(candidate), candidate });
-  const blocks = headingBlocks(groupSheets(listed.map(inPlace), 'killer', gameLocale), candidates.map(inPlace));
+  const blocks = headingBlocks(groupSheets(listed.map(inPlace), gameLocale), candidates.map(inPlace));
   const count = useGradual(listed.length, filter);
   const rendered = new Set(blocks.flatMap(({ sections }) => sections.flatMap(({ sheets }) => sheets)).slice(0, count));
   const changed = candidates.filter(({ state, canTakeCurrent }) => state === 'changed' && canTakeCurrent);
@@ -453,12 +454,6 @@ export function WatchGalleryTab({
           <Check label={t('watch.gallery.showPlayerNames')} note={t('watch.gallery.showPlayerNamesNote')} checked={settings.showPlayerNames} onChange={(showPlayerNames) => set({ showPlayerNames })} />
           <Check label={t('watch.gallery.showDates')} note={t('watch.gallery.showDatesNote')} checked={settings.showDates} onChange={(showDates) => set({ showDates })} />
           <Choice
-            label={t('watch.gallery.defaultGroup')}
-            value={settings.defaultGroup}
-            options={(['killer', 'side'] as const).map((value) => ({ value, label: t(`gallery.group.by.${value}`) }))}
-            onChange={(defaultGroup) => set({ defaultGroup })}
-          />
-          <Choice
             label={t('watch.gallery.violations')}
             value={settings.violationDisplay}
             options={VIOLATION_DISPLAYS.map((value) => ({
@@ -626,7 +621,7 @@ function Choice<T extends string>({
   return (
     <fieldset className="space-y-2">
       <legend className="font-semibold text-slate-400">{label}</legend>
-      <div className={`grid gap-2 ${options.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+      <div className="grid gap-2 sm:grid-cols-3">
         {options.map((option) => (
           <label
             key={option.value}

@@ -20,15 +20,15 @@ import { EntityIcon } from './EntityIcon';
 import { IconButton } from './IconButton';
 import { SlotOutline } from './LoadoutCard';
 import { getSlotLabel } from './LoadoutTray';
-import { playerTitle } from './watch/WatchBuildDiff';
+import { playerName } from './watch/WatchBuildDiff';
 
 const KILLER: BuildSlotRef = { role: 'killer', slotType: 'character' };
 
 /** Marks a violation by its shape too, so that it does not depend on seeing the red border. */
 function ViolationBadge({ label }: { label?: string }): React.JSX.Element {
   return (
-    <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-white">
-      <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+    <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white">
+      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
       {label && <span className="sr-only">{label}</span>}
     </span>
   );
@@ -129,7 +129,7 @@ type StopProps = (key: string) => { 'data-stop': string; tabIndex: number };
 
 function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop: StopProps }): React.JSX.Element {
   const { t } = useI18n();
-  const { key, slot, content, violations } = entry;
+  const { key, slot, column, content, violations } = entry;
   const broken = violations.length > 0;
   const label = getSlotLabel(t, slot);
   const name = content?.name ?? t('crafter.slot.empty');
@@ -151,7 +151,7 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
 
   if (view === 'detailed') {
     return (
-      <li className="flex min-w-0 items-center gap-2 text-xs">
+      <li className="flex min-w-0 items-center gap-2 text-xs" style={{ '--slot-column': (column % 4) + 1 } as React.CSSProperties}>
         <span className={box}>
           {image ?? <SlotOutline kind={slot.slotType} hasViolation={broken} />}
           {broken && <ViolationBadge label={t('crafter.slot.violation')} />}
@@ -180,7 +180,6 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
         label={`${label}: ${name}${broken ? `\n${reasons}` : ''}`}
         tooltip={
           <>
-            <span className="block text-xs text-slate-400">{label}</span>
             <span className="block">{name}</span>
             {broken && <span className="mt-1 block text-xs font-medium text-rose-300">{reasons}</span>}
           </>
@@ -195,27 +194,50 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
 
 function PlayerRow({
   entry: { key, player, violations, slots },
-  name,
+  label,
+  isTeam,
   view,
   stop,
+  field,
+  onEditName,
 }: {
   entry: PlayerEntry;
-  /** Null for a build of one player without a name. */
-  name: string | null;
+  /** What the build calls them. Without it, nothing takes its place on the screen. */
+  label: string | undefined;
+  isTeam: boolean;
   view: EntityView;
   stop: StopProps;
+  /** Stands in place of the name while it is edited. */
+  field?: React.ReactNode;
+  onEditName?: (player: PlayerRef) => void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const isPerk = ({ slot }: SlotEntry) => slot.slotType === 'perk';
   const perks = slots.filter(isPerk);
   const equipment = slots.filter((entry) => !isPerk(entry));
+  const isVisible = Boolean(field || label || violations.length > 0);
+  const canEdit = onEditName !== undefined && player.role === 'survivor';
+  // Tells a team's rows apart for screen readers.
+  const number = <span className="sr-only">{playerName(t, player)}</span>;
   const render = (entry: SlotEntry) => <Slot key={entry.key} entry={entry} view={view} stop={stop} />;
 
   return (
     <li className="build-player">
-      {name && (
+      {!isVisible && isTeam && number}
+      {isVisible && (
         <div className="build-player-name flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-300">
-          <span className="wrap-anywhere min-w-0">{name}</span>
+          {field ??
+            (label ? (
+              <span
+                className={`wrap-anywhere min-w-0 ${canEdit ? 'cursor-text hover:text-sky-200' : ''}`}
+                // A shortcut for the button that edits all names, which the keyboard reaches.
+                onClick={canEdit ? () => onEditName!(player) : undefined}
+              >
+                {label}
+              </span>
+            ) : (
+              number
+            ))}
           {violations.length > 0 && (
             <IconButton
               {...stop(key)}
@@ -250,6 +272,8 @@ export const BuildOverview = memo(function BuildOverview({
   view,
   gameLocale,
   underKiller = false,
+  nameField,
+  onEditName,
 }: {
   /** Names the group of buttons for screen readers. */
   title: string;
@@ -259,6 +283,10 @@ export const BuildOverview = memo(function BuildOverview({
   gameLocale: string;
   /** A heading above names the Killer or the common rules. The Killer is then repeated only to mark a violation. */
   underKiller?: boolean;
+  /** While the names are edited: the input for a Survivor's. */
+  nameField?: (survivorIndex: number) => React.ReactNode;
+  /** Where names can be edited: somebody selected one. */
+  onEditName?: (player: PlayerRef) => void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const [lastStop, setLastStop] = useState<string | null>(null);
@@ -340,13 +368,18 @@ export const BuildOverview = memo(function BuildOverview({
           </div>
         )}
         <ul className="build-players">
-          {entries.map((entry) => {
-            // The name also tells a team of one from a Survivor checked alone.
-            const isNamed = isTeam || entry.violations.length > 0 || getPlayer(build, entry.player)?.playerLabel?.trim();
-            return (
-              <PlayerRow key={entry.key} entry={entry} name={isNamed ? playerTitle(t, build, entry.player) : null} view={view} stop={stop} />
-            );
-          })}
+          {entries.map((entry) => (
+            <PlayerRow
+              key={entry.key}
+              entry={entry}
+              label={getPlayer(build, entry.player)?.playerLabel?.trim()}
+              isTeam={isTeam}
+              view={view}
+              stop={stop}
+              field={entry.player.role === 'survivor' ? nameField?.(entry.player.survivorIndex ?? 0) : undefined}
+              onEditName={onEditName}
+            />
+          ))}
         </ul>
       </div>
     </div>

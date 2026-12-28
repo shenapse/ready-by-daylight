@@ -28,13 +28,11 @@ interface Reason {
 
 /** Why a build breaks the rules, for whom, and whose rule it is where `rules` tell. The same reason is one line. */
 export function ViolationList({
-  id,
   build,
   violations,
   rules,
   gameLocale,
 }: {
-  id?: string;
   build: BuildLoadout;
   violations: readonly BuildViolation[];
   rules: WatchRules | null;
@@ -64,7 +62,7 @@ export function ViolationList({
   };
 
   return (
-    <ul id={id} className="space-y-1 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100">
+    <ul className="space-y-1 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100">
       {[...reasons].map(([key, { text, source, count, players: concerned }]) => {
         const note = [names(concerned), count > Math.max(1, concerned.size) && `×${count}`].filter(Boolean).join(' ');
         return (

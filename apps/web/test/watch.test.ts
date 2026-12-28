@@ -24,6 +24,7 @@ import {
   parseTargetPath,
   preferredWatchlist,
   readSheets,
+  renamedBuild,
   sameBuild,
   sheetMismatch,
   sortWatchlists,
@@ -227,6 +228,37 @@ describe('build changes', () => {
     expect(state({ outdated: true, dirty: true })).toBe('outdated');
     expect(state({ synced: true })).toBe('synced');
     expect(state({ targetAvailable: false })).toBe('ended');
+  });
+});
+
+describe('renamedBuild', () => {
+  const slot = (playerLabel?: string) => ({ perks: ['bond', null, null, null], item: null, addons: [null, null], offering: null, playerLabel });
+  const base = (title = 'T', labels: Array<string | undefined> = ['Ada', undefined]): { title: string; build: BuildLoadout } => ({
+    title,
+    build: { mode: 'survivor_squad', againstKillerSlug: null, survivors: labels.map(slot) },
+  });
+  const labels = (build?: BuildLoadout) => (build?.mode === 'survivor_squad' ? build.survivors.map(({ playerLabel }) => playerLabel) : null);
+
+  it('sends only what changed', () => {
+    expect(renamedBuild(base(), { labels: {} })).toBeNull();
+    expect(renamedBuild(base(), { title: ' T ', labels: { 0: 'Ada ', 1: ' ' } })).toBeNull();
+    expect(renamedBuild(base(), { title: 'New', labels: {} })).toEqual({ title: 'New' });
+    const named = renamedBuild(base(), { labels: { 1: ' Bo ' } });
+    expect(named).not.toHaveProperty('title');
+    expect(labels(named?.build)).toEqual(['Ada', 'Bo']);
+  });
+
+  it('removes a name whose text is empty', () => {
+    const cleared = renamedBuild(base(), { title: '', labels: { 0: '' } });
+    expect(cleared?.title).toBe('');
+    expect(JSON.stringify(cleared?.build)).not.toContain('playerLabel');
+  });
+
+  it('keeps what somebody else changed meanwhile, also where a player is gone', () => {
+    const theirs = base('Theirs', ['Cy']);
+    const merged = renamedBuild(theirs, { labels: { 0: 'Ada 2', 1: 'Bo' } });
+    expect(merged).not.toHaveProperty('title');
+    expect(labels(merged?.build)).toEqual(['Ada 2']);
   });
 });
 

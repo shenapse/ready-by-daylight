@@ -33,9 +33,10 @@ import { type EndedSheet, type NotifiedBuild, notify, type WatchNotification, ty
  * stored results nor the notifications can reveal private groups.
  */
 
+/** `editors`: people who joined by an invite link. An organization's own members need no such seat. */
 export const WATCH_LIMITS = {
-  personal: { watchlists: 10, builds: 50, totalBuilds: 200, webhooks: 2, members: 12, tokens: 5 },
-  org: { watchlists: 30, builds: 300, totalBuilds: null, webhooks: 5, members: null, tokens: 10 },
+  personal: { watchlists: 10, builds: 50, totalBuilds: 200, webhooks: 2, members: 12, editors: 11, tokens: 5 },
+  org: { watchlists: 30, builds: 300, totalBuilds: null, webhooks: 5, members: null, editors: 20, tokens: 10 },
 } as const;
 
 export const limitsOf = (list: Pick<WatchlistRow, 'org_id'>) =>
@@ -312,11 +313,16 @@ export const field = (name: string) => `j.value ->> '${name}'`;
 const EDITED = ['title', 'build', 'externalId', 'externalUrl', 'note'] as const;
 const CHECKED = ['status', 'count', 'violations', 'hash', 'checkedKey', 'checkedAt'] as const;
 
+/** No rule is about the names of players, so a build that differs only in them needs no new check. */
+const loadoutJson = (buildJson: string): string =>
+  JSON.stringify(JSON.parse(buildJson), (key, value: unknown) => (key === 'playerLabel' ? undefined : value));
+const sameLoadout = (a: string, b: string): boolean => a === b || loadoutJson(a) === loadoutJson(b);
+
 /**
  * Writes builds with their history in one transaction. New and changed builds are checked against the
  * live version first, and the result is what later versions are compared with: whoever saves a build
- * sees its violations at once, so only later changes are worth a notification. Changing only the title
- * or note keeps the previous result.
+ * sees its violations at once, so only later changes are worth a notification. Changing only the title,
+ * the note or the names of players keeps the previous result.
  */
 export async function writeBuilds(
   c: ServiceContext,
@@ -329,7 +335,7 @@ export async function writeBuilds(
   const actorId = 'userId' in actor ? actor.userId : null;
   const actorLabel = 'label' in actor ? actor.label : null;
 
-  const needsCheck = creates.length > 0 || updates.some(({ row, next }) => JSON.stringify(next.build) !== row.build_json);
+  const needsCheck = creates.length > 0 || updates.some(({ row, next }) => !sameLoadout(JSON.stringify(next.build), row.build_json));
   const target = needsCheck ? await loadTarget(c, list) : null;
   const check = async (build: BuildLoadout) => ({
     ...(target?.available ? await checkBuild(build, target.ruleset) : UNCHECKED),
@@ -345,7 +351,7 @@ export async function writeBuilds(
   for (const { row, next } of updates) {
     const build = JSON.stringify(next.build);
     const result =
-      build === row.build_json
+      sameLoadout(build, row.build_json)
         ? {
             status: row.last_status,
             count: row.last_violation_count,

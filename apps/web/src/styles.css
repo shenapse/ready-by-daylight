@@ -276,8 +276,8 @@
     --sheet-frame: calc(1.5rem + 2px);
     /* The slots and the divider. At this width the nine gaps of a Killer are 1% each: see .build-slots. */
     --sheet-killer: calc((3rem * 6.7 + 1px) / 0.91 + var(--sheet-frame));
-    /* Here they have their full size, and a column of names comes first. */
-    --sheet-team: calc(3rem * 7.7 + 2.5rem + 1px + 7.75rem + var(--sheet-frame));
+    /* Here they have their full size. */
+    --sheet-team: calc(3rem * 7.7 + 2.5rem + 1px + var(--sheet-frame));
     --sheet-width: var(--sheet-killer);
     display: grid;
     gap: 0.75rem;
@@ -342,12 +342,13 @@
   }
 
   .build-player {
+    position: relative;
     display: grid;
     gap: 0.25rem;
     min-width: 0;
   }
 
-  /* The slots measure this, the room that a name or the Killer beside them leaves. */
+  /* The slots measure this, the room that the Killer beside them leaves. */
   .build-row {
     container-type: inline-size;
     min-width: 0;
@@ -360,14 +361,17 @@
     gap: var(--build-gap);
   }
 
-  /* Always one row. The slots grow until they fill it, and shrink together on phones. */
+  /*
+   * Names stand above the slots, so that no name takes room from them and the perks of a team form
+   * columns. Always one row. The slots grow until they fill it, and shrink together on phones.
+   */
   .build-slots {
     /* In perks: four of them, the item, the offering and two add-ons. */
     --build-units: 7.7;
     /* Six within the lists, and four at the divider. */
     --build-gaps: 10;
     --build-gap: clamp(0.125rem, 1cqi, 0.25rem);
-    --build-slot: min(4rem, calc((100cqi - var(--build-gaps) * var(--build-gap) - 1px) / var(--build-units)));
+    --build-slot: min(4.5rem, calc((100cqi - var(--build-gaps) * var(--build-gap) - 1px) / var(--build-units)));
 
     > ul + ul {
       margin-left: var(--build-gap);
@@ -389,7 +393,7 @@
   }
 
   .build-slots-detailed {
-    --build-slot: 2.5rem;
+    --build-slot: 3rem;
     display: grid;
     gap: 0.5rem;
 
@@ -409,37 +413,27 @@
     height: calc(var(--build-slot) * 0.85);
   }
 
-  /* Of the row, not of the whole overview. */
+  /* These two measure the row, which is narrower than the overview by its padding. */
   @container (width >= 20.75rem) {
     .build-slots-detailed > ul {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
-  /* What stands beside the slots leaves room for perks of 3rem. That is the case in the narrowest card
-     of a grid with several columns, so these widths belong to --sheet-team. */
-  @container (width >= 33.65rem) {
-    .build-player:has(> .build-player-name) {
-      grid-template-columns: 7rem minmax(0, 1fr);
-      align-items: center;
-      column-gap: 0.75rem;
-    }
+  /* Empty slots are left out between names, but the others keep their column. */
+  @container (width >= 30.5rem) {
+    .build-slots-detailed > ul {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
 
-    /* A single row leaves room for the Killer beside it. */
-    .build-overview-body:has(.build-slots-killer):not(:has(.build-player-name)) {
-      flex-direction: row;
-      align-items: center;
-      gap: 0.75rem;
-
-      > .build-killer {
-        flex: 0 0 10.25rem;
+      > li {
+        grid-column: var(--slot-column);
       }
     }
   }
 
-  /* The same for a Survivor, whose row is longer by the item. */
-  @container (width >= 36.9rem) {
-    .build-overview-body:has(.build-slots):not(:has(.build-player-name)) {
+  /* A single row leaves room for the Killer beside it. Of a fixed width, because the row measures the rest. */
+  @container (width >= 43.5rem) {
+    .build-overview-body:not(:has(.build-player-name, .build-slots-detailed)) {
       flex-direction: row;
       align-items: center;
       gap: 0.75rem;

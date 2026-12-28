@@ -62,7 +62,10 @@ const isDiscordInvite = ({ hostname, pathname }: URL): boolean =>
   (hostname === 'discord.gg' && /^\/[\w-]+\/?$/.test(pathname)) ||
   (/^(?:www\.)?discord(?:app)?\.com$/.test(hostname) && /^\/invite\/[\w-]+\/?$/.test(pathname));
 
-/** Everything about the publisher is optional: a gallery may be anonymous. */
+/**
+ * Everything about the publisher is optional: a gallery may be anonymous. Unknown fields are dropped, so
+ * that settings with one that no longer exists, such as `defaultGroup`, can still be published.
+ */
 export const gallerySettingsSchema = z.object({
   teamName: optionalText(80),
   logo: z.string().max(MAX_LOGO_LENGTH).regex(LOGO, 'Expected a PNG or WebP image as a data URL').nullable(),
@@ -71,8 +74,6 @@ export const gallerySettingsSchema = z.object({
   discordUrl: httpsUrl(isDiscordInvite, 'Expected a Discord invite link'),
   showPlayerNames: z.boolean(),
   showDates: z.boolean(),
-  /** How the page is grouped until the visitor chooses. */
-  defaultGroup: z.enum(['killer', 'side']),
   /** What happens to a sheet that breaks the current rules: `hide` leaves it out until it passes. */
   violationDisplay: z.enum(['warn', 'collapse', 'hide']),
 });
@@ -121,6 +122,13 @@ const listSheets = async (db: D1Database, watchlistId: string): Promise<WatchGal
 const settingsOf = (row: Pick<WatchGalleryRow, 'settings_json'>) => JSON.parse(row.settings_json) as GallerySettings;
 
 export const galleryPath = (publicId: string): string => `/gallery/${publicId}`;
+
+/** The watchlist behind a gallery's address, whatever the gallery's state. Only for those who may manage it. */
+export const findGalleryWatchlist = (db: D1Database, publicId: string): Promise<WatchlistRow | null> =>
+  db
+    .prepare('SELECT w.* FROM watchlists w JOIN watch_galleries g ON g.watchlist_id = w.id WHERE g.public_id = ?')
+    .bind(publicId)
+    .first<WatchlistRow>();
 
 /** For the people of the watchlist. */
 export async function galleryJson(db: D1Database, watchlistId: string) {
@@ -248,7 +256,6 @@ function publicGallery(
       introduction: settings.introduction,
       websiteUrl: settings.websiteUrl,
       discordUrl: settings.discordUrl,
-      defaultGroup: settings.defaultGroup,
       collapseViolations: settings.violationDisplay === 'collapse',
       updatedAt: settings.showDates ? gallery.updatedAt : null,
     },
