@@ -48,10 +48,11 @@ const SLOT = /[" ]build-slot /g;
 const slots = (html: string) => html.match(SLOT)?.length ?? 0;
 
 describe('the Killer of a build', () => {
-  it('is an opponent for Survivors, and not in a Killer build', () => {
-    const words = (kind: string) => `>${text(`gallery.section.${kind}`, { killer: 'The Nurse' })}<`;
-    expect(render(team())).toContain(words('survivor'));
-    expect(render(nurse)).toContain(words('killer'));
+  it('is named alone, because the build shows the side', () => {
+    for (const build of [team(), nurse]) {
+      expect(render(build)).toContain('>The Nurse<');
+      expect(render(build)).not.toMatch(/Against|Playing/);
+    }
   });
 
   it('gives way to the common rules if none is named', () => {
@@ -256,7 +257,7 @@ describe('violations', () => {
     expect(below(team(), [violation(perk(0, 0))])).not.toContain('build-killer');
     const marked = below(team(), [violation({ role: 'killer', slotType: 'character' })]);
     expect(marked).toMatch(/<button[^>]*build-face[^"]*ring-rose-500(?:(?!<\/button>).)*Not allowed here/s);
-    expect(marked).toContain('>Against The Nurse<');
+    expect(marked).toContain('>The Nurse<');
   });
 
   it('about something missing are on the player, not on the face', () => {

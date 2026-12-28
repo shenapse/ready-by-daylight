@@ -5,7 +5,7 @@ import { AlertTriangle, Info } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getSlotViolations, localizeViolation } from '../lib/buildState';
 import type { EntityView } from '../lib/entityView';
-import { killerName, matchupName, sectionKind } from '../lib/gallery';
+import { headingName, killerName, sectionKind } from '../lib/gallery';
 import {
   getPlayer,
   getRuleKillerSlug,
@@ -367,7 +367,7 @@ export const BuildOverview = memo(function BuildOverview({
               <span className="build-face relative shrink-0 rounded-lg bg-[#141a2b]">{face}</span>
             )}
             <span className={`wrap-anywhere min-w-0 text-sm font-bold ${broken ? 'text-rose-300' : 'text-slate-100'}`}>
-              {matchupName(t, { kind, killer: killerSlug }, gameLocale)}
+              {headingName(t, { kind, killer: killerSlug }, gameLocale)}
               {/* "Full match" does not say whose. */}
               {kind === 'full_squad' && <span className="block text-xs">{killerName(killerSlug, gameLocale)}</span>}
             </span>

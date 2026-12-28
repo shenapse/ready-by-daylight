@@ -44,8 +44,8 @@ Teams come to Build Watch to manage and fix builds, so the builds dominate the p
 
 - The Builds and Gallery tabs keep the public gallery's order: by Killer, played or faced, then by side, with common rules last. There is no other grouping. Neither violations nor edits nor a filter change that order. The two sides stand in separate sections, never next to each other as if they were a pair.
 - A legacy `full_squad` holds both sides in one build, so the Builds tab gives it a section of its own, last under its Killer.
-- A Killer with one build gets no heading in both tabs: the card shows the face and says “Playing” or “Against”. Such cards share a grid without a common panel, each of its own height, so that neighbours never read as a matchup. All builds decide this, so that a filter does not rearrange the page.
-- With builds of one side only, the Killer's heading names the side itself.
+- A Killer with one build gets no heading in both tabs: the card shows the face and the name. Such cards share a grid without a common panel, each of its own height, so that neighbours never read as a matchup. All builds decide this, so that a filter does not rearrange the page.
+- Headings and cards name the Killer alone. The builds show the side: a Killer's band has its color and no item. Below a Killer with both sides, each section is titled by its side.
 - Pages in the Builds tab end between Killers, so that the count in a heading is always what stands below it.
 - Each card says whether the build is valid, with the number of violations. The places at fault carry a mark, and the reasons stand below the build without a click. The same reason is one line that names the players concerned, unless the rule is about the whole team.
 - Cards draw a build as the Build Sheet does. Each player is a band with the color of their side at its left edge. Perks are up to 72 px and stand in the same four columns for every player. The other icons have the sheet's sizes relative to perks, so that all look alike in size. Names stand above the slots, so that a long one never makes the icons smaller.

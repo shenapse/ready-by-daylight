@@ -2,7 +2,7 @@ import React from 'react';
 import type { BuildLoadout } from '@rbd/core';
 import { Shield, Skull, Swords, Users, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { countSheets, type HeadingBlock, killerName, matchupName, NO_KILLER, type SectionKind, type SheetSection } from '../lib/gallery';
+import { countSheets, type HeadingBlock, headingName, killerName, NO_KILLER, type SectionKind, type SheetSection } from '../lib/gallery';
 import { EntityIcon } from './EntityIcon';
 import { SheetGrid } from './SheetGrid';
 
@@ -59,13 +59,13 @@ function KillerHeading({
   );
 }
 
-function SectionTitle({ kind, label, count }: { kind: SectionKind; label?: string; count: number }): React.JSX.Element {
+function SectionTitle({ kind, count }: { kind: SectionKind; count: number }): React.JSX.Element {
   const { t } = useI18n();
   const Icon = SECTION_ICONS[kind];
   return (
     <>
       <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-      {label ?? t(kind === 'full_squad' ? 'watch.build.mode.full_squad' : `crafter.role.${kind}`)}
+      {t(kind === 'full_squad' ? 'watch.build.mode.full_squad' : `crafter.role.${kind}`)}
       <Count value={count} />
     </>
   );
@@ -76,7 +76,7 @@ export type HeadingLevels = readonly [Level, Level, Level];
 
 /** Where a card stands. */
 export interface CardPlace {
-  /** A heading above names the Killer and the side. Otherwise the card does. */
+  /** A heading above names the Killer. Otherwise the card does. */
   underKiller: boolean;
   heading: Level;
 }
@@ -120,7 +120,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
                   <section key={section.killer} className="min-w-0 space-y-2">
                     <KillerHeading
                       killer={section.killer}
-                      name={matchupName(t, section, gameLocale)}
+                      name={headingName(t, section, gameLocale)}
                       surface={surface}
                       prominent
                       level={groupLevel}
@@ -134,7 +134,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
             </SheetGrid>
           );
         }
-        // With one side only, the heading names it. "Full match" and the common rules name no Killer or no side.
+        // With one side only, the heading stands for it and the panel needs no title.
         const [first] = sections;
         const isOneSided = sections.length === 1 && first!.kind !== 'full_squad';
         const cards = (section: SheetSection<T>) => (
@@ -146,9 +146,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
           <section key={killer} className="space-y-2">
             <KillerHeading
               killer={killer}
-              name={
-                isOneSided ? matchupName(t, first!, gameLocale) : killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale)
-              }
+              name={killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale)}
               count={countSheets(sections)}
               note={note?.(sections.flatMap(({ sheets }) => sheets))}
               surface={surface}
@@ -161,7 +159,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
               sections.map((section) => (
                 <section key={section.kind} className={SECTION_PANEL}>
                   <SectionLevel className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-slate-100">
-                    <SectionTitle kind={section.kind} label={matchupName(t, section, gameLocale)} count={section.sheets.length} />
+                    <SectionTitle kind={section.kind} count={section.sheets.length} />
                   </SectionLevel>
                   {cards(section)}
                 </section>

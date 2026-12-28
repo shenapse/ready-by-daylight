@@ -74,7 +74,7 @@ A copy that breaks, or whose violations change, is reported through the watchlis
 
 ## How sheets are arranged
 
-Sheets are grouped by Killer, and each Killer has separate sections for the builds that play them and the Survivor builds against them. Survivor builds without an opposing Killer have a section of their own at the end, **Common rules only**. Within a section, larger teams come first, and sheets with a different number of players start a new row. The Killer's face and name stay in view while you scroll, except on low screens. Where a Killer has sheets for one side only, the heading says **Playing** or **Against** as well. Killers with a single sheet stand next to each other on wide screens.
+Sheets are grouped by Killer, and each Killer has separate sections for the builds that play them and the Survivor builds against them. Survivor builds without an opposing Killer have a section of their own at the end, **Common rules only**. Within a section, larger teams come first, and sheets with a different number of players start a new row. The Killer's face and name stay in view while you scroll, except on low screens. Killers with a single sheet stand next to each other on wide screens.
 
 The two sides are never combined into one sheet, because their loadouts are chosen independently.
 

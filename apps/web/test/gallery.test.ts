@@ -491,15 +491,12 @@ describe('the page', () => {
     expect(page(false)).toContain(formatMessage('en', 'watch.build.violations', { count: 1 }));
   });
 
-  it('says for each part whether the Killer is played or faced', () => {
-    const playing = formatMessage('en', 'gallery.section.killer', { killer: 'The Nurse' });
-    const against = formatMessage('en', 'gallery.section.survivor', { killer: 'The Nurse' });
+  it('names the Killer in a heading and the side in each part below it', () => {
     const headings = (html: string, level: string) =>
       [...html.matchAll(new RegExp(`<${level}[ >].*?</${level}>`, 'gs'))].map(([heading]) => heading.replace(/<svg.*?<\/svg>/gs, '').replace(/<[^>]+>/g, ''));
     // Killers with one build have a heading too, which needs no count.
-    const trapper = formatMessage('en', 'gallery.section.survivor', { killer: 'The Trapper' });
-    expect(headings(render('page'), 'h2')).toEqual(['The Nurse(2)', trapper, text('gallery.commonRules')]);
-    expect(headings(render('page'), 'h3')).toEqual([`${playing}(1)`, `${against}(1)`, 'Title alone', 'Title general']);
+    expect(headings(render('page'), 'h2')).toEqual(['The Nurse(2)', 'The Trapper', text('gallery.commonRules')]);
+    expect(headings(render('page'), 'h3')).toEqual([`${text('crafter.role.killer')}(1)`, `${text('crafter.role.survivor')}(1)`, 'Title alone', 'Title general']);
     // So the cards do not repeat it.
     for (const card of render('page').match(/<article.*?<\/article>/gs)!) expect(card).not.toMatch(/The Nurse|The Trapper|Common rules/);
     expect(render('page').split('gallery-sheets-alone')).toHaveLength(2);
@@ -508,10 +505,11 @@ describe('the page', () => {
     expect(headings(render('preview'), 'h4')[0]).toBe('The Nurse(2)');
   });
 
-  it('names the side in the heading of a Killer with one side only', () => {
+  it('names the Killer alone in the heading of a Killer with one side only', () => {
     const sheets = [sheet('a', solo('the_nurse')), sheet('b', team('the_nurse'))];
     const html = render('page', { ...GALLERY, sheets });
-    expect(html).toContain(`>${formatMessage('en', 'gallery.section.survivor', { killer: 'The Nurse' })}<`);
+    expect(html).toContain('>The Nurse<');
+    expect(html).not.toMatch(/Against|Playing/);
     expect(html.match(/<h3/g)).toHaveLength(2);
     expect(html).not.toContain('<h4');
   });
