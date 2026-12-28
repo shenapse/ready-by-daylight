@@ -13,20 +13,25 @@ export function OrgRepresentativePanel({
   representative,
   role,
   onChanged,
+  restored = null,
+  onLeave,
 }: {
   orgSlug: string;
   representative: OrgRepresentativeStatus | undefined;
   role: OrgRole;
   onChanged: () => Promise<void> | void;
+  /** The input from before a Discord check that this panel started: the panel opens with it. */
+  restored?: { evidence: string; guildId: string } | null;
+  onLeave: (input: { evidence: string; guildId: string }) => void;
 }): React.JSX.Element | null {
   const { t, locale } = useI18n();
   const { auth, showToast } = useApp();
   const errorMessage = useErrorMessage();
   const [method, setMethod] = useState<'discord_guild' | 'manual'>('discord_guild');
   const [verificationId, setVerificationId] = useState('');
-  const [evidence, setEvidence] = useState('');
+  const [evidence, setEvidence] = useState(restored?.evidence ?? '');
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(restored !== null);
   if (!representative) return null;
 
   const ok = representative.status === 'verified' && !representative.recheckSoon;
@@ -140,6 +145,8 @@ export function OrgRepresentativePanel({
                 selectedId={verificationId}
                 onSelect={setVerificationId}
                 preferGuildId={approvedGuild}
+                initialGuildId={restored?.guildId}
+                onLeave={(guildId) => onLeave({ evidence, guildId })}
               />
               {verificationId && (
                 <p className={renewsAutomatically ? 'text-emerald-300' : 'text-sky-300'}>

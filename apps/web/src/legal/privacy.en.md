@@ -40,7 +40,7 @@ In particular, the Service's servers **do not store**:
 ### 2.6 Audit Logs
 - Important actions—such as publishing, membership changes, GitHub link changes, moderation actions, and account deletion—are logged with the acting account and action details for security investigation, troubleshooting, and accountability.
 
-## 3. Cookies and Browser Storage (`localStorage`)
+## 3. Cookies and Browser Storage (`localStorage` and `sessionStorage`)
 
 The Service uses only strictly necessary cookies. No tracking, advertising, or analytics cookies are used.
 
@@ -52,6 +52,8 @@ The Service uses only strictly necessary cookies. No tracking, advertising, or a
 | `rbd_github_state` | CSRF protection for GitHub linking | 10 minutes |
 
 For convenience, your UI language, display preferences, in-progress build draft, and recently opened rulesets are stored in your browser's `localStorage`. This data is never sent to our servers and can be cleared anytime via your browser settings. The ruleset files you edit in the trial editor without an account are kept there too, and are sent to our servers only when you choose to save them as a project.
+
+When you leave the Organizer page for a check with Discord, what you typed into the organization registration or representative check forms (including the server ID), the open tab, and your internal account ID are kept temporarily in your browser's `sessionStorage`, so that you can continue when you return. This data is used only within the same browser tab and is erased once the page has loaded it again or the tab is closed. What you typed is sent to our servers only when you run a check or submit a form, and only as far as that action needs it.
 
 ## 4. Service Providers, Third Parties, and International Transfers
 
