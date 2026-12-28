@@ -275,31 +275,36 @@
    * Build Sheet, so that no band runs on empty. `SheetGrid` sets the ratios, the gaps and the colors.
    */
   .gallery-sheets {
-    /* The full size of a perk's box. */
+    /* The box of a perk in a row that fills its card without room to spare, and in a spread row. */
     --perk-size: 4.5rem;
+    --icon-growth: calc(82 / 72);
     /* Widths of a row in perks: four of them, two add-ons and the offering. Survivors have an item too. */
-    --killer-units: calc(4 + 2 * var(--addon-ratio) + var(--offering-ratio));
-    --survivor-units: calc(var(--killer-units) + var(--item-ratio));
+    --killer-units: calc(4 + 2 * var(--power-addon-ratio) + var(--offering-ratio));
+    --survivor-units: calc(4 + var(--item-ratio) + 2 * var(--addon-ratio) + var(--offering-ratio));
     /* The colored edge of a player's band, and its padding at the sides. */
     --band-edge: 0.25rem;
     --band-padding: 0.5rem;
     /* Padding and border of the card, the padding of the overview in it, and the band. */
     --sheet-frame: calc(1.5rem + 2px + var(--band-edge) + 2 * var(--band-padding));
-    /* The gap between icons that just reached their full size, and all gaps of a spread row, in perks too. */
+    /* The gap between icons that just reached their full size, in perks too. */
     --close-gap: calc(1 / 18);
-    --killer-gaps: calc(
-      3 * var(--killer-gap-perk) + var(--killer-gap-before-divider) + var(--killer-gap-after-divider) + var(--killer-gap-addon) +
-        var(--killer-gap-offering)
+    /* All gaps of a spread row, in its perks: three between the perks, a line with two sides twice, and the add-ons. */
+    --killer-gaps: calc(3 * var(--gap-perk) + 4 * var(--gap-group) + var(--gap-power-addon));
+    --survivor-gaps: calc(3 * var(--gap-perk) + 4 * var(--gap-group) + var(--gap-item-addon) + var(--gap-addon));
+    /* An item is always this much farther from its add-ons than they are from each other. */
+    --item-gap-ratio: calc(var(--gap-item-addon) / var(--gap-addon));
+    /* Close gaps in a row: three and one within the lists, four at each line. The item's gap counts by its factor. */
+    --killer-close-gaps: 12;
+    --survivor-close-gaps: calc(12 + var(--item-gap-ratio));
+    /* From the first slot to the last, with both lines: close together, then spread. See .build-slots. */
+    --killer-row: calc(var(--perk-size) * (var(--killer-units) + var(--killer-close-gaps) * var(--close-gap)) + 2px);
+    --survivor-row: calc(var(--perk-size) * (var(--survivor-units) + var(--survivor-close-gaps) * var(--close-gap)) + 2px);
+    --killer-card-max: calc(
+      var(--perk-size) * var(--icon-growth) * (var(--killer-units) + var(--killer-gaps)) + 2px + var(--sheet-frame)
     );
-    --survivor-gaps: calc(
-      3 * var(--survivor-gap-perk) + var(--survivor-gap-before-divider) + var(--survivor-gap-after-divider) + var(--survivor-gap-item) +
-        var(--survivor-gap-addon) + var(--survivor-gap-offering)
+    --survivor-card-max: calc(
+      var(--perk-size) * var(--icon-growth) * (var(--survivor-units) + var(--survivor-gaps)) + 2px + var(--sheet-frame)
     );
-    /* From the first slot to the last, with the divider: close together, then spread. See .build-slots. */
-    --killer-row: calc(var(--perk-size) * (var(--killer-units) + 9 * var(--close-gap)) + 1px);
-    --survivor-row: calc(var(--perk-size) * (var(--survivor-units) + 10 * var(--close-gap)) + 1px);
-    --killer-card-max: calc(var(--perk-size) * (var(--killer-units) + var(--killer-gaps)) + 1px + var(--sheet-frame));
-    --survivor-card-max: calc(var(--perk-size) * (var(--survivor-units) + var(--survivor-gaps)) + 1px + var(--sheet-frame));
     --sheet-width: calc(var(--killer-row) + var(--sheet-frame));
     --card-max: var(--killer-card-max);
     display: grid;
@@ -411,72 +416,61 @@
 
   /*
    * Names stand above the slots, so that no name takes room from them and the perks of a team form
-   * columns. Always one row. The slots grow until they fill it, and shrink together on phones. Once
-   * they have their full size, the gaps grow instead, each up to its width on the Build Sheet.
+   * columns. Always one row of three groups with a line between them: the perks, the item or power
+   * with its add-ons, and the offering. The slots grow until they fill the row, and shrink together on
+   * phones. Further room goes to the gaps and to all icons alike, until the row is that of the Build
+   * Sheet. Not all gaps grow alike: an item's add-ons stay close to each other and a little less to the item.
    */
   .build-slots {
     --row: var(--survivor-row);
     --row-units: var(--survivor-units);
     --row-gaps: var(--survivor-gaps);
-    --gap-perk: var(--survivor-gap-perk);
-    --gap-before-divider: var(--survivor-gap-before-divider);
-    --gap-after-divider: var(--survivor-gap-after-divider);
-    --gap-item: var(--survivor-gap-item);
-    --gap-addon: var(--survivor-gap-addon);
-    --gap-offering: var(--survivor-gap-offering);
-    /* Six within the lists, and four at the divider. */
-    --build-gaps: 10;
+    --gap-pair: var(--gap-addon);
+    --build-gaps: var(--survivor-close-gaps);
     --build-gap: clamp(0.125rem, 1cqi, calc(var(--perk-size) * var(--close-gap)));
-    --build-slot: min(var(--perk-size), calc((100cqi - var(--build-gaps) * var(--build-gap) - 1px) / var(--row-units)));
-    /* Nothing in a close row, a perk's box in a spread one. Each gap takes its share of the free room by it. */
-    --spread: clamp(0px, calc((100cqi - var(--row)) / (var(--row-gaps) - var(--build-gaps) * var(--close-gap))), var(--perk-size));
+    --build-slot: min(var(--perk-size), calc((100cqi - var(--build-gaps) * var(--build-gap) - 2px) / var(--row-units)));
+    /* Nothing in a close row, a perk's box in a spread one. Gaps and icons take their share of the free room by it. */
+    --spread: clamp(
+      0px,
+      calc(
+        (100cqi - var(--row)) /
+          (
+            var(--row-units) * (var(--icon-growth) - 1) + var(--row-gaps) * var(--icon-growth) - var(--build-gaps) *
+              var(--close-gap)
+          )
+      ),
+      var(--perk-size)
+    );
+    --slot-growth: calc(var(--spread) * (var(--icon-growth) - 1));
+    --between-perks: calc(var(--build-gap) + var(--spread) * (var(--gap-perk) * var(--icon-growth) - var(--close-gap)));
+    --between-addons: calc(var(--build-gap) + var(--spread) * (var(--gap-pair) * var(--icon-growth) - var(--close-gap)));
+    --beside-line: calc(2 * var(--build-gap) + var(--spread) * (var(--gap-group) * var(--icon-growth) - 2 * var(--close-gap)));
 
     > ul:first-child {
-      gap: calc(var(--build-gap) + var(--spread) * (var(--gap-perk) - var(--close-gap)));
+      gap: var(--between-perks);
     }
 
     > ul + ul {
       align-self: stretch;
-      margin-left: calc(2 * var(--build-gap) + var(--spread) * (var(--gap-before-divider) - 2 * var(--close-gap)));
+      margin-left: var(--beside-line);
       border-left: 1px solid var(--color-slate-700);
-      padding-left: calc(2 * var(--build-gap) + var(--spread) * (var(--gap-after-divider) - 2 * var(--close-gap)));
+      padding-left: var(--beside-line);
+      gap: var(--between-addons);
+    }
 
-      /* Counted from the end, because Killers have no item: the first add-on, the second, the offering. */
-      > li:nth-last-child(3) {
-        margin-left: calc(var(--build-gap) + var(--spread) * (var(--gap-item) - var(--close-gap)));
-      }
-
-      > li:nth-last-child(2) {
-        margin-left: calc(var(--build-gap) + var(--spread) * (var(--gap-addon) - var(--close-gap)));
-      }
-
-      > li:last-child {
-        margin-left: calc(var(--build-gap) + var(--spread) * (var(--gap-offering) - var(--close-gap)));
-      }
+    /* The item leads, its two add-ons follow. */
+    > ul > .build-item-lead {
+      margin-right: calc((var(--item-gap-ratio) - 1) * var(--between-addons));
     }
   }
 
-  /* The Killer's row of the sheet has gaps of its own. */
-  .build-player:only-child .build-slots-killer {
+  /* The add-ons of a power are peers, about as far apart as perks. */
+  .build-slots-killer {
     --row: var(--killer-row);
     --row-units: var(--killer-units);
     --row-gaps: var(--killer-gaps);
-    --gap-perk: var(--killer-gap-perk);
-    --gap-before-divider: var(--killer-gap-before-divider);
-    --gap-after-divider: var(--killer-gap-after-divider);
-    --gap-addon: var(--killer-gap-addon);
-    --gap-offering: var(--killer-gap-offering);
-    --build-gaps: 9;
-
-    > ul + ul > li:first-child {
-      margin-left: 0;
-    }
-  }
-
-  /* Next to Survivors, their gaps and room in place of the item keep the same columns. */
-  .build-player:not(:only-child) .build-slots-killer > ul + ul::before {
-    width: calc(var(--build-slot) * var(--item-ratio));
-    content: '';
+    --gap-pair: var(--gap-power-addon);
+    --build-gaps: var(--killer-close-gaps);
   }
 
   .build-slots-detailed {
@@ -491,7 +485,7 @@
   }
 
   .build-slot {
-    --slot-size: calc(var(--build-slot) * var(--slot-ratio, 1));
+    --slot-size: calc((var(--build-slot) + var(--slot-growth, 0px)) * var(--slot-ratio, 1));
     width: var(--slot-size);
     height: var(--slot-size);
   }
@@ -502,6 +496,10 @@
 
   .build-slot-addon {
     --slot-ratio: var(--addon-ratio);
+  }
+
+  .build-slot-power {
+    --slot-ratio: var(--power-addon-ratio);
   }
 
   .build-slot-offering {

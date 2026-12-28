@@ -1093,13 +1093,15 @@ function drawLoadoutRow(
   ctx.stroke();
   ctx.restore();
 
-  // Between perks and equipment
+  // Between the perks, the item or power with its add-ons, and the offering
   ctx.save();
   ctx.strokeStyle = INK.hairline;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(row.dividerX, bounds.y + 20);
-  ctx.lineTo(row.dividerX, bottom - 20);
+  for (const x of [row.dividerX, row.offeringDividerX]) {
+    ctx.moveTo(x, bounds.y + 20);
+    ctx.lineTo(x, bottom - 20);
+  }
   ctx.stroke();
   ctx.restore();
 

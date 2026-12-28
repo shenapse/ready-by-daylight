@@ -69,6 +69,19 @@ describe('the slots', () => {
     expect(slots(render(nurse))).toBe(7);
   });
 
+  it('stand in three groups as icons: the perks, the item or power with its add-ons, and the offering', () => {
+    const groups = (html: string) =>
+      [...html.matchAll(/<ul>(.*?)<\/ul>/gs)].map(([, group]) => [...group!.matchAll(/build-slot build-slot-(\w+)/g)].map(([, kind]) => kind));
+    expect(groups(render(nurse))).toEqual([['perk', 'perk', 'perk', 'perk'], ['addon', 'addon'], ['offering']]);
+    expect(groups(render(team())).slice(0, 3)).toEqual([['perk', 'perk', 'perk', 'perk'], ['item', 'addon', 'addon'], ['offering']]);
+  });
+
+  it('tell the add-ons of a power from those of an item, which leads them', () => {
+    expect([count(render(nurse), 'build-slot-power'), count(render(team()), 'build-slot-power')]).toEqual([2, 0]);
+    expect([count(render(nurse), 'build-item-lead'), count(render(team()), 'build-item-lead')]).toEqual([0, 4]);
+    expect(count(render(nurse, [], 'detailed'), 'build-item-lead')).toBe(0);
+  });
+
   it('have no frame, whatever the rarity', () => {
     const equipped: BuildLoadout = {
       mode: 'solo_survivor',
@@ -149,13 +162,10 @@ describe('the slots', () => {
 describe('the grid of cards', () => {
   it('takes the sizes of the slots, the gaps between them and the colors of the sides from the Build Sheet', () => {
     const html = page(createElement(SheetGrid, { kind: 'killer', children: null }));
-    for (const [name, ratio] of Object.entries(SLOT_SIZE_RATIOS)) expect(html).toContain(`--${name}-ratio:${ratio}`);
-    for (const role of ['killer', 'survivor'] as const) {
-      expect(html).toContain(`--${role}-color:${ROLE_COLORS[role].solid}`);
-      for (const [name, ratio] of Object.entries(SLOT_GAP_RATIOS[role])) {
-        expect(html).toContain(`--${role}-gap-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}:${ratio}`);
-      }
-    }
+    const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+    for (const [name, ratio] of Object.entries(SLOT_SIZE_RATIOS)) expect(html).toContain(`--${kebab(name)}-ratio:${ratio}`);
+    for (const [name, ratio] of Object.entries(SLOT_GAP_RATIOS)) expect(html).toContain(`--gap-${kebab(name)}:${ratio}`);
+    for (const role of ['killer', 'survivor'] as const) expect(html).toContain(`--${role}-color:${ROLE_COLORS[role].solid}`);
   });
 });
 

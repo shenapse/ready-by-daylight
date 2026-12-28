@@ -2,24 +2,12 @@ import React from 'react';
 import { ROLE_COLORS, SLOT_GAP_RATIOS, SLOT_SIZE_RATIOS } from '@rbd/sheet';
 import type { SectionKind } from '../lib/gallery';
 
-const gaps = SLOT_GAP_RATIOS;
+const kebab = (name: string): string => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
 /** The styles read the Build Sheet's own numbers, so that the pages and the PNG cannot drift apart. */
 const SHEET_STYLE = {
-  '--item-ratio': SLOT_SIZE_RATIOS.item,
-  '--addon-ratio': SLOT_SIZE_RATIOS.addon,
-  '--offering-ratio': SLOT_SIZE_RATIOS.offering,
-  '--killer-gap-perk': gaps.killer.perk,
-  '--killer-gap-before-divider': gaps.killer.beforeDivider,
-  '--killer-gap-after-divider': gaps.killer.afterDivider,
-  '--killer-gap-addon': gaps.killer.addon,
-  '--killer-gap-offering': gaps.killer.offering,
-  '--survivor-gap-perk': gaps.survivor.perk,
-  '--survivor-gap-before-divider': gaps.survivor.beforeDivider,
-  '--survivor-gap-after-divider': gaps.survivor.afterDivider,
-  '--survivor-gap-item': gaps.survivor.item,
-  '--survivor-gap-addon': gaps.survivor.addon,
-  '--survivor-gap-offering': gaps.survivor.offering,
+  ...Object.fromEntries(Object.entries(SLOT_SIZE_RATIOS).map(([name, ratio]) => [`--${kebab(name)}-ratio`, ratio])),
+  ...Object.fromEntries(Object.entries(SLOT_GAP_RATIOS).map(([name, ratio]) => [`--gap-${kebab(name)}`, ratio])),
   '--killer-color': ROLE_COLORS.killer.solid,
   '--survivor-color': ROLE_COLORS.survivor.solid,
 } as React.CSSProperties;

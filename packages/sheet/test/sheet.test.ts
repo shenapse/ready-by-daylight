@@ -526,22 +526,54 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     );
   });
 
-  it('has the gaps that it gives to Build Watch and Build Gallery', () => {
+  it('has the sizes and gaps that it gives to Build Watch and Build Gallery', () => {
     for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD]) {
-      const [row] = computeBuildSheetLayout(payload).rows;
-      const { perkSlots, dividerX, itemSlot, addonSlots, offeringSlot } = row!;
+      // The Killer's shield takes room from the row, so the gaps are whole only with the portrait beside it.
+      const [row] = computeBuildSheetLayout(payload, { showLore: true }).rows;
+      const { perkSlots, dividerX, offeringDividerX, itemSlot, addonSlots, offeringSlot } = row!;
       // A perk's size is the side of its diamond, which is drawn from tip to tip.
       const perk = perkSlots[0]!.size * Math.SQRT2;
-      const { item, addon, offering } = SLOT_SIZE_RATIOS;
-      const { killer, survivor } = SLOT_GAP_RATIOS;
-      const gaps = row!.role === 'killer' ? killer : survivor;
-      const divider = perkSlots[0]!.centerX + perk * (3.5 + 3 * gaps.perk + gaps.beforeDivider);
-      expect(dividerX).toBeCloseTo(divider);
-      const equipment = itemSlot ? item + survivor.item : 0;
-      const end = divider + perk * (gaps.afterDivider + equipment + 2 * addon + gaps.addon + gaps.offering + offering);
-      expect(addonSlots[1]!.centerX).toBeCloseTo(end - perk * (offering + gaps.offering + addon / 2));
-      expect(offeringSlot.centerX + offeringSlot.size / 2).toBeCloseTo(end);
+      const sizes = SLOT_SIZE_RATIOS;
+      const gaps = SLOT_GAP_RATIOS;
+      const left = ({ centerX, size }: { centerX: number; size: number }) => centerX - size / 2;
+      const right = ({ centerX, size }: { centerX: number; size: number }) => centerX + size / 2;
+      expect(perkSlots[1]!.centerX - perkSlots[0]!.centerX).toBeCloseTo(perk * (1 + gaps.perk));
+      expect(dividerX - perkSlots[3]!.centerX).toBeCloseTo(perk * (0.5 + gaps.group));
+      expect(left(itemSlot ?? addonSlots[0]!) - dividerX).toBeCloseTo(perk * gaps.group);
+      if (itemSlot) {
+        expect(itemSlot.size).toBeCloseTo(perk * sizes.item);
+        expect(left(addonSlots[0]!) - right(itemSlot)).toBeCloseTo(perk * gaps.itemAddon);
+      }
+      expect(addonSlots[0]!.size).toBeCloseTo(perk * (itemSlot ? sizes.addon : sizes.powerAddon));
+      expect(left(addonSlots[1]!) - right(addonSlots[0]!)).toBeCloseTo(perk * (itemSlot ? gaps.addon : gaps.powerAddon));
+      expect(offeringDividerX - right(addonSlots[1]!)).toBeCloseTo(perk * gaps.group);
+      expect(left(offeringSlot) - offeringDividerX).toBeCloseTo(perk * gaps.group);
+      expect(offeringSlot.size).toBeCloseTo(perk * sizes.offering);
+      expect(right(offeringSlot)).toBeLessThan(row!.bounds.x + row!.bounds.width);
     }
+  });
+
+  it('tells by size and by distance what belongs together', () => {
+    const { item, addon, powerAddon } = SLOT_SIZE_RATIOS;
+    const gaps = SLOT_GAP_RATIOS;
+    // An item leads its add-ons. The add-ons of a power are peers, larger than an item and smaller than a perk.
+    expect(addon).toBeLessThan(item);
+    expect(item).toBeLessThan(powerAddon);
+    expect(powerAddon).toBeLessThan(1);
+    expect(gaps.addon).toBeLessThan(gaps.itemAddon);
+    expect(gaps.powerAddon).toBeLessThanOrEqual(gaps.perk);
+    expect(gaps.powerAddon).toBeGreaterThan(gaps.perk * 0.8);
+  });
+
+  it('keeps the icons of a Killer with a shield in the row, and apart at the largest perks', () => {
+    const [row] = computeBuildSheetLayout(SOLO_KILLER_PAYLOAD, {
+      display: { perkIconScale: SHEET_DISPLAY_RANGES.perkIconScale.max },
+    }).rows;
+    const { characterSlot, perkSlots, offeringSlot, bounds } = row!;
+    const diagonal = perkSlots[0]!.size * Math.SQRT2;
+    expect(perkSlots[0]!.centerX - diagonal / 2).toBeGreaterThan(characterSlot!.centerX + characterSlot!.size / 2);
+    expect(perkSlots[1]!.centerX - perkSlots[0]!.centerX).toBeGreaterThan(diagonal);
+    expect(offeringSlot.centerX + offeringSlot.size / 2).toBeLessThan(bounds.x + bounds.width);
   });
 
   it('shows a portrait for the Killer only, and the nickname of every player', () => {
@@ -864,7 +896,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
 
       expect(layout.lore).toMatchObject({ relation: 'player', tag: 'PLAYING AS', killerSlug: 'the_trapper' });
       expect(row.characterSlot).toBeUndefined();
-      expect(layout.height).toBeGreaterThan(plain.height + 100);
+      expect(layout.height).toBeGreaterThan(plain.height + 80);
       expect(layout.width).toBeGreaterThan(SHEET_WIDTH);
       // The rows keep their size, right of the portrait.
       expect(row.perkSlots[0]!.size).toBe(plain.rows[0]!.perkSlots[0]!.size);

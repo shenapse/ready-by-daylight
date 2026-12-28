@@ -146,7 +146,8 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
   const name = content?.name ?? t('crafter.slot.empty');
   const kind = slot.slotType;
   // The game's icons have a frame of their own, so the slot adds none.
-  const box = `build-slot build-slot-${kind} relative block shrink-0 rounded-md`;
+  // The add-ons of a power are peers of their own size, those of an item follow it.
+  const box = `build-slot build-slot-${kind}${kind === 'addon' && slot.role === 'killer' ? ' build-slot-power' : ''} relative block shrink-0 rounded-md`;
   const image = content && (
     <EntityIcon
       category={content.category}
@@ -166,6 +167,8 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
     </>
   );
 
+  const lead = kind === 'item' ? ' build-item-lead' : '';
+
   if (view === 'detailed') {
     return (
       <li className="flex min-w-0 items-center gap-2 text-xs" style={{ '--slot-column': (column % 4) + 1 } as React.CSSProperties}>
@@ -183,14 +186,14 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
   // An empty slot has nothing to tell beyond its shape, so the keyboard skips it.
   if (!content && !broken) {
     return (
-      <li className={box}>
+      <li className={`${box}${lead}`}>
         <SlotOutline kind={kind} hasViolation={false} label={`${label}: ${name}`} />
       </li>
     );
   }
   const reasons = violations.map((violation) => localizeViolation(t, violation)).join('\n');
   return (
-    <li>
+    <li className={lead || undefined}>
       <IconButton
         {...stop(key)}
         className={box}
@@ -229,9 +232,12 @@ function PlayerRow({
   onEditName?: (player: PlayerRef) => void;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const isPerk = ({ slot }: SlotEntry) => slot.slotType === 'perk';
-  const perks = slots.filter(isPerk);
-  const equipment = slots.filter((entry) => !isPerk(entry));
+  const kind = ({ slot }: SlotEntry) => slot.slotType;
+  const perks = slots.filter((entry) => kind(entry) === 'perk');
+  const equipment = slots.filter((entry) => kind(entry) !== 'perk');
+  const offering = equipment.filter((entry) => kind(entry) === 'offering');
+  // With icons alone, a line parts the offering from the item or power and its add-ons, which belong together.
+  const groups = view === 'detailed' ? [perks, equipment] : [perks, equipment.filter((entry) => !offering.includes(entry)), offering];
   const isVisible = Boolean(field || label || violations.length > 0);
   const canEdit = onEditName !== undefined && player.role === 'survivor';
   // Tells a team's rows apart for screen readers.
@@ -269,8 +275,7 @@ function PlayerRow({
       <div className="build-row">
         <div className={view === 'detailed' ? 'build-slots-detailed' : `build-slots${player.role === 'killer' ? ' build-slots-killer' : ''}`}>
           {slots.length === 0 && <p className="text-xs text-slate-400">{t('gallery.sheet.empty')}</p>}
-          {perks.length > 0 && <ul>{perks.map(render)}</ul>}
-          {equipment.length > 0 && <ul>{equipment.map(render)}</ul>}
+          {groups.map((group) => group.length > 0 && <ul key={group[0]!.key}>{group.map(render)}</ul>)}
         </div>
       </div>
     </li>
