@@ -27,3 +27,10 @@
   --sl-color-gray-7: #f1f5f9;
   --sl-color-black: #ffffff;
 }
+
+/* Give search and language controls room before the full sidebar-width title fits. */
+@media (min-width: 50rem) and (max-width: 60rem) {
+  header .header {
+    grid-template-columns: auto 1fr auto;
+  }
+}

@@ -2,12 +2,11 @@
 import Default from '@astrojs/starlight/components/SocialIcons.astro';
 
 const isJa = Astro.locals.starlightRoute?.locale === 'ja';
-const label = isJa ? 'ルール作成へ戻る' : 'Back to Authoring';
+const label = isJa ? 'ルール作成' : 'Authoring';
 ---
 
 <a href="/organizer" class="rbd-app-link">
-  <span aria-hidden="true">←</span>
-  <span>{label}</span>
+  {label}
 </a>
 <Default><slot /></Default>
 
@@ -15,7 +14,6 @@ const label = isJa ? 'ルール作成へ戻る' : 'Back to Authoring';
   .rbd-app-link {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
     padding: 0.3rem 0.65rem;
     border-radius: 0.5rem;
     border: 1px solid var(--sl-color-gray-5);

@@ -48,6 +48,7 @@ export default defineConfig({
       customCss: ['./src/styles/theme.css'],
       components: {
         ThemeProvider: './src/components/ThemeProvider.astro',
+        SiteTitle: './src/components/SiteTitle.astro',
         SocialIcons: './src/components/SocialIcons.astro',
       },
       favicon: '/favicon.svg',
