@@ -232,18 +232,13 @@ export function OrganizerPage(): React.JSX.Element {
     [showToast, errorMessage, t],
   );
 
-  // Auto-select first org membership when logged in
   useEffect(() => {
     if (!auth.authenticated) {
       setOrgDetails(null);
       return;
     }
     void loadMyRequests();
-    if (selectedView === '__register__' && auth.memberships.length > 0) {
-      const firstOrg = auth.memberships[0]!.orgSlug;
-      setSelectedView(firstOrg);
-    }
-  }, [auth.authenticated, auth.memberships, loadMyRequests, selectedView]);
+  }, [auth.authenticated, auth.memberships, loadMyRequests]);
 
   // Fetch org details when selectedView changes to an org slug
   useEffect(() => {
