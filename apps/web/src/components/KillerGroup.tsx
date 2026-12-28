@@ -4,6 +4,7 @@ import { Shield, Skull, Swords, Users, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { countSheets, type HeadingBlock, killerName, matchupName, NO_KILLER, type SectionKind, type SheetSection } from '../lib/gallery';
 import { EntityIcon } from './EntityIcon';
+import { SheetGrid } from './SheetGrid';
 
 const SECTION_ICONS: Record<SectionKind, LucideIcon> = { killer: Skull, survivor: Users, full_squad: Swords };
 const SECTION_PANEL = 'space-y-2 rounded-xl border border-slate-800 bg-[#111623] p-2 sm:p-2.5';
@@ -113,7 +114,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
         if (alone) {
           return (
             // Not by its first Killer: when that build goes, the other cards keep their state and the focus.
-            <div key={`alone-${blocks.slice(0, index).filter((block) => block.alone).length}`} className="gallery-sheets gallery-sheets-alone">
+            <SheetGrid key={`alone-${blocks.slice(0, index).filter((block) => block.alone).length}`} kind="alone">
               {sections.map((section) =>
                 prominent ? (
                   <section key={section.killer} className="min-w-0 space-y-2">
@@ -130,16 +131,16 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
                   <React.Fragment key={section.killer}>{children(section, { underKiller: false, heading: groupLevel })}</React.Fragment>
                 ),
               )}
-            </div>
+            </SheetGrid>
           );
         }
         // With one side only, the heading names it. "Full match" and the common rules name no Killer or no side.
         const [first] = sections;
         const isOneSided = sections.length === 1 && first!.kind !== 'full_squad';
         const cards = (section: SheetSection<T>) => (
-          <div className={`gallery-sheets gallery-sheets-${section.kind}`}>
+          <SheetGrid kind={section.kind}>
             {children(section, { underKiller: true, heading: isOneSided ? sectionLevel : cardLevel })}
-          </div>
+          </SheetGrid>
         );
         return (
           <section key={killer} className="space-y-2">

@@ -607,7 +607,7 @@ describe('rules of another version than the result', () => {
     const old = card(rulesWith('v1.1.0', banned('lithe')));
     expect(old).toContain('Dead Hard is banned');
     expect(old).not.toContain(source);
-    expect(old.match(/ring-rose-500/g)).toHaveLength(1);
+    expect(old.match(/stroke-rose-500/g)).toHaveLength(1);
 
     const current = card(rulesWith('v1.2.0', banned('dead_hard')));
     expect(current).not.toContain('Dead Hard is banned');

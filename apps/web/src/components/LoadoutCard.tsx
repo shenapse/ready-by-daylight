@@ -3,7 +3,7 @@ import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
 import { isRequirementShortage } from '@rbd/sheet';
 import { AlertTriangle, Eraser, Plus, Skull, User } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getSlotViolations, localizeViolation, rarityBorderClass } from '../lib/buildState';
+import { getSlotViolations, localizeViolation } from '../lib/buildState';
 import type { EntityView } from '../lib/entityView';
 import {
   getAddonAvailability,
@@ -67,68 +67,60 @@ function DashedEdges({ points }: { points: readonly Point[] }): React.JSX.Elemen
   );
 }
 
-/** An empty slot, in the shape of what it holds, drawn as the Build Sheet draws it. */
-function EmptySlotShape({
+/**
+ * The shape of what a slot holds, drawn as the Build Sheet draws it: dashed for an empty slot, red
+ * for a violation.
+ */
+export function SlotOutline({
   kind,
   hasViolation,
+  label,
+  isOverlay = false,
+  isInteractive = false,
 }: {
   kind: SlotKind;
   hasViolation: boolean;
+  label?: string;
+  /** Lies on the icon of a filled slot, and lets it show through. */
+  isOverlay?: boolean;
+  /** Answers to hovering over the `group` around it. */
+  isInteractive?: boolean;
 }): React.JSX.Element {
   const outline = SLOT_OUTLINES[kind];
-  const area =
-    typeof outline === 'string' ? (
-      <path d={outline} />
-    ) : (
-      <polygon points={outline.map((point) => point.join(',')).join(' ')} />
-    );
+  const area = typeof outline === 'string' ? <path d={outline} /> : <polygon points={outline.join(' ')} />;
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+      className="absolute inset-0 h-full w-full overflow-visible"
+      strokeWidth={2.2}
+    >
+      {hasViolation ? (
+        <g className={`stroke-rose-500 ${isOverlay ? 'fill-none' : 'fill-rose-950/40'}`} strokeWidth={isOverlay ? 5 : 3}>
+          {area}
+        </g>
+      ) : (
+        <>
+          <g className={`fill-[#0b1120] stroke-none ${isInteractive ? 'transition-colors group-hover:fill-[#121828]' : ''}`}>{area}</g>
+          <g className={`fill-none stroke-[#3b4a5f] ${isInteractive ? 'transition-colors group-hover:stroke-slate-500' : ''}`}>
+            {typeof outline === 'string' ? <path d={outline} strokeDasharray="3 3" /> : <DashedEdges points={outline} />}
+          </g>
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** An empty slot that can be filled. */
+function EmptySlotShape({ kind, hasViolation }: { kind: SlotKind; hasViolation: boolean }): React.JSX.Element {
   return (
     <span aria-hidden="true" className="loadout-slot-icon relative flex items-center justify-center">
-      <svg
-        viewBox="0 0 100 100"
-        className="absolute inset-0 h-full w-full overflow-visible"
-        strokeWidth={2.2}
-      >
-        {hasViolation ? (
-          <g className="fill-rose-950/40 stroke-rose-500" strokeWidth={3}>
-            {area}
-          </g>
-        ) : (
-          <>
-            <g className="fill-[#0b1120] stroke-none transition-colors group-hover:fill-[#121828]">
-              {area}
-            </g>
-            <g className="fill-none stroke-[#3b4a5f] transition-colors group-hover:stroke-slate-500">
-              {typeof outline === 'string' ? (
-                <path d={outline} strokeDasharray="3 3" />
-              ) : (
-                <DashedEdges points={outline} />
-              )}
-            </g>
-          </>
-        )}
-      </svg>
+      <SlotOutline kind={kind} hasViolation={hasViolation} isInteractive />
       <Plus
         strokeWidth={1.75}
         className="relative h-[30%] w-[30%] text-slate-500/60 transition-colors group-hover:text-slate-200"
       />
     </span>
-  );
-}
-
-/** An empty slot that is only read: a plain dashed outline, because long lists have hundreds of them. */
-export function SlotOutline({ kind, hasViolation, label }: { kind: SlotKind; hasViolation: boolean; label?: string }): React.JSX.Element {
-  const outline = SLOT_OUTLINES[kind];
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
-      className={`h-full w-full overflow-visible ${hasViolation ? 'fill-rose-950/40 stroke-rose-500' : 'fill-[#0b1120] stroke-[#3b4a5f]'}`}
-      strokeWidth={4}
-      strokeDasharray={hasViolation ? undefined : '4 4'}
-    >
-      {typeof outline === 'string' ? <path d={outline} /> : <polygon points={outline.join(' ')} />}
-    </svg>
   );
 }
 
@@ -185,7 +177,7 @@ export function SlotButton({
     : hasViolation
       ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50 hover:bg-rose-950/45'
       : content
-        ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]`
+        ? 'border-slate-700/80 bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]'
         : 'border-dashed border-slate-700/80 bg-[#0c101b] hover:border-slate-500 hover:bg-[#121828]';
   // An empty icon draws its own outline instead of the box.
   const compactBox = content

@@ -88,3 +88,13 @@ describe('LoadoutCard requirement-shortage violations', () => {
     expect(html).not.toContain(`id="${match![1]}"`);
   });
 });
+
+describe('LoadoutCard slot frames', () => {
+  it('have one color for every filled slot, whatever the rarity', () => {
+    const killer = { killerSlug: 'the_nurse', perks: ['lethal_pursuer'], addons: ['plaid_flannel', 'wooden_horse'], offering: null };
+    for (const view of ['detailed', 'icons'] as const) {
+      const html = render([], { view, build: { mode: 'solo_killer', killer } });
+      expect(html.match(/border-slate-700\/80 bg-\[#141a2b\]/g)).toHaveLength(4);
+    }
+  });
+});

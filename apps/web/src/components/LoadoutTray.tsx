@@ -6,7 +6,6 @@ import {
   getSlotViolations,
   localizeViolation,
   matchesSlotRef,
-  rarityBorderClass,
 } from '../lib/buildState';
 import { getPlayerRef, getSlotContent, listLoadoutSlots } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
@@ -51,7 +50,7 @@ export function LoadoutTray({
                 slotViolations.length > 0
                   ? 'border-rose-500/85 bg-rose-950/40'
                   : content
-                    ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:bg-[#192136]`
+                    ? 'border-slate-700/80 bg-[#141a2b] hover:bg-[#192136]'
                     : 'border-dashed border-slate-700 bg-[#0c101b] hover:bg-[#121828]'
               } ${content ? 'sm:pr-7' : ''} ${isActive ? 'ring-2 ring-white' : ''}`}
             >

@@ -22,6 +22,7 @@ import { EntityViewSwitch } from '../EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
 import { type CardPlace, KillerGroups } from '../KillerGroup';
 import { SearchInput } from '../SearchInput';
+import { SheetGrid } from '../SheetGrid';
 import { Button, buttonClass, SELECTED_SEGMENT } from '../ui';
 import { RelativeTime } from '../watch/WatchStatus';
 import { GallerySheetCard } from './GallerySheetCard';
@@ -237,7 +238,9 @@ export function GalleryView({
                   <summary className="w-fit cursor-pointer py-1 text-sm font-semibold text-rose-300">
                     {t('gallery.folded', { count: folded.length })}
                   </summary>
-                  <div className={`gallery-sheets gallery-sheets-${kind} mt-2`}>{renderCards(folded, place)}</div>
+                  <SheetGrid kind={kind} className="mt-2">
+                    {renderCards(folded, place)}
+                  </SheetGrid>
                 </details>
               )}
             </>
