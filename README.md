@@ -42,7 +42,7 @@ ready-by-daylight/
 ├── apps/
 │   ├── api/             # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Remote MCP)
 │   ├── web/             # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
-│   ├── docs/            # @rbd/docs — Documentation site for ruleset authors (Astro Starlight), served at /docs/
+│   ├── docs/            # @rbd/docs — Build and ruleset documentation (Astro Starlight), served at /docs/
 │   └── sandbox/         # @rbd/sandbox — `rbd` CLI, local stdio MCP server, local studio server & watcher
 └── examples/
     └── sample-league/   # Reference multi-file YAML competitive balancing workspace
