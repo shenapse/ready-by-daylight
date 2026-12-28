@@ -133,7 +133,7 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
   const broken = violations.length > 0;
   const label = getSlotLabel(t, slot);
   const name = content?.name ?? t('crafter.slot.empty');
-  const box = `build-slot relative block shrink-0 rounded-md ${slot.slotType === 'perk' ? '' : 'build-slot-equipment '}${
+  const box = `build-slot relative block shrink-0 rounded-md ${slot.slotType === 'addon' ? 'build-slot-addon ' : ''}${
     content ? `border bg-[#141a2b] ${broken ? 'border-rose-500' : rarityBorderClass(content.rarity)}` : ''
   } ${broken ? 'ring-2 ring-rose-500/60' : ''}`;
   const image = content && (
@@ -249,12 +249,12 @@ function PlayerRow({
           )}
         </div>
       )}
-      <div className={view === 'detailed' ? 'build-slots-detailed' : 'build-slots'}>
-        {slots.length === 0 && <p className="text-xs text-slate-400">{t('gallery.sheet.empty')}</p>}
-        {perks.length > 0 && <ul>{perks.map(render)}</ul>}
-        {equipment.length > 0 && (
-          <ul className={player.role === 'killer' ? 'build-equipment-killer' : undefined}>{equipment.map(render)}</ul>
-        )}
+      <div className="build-row">
+        <div className={view === 'detailed' ? 'build-slots-detailed' : `build-slots${player.role === 'killer' ? ' build-slots-killer' : ''}`}>
+          {slots.length === 0 && <p className="text-xs text-slate-400">{t('gallery.sheet.empty')}</p>}
+          {perks.length > 0 && <ul>{perks.map(render)}</ul>}
+          {equipment.length > 0 && <ul>{equipment.map(render)}</ul>}
+        </div>
       </div>
     </li>
   );
