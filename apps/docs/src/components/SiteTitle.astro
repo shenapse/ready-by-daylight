@@ -1,0 +1,54 @@
+---
+const { locale, siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+const isJa = locale === 'ja';
+---
+
+<a class="app" href="/" aria-label={isJa ? 'RBD（Ready by Daylight）トップへ' : 'RBD (Ready by Daylight) home'}>
+  <span aria-hidden="true">←</span>
+  <span class="short">RBD</span>
+  <span class="full">Ready by Daylight</span>
+</a>
+<a class="docs" href={siteTitleHref} title={siteTitle}>
+  {isJa ? 'ドキュメント' : 'Docs'}
+</a>
+
+<style>
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .app {
+    gap: 0.25rem;
+    color: var(--sl-color-text-accent);
+    font-size: var(--sl-text-sm);
+  }
+
+  .full { display: none; }
+
+  @media (30rem <= width < 50rem), (min-width: 60rem) {
+    .short { display: none; }
+    .full { display: inline; }
+  }
+
+  .docs {
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-base);
+  }
+
+  .docs::before {
+    content: '';
+    height: 1.2em;
+    border-inline-start: 1px solid var(--sl-color-gray-4);
+    margin-inline: 0.625rem;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+</style>
