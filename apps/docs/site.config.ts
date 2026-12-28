@@ -42,7 +42,7 @@ export const SIDEBAR: SidebarGroup[] = [
   {
     label: 'Guides',
     translations: { ja: 'ガイド' },
-    items: ['guides/cookbook', 'guides/workflows', 'guides/visibility', 'guides/llm-authoring'],
+    items: ['guides/cookbook', 'guides/workflows', 'guides/build-gallery', 'guides/visibility', 'guides/llm-authoring'],
   },
 ];
 

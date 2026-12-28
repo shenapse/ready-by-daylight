@@ -349,4 +349,25 @@ describe('@rbd/web static security headers', () => {
       expect(csp).toContain(directive);
     }
   });
+
+  it('lets other sites frame the gallery embed, and nothing else', () => {
+    const content = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+    const rules = Object.fromEntries(
+      content
+        .split(/^(?=\/)/m)
+        .slice(1)
+        .map((rule) => [rule.split('\n')[0], rule]),
+    );
+    const framed = Object.keys(rules).filter((path) => /frame-ancestors (?!'none')/.test(rules[path]!));
+    expect(framed).toEqual(['/embed/gallery/*']);
+    const embed = rules['/embed/gallery/*']!;
+    // Two policies would both apply, and the site's own one forbids every frame.
+    expect(embed).toMatch(/ {2}! Content-Security-Policy\n {2}Content-Security-Policy: /);
+    expect(embed).toContain("script-src 'self';");
+    // Still not indexed: the rule of `/*` stays.
+    expect(embed).not.toContain('X-Robots-Tag');
+    expect(rules['/gallery/*']).toContain('Referrer-Policy: no-referrer');
+    // Cloudflare ignores longer lines.
+    for (const line of content.split('\n')) expect(line.length).toBeLessThan(2000);
+  });
 });

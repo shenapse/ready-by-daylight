@@ -6,6 +6,14 @@ import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement, avatarUrl, isUniqueViolation } from '../db.js';
 import { type Capability, capabilityForRole, DAY_MS, requireEligible } from '../eligibility.js';
+import {
+  galleryContentSchema,
+  galleryJson,
+  previewGallery,
+  publishGallery,
+  publishGallerySchema,
+  withdrawGallery,
+} from '../gallery.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import {
   accountRateLimit,
@@ -55,13 +63,14 @@ import {
   maskWebhookUrl,
   notify,
   parseWebhookUrl,
+  type EndedSheet,
   type WatchNotification,
 } from '../watch-webhooks.js';
 
 /**
  * Build Watch: private watchlists of builds. People use the session routes; external services keep
  * their builds in sync through `/v1` with a bearer token that is bound to one watchlist. A token can
- * read or replace builds, and nothing else.
+ * read or replace builds, and nothing else. Publishing builds in the gallery takes a person.
  */
 
 const HOUR_MS = 60 * 60_000;
@@ -233,7 +242,7 @@ async function requireManager(c: AppContext): Promise<WatchAccess> {
 
 /**
  * Anything that adds or changes settings also needs the account requirements. An organization's
- * representative check is not needed, because a watchlist publishes nothing in its name.
+ * representative check is not needed: a gallery names its publisher only as they wish, unverified.
  */
 async function requireManagerWrite(c: AppContext): Promise<WatchAccess> {
   const access = await requireManager(c);
@@ -347,6 +356,8 @@ async function targetJson(c: AppContext, list: WatchlistRow, target: WatchTarget
     versionLabel: target.available ? target.label : null,
     checkedVersionKey: checkedKey,
     checkedVersionLabel: await versionLabel(c.env.DB, list.target_type, checkedKey),
+    /** The site does not list the ruleset: only people with its link know it. */
+    isUnlisted: target.available && target.owner !== null && !target.owner.isListed,
   };
 }
 
@@ -431,8 +442,9 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
   const { role } = access;
   // Read again: the request may have changed it.
   const list = (await findList(db, access.list.id)) ?? access.list;
-  const [builds, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
+  const [builds, gallery, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
     listBuilds(db, list.id),
+    galleryJson(db, list.id),
     findTarget(c, list),
     membersOf(db, access),
     db
@@ -468,6 +480,7 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
     target: await targetJson(c, list, target),
     limits: limitsOf(list),
     builds: await buildsJson(db, builds),
+    gallery,
     members,
     webhooks: webhooks.results.map(webhookJson),
     deliveries: deliveries.results.map(deliveryJson),
@@ -549,7 +562,7 @@ const inputOf = (row: WatchlistBuildRow): BuildInput => ({
 async function notification(
   c: AppContext,
   list: WatchlistRow,
-  type: 'team_fix' | 'test',
+  type: 'team_fix' | 'gallery_sheets_removed' | 'test',
   extra: Partial<WatchNotification> = {},
 ): Promise<WatchNotification> {
   const target = await targetJson(c, list, await findTarget(c, list));
@@ -576,6 +589,19 @@ async function notification(
     totals: totals!,
     ...extra,
   };
+}
+
+/**
+ * Tells the webhooks which sheets left the gallery with their builds, whatever the notification setting:
+ * a sync may delete builds without anybody looking. Never fails the request, whose deletions are done.
+ */
+async function notifyEndedSheets(c: AppContext, list: WatchlistRow, removedSheets: EndedSheet[]): Promise<void> {
+  if (removedSheets.length === 0) return;
+  const send = async () => notify(c, await notification(c, list, 'gallery_sheets_removed', { removedSheets }), publicOrigin(c));
+  await inBackground(
+    c,
+    send().catch((error: unknown) => console.error('Build Watch gallery notification failed', list.id, error)),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -817,9 +843,10 @@ const listRoutes = new Hono<AppEnv>()
         : (await readJson(c, deleteBuildSchema)).expectedRevision;
     const row = await requireBuild(c.env.DB, list.id, c.req.param('buildId'));
     await requireRevision(c, row, expectedRevision);
-    const { deleted } = await writeBuilds(c, list, { deletes: [row] }, { userId: user.id });
+    const { deleted, endedSheets } = await writeBuilds(c, list, { deletes: [row] }, { userId: user.id });
     if (deleted === 0) throw await changedMeanwhile(c, row);
-    return c.json({ ok: true });
+    await notifyEndedSheets(c, list, endedSheets);
+    return c.json({ ok: true, endedSheets: endedSheets.length });
   })
 
   /** Also of a deleted build. */
@@ -846,6 +873,31 @@ const listRoutes = new Hono<AppEnv>()
         createdAt: row.created_at,
       })),
     });
+  })
+
+  // --- Gallery -----------------------------------------------------------------
+
+  /** What visitors would get if this were published now. */
+  .post('/:id/gallery/preview', async (c) => {
+    const { list, user } = await requireManager(c);
+    const input = await readJson(c, galleryContentSchema);
+    await accountRateLimit(c, 'watch-gallery-preview', user.id, 240);
+    return c.json(await previewGallery(c, list, input));
+  })
+
+  /** Publishes the reviewed revisions, and withdraws the sheets that are left out. */
+  .put('/:id/gallery', async (c) => {
+    const access = await requireManagerWrite(c);
+    const input = await readJson(c, publishGallerySchema);
+    await accountRateLimit(c, 'watch-gallery', access.user.id, 60);
+    await publishGallery(c, access.list, input, access.user);
+    return c.json(await detailsJson(c, access));
+  })
+
+  .delete('/:id/gallery', async (c) => {
+    const access = await requireManager(c);
+    await withdrawGallery(c, access.list.id, access.user);
+    return c.json(await detailsJson(c, access));
   })
 
   // --- Team --------------------------------------------------------------------
@@ -1246,6 +1298,23 @@ type SyncItem = z.output<typeof syncSchema>['builds'][number];
  * written, so syncing often adds no history and never hides a change from the notifications.
  */
 async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], mode: 'replace' | 'upsert', actor: BuildActor) {
+  const ended: EndedSheet[] = [];
+  try {
+    return await applySync(c, list, items, mode, actor, ended);
+  } finally {
+    // Also if a later attempt fails: what an earlier one deleted stays deleted.
+    await notifyEndedSheets(c, list, ended);
+  }
+}
+
+async function applySync(
+  c: AppContext,
+  list: WatchlistRow,
+  items: SyncItem[],
+  mode: 'replace' | 'upsert',
+  actor: BuildActor,
+  ended: EndedSheet[],
+) {
   const total = { created: 0, updated: 0, deleted: 0 };
   for (let attempt = 1; ; attempt += 1) {
     const rows = (await listBuilds(c.env.DB, list.id)).filter((row) => row.external_id !== null);
@@ -1276,6 +1345,7 @@ async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], 
       total.created += result.created.length;
       total.updated += result.updated.length;
       total.deleted += result.deleted;
+      ended.push(...result.endedSheets);
       if (result.conflicts === 0) break;
     } catch (error) {
       // Another request added the same external ID first: update it instead.
@@ -1302,7 +1372,8 @@ async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], 
       console.error('Build Watch check after a sync failed', list.id, error),
     );
   }
-  return total;
+  /** `endedSheets`: published sheets that left the gallery with the deleted builds. */
+  return { ...total, endedSheets: ended.length };
 }
 
 const apiRoutes = new Hono<AppEnv>()
@@ -1339,8 +1410,11 @@ const apiRoutes = new Hono<AppEnv>()
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       const row = await findExternal(c.env.DB, list.id, externalIdParam(c));
       if (!row) throw notFound('Build');
-      const { deleted } = await writeBuilds(c, list, { deletes: [row] }, { label: token.name });
-      if (deleted > 0) return c.json({ ok: true });
+      const { deleted, endedSheets } = await writeBuilds(c, list, { deletes: [row] }, { label: token.name });
+      if (deleted > 0) {
+        await notifyEndedSheets(c, list, endedSheets);
+        return c.json({ ok: true, endedSheets: endedSheets.length });
+      }
     }
     throw buildChanged();
   });

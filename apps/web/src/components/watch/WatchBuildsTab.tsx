@@ -6,6 +6,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { CheckCircle2, FileImage, Upload, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { addWatchBuilds, buildToReconcile, deleteWatchBuild } from '../../lib/api';
+import { galleryDeletionNotes } from '../../lib/gallery';
 import { buildBalancingContext, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
@@ -80,7 +81,10 @@ export function WatchBuildsTab({
   const remove = async (build: WatchBuild) => {
     const confirmed = await confirm({
       title: t('watch.build.deleteConfirm', { name: build.title }),
-      body: t('watch.build.deleteNote'),
+      body: [
+        t('watch.build.deleteNote'),
+        ...galleryDeletionNotes(details, build.id).map((key) => t(key)),
+      ].join(' '),
       confirm: t('watch.build.delete'),
       danger: true,
     });

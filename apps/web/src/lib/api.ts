@@ -6,6 +6,7 @@ import type {
   ValidationDiagnostic,
   VisibilityPolicy,
 } from '@rbd/core';
+import { isEmbedPage } from './embed';
 import type {
   AbuseReportReasonCategory,
   AbuseReportStatus,
@@ -25,6 +26,8 @@ import type {
   EphemeralModerationStatus,
   HumanStatusResponse,
   MyEphemeralEventsResponse,
+  GalleryContent,
+  GalleryModerationStatus,
   GitHubLink,
   GitHubSyncRun,
   GitHubSyncRunDetail,
@@ -55,6 +58,7 @@ import type {
   PlatformRole,
   PreviewBundleResponse,
   PublicEphemeralEventDetailResponse,
+  PublicGallery,
   PublicOrgSummary,
   PublicRulesetDetailResponse,
   PublicRulesetListResponse,
@@ -135,7 +139,8 @@ export function hotfixToResolve(error: unknown): HotfixOverlay | null {
 
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
-    credentials: 'same-origin',
+    // A gallery on somebody else's page never acts for the person who is logged in here.
+    credentials: isEmbedPage() ? 'omit' : 'same-origin',
     ...init,
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
@@ -265,7 +270,7 @@ export function publicEventExportUrl(
 }
 
 export function submitAbuseReport(payload: {
-  targetType: 'ephemeral_ruleset' | 'ruleset';
+  targetType: 'ephemeral_ruleset' | 'ruleset' | 'build_gallery';
   targetId: string;
   reasonCategory: AbuseReportReasonCategory;
   details: string;
@@ -896,6 +901,17 @@ export async function getAdminReports(status?: AbuseReportStatus): Promise<Admin
   return data.reports;
 }
 
+/** Takes a gallery off the web, or gives it back to its owner. Hiding needs a reason, which the owner sees. */
+export const moderateAdminGallery = (
+  galleryId: string,
+  status: GalleryModerationStatus,
+  reason: string,
+): Promise<{ galleryId: string; moderationStatus: GalleryModerationStatus }> =>
+  requestJson(`/api/admin/galleries/${encodeURIComponent(galleryId)}/moderation`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reason }),
+  });
+
 export function updateAdminReport(
   reportId: string,
   status: AbuseReportStatus,
@@ -1207,3 +1223,25 @@ export const createWatchToken = (
 
 export const revokeWatchToken = (listId: string, tokenId: string): Promise<{ ok: true }> =>
   send(`${watchBase(listId)}/tokens/${encodeURIComponent(tokenId)}`, 'DELETE');
+
+// ---------------------------------------------------------------------------
+// Build Gallery
+// ---------------------------------------------------------------------------
+
+/** What anyone with the link sees, so it is asked for without the session. */
+export const getPublicGallery = (galleryId: string): Promise<PublicGallery> =>
+  requestJson(`/api/public/galleries/${encodeURIComponent(galleryId)}`, { credentials: 'omit' });
+
+/** Exactly what visitors would see after publishing. Stores nothing. */
+export const previewWatchGallery = (
+  listId: string,
+  content: GalleryContent,
+): Promise<{ preview: PublicGallery; hiddenSheets: number }> => send(`${watchBase(listId)}/gallery/preview`, 'POST', content);
+
+/** Refused with `409 gallery_changed` when the gallery or a chosen build is no longer the one that was reviewed. */
+export const publishWatchGallery = (
+  listId: string,
+  content: GalleryContent & { expectedRevision: number },
+): Promise<WatchlistDetails> => send(`${watchBase(listId)}/gallery`, 'PUT', content);
+
+export const withdrawWatchGallery = (listId: string): Promise<WatchlistDetails> => send(`${watchBase(listId)}/gallery`, 'DELETE');

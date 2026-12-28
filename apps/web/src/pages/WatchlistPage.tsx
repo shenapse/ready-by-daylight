@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { ArrowLeft, BellRing, KeyRound, LayoutList, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BellRing, KeyRound, LayoutGrid, LayoutList, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
 import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Dialog } from '../components/Dialog';
@@ -8,6 +8,7 @@ import { LoginPrompt } from '../components/LoginPrompt';
 import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { WatchApiTab } from '../components/watch/WatchApiTab';
 import { WatchBuildsTab } from '../components/watch/WatchBuildsTab';
+import { WatchGalleryTab } from '../components/watch/WatchGalleryTab';
 import { WatchNotificationsTab } from '../components/watch/WatchNotificationsTab';
 import { RelativeTime, TargetName, WatchEligibilityNotice, WatchStateBadge } from '../components/watch/WatchStatus';
 import { WatchTeamTab } from '../components/watch/WatchTeamTab';
@@ -23,12 +24,14 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { pendingChanges } from '../lib/gallery';
 import type { WatchlistDetails } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { isWebhookPaused, parseTargetPath, saveLastWatchlist, unmetForWatch, WATCH_NAME_MAX, watchState } from '../lib/watch';
 
 const TABS = [
   { id: 'builds', icon: LayoutList },
+  { id: 'gallery', icon: LayoutGrid },
   { id: 'team', icon: Users },
   { id: 'notifications', icon: BellRing },
   { id: 'api', icon: KeyRound },
@@ -128,6 +131,12 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   const canEdit = !suspended && unmetForWatch(auth, 'edit', org?.slug) === null;
   const canManage = watchlist.canManage && !suspended && unmet === null;
   const paused = webhooks.filter(isWebhookPaused);
+  const unpublished = pendingChanges(details);
+  const ended = details.gallery?.isPublished ? details.gallery.endedSheets : 0;
+  const galleryNews = [
+    ...(unpublished > 0 ? [t('watch.gallery.pending', { count: unpublished })] : []),
+    ...(ended > 0 ? [t('watch.gallery.ended', { count: ended })] : []),
+  ].join(' / ');
 
   /** The Crafter opens with the rules that this watchlist checks against. */
   const openCrafter = () => {
@@ -153,7 +162,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   const remove = async () => {
     const confirmed = await confirm({
       title: t('watch.deleteConfirm', { name: watchlist.name }),
-      body: t('watch.deleteNote'),
+      body: [t('watch.deleteNote'), ...(details.gallery ? [t('watch.deleteGalleryNote')] : [])].join(' '),
       confirm: t('watch.delete'),
       danger: true,
     });
@@ -305,6 +314,9 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
           >
             <Icon className="h-3.5 w-3.5" />
             {tabLabel(id)}
+            {id === 'gallery' && galleryNews && (
+              <span role="img" aria-label={galleryNews} className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            )}
             {id === 'notifications' && paused.length > 0 && (
               <span role="img" aria-label={t('watch.hooks.paused')} className="h-1.5 w-1.5 rounded-full bg-amber-400" />
             )}
@@ -321,6 +333,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
           onReload={load}
         />
       )}
+      {tab === 'gallery' && <WatchGalleryTab details={details} canManage={canManage} onDetails={update} onReload={load} />}
       {tab === 'team' && <WatchTeamTab details={details} canManage={canManage} onLeave={() => void leave()} onReload={load} />}
       {tab === 'notifications' && <WatchNotificationsTab details={details} canManage={canManage} onDetails={update} onReload={load} />}
       {tab === 'api' && <WatchApiTab details={details} canManage={canManage} onReload={load} />}

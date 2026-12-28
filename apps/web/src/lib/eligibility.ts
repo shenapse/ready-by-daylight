@@ -85,6 +85,10 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'invalid_webhook_url',
   'target_unavailable',
   'build_changed',
+  'gallery_changed',
+  'gallery_unsupported',
+  'gallery_full_match',
+  'gallery_hidden',
   'evaluation_conflict',
   'internal_error',
 ]);

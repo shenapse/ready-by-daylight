@@ -16,6 +16,7 @@ import {
   loadEphemeralCompiled,
   projectEphemeral,
 } from '../ephemeral.js';
+import { findPublicGallery, galleryPath } from '../gallery.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   clientIp,
@@ -304,12 +305,20 @@ export const publicRoutes = new Hono<AppEnv>()
     return response;
   })
 
+  // Also for embeds on other sites, so it neither needs nor reads a session. Never cached: a withdrawal
+  // counts at once. Like every public read, it writes nothing: Cloudflare's edge limits floods.
+  .get('/galleries/:galleryId', async (c) => {
+    const gallery = await findPublicGallery(c, c.req.param('galleryId'));
+    if (!gallery) throw notFound('Gallery');
+    return c.json(gallery);
+  })
+
   // The only anonymous write here, so the only route that needs the human check.
   .post('/reports', requireHumanSession, rateLimit('public-report', 5, 60 * 60_000), async (c) => {
     const input = await readJson(
       c,
       z.object({
-        targetType: z.enum(['ephemeral_ruleset', 'ruleset']),
+        targetType: z.enum(['ephemeral_ruleset', 'ruleset', 'build_gallery']),
         targetId: z.string().trim().min(1).max(128),
         reasonCategory: z.enum(['spam', 'impersonation', 'inappropriate', 'other']),
         details: z.string().trim().max(2000).default(''),
@@ -324,6 +333,9 @@ export const publicRoutes = new Hono<AppEnv>()
       const ev = await findEphemeralEvent(c.env.DB, input.targetId);
       if (!ev || now >= ev.purge_at) throw notFound('Event');
       targetLabel = `/e/${ev.id}`;
+    } else if (input.targetType === 'build_gallery') {
+      if (!(await findPublicGallery(c, input.targetId))) throw notFound('Gallery');
+      targetLabel = galleryPath(input.targetId);
     } else {
       const rs = await c.env.DB.prepare(
         `SELECT r.slug AS ruleset_slug, o.slug AS org_slug

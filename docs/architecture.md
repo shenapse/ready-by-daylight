@@ -21,7 +21,7 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
    - **Production Platform (`@rbd/api` + `@rbd/web`):** Organizers authenticate via Discord OAuth2, register organizations (subject to Admin/Reviewer approval), invite collaborators, keep each ruleset's files in a project (web editor, web upload, Remote MCP, or a GitHub repository through the read-only GitHub App); anyone eligible can keep personal projects and publish temporary events from them. They preview structural diffs, manage update history, control public visibility projections, and apply emergency quick hotfixes.
 5. **Open Public Reads, Protected Writes & Server-Enforced Visibility:**
    - Crawler exclusion (`robots.txt`, `X-Robots-Tag: noindex, nofollow, noai`) everywhere except the documentation site at `/docs/`.
-   - Public reads (rulesets, versions, exports, temporary events, preview links) need no login or human check. Against scraping and floods they rely on Cloudflare's edge (WAF rate limiting rules, Bot Fight Mode), configured on the zone, and on caching; they do not write to D1.
+   - Public reads (rulesets, versions, exports, temporary events, preview links, Build Galleries) need no login or human check. Against scraping and floods they rely on Cloudflare's edge (WAF rate limiting rules, Bot Fight Mode), configured on the zone, and on caching; they do not write to D1.
    - Cloudflare Turnstile protects anonymous writes: `POST /api/public/reports` needs a short-lived signed `HttpOnly` human-session cookie (or a login) and is limited to 5 reports per hour per IP address.
    - `Cache-Control` of `/api/*` is `no-store` unless a route sets its own:
 
@@ -30,9 +30,11 @@ Ready by Daylight (`rbd`) is a UX-first, strictly data-driven competitive balanc
      | Ruleset list, latest version of a ruleset, temporary event | `public, max-age=30, s-maxage=60` |
      | One version by its tag; exports anyone may download | `public, max-age=300, s-maxage=3600` |
      | Raw exports (`json`, `zip`) that only members or the owner may download | `private, no-store` |
-     | Preview links (`/api/shared/:token`), errors, everything else | `no-store` |
+     | Preview links (`/api/shared/:token`), Build Galleries (`/api/public/galleries/:galleryId`), errors, everything else | `no-store` |
 
      A cached copy can outlive a change by these times: hiding a version, a stricter visibility setting, a hotfix or the end of an event reaches a cached version or export after up to an hour at the edge, plus five minutes in browsers. Purge the cache when something must disappear at once.
+   - A Build Gallery is never cached, so a withdrawal, a deleted build or a moderator's decision counts at once. The rules that explain its violations may come from a cache: the page uses them only if they are the version that the gallery was checked against, and otherwise shows the server's result as it is.
+   - Pages refuse to be framed (`frame-ancestors 'none'` in `apps/web/public/_headers`), with one exception: `/embed/gallery/*` has its own policy that allows every website. An embed sends no cookies, never offers a login, and opens every link in a new tab. `?lang=` chooses the language of its texts and game names, else the browser does; it neither reads nor changes the language that a visitor chose on the site.
    - Server-side **Visibility Projection**: If an organization hides internal group structure (exposing only per-killer effective rules) and disables raw downloads, hidden group metadata is stripped server-side at publish/projection time and never sent over the wire.
 6. **Stateless Player Builds & Lossless PNG Build Sheets (`@rbd/sheet`):**
    - Players require zero login. Supports a **Killer** build and a **Survivor** build (1 to 4 Survivors, optionally against a Killer), either **Unrestricted** or pinned to an exact `org/ruleset@version`.
@@ -86,7 +88,7 @@ ready-by-daylight/
 
 ## 4. Database Schema (Cloudflare D1)
 
-The initial D1 schema in `apps/api/migrations/0001_initial.sql` includes projects, GitHub sync, Remote MCP, OAuth and R2 cleanup.
+The initial D1 schema in `apps/api/migrations/0001_initial.sql` includes projects, GitHub sync, Remote MCP, OAuth and R2 cleanup. `0002_build_watch.sql` adds Build Watch and `0003_build_gallery.sql` Build Gallery; see [`build-watch.md`](./build-watch.md).
 
 - **`users`**: `id`, `discord_id` (unique), `discord_username`, `discord_display_name`, `discord_avatar`, `platform_role` (`'user' | 'reviewer' | 'admin'`), `suspended_at`, `suspended_reason`, `suspended_by_user_id`, Discord verification facts (`discord_account_created_at`, `discord_email_verified`, `discord_mfa_enabled`, `discord_bot_or_system`, `discord_verified_at`), `created_at`, `updated_at`. E-mail addresses and OAuth tokens are never stored.
 - **`discord_guild_verifications`**: `id`, `user_id`, `discord_id`, `guild_id`, `guild_name`, `permission_basis` (`'owner' | 'administrator' | 'manage_guild'`), `verified_at` — one row per check of one chosen server; full guild lists are never stored.
@@ -109,7 +111,13 @@ The initial D1 schema in `apps/api/migrations/0001_initial.sql` includes project
 - **`mcp_tokens`**: `id`, `project_id`, `user_id`, `name`, `access` (`'read' | 'edit'`), `token_prefix`, `token_hash` (SHA-256, unique; `NULL` for OAuth grants), `client_id` (the OAuth client of a grant), `expires_at` (at most 90 days), `last_used_at`, `revoked_at`, `revoked_by_user_id`, `created_at`.
 - **`oauth_clients`**, **`oauth_authorization_codes`**, **`mcp_oauth_tokens`**: Remote MCP OAuth — public clients (`cimd` metadata document or `dcr` registration), single-use PKCE codes, and hashed access (1 hour) and single-use refresh tokens of a grant.
 - **`r2_pending_deletions`**: R2 keys to delete (`reason`, `not_before`, `attempts`, `last_error`), filled by triggers on `project_snapshots` and `github_sync_runs` and by snapshot writes, drained by the hourly cron.
-- **`abuse_reports`**: `id`, `target_type` (`'ephemeral_ruleset' | 'ruleset' | 'organization'`), `target_id`, `target_label`, `reporter_user_id`, `reporter_ip_hash`, `reason_category` (`'spam' | 'impersonation' | 'inappropriate' | 'other'`), `details`, `status` (`'open' | 'resolved' | 'dismissed'`), `resolver_user_id`, `resolution_note`, `created_at`, `resolved_at`.
+- **`watchlists`**: `id`, `owner_user_id` XOR `org_id`, `name`, the target (`target_type`, `ruleset_id` or `ephemeral_ruleset_id`, `target_name_json`), `notify_mode` (`'regression' | 'all_changes' | 'ruleset_updates'`), `notify_on_team_fix`, `status`, `status_reason`, `last_evaluated_version_key`, `last_evaluated_at`, `last_evaluation_id`, `created_by_user_id`, `created_at`, `updated_at`.
+- **`watchlist_builds`**, **`watchlist_build_history`**: the builds with their `revision`, external ID and last check, and who changed what.
+- **`watchlist_members`**, **`watchlist_invites`**, **`watchlist_tokens`**, **`watchlist_webhooks`**: the team, invite links and Sync API tokens (hashed), and notification webhooks (URLs and secrets encrypted).
+- **`watchlist_deliveries`**: the last 50 webhook deliveries of a watchlist, with `event_type` (`'build_regression' | 'build_resolved' | 'ruleset_updated' | 'team_fix' | 'gallery_sheets_removed' | 'test'`), `version_key`, `status`, `http_status`, `error_message`, `created_at`.
+- **`watch_galleries`**: `watchlist_id` PK (one per watchlist), `public_id` (unique, 128 random bits, the only protection of the address), `is_published`, `settings_json` (publisher profile and display settings), `revision` (optimistic locking of publications and withdrawals), `write_id`, `ended_sheets` (sheets that left since the last publication because their builds were deleted), `moderation_status` (`'active' | 'hidden'`), `moderation_reason`, `moderated_by_user_id`, `moderated_at`, `published_at`, `updated_at`. Deleted with the watchlist, which ends its address for good.
+- **`watch_gallery_sheets`**: `(watchlist_id, build_id)` PK, `public_id` (unique), `position`, the published copy (`title`, `description`, `build_json`, `source_revision`), `snapshot_id`, its own last check (`last_status`, `last_violation_count`, `last_violations_json`, `last_violations_hash`, `last_checked_version_key`, `last_checked_at`), `published_at`, `updated_at`. Deleted with the build.
+- **`abuse_reports`**: `id`, `target_type` (`'ephemeral_ruleset' | 'ruleset' | 'organization' | 'build_gallery'`), `target_id` (a gallery's public ID), `target_label`, `reporter_user_id`, `reporter_ip_hash`, `reason_category` (`'spam' | 'impersonation' | 'inappropriate' | 'other'`), `details`, `status` (`'open' | 'resolved' | 'dismissed'`), `resolver_user_id`, `resolution_note`, `created_at`, `resolved_at`.
 - **`rate_limits`**: `bucket_key`, `window_start`, `request_count`.
 - **`audit_logs`**: `id`, `actor_user_id`, `action`, `target_type`, `target_id`, `metadata_json`, `created_at`.
 
