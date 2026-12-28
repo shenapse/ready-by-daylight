@@ -131,7 +131,7 @@ function DisplayButton(): React.JSX.Element {
           ref={panel}
           id={id}
           // As wide as the rail at most, and no lower than the site's navigation.
-          className="absolute right-0 top-full mt-1.5 max-h-[calc(100dvh-var(--editor-top)-5.5rem-env(safe-area-inset-bottom))] w-80 max-w-full scroll-mb-[calc(5rem+env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain rounded-xl border border-slate-700 bg-[#0f1420] p-3 shadow-2xl shadow-black/80"
+          className="absolute right-0 top-full mt-1.5 max-h-[calc(100dvh-var(--editor-top)-5.5rem-env(safe-area-inset-bottom))] w-80 max-w-full scroll-mb-3 lg:scroll-mb-20 overflow-y-auto overscroll-contain rounded-xl border border-slate-700 bg-[#0f1420] p-3 shadow-2xl shadow-black/80"
         >
           <DisplaySettings />
         </div>

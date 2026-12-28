@@ -15,6 +15,8 @@ export type EntityViewArea = keyof typeof ENTITY_VIEW_STORAGE_KEYS;
 const NARROW_SCREEN = '(max-width: 639px)';
 
 function defaultView(area: EntityViewArea): EntityView {
+  // Visitors compare whole loadouts, whose names would not fit next to each other.
+  if (area === 'gallery') return 'icons';
   return area === 'explorer' && globalThis.window?.matchMedia?.(NARROW_SCREEN).matches ? 'icons' : 'detailed';
 }
 

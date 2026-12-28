@@ -497,5 +497,7 @@ describe('@rbd/catalog — procedural SVG icons & asset manifest', () => {
     expect(slugs).not.toContain('winter_party_starter');
     expect(slugs).not.toContain('refined_serum');
     expect(slugs).toContain('camping_aid_kit');
+    const firecracker = needed.find((e) => e.slug === 'chinese_firecracker')!;
+    expect(dbdAssetCandidates(firecracker, getCatalog())[0]).toBe('items/firecracker/icon.webp');
   });
 });

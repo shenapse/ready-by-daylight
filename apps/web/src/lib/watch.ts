@@ -5,7 +5,6 @@ import {
   type Roster,
   createInitialBuild,
   getSoleCheck,
-  matchesSlotRef,
   normalizeBuild,
   switchBuildMode,
 } from './buildState';
@@ -242,9 +241,6 @@ export function listPlayers(build: BuildLoadout): PlayerRef[] {
     ...getSurvivors(build).map((_, survivorIndex) => ({ role: 'survivor' as const, survivorIndex })),
   ];
 }
-
-export const hasViolation = (violations: readonly BuildViolation[], slot: BuildSlotRef): boolean =>
-  violations.some((v) => matchesSlotRef(v.slotRef, slot) || v.relatedSlotRefs?.some((ref) => matchesSlotRef(ref, slot)));
 
 export interface SlotChange {
   slot: BuildSlotRef;

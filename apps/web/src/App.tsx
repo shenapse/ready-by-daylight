@@ -358,7 +358,7 @@ function AppShell(): React.JSX.Element {
       {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<1024px) */}
       <nav
         aria-label={t('nav.label')}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
         <div
           className="grid"

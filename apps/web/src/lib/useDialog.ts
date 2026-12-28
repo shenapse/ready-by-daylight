@@ -73,8 +73,11 @@ export function useDialog(
 
 function keepFocusInside(e: KeyboardEvent, panel: HTMLElement): void {
   const focusable = [
-    ...panel.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'),
-  ];
+    ...panel.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary',
+    ),
+    // What a closed `details` holds cannot take the focus, so it is neither the first nor the last stop.
+  ].filter((element) => element.checkVisibility?.() ?? true);
   const first = focusable[0];
   const last = focusable.at(-1);
   const current = document.activeElement;

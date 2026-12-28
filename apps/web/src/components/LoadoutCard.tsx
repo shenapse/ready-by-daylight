@@ -116,6 +116,22 @@ function EmptySlotShape({
   );
 }
 
+/** An empty slot that is only read: a plain dashed outline, because long lists have hundreds of them. */
+export function SlotOutline({ kind, hasViolation, label }: { kind: SlotKind; hasViolation: boolean; label?: string }): React.JSX.Element {
+  const outline = SLOT_OUTLINES[kind];
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+      className={`h-full w-full overflow-visible ${hasViolation ? 'fill-rose-950/40 stroke-rose-500' : 'fill-[#0b1120] stroke-[#3b4a5f]'}`}
+      strokeWidth={4}
+      strokeDasharray={hasViolation ? undefined : '4 4'}
+    >
+      {typeof outline === 'string' ? <path d={outline} /> : <polygon points={outline.join(' ')} />}
+    </svg>
+  );
+}
+
 const SWAP_CLASSES: Record<SlotSwapState, string> = {
   source: 'outline-2 outline-offset-2 outline-sky-400',
   target: 'outline-2 outline-dashed outline-offset-2 outline-sky-500/60',

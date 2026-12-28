@@ -1,23 +1,16 @@
-import React, { useMemo } from 'react';
-import { getCatalog } from '@rbd/catalog';
-import { type BuildSlotRef, type BuildViolation, validateBuild } from '@rbd/core';
-import { AlertTriangle, CheckCircle2, CircleDashed, Download, Skull, Users, Wrench, type LucideIcon } from 'lucide-react';
+import React, { memo, useMemo } from 'react';
+import type { BuildViolation } from '@rbd/core';
+import { AlertTriangle, CheckCircle2, CircleDashed, Download, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { describeViolationSource, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
+import { playerCount } from '../../lib/gallery';
 import type { EntityView } from '../../lib/entityView';
-import { type GalleryKind, galleryKind, killerName } from '../../lib/gallery';
-import { getPlayer, getRuleKillerSlug, getSlotContent, getSlotKey, listLoadoutSlots } from '../../lib/loadout';
 import type { PublicGallerySheet } from '../../lib/types';
-import type { WatchRules } from '../../lib/useWatchRules';
-import { hasViolation, listPlayers } from '../../lib/watch';
-import { EntityIcon } from '../EntityIcon';
+import { explainViolations, type WatchRules } from '../../lib/useWatchRules';
+import { BuildOverview } from '../BuildOverview';
 import { Button, buttonClass, StateText } from '../ui';
-import { playerName } from '../watch/WatchBuildDiff';
+import { ViolationList } from '../ViolationList';
 import { RelativeTime } from '../watch/WatchStatus';
-
-const KIND_ICONS: Record<GalleryKind, LucideIcon> = { killer: Skull, survivor: Users };
-const KILLER: BuildSlotRef = { role: 'killer', slotType: 'character' };
 
 function State({ sheet }: { sheet: PublicGallerySheet }): React.JSX.Element {
   const { t } = useI18n();
@@ -39,13 +32,15 @@ function State({ sheet }: { sheet: PublicGallerySheet }): React.JSX.Element {
   }
 }
 
-/** One published build. Everything on it comes from the public answer. */
-export function GallerySheetCard({
+/** One published build. Everything on it comes from the public answer. Memoized, because a gallery can have hundreds. */
+export const GallerySheetCard = memo(function GallerySheetCard({
   sheet,
   rules,
   view,
   crafterHref,
   onDownload,
+  underKiller = false,
+  heading: Heading = 'h4',
 }: {
   sheet: PublicGallerySheet;
   /** Only of the version that the sheet was checked against. */
@@ -53,129 +48,80 @@ export function GallerySheetCard({
   view: EntityView;
   /** Null where the sheet has no public address yet. */
   crafterHref: string | null;
-  onDownload: (violations: BuildViolation[]) => void;
+  onDownload: (sheet: PublicGallerySheet, violations: BuildViolation[]) => void;
+  /** A heading above names the Killer and the side. Otherwise the card does. */
+  underKiller?: boolean;
+  heading?: React.ElementType;
 }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
-  const { build } = sheet;
-  const kind = galleryKind(build);
-  const KindIcon = KIND_ICONS[kind];
-  const killerSlug = getRuleKillerSlug(build);
+  const violations = useMemo(() => explainViolations(sheet, rules, gameLocale), [sheet, rules, gameLocale]);
 
-  const violations = useMemo(() => {
-    if (sheet.status !== 'invalid') return [];
-    const live = rules ? validateBuild(build, rules.ruleset, getCatalog(), { locale: gameLocale }).violations : [];
-    // What the check found stands if this page, such as one from before an update, finds something else.
-    return live.length === sheet.violationCount ? live : sheet.violations;
-  }, [sheet, rules, build, gameLocale]);
-
-  const players = listPlayers(build);
-  const violationList = (
-    <ul className="space-y-1.5">
-      {violations.map((violation, index) => {
-        const source = describeViolationSource(t, violation, rules?.ruleset ?? null, killerSlug, gameLocale);
-        return (
-          <li key={`${violation.code}-${index}`} className="rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100">
-            {localizeViolation(t, violation)}
-            {source && <span className="mt-1 block text-slate-300">{t('crafter.violationSource.label', { source })}</span>}
-          </li>
-        );
-      })}
-    </ul>
-  );
+  const details = [sheet.description && t('gallery.sheet.description'), sheet.dates && t('gallery.sheet.dates')].filter(Boolean);
 
   return (
-    <article className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 sm:p-4">
-      <div className="space-y-1">
-        <h3 className="wrap-anywhere text-sm font-bold text-slate-100">{sheet.title}</h3>
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-300">
-          <span className="inline-flex items-center gap-1.5">
-            <KindIcon className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            {t(`crafter.role.${kind}`)}
-          </span>
-          {killerSlug ? (
-            <span className="inline-flex items-center gap-1.5">
-              {kind !== 'killer' && <span className="text-slate-400">{t('gallery.sheet.against')}</span>}
-              <EntityIcon category="killer" slug={killerSlug} role="killer" alt="" className="h-6 w-6 rounded-md" />
-              <span className={hasViolation(violations, KILLER) ? 'text-rose-300' : ''}>{killerName(killerSlug, gameLocale)}</span>
-            </span>
-          ) : (
-            <span title={t('gallery.commonRulesNote')} className="font-semibold text-amber-300">
-              {t('gallery.commonRules')}
-            </span>
-          )}
-          <State sheet={sheet} />
-        </p>
-        {sheet.description && <p className="wrap-anywhere whitespace-pre-line text-xs leading-relaxed text-slate-300">{sheet.description}</p>}
+    <article data-players={playerCount(sheet.build)} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <Heading className="wrap-anywhere min-w-0 text-sm font-bold text-slate-100">{sheet.title}</Heading>
+        <State sheet={sheet} />
       </div>
 
-      {players.map((player) => {
-        const label = getPlayer(build, player)?.playerLabel;
-        const filled = listLoadoutSlots(player).flatMap((slot) => {
-          const content = getSlotContent(build, slot, gameLocale);
-          return content ? [{ slot, content }] : [];
-        });
-        return (
-          <div key={`${player.role}-${player.survivorIndex ?? 0}`} className="space-y-1.5">
-            {(label || players.length > 1) && <h4 className="wrap-anywhere text-xs font-semibold text-slate-400">{label || playerName(t, player)}</h4>}
-            {filled.length === 0 ? (
-              <p className="text-xs text-slate-400">{t('gallery.sheet.empty')}</p>
-            ) : (
-              <ul className={view === 'detailed' ? 'grid grid-cols-2 gap-x-3 gap-y-1.5' : 'flex flex-wrap gap-1.5'}>
-                {filled.map(({ slot, content }) => {
-                  const broken = hasViolation(violations, slot);
-                  return (
-                    <li key={getSlotKey(slot)} title={content.name} className="flex min-w-0 items-center gap-1.5 text-xs text-slate-200">
-                      <EntityIcon
-                        category={content.category}
-                        slug={content.slug}
-                        role={content.role}
-                        rarity={content.rarity}
-                        alt={view === 'detailed' ? '' : content.name}
-                        className={`h-8 w-8 shrink-0 rounded-md ${broken ? 'ring-2 ring-rose-500/60' : ''}`}
-                      />
-                      {view === 'detailed' && <span className={`wrap-anywhere min-w-0 ${broken ? 'text-rose-300' : ''}`}>{content.name}</span>}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        );
-      })}
+      <BuildOverview
+        title={sheet.title}
+        build={sheet.build}
+        violations={violations}
+        view={view}
+        gameLocale={gameLocale}
+        underKiller={underKiller}
+      />
 
-      {violations.length > 0 && violationList}
+      {violations.length > 0 && <ViolationList build={sheet.build} violations={violations} rules={rules} gameLocale={gameLocale} />}
 
-      {sheet.dates && (
-        <p className="text-xs text-slate-400">
-          <RelativeTime at={sheet.dates.publishedAt} label="gallery.sheet.publishedAt" />
-          {sheet.dates.updatedAt !== sheet.dates.publishedAt && (
-            <>
-              {' · '}
-              <RelativeTime at={sheet.dates.updatedAt} label="gallery.sheet.updatedAt" />
-            </>
-          )}
-          {' · '}
-          <RelativeTime at={sheet.dates.checkedAt} label="gallery.sheet.checkedAt" />
-        </p>
-      )}
-
-      <div className="mt-auto flex flex-wrap gap-2 pt-1">
+      <div className="mt-auto flex flex-wrap items-start justify-end gap-2">
+        {details.length > 0 && (
+          <details className="min-w-0 flex-1 text-xs text-slate-300 open:basis-full">
+            <summary className="w-fit cursor-pointer py-1.5 text-slate-400 hover:text-slate-200">{details.join(' · ')}</summary>
+            <div className="space-y-1.5 pb-1">
+              {sheet.description && <p className="wrap-anywhere whitespace-pre-line leading-relaxed">{sheet.description}</p>}
+              {sheet.dates && (
+                <p className="text-slate-400">
+                  <RelativeTime at={sheet.dates.publishedAt} label="gallery.sheet.publishedAt" />
+                  {sheet.dates.updatedAt !== sheet.dates.publishedAt && (
+                    <>
+                      {' · '}
+                      <RelativeTime at={sheet.dates.updatedAt} label="gallery.sheet.updatedAt" />
+                    </>
+                  )}
+                  {' · '}
+                  <RelativeTime at={sheet.dates.checkedAt} label="gallery.sheet.checkedAt" />
+                </p>
+              )}
+            </div>
+          </details>
+        )}
         <Button
           icon={Download}
           disabled={sheet.status === 'checking'}
-          title={sheet.status === 'checking' ? t('gallery.sheet.checkingNote') : undefined}
-          onClick={() => onDownload(violations)}
+          aria-label={t('gallery.sheet.png')}
+          title={t(sheet.status === 'checking' ? 'gallery.sheet.checkingNote' : 'gallery.sheet.png')}
+          onClick={() => onDownload(sheet, violations)}
         >
-          {t('gallery.sheet.png')}
+          PNG
         </Button>
         {crafterHref && (
-          <a href={crafterHref} target="_blank" rel="noopener noreferrer" className={buttonClass('plain')}>
+          <a
+            href={crafterHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={t('gallery.sheet.openCrafter')}
+            title={t('gallery.sheet.openCrafter')}
+            className={buttonClass('plain')}
+          >
             <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('gallery.sheet.openCrafter')}
+            Crafter
           </a>
         )}
       </div>
     </article>
   );
-}
+});

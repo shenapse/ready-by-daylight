@@ -24,14 +24,14 @@ export function toAssetSlug(name: string): string {
 
 const kebab = (slug: string): string => slug.replace(/_/g, '-');
 
-/** Survivor and map pictures and event-only entities are not used as icons. */
+/** Survivor and map pictures are not used as icons. Of the event-only entities, dbd-assets has the Firecracker. */
 export function needsDbdAsset(entry: IconManifestEntry, catalog: GameCatalog): boolean {
   switch (entry.category) {
     case 'survivor':
     case 'map':
       return false;
     case 'item':
-      return catalog.items[entry.slug]!.rarity !== 'event';
+      return catalog.items[entry.slug]!.rarity !== 'event' || entry.slug === 'chinese_firecracker';
     case 'item_addon':
       return catalog.itemAddons[entry.slug]!.rarity !== 'event';
     case 'power_addon':

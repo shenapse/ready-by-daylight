@@ -1,7 +1,8 @@
 import React from 'react';
+import type { BuildLoadout } from '@rbd/core';
 import { ArrowRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { PlayerRef, SlotContent } from '../../lib/loadout';
+import { getPlayer, type PlayerRef, type SlotContent } from '../../lib/loadout';
 import { useApp } from '../../lib/context';
 import type { WatchBuild } from '../../lib/types';
 import { type BuildDiff, describeModeChange, diffBuilds } from '../../lib/watch';
@@ -12,6 +13,10 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 
 export const playerName = (t: Translate, { role, survivorIndex = 0 }: PlayerRef): string =>
   role === 'killer' ? t('crafter.role.killer') : t('crafter.survivor.heading', { index: survivorIndex + 1 });
+
+/** What the build calls them, or else their number. */
+export const playerTitle = (t: Translate, build: BuildLoadout, player: PlayerRef): string =>
+  getPlayer(build, player)?.playerLabel?.trim() || playerName(t, player);
 
 function Entity({ content }: { content: SlotContent | null }): React.JSX.Element {
   const { t } = useI18n();
