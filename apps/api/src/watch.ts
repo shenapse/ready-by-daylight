@@ -1,4 +1,4 @@
-import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
+import type { D1Database, D1PreparedStatement, D1Result } from '@cloudflare/workers-types';
 import type { LocalizedText } from '@rbd/catalog';
 import { type BuildLoadout, type PublicRulesetProjection, validateBuild } from '@rbd/core';
 import { z } from 'zod';
@@ -15,11 +15,12 @@ import type {
   VersionRow,
   WatchBuildStatus,
   WatchEvaluateMessage,
+  WatchGallerySheetRow,
   WatchlistBuildRow,
   WatchlistRow,
   WatchTargetType,
 } from './types.js';
-import { type NotifiedBuild, notify, type WatchNotification, type WatchViolation } from './watch-webhooks.js';
+import { type EndedSheet, type NotifiedBuild, notify, type WatchNotification, type WatchViolation } from './watch-webhooks.js';
 
 /**
  * Build Watch: checks stored builds again whenever their ruleset or temporary event changes.
@@ -91,7 +92,7 @@ export const buildLoadoutSchema = z.discriminatedUnion('mode', [
   }),
 ]);
 
-interface CheckResult {
+export interface CheckResult {
   status: WatchBuildStatus;
   count: number;
   /** JSON of `WatchViolation[]`, or `null` when there are none. */
@@ -101,7 +102,7 @@ interface CheckResult {
 
 const UNCHECKED: CheckResult = { status: 'unchecked', count: 0, violations: null, hash: null };
 
-async function checkBuild(build: BuildLoadout, ruleset: PublicRulesetProjection): Promise<CheckResult> {
+export async function checkBuild(build: BuildLoadout, ruleset: PublicRulesetProjection): Promise<CheckResult> {
   const { violations } = validateBuild(build, ruleset);
   if (violations.length === 0) return { status: 'valid', count: 0, violations: null, hash: null };
   const stored = violations
@@ -153,10 +154,12 @@ export interface AvailableTarget {
   /** Identifies the live version; the same as `currentKeySql`. */
   key: string;
   label: string;
+  /** Who the rules belong to, and whether the site lists them. Null for events. */
+  owner: { orgName: string; isListed: boolean } | null;
   load: () => Promise<PublicRulesetProjection>;
 }
 export type WatchTarget = AvailableTarget | { available: false; reason: TargetUnavailableReason };
-type LoadedTarget =
+export type LoadedTarget =
   | (AvailableTarget & { ruleset: PublicRulesetProjection })
   | { available: false; reason: TargetUnavailableReason };
 
@@ -207,6 +210,7 @@ export async function findTarget(c: ServiceContext, ref: TargetRef): Promise<Wat
       path: `/e/${event.id}`,
       key: `${event.id}:rev-${event.revision}`,
       label: `rev-${event.revision}`,
+      owner: null,
       load: async () => projectEphemeral(await loadEphemeralCompiled(storage, event), effectiveEphemeralVisibility(event)),
     };
   }
@@ -216,11 +220,11 @@ export async function findTarget(c: ServiceContext, ref: TargetRef): Promise<Wat
       ? null
       : await db
           .prepare(
-            `SELECT r.*, o.slug AS org_slug, o.suspended_at AS org_suspended_at
+            `SELECT r.*, o.slug AS org_slug, o.name AS org_name, o.suspended_at AS org_suspended_at
              FROM rulesets r JOIN organizations o ON o.id = r.org_id WHERE r.id = ?`,
           )
           .bind(ref.ruleset_id)
-          .first<RulesetRow & { org_slug: string; org_suspended_at: number | null }>();
+          .first<RulesetRow & { org_slug: string; org_name: string; org_suspended_at: number | null }>();
   if (!ruleset) return unavailable('target_deleted');
   if (ruleset.org_suspended_at !== null) return unavailable('org_suspended');
   if (ruleset.moderation_status === 'hidden') return unavailable('target_hidden');
@@ -242,6 +246,7 @@ export async function findTarget(c: ServiceContext, ref: TargetRef): Promise<Wat
     path: `/rules/${ruleset.org_slug}/${ruleset.slug}`,
     key: version.id,
     label: version.version_tag,
+    owner: { orgName: ruleset.org_name, isListed: ruleset.is_listed === 1 && ruleset.moderation_status === 'active' },
     load: async () =>
       projectVersion(await loadCompiled(storage, version), version, effectiveVisibility(ruleset)).projection,
   };
@@ -293,14 +298,17 @@ export interface BuildChangeResult {
   created: WatchlistBuildRow[];
   updated: WatchlistBuildRow[];
   deleted: number;
+  /** What left the published gallery with the deleted builds. */
+  endedSheets: EndedSheet[];
   /** Updates and deletions left out because the build changed meanwhile. */
   conflicts: number;
 }
 
-const chunks = <T>(items: T[]): T[][] =>
+export const chunks = <T>(items: T[]): T[][] =>
   Array.from({ length: Math.ceil(items.length / CHUNK) }, (_, i) => items.slice(i * CHUNK, (i + 1) * CHUNK));
 
-const field = (name: string) => `j.value ->> '${name}'`;
+/** A property of the JSON objects in `json_each(…) j`. */
+export const field = (name: string) => `j.value ->> '${name}'`;
 const EDITED = ['title', 'build', 'externalId', 'externalUrl', 'note'] as const;
 const CHECKED = ['status', 'count', 'violations', 'hash', 'checkedKey', 'checkedAt'] as const;
 
@@ -360,7 +368,11 @@ export async function writeBuilds(
        action === 'created' ? '' : `JOIN watchlist_builds b ON b.id = ${field('id')} AND b.watchlist_id = ?1 AND b.revision = ${field('expected')}`
      }`;
   const statements: D1PreparedStatement[] = [];
-  const rowsOf: Record<'created' | 'updated' | 'deleted', number[]> = { created: [], updated: [], deleted: [] };
+  const rowsOf: Record<'created' | 'updated' | 'deleted' | 'ended', number[]> = { created: [], updated: [], deleted: [], ended: [] };
+  const ending = `FROM json_each(?2) j
+     JOIN watchlist_builds b ON b.id = ${field('id')} AND b.watchlist_id = ?1 AND b.revision = ${field('expected')}
+     JOIN watch_gallery_sheets p ON p.build_id = b.id
+     JOIN watch_galleries g ON g.watchlist_id = p.watchlist_id AND g.is_published = 1`;
   const push = (sql: string, params: unknown[], kind?: keyof typeof rowsOf) => {
     if (kind) rowsOf[kind].push(statements.length);
     statements.push(db.prepare(sql).bind(...params));
@@ -369,6 +381,19 @@ export async function writeBuilds(
   for (const chunk of chunks(deleted)) {
     const json = JSON.stringify(chunk);
     push(history('deleted', "b.revision + 1, 'deleted', b.title, b.build_json"), [list.id, json, actorId, actorLabel, now]);
+    // Read and counted before the foreign key deletes them, in the same transaction: exactly the sheets
+    // that end, whoever publishes or withdraws at the same time.
+    push(
+      `SELECT p.build_id AS id, p.title, b.external_id AS externalId, b.external_url AS externalUrl ${ending}
+       ORDER BY p.position`,
+      [list.id, json],
+      'ended',
+    );
+    push(
+      `UPDATE watch_galleries SET ended_sheets = ended_sheets + (SELECT COUNT(*) ${ending})
+       WHERE watchlist_id = ?1 AND is_published = 1`,
+      [list.id, json],
+    );
     push(
       `DELETE FROM watchlist_builds WHERE watchlist_id = ?1 AND EXISTS (SELECT 1 FROM json_each(?2) j
          WHERE ${field('id')} = watchlist_builds.id AND ${field('expected')} = watchlist_builds.revision)
@@ -444,9 +469,9 @@ export async function writeBuilds(
     [list.id, now],
   );
 
-  let results;
+  let results: D1Result<unknown>[];
   try {
-    results = await db.batch<WatchlistBuildRow>(statements);
+    results = await db.batch(statements);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (/NOT NULL constraint failed: watchlists\.name/i.test(message)) {
@@ -463,8 +488,14 @@ export async function writeBuilds(
     if (/FOREIGN KEY constraint failed/i.test(message)) throw notFound('Watchlist');
     throw error;
   }
-  const collect = (kind: keyof typeof rowsOf) => rowsOf[kind].flatMap((index) => results[index]!.results);
-  const changed = { created: collect('created'), updated: collect('updated'), deleted: collect('deleted').length };
+  const collect = <T = WatchlistBuildRow>(kind: keyof typeof rowsOf) =>
+    rowsOf[kind].flatMap((index) => results[index]!.results as T[]);
+  const changed = {
+    created: collect('created'),
+    updated: collect('updated'),
+    deleted: collect('deleted').length,
+    endedSheets: collect<EndedSheet>('ended'),
+  };
   return {
     ...changed,
     conflicts: updated.length + deleted.length - changed.updated.length - changed.deleted,
@@ -477,6 +508,20 @@ export const listBuilds = async (db: D1Database, watchlistId: string): Promise<W
       .prepare('SELECT * FROM watchlist_builds WHERE watchlist_id = ? ORDER BY created_at, rowid')
       .bind(watchlistId)
       .all<WatchlistBuildRow>()
+  ).results;
+
+/** The copies that the public sees, under the IDs of their builds. */
+const listPublishedSheets = async (db: D1Database, watchlistId: string) =>
+  (
+    await db
+      .prepare(
+        `SELECT p.*, p.build_id AS id, b.external_id, b.external_url FROM watch_gallery_sheets p
+         JOIN watch_galleries g ON g.watchlist_id = p.watchlist_id AND g.is_published = 1
+         JOIN watchlist_builds b ON b.id = p.build_id
+         WHERE p.watchlist_id = ? ORDER BY p.position`,
+      )
+      .bind(watchlistId)
+      .all<WatchGallerySheetRow & Pick<WatchlistBuildRow, 'id' | 'external_id' | 'external_url'>>()
   ).results;
 
 export const notifiedBuild = (
@@ -568,7 +613,14 @@ export async function evaluateWatchlist(
     for (const row of builds) {
       checks.push({ row, ...(await checkBuild(JSON.parse(row.build_json) as BuildLoadout, target.ruleset)) });
     }
+    // Published copies are checked on their own: a build that was fixed says nothing about its older copy.
+    const sheets = await listPublishedSheets(db, list.id);
+    const sheetChecks = [];
+    for (const row of sheets) {
+      sheetChecks.push({ row, ...(await checkBuild(JSON.parse(row.build_json) as BuildLoadout, target.ruleset)) });
+    }
     const evaluationId = crypto.randomUUID();
+    const buildChunks = chunks(checks);
     const [claimed, ...written] = await db.batch<{ id: string }>([
       db
         .prepare(
@@ -577,7 +629,7 @@ export async function evaluateWatchlist(
            WHERE w.id = ?1 AND w.last_evaluation_id IS ?6 AND ${currentKeySql(now)} = ?3 RETURNING id`,
         )
         .bind(list.id, JSON.stringify(target.name), target.key, now, evaluationId, list.last_evaluation_id),
-      ...chunks(checks).map((chunk) =>
+      ...buildChunks.map((chunk) =>
         db
           .prepare(
             `UPDATE watchlist_builds SET last_status = ${field('status')},
@@ -597,25 +649,49 @@ export async function evaluateWatchlist(
             evaluationId,
           ),
       ),
+      ...chunks(sheetChecks).map((chunk) =>
+        db
+          .prepare(
+            `UPDATE watch_gallery_sheets SET last_status = ${field('status')},
+               last_violation_count = ${field('count')}, last_violations_json = ${field('violations')},
+               last_violations_hash = ${field('hash')}, last_checked_version_key = ?3, last_checked_at = ?4
+             FROM json_each(?2) j
+             WHERE watch_gallery_sheets.watchlist_id = ?1 AND watch_gallery_sheets.snapshot_id = ${field('snapshotId')}
+               AND EXISTS (SELECT 1 FROM watchlists WHERE id = ?1 AND last_evaluation_id = ?5)
+             RETURNING snapshot_id AS id`,
+          )
+          .bind(
+            list.id,
+            JSON.stringify(chunk.map(({ row, ...result }) => ({ snapshotId: row.snapshot_id, ...result }))),
+            target.key,
+            now,
+            evaluationId,
+          ),
+      ),
     ]);
     if (claimed!.results.length === 0) continue;
 
     // Builds edited meanwhile were checked by that edit.
     const current = new Set(written.flatMap(({ results }) => results.map(({ id }) => id)));
-    const compared = checks.filter(({ row }) => current.has(row.id));
-    const regressions = compared.filter(
-      ({ row, status, hash }) =>
-        status === 'invalid' && (row.last_status !== 'invalid' || row.last_violations_hash !== hash),
-    );
-    const resolved = compared.filter(({ row, status }) => status === 'valid' && row.last_status === 'invalid');
+    const changes = <R extends Pick<WatchlistBuildRow, 'last_status' | 'last_violations_hash'>>(
+      compared: Array<{ row: R } & CheckResult>,
+    ) => ({
+      regressions: compared.filter(
+        ({ row, status, hash }) =>
+          status === 'invalid' && (row.last_status !== 'invalid' || row.last_violations_hash !== hash),
+      ),
+      resolved: compared.filter(({ row, status }) => status === 'valid' && row.last_status === 'invalid'),
+    });
+    const { regressions, resolved } = changes(checks.filter(({ row }) => current.has(row.id)));
+    const gallery = changes(sheetChecks.filter(({ row }) => current.has(row.snapshot_id)));
     const isNewVersion = list.last_evaluated_version_key !== target.key;
 
     const type: WatchNotification['type'] | null =
       list.notify_mode === 'ruleset_updates' && isNewVersion
         ? 'ruleset_updated'
-        : regressions.length > 0
+        : regressions.length + gallery.regressions.length > 0
           ? 'build_regression'
-          : list.notify_mode === 'all_changes' && resolved.length > 0
+          : list.notify_mode === 'all_changes' && resolved.length + gallery.resolved.length > 0
             ? 'build_resolved'
             : null;
     if (type) {
@@ -635,6 +711,15 @@ export async function evaluateWatchlist(
           },
           regressions: regressions.map(({ row, ...result }) => notifiedBuild(row, result)),
           resolved: list.notify_mode === 'regression' ? [] : resolved.map(({ row, ...result }) => notifiedBuild(row, result)),
+          ...(sheets.length > 0 && {
+            gallery: {
+              regressions: gallery.regressions.map(({ row, ...result }) => notifiedBuild(row, result)),
+              resolved:
+                list.notify_mode === 'regression'
+                  ? []
+                  : gallery.resolved.map(({ row, ...result }) => notifiedBuild(row, result)),
+            },
+          }),
           totals: { builds: checks.length, invalid: checks.filter(({ status }) => status === 'invalid').length },
         },
         siteOrigin(c, origin),
@@ -767,7 +852,7 @@ export async function handleWatchBatch(c: ServiceContext, messages: readonly Wat
 
 /**
  * Hourly: finds watchlists whose stored state does not match their target any more. That is an event that
- * ended by itself, a lost queue message, or a build saved just as a new version went live.
+ * ended by itself, a lost queue message, or a build saved or published just as a new version went live.
  */
 export async function sweepWatchlists(c: ServiceContext, limit = SWEEP_BATCH): Promise<number> {
   const key = currentKeySql(c.var.deps.now());
@@ -779,7 +864,9 @@ export async function sweepWatchlists(c: ServiceContext, limit = SWEEP_BATCH): P
      ) s
      WHERE (live IS NULL AND status = 'active')
        OR (live IS NOT NULL AND (status != 'active' OR seen IS NOT live OR EXISTS (
-         SELECT 1 FROM watchlist_builds b WHERE b.watchlist_id = s.id AND b.last_checked_version_key IS NOT live)))
+         SELECT 1 FROM watchlist_builds b WHERE b.watchlist_id = s.id AND b.last_checked_version_key IS NOT live)
+         OR EXISTS (SELECT 1 FROM watch_gallery_sheets p JOIN watch_galleries g ON g.watchlist_id = p.watchlist_id
+           WHERE p.watchlist_id = s.id AND g.is_published = 1 AND p.last_checked_version_key IS NOT live)))
      ORDER BY RANDOM() LIMIT ?`,
   )
     .bind(limit)

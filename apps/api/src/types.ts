@@ -97,7 +97,7 @@ export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
 export type RulesetLifecycleMode = 'permanent' | 'event';
 export type RulesetEffectiveStatus = 'active' | 'archived';
 export type EphemeralModerationStatus = 'active' | 'hidden';
-export type AbuseReportTargetType = 'ephemeral_ruleset' | 'ruleset' | 'organization';
+export type AbuseReportTargetType = 'ephemeral_ruleset' | 'ruleset' | 'organization' | 'build_gallery';
 export type AbuseReportReasonCategory = 'spam' | 'impersonation' | 'inappropriate' | 'other';
 export type AbuseReportStatus = 'open' | 'resolved' | 'dismissed';
 
@@ -503,6 +503,7 @@ export type WatchEventType =
   | 'build_resolved'
   | 'ruleset_updated'
   | 'team_fix'
+  | 'gallery_sheets_removed'
   | 'test';
 
 /** Exactly one of `owner_user_id` and `org_id` is set. */
@@ -619,4 +620,40 @@ export interface WatchlistDeliveryRow {
   http_status: number | null;
   error_message: string | null;
   created_at: number;
+}
+
+export interface WatchGalleryRow {
+  watchlist_id: string;
+  public_id: string;
+  is_published: number;
+  settings_json: string;
+  revision: number;
+  write_id: string;
+  ended_sheets: number;
+  moderation_status: 'active' | 'hidden';
+  moderation_reason: string | null;
+  moderated_by_user_id: string | null;
+  moderated_at: number | null;
+  published_at: number;
+  updated_at: number;
+}
+
+export interface WatchGallerySheetRow {
+  watchlist_id: string;
+  build_id: string;
+  public_id: string;
+  position: number;
+  title: string;
+  description: string | null;
+  build_json: string;
+  source_revision: number;
+  snapshot_id: string;
+  last_status: 'valid' | 'invalid';
+  last_violation_count: number;
+  last_violations_json: string | null;
+  last_violations_hash: string | null;
+  last_checked_version_key: string;
+  last_checked_at: number;
+  published_at: number;
+  updated_at: number;
 }

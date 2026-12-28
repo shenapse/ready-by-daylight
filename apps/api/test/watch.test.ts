@@ -765,6 +765,31 @@ describe('automatic checks', () => {
     expect(sent).toHaveLength(9);
   });
 
+  it('does not pause a Discord webhook that is rate limited, but still pauses for other failures', async () => {
+    const list = await createList(owner, { notifyMode: 'ruleset_updates' });
+    const { webhook } = await addWebhook(owner, list, GENERIC_URL, 'generic');
+    const discord = (await addWebhook(owner, list)).webhook;
+    const state = async (id: string) => (await owner.get(`${LISTS}/${list}`)).webhooks.find((w: Json) => w.id === id);
+
+    respond = () => new Response(null, { status: 500 });
+    await publish('v2', []);
+    // Neither a failure of the webhook nor a success: the count stays, and the outcome is kept.
+    respond = () => new Response(null, { status: 429 });
+    for (let i = 3; i <= 8; i += 1) await publish(`v${i}`, []);
+    expect(await state(discord.id)).toMatchObject({
+      pausedAt: null, pausedReason: null, consecutiveFailures: 1, lastStatusCode: 429, lastError: 'http_429', lastDeliveredAt: null,
+    });
+    const { deliveries } = await owner.get(`${LISTS}/${list}`);
+    expect(deliveries.filter((d: Json) => d.webhookId === discord.id && d.httpStatus === 429)).toHaveLength(6);
+    expect(deliveries.every((d: Json) => d.status === 'failed')).toBe(true);
+    // Another service that answers 429 counts as failing, as before.
+    expect(await state(webhook.id)).toMatchObject({ pausedReason: 'repeated_failures', consecutiveFailures: 5 });
+
+    respond = () => new Response(null, { status: 500 });
+    for (let i = 9; i <= 12; i += 1) await publish(`v${i}`, []);
+    expect(await state(discord.id)).toMatchObject({ pausedReason: 'repeated_failures', consecutiveFailures: 5 });
+  });
+
   it('tells Discord when a teammate fixes a build, if wanted', async () => {
     const member = await login('member');
     const list = await createList(owner);
@@ -941,13 +966,13 @@ describe('the sync API', () => {
     expect(first.builds.map((b: Json) => [b.externalId, b.status])).toEqual([[null, 'valid'], ['a', 'invalid'], ['b', 'valid']]);
 
     const again = await api.put(builds, { builds: [item('a', 'dead_hard'), item('b', 'lithe')] });
-    expect(again.changes).toEqual({ created: 0, updated: 0, deleted: 0, unchanged: 2 });
+    expect(again.changes).toEqual({ created: 0, updated: 0, deleted: 0, unchanged: 2, endedSheets: 0 });
     expect(again.builds[2]).toMatchObject({ revision: 1, externalUrl: 'https://arena.example/b' });
 
     const upsert = await api.put(builds, { mode: 'upsert', builds: [item('a', 'bond'), item('c', 'lithe')] });
-    expect(upsert.changes).toEqual({ created: 1, updated: 1, deleted: 0, unchanged: 0 });
+    expect(upsert.changes).toEqual({ created: 1, updated: 1, deleted: 0, unchanged: 0, endedSheets: 0 });
     const replaced = await api.put(builds, { builds: [item('c', 'lithe')] });
-    expect(replaced.changes).toEqual({ created: 0, updated: 0, deleted: 2, unchanged: 1 });
+    expect(replaced.changes).toEqual({ created: 0, updated: 0, deleted: 2, unchanged: 1, endedSheets: 0 });
     expect(replaced.builds.map((b: Json) => b.externalId)).toEqual([null, 'c']);
 
     const { history } = await organizer.get(`${LISTS}/${list}/builds/${upsert.builds[1].id}/history`);

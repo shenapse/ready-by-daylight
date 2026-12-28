@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { chooseLanguage } from '../lib/changelog';
+import { embedLanguage, isEmbedPage } from '../lib/embed';
 import en from './locales/en.json';
 import ja from './locales/ja.json';
 
@@ -46,8 +47,13 @@ export function matchUiLocale(language: string): string {
   return chooseLanguage(UI_LOCALES.map(({ code }) => code), [language]) ?? 'en';
 }
 
-function detectInitialLocale(): string {
+/** An embed follows its address, else the browser. It neither reads nor changes the visitor's choice for the site. */
+export function detectInitialLocale(): string {
   if (typeof window === 'undefined') return 'en';
+  if (isEmbedPage()) {
+    const wanted = [embedLanguage(), window.navigator?.language].filter((language) => language !== undefined);
+    return chooseLanguage(UI_LOCALES.map(({ code }) => code), wanted) ?? 'en';
+  }
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved && UI_LOCALES.some((l) => l.code === saved)) {
@@ -87,15 +93,18 @@ export function I18nProvider({ children }: { children: React.ReactNode }): React
 
   const setLocale = useCallback((next: string) => {
     setLocaleState(next);
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isEmbedPage()) {
       try {
         window.localStorage.setItem(STORAGE_KEY, next);
-        document.documentElement.lang = next;
       } catch {
         // ignore
       }
     }
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const t = useCallback(
     (key: string, params?: Record<string, string | number>) => formatMessage(locale, key, params),

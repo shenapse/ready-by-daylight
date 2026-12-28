@@ -45,7 +45,7 @@ import {
 } from '../components/watch/WatchFixBar';
 import { type SavedToWatchlist, WatchLoginDialog, WatchSaveDialog } from '../components/watch/WatchSaveDialog';
 import { useI18n } from '../i18n';
-import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
+import { ApiClientError, getPublicEphemeralEvent, getPublicGallery, getPublicRuleset } from '../lib/api';
 import {
   type BuildSide,
   buildBalancingContext,
@@ -84,6 +84,7 @@ import {
   clearPlayer,
   getRuleKillerSlug,
   getSurvivors,
+  isPlayerEmpty,
   setPlayerLabel,
   setRuleKillerSlug,
   type PlayerRef,
@@ -109,7 +110,7 @@ import type {
 import { useFileDrop } from '../lib/useFileDrop';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
 import { useSignOutGuard } from '../lib/signOut';
-import { buildFromCrafter, cleanTitle, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
+import { buildFromCrafter, cleanTitle, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
 const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
@@ -700,6 +701,53 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     },
     [t, fixing, fix.base, showToast, openLoadout, sandbox.state?.ruleset, loadPublicRuleset],
   );
+
+  // A copy of a published sheet
+  const galleryId = useCrafterParam('gallery');
+  const sheetId = useCrafterParam('sheet');
+  // The effect may run twice, but the person is asked once.
+  const openedSheet = useRef<string | null>(null);
+  useEffect(() => {
+    const wanted = galleryId && sheetId && !fixing ? `${galleryId}/${sheetId}` : null;
+    if (!wanted || openedSheet.current === wanted) return;
+    openedSheet.current = wanted;
+    // Both sides, because opening a build also replaces the one that is not in view.
+    const draft = buildFromCrafter(build, roster, true);
+    const hasDraft = listPlayers(draft).some((player) => !isPlayerEmpty(draft, player));
+    const open = async () => {
+      const { sheets, ruleset } = await getPublicGallery(galleryId!);
+      const sheet = sheets.find(({ id }) => id === sheetId);
+      if (!sheet) {
+        setImportBanner({ tone: 'error', text: t('crafter.gallery.gone') });
+        return;
+      }
+      if (
+        hasDraft &&
+        !(await confirm({
+          title: t('crafter.gallery.replaceConfirm', { name: sheet.title }),
+          body: t('crafter.gallery.replaceNote'),
+          confirm: t('crafter.gallery.replace'),
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      openLoadout(sheet.build);
+      setTitle(sheet.title);
+      setImportBanner({ tone: 'success', text: t('crafter.gallery.opened') });
+      const target = parseTargetPath(ruleset.path);
+      if (target?.type === 'ruleset') await loadPublicRuleset(target.orgSlug, target.rulesetSlug);
+    };
+    void open()
+      .catch((err: unknown) =>
+        setImportBanner({
+          tone: 'error',
+          text: err instanceof ApiClientError && err.status === 404 ? t('crafter.gallery.gone') : errorMessage(err, t('crafter.gallery.failed')),
+        }),
+      )
+      // Reloading the page must not replace what the person has changed since.
+      .finally(() => void navigate({ to: '/', search: {}, replace: true }));
+  }, [galleryId, sheetId, fixing, build, roster, confirm, openLoadout, loadPublicRuleset, errorMessage, navigate, t]);
 
   // A Build Sheet dropped anywhere
   const isDraggingFile = useFileDrop(([file]) => void handleImportPngFile(file!), !fixing || fix.base !== null);

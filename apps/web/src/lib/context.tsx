@@ -19,6 +19,7 @@ import {
   normalizeSandboxState,
   verifyHuman,
 } from './api';
+import { isEmbedPage } from './embed';
 import { demoSandboxState, loadDemoFiles } from './demoSandbox';
 import type {
   AuthMeResponse,
@@ -88,8 +89,9 @@ export interface SandboxStatus {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-function detectInitialGameLocale(uiLocale: string): GameLocaleCode {
-  if (typeof window !== 'undefined') {
+/** An embed shows the game in the language of its texts, whatever the visitor chose for the site. */
+export function detectInitialGameLocale(uiLocale: string): GameLocaleCode {
+  if (typeof window !== 'undefined' && !isEmbedPage()) {
     try {
       const saved = window.localStorage.getItem(GAME_LOCALE_STORAGE_KEY);
       if (saved && (SUPPORTED_GAME_LOCALES as readonly string[]).includes(saved)) {
@@ -111,7 +113,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     detectInitialGameLocale(uiLocale),
   );
   const [userCustomizedGameLocale, setUserCustomizedGameLocale] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || isEmbedPage()) return false;
     try {
       return Boolean(window.localStorage.getItem(GAME_LOCALE_STORAGE_KEY));
     } catch {
@@ -290,8 +292,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     };
   }, [liveSandbox, demoState]);
 
-  // Boot fetches
+  // Boot fetches. An embed needs none of them, and must not use the visitor's session.
   useEffect(() => {
+    if (isEmbedPage()) return;
     void refreshHumanStatus();
     void refreshAuth();
     void refreshSandbox();

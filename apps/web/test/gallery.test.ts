@@ -1,0 +1,427 @@
+import { type BuildLoadout, compileRuleset, createStarterWorkspace, projectPublicRuleset } from '@rbd/core';
+import { type CanvasLike, createPngChunk, extractBuildMetadataFromPng, renderBuildSheetPng, serializePngChunks } from '@rbd/sheet';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GalleryView } from '../src/components/gallery/GalleryView.js';
+import { GallerySheetCard } from '../src/components/gallery/GallerySheetCard.js';
+import { detectInitialLocale, formatMessage, I18nProvider } from '../src/i18n/index.js';
+import { getPublicGallery, getPublicRuleset } from '../src/lib/api.js';
+import { parseEmbedSearch } from '../src/lib/embed.js';
+import {
+  draftContent,
+  embedCode,
+  filterSheets,
+  galleryDeletionNotes,
+  galleryCandidates,
+  type GallerySearch,
+  gallerySheetPng,
+  galleryUrl,
+  groupSheets,
+  initialDraft,
+  isDiscordInvite,
+  isWebsiteUrl,
+  listKillers,
+  parseGallerySearch,
+  pendingChanges,
+  rebaseAfterWithdrawal,
+} from '../src/lib/gallery.js';
+import type { GallerySettings, PublicGallery, PublicGallerySheet, WatchBuild, WatchGallery, WatchWebhook } from '../src/lib/types.js';
+import { rulesOfVersion, type WatchRules } from '../src/lib/useWatchRules.js';
+
+const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
+vi.mock('../src/lib/context', () => ({ useApp }));
+
+const survivor = (perks: string[] = [], playerLabel?: string) => ({ perks, item: null, addons: [], offering: null, ...(playerLabel && { playerLabel }) });
+const nurse = (perks: string[] = []): BuildLoadout => ({ mode: 'solo_killer', killer: { killerSlug: 'the_nurse', perks, addons: [] } });
+const solo = (againstKillerSlug: string | null, perks: string[] = [], label?: string): BuildLoadout => ({
+  mode: 'solo_survivor',
+  againstKillerSlug,
+  survivor: survivor(perks, label),
+});
+const team = (againstKillerSlug: string | null, size = 4): BuildLoadout => ({
+  mode: 'survivor_squad',
+  againstKillerSlug,
+  survivors: Array.from({ length: size }, () => survivor(['bond'])),
+});
+const sheet = (id: string, build: BuildLoadout, more: Partial<PublicGallerySheet> = {}): PublicGallerySheet => ({
+  id,
+  title: `Title ${id}`,
+  description: null,
+  build,
+  status: 'valid',
+  violationCount: 0,
+  violations: [],
+  dates: null,
+  ...more,
+});
+const broken = {
+  code: 'banned_perk',
+  slotRef: { role: 'survivor', survivorIndex: 0, slotType: 'perk', slotIndex: 0 },
+  entitySlugs: ['dead_hard'],
+  i18nKey: 'violation.unknown_to_the_page',
+  i18nParams: {},
+  message: 'Dead Hard is banned',
+};
+const SHEETS = [
+  sheet('general', solo(null, ['dead_hard'], 'Ada')),
+  sheet('versus', team('the_nurse')),
+  sheet('killer', nurse(['a_nurse_s_calling']), { description: 'For open maps' }),
+  sheet('alone', team('the_trapper', 1)),
+];
+const ids = (sheets: readonly { id: string }[]) => sheets.map(({ id }) => id);
+const find = (view: GallerySearch, locale = 'en') => ids(filterSheets(SHEETS, view, locale));
+
+describe('the view in the address', () => {
+  it('keeps what it knows', () => {
+    expect(parseGallerySearch({ group: 'side', kind: 'team', killer: 'the_nurse', q: 9, other: 1 })).toEqual({
+      group: 'side',
+      kind: 'team',
+      killer: 'the_nurse',
+      q: '9',
+    });
+    expect(parseGallerySearch({ group: 'x', kind: 'full_squad', killer: '<b>', q: ' ' })).toEqual({});
+  });
+
+  it('is in shared links, but not in the embed code', () => {
+    expect(galleryUrl('https://x.test', 'abc', { kind: 'solo', q: 'デッド', killer: undefined })).toBe(
+      'https://x.test/gallery/abc?kind=solo&q=%E3%83%87%E3%83%83%E3%83%89',
+    );
+    expect(embedCode('https://x.test', 'abc', 'A "B" <c>', 'ja')).toContain('src="https://x.test/embed/gallery/abc?lang=ja" title="A &quot;B&quot; &lt;c&gt;"');
+  });
+});
+
+describe('filters and groups', () => {
+  it('tells kinds and Killers apart', () => {
+    expect(find({})).toEqual(['general', 'versus', 'killer', 'alone']);
+    expect(find({ kind: 'solo' })).toEqual(['general']);
+    // A team of one is still checked as a team.
+    expect(find({ kind: 'team' })).toEqual(['versus', 'alone']);
+    expect(find({ killer: 'the_nurse' })).toEqual(['versus', 'killer']);
+    expect(find({ killer: 'none' })).toEqual(['general']);
+  });
+
+  it('searches texts, player names and entities in either language', () => {
+    expect(find({ q: 'open MAPS' })).toEqual(['killer']);
+    expect(find({ q: 'ada' })).toEqual(['general']);
+    expect(find({ q: 'dead hard' })).toEqual(['general']);
+    expect(find({ q: 'デッド' })).toEqual(['general']);
+    expect(find({ q: 'dead hard' }, 'ja')).toEqual(['general']);
+    expect(find({ q: 'nurse' })).toEqual(['versus', 'killer']);
+    expect(find({ q: 'zzzz' })).toEqual([]);
+  });
+
+  it('groups by Killer, with common rules last, or by side', () => {
+    expect(listKillers(SHEETS, 'en')).toEqual(['the_nurse', 'the_trapper', 'none']);
+    expect(groupSheets(SHEETS, 'killer', 'en').map(({ key, sheets }) => [key, ids(sheets)])).toEqual([
+      ['the_nurse', ['killer', 'versus']],
+      ['the_trapper', ['alone']],
+      ['none', ['general']],
+    ]);
+    expect(groupSheets(SHEETS, 'side', 'en').map(({ key, sheets }) => [key, ids(sheets)])).toEqual([
+      ['killer', ['killer']],
+      ['solo', ['general']],
+      ['team', ['versus', 'alone']],
+    ]);
+  });
+});
+
+const settings: GallerySettings = {
+  teamName: null,
+  logo: null,
+  introduction: null,
+  websiteUrl: null,
+  discordUrl: null,
+  showPlayerNames: false,
+  showDates: false,
+  defaultGroup: 'killer',
+  violationDisplay: 'collapse',
+};
+const watched = (id: string, build: BuildLoadout, revision = 1, title = id) => ({ id, title, build, revision }) as WatchBuild;
+const published = (entries: Array<[id: string, build: BuildLoadout, revision: number]>, isPublished = true) =>
+  ({
+    revision: 3,
+    isPublished,
+    settings,
+    sheets: entries.map(([buildId, build, revision]) => ({ buildId, title: buildId, description: 'Text', build, revision })),
+  }) as unknown as WatchGallery;
+
+describe('preparing a gallery', () => {
+  it('offers no full matches, and starts empty', () => {
+    const full = { ...team('the_nurse'), mode: 'full_squad', killer: (nurse() as { killer: unknown }).killer } as unknown as BuildLoadout;
+    const details = { gallery: null, builds: [watched('a', nurse()), watched('full', full)] };
+    expect(galleryCandidates(details).map(({ build, state }) => [build.id, state])).toEqual([['a', 'unpublished']]);
+    expect(initialDraft(details).sheets).toEqual({});
+    // The earlier copy of a build that has become a full match may stay, but not be updated.
+    const changed = { gallery: published([['full', nurse(), 1]]), builds: [watched('full', full, 2)] };
+    const draft = initialDraft(changed);
+    draft.sheets.full!.update = true;
+    expect(draftContent(draft, galleryCandidates(changed)).sheets).toEqual([{ buildId: 'full', revision: 1, description: 'Text' }]);
+  });
+
+  it('never publishes a change that nobody chose', () => {
+    const details = {
+      gallery: published([
+        ['same', nurse(), 1],
+        ['edited', nurse(), 1],
+        ['gone', nurse(), 1],
+      ]),
+      // The revision also counts changes that visitors cannot see.
+      builds: [watched('same', nurse(), 2), watched('edited', nurse(['stridor']), 2), watched('new', nurse())],
+    };
+    const candidates = galleryCandidates(details);
+    expect(candidates.map(({ state }) => state)).toEqual(['published', 'changed', 'unpublished']);
+    expect(pendingChanges(details)).toBe(1);
+    expect(pendingChanges({ ...details, gallery: { ...details.gallery, isPublished: false } })).toBe(0);
+
+    const draft = initialDraft(details);
+    const revisions = () => draftContent(draft, candidates).sheets.map(({ buildId, revision }) => [buildId, revision]);
+    expect(revisions()).toEqual([
+      ['same', 2],
+      ['edited', 1],
+    ]);
+    draft.sheets.edited!.update = true;
+    expect(revisions()).toEqual([
+      ['same', 2],
+      ['edited', 2],
+    ]);
+  });
+
+  it('keeps the draft over one\'s own withdrawal, but not over a change by somebody else', () => {
+    const base = { revision: 3, draft: initialDraft({ gallery: null }) };
+    expect(rebaseAfterWithdrawal(base, 3, 4)).toEqual({ ...base, revision: 4 });
+    // Somebody published in between, or before without the person having looked at it.
+    expect(rebaseAfterWithdrawal(base, 3, 5)).toBe(base);
+    expect(rebaseAfterWithdrawal(base, 4, 5)).toBe(base);
+    // It was withdrawn already.
+    expect(rebaseAfterWithdrawal(base, 3, 3)).toBe(base);
+  });
+
+  it('says before a deletion what the public and the webhooks notice', () => {
+    const hook = (more: object = {}) => ({ enabled: true, pausedAt: null, ...more }) as WatchWebhook;
+    const notes = (gallery: WatchGallery | null, webhooks: WatchWebhook[], id = 'a') => galleryDeletionNotes({ gallery, webhooks }, id);
+    const gallery = published([['a', nurse(), 1]]);
+    const [ended, told] = ['watch.build.deleteGalleryNote', 'watch.build.deleteWebhookNote'];
+    expect(notes(gallery, [hook({ enabled: false }), hook()])).toEqual([ended, told]);
+    // Nobody is told without a webhook that works.
+    expect(notes(gallery, [])).toEqual([ended]);
+    expect(notes(gallery, [hook({ enabled: false }), hook({ pausedAt: 1 })])).toEqual([ended]);
+    // Nothing public ends.
+    expect(notes(gallery, [hook()], 'other')).toEqual([]);
+    expect(notes(published([['a', nurse(), 1]], false), [hook()])).toEqual([]);
+    expect(notes(null, [hook()])).toEqual([]);
+  });
+
+  it('accepts only the links that the API accepts', () => {
+    expect([null, '', 'https://a.test/x'].map(isWebsiteUrl)).toEqual([true, true, true]);
+    expect(['http://a.test', 'a.test', 'javascript:alert(1)', 'https://u:p@a.test'].map(isWebsiteUrl)).toEqual([false, false, false, false]);
+    expect(['https://discord.gg/abc', 'https://discord.com/invite/abc'].map(isDiscordInvite)).toEqual([true, true]);
+    expect(['https://discord.gg.evil.test/abc', 'https://discord.com/channels/1'].map(isDiscordInvite)).toEqual([false, false]);
+  });
+});
+
+const GALLERY: PublicGallery = {
+  gallery: {
+    id: 'g1',
+    teamName: null,
+    logo: null,
+    introduction: null,
+    websiteUrl: null,
+    discordUrl: null,
+    defaultGroup: 'killer',
+    collapseViolations: true,
+    updatedAt: null,
+  },
+  ruleset: { name: { en: 'Main Rules' }, orgName: 'League', path: '/rules/league/main', versionLabel: 'v1.2.0' },
+  sheets: SHEETS,
+};
+
+describe('the PNG', () => {
+  const t = (key: string) => key;
+  const png = (from: PublicGallerySheet) =>
+    gallerySheetPng(from, GALLERY.ruleset, from.violations, { t, gameLocale: 'en', rulesetName: 'Main Rules' });
+
+  it('carries the public sheet and its rules only', () => {
+    expect(png(SHEETS[0]!)).toMatchObject({
+      build: SHEETS[0]!.build,
+      title: 'Title general',
+      balancing: { orgSlug: 'league', rulesetSlug: 'main', versionTag: 'v1.2.0' },
+      compliance: { status: 'compliant', violationCount: 0 },
+    });
+  });
+
+  it('has nothing else in its data once it is decoded', async () => {
+    const pixel = serializePngChunks([createPngChunk('IHDR', new Uint8Array(13)), createPngChunk('IDAT', new Uint8Array(1)), createPngChunk('IEND', new Uint8Array())]);
+    const context: unknown = new Proxy({}, {
+      get: (_, name) => (name === 'measureText' ? (text: string) => ({ width: text.length * 8 }) : () => ({ addColorStop: () => undefined })),
+      set: () => true,
+    });
+    const createCanvas = (width: number, height: number): CanvasLike => ({
+      width,
+      height,
+      getContext: () => context as never,
+      toBlob: (done) => done(new Blob([new Uint8Array(pixel)], { type: 'image/png' })),
+    });
+    // As the API answers when player names are not shown; the internal fields must not even be looked for.
+    const withInternals = { ...sheet('x', solo('the_nurse', ['dead_hard'])), buildId: 'SECRET-ID', note: 'SECRET-NOTE' } as PublicGallerySheet;
+    const { bytes } = await renderBuildSheetPng({ ...png(withInternals)!, createCanvas });
+    const data = extractBuildMetadataFromPng(bytes)!;
+    expect(data).toEqual({
+      schemaVersion: 1,
+      createdAt: expect.any(String),
+      locale: 'en',
+      title: 'Title x',
+      build: withInternals.build,
+      balancing: { orgSlug: 'league', orgName: 'League', rulesetSlug: 'main', rulesetName: 'Main Rules', versionTag: 'v1.2.0' },
+      compliance: { status: 'compliant', violationCount: 0 },
+    });
+    expect(JSON.stringify(data)).not.toMatch(/SECRET|playerLabel/);
+  });
+
+  it('tells about violations, and waits for a check', () => {
+    const invalid = { status: 'invalid', violationCount: 1, violations: [broken] } as unknown as PublicGallerySheet;
+    expect(png({ ...SHEETS[0]!, ...invalid })?.compliance).toMatchObject({ status: 'violations', violationCount: 1 });
+    expect(png({ ...SHEETS[0]!, status: 'checking' })).toBeNull();
+  });
+});
+
+describe('the page', () => {
+  const render = (surface: 'page' | 'embed' | 'preview', data: PublicGallery = GALLERY, view: GallerySearch = {}) => {
+    useApp.mockReturnValue({ gameLocale: 'en', showToast: () => undefined });
+    return renderToStaticMarkup(
+      createElement(
+        I18nProvider,
+        null,
+        createElement(GalleryView, { data, view, onView: () => undefined, surface, onReport: surface === 'page' ? () => undefined : undefined }),
+      ),
+    );
+  };
+  const text = (key: string) => formatMessage('en', key);
+
+  it('opens every link in a new tab, and has no login', () => {
+    const website = { ...GALLERY, gallery: { ...GALLERY.gallery, websiteUrl: 'https://team.test/', discordUrl: 'https://discord.gg/abc' } };
+    for (const surface of ['page', 'embed'] as const) {
+      const links = render(surface, website).match(/<a [^>]+>/g)!;
+      expect(links.length).toBeGreaterThan(5);
+      for (const link of links) expect(link).toMatch(/target="_blank" rel="noopener noreferrer"/);
+      expect(links.join()).not.toContain('/api/auth');
+    }
+    expect(render('embed')).toContain('href="/gallery/g1"');
+    expect(render('page')).toContain(text('report.button'));
+    expect(render('embed')).not.toContain(text('report.button'));
+    // The preview shows sheets that have no address yet.
+    expect(render('preview')).not.toContain('sheet=');
+  });
+
+  it('marks builds without an opponent', () => {
+    const only = (build: BuildLoadout) => render('page', { ...GALLERY, sheets: [sheet('x', build)] });
+    expect(only(solo(null))).toContain(text('gallery.commonRulesNote'));
+    expect(only(solo('the_nurse'))).not.toContain(text('gallery.commonRulesNote'));
+  });
+
+  it('folds violations where the publisher wants it', () => {
+    const invalid = sheet('x', solo('the_nurse', ['dead_hard']), { status: 'invalid', violationCount: 1, violations: [broken] as never });
+    const page = (collapseViolations: boolean) =>
+      render('page', { ...GALLERY, gallery: { ...GALLERY.gallery, collapseViolations }, sheets: [invalid] });
+    expect(page(true)).toMatch(/<details>.*Dead Hard is banned.*<\/details>/s);
+    expect(page(true)).not.toContain(text('gallery.empty'));
+    expect(page(false)).not.toContain('<details>');
+    expect(page(false)).toContain('Dead Hard is banned');
+    expect(page(false)).toContain(formatMessage('en', 'gallery.sheet.invalid', { count: 1 }));
+  });
+
+  it('opens on the group of the publisher until the visitor chooses', () => {
+    expect(render('page')).toMatch(/aria-pressed="true"[^>]*>By Killer</);
+    expect(render('page', GALLERY, { group: 'side' })).toMatch(/aria-pressed="true"[^>]*>By side</);
+  });
+});
+
+describe('rules of another version than the result', () => {
+  const rulesWith = (versionTag: string, general: string): WatchRules => {
+    const { 'changelog/v0.1.0.md': _draft, ...files } = createStarterWorkspace({ slug: 'main', name: 'Main Rules' });
+    const { ruleset } = compileRuleset({ ...files, 'general.yaml': general });
+    return {
+      ruleset: projectPublicRuleset(ruleset!, { showGeneralRules: true, showGroups: true, showKillerOverrides: true }),
+      selection: { kind: 'public', versionTag } as WatchRules['selection'],
+    };
+  };
+  const invalid = sheet('x', solo(null, ['dead_hard', 'lithe']), { status: 'invalid', violationCount: 1, violations: [broken] as never });
+  const card = (loaded: WatchRules) => {
+    useApp.mockReturnValue({ gameLocale: 'ja', showToast: () => undefined });
+    return renderToStaticMarkup(
+      createElement(
+        I18nProvider,
+        null,
+        createElement(GallerySheetCard, {
+          sheet: invalid,
+          rules: rulesOfVersion(loaded, 'v1.2.0'),
+          view: 'detailed',
+          crafterHref: null,
+          onDownload: () => undefined,
+        }),
+      ),
+    );
+  };
+  const source = formatMessage('en', 'crafter.violationSource.general');
+  const banned = (perk: string) => `survivor:\n  perks:\n    blacklist: [${perk}]\n`;
+
+  it('explain nothing', () => {
+    // An older answer from the cache banned something else.
+    const old = card(rulesWith('v1.1.0', banned('lithe')));
+    expect(old).toContain('Dead Hard is banned');
+    expect(old).not.toContain(source);
+    expect(old.match(/ring-rose-500/g)).toHaveLength(1);
+
+    const current = card(rulesWith('v1.2.0', banned('dead_hard')));
+    expect(current).not.toContain('Dead Hard is banned');
+    expect(current).toContain(source);
+  });
+
+  it('give way to the server also when this page finds something else', () => {
+    const differs = card(rulesWith('v1.2.0', banned('dead_hard, lithe')));
+    expect(differs).toContain('Dead Hard is banned');
+    expect(differs).not.toContain(source);
+  });
+});
+
+describe('the language of an embed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const open = (address: string, language: string) => {
+    const { pathname, search } = new URL(address, 'https://x.test');
+    const localStorage = { getItem: vi.fn(() => 'en'), setItem: vi.fn() };
+    vi.stubGlobal('window', { location: { pathname, search }, navigator: { language }, localStorage });
+    return { locale: detectInitialLocale(), localStorage };
+  };
+
+  it('comes from its address, else from the browser, and never from the site', () => {
+    const embed = open('/embed/gallery/g1?lang=ja', 'en-US');
+    expect(embed.locale).toBe('ja');
+    expect(embed.localStorage.getItem).not.toHaveBeenCalled();
+    expect(open('/embed/gallery/g1?lang=en', 'ja').locale).toBe('en');
+    expect(open('/embed/gallery/g1', 'ja').locale).toBe('ja');
+    expect(open('/embed/gallery/g1?lang=xx', 'ja').locale).toBe('ja');
+    // The site itself keeps the visitor's choice.
+    expect(open('/gallery/g1?lang=ja', 'ja').locale).toBe('en');
+  });
+
+  it('is not part of the view', () => {
+    expect(parseEmbedSearch({ lang: 'ja', q: 'x' })).toEqual({ lang: 'ja' });
+    expect(parseEmbedSearch({ lang: '<b>' })).toEqual({});
+    expect(parseEmbedSearch({ lang: 7 })).toEqual({});
+    expect(parseGallerySearch({ lang: 'ja' })).toEqual({});
+  });
+});
+
+describe('requests', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('leave the session out', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
+    vi.stubGlobal('fetch', fetch);
+    await getPublicGallery('g1');
+    await getPublicRuleset('league', 'main');
+    vi.stubGlobal('window', { location: { pathname: '/embed/gallery/g1' } });
+    await getPublicRuleset('league', 'main');
+    expect(fetch.mock.calls.map(([, init]) => init.credentials)).toEqual(['omit', 'same-origin', 'omit']);
+  });
+});

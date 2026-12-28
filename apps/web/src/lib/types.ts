@@ -394,7 +394,7 @@ export interface AdminEphemeralEventItem extends EphemeralEventItem {
 
 export interface AdminAbuseReportItem {
   id: string;
-  targetType: 'ephemeral_ruleset' | 'ruleset' | 'organization';
+  targetType: 'ephemeral_ruleset' | 'ruleset' | 'organization' | 'build_gallery';
   targetId: string;
   targetLabel: string;
   reasonCategory: AbuseReportReasonCategory;
@@ -405,7 +405,14 @@ export interface AdminAbuseReportItem {
   resolverUsername: string | null;
   createdAt: number;
   resolvedAt: number | null;
+  /** Of a reported gallery that still exists. Visitors never learn who owns it. */
+  gallery: {
+    moderationStatus: GalleryModerationStatus;
+    owner: { kind: 'user'; id: string; name: string } | { kind: 'org'; slug: string };
+  } | null;
 }
+
+export type GalleryModerationStatus = 'active' | 'hidden';
 
 export interface SandboxStateResponse {
   ok: boolean;
@@ -949,7 +956,7 @@ export interface WatchWebhook {
 export interface WatchDelivery {
   id: string;
   webhookId: string | null;
-  eventType: 'build_regression' | 'build_resolved' | 'ruleset_updated' | 'team_fix' | 'test';
+  eventType: 'build_regression' | 'build_resolved' | 'ruleset_updated' | 'team_fix' | 'gallery_sheets_removed' | 'test';
   versionKey: string | null;
   status: 'sent' | 'failed';
   httpStatus: number | null;
@@ -999,7 +1006,11 @@ export interface WatchlistDetails {
     versionLabel: string | null;
     checkedVersionKey: string | null;
     checkedVersionLabel: string | null;
+    /** The rules are open to people with the link only. */
+    isUnlisted: boolean;
   };
+  /** Null until somebody publishes it. Withdrawing it keeps its address and sheets. */
+  gallery: WatchGallery | null;
   limits: WatchLimits;
   builds: WatchBuild[];
   members: WatchMember[];
@@ -1025,4 +1036,93 @@ export interface CreatedWatchToken {
   /** Such as `https://example.com/api/watch/v1/lists/<id>`. */
   endpoint: string;
   apiToken: WatchToken;
+}
+
+// ---------------------------------------------------------------------------
+// Build Gallery
+// ---------------------------------------------------------------------------
+
+export type GalleryGroup = 'killer' | 'side';
+/** What visitors see of a sheet that breaks the current rules. */
+export type GalleryViolationDisplay = 'warn' | 'collapse' | 'hide';
+
+/** What the publisher chose to show. Everything about themselves is optional. */
+export interface GallerySettings {
+  teamName: string | null;
+  /** A PNG or WebP image as a data URL. */
+  logo: string | null;
+  introduction: string | null;
+  websiteUrl: string | null;
+  discordUrl: string | null;
+  showPlayerNames: boolean;
+  showDates: boolean;
+  defaultGroup: GalleryGroup;
+  violationDisplay: GalleryViolationDisplay;
+}
+
+/** The published copy of a watched build. It only changes when somebody publishes again. */
+export interface WatchGallerySheet {
+  buildId: string;
+  title: string;
+  description: string | null;
+  build: BuildLoadout;
+  /** Of the watched build that was copied. */
+  revision: number;
+  status: Exclude<WatchBuildStatus, 'unchecked'>;
+  violationCount: number;
+  violations: BuildViolation[];
+  checkedVersionKey: string;
+  updatedAt: number;
+}
+
+/** The gallery as the people of its watchlist see it. */
+export interface WatchGallery {
+  id: string;
+  path: string;
+  revision: number;
+  isPublished: boolean;
+  /** Sheets that left it since the last publication, because their builds were deleted. */
+  endedSheets: number;
+  isHiddenByModerator: boolean;
+  moderationReason: string | null;
+  settings: GallerySettings;
+  publishedAt: number;
+  updatedAt: number;
+  sheets: WatchGallerySheet[];
+}
+
+/** The whole gallery as it should be: sheets that are not named are withdrawn. */
+export interface GalleryContent {
+  settings: GallerySettings;
+  sheets: Array<{ buildId: string; revision: number; description: string | null }>;
+}
+
+export interface PublicGallerySheet {
+  id: string;
+  title: string;
+  description: string | null;
+  build: BuildLoadout;
+  /** `checking` while the result is of an earlier version of the rules. */
+  status: 'valid' | 'invalid' | 'checking';
+  violationCount: number;
+  violations: BuildViolation[];
+  dates: { publishedAt: number; updatedAt: number; checkedAt: number } | null;
+}
+
+/** All that visitors get. */
+export interface PublicGallery {
+  gallery: {
+    /** Null in the preview of a gallery that was never published. */
+    id: string | null;
+    teamName: string | null;
+    logo: string | null;
+    introduction: string | null;
+    websiteUrl: string | null;
+    discordUrl: string | null;
+    defaultGroup: GalleryGroup;
+    collapseViolations: boolean;
+    updatedAt: number | null;
+  };
+  ruleset: { name: LocalizedText; orgName: string; path: string; versionLabel: string };
+  sheets: PublicGallerySheet[];
 }

@@ -2,6 +2,7 @@
 import type { BuildLoadout } from '@rbd/core';
 import { randomToken, sha256Hex } from './crypto.js';
 import { DAY_MS } from './eligibility.js';
+import { publishGallery } from './gallery.js';
 import type { AppContext, OrgRow, UserRow, WatchlistBuildRow, WatchlistRow } from './types.js';
 import { type BuildInput, evaluateWatchlist, writeBuilds } from './watch.js';
 import { encryptWebhookField, maskWebhookUrl } from './watch-webhooks.js';
@@ -137,6 +138,35 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
       list,
       { updates: [{ row: fixed, next: input(fixed.title, squad('commodious_toolbox', 'lithe'), { note: 'One med-kit fewer.' }) }] },
       { userId: teammate.id },
+    );
+
+    // Published before one of its builds was edited, so that there is a change to publish.
+    await publishGallery(
+      c,
+      list,
+      {
+        expectedRevision: 0,
+        settings: {
+          teamName: 'Fog Squad',
+          logo: null,
+          introduction: 'Builds we bring to Season 1.',
+          websiteUrl: 'https://example.com/fog-squad',
+          discordUrl: null,
+          showPlayerNames: false,
+          showDates: true,
+          defaultGroup: 'side',
+          violationDisplay: 'warn',
+        },
+        sheets: created.map((row) => ({ buildId: row.id, revision: row.revision + Number(row.id === fixed.id), description: null })),
+      },
+      player,
+    );
+    const [runner] = created;
+    await writeBuilds(
+      c,
+      list,
+      { updates: [{ row: runner!, next: input(runner!.title, solo('dead_hard', 'lithe', 'adrenaline'), { note: runner!.note }) }] },
+      { userId: player.id },
     );
 
     // Paused, so that no check sends anything to this made-up address.

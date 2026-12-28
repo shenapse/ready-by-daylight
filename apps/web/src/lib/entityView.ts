@@ -7,6 +7,7 @@ export type EntityView = 'detailed' | 'icons';
 export const ENTITY_VIEW_STORAGE_KEYS = {
   explorer: 'rbd:explorer:entityView',
   crafter: 'rbd:crafter:entityView',
+  gallery: 'rbd:gallery:entityView',
 } as const;
 export type EntityViewArea = keyof typeof ENTITY_VIEW_STORAGE_KEYS;
 

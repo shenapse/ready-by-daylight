@@ -136,7 +136,7 @@ function factsFrom(profile: DiscordUser, now: number): DiscordFacts {
 
 /** Pages a login may return to: every page of the web app, each spelled out (`/try` is the former address of the Web Editor). Keep in step with `RETURN_TO` in `apps/web/src/lib/returnTo.ts`. */
 const RETURN_TO =
-  /^\/(|admin|editor|oauth\/consent|organizer|privacy|sandbox|terms|try|rules(?:\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})?|workspace(?:\/[A-Za-z0-9-]{1,64}(?:\/preview)?)?|preview\/[A-Za-z0-9_-]{1,128}|watch(?:\/[A-Za-z0-9_-]{1,128}|\/invite\/[A-Za-z0-9_-]{1,128})?|e\/[A-Za-z0-9_-]{1,64}(?:\/craft)?)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
+  /^\/(|admin|editor|oauth\/consent|organizer|privacy|sandbox|terms|try|rules(?:\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})?|workspace(?:\/[A-Za-z0-9-]{1,64}(?:\/preview)?)?|preview\/[A-Za-z0-9_-]{1,128}|gallery\/[A-Za-z0-9_-]{1,128}|watch(?:\/[A-Za-z0-9_-]{1,128}|\/invite\/[A-Za-z0-9_-]{1,128})?|e\/[A-Za-z0-9_-]{1,64}(?:\/craft)?)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
 
 const startSchema = z.object({
   purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),

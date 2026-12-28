@@ -8,3 +8,15 @@
 /preview/*
   ! Referrer-Policy
   Referrer-Policy: no-referrer
+
+# The address of a gallery is unlisted: other sites learn it from its publisher only.
+/gallery/*
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+
+# The one path that other websites may show in a frame. It has no login, and needs no other host.
+/embed/gallery/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'none'; connect-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors *; base-uri 'none'; form-action 'none'
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer

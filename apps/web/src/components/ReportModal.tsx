@@ -8,7 +8,7 @@ import type { AbuseReportReasonCategory } from '../lib/types';
 import { HumanGate } from './HumanGate';
 
 export interface ReportModalProps {
-  targetType: 'ephemeral_ruleset' | 'ruleset';
+  targetType: 'ephemeral_ruleset' | 'ruleset' | 'build_gallery';
   targetId: string;
   targetLabel: string;
   onClose: () => void;

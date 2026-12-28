@@ -92,6 +92,9 @@ export interface NotifiedBuild {
   violations: WatchViolation[];
 }
 
+/** A sheet that left the gallery because its build was deleted. */
+export type EndedSheet = Pick<NotifiedBuild, 'id' | 'title' | 'externalId' | 'externalUrl'>;
+
 export interface WatchNotification {
   type: WatchEventType;
   watchlist: { id: string; name: string };
@@ -109,6 +112,10 @@ export interface WatchNotification {
   regressions: NotifiedBuild[];
   /** Builds that became valid. */
   resolved: NotifiedBuild[];
+  /** The same for the published copies in the watchlist's gallery, under the IDs of their builds. */
+  gallery?: { regressions: NotifiedBuild[]; resolved: NotifiedBuild[] };
+  /** `gallery_sheets_removed`: the sheets, under the IDs of the deleted builds. */
+  removedSheets?: EndedSheet[];
   totals: { builds: number; invalid: number };
   /** `team_fix`: who fixed it. */
   actorName?: string;
@@ -119,13 +126,18 @@ export const buildUrl = (origin: string | undefined, watchlistId: string, buildI
     ? null
     : `${origin}/?watch=${encodeURIComponent(watchlistId)}${buildId ? `&build=${encodeURIComponent(buildId)}` : ''}`;
 
+export const galleryUrl = (origin: string | undefined, watchlistId: string): string | null =>
+  origin === undefined ? null : `${origin}/watch/${encodeURIComponent(watchlistId)}?tab=gallery`;
+
 export function genericPayload(event: WatchNotification, deliveryId: string, now: number, origin?: string) {
   const { path, ...target } = event.target;
-  const build = ({ violations, ...item }: NotifiedBuild) => ({
+  const listed = (url: (id: string) => string | null) => ({ violations, ...item }: NotifiedBuild) => ({
     ...item,
-    url: buildUrl(origin, event.watchlist.id, item.id),
+    url: url(item.id),
     violations: violations.slice(0, MAX_PAYLOAD_VIOLATIONS),
   });
+  const build = listed((id) => buildUrl(origin, event.watchlist.id, id));
+  const sheet = listed(() => galleryUrl(origin, event.watchlist.id));
   return {
     event: event.type,
     deliveryId,
@@ -135,6 +147,12 @@ export function genericPayload(event: WatchNotification, deliveryId: string, now
     totals: event.totals,
     regressions: event.regressions.map(build),
     resolved: event.resolved.map(build),
+    ...(event.gallery && {
+      gallery: { regressions: event.gallery.regressions.map(sheet), resolved: event.gallery.resolved.map(sheet) },
+    }),
+    ...(event.removedSheets && {
+      removedSheets: event.removedSheets.map((item) => ({ ...item, url: galleryUrl(origin, event.watchlist.id) })),
+    }),
     ...(event.actorName !== undefined && { actorName: event.actorName }),
   };
 }
@@ -150,6 +168,7 @@ const COLORS: Record<WatchEventType, number> = {
   build_resolved: 0x2d9d5f,
   ruleset_updated: 0x4f6bed,
   team_fix: 0x2d9d5f,
+  gallery_sheets_removed: 0xd9902f,
   test: 0x7a7f87,
 };
 
@@ -161,13 +180,30 @@ const cut = (text: string, limit: number): string => {
 const plain = (text: string, limit: number): string =>
   cut(text.replace(/\s+/g, ' ').trim(), limit).replace(/[\\*_~`|>#[\]()<@:-]/g, (char) => `\\${char}`);
 
-function buildLines(build: NotifiedBuild, event: WatchNotification, origin?: string): string {
-  const url = buildUrl(origin, event.watchlist.id, build.id);
-  const title = `**${plain(build.title, 100)}**`;
-  const external = build.externalUrl
-    ? ` · [Source](${build.externalUrl.replaceAll('(', '%28').replaceAll(')', '%29')})`
-    : '';
-  const heading = `${title}${url ? ` · [${build.status === 'invalid' ? 'Fix' : 'Open'}](${url})` : ''}${external}`;
+/** `published`: the copy in the gallery is meant, or is concerned as well. */
+type DiscordItem = NotifiedBuild & { published?: 'only' | 'too' };
+
+/** One entry per build, even if its published copy changed as well. */
+function discordItems(builds: NotifiedBuild[], sheets: NotifiedBuild[] = []): DiscordItem[] {
+  const published = new Set(sheets.map(({ id }) => id));
+  const listed = new Set(builds.map(({ id }) => id));
+  return [
+    ...builds.map((build) => (published.has(build.id) ? { ...build, published: 'too' as const } : build)),
+    ...sheets.filter(({ id }) => !listed.has(id)).map((sheet) => ({ ...sheet, published: 'only' as const })),
+  ];
+}
+
+const sourceLink = ({ externalUrl }: Pick<NotifiedBuild, 'externalUrl'>): string =>
+  externalUrl ? ` · [Source](${externalUrl.replaceAll('(', '%28').replaceAll(')', '%29')})` : '';
+
+function buildLines(build: DiscordItem, event: WatchNotification, origin?: string): string {
+  const url =
+    build.published === 'only'
+      ? galleryUrl(origin, event.watchlist.id)
+      : buildUrl(origin, event.watchlist.id, build.id);
+  const suffix = { only: ' (published sheet)', too: ' (also published)' };
+  const title = `**${plain(build.title, 100)}**${build.published ? suffix[build.published] : ''}`;
+  const heading = `${title}${url ? ` · [${build.status === 'invalid' ? 'Fix' : 'Open'}](${url})` : ''}${sourceLink(build)}`;
   if (build.status !== 'invalid') return `✅ ${heading}`;
   const shown = build.violations.slice(0, VIOLATIONS_SHOWN).map(({ message }) => `- ${plain(message, 160)}`);
   const more = build.violationCount - shown.length;
@@ -175,12 +211,16 @@ function buildLines(build: NotifiedBuild, event: WatchNotification, origin?: str
 }
 
 export function discordPayload(event: WatchNotification, now: number, origin?: string) {
-  const { target, regressions, resolved, totals } = event;
+  const { target, totals } = event;
+  const regressions = discordItems(event.regressions, event.gallery?.regressions);
+  const resolved = discordItems(event.resolved, event.gallery?.resolved);
+  const removed = event.removedSheets ?? [];
   const count = (n: number, text: string) => `${n} build${n === 1 ? '' : 's'} ${text}`;
   const title = {
     build_regression: `${count(regressions.length, regressions.length === 1 ? 'needs' : 'need')} a fix`,
     build_resolved: `${count(resolved.length, resolved.length === 1 ? 'is' : 'are')} valid again`,
     ruleset_updated: 'Ruleset updated',
+    gallery_sheets_removed: `${removed.length} published sheet${removed.length === 1 ? '' : 's'} removed`,
     team_fix: `Build fixed${event.actorName ? ` by ${cut(event.actorName, 60)}` : ''}`,
     test: 'Test notification',
   }[event.type];
@@ -192,16 +232,22 @@ export function discordPayload(event: WatchNotification, now: number, origin?: s
   const intro = [
     `**${plain(resolveLocalizedText(target.name), 200)}**${version ? ` · ${version}` : ''}`,
     ...(event.type === 'test' ? ['This webhook receives the notifications of this watchlist.'] : []),
+    ...(event.type === 'gallery_sheets_removed'
+      ? ['Their builds were deleted, so they are no longer in the public gallery.']
+      : []),
     ...(event.type === 'ruleset_updated' && totals.builds > 0
       ? [`${totals.invalid} of ${count(totals.builds, 'invalid')}`]
       : []),
   ].join('\n');
 
-  const items = [...regressions, ...resolved];
+  const items = [
+    ...[...regressions, ...resolved].map((item) => buildLines(item, event, origin)),
+    ...removed.map((sheet) => `➖ **${plain(sheet.title, 100)}**${sourceLink(sheet)}`),
+  ];
   let description = intro;
   let shown = 0;
   for (const item of items) {
-    const next = `${description}\n\n${buildLines(item, event, origin)}`;
+    const next = `${description}\n\n${item}`;
     // Discord's own unit is unclear for emoji; UTF-16 length is the larger count.
     if (next.length > DESCRIPTION_LIMIT - DESCRIPTION_RESERVE) break;
     description = next;
@@ -209,7 +255,7 @@ export function discordPayload(event: WatchNotification, now: number, origin?: s
   }
   if (shown < items.length) description += `\n\nand ${items.length - shown} more in the watchlist`;
 
-  const url = buildUrl(origin, event.watchlist.id);
+  const url = (event.type === 'gallery_sheets_removed' ? galleryUrl : buildUrl)(origin, event.watchlist.id);
   return {
     username: 'Ready by Daylight',
     // Titles are written by people and must never ping anyone.
@@ -305,6 +351,9 @@ export async function deliver(
   const result = await send(c, webhook, event, deliveryId, origin);
   const now = c.var.deps.now();
   const gone = webhook.kind === 'discord' && (result.httpStatus === 404 || result.httpStatus === 410);
+  // Discord asks to slow down, for example when many builds are deleted one by one. That message is lost,
+  // but the webhook works: it must not be paused, or later violations would go unnoticed.
+  const failures = webhook.kind === 'discord' && result.httpStatus === 429 ? 0 : 1;
   // Retrying cannot help with these.
   const pauseNow = gone ? 'webhook_gone' : result.error === 'secret_unreadable' ? result.error : null;
   await db.batch([
@@ -317,16 +366,16 @@ export async function deliver(
           .bind(webhook.id, now, result.httpStatus)
       : db
           .prepare(
-            `UPDATE watchlist_webhooks SET consecutive_failures = consecutive_failures + 1,
+            `UPDATE watchlist_webhooks SET consecutive_failures = consecutive_failures + ?7,
                last_status_code = ?3, last_error = ?4,
                paused_reason = CASE WHEN paused_at IS NOT NULL THEN paused_reason
                  WHEN ?5 IS NOT NULL THEN ?5
-                 WHEN consecutive_failures + 1 >= ?6 THEN 'repeated_failures' END,
+                 WHEN consecutive_failures + ?7 >= ?6 THEN 'repeated_failures' END,
                paused_at = CASE WHEN paused_at IS NOT NULL THEN paused_at
-                 WHEN ?5 IS NOT NULL OR consecutive_failures + 1 >= ?6 THEN ?2 END
+                 WHEN ?5 IS NOT NULL OR consecutive_failures + ?7 >= ?6 THEN ?2 END
              WHERE id = ?1`,
           )
-          .bind(webhook.id, now, result.httpStatus, result.error, pauseNow, MAX_CONSECUTIVE_FAILURES),
+          .bind(webhook.id, now, result.httpStatus, result.error, pauseNow, MAX_CONSECUTIVE_FAILURES, failures),
     // Selected from the webhook, so that one deleted meanwhile does not fail the batch.
     db
       .prepare(

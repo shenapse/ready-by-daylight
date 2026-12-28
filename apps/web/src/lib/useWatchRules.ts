@@ -11,6 +11,13 @@ export interface WatchRules {
 }
 
 /**
+ * The rules, if a result of `versionLabel` can be explained with them. The answer with the rules may come
+ * from a cache, so it can be older than the result, or newer.
+ */
+export const rulesOfVersion = (rules: WatchRules | null, versionLabel: string): WatchRules | null =>
+  rules?.selection.kind === 'public' && rules.selection.versionTag === versionLabel ? rules : null;
+
+/**
  * Loads the rules, which say more about a violation than the watchlist does: names in the reader's
  * language, and whose rule it is. Null until then, and when they cannot be loaded.
  */

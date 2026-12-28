@@ -125,6 +125,7 @@ export function WatchNotificationsTab({
           disabled={!canManage || busy === 'mode'}
           onChange={(notifyMode) => save('mode', { notifyMode })}
         />
+        {details.gallery && <p className="text-xs text-slate-400">{t('watch.mode.galleryNote')}</p>}
         <label className="flex cursor-pointer items-start gap-2 text-xs">
           <input
             type="checkbox"
