@@ -362,7 +362,7 @@ export function WatchGalleryTab({
               }}
             />
             {listed.length === 0 && <p className="text-xs text-slate-400">{t('watch.gallery.filter.none')}</p>}
-            <div className="gallery-candidates space-y-4">
+            <div className="space-y-4">
               <KillerGroups blocks={blocks} gameLocale={gameLocale} surface="page" headings={['h3', 'h4', 'h5']}>
                 {({ sheets }, place) =>
                   sheets

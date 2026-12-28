@@ -66,6 +66,18 @@ describe('the slots', () => {
     expect(slots(render(nurse))).toBe(7);
   });
 
+  it('are smaller for add-ons only, of both sides and in both views', () => {
+    const addons = (html: string) => count(html, 'build-slot-addon');
+    expect(addons(render(team()))).toBe(4 * 2);
+    expect(addons(render(nurse))).toBe(2);
+    const equipped: BuildLoadout = {
+      mode: 'solo_survivor',
+      againstKillerSlug: null,
+      survivor: { ...survivor(['bond']), item: 'commodious_toolbox', addons: ['wire_spool'] },
+    };
+    expect(addons(render(equipped, [], 'detailed'))).toBe(1);
+  });
+
   it('leave out the empty ones next to names, unless they break a rule', () => {
     const detailed = render(team(), [], 'detailed');
     expect(slots(detailed)).toBe(2);
