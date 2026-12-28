@@ -108,6 +108,7 @@ import type {
 } from '../lib/types';
 import { useFileDrop } from '../lib/useFileDrop';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
+import { useSignOutGuard } from '../lib/signOut';
 import { buildFromCrafter, cleanTitle, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
@@ -553,6 +554,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   };
   // Every way out asks first: Exit, links, the header and the browser's Back button.
   const unsaved = isDirty && !fix.isGone;
+  useSignOutGuard(() => (unsaved ? [mine!.title] : null));
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
       const [from, to] = [current.search as Record<string, unknown>, next.search as Record<string, unknown>];

@@ -425,6 +425,11 @@ describe('authentication', () => {
       pendingRequests: [],
     });
 
+    const again = await client.raw('GET', `/api/auth/discord?returnTo=${encodeURIComponent('/rules?scope=all')}`);
+    const nextState = new URL(again.headers.get('Location')!).searchParams.get('state');
+    const returned = await client.raw('GET', `/api/auth/discord/callback?code=the-code&state=${nextState}`);
+    expect(returned.headers.get('Location')).toBe('/rules?scope=all');
+
     clock += 7 * 24 * HOUR;
     expect((await client.get('/api/auth/me')).authenticated).toBe(false);
   });

@@ -3,6 +3,7 @@ import { LogIn } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { devLogin, discordAuthUrl } from '../lib/api';
 import { useApp } from '../lib/context';
+import { loginReturnTo } from '../lib/returnTo';
 import { LoginTerms } from './SiteFooter';
 import { Button } from './ui';
 
@@ -15,7 +16,7 @@ export function LoginPrompt({ message }: { message: string }): React.JSX.Element
     <div className="space-y-3">
       <p className="text-sm text-slate-300">{message}</p>
       <a
-        href={discordAuthUrl('login', undefined, `${window.location.pathname}${window.location.search}`)}
+        href={discordAuthUrl('login', undefined, loginReturnTo(window.location))}
         className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
       >
         <LogIn className="h-4 w-4" />

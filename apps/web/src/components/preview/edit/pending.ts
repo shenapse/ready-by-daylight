@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo } from 'react';
 import { useBlocker } from '@tanstack/react-router';
 import { useI18n } from '../../../i18n';
+import { useSignOutGuard } from '../../../lib/signOut';
 import { type Confirm, useConfirm } from '../../ConfirmDialog';
 
 // What has been typed or prepared in a form of the editor, but not applied to the draft yet.
@@ -81,7 +82,7 @@ export function closesForms(current: Search, next: Search): boolean {
   );
 }
 
-/** Asks before the page, or a tab of it, is left with something that would be lost. */
+/** Asks before a logout, or before the page or a tab of it is left, with something that would be lost. */
 export function useLeaveGuard({
   pending,
   unsaved,
@@ -97,6 +98,8 @@ export function useLeaveGuard({
 }): void {
   const { t } = useI18n();
   const confirm = useConfirm();
+  const atRisk = () => !done?.() && (unsaved || pending.labels().length > 0);
+  useSignOutGuard(() => (atRisk() ? pending.labels() : null));
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
       if (done?.()) return false;
@@ -113,6 +116,6 @@ export function useLeaveGuard({
       });
       return !confirmed;
     },
-    enableBeforeUnload: () => !done?.() && (unsaved || pending.labels().length > 0),
+    enableBeforeUnload: atRisk,
   });
 }
