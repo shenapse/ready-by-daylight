@@ -56,11 +56,13 @@ export function EligibilityReasons({ eligibility }: { eligibility: Eligibility }
   );
 }
 
-export function ReconfirmButton(): React.JSX.Element {
+/** `onLeave` runs before the page goes to Discord, to keep what was typed. */
+export function ReconfirmButton({ onLeave }: { onLeave?: () => void }): React.JSX.Element {
   const { t } = useI18n();
   return (
     <a
       href={discordAuthUrl('reconfirm')}
+      onClick={onLeave}
       className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500"
     >
       <RefreshCw className="h-3.5 w-3.5" />
@@ -75,8 +77,10 @@ export function ReconfirmButton(): React.JSX.Element {
  */
 export function DiscordEligibilityPanel({
   capabilities = CAPABILITY_ORDER,
+  onLeave,
 }: {
   capabilities?: Array<keyof EligibilitySummary>;
+  onLeave?: () => void;
 }): React.JSX.Element | null {
   const { t, locale } = useI18n();
   const { auth } = useApp();
@@ -116,7 +120,7 @@ export function DiscordEligibilityPanel({
             ? t('eligibility.someUnmet', { count: blocked.length, total: capabilities.length })
             : t('eligibility.heading')}
         </h2>
-        {!isDevAccount && <ReconfirmButton />}
+        {!isDevAccount && <ReconfirmButton onLeave={onLeave} />}
       </div>
 
       {(needsReconfirm || discord.reconfirmSoon) && (
@@ -175,16 +179,21 @@ export function GuildVerificationPicker({
   selectedId,
   onSelect,
   preferGuildId = null,
+  initialGuildId = '',
+  onLeave,
 }: {
   selectedId: string;
   onSelect: (id: string) => void;
   /** Pre-select a check of this server (the organization's approved one) when there is one. */
   preferGuildId?: string | null;
+  initialGuildId?: string;
+  /** Runs before the page goes to Discord, to keep what was typed. */
+  onLeave: (guildId: string) => void;
 }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { auth, refreshAuth, showToast } = useApp();
   const errorMessage = useErrorMessage();
-  const [guildId, setGuildId] = useState('');
+  const [guildId, setGuildId] = useState(initialGuildId);
   const [busy, setBusy] = useState(false);
   const verifications: GuildVerificationItem[] = useMemo(
     () => auth.guildVerifications ?? [],
@@ -203,6 +212,7 @@ export function GuildVerificationPicker({
   const verify = async () => {
     if (!validId) return;
     if (!isDevAccount) {
+      onLeave(guildId);
       window.location.href = discordAuthUrl('guild', guildId);
       return;
     }

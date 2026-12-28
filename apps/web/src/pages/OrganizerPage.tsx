@@ -76,6 +76,14 @@ import { downloadBlob } from '../lib/buildState';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import {
+  clearOrganizerReturn,
+  EMPTY_ORG_REQUEST,
+  type OrganizerReturn,
+  type OrgRequestForm,
+  storeOrganizerReturn,
+  takeOrganizerReturn,
+} from '../lib/organizerReturn';
 import { useSignOut } from '../lib/signOut';
 import type {
   HotfixResolution,
@@ -109,6 +117,10 @@ export function OrganizerPage(): React.JSX.Element {
     useApp();
   const { signOut, busy: signingOut } = useSignOut();
   const errorMessage = useErrorMessage();
+  // Read before the notice below takes it out of the URL.
+  const [discordResult] = useState(() =>
+    typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('discord'),
+  );
   useDiscordRedirectNotice();
 
   // Read optional ?invite=... from URL
@@ -130,17 +142,9 @@ export function OrganizerPage(): React.JSX.Element {
 
   // My org requests
   const [myRequests, setMyRequests] = useState<OrgRequestItem[]>([]);
-  const [reqForm, setReqForm] = useState({
-    proposedSlug: '',
-    proposedName: '',
-    contactUrl: '',
-    description: '',
-    activityEvidence: '',
-    representativeMethod: 'discord_guild' as 'discord_guild' | 'manual',
-    verificationId: '',
-    manualEvidence: '',
-    applicantNotes: '',
-  });
+  const [reqForm, setReqForm] = useState<OrgRequestForm>(EMPTY_ORG_REQUEST);
+  // What was typed for a Discord check that left this page.
+  const [returned, setReturned] = useState<OrganizerReturn | null>(null);
   const [submittingReq, setSubmittingReq] = useState(false);
 
   // Publish state
@@ -231,6 +235,28 @@ export function OrganizerPage(): React.JSX.Element {
     },
     [showToast, errorMessage, t],
   );
+
+  // A Discord check leaves the site: show the view and the input from before it again.
+  const userId = auth.user?.id;
+  useEffect(() => {
+    const kept = userId ? takeOrganizerReturn(userId) : null;
+    if (!kept) return;
+    const verified = discordResult === 'guild_verified';
+    // Without a selection the picker takes the newest check, the one just made.
+    setReqForm(verified ? { ...kept.form, verificationId: '' } : kept.form);
+    setReturned(verified ? { ...kept, guildId: '' } : kept);
+    setSelectedView(kept.view);
+  }, [userId, discordResult]);
+
+  const keepInput = (input?: { guildId: string; recheck?: OrganizerReturn['recheck'] }) => {
+    if (!userId) return;
+    storeOrganizerReturn(userId, {
+      view: selectedView,
+      form: reqForm,
+      guildId: input?.guildId ?? '',
+      recheck: input?.recheck ?? null,
+    });
+  };
 
   useEffect(() => {
     if (!auth.authenticated) {
@@ -340,17 +366,9 @@ export function OrganizerPage(): React.JSX.Element {
             : { method: 'manual', evidence: manualEvidence.trim() },
       });
       showToast(t('organizer.register.submitted'), 'success');
-      setReqForm({
-        proposedSlug: '',
-        proposedName: '',
-        contactUrl: '',
-        description: '',
-        activityEvidence: '',
-        representativeMethod: 'discord_guild',
-        verificationId: '',
-        manualEvidence: '',
-        applicantNotes: '',
-      });
+      setReqForm(EMPTY_ORG_REQUEST);
+      setReturned(null);
+      clearOrganizerReturn();
       await loadMyRequests();
       await refreshAuth();
     } catch (err) {
@@ -692,7 +710,7 @@ export function OrganizerPage(): React.JSX.Element {
       </section>
 
       {/* Discord verification and what each role needs */}
-      <DiscordEligibilityPanel />
+      <DiscordEligibilityPanel onLeave={() => keepInput()} />
 
       {/* Accept Collaborator Invite Bar (highlighted if ?invite= present) */}
       {inviteOpen && (
@@ -882,6 +900,8 @@ export function OrganizerPage(): React.JSX.Element {
                 <GuildVerificationPicker
                   selectedId={reqForm.verificationId}
                   onSelect={(verificationId) => setReqForm((p) => ({ ...p, verificationId }))}
+                  initialGuildId={returned?.recheck ? '' : returned?.guildId}
+                  onLeave={(guildId) => keepInput({ guildId })}
                 />
               ) : (
                 <textarea
@@ -991,7 +1011,16 @@ export function OrganizerPage(): React.JSX.Element {
                 orgSlug={orgDetails.org.slug}
                 representative={orgDetails.org.representative}
                 role={orgDetails.role}
-                onChanged={() => loadOrg(orgDetails.org.slug)}
+                onChanged={() => {
+                  setReturned(null);
+                  return loadOrg(orgDetails.org.slug);
+                }}
+                restored={
+                  returned?.recheck && returned.view === orgDetails.org.slug
+                    ? { evidence: returned.recheck.evidence, guildId: returned.guildId }
+                    : null
+                }
+                onLeave={({ evidence, guildId }) => keepInput({ guildId, recheck: { evidence } })}
               />
 
               {/* Org Sub-navigation Tabs */}
