@@ -131,15 +131,22 @@ describe('rbd check-builds with a local workspace', () => {
   });
 
   it('rejects a squad build with an empty survivors array', async () => {
-    await write('full.json', JSON.stringify({ mode: 'full_squad', killer: { killerSlug: 'the_nurse' }, survivors: [] }));
     await write('squad.json', JSON.stringify({ mode: 'survivor_squad', survivors: [] }));
     const { code, stdout } = await run([temp, '--dir', SAMPLE, '--format', 'json']);
     const report = JSON.parse(stdout);
     expect(code).toBe(2);
-    expect(report.summary).toEqual({ total: 0, valid: 0, invalid: 0, errors: 2 });
-    for (const error of report.errors) {
-      expect(error.message).toContain('Provide at least one survivor.');
-    }
+    expect(report.summary).toEqual({ total: 0, valid: 0, invalid: 0, errors: 1 });
+    expect(report.errors[0].message).toContain('Provide at least one survivor.');
+  });
+
+  it('rejects a build that holds both sides', async () => {
+    const build = { mode: 'full_squad', killer: { killerSlug: 'the_nurse' }, survivors: [{ perks: ['kindred'] }] };
+    const file = await write('full.json', JSON.stringify(build));
+    const { code, stdout } = await run([file, '--dir', SAMPLE, '--format', 'json']);
+    const report = JSON.parse(stdout);
+    expect(code).toBe(2);
+    expect(report.summary).toEqual({ total: 0, valid: 0, invalid: 0, errors: 1 });
+    expect(report.errors[0].message).toMatch(/^Invalid build: .*mode/);
   });
 
   it.each([

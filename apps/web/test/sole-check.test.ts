@@ -103,6 +103,6 @@ describe('the size of a watched build', () => {
     const [personal, team] = builds();
     expect(size(personal!, 'solo_survivor').match(/disabled=""/g)).toHaveLength(3);
     expect(size(personal!, null)).not.toContain('disabled=""');
-    for (const mode of ['survivor_squad', 'full_squad'] as const) expect(size(team!, mode)).not.toContain('disabled=""');
+    expect(size(team!, 'survivor_squad')).not.toContain('disabled=""');
   });
 });

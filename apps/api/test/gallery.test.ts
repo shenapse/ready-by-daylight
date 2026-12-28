@@ -80,7 +80,6 @@ const survivor = (perk: string, playerLabel?: string) => ({
 const solo = (perk: string, playerLabel?: string) => ({ mode: 'solo_survivor', survivor: survivor(perk, playerLabel) });
 const nurse = { killerSlug: 'the_nurse', perks: ['corrupt_intervention', null, null, null], addons: [null, null] };
 const killer = { mode: 'solo_killer', killer: nurse };
-const fullMatch = { mode: 'full_squad', killer: nurse, survivors: [survivor('bond')] };
 
 const SETTINGS = {
   teamName: null,
@@ -261,12 +260,7 @@ describe('publishing', () => {
     }
   });
 
-  it('refuses full matches and temporary events', async () => {
-    const match = await addBuild('Match', fullMatch);
-    expect((await put({ sheets: [sheetOf(match)] }, 400)).error).toBe('gallery_full_match');
-    const body = { settings: SETTINGS, sheets: [sheetOf(match)] };
-    expect((await player.post(`${LISTS}/${list}/gallery/preview`, body, 400)).error).toBe('gallery_full_match');
-
+  it('refuses temporary events', async () => {
     const { event } = await player.post('/api/events', { files: files([]), durationDays: 3 }, 201);
     list = (await player.post(LISTS, { name: 'Event', target: { type: 'ephemeral_ruleset', id: event.id } }, 201)).watchlist.id;
     const build = await addBuild('Runner', solo('dead_hard'));
@@ -409,16 +403,6 @@ describe('the published copy', () => {
     expect(await titles()).toEqual(['Runner', 'a']);
     await player.delete(`${LISTS}/${list}/builds/${mine.id}?expectedRevision=1`);
     expect(await titles()).toEqual(['a']);
-  });
-
-  it('stays as it was when its build becomes a full match', async () => {
-    const build = await addBuild('Runner', solo('dead_hard'));
-    const { gallery } = await put({ sheets: [sheetOf(build)] });
-    const match = await edit(build, { build: fullMatch });
-    // The old copy can be kept, but the build itself cannot be published.
-    await put({ expectedRevision: 1, settings: { ...SETTINGS, teamName: 'Fog' }, sheets: [sheetOf(build)] });
-    expect((await put({ expectedRevision: 2, sheets: [sheetOf(match)] }, 400)).error).toBe('gallery_full_match');
-    expect((await view(gallery.id)).sheets).toMatchObject([{ title: 'Runner', build: { mode: 'solo_survivor' } }]);
   });
 
   it('is checked again when the rules change while it is published', async () => {

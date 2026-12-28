@@ -10,11 +10,9 @@ import {
   listWatchlists,
   updateWatchBuild,
 } from '../src/lib/api.js';
-import { normalizeRoster, openBuild } from '../src/lib/buildState.js';
 import { relativeTime } from '../src/lib/relativeTime.js';
 import type { WatchBuild, WatchHistoryEntry, WatchlistSummary } from '../src/lib/types.js';
 import {
-  buildFromCrafter,
   canonicalBuild,
   checkBuildsCommand,
   describeHistory,
@@ -49,12 +47,6 @@ const emptySquad = (count: number): BuildLoadout =>
     againstKillerSlug: null,
     survivors: Array.from({ length: count }, () => ({ perks: [], addons: [] })),
   }) as unknown as BuildLoadout;
-const fullSquad = {
-  mode: 'full_squad',
-  killer: { killerSlug: 'the_nurse', perks: ['corrupt_intervention'], addons: [], playerLabel: 'Ana' },
-  survivors: ['adrenaline', 'sprint_burst', 'lithe', 'kindred'].map(survivor),
-} as unknown as BuildLoadout;
-
 const list = (id: string, over: Partial<WatchlistSummary> = {}): WatchlistSummary =>
   ({
     id,
@@ -177,16 +169,10 @@ describe('build changes', () => {
     expect(describeHistory([entry('updated', 'B', nurse())], 'en')[0]!.changes).toBeNull();
   });
 
-  it('keeps both sides of a full match through the Crafter', () => {
-    const { build, roster } = openBuild(fullSquad, normalizeRoster(null));
-    expect(build.mode).toBe('survivor_squad');
-    expect(sameBuild(buildFromCrafter(build, roster, true), fullSquad)).toBe(true);
-  });
-
   it('has a title for every kind of build', () => {
     const t = (key: string) => UI_LOCALES[0]!.messages[key] ?? key;
     expect(suggestBuildTitle(nurse(), t, 'en')).toContain('Nurse');
-    expect(suggestBuildTitle(fullSquad, t, 'en')).toMatch(/^Full match · .*Nurse/);
+    expect(suggestBuildTitle({ ...emptySquad(4), againstKillerSlug: 'the_nurse' } as BuildLoadout, t, 'en')).toMatch(/^Survivor · .*Nurse/);
   });
 
   it('uses one Survivor label but explains different checks on incompatible sheets', () => {
@@ -210,7 +196,7 @@ describe('build changes', () => {
     expect(sheetMismatch(emptySquad(1), 'solo_survivor')).toBe('team_of_one');
     expect(sheetMismatch(emptySquad(2), 'solo_survivor')).toBe('mode');
     expect(sheetMismatch(personal, 'survivor_squad')).toBe('mode');
-    expect(sheetMismatch(emptySquad(1), 'full_squad')).toBe('mode');
+    expect(sheetMismatch(emptySquad(1), 'solo_killer')).toBe('mode');
   });
 
   it('says where a fix stands', () => {

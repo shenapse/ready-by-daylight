@@ -167,7 +167,7 @@ export async function checkBuilds(options: CheckBuildsOptions): Promise<CheckBui
 }
 
 const hasKiller = (build: BuildLoadout): boolean =>
-  build.mode === 'solo_killer' || build.mode === 'full_squad' || Boolean(build.againstKillerSlug);
+  build.mode === 'solo_killer' || Boolean(build.againstKillerSlug);
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -311,11 +311,6 @@ const buildSchema = z.discriminatedUnion('mode', [
     mode: z.literal('solo_survivor'),
     againstKillerSlug: slug.optional(),
     survivor: survivorSlot,
-  }),
-  z.strictObject({
-    mode: z.literal('full_squad'),
-    killer: killerSlot,
-    survivors: survivorSlots,
   }),
   z.strictObject({
     mode: z.literal('survivor_squad'),

@@ -121,11 +121,12 @@ describe('examples/sample-league', () => {
     expect(files['killers/the_slasher.yaml']).toContain('Camping Aid Kit');
   });
 
-  it('accepts a legal match and rejects an illegal one', () => {
+  it('accepts legal builds and rejects illegal ones', () => {
     const slot = { perks: ['iron_will'], item: 'ranger_med_kit', addons: ['gel_dressings', 'bandages'] };
     const killer = { killerSlug: 'the_nurse', perks: ['eruption', 'enduring'], addons: ['plaid_flannel'] };
     const check = (survivors: (typeof slot)[]) =>
-      validateBuild({ mode: 'full_squad', killer, survivors }, compile(), catalog);
+      validateBuild({ mode: 'survivor_squad', againstKillerSlug: 'the_nurse', survivors }, compile(), catalog);
+    expect(validateBuild({ mode: 'solo_killer', killer }, compile(), catalog).violations).toEqual([]);
     expect(check([slot]).violations).toEqual([]);
     expect(check([slot, slot, slot]).violations.map((v) => v.code)).toEqual([
       'perk_repetition_exceeded',

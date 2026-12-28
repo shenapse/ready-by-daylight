@@ -21,17 +21,12 @@ const soloSurvivor = (slot: Partial<SurvivorBuildSlot>, against?: string | null)
   againstKillerSlug: against,
   survivor: survivor(slot),
 });
-const squad = (survivors: Partial<SurvivorBuildSlot>[], slot: Partial<KillerBuildSlot> = {}): BuildLoadout => ({
-  mode: 'full_squad',
-  killer: killer(slot),
-  survivors: survivors.map(survivor),
-});
-
 const survivorSquad = (survivors: Partial<SurvivorBuildSlot>[], against?: string | null): BuildLoadout => ({
   mode: 'survivor_squad',
   againstKillerSlug: against,
   survivors: survivors.map(survivor),
 });
+const squad = (survivors: Partial<SurvivorBuildSlot>[]): BuildLoadout => survivorSquad(survivors, 'the_nurse');
 
 const violations = (build: BuildLoadout, ruleset?: CompiledRuleset | null) =>
   validateBuild(build, ruleset, catalog).violations;
@@ -48,7 +43,7 @@ describe('without a ruleset', () => {
     const legalKiller = { perks: ['hex_ruin', 'eruption', null, null], addons: ['matchbox', null], offering: 'ebony_memento_mori' };
     expect(validateBuild(soloKiller(legalKiller), null, catalog)).toEqual({ isValid: true, mode: 'solo_killer', violations: [] });
     expect(codes(soloSurvivor(legalSurvivor))).toEqual([]);
-    expect(codes(squad([legalSurvivor, legalSurvivor, legalSurvivor, legalSurvivor], legalKiller))).toEqual([]);
+    expect(codes(squad([legalSurvivor, legalSurvivor, legalSurvivor, legalSurvivor]))).toEqual([]);
     expect(validateBuild(survivorSquad([legalSurvivor, legalSurvivor, {}, {}]), null, catalog)).toEqual({
       isValid: true,
       mode: 'survivor_squad',
@@ -176,15 +171,17 @@ killer:
   });
 
   it('checks every slot type', () => {
-    expect(
-      codes(squad(
-        [{ perks: ['bond', 'wicked'], item: 'flashlight' }, { item: 'camping_aid_kit', addons: ['gauze_roll'], offering: 'vigo_s_shroud' }],
-        { perks: ['deadlock'], addons: ['matchbox'], offering: 'cut_coin' },
-      ), ruleset),
-    ).toEqual([
+    expect(codes(soloKiller({ perks: ['deadlock'], addons: ['matchbox'], offering: 'cut_coin' }), ruleset)).toEqual([
       'perk_banned',
       'addon_banned',
       'offering_banned',
+    ]);
+    expect(
+      codes(
+        squad([{ perks: ['bond', 'wicked'], item: 'flashlight' }, { item: 'camping_aid_kit', addons: ['gauze_roll'], offering: 'vigo_s_shroud' }]),
+        ruleset,
+      ),
+    ).toEqual([
       'perk_banned',
       'perk_out_of_pool',
       'item_banned',

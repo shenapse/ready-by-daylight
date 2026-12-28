@@ -103,18 +103,13 @@ export const checkBuildSchema = z.strictObject({
       againstKillerSlug,
       survivor: survivorSlot,
     }),
-    z.strictObject({
-      mode: z.literal('full_squad'),
-      killer: killerSlot,
-      survivors: survivorSlots,
-    }),
     z
       .strictObject({
         mode: z.literal('survivor_squad'),
         againstKillerSlug,
         survivors: survivorSlots,
       })
-      .describe('A team of survivors without a killer loadout.'),
+      .describe('A team of survivors.'),
   ]) satisfies z.ZodType<BuildLoadout>,
   locale: localeSchema,
 });

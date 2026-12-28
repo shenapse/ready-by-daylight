@@ -15,7 +15,6 @@ import {
   type GalleryDraft,
   type GallerySearch,
   galleryUrl,
-  groupedBuild,
   groupSheets,
   headingBlocks,
   initialDraft,
@@ -129,14 +128,14 @@ export function WatchGalleryTab({
     setTouched((ids) => (ids.has(buildId) ? ids : new Set(ids).add(buildId)));
     setDraft(({ sheets: { [buildId]: _, ...others }, ...rest }) => ({ ...rest, sheets: sheet ? { ...others, [buildId]: sheet } : others }));
   }, []);
-  const fullMatches = builds.filter(({ build }) => build.mode === 'full_squad').length;
   const chosen = candidates.filter((candidate) => matchesFilter(candidate, 'chosen', draft));
   const listed = candidates.filter((candidate) => matchesFilter(candidate, filter, draft) || touched.has(candidate.build.id));
-  const inPlace = (candidate: GalleryCandidate) => ({ build: groupedBuild(candidate), candidate });
+  // By the build as it is now, so that a choice never moves a card.
+  const inPlace = (candidate: GalleryCandidate) => ({ build: candidate.build.build, candidate });
   const blocks = headingBlocks(groupSheets(listed.map(inPlace), gameLocale), candidates.map(inPlace));
   const count = useGradual(listed.length, filter);
   const rendered = new Set(blocks.flatMap(({ sections }) => sections.flatMap(({ sheets }) => sheets)).slice(0, count));
-  const changed = candidates.filter(({ state, canTakeCurrent }) => state === 'changed' && canTakeCurrent);
+  const changed = candidates.filter(({ state }) => state === 'changed');
   const { settings } = draft;
   const websiteOk = isWebsiteUrl(settings.websiteUrl);
   const discordOk = isDiscordInvite(settings.discordUrl);
@@ -344,7 +343,6 @@ export function WatchGalleryTab({
           </div>
         }
       >
-        {fullMatches > 0 && <Notice>{t('watch.gallery.fullMatches', { count: fullMatches })}</Notice>}
         {candidates.length === 0 ? (
           <p className="text-xs text-slate-400">{t('watch.gallery.noBuilds')}</p>
         ) : (

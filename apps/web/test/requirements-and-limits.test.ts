@@ -57,15 +57,16 @@ killer:
 `,
     };
     const ruleset = compileRuleset(files).ruleset!;
-    const build = createInitialBuild('full_squad', 'the_wraith');
-    if (build.mode !== 'full_squad') throw new Error('expected full_squad');
-    build.killer.perks = ['lightborn', 'shadowborn', null, null];
-    build.survivors[0]!.perks = ['dead_hard', 'adrenaline', 'bond', null];
-    build.survivors[1]!.perks = ['kindred', 'prove_thyself', null, null];
+    const killer = createInitialBuild('solo_killer', 'the_wraith');
+    const team = createInitialBuild('survivor_squad');
+    if (killer.mode !== 'solo_killer' || team.mode !== 'survivor_squad') throw new Error('expected the asked modes');
+    team.againstKillerSlug = 'the_wraith';
+    killer.killer.perks = ['lightborn', 'shadowborn', null, null];
+    team.survivors[0]!.perks = ['dead_hard', 'adrenaline', 'bond', null];
+    team.survivors[1]!.perks = ['kindred', 'prove_thyself', null, null];
 
-    const result = validateBuild(build, ruleset, getCatalog(), { locale: 'en' });
-    expect(result.isValid).toBe(false);
-    const codes = new Set(result.violations.map((v) => v.code));
+    const violations = [killer, team].flatMap((build) => validateBuild(build, ruleset, getCatalog(), { locale: 'en' }).violations);
+    const codes = new Set(violations.map((v) => v.code));
     expect(codes).toEqual(
       new Set([
         'too_many_survivors',
@@ -80,7 +81,7 @@ killer:
 
     for (const lang of ['en', 'ja'] as const) {
       const t = translatorFor(lang);
-      for (const violation of result.violations) {
+      for (const violation of violations) {
         const text = localizeViolation(t, violation);
         expect(text).not.toBe(violation.i18nKey);
         expect(text).not.toContain('{{');

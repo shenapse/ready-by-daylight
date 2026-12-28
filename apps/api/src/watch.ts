@@ -85,7 +85,6 @@ export const buildLoadoutSchema = z.discriminatedUnion('mode', [
     againstKillerSlug: slugSchema.nullable().optional(),
     survivor: survivorSlotSchema,
   }),
-  z.object({ mode: z.literal('full_squad'), killer: killerSlotSchema, survivors: survivorsSchema }),
   z.object({
     mode: z.literal('survivor_squad'),
     againstKillerSlug: slugSchema.nullable().optional(),

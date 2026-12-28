@@ -45,7 +45,7 @@ export const createTestBuild = (): TestBuild => ({ build: createInitialBuild('so
 export function againstKiller(value: TestBuild, killerSlug: string): TestBuild {
   const { build } = value;
   if (getRuleKillerSlug(build) === killerSlug) return value;
-  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') {
+  if (build.mode !== 'solo_killer') {
     return { ...value, build: { ...build, againstKillerSlug: killerSlug } };
   }
   const { powerAddons } = getCatalog();
@@ -234,7 +234,7 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
       </section>
 
       <div className="space-y-3">
-        {build.mode === 'solo_killer' || build.mode === 'full_squad' ? (
+        {build.mode === 'solo_killer' ? (
           card({ role: 'killer' })
         ) : (
           <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ROLE_COLORS, SLOT_GAP_RATIOS, SLOT_SIZE_RATIOS } from '@rbd/sheet';
-import type { SectionKind } from '../lib/gallery';
+import type { GalleryKind } from '../lib/gallery';
 
 const kebab = (name: string): string => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
@@ -19,7 +19,7 @@ export function SheetGrid({
   children,
 }: {
   /** `alone` for builds that are the only one for their Killer. */
-  kind: SectionKind | 'alone';
+  kind: GalleryKind | 'alone';
   className?: string;
   children: React.ReactNode;
 }): React.JSX.Element {

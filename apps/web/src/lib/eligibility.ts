@@ -87,7 +87,6 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'build_changed',
   'gallery_changed',
   'gallery_unsupported',
-  'gallery_full_match',
   'gallery_hidden',
   'evaluation_conflict',
   'internal_error',

@@ -26,7 +26,7 @@ export function getPlayerRef(slotRef: BuildSlotRef): PlayerRef {
 }
 
 export function getKiller(build: BuildLoadout): KillerBuildSlot | null {
-  return build.mode === 'solo_killer' || build.mode === 'full_squad' ? build.killer : null;
+  return build.mode === 'solo_killer' ? build.killer : null;
 }
 
 export function getSurvivors(build: BuildLoadout): SurvivorBuildSlot[] {
@@ -36,7 +36,7 @@ export function getSurvivors(build: BuildLoadout): SurvivorBuildSlot[] {
 
 /** The killer whose rules apply, if one is chosen. */
 export function getRuleKillerSlug(build: BuildLoadout): string | null {
-  return build.mode === 'solo_killer' || build.mode === 'full_squad'
+  return build.mode === 'solo_killer'
     ? build.killer.killerSlug
     : (build.againstKillerSlug ?? null);
 }
@@ -44,7 +44,7 @@ export function getRuleKillerSlug(build: BuildLoadout): string | null {
 /** The same build under the rules of another killer. Power add-ons of the previous killer are dropped. */
 export function setRuleKillerSlug(build: BuildLoadout, killerSlug: string): BuildLoadout {
   if (getRuleKillerSlug(build) === killerSlug) return build;
-  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') {
+  if (build.mode !== 'solo_killer') {
     return { ...build, againstKillerSlug: killerSlug };
   }
   const { powerAddons } = getCatalog();
@@ -73,7 +73,7 @@ function updatePlayer(
   },
 ): BuildLoadout {
   if (player.role === 'killer') {
-    return build.mode === 'solo_killer' || build.mode === 'full_squad'
+    return build.mode === 'solo_killer'
       ? { ...build, killer: update.killer(build.killer) }
       : build;
   }

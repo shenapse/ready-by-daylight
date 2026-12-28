@@ -2,11 +2,9 @@ import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalo
 import type { BuildLoadout, BuildMode, BuildSlotRef, BuildViolation } from '@rbd/core';
 import type { BuildSheetMetadataPayload } from '@rbd/sheet';
 import {
-  type Roster,
   createInitialBuild,
   getSoleCheck,
   normalizeBuild,
-  switchBuildMode,
 } from './buildState';
 import {
   getPlayer,
@@ -196,8 +194,6 @@ export function canonicalBuild(build: BuildLoadout): BuildLoadout {
       return { ...normalized, survivor: labeled(normalized.survivor) };
     case 'survivor_squad':
       return { ...normalized, survivors: normalized.survivors.map(labeled) };
-    case 'full_squad':
-      return { ...normalized, killer: labeled(normalized.killer), survivors: normalized.survivors.map(labeled) };
   }
 }
 
@@ -211,22 +207,12 @@ export function withoutPlayerNames(build: BuildLoadout): BuildLoadout {
       return { ...build, survivor: nameless(build.survivor) };
     case 'survivor_squad':
       return { ...build, survivors: build.survivors.map(nameless) };
-    case 'full_squad':
-      return { ...build, killer: nameless(build.killer), survivors: build.survivors.map(nameless) };
   }
 }
 
 const buildKey = (build: BuildLoadout): string => JSON.stringify(canonicalBuild(build));
 
 export const sameBuild = (a: BuildLoadout, b: BuildLoadout): boolean => buildKey(a) === buildKey(b);
-
-/**
- * What the Build Crafter saves. It shows full matches as their Survivors, so the Killer's loadout comes
- * back from the roster.
- */
-export function buildFromCrafter(build: BuildLoadout, roster: Roster, isFullSquad: boolean): BuildLoadout {
-  return canonicalBuild(isFullSquad ? switchBuildMode(build, 'full_squad', roster) : build);
-}
 
 /** Only a change in the validation scope distinguishes two Survivor modes. */
 export function describeModeChange(t: Translate, before: BuildMode, after: BuildMode) {
@@ -296,7 +282,7 @@ export interface SlotChange {
 
 export interface BuildDiff {
   mode: { before: BuildMode; after: BuildMode } | null;
-  /** Non-null only when the number of Survivors changed within the same (squad) mode. */
+  /** Non-null only when the number of Survivors changed within the same team mode. */
   teamSize: { before: number; after: number } | null;
   slots: SlotChange[];
   labels: Array<{ player: PlayerRef; before: string; after: string }>;
@@ -335,9 +321,9 @@ export function diffBuilds(before: BuildLoadout, after: BuildLoadout, gameLocale
   return { mode: from.mode === to.mode ? null : { before: from.mode, after: to.mode }, teamSize, slots, labels };
 }
 
-/** How many Survivors a squad build has, or null for modes that have no team. */
+/** How many Survivors a team build has, or null for modes that have no team. */
 function squadSize(build: BuildLoadout): number | null {
-  return build.mode === 'survivor_squad' || build.mode === 'full_squad' ? build.survivors.length : null;
+  return build.mode === 'survivor_squad' ? build.survivors.length : null;
 }
 
 /** An unknown slug keeps its place, unlike in `createInitialBuild`. */
