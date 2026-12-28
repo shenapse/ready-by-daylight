@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, CircleDashed } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import { relativeTime } from '../../lib/relativeTime';
@@ -49,32 +49,9 @@ export function WatchStateBadge({ list }: { list: Parameters<typeof watchState>[
   }
 }
 
-export function BuildStateText({
-  status,
-  count,
-  reasons,
-}: {
-  status: WatchBuildStatus;
-  count: number;
-  /** With them, the number of violations is a button that shows or hides the list with this `id`. */
-  reasons?: { id: string; isOpen: boolean; onToggle: () => void };
-}): React.JSX.Element {
+/** Whether a build passes, and if not, how many violations it has. */
+export function BuildStateText({ status, count }: { status: WatchBuildStatus; count: number }): React.JSX.Element {
   const { t } = useI18n();
-  if (status === 'invalid' && reasons) {
-    return (
-      <button
-        type="button"
-        aria-expanded={reasons.isOpen}
-        aria-controls={reasons.id}
-        onClick={reasons.onToggle}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2 py-1 text-xs font-semibold text-rose-300 transition hover:border-slate-500"
-      >
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        {t('watch.build.violations', { count })}
-        <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition ${reasons.isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-      </button>
-    );
-  }
   if (status === 'invalid') {
     return (
       <StateText tone="bad" icon={AlertTriangle}>

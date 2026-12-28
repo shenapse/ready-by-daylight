@@ -46,7 +46,7 @@ Example body for a bulk PUT that updates one build and keeps the others:
 ```
 
 - Use a stable, unique `externalId` of 1–128 printable characters without surrounding whitespace. For a single PUT, send the object inside the array with the ID in the path instead of the body.
-- `title` (1–120 characters) and `build` are required. Omitting `externalUrl` (HTTPS) or `note` retains the stored value. Send `null` to clear it.
+- `title` (1–120 characters) and `build` are required. A build whose title was removed on the site has an empty `title` in answers and webhooks. Omitting `externalUrl` (HTTPS) or `note` retains the stored value. Send `null` to clear it.
 - `solo_survivor` encodes the [one-player check](/concepts/build-validation/) used by the Crafter. A `survivor_squad` with one entry in `survivors` must meet all team requirements alone.
 
 A successful request can store an invalid build. Inspect each build’s `status` and `violations`. The bulk response counts `created`, `updated`, `unchanged`, `deleted` and `endedSheets` under `changes`. Correct synced builds at the source and send them again.

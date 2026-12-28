@@ -856,6 +856,8 @@ export interface WatchLimits {
   totalBuilds: number | null;
   webhooks: number;
   members: number | null;
+  /** People who joined by an invite link. An organization's own members need no such seat. */
+  editors: number;
   tokens: number;
 }
 
@@ -865,7 +867,9 @@ interface WatchlistBase {
   kind: 'personal' | 'org';
   role: WatchRole;
   canManage: boolean;
-  org: { id: string; slug: string; name: string } | null;
+  /** Invited as an editor of this one list, without belonging to the organization that owns it. */
+  isGuest: boolean;
+  org: { id: string; slug: string; name: string; isSuspended: boolean } | null;
   notifyMode: WatchNotifyMode;
   notifyOnTeamFix: boolean;
   status: 'active' | 'target_unavailable';
@@ -932,6 +936,8 @@ export interface WatchBuildInput {
 
 export interface WatchMember extends WatchPerson {
   role: WatchRole;
+  /** An editor of this one list of an organization, from outside of it. */
+  isGuest: boolean;
   joinedAt: number;
 }
 
@@ -988,6 +994,8 @@ export interface WatchInvite {
 /** What an invite link shows before the person joins. */
 export interface WatchInvitePreview {
   watchlist: { name: string };
+  /** For an organization's watchlist only. */
+  org?: { name: string };
   /** Null once the account that made the invite is gone. */
   invitedBy: WatchPerson | null;
   expiresAt: number;
@@ -1013,6 +1021,7 @@ export interface WatchlistDetails {
   gallery: WatchGallery | null;
   limits: WatchLimits;
   builds: WatchBuild[];
+  /** A guest gets only the invited editors, and neither webhooks nor deliveries. */
   members: WatchMember[];
   webhooks: WatchWebhook[];
   deliveries: WatchDelivery[];
@@ -1042,7 +1051,6 @@ export interface CreatedWatchToken {
 // Build Gallery
 // ---------------------------------------------------------------------------
 
-export type GalleryGroup = 'killer' | 'side';
 /** What visitors see of a sheet that breaks the current rules. */
 export type GalleryViolationDisplay = 'warn' | 'collapse' | 'hide';
 
@@ -1056,7 +1064,6 @@ export interface GallerySettings {
   discordUrl: string | null;
   showPlayerNames: boolean;
   showDates: boolean;
-  defaultGroup: GalleryGroup;
   violationDisplay: GalleryViolationDisplay;
 }
 
@@ -1119,7 +1126,6 @@ export interface PublicGallery {
     introduction: string | null;
     websiteUrl: string | null;
     discordUrl: string | null;
-    defaultGroup: GalleryGroup;
     collapseViolations: boolean;
     updatedAt: number | null;
   };

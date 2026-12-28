@@ -1232,6 +1232,10 @@ export const revokeWatchToken = (listId: string, tokenId: string): Promise<{ ok:
 export const getPublicGallery = (galleryId: string): Promise<PublicGallery> =>
   requestJson(`/api/public/galleries/${encodeURIComponent(galleryId)}`, { credentials: 'omit' });
 
+/** The watchlist of a gallery that the signed-in person may manage, else null. */
+export const getGalleryWatchlistId = async (galleryId: string): Promise<string | null> =>
+  (await requestJson<{ watchlistId: string | null }>(`/api/watch/galleries/${encodeURIComponent(galleryId)}`)).watchlistId;
+
 /** Exactly what visitors would see after publishing. Stores nothing. */
 export const previewWatchGallery = (
   listId: string,

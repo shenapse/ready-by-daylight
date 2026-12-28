@@ -17,9 +17,9 @@ export interface IconButtonProps
   > {
   'data-slot'?: string;
   'data-stop'?: string;
-  /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers. */
+  /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers without a `label`. */
   tooltip: React.ReactNode;
-  /** The tooltip as plain text for screen readers. It saves elements where there are many icons. */
+  /** For screen readers in place of the tooltip, and with more than it where the place of an icon says something. */
   label?: string;
   /** Without an action, a tap shows the tooltip too. */
   onClick?: () => void;

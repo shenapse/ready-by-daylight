@@ -16,6 +16,7 @@ import {
   getSurvivors,
   listLoadoutSlots,
   type PlayerRef,
+  setPlayerLabel,
   type SlotContent,
 } from './loadout';
 import type { SavedSelection } from './crafterStorage';
@@ -38,7 +39,7 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 /** Limits of the API: longer texts are refused. */
 export const WATCH_NAME_MAX = 80;
 export const WATCH_TITLE_MAX = 120;
-const PLAYER_LABEL_MAX = 40;
+export const PLAYER_LABEL_MAX = 40;
 const SLUG = /^[A-Za-z0-9_-]{1,80}$/;
 
 // ---------------------------------------------------------------------------
@@ -147,7 +148,8 @@ export const manageableOrgs = (memberships: readonly OrgMembership[]): OrgMember
 
 /**
  * The requirement the person does not meet yet, or null. `manage` is creating a watchlist and changing
- * its settings, `edit` is changing its builds. The server has the last word.
+ * its settings, `edit` is changing its builds. Whoever edits an organization's list without belonging to
+ * the organization needs what any invited editor needs. The server has the last word.
  */
 export function unmetForWatch(
   auth: Pick<AuthMeResponse, 'eligibility' | 'memberships'>,
@@ -157,12 +159,12 @@ export function unmetForWatch(
   const { eligibility } = auth;
   if (!eligibility) return null;
   let needed: Eligibility | undefined;
+  const role = auth.memberships.find((membership) => membership.orgSlug === orgSlug)?.role;
   if (!orgSlug) {
     needed = action === 'manage' ? eligibility.personalWatchlist : eligibility.watchlistMember;
   } else if (action === 'edit') {
-    needed = eligibility.orgCollaborator;
+    needed = role ? eligibility.orgCollaborator : eligibility.watchlistMember;
   } else {
-    const role = auth.memberships.find((membership) => membership.orgSlug === orgSlug)?.role;
     needed = role === 'owner' ? eligibility.orgOwner : eligibility.orgManager;
   }
   return needed && !needed.eligible ? needed : null;
@@ -199,6 +201,21 @@ export function canonicalBuild(build: BuildLoadout): BuildLoadout {
   }
 }
 
+/** The build as visitors get it while player names are not shown. */
+export function withoutPlayerNames(build: BuildLoadout): BuildLoadout {
+  const nameless = <T extends { playerLabel?: string }>({ playerLabel: _, ...slot }: T) => slot as T;
+  switch (build.mode) {
+    case 'solo_killer':
+      return { ...build, killer: nameless(build.killer) };
+    case 'solo_survivor':
+      return { ...build, survivor: nameless(build.survivor) };
+    case 'survivor_squad':
+      return { ...build, survivors: build.survivors.map(nameless) };
+    case 'full_squad':
+      return { ...build, killer: nameless(build.killer), survivors: build.survivors.map(nameless) };
+  }
+}
+
 const buildKey = (build: BuildLoadout): string => JSON.stringify(canonicalBuild(build));
 
 export const sameBuild = (a: BuildLoadout, b: BuildLoadout): boolean => buildKey(a) === buildKey(b);
@@ -232,7 +249,36 @@ export function suggestBuildTitle(build: BuildLoadout, t: Translate, gameLocale:
   return name ? `${mode} · ${name}` : mode;
 }
 
+/** What to call a build where it needs a name, as in a question or for screen readers. Its card shows no stand-in. */
+export const buildName = ({ title, build }: Pick<WatchBuild, 'title' | 'build'>, t: Translate, gameLocale: string): string =>
+  title.trim() || suggestBuildTitle(build, t, gameLocale);
+
 export const cleanTitle = (title: string): string => title.trim().slice(0, WATCH_TITLE_MAX).trim();
+
+/** What a person typed over a build's title and the Survivors' nicknames, by position. The rest is as the build has it. */
+export interface NameChanges {
+  title?: string;
+  labels: Readonly<Record<number, string>>;
+}
+
+/** What to save, without what stays the same. Null if nothing would change. An empty text removes the name. */
+export function renamedBuild(
+  base: Pick<WatchBuild, 'title' | 'build'>,
+  changes: NameChanges,
+): Partial<Pick<WatchBuildInput, 'title' | 'build'>> | null {
+  const title = cleanTitle(changes.title ?? base.title);
+  const survivors = getSurvivors(base.build);
+  let { build } = base;
+  for (const [index, text] of Object.entries(changes.labels)) {
+    const survivorIndex = Number(index);
+    const label = text.trim().slice(0, PLAYER_LABEL_MAX).trim() || undefined;
+    const slot = survivors[survivorIndex];
+    // Only the names change here: everything else goes back as it came.
+    if (slot && label !== (slot.playerLabel?.trim() || undefined)) build = setPlayerLabel(build, { role: 'survivor', survivorIndex }, label);
+  }
+  if (title === base.title && build === base.build) return null;
+  return { ...(title !== base.title && { title }), ...(build !== base.build && { build }) };
+}
 
 /** Everyone in a build, the Killer first. */
 export function listPlayers(build: BuildLoadout): PlayerRef[] {

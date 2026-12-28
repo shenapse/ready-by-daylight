@@ -283,8 +283,10 @@ describe('watchlists', () => {
     await editor.patch(`${LISTS}/${list}`, { name: 'x' }, 403);
     await editor.post(LISTS, { name: 'x', orgSlug: 'night-league', target: RULESET }, 403);
     await (await login('outsider')).post(LISTS, { name: 'x', orgSlug: 'night-league', target: RULESET }, 404);
-    // Its members come from the organization.
-    expect((await organizer.post(`${LISTS}/${list}/invites`, {}, 409)).error).toBe('org_watchlist');
+    // Its members come from the organization, and are managed there.
+    await editor.post(`${LISTS}/${list}/invites`, {}, 403);
+    expect((await organizer.delete(`${LISTS}/${list}/members/${editor.userId}`, 409)).error).toBe('org_watchlist');
+    expect((await editor.delete(`${LISTS}/${list}/members/${editor.userId}`, 409)).error).toBe('org_watchlist');
   });
 
   it('enforces the limits, also when a batch would exceed them', async () => {
@@ -349,6 +351,147 @@ describe('watchlists', () => {
   });
 });
 
+describe('editors invited to a single watchlist of an organization', () => {
+  let list: string;
+  let other: string;
+  const ORG = '/api/orgs/night-league';
+  const invite = async (body: Record<string, unknown> = {}, by = organizer): Promise<string> =>
+    (await by.post(`${LISTS}/${list}/invites`, body, 201)).inviteToken;
+  const accept = (client: Client, token: string, status?: number) => client.post(`/api/watch/invites/${token}/accept`, {}, status);
+  async function joinOrg(client: Client, role: 'admin' | 'editor') {
+    const { inviteToken } = await organizer.post(`${ORG}/invites`, { role }, 201);
+    await client.post(`/api/invites/${inviteToken}/accept`);
+  }
+
+  beforeEach(async () => {
+    await createRuleset();
+    list = await createList(organizer, { orgSlug: 'night-league' });
+    other = await createList(organizer, { orgSlug: 'night-league', name: 'Internal' });
+  });
+
+  it('can see the list, change its builds and check them, and nothing else', async () => {
+    await addWebhook(organizer, list);
+    await organizer.post(`${LISTS}/${list}/webhooks/${(await organizer.get(`${LISTS}/${list}`)).webhooks[0].id}/test`);
+    const token = await invite();
+    expect(await new Client().get(`/api/watch/invites/${token}`)).toMatchObject({
+      watchlist: { name: 'Our builds' }, org: { name: 'Night League' }, invitedBy: { username: 'organizer' },
+    });
+    const guest = await login('guest', { accountAgeDays: 7, mfaEnabled: false });
+    expect((await accept(guest, token)).watchlist).toMatchObject({ id: list, role: 'editor', isGuest: true, canManage: false });
+
+    const { watchlists } = await guest.get(LISTS);
+    expect(watchlists).toMatchObject([{ id: list, role: 'editor', isGuest: true, canManage: false, org: { name: 'Night League' } }]);
+    expect(watchlists).toHaveLength(1);
+    const details = await guest.get(`${LISTS}/${list}`);
+    expect(details.members).toMatchObject([{ id: guest.userId, role: 'editor', isGuest: true }]);
+    expect(details).toMatchObject({ webhooks: [], deliveries: [], tokens: [], invites: [] });
+
+    const build = await addBuild(guest, list, 'Runner', 'dead_hard');
+    await guest.patch(`${LISTS}/${list}/builds/${build.id}`, { expectedRevision: 1, title: 'Fast' });
+    await guest.get(`${LISTS}/${list}/builds/${build.id}/history`);
+    expect(await guest.post(`${LISTS}/${list}/evaluate`)).toMatchObject({ webhooks: [], deliveries: [], members: [{ id: guest.userId }] });
+    const settings = {
+      teamName: null, logo: null, introduction: null, websiteUrl: null, discordUrl: null,
+      showPlayerNames: false, showDates: false, violationDisplay: 'warn', defaultGroup: 'killer',
+    };
+    const content = { settings, sheets: [{ buildId: build.id, revision: 2 }] };
+    await organizer.put(`${LISTS}/${list}/gallery`, { ...content, expectedRevision: 0 });
+
+    // No management of the list or its gallery.
+    await guest.patch(`${LISTS}/${list}`, { name: 'x' }, 403);
+    await guest.delete(`${LISTS}/${list}`, 403);
+    await guest.post(`${LISTS}/${list}/gallery/preview`, content, 403);
+    await guest.put(`${LISTS}/${list}/gallery`, { ...content, expectedRevision: 1 }, 403);
+    await guest.delete(`${LISTS}/${list}/gallery`, 403);
+    await guest.post(`${LISTS}/${list}/invites`, {}, 403);
+    await guest.post(`${LISTS}/${list}/webhooks`, { kind: 'discord', url: DISCORD_URL_2 }, 403);
+    await guest.post(`${LISTS}/${list}/tokens`, { name: 'x', access: 'read' }, 403);
+    await guest.delete(`${LISTS}/${list}/members/${organizer.userId}`, 403);
+    // No access to the organization, its rules or its other lists.
+    await guest.get(`${LISTS}/${other}`, 404);
+    await guest.post(`${LISTS}/${other}/builds`, { title: 'x', build: survivor() }, 404);
+    await guest.post(LISTS, { name: 'x', orgSlug: 'night-league', target: RULESET }, 404);
+    expect((await guest.get('/api/auth/me')).memberships).toEqual([]);
+    await guest.get(ORG, 403);
+    await guest.post(`${ORG}/invites`, { role: 'editor' }, 403);
+    await guest.post(`${MAIN}/hotfix`, { hotfix: { bannedSurvivorPerks: ['lithe'] } }, 403);
+    await guest.delete(`${LISTS}/${list}/builds/${build.id}?expectedRevision=2`);
+
+    // Members see both, and who is who.
+    const members = (await organizer.get(`${LISTS}/${list}`)).members;
+    expect(members.map(({ role, isGuest }: Json) => [role, isGuest])).toEqual([['manager', false], ['editor', true]]);
+  });
+
+  it('are invited and removed by owners and admins only, and cannot return with an old link', async () => {
+    const [admin, member, guest] = [await login('admin1'), await login('member'), await login('guest')];
+    await joinOrg(admin, 'admin');
+    await joinOrg(member, 'editor');
+    await member.post(`${LISTS}/${list}/invites`, {}, 403);
+    const token = await invite({ maxUses: 5 }, admin);
+    expect((await accept(member, token, 409)).error).toBe('already_member');
+    await accept(guest, token);
+    await member.delete(`${LISTS}/${list}/members/${guest.userId}`, 403);
+    await organizer.delete(`${LISTS}/${list}/members/${guest.userId}`);
+    await guest.get(`${LISTS}/${list}`, 404);
+    await guest.post(`${LISTS}/${list}/builds`, { title: 'x', build: survivor() }, 404);
+    expect((await guest.get(LISTS)).watchlists).toEqual([]);
+    expect((await accept(guest, token, 410)).error).toBe('invite_unavailable');
+    await organizer.delete(`${LISTS}/${list}/members/${guest.userId}`, 404);
+
+    // Leaving on one's own ends no links.
+    const again = await invite({ maxUses: 2 });
+    await accept(guest, again);
+    await guest.delete(`${LISTS}/${list}/members/${guest.userId}`);
+    await guest.get(`${LISTS}/${list}`, 404);
+    await accept(guest, again);
+  });
+
+  it('cannot join by a link whose creator no longer manages the organization', async () => {
+    const [admin, guest] = [await login('admin1'), await login('guest')];
+    await joinOrg(admin, 'admin');
+    const token = await invite({}, admin);
+    await organizer.patch(`${ORG}/members/${admin.userId}/role`, { role: 'editor' });
+    await guest.get(`/api/watch/invites/${token}`, 410);
+    expect((await accept(guest, token, 410)).error).toBe('invite_unavailable');
+    await organizer.delete(`${ORG}/members/${admin.userId}`);
+    await joinOrg(admin, 'admin');
+    await accept(guest, token, 410);
+    expect(count('watchlist_members')).toBe(0);
+  });
+
+  it('lose the seat with their membership when they had joined the organization meanwhile', async () => {
+    const guest = await login('guest');
+    await accept(guest, await invite());
+    await joinOrg(guest, 'editor');
+    const details = await guest.get(`${LISTS}/${list}`);
+    expect(details.watchlist).toMatchObject({ role: 'editor', isGuest: false });
+    expect(details.members.map(({ id, isGuest }: Json) => [id, isGuest])).toEqual([[organizer.userId, false], [guest.userId, false]]);
+    await guest.get(`${LISTS}/${other}`);
+    await organizer.delete(`${ORG}/members/${guest.userId}`);
+    await guest.get(`${LISTS}/${list}`, 404);
+    expect(count('watchlist_members')).toBe(0);
+  });
+
+  it('meet the requirements of invited editors, within their own limit and while nothing is suspended', async () => {
+    const token = await invite({ maxUses: 20 });
+    await organizer.post(`${LISTS}/${list}/invites`, { maxUses: 21 }, 400);
+    expect((await accept(await login('tooyoung', { accountAgeDays: 6 }), token, 403)).eligibility.capability).toBe('watchlist_member');
+    for (let i = 0; i < 19; i += 1) await accept(await login(`g${i}`), token);
+    const second = await invite({ maxUses: 2 });
+    const guest = await login('guest');
+    await accept(guest, second);
+    expect(await accept(await login('late'), token, 409)).toMatchObject({ error: 'member_limit_exceeded', max: 20 });
+
+    sqlite.prepare('UPDATE organizations SET suspended_at = ?').run(clock);
+    expect((await guest.get(`${LISTS}/${list}`)).watchlist.org.isSuspended).toBe(true);
+    await guest.post(`${LISTS}/${list}/builds`, { title: 'x', build: survivor() }, 403);
+    await accept(await login('late'), second, 403);
+    await organizer.post(`${LISTS}/${list}/invites`, {}, 403);
+    // Taking access away stays possible.
+    await organizer.delete(`${LISTS}/${list}/members/${guest.userId}`);
+  });
+});
+
 describe('builds and the team', () => {
   beforeEach(() => createRuleset());
 
@@ -399,6 +542,29 @@ describe('builds and the team', () => {
     ]);
     expect(history[2]).toMatchObject({ actor: { kind: 'user', user: { username: 'member' } }, build: survivor('lithe') });
     expect((await owner.get(`${LISTS}/${list}`)).builds).toEqual([]);
+  });
+
+  it('changes names without a new check, and lets both the title and a nickname be removed', async () => {
+    const list = await createList(organizer);
+    const { id, build } = await addBuild(organizer, list, 'Runner', 'dead_hard');
+    await publish('v2', ['dead_hard']);
+    const path = `${LISTS}/${list}/builds/${id}`;
+    const checked = (await organizer.get(`${LISTS}/${list}`)).builds[0];
+    const rename = async (expectedRevision: number, playerLabel?: string, title?: string) =>
+      (await organizer.patch(path, { expectedRevision, title, build: { ...build, survivor: { ...build.survivor, playerLabel } } })).build;
+
+    const named = await rename(1, 'Ada');
+    expect(named.build.survivor.playerLabel).toBe('Ada');
+    const cleared = await rename(2, undefined, ' ');
+    expect(cleared).toMatchObject({ revision: 3, title: '' });
+    expect(cleared.build).toEqual(build);
+    // Saving a name must not swallow the news about a version that no check has compared yet.
+    for (const saved of [named, cleared]) {
+      expect(saved).toMatchObject({ status: checked.status, checkedVersionKey: checked.checkedVersionKey, checkedAt: checked.checkedAt });
+    }
+    const { history } = await organizer.get(`${path}/history`);
+    expect(history.map(({ title }: Json) => title)).toEqual(['', 'Runner', 'Runner']);
+    await organizer.post(`${LISTS}/${list}/builds`, { title: '', build }, 400);
   });
 
   it('keeps the latest 20 revisions of a build', async () => {

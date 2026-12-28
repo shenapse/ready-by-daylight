@@ -5,7 +5,6 @@ import { getBuildSide, localizeViolation } from './buildState';
 import { getPlayer, getRuleKillerSlug, getSlotContent, listLoadoutSlots } from './loadout';
 import type {
   GalleryContent,
-  GalleryGroup,
   GallerySettings,
   PublicGallery,
   PublicGallerySheet,
@@ -13,7 +12,7 @@ import type {
   WatchGallerySheet,
   WatchlistDetails,
 } from './types';
-import { isWebhookPaused, listPlayers, parseTargetPath, sameBuild } from './watch';
+import { isWebhookPaused, listPlayers, parseTargetPath, sameBuild, withoutPlayerNames } from './watch';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -35,8 +34,6 @@ export type GalleryKind = (typeof GALLERY_KINDS)[number];
 export const NO_KILLER = 'none';
 
 export interface GallerySearch {
-  /** Absent for the publisher's own choice. */
-  group?: GalleryGroup;
   kind?: GalleryKind;
   /** A Killer's slug or `NO_KILLER`. */
   killer?: string;
@@ -47,7 +44,6 @@ export function parseGallerySearch(search: Record<string, unknown>): GallerySear
   // The router reads a query such as `q=9` as a number.
   const q = typeof search.q === 'string' || typeof search.q === 'number' ? String(search.q).slice(0, 100) : '';
   return {
-    group: search.group === 'killer' || search.group === 'side' ? search.group : undefined,
     // Links shared before the two Survivor filters were combined still open on that side.
     kind: search.kind === 'solo' || search.kind === 'team' ? 'survivor' : GALLERY_KINDS.find((kind) => kind === search.kind),
     killer: typeof search.killer === 'string' && /^[a-z0-9_]{1,80}$/.test(search.killer) ? search.killer : undefined,
@@ -144,18 +140,17 @@ export interface SheetSection<T extends HasBuild = PublicGallerySheet> {
 }
 
 export interface SheetGroup<T extends HasBuild = PublicGallerySheet> {
-  /** A Killer's slug, `NO_KILLER`, or a `SectionKind`. */
+  /** A Killer's slug or `NO_KILLER`. */
   key: string;
   sections: SheetSection<T>[];
 }
 
 /**
- * By Killer and then by side, or the other way around. Parts without sheets are left out.
+ * By Killer and then by side. Parts without sheets are left out.
  * Common rules come after every Killer, and a Killer's own builds before those against them.
  * Larger teams come first, because builds with another number of players are not alike.
  */
-export function groupSheets<T extends HasBuild>(sheets: readonly T[], group: GalleryGroup, gameLocale: string): SheetGroup<T>[] {
-  const killers = listKillers(sheets, gameLocale);
+export function groupSheets<T extends HasBuild>(sheets: readonly T[], gameLocale: string): SheetGroup<T>[] {
   const section = (kind: SectionKind, killer: string): SheetSection<T> => ({
     kind,
     killer,
@@ -163,14 +158,10 @@ export function groupSheets<T extends HasBuild>(sheets: readonly T[], group: Gal
       .filter((sheet) => sectionKind(sheet.build) === kind && sheetKiller(sheet) === killer)
       .sort((a, b) => playerCount(b.build) - playerCount(a.build)),
   });
-  const groups: SheetGroup<T>[] =
-    group === 'side'
-      ? SECTION_KINDS.map((kind) => ({ key: kind, sections: killers.map((killer) => section(kind, killer)) }))
-      : killers.map((killer) => ({ key: killer, sections: SECTION_KINDS.map((kind) => section(kind, killer)) }));
-  return groups.flatMap(({ key, sections }) => {
-    const filled = sections.filter((entry) => entry.sheets.length > 0);
-    return filled.length > 0 ? [{ key, sections: filled }] : [];
-  });
+  return listKillers(sheets, gameLocale).map((killer) => ({
+    key: killer,
+    sections: SECTION_KINDS.map((kind) => section(kind, killer)).filter((entry) => entry.sheets.length > 0),
+  }));
 }
 
 export const countSheets = <T extends HasBuild>(sections: readonly SheetSection<T>[]): number =>
@@ -314,7 +305,6 @@ const DEFAULT_SETTINGS: GallerySettings = {
   discordUrl: null,
   showPlayerNames: false,
   showDates: false,
-  defaultGroup: 'killer',
   violationDisplay: 'collapse',
 };
 
@@ -328,31 +318,45 @@ export function initialDraft({ gallery }: Pick<WatchlistDetails, 'gallery'>): Ga
   };
 }
 
-/** Whether visitors see something else than the build as it is now. */
-export const hasDrifted = (published: Pick<WatchGallerySheet, 'title' | 'build'>, current: Pick<WatchBuild, 'title' | 'build'>): boolean =>
+/** Whether the copy differs from the build as it is now. */
+const hasDrifted = (published: Pick<WatchGallerySheet, 'title' | 'build'>, current: Pick<WatchBuild, 'title' | 'build'>): boolean =>
   published.title !== current.title || !sameBuild(published.build, current.build);
 
 export type SheetState = 'unpublished' | 'published' | 'changed';
 
+/** Neither version carries player names while the gallery does not show them. */
 export interface GalleryCandidate {
   build: WatchBuild;
   published: WatchGallerySheet | null;
   state: SheetState;
+  /** Gets published unless the person takes the current build. The older one, if only a name that is not shown differs. */
+  defaultRevision: number;
   /** Full matches are never published, although an earlier copy of the build may be. */
   canTakeCurrent: boolean;
   /** The gallery is public. The copies of a withdrawn one are not checked again. */
   isLive: boolean;
 }
 
-/** The builds that may be in the gallery, in the order of the watchlist. */
-export function galleryCandidates({ builds, gallery }: Pick<WatchlistDetails, 'builds' | 'gallery'>): GalleryCandidate[] {
+/**
+ * The builds that may be in the gallery, in the order of the watchlist. They are compared as visitors
+ * would see them: by the published setting, or by the one that a draft would publish.
+ */
+export function galleryCandidates(
+  { builds, gallery }: Pick<WatchlistDetails, 'builds' | 'gallery'>,
+  { showPlayerNames }: Pick<GallerySettings, 'showPlayerNames'> = gallery?.settings ?? DEFAULT_SETTINGS,
+): GalleryCandidate[] {
+  const visible = <T extends { build: BuildLoadout }>(copy: T): T =>
+    showPlayerNames ? copy : { ...copy, build: withoutPlayerNames(copy.build) };
   const sheets = new Map((gallery?.sheets ?? []).map((sheet) => [sheet.buildId, sheet]));
-  return builds.flatMap((build) => {
-    const published = sheets.get(build.id) ?? null;
+  return builds.flatMap((source) => {
+    const copy = sheets.get(source.id);
+    const build = visible(source);
+    const published = copy ? visible(copy) : null;
+    const defaultRevision = copy && hasDrifted(copy, source) ? copy.revision : source.revision;
     const canTakeCurrent = build.build.mode !== 'full_squad';
     if (!published && !canTakeCurrent) return [];
     const state = !published ? 'unpublished' : hasDrifted(published, build) ? 'changed' : 'published';
-    return [{ build, published, state, canTakeCurrent, isLive: published !== null && gallery!.isPublished }];
+    return [{ build, published, state, defaultRevision, canTakeCurrent, isLive: published !== null && gallery!.isPublished }];
   });
 }
 
@@ -389,14 +393,14 @@ export const pendingChanges = (details: Pick<WatchlistDetails, 'builds' | 'galle
 export function draftContent(draft: GalleryDraft, candidates: readonly GalleryCandidate[]): GalleryContent {
   return {
     settings: draft.settings,
-    sheets: candidates.flatMap(({ build, published, state, canTakeCurrent }) => {
+    sheets: candidates.flatMap(({ build, state, defaultRevision, canTakeCurrent }) => {
       const chosen = draft.sheets[build.id];
       if (!chosen) return [];
-      const keepsCopy = published !== null && (!canTakeCurrent || (state === 'changed' && !chosen.update));
+      const takesCurrent = state === 'changed' && canTakeCurrent && chosen.update;
       return [
         {
           buildId: build.id,
-          revision: keepsCopy ? published.revision : build.revision,
+          revision: takesCurrent ? build.revision : defaultRevision,
           description: chosen.description.trim() || null,
         },
       ];

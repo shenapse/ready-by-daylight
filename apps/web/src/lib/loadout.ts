@@ -91,7 +91,7 @@ function updatePlayer(
 export function setPlayerLabel(
   build: BuildLoadout,
   player: PlayerRef,
-  playerLabel: string,
+  playerLabel: string | undefined,
 ): BuildLoadout {
   return updatePlayer(build, player, {
     killer: (slot) => ({ ...slot, playerLabel }),

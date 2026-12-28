@@ -1,4 +1,4 @@
-import React, { memo, useId, useMemo, useState } from 'react';
+import React, { memo, useMemo } from 'react';
 import { CircleDashed } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
@@ -15,7 +15,7 @@ import {
 } from '../../lib/gallery';
 import type { WatchBuild, WatchBuildStatus, WatchGallerySheet, WatchlistDetails } from '../../lib/types';
 import { explainViolations, rulesOfCheck, type WatchRules } from '../../lib/useWatchRules';
-import { diffBuilds } from '../../lib/watch';
+import { buildName, diffBuilds } from '../../lib/watch';
 import { BuildOverview } from '../BuildOverview';
 import { Badge, inputClass } from '../ui';
 import { ViolationList } from '../ViolationList';
@@ -24,7 +24,7 @@ import { BuildStateText } from './WatchStatus';
 
 type ChosenSheet = GalleryDraft['sheets'][string];
 
-/** The result of a copy. The number of violations opens the reasons, also for a copy that is not in view. */
+/** The result of a copy, with the reasons also for one that is not in view. */
 function CopyState({
   copy,
   status,
@@ -42,25 +42,18 @@ function CopyState({
   target: WatchlistDetails['target'];
 }): React.JSX.Element {
   const { gameLocale } = useApp();
-  const [isOpen, setIsOpen] = useState(false);
-  const reasonsId = useId();
   const rules = rulesOfCheck(loadedRules, target, copy.checkedVersionKey);
   const violations = useMemo(() => explainViolations(copy, rules, gameLocale), [copy, rules, gameLocale]);
-  const hasReasons = violations.length > 0;
   return (
     <>
       <div className="flex min-h-8 flex-wrap items-center gap-x-2.5">
         {label}
-        <BuildStateText
-          status={status}
-          count={copy.violationCount}
-          reasons={hasReasons ? { id: reasonsId, isOpen, onToggle: () => setIsOpen(!isOpen) } : undefined}
-        />
+        <BuildStateText status={status} count={copy.violationCount} />
         {note}
       </div>
-      {isOpen && hasReasons && (
+      {violations.length > 0 && (
         <div className="py-1">
-          <ViolationList id={reasonsId} build={copy.build} violations={violations} rules={rules} gameLocale={gameLocale} />
+          <ViolationList build={copy.build} violations={violations} rules={rules} gameLocale={gameLocale} />
         </div>
       )}
     </>
@@ -98,6 +91,7 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
   const rules = rulesOfCheck(loadedRules, target, shown.checkedVersionKey);
   const violations = useMemo(() => explainViolations(shown, rules, gameLocale), [shown, rules, gameLocale]);
 
+  const name = buildName(shown, t, gameLocale);
   const place = { kind: sectionKind(shown.build), killer: sheetKiller(shown) };
   const grouped = groupedBuild(candidate);
   const isElsewhere = place.kind !== sectionKind(grouped) || place.killer !== sheetKiller({ build: grouped });
@@ -115,7 +109,7 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
               onChange={(e) => onChange(build.id, e.target.checked ? { description: published?.description ?? '', update: false } : null)}
               className="h-4 w-4 shrink-0"
             />
-            <span className="wrap-anywhere min-w-0">{shown.title}</span>
+            <span className={shown.title ? 'wrap-anywhere min-w-0' : 'sr-only'}>{name}</span>
           </label>
         </Heading>
         {!isLive ? (
@@ -177,7 +171,7 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
         <p className="text-amber-200">{t('watch.gallery.sheet.elsewhere', { place: matchupName(t, place, gameLocale) })}</p>
       )}
       <BuildOverview
-        title={shown.title}
+        title={name}
         build={shown.build}
         violations={violations}
         view="icons"

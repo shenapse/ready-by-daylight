@@ -196,13 +196,16 @@ function discordItems(builds: NotifiedBuild[], sheets: NotifiedBuild[] = []): Di
 const sourceLink = ({ externalUrl }: Pick<NotifiedBuild, 'externalUrl'>): string =>
   externalUrl ? ` · [Source](${externalUrl.replaceAll('(', '%28').replaceAll(')', '%29')})` : '';
 
+/** People may leave a build without a title. */
+const boldTitle = (title: string): string => `**${plain(title, 100) || 'Untitled build'}**`;
+
 function buildLines(build: DiscordItem, event: WatchNotification, origin?: string): string {
   const url =
     build.published === 'only'
       ? galleryUrl(origin, event.watchlist.id)
       : buildUrl(origin, event.watchlist.id, build.id);
   const suffix = { only: ' (published sheet)', too: ' (also published)' };
-  const title = `**${plain(build.title, 100)}**${build.published ? suffix[build.published] : ''}`;
+  const title = `${boldTitle(build.title)}${build.published ? suffix[build.published] : ''}`;
   const heading = `${title}${url ? ` · [${build.status === 'invalid' ? 'Fix' : 'Open'}](${url})` : ''}${sourceLink(build)}`;
   if (build.status !== 'invalid') return `✅ ${heading}`;
   const shown = build.violations.slice(0, VIOLATIONS_SHOWN).map(({ message }) => `- ${plain(message, 160)}`);
@@ -242,7 +245,7 @@ export function discordPayload(event: WatchNotification, now: number, origin?: s
 
   const items = [
     ...[...regressions, ...resolved].map((item) => buildLines(item, event, origin)),
-    ...removed.map((sheet) => `➖ **${plain(sheet.title, 100)}**${sourceLink(sheet)}`),
+    ...removed.map((sheet) => `➖ ${boldTitle(sheet.title)}${sourceLink(sheet)}`),
   ];
   let description = intro;
   let shown = 0;

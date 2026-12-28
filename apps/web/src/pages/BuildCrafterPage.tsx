@@ -110,7 +110,7 @@ import type {
 import { useFileDrop } from '../lib/useFileDrop';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
 import { useSignOutGuard } from '../lib/signOut';
-import { buildFromCrafter, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
+import { buildFromCrafter, buildName, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
 const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
@@ -555,7 +555,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   };
   // Every way out asks first: Exit, links, the header and the browser's Back button.
   const unsaved = isDirty && !fix.isGone;
-  useSignOutGuard(() => (unsaved ? [mine!.title] : null));
+  useSignOutGuard(() => (unsaved ? [buildName(mine!, t, gameLocale)] : null));
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
       const [from, to] = [current.search as Record<string, unknown>, next.search as Record<string, unknown>];
@@ -725,7 +725,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       if (
         hasDraft &&
         !(await confirm({
-          title: t('crafter.gallery.replaceConfirm', { name: sheet.title }),
+          title: t('crafter.gallery.replaceConfirm', { name: buildName(sheet, t, gameLocale) }),
           body: t('crafter.gallery.replaceNote'),
           confirm: t('crafter.gallery.replace'),
           danger: true,

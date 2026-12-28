@@ -129,7 +129,6 @@ const PRIVATE: GallerySettings = {
   discordUrl: null,
   showPlayerNames: false,
   showDates: false,
-  defaultGroup: 'killer',
   violationDisplay: 'collapse',
 };
 
@@ -181,7 +180,6 @@ export async function fillShowcase(c: AppContext, list: WatchlistRow, publisher:
       discordUrl: 'https://discord.gg/example',
       showPlayerNames: true,
       showDates: true,
-      defaultGroup: 'killer',
       violationDisplay: 'warn',
     },
     SHOWCASE,

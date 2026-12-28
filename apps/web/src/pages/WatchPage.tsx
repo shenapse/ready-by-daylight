@@ -69,7 +69,8 @@ function Overview(): React.JSX.Element {
     void load();
   }, [load]);
 
-  const personal = data?.watchlists.filter(({ kind }) => kind === 'personal') ?? [];
+  // With the lists that others share, also those of organizations that the person does not belong to.
+  const personal = data?.watchlists.filter(({ kind, isGuest }) => kind === 'personal' || isGuest) ?? [];
   const owned = personal.filter(({ role }) => role === 'owner').length;
   const unmet = unmetForWatch(auth, 'manage');
   const atLimit = data !== null && owned >= data.limits.personal.watchlists;
@@ -130,7 +131,7 @@ function Overview(): React.JSX.Element {
             >
               {org.suspendedAt && <Notice tone="error">{t('organizer.moderation.suspendedBody')}</Notice>}
               <Watchlists
-                lists={data.watchlists.filter((list) => list.org?.slug === org.orgSlug)}
+                lists={data.watchlists.filter((list) => list.org?.slug === org.orgSlug && !list.isGuest)}
                 canCreate={org.role !== 'editor' && !org.suspendedAt}
               />
             </Panel>
@@ -170,6 +171,7 @@ function Watchlists({ lists, canCreate }: { lists: WatchlistSummary[]; canCreate
             <span className="min-w-0">
               <span className="block truncate text-sm font-bold text-slate-100">{list.name}</span>
               <span className="block text-xs text-slate-400">
+                {list.isGuest && list.org && `${list.org.name} · `}
                 <TargetName target={list.target} version={list.target.checkedVersionLabel} /> ·{' '}
                 {t('watch.buildCount', { count: list.totalBuilds })}
                 {list.lastEvaluatedAt !== null && (
@@ -182,7 +184,7 @@ function Watchlists({ lists, canCreate }: { lists: WatchlistSummary[]; canCreate
             </span>
             <span className="flex flex-wrap items-center gap-1.5">
               <WatchStateBadge list={list} />
-              {list.kind === 'personal' && list.role !== 'owner' && <Badge>{t('watch.shared')}</Badge>}
+              {(list.isGuest || (list.kind === 'personal' && list.role !== 'owner')) && <Badge>{t('watch.shared')}</Badge>}
             </span>
           </Link>
         </li>

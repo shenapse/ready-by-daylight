@@ -30,20 +30,29 @@ Whenever a balancing ruleset or temporary event is updated (including emergency 
 
 - **Noise-free default (`regression`):** Unrelated ruleset edits must not spam users. By default, notify only when tracked builds newly become invalid or their violations change. Resolution notices (`all_changes`) and raw ruleset-update pings (`ruleset_updates`, allowing 0 builds) are opt-in.
 - **Validate against public projection only:** Re-validation always runs `validateBuild()` against `projectPublicRuleset()` output so private group names or hidden rule provenance never leak into notifications or API responses.
-- **Relaxed personal eligibility:** Personal watchlists target regular players rather than tournament organizers, so account age is lowered to **30 days** (and **7 days** for invited team editors, matching org collaborators), relying on per-account limits, SSRF guards, and auto-pause on repeated delivery failure to prevent abuse.
+- **Relaxed personal eligibility:** Personal watchlists target regular players rather than tournament organizers, so account age is lowered to **30 days** (and **7 days** for invited editors of personal and organization watchlists, matching org collaborators), relying on per-account limits, SSRF guards, and auto-pause on repeated delivery failure to prevent abuse.
+- **Editors of a single organization watchlist:** Organization members and roles are managed on the organizer page only, and apply to all of the organization's watchlists. An owner or admin can also invite editors to one watchlist, on its Team tab. Such a guest has a `watchlist_members` row and no `org_members` row, so every check of organization access refuses them without knowing about guests.
+  - Guests read the list, edit and check builds. `watchAccess` gives them the role `editor`, so whatever asks for a manager, gallery management included, refuses them. Keep new management routes on `requireManager` or that role.
+  - Organization members, notification destinations, deliveries and credentials are left out of a guest's responses, not only hidden on the page.
+  - An invite works only while its creator is an active owner or admin, as API tokens do. Removing a guest revokes the list's open invites, because a link with free seats would let them return. Personal lists keep their links.
+  - Membership in the organization takes precedence over a guest's seat. Removal from the organization ends both.
 - **Encrypted webhook secrets & optimistic concurrency:** Discord webhook URLs and generic webhook signing secrets are encrypted at rest in D1 and masked in responses. Build edits use `expectedRevision` optimistic locking and retain per-build revision history.
 
 ## Reading a watchlist
 
 Teams come to Build Watch to manage and fix builds, so the builds dominate the page and text opens on demand.
 
-- The Builds and Gallery tabs keep the public gallery's order: by Killer, played or faced, then by side, with common rules last. Neither violations nor edits nor a filter change that order. The two sides stand in separate sections, never next to each other as if they were a pair.
+- The Builds and Gallery tabs keep the public gallery's order: by Killer, played or faced, then by side, with common rules last. There is no other grouping. Neither violations nor edits nor a filter change that order. The two sides stand in separate sections, never next to each other as if they were a pair.
 - A legacy `full_squad` holds both sides in one build, so the Builds tab gives it a section of its own, last under its Killer.
-- A Killer with one build gets no heading, in both tabs and in the public gallery: the card shows the face and says “Playing” or “Against”. Such cards share a grid without a common panel, each of its own height, so that neighbours never read as a matchup. All builds decide this, so that a filter does not rearrange the page. A build that the publisher's setting folds away keeps its heading, which says that it is there.
+- A Killer with one build gets no heading in both tabs: the card shows the face and says “Playing” or “Against”. Such cards share a grid without a common panel, each of its own height, so that neighbours never read as a matchup. All builds decide this, so that a filter does not rearrange the page.
 - With builds of one side only, the Killer's heading names the side itself.
 - Pages in the Builds tab end between Killers, so that the count in a heading is always what stands below it.
-- The number of violations opens the reasons. They start closed among all builds and open in the filter for violations. The same reason is one line that names the players concerned, unless the rule is about the whole team. The button keeps the total.
-- Each build is one stop for the Tab key, and arrow keys move between its icons.
+- Each card says whether the build is valid, with the number of violations. The places at fault carry a mark, and the reasons stand below the build without a click. The same reason is one line that names the players concerned, unless the rule is about the whole team.
+- Perks are the largest thing on a card, up to 72 px, and stand in the same four columns for every player. Names stand above the slots, so that a long one never makes the icons smaller.
+- A build without a title and a player without a nickname get neither a stand-in nor an empty line. Screen readers still hear one. A tooltip names what is in a slot, not the slot, whose place shows that already.
+- Each build's icons are one stop for the Tab key, and arrow keys move between its icons.
+- The title and the Survivors' nicknames can be edited on the card, all at once: one revision, one entry in the history. No rule is about them, so the check result stays. If somebody else saved first, only what the person typed goes onto the newer build, after they have seen it. Synced builds are left out, because the next sync would overwrite the names.
+- A card whose published copy differs from the build says so. The gallery itself never changes before the next publication.
 - The Gallery tab shows the copy that the current choice would publish. While it differs from the current build, both results stay visible: a fixed build must not hide a violation that visitors see. Cards stand where the current build belongs, and never move or vanish because somebody ticked them.
 
 Long lists render the first screens at once and the rest right after, without a button, so that the browser's own search still finds every build.
@@ -56,18 +65,21 @@ A personal owner or organization manager can publish one gallery per watchlist. 
 
 Publish one sheet per selected build. Killer and Survivor loadouts are chosen independently in competitive play. Build Crafter deliberately removed full-match creation. Exclude legacy `full_squad` from the picker and reject it at publication, without splitting it or changing the source. Preserve the difference between a solo Survivor and a team of one because their validation differs.
 
-Group by Killer and then side, or by side and then Killer, with a publisher-selected default and visitor overrides. Each combination is a section of its own, so that builds are compared only with those they could replace. Within one, larger teams come first, and builds with a different number of players never share a row. For Survivors, use the opposing Killer. Without one, label the build “common rules only” because Killer-specific restrictions have not been checked. Preserve filters in shareable links.
+Group by Killer and then side. Nobody can choose another grouping, neither publisher nor visitor. Each combination is a section of its own, so that builds are compared only with those they could replace. Within one, larger teams come first, and builds with a different number of players never share a row. For Survivors, use the opposing Killer. Without one, label the build “common rules only” because Killer-specific restrictions have not been checked. Preserve filters in shareable links.
+
+Visitors look for a Killer first. Every Killer therefore has a heading, larger than in Build Watch and also above a single build, with the face and name at the size of the perks or above. Two Killers with one build each stand next to each other where the page is wide enough, each below its own heading. The number of builds is in view only while a filter leaves some out. Results use the words of Build Watch, plus “being checked” for a result of an earlier version. Icons or names is the only display setting, and it is always in view.
 
 ### Publication lifecycle
 
 - Preview exactly the fields intended for public display. Allow anonymous publication and separate choices for profile details, links, player labels and dates. The ruleset owner and gallery publisher may differ.
 - Publish an allowlisted snapshot of the reviewed revision. Never expose private notes, sync identifiers, source URLs, actors, members or history. Remove hidden fields before creating any public payload, including embedded PNG metadata.
-- Editing or syncing a build leaves the published snapshot unchanged. Show pending changes and let a manager compare and publish. Deleting the source build withdraws its sheet at once, including on sync replacement (the default mode, also with an empty list).
+- Editing or syncing a build leaves the published snapshot unchanged. Show pending changes and let a manager compare and publish. Only what visitors would see counts as one: not a nickname while player names are off. Deleting the source build withdraws its sheet at once, including on sync replacement (the default mode, also with an empty list).
 - Never let sheets end unnoticed. Count them in the transaction that deletes the builds, and only in a gallery that is published. Sync and delete answers carry the number (`changes.endedSheets`, `endedSheets`), every webhook gets `gallery_sheets_removed` whatever the notification mode, and the Gallery tab shows the total since the last publication. Public answers never mention it.
 - What a manager reviewed is what gets published. A preview belongs to the gallery revision it was opened for: any publication or withdrawal by somebody else drops it and asks for another review. A manager's own withdrawal keeps their unpublished draft.
 - Deleting the watchlist or its owner's account ends the public URL and every embed for good. Say so before the deletion.
 - Revalidate published snapshots independently of drafts and signal regressions even if a newer draft passes. Show the checked ruleset version. Never show an obsolete pass during revalidation. Suspend public access when the target is unavailable.
 - Publishers can show violations inline, collapse them by default within their Killer and side with the number in view, or hide affected sheets until they pass. Hidden sheets must also be absent from public responses and embeds.
+- Lead those who may manage the gallery from the public page to its watchlist, also when they open the address directly. The page asks a signed-in endpoint (`GET /api/watch/galleries/:galleryId`) apart from the public answer, which never names the watchlist. Everybody else gets `null`, with no difference between a gallery of others and none. Editors, embeds and the preview get no link.
 - Keep public pages read-only, unindexed and reportable. Only the public embed should permit framing by third-party sites.
 - Viewing a gallery writes nothing to D1 and has no per-IP counter in the Worker, like every public read: tournament venues share addresses, and floods are the edge's business. See [`architecture.md`](./architecture.md).
 - An embed's language comes from `?lang=` in the copied code, and its visitors can switch it there. Neither touches their settings on the site.

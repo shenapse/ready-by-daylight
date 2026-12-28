@@ -22,31 +22,35 @@ function KillerHeading({
   count,
   note,
   surface,
+  prominent,
   level: Level,
 }: {
   /** A Killer's slug or `NO_KILLER`. */
   killer: string;
   name: string;
-  count: number;
+  /** Left out where it can only be one. */
+  count?: number;
   note?: React.ReactNode;
   surface: Surface;
+  prominent: boolean;
   level: Level;
 }): React.JSX.Element {
   const { t } = useI18n();
+  const face = `shrink-0 rounded-md ${prominent ? 'h-12 w-12 sm:h-16 sm:w-16' : 'h-10 w-10 sm:h-12 sm:w-12'}`;
   return (
     <>
       <Level
-        className={`sticky z-20 flex items-center gap-3 rounded-lg border border-slate-700 bg-[#171d2d]/95 p-1 pr-3 text-base font-bold text-slate-100 shadow-lg shadow-black/40 backdrop-blur-md short:static ${STICKY_TOP[surface]}`}
+        className={`sticky z-20 flex items-center gap-3 rounded-lg border border-slate-700 bg-[#171d2d]/95 p-1 pr-3 font-bold text-slate-100 shadow-lg shadow-black/40 backdrop-blur-md short:static ${prominent ? 'text-xl sm:text-2xl' : 'text-base'} ${STICKY_TOP[surface]}`}
       >
         {killer === NO_KILLER ? (
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-amber-950/40 text-amber-300 sm:h-12 sm:w-12">
-            <Shield className="h-6 w-6" aria-hidden="true" />
+          <span className={`flex items-center justify-center bg-amber-950/40 text-amber-300 ${face}`}>
+            <Shield className={prominent ? 'h-8 w-8' : 'h-6 w-6'} aria-hidden="true" />
           </span>
         ) : (
-          <EntityIcon category="killer" slug={killer} role="killer" alt="" className="h-10 w-10 shrink-0 rounded-md sm:h-12 sm:w-12" />
+          <EntityIcon category="killer" slug={killer} role="killer" alt="" className={face} />
         )}
         <span className="wrap-anywhere min-w-0">{name}</span>
-        <Count value={count} />
+        {count !== undefined && <Count value={count} />}
         {note}
       </Level>
       {killer === NO_KILLER && <p className="px-1 text-xs text-slate-400">{t('gallery.commonRulesNote')}</p>}
@@ -54,7 +58,7 @@ function KillerHeading({
   );
 }
 
-export function SectionTitle({ kind, label, count }: { kind: SectionKind; label?: string; count: number }): React.JSX.Element {
+function SectionTitle({ kind, label, count }: { kind: SectionKind; label?: string; count: number }): React.JSX.Element {
   const { t } = useI18n();
   const Icon = SECTION_ICONS[kind];
   return (
@@ -78,13 +82,15 @@ export interface CardPlace {
 
 /**
  * Builds by Killer, each side in a panel of its own. Watch and Gallery share it. Builds that are the only one
- * for their Killer share a plain grid instead: they have nothing to do with each other.
+ * for their Killer share a plain grid instead: they have nothing to do with each other. If `prominent`, each
+ * has its heading there.
  */
 export function KillerGroups<T extends { build: BuildLoadout }>({
   blocks,
   gameLocale,
   surface,
   headings: [groupLevel, sectionLevel, cardLevel],
+  prominent = false,
   note,
   children,
 }: {
@@ -92,6 +98,8 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
   gameLocale: string;
   surface: Surface;
   headings: HeadingLevels;
+  /** For readers who first look for a Killer: larger headings, also for a Killer with one build. */
+  prominent?: boolean;
   /** Stands at the end of a heading. */
   note?: (members: readonly T[]) => React.ReactNode;
   /** The cards of one section. */
@@ -106,9 +114,22 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
           return (
             // Not by its first Killer: when that build goes, the other cards keep their state and the focus.
             <div key={`alone-${blocks.slice(0, index).filter((block) => block.alone).length}`} className="gallery-sheets gallery-sheets-alone">
-              {sections.map((section) => (
-                <React.Fragment key={section.killer}>{children(section, { underKiller: false, heading: groupLevel })}</React.Fragment>
-              ))}
+              {sections.map((section) =>
+                prominent ? (
+                  <section key={section.killer} className="min-w-0 space-y-2">
+                    <KillerHeading
+                      killer={section.killer}
+                      name={matchupName(t, section, gameLocale)}
+                      surface={surface}
+                      prominent
+                      level={groupLevel}
+                    />
+                    {children(section, { underKiller: true, heading: sectionLevel })}
+                  </section>
+                ) : (
+                  <React.Fragment key={section.killer}>{children(section, { underKiller: false, heading: groupLevel })}</React.Fragment>
+                ),
+              )}
             </div>
           );
         }
@@ -130,6 +151,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
               count={countSheets(sections)}
               note={note?.(sections.flatMap(({ sheets }) => sheets))}
               surface={surface}
+              prominent={prominent}
               level={groupLevel}
             />
             {isOneSided ? (
