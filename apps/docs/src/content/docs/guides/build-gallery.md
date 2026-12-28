@@ -45,6 +45,8 @@ RBD does not verify who publishes a gallery, and the page says so. The publisher
 
 Editing or syncing a build never changes its published copy. The Gallery tab marks such a build as **Unpublished changes** and shows the differences. The copy changes only when a manager includes the current build and publishes again.
 
+Each build in the tab looks as the current choice would publish it: the published version, or the current build once **Publish the current build** is ticked. While the two differ, the tab names the one shown and gives the check result of both. **Needs attention** lists the builds with unpublished changes or with violations in the version shown or published.
+
 What you reviewed is what gets published. Publication is refused, and the preview closes, in these cases:
 
 - A selected build was edited or deleted after you opened the preview.
@@ -64,13 +66,23 @@ The publisher chooses what happens to a copy that breaks the latest rules:
 
 | Setting | Effect on such a sheet |
 | :--- | :--- |
-| **Collapse builds with violations** | Moved to a collapsed group at the end of the list. Expanding it shows the builds and the reasons |
+| **Collapse builds with violations** | Moved to a collapsed group at the end of the section for its Killer and side. The number is always shown. Expanding the group shows the builds and the reasons |
 | **Show the details** | Stays in place, marked, with the reasons in view |
 | **Hide the build** | Left out of the page, its data and the embed until it passes again. This includes the time while it is being checked |
 
 A copy that breaks, or whose violations change, is reported through the watchlist's notifications like a working build, even when the working build is valid. See [When you are notified](/guides/build-watch/#when-you-are-notified).
 
+## How sheets are arranged
+
+Sheets are grouped by Killer, and each Killer has separate sections for the builds that play them and the Survivor builds against them. Survivor builds without an opposing Killer have a section of their own at the end, **Common rules only**. Grouped by side, the same sections are ordered by side first and by Killer second. Within a section, larger teams come first, and sheets with a different number of players start a new row. The Killer's face and name stay in view while you scroll, except on low screens. A Killer with a single sheet has no heading. The sheet itself then shows the face and says **Playing** or **Against**.
+
+The two sides are never combined into one sheet, because their loadouts are chosen independently.
+
+Visitors can show one side only, choose a Killer by face or name, and search for builds, perks and items. The grouping and the icon view are under **Display settings**. The introduction, sheet descriptions and dates open on demand. That the publisher is not verified is always visible.
+
 ## Links and embeds
+
+Sheets first show icons only. Hover over an icon or tap it for its name. With the keyboard, Tab reaches each sheet's icons once, and the arrow keys move between them. You can also switch to the detailed view to show all names. The browser remembers the choice.
 
 The publisher sets the initial grouping, by Killer or by side. Visitors can switch it and filter the sheets. **Copy link to this view** keeps the current grouping and filters in the link. Filters are shortcuts, not access control: visitors can clear them to see the rest of the gallery.
 

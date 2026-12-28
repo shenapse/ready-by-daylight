@@ -1,24 +1,28 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useBlocker } from '@tanstack/react-router';
-import { CheckCircle2, CircleDashed, ExternalLink, Eye, EyeOff, ImagePlus, LayoutGrid, RefreshCw, Trash2 } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Eye, EyeOff, ImagePlus, LayoutGrid, RefreshCw, Trash2 } from 'lucide-react';
 import { formatMessage, useI18n } from '../../i18n';
 import { ApiClientError, previewWatchGallery, publishWatchGallery, withdrawWatchGallery } from '../../lib/api';
 import { useApp } from '../../lib/context';
 import {
-  DESCRIPTION_MAX,
+  CANDIDATE_FILTERS,
+  type CandidateFilter,
   type DraftBase,
   draftContent,
   embedCode,
   type GalleryCandidate,
   galleryCandidates,
   type GalleryDraft,
-  galleryKind,
   type GallerySearch,
   galleryUrl,
+  groupedBuild,
+  groupSheets,
+  headingBlocks,
   initialDraft,
   INTRODUCTION_MAX,
   isDiscordInvite,
   isWebsiteUrl,
+  matchesFilter,
   readLogo,
   rebaseAfterWithdrawal,
   TEAM_NAME_MAX,
@@ -26,14 +30,18 @@ import {
 import { useSignOutGuard } from '../../lib/signOut';
 import type { GalleryContent, GallerySettings, GalleryViolationDisplay, PublicGallery, WatchlistDetails } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
-import { diffBuilds, targetName } from '../../lib/watch';
+import { useGradual } from '../../lib/useGradual';
+import { useWatchRules } from '../../lib/useWatchRules';
+import { targetName } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
 import { Dialog } from '../Dialog';
 import { GalleryView } from '../gallery/GalleryView';
+import { KillerGroups } from '../KillerGroup';
 import { CodeBlock } from '../ProjectMcpPanel';
-import { Badge, Button, buttonClass, inputClass, Notice, Panel, StateText } from '../ui';
-import { BuildDiffList } from './WatchBuildDiff';
-import { BuildStateText, RelativeTime } from './WatchStatus';
+import { Button, buttonClass, inputClass, Notice, Panel, StateText } from '../ui';
+import { BuildFilter } from './BuildFilter';
+import { GalleryCandidateCard } from './GalleryCandidateCard';
+import { RelativeTime } from './WatchStatus';
 
 const VIOLATION_DISPLAYS: readonly GalleryViolationDisplay[] = ['collapse', 'warn', 'hide'];
 
@@ -69,6 +77,9 @@ export function WatchGalleryTab({
   const [review, setReview] = useState<Review | null>(null);
   /** A preview was dropped because the gallery changed under it. */
   const [reviewDropped, setReviewDropped] = useState(false);
+  const [filter, setFilter] = useState<CandidateFilter>('all');
+  /** Changed by hand since the filter was chosen. These stay, so that a click never removes what it was on. */
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [embedLocale, setEmbedLocale] = useState(locale);
   const [logoFailed, setLogoFailed] = useState(false);
   const logoInput = useRef<HTMLInputElement>(null);
@@ -81,6 +92,7 @@ export function WatchGalleryTab({
     const next = { revision: from.gallery?.revision ?? 0, draft: initialDraft(from) };
     setBase(next);
     setDraft(next.draft);
+    setTouched(new Set());
   };
   const isDirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(base.draft), [draft, base]);
   const isOutdated = (gallery?.revision ?? 0) !== base.revision;
@@ -110,8 +122,19 @@ export function WatchGalleryTab({
   });
 
   const candidates = useMemo(() => galleryCandidates({ builds, gallery }), [builds, gallery]);
+  const hasViolations = candidates.some(({ build, published }) => build.status === 'invalid' || published?.status === 'invalid');
+  const rules = useWatchRules(hasViolations ? target.path : null, target.versionKey);
+  const setSheet = useCallback((buildId: string, sheet: GalleryDraft['sheets'][string] | null) => {
+    setTouched((ids) => (ids.has(buildId) ? ids : new Set(ids).add(buildId)));
+    setDraft(({ sheets: { [buildId]: _, ...others }, ...rest }) => ({ ...rest, sheets: sheet ? { ...others, [buildId]: sheet } : others }));
+  }, []);
   const fullMatches = builds.filter(({ build }) => build.mode === 'full_squad').length;
-  const chosen = candidates.filter(({ build }) => draft.sheets[build.id]);
+  const chosen = candidates.filter((candidate) => matchesFilter(candidate, 'chosen', draft));
+  const listed = candidates.filter((candidate) => matchesFilter(candidate, filter, draft) || touched.has(candidate.build.id));
+  const inPlace = (candidate: GalleryCandidate) => ({ build: groupedBuild(candidate), candidate });
+  const blocks = headingBlocks(groupSheets(listed.map(inPlace), 'killer', gameLocale), candidates.map(inPlace));
+  const count = useGradual(listed.length, filter);
+  const rendered = new Set(blocks.flatMap(({ sections }) => sections.flatMap(({ sheets }) => sheets)).slice(0, count));
   const changed = candidates.filter(({ state, canTakeCurrent }) => state === 'changed' && canTakeCurrent);
   const { settings } = draft;
   const websiteOk = isWebsiteUrl(settings.websiteUrl);
@@ -126,8 +149,6 @@ export function WatchGalleryTab({
   }
 
   const set = (patch: Partial<GallerySettings>) => setDraft((current) => ({ ...current, settings: { ...current.settings, ...patch } }));
-  const setSheet = (buildId: string, sheet: GalleryDraft['sheets'][string] | null) =>
-    setDraft(({ sheets: { [buildId]: _, ...others }, ...rest }) => ({ ...rest, sheets: sheet ? { ...others, [buildId]: sheet } : others }));
   const publishedDescription = (candidate: GalleryCandidate) => candidate.published?.description ?? '';
   const chooseAll = () =>
     setDraft((current) => ({
@@ -326,19 +347,42 @@ export function WatchGalleryTab({
         {candidates.length === 0 ? (
           <p className="text-xs text-slate-400">{t('watch.gallery.noBuilds')}</p>
         ) : (
-          <ul className="space-y-2">
-            {candidates.map((candidate) => (
-              <CandidateRow
-                key={candidate.build.id}
-                candidate={candidate}
-                chosen={draft.sheets[candidate.build.id] ?? null}
-                isPublished={gallery?.isPublished ?? false}
-                disabled={!canManage}
-                gameLocale={gameLocale}
-                onChange={(sheet) => setSheet(candidate.build.id, sheet)}
-              />
-            ))}
-          </ul>
+          <>
+            <BuildFilter
+              value={filter}
+              options={CANDIDATE_FILTERS.map((value) => ({
+                value,
+                label: t(value === 'all' ? 'watch.builds.all' : `watch.gallery.filter.${value}`, {
+                  count: candidates.filter((candidate) => matchesFilter(candidate, value, draft)).length,
+                }),
+              }))}
+              onChange={(value) => {
+                setFilter(value);
+                setTouched(new Set());
+              }}
+            />
+            {listed.length === 0 && <p className="text-xs text-slate-400">{t('watch.gallery.filter.none')}</p>}
+            <div className="gallery-candidates space-y-4">
+              <KillerGroups blocks={blocks} gameLocale={gameLocale} surface="page" headings={['h3', 'h4', 'h5']}>
+                {({ sheets }, place) =>
+                  sheets
+                    .filter((entry) => rendered.has(entry))
+                    .map(({ candidate }) => (
+                      <GalleryCandidateCard
+                        key={candidate.build.id}
+                        candidate={candidate}
+                        chosen={draft.sheets[candidate.build.id] ?? null}
+                        rules={rules}
+                        target={target}
+                        disabled={!canManage}
+                        onChange={setSheet}
+                        {...place}
+                      />
+                    ))
+                }
+              </KillerGroups>
+            </div>
+          </>
         )}
       </Panel>
 
@@ -459,98 +503,6 @@ export function WatchGalleryTab({
         />
       )}
     </div>
-  );
-}
-
-function CandidateRow({
-  candidate: { build, published, state, canTakeCurrent },
-  chosen,
-  isPublished,
-  disabled,
-  gameLocale,
-  onChange,
-}: {
-  candidate: GalleryCandidate;
-  chosen: GalleryDraft['sheets'][string] | null;
-  /** Whether the gallery itself is public. */
-  isPublished: boolean;
-  disabled: boolean;
-  gameLocale: string;
-  onChange: (sheet: GalleryDraft['sheets'][string] | null) => void;
-}): React.JSX.Element {
-  const { t } = useI18n();
-  const takesCurrent = !published || (canTakeCurrent && (state !== 'changed' || chosen?.update === true));
-  const shown = takesCurrent ? build : published;
-  return (
-    <li className="space-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
-          <input
-            type="checkbox"
-            checked={chosen !== null}
-            disabled={disabled}
-            onChange={(e) => onChange(e.target.checked ? { description: published?.description ?? '', update: false } : null)}
-            className="h-4 w-4 shrink-0"
-          />
-          <span className="wrap-anywhere min-w-0">
-            <span className="font-bold text-slate-100">{build.title}</span>{' '}
-            <span className="text-slate-400">{t(`crafter.role.${galleryKind(shown.build)}`)}</span>
-          </span>
-        </label>
-        <span className="flex flex-wrap items-center gap-2">
-          {/* The published copy is checked on its own: a fixed draft does not make it valid. */}
-          <BuildStateText status={shown.status} count={shown.violationCount} />
-          {isPublished && published ? (
-            state === 'changed' ? (
-              <Badge tone="warning">{t('watch.gallery.sheet.changed')}</Badge>
-            ) : (
-              <Badge tone="good">{t('watch.gallery.sheet.published')}</Badge>
-            )
-          ) : (
-            <Badge>
-              <CircleDashed className="h-3 w-3" aria-hidden="true" />
-              {t('watch.gallery.sheet.unpublished')}
-            </Badge>
-          )}
-        </span>
-      </div>
-      {published && state === 'changed' && (
-        <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-950/15 p-2.5">
-          <p className="font-semibold text-amber-200">{t('watch.gallery.sheet.diff')}</p>
-          <BuildDiffList
-            diff={diffBuilds(published.build, build.build, gameLocale)}
-            title={published.title === build.title ? null : { before: published.title, after: build.title }}
-          />
-          {canTakeCurrent ? (
-            <label className="flex cursor-pointer items-center gap-2 font-semibold text-slate-200">
-              <input
-                type="checkbox"
-                checked={chosen?.update ?? false}
-                disabled={disabled || !chosen}
-                onChange={(e) => chosen && onChange({ ...chosen, update: e.target.checked })}
-                className="h-4 w-4"
-              />
-              {t('watch.gallery.sheet.update')}
-            </label>
-          ) : (
-            <p className="text-slate-300">{t('watch.gallery.sheet.nowFullMatch')}</p>
-          )}
-        </div>
-      )}
-      {chosen && (
-        <label className="block text-slate-400">
-          {t('watch.gallery.sheet.description')}
-          <textarea
-            rows={2}
-            maxLength={DESCRIPTION_MAX}
-            value={chosen.description}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...chosen, description: e.target.value })}
-            className={`mt-1 ${inputClass}`}
-          />
-        </label>
-      )}
-    </li>
   );
 }
 

@@ -9,6 +9,8 @@ import { detectInitialLocale, formatMessage, I18nProvider } from '../src/i18n/in
 import { getPublicGallery, getPublicRuleset } from '../src/lib/api.js';
 import { parseEmbedSearch } from '../src/lib/embed.js';
 import {
+  type CandidateFilter,
+  countSheets,
   draftContent,
   embedCode,
   filterSheets,
@@ -17,14 +19,19 @@ import {
   type GallerySearch,
   gallerySheetPng,
   galleryUrl,
+  groupedBuild,
+  headingBlocks,
   groupSheets,
   initialDraft,
   isDiscordInvite,
   isWebsiteUrl,
   listKillers,
+  matchesFilter,
   parseGallerySearch,
   pendingChanges,
   rebaseAfterWithdrawal,
+  shownCopy,
+  takeGroups,
 } from '../src/lib/gallery.js';
 import type { GallerySettings, PublicGallery, PublicGallerySheet, WatchBuild, WatchGallery, WatchWebhook } from '../src/lib/types.js';
 import { rulesOfVersion, type WatchRules } from '../src/lib/useWatchRules.js';
@@ -69,6 +76,7 @@ const SHEETS = [
   sheet('killer', nurse(['a_nurse_s_calling']), { description: 'For open maps' }),
   sheet('alone', team('the_trapper', 1)),
 ];
+const full = { ...team('the_nurse'), mode: 'full_squad', killer: (nurse() as { killer: unknown }).killer } as unknown as BuildLoadout;
 const ids = (sheets: readonly { id: string }[]) => sheets.map(({ id }) => id);
 const find = (view: GallerySearch, locale = 'en') => ids(filterSheets(SHEETS, view, locale));
 
@@ -115,15 +123,53 @@ describe('filters and groups', () => {
 
   it('groups by Killer, with common rules last, or by side', () => {
     expect(listKillers(SHEETS, 'en')).toEqual(['the_nurse', 'the_trapper', 'none']);
-    expect(groupSheets(SHEETS, 'killer', 'en').map(({ key, sheets }) => [key, ids(sheets)])).toEqual([
-      ['the_nurse', ['killer', 'versus']],
-      ['the_trapper', ['alone']],
-      ['none', ['general']],
+    const parts = (group: 'killer' | 'side', sheets = SHEETS) =>
+      groupSheets(sheets, group, 'en').map(({ key, sections }) => [key, sections.map(({ kind, killer, sheets }) => [kind, killer, ids(sheets)])]);
+    expect(parts('killer')).toEqual([
+      ['the_nurse', [['killer', 'the_nurse', ['killer']], ['survivor', 'the_nurse', ['versus']]]],
+      ['the_trapper', [['survivor', 'the_trapper', ['alone']]]],
+      ['none', [['survivor', 'none', ['general']]]],
     ]);
-    expect(groupSheets(SHEETS, 'side', 'en').map(({ key, sheets }) => [key, ids(sheets)])).toEqual([
+    expect(parts('side')).toEqual([
+      ['killer', [['killer', 'the_nurse', ['killer']]]],
+      ['survivor', [['survivor', 'the_nurse', ['versus']], ['survivor', 'the_trapper', ['alone']], ['survivor', 'none', ['general']]]],
+    ]);
+    expect(parts('side', [])).toEqual([]);
+  });
+
+  it('gives a full match a part of its own, last under its Killer', () => {
+    const builds = [sheet('full', full), ...SHEETS];
+    const [first] = groupSheets(builds, 'killer', 'en');
+    expect(first!.sections.map(({ kind, sheets }) => [kind, ids(sheets)])).toEqual([
       ['killer', ['killer']],
-      ['survivor', ['general', 'versus', 'alone']],
+      ['survivor', ['versus']],
+      ['full_squad', ['full']],
     ]);
+  });
+
+  it('puts larger teams first and otherwise keeps the order', () => {
+    const builds = [sheet('solo', solo('the_nurse')), sheet('four', team('the_nurse', 4)), sheet('one', team('the_nurse', 1)), sheet('four too', team('the_nurse', 4))];
+    expect(ids(groupSheets(builds, 'killer', 'en')[0]!.sections[0]!.sheets)).toEqual(['four', 'four too', 'solo', 'one']);
+  });
+
+  it('gives Killers with one build no heading, whatever a filter leaves', () => {
+    const blocks = (sheets: typeof SHEETS, isFolded?: (entry: (typeof SHEETS)[number]) => boolean) =>
+      headingBlocks(groupSheets(sheets, 'killer', 'en'), SHEETS, isFolded).map(({ alone, sections }) => [alone, sections.flatMap((entry) => ids(entry.sheets))]);
+    // Those next to each other share a block.
+    expect(blocks(SHEETS)).toEqual([[false, ['killer', 'versus']], [true, ['alone', 'general']]]);
+    expect(blocks(SHEETS.filter(({ id }) => id !== 'versus'))).toEqual([[false, ['killer']], [true, ['alone', 'general']]]);
+    // A folded one needs the heading that says it is there.
+    expect(blocks(SHEETS, ({ id }) => id === 'alone')).toEqual([[false, ['killer', 'versus']], [false, ['alone']], [true, ['general']]]);
+  });
+
+  it('pages by whole groups', () => {
+    const groups = groupSheets(SHEETS, 'killer', 'en');
+    const sizes = (minimum: number) => takeGroups(groups, minimum).map(({ sections }) => countSheets(sections));
+    expect(sizes(1)).toEqual([2]);
+    expect(sizes(2)).toEqual([2]);
+    expect(sizes(3)).toEqual([2, 1]);
+    expect(sizes(50)).toEqual([2, 1, 1]);
+    expect(takeGroups([], 50)).toEqual([]);
   });
 });
 
@@ -149,7 +195,6 @@ const published = (entries: Array<[id: string, build: BuildLoadout, revision: nu
 
 describe('preparing a gallery', () => {
   it('offers no full matches, and starts empty', () => {
-    const full = { ...team('the_nurse'), mode: 'full_squad', killer: (nurse() as { killer: unknown }).killer } as unknown as BuildLoadout;
     const details = { gallery: null, builds: [watched('a', nurse()), watched('full', full)] };
     expect(galleryCandidates(details).map(({ build, state }) => [build.id, state])).toEqual([['a', 'unpublished']]);
     expect(initialDraft(details).sheets).toEqual({});
@@ -186,6 +231,45 @@ describe('preparing a gallery', () => {
       ['same', 2],
       ['edited', 2],
     ]);
+  });
+
+  it('shows what the choice would publish, in the place of the current build', () => {
+    const details = {
+      gallery: published([['same', nurse(), 1], ['moved', solo('the_nurse'), 1], ['full', nurse(), 1]]),
+      builds: [watched('new', nurse()), watched('same', nurse()), watched('moved', solo('the_trapper'), 2), watched('full', full, 2)],
+    };
+    const shown = (isPublished: boolean, update: boolean) =>
+      galleryCandidates({ ...details, gallery: { ...details.gallery, isPublished } }).map((candidate) =>
+        shownCopy(candidate, update) === candidate.build ? 'build' : 'copy',
+      );
+    expect(shown(true, false)).toEqual(['build', 'copy', 'copy', 'copy']);
+    expect(shown(true, true)).toEqual(['build', 'copy', 'build', 'copy']);
+    // Copies of a withdrawn gallery are not checked again, so an equal build knows better.
+    expect(shown(false, false)).toEqual(['build', 'build', 'copy', 'copy']);
+    // A build that cannot be taken stands where its copy belongs.
+    expect(galleryCandidates(details).map(groupedBuild)).toEqual([nurse(), nurse(), solo('the_trapper'), nurse()]);
+  });
+
+  it('filters the chosen builds, and those that need attention', () => {
+    const invalid = { status: 'invalid' as const };
+    const gallery = published([['fine', nurse(), 1], ['broken', nurse(), 1], ['fixed', nurse(), 1]]);
+    gallery.sheets = gallery.sheets.map((entry) => (entry.buildId === 'fine' ? entry : { ...entry, ...invalid }));
+    const builds = [
+      watched('fine', nurse()),
+      watched('broken', nurse()),
+      watched('fixed', nurse(['stridor']), 2),
+      watched('new', nurse()),
+      { ...watched('new_broken', nurse()), ...invalid },
+    ];
+    const candidates = galleryCandidates({ gallery, builds });
+    const draft = initialDraft({ gallery });
+    const filtered = (filter: CandidateFilter) =>
+      candidates.filter((candidate) => matchesFilter(candidate, filter, draft)).map(({ build }) => build.id);
+    expect(filtered('all')).toHaveLength(5);
+    expect(filtered('chosen')).toEqual(['fine', 'broken', 'fixed']);
+    expect(filtered('attention')).toEqual(['broken', 'fixed', 'new_broken']);
+    draft.sheets.fixed!.update = true;
+    expect(filtered('attention')).toContain('fixed');
   });
 
   it('keeps the draft over one\'s own withdrawal, but not over a change by somebody else', () => {
@@ -322,13 +406,87 @@ describe('the page', () => {
 
   it('folds violations where the publisher wants it', () => {
     const invalid = sheet('x', solo('the_nurse', ['dead_hard']), { status: 'invalid', violationCount: 1, violations: [broken] as never });
-    const page = (collapseViolations: boolean) =>
-      render('page', { ...GALLERY, gallery: { ...GALLERY.gallery, collapseViolations }, sheets: [invalid] });
-    expect(page(true)).toMatch(/<details>.*Dead Hard is banned.*<\/details>/s);
-    expect(page(true)).not.toContain(text('gallery.empty'));
-    expect(page(false)).not.toContain('<details>');
+    const own = sheet('y', nurse());
+    const page = (collapseViolations: boolean, sheets = [invalid, own]) =>
+      render('page', { ...GALLERY, gallery: { ...GALLERY.gallery, collapseViolations }, sheets });
+    const folded = `>${formatMessage('en', 'gallery.folded', { count: 1 })}</summary>`;
+    const inTotal = formatMessage('en', 'gallery.count.folded', { count: 1 });
+    // In the part of the Survivors against the Nurse, not in that of the Nurse.
+    const [, killers, survivors] = page(true).split('<h3');
+    expect(killers).toContain('Title y');
+    expect(killers).not.toContain(folded);
+    expect(survivors).toMatch(/<details[^>]*><summary.*Dead Hard is banned.*<\/details>/s);
+    expect(survivors).toContain(folded);
+    // Also with nothing else to show, it stays closed and says how many there are.
+    const alone = page(true, [invalid]);
+    expect(alone).toContain(folded);
+    expect(alone).toContain(inTotal);
+    expect(alone).not.toMatch(/<details[^>]* open/);
+    expect(alone).not.toContain(text('gallery.empty'));
+    // It keeps the heading that a single build has no need for otherwise.
+    expect(alone).toContain('sticky');
+    expect(page(false, [invalid])).not.toContain('sticky');
+    expect(page(false)).not.toContain(folded);
+    expect(page(false)).not.toContain(inTotal);
     expect(page(false)).toContain('Dead Hard is banned');
     expect(page(false)).toContain(formatMessage('en', 'gallery.sheet.invalid', { count: 1 }));
+  });
+
+  it('says for each part whether the Killer is played or faced', () => {
+    const playing = formatMessage('en', 'gallery.section.killer', { killer: 'The Nurse' });
+    const against = formatMessage('en', 'gallery.section.survivor', { killer: 'The Nurse' });
+    const headings = (html: string, level: string) =>
+      [...html.matchAll(new RegExp(`<${level}[ >].*?</${level}>`, 'gs'))].map(([heading]) => heading.replace(/<svg.*?<\/svg>/gs, '').replace(/<[^>]+>/g, ''));
+    // Killers with one build have no heading, but a card that says the same.
+    expect(headings(render('page'), 'h2')).toEqual(['The Nurse(2)', 'Title alone', 'Title general']);
+    expect(headings(render('page'), 'h3')).toEqual([`${playing}(1)`, `${against}(1)`]);
+    const cards = render('page').match(/<article.*?<\/article>/gs)!;
+    for (const card of cards.slice(0, 2)) expect(card).not.toContain('The Nurse');
+    expect(cards[2]).toContain(`>${formatMessage('en', 'gallery.section.survivor', { killer: 'The Trapper' })}<`);
+    expect(cards[3]).toContain(`>${text('gallery.commonRules')}<`);
+    const bySide = render('page', GALLERY, { group: 'side' });
+    expect(headings(bySide, 'h2')).toEqual(['Killer(1)', 'Survivor(3)']);
+    // Each has one build on its side, so the cards say it all and stay below their side.
+    expect(headings(bySide, 'h3')).toEqual(['Title killer', 'Title versus', 'Title alone', 'Title general']);
+    expect(bySide.split('gallery-sheets-alone')).toHaveLength(3);
+    // Below the title of the preview's dialog.
+    expect(headings(render('preview'), 'h2')).toEqual([]);
+    expect(headings(render('preview'), 'h4')[0]).toBe('The Nurse(2)');
+  });
+
+  it('names the side in the heading of a Killer with one side only', () => {
+    const sheets = [sheet('a', solo('the_nurse')), sheet('b', team('the_nurse'))];
+    const html = render('page', { ...GALLERY, sheets });
+    expect(html).toContain(`>${formatMessage('en', 'gallery.section.survivor', { killer: 'The Nurse' })}<`);
+    expect(html.match(/<h3/g)).toHaveLength(2);
+    expect(html).not.toContain('<h4');
+  });
+
+  it('keeps one name of a Killer in view, below the header of the site only', () => {
+    const data = { ...GALLERY, sheets: [...GALLERY.sheets, ...GALLERY.sheets.map((entry) => ({ ...entry, id: `${entry.id}2` }))] };
+    for (const group of ['killer', 'side'] as const) {
+      expect(render('page', data, { group }).match(/class="[^"]*\bsticky\b[^"]*"/g)!.every((name) => name.includes('top-[5.5rem]'))).toBe(true);
+      for (const surface of ['embed', 'preview'] as const) {
+        const names = render(surface, data, { group }).match(/class="[^"]*\bsticky\b[^"]*"/g)!;
+        // By side, the Nurse has a part on each.
+        expect(names).toHaveLength(group === 'killer' ? 3 : 4);
+        expect(names.every((name) => name.includes(surface === 'embed' ? ' top-0' : ' -top-4'))).toBe(true);
+      }
+    }
+  });
+
+  it('names the chosen Killer, also one from an old link without sheets', () => {
+    const label = (killer?: string) => render('page', GALLERY, { killer }).match(/aria-haspopup="dialog" aria-label="([^"]+)"/)![1];
+    expect(label()).toBe(`Killer: ${text('gallery.filter.allKillers')}`);
+    expect(label('the_nurse')).toBe('Killer: The Nurse');
+    expect(label('none')).toBe(`Killer: ${text('gallery.commonRules')}`);
+    expect(label('the_blight')).toBe('Killer: The Blight');
+    expect(label('gone_killer')).toBe('Killer: gone_killer');
+  });
+
+  it('keeps the unverified publisher in view while the rest is folded', () => {
+    const introduced = { ...GALLERY, gallery: { ...GALLERY.gallery, introduction: 'Hello there' } };
+    expect(render('page', introduced)).toMatch(new RegExp(`<summary[^>]*>[^/]*${text('gallery.unverified')}</summary>.*Hello there.*</details></header>`, 's'));
   });
 
   it('opens on the group of the publisher until the visitor chooses', () => {

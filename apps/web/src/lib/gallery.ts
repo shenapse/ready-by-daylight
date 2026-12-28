@@ -58,7 +58,21 @@ export function parseGallerySearch(search: Record<string, unknown>): GallerySear
 /** Group by the Crafter's side without changing how each sheet is validated. */
 export const galleryKind = getBuildSide;
 
-export const sheetKiller = (sheet: Pick<PublicGallerySheet, 'build'>): string => getRuleKillerSlug(sheet.build) ?? NO_KILLER;
+/** Whatever holds a build can be grouped: published sheets, watched builds and candidates for a gallery. */
+interface HasBuild {
+  build: BuildLoadout;
+}
+
+/** Full matches saved earlier hold both sides, so they belong to neither. Galleries have none. */
+export const SECTION_KINDS = [...GALLERY_KINDS, 'full_squad'] as const;
+export type SectionKind = (typeof SECTION_KINDS)[number];
+
+export const sectionKind = (build: BuildLoadout): SectionKind => (build.mode === 'full_squad' ? 'full_squad' : galleryKind(build));
+
+/** Also on each card as `data-players`: in a grid, another number starts a new row. */
+export const playerCount = (build: BuildLoadout): number => listPlayers(build).length;
+
+export const sheetKiller = ({ build }: HasBuild): string => getRuleKillerSlug(build) || NO_KILLER;
 
 export function killerName(slug: string, gameLocale: string): string {
   const killer = getCatalog().killers[slug];
@@ -66,7 +80,7 @@ export function killerName(slug: string, gameLocale: string): string {
 }
 
 /** The Killers of a gallery by name, and last `NO_KILLER` if there are sheets for it. */
-export function listKillers(sheets: readonly Pick<PublicGallerySheet, 'build'>[], gameLocale: string): string[] {
+export function listKillers(sheets: readonly HasBuild[], gameLocale: string): string[] {
   const slugs = [...new Set(sheets.map(sheetKiller))];
   return slugs.sort((a, b) =>
     a === NO_KILLER || b === NO_KILLER
@@ -121,23 +135,90 @@ export function filterSheets(
   });
 }
 
-export interface SheetGroup {
-  /** A Killer's slug, `NO_KILLER`, or a `GalleryKind`. */
-  key: string;
-  sheets: PublicGallerySheet[];
+/** The builds of one side for one Killer. They are compared with each other, never with the other side's. */
+export interface SheetSection<T extends HasBuild = PublicGallerySheet> {
+  kind: SectionKind;
+  /** Who is played or faced: a Killer's slug or `NO_KILLER`. */
+  killer: string;
+  sheets: T[];
 }
 
-/** Groups without sheets are left out. Within a Killer, their own builds come first. */
-export function groupSheets(sheets: readonly PublicGallerySheet[], group: GalleryGroup, gameLocale: string): SheetGroup[] {
-  const ofKind = (kind: GalleryKind, from: readonly PublicGallerySheet[]) => from.filter(({ build }) => galleryKind(build) === kind);
-  const groups =
+export interface SheetGroup<T extends HasBuild = PublicGallerySheet> {
+  /** A Killer's slug, `NO_KILLER`, or a `SectionKind`. */
+  key: string;
+  sections: SheetSection<T>[];
+}
+
+/**
+ * By Killer and then by side, or the other way around. Parts without sheets are left out.
+ * Common rules come after every Killer, and a Killer's own builds before those against them.
+ * Larger teams come first, because builds with another number of players are not alike.
+ */
+export function groupSheets<T extends HasBuild>(sheets: readonly T[], group: GalleryGroup, gameLocale: string): SheetGroup<T>[] {
+  const killers = listKillers(sheets, gameLocale);
+  const section = (kind: SectionKind, killer: string): SheetSection<T> => ({
+    kind,
+    killer,
+    sheets: sheets
+      .filter((sheet) => sectionKind(sheet.build) === kind && sheetKiller(sheet) === killer)
+      .sort((a, b) => playerCount(b.build) - playerCount(a.build)),
+  });
+  const groups: SheetGroup<T>[] =
     group === 'side'
-      ? GALLERY_KINDS.map((key) => ({ key, sheets: ofKind(key, sheets) }))
-      : listKillers(sheets, gameLocale).map((key) => {
-          const own = sheets.filter((sheet) => sheetKiller(sheet) === key);
-          return { key, sheets: GALLERY_KINDS.flatMap((kind) => ofKind(kind, own)) };
-        });
-  return groups.filter((entry) => entry.sheets.length > 0);
+      ? SECTION_KINDS.map((kind) => ({ key: kind, sections: killers.map((killer) => section(kind, killer)) }))
+      : killers.map((killer) => ({ key: killer, sections: SECTION_KINDS.map((kind) => section(kind, killer)) }));
+  return groups.flatMap(({ key, sections }) => {
+    const filled = sections.filter((entry) => entry.sheets.length > 0);
+    return filled.length > 0 ? [{ key, sections: filled }] : [];
+  });
+}
+
+export const countSheets = <T extends HasBuild>(sections: readonly SheetSection<T>[]): number =>
+  sections.reduce((sum, { sheets }) => sum + sheets.length, 0);
+
+/** What stands below one heading, or, if `alone`, builds that need none. */
+export interface HeadingBlock<T extends HasBuild = PublicGallerySheet> extends SheetGroup<T> {
+  alone: boolean;
+}
+
+/**
+ * Which groups get a heading. A Killer with one build needs none, as the card shows the face, and such
+ * Killers next to each other share a block. `all` decides that, so that a filter takes no heading away.
+ */
+export function headingBlocks<T extends HasBuild>(
+  groups: readonly SheetGroup<T>[],
+  all: readonly HasBuild[],
+  /** Folded builds stay below a heading, which says that they are there. */
+  isFolded: (sheet: T) => boolean = () => false,
+): HeadingBlock<T>[] {
+  const sizes = new Map<string, number>();
+  for (const sheet of all) sizes.set(sheetKiller(sheet), (sizes.get(sheetKiller(sheet)) ?? 0) + 1);
+  const blocks: HeadingBlock<T>[] = [];
+  for (const { key, sections } of groups) {
+    const alone = sizes.get(sections[0]!.killer) === 1 && !sections.some(({ sheets }) => sheets.some(isFolded));
+    const last = blocks.at(-1);
+    if (alone && last?.alone) last.sections.push(...sections);
+    else blocks.push({ key, alone, sections: [...sections] });
+  }
+  return blocks;
+}
+
+/** Whole groups, until they have at least `minimum` builds: a count in a heading is then what stands below it. */
+export function takeGroups<T extends HasBuild>(groups: readonly SheetGroup<T>[], minimum: number): SheetGroup<T>[] {
+  const taken: SheetGroup<T>[] = [];
+  let size = 0;
+  for (const group of groups) {
+    if (size >= minimum) break;
+    taken.push(group);
+    size += countSheets(group.sections);
+  }
+  return taken;
+}
+
+/** "Playing" or "Against" and the Killer, which tells the side too. */
+export function matchupName(t: Translate, { kind, killer }: Pick<SheetSection, 'kind' | 'killer'>, gameLocale: string): string {
+  if (kind === 'full_squad') return t('watch.build.mode.full_squad');
+  return killer === NO_KILLER ? t('gallery.commonRules') : t(`gallery.section.${kind}`, { killer: killerName(killer, gameLocale) });
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +340,8 @@ export interface GalleryCandidate {
   state: SheetState;
   /** Full matches are never published, although an earlier copy of the build may be. */
   canTakeCurrent: boolean;
+  /** The gallery is public. The copies of a withdrawn one are not checked again. */
+  isLive: boolean;
 }
 
 /** The builds that may be in the gallery, in the order of the watchlist. */
@@ -269,8 +352,28 @@ export function galleryCandidates({ builds, gallery }: Pick<WatchlistDetails, 'b
     const canTakeCurrent = build.build.mode !== 'full_squad';
     if (!published && !canTakeCurrent) return [];
     const state = !published ? 'unpublished' : hasDrifted(published, build) ? 'changed' : 'published';
-    return [{ build, published, state, canTakeCurrent }];
+    return [{ build, published, state, canTakeCurrent, isLive: published !== null && gallery!.isPublished }];
   });
+}
+
+/** What would be published if the build is chosen: the copy that is there, until the person takes the build as it is now. */
+export function shownCopy({ build, published, state, canTakeCurrent, isLive }: GalleryCandidate, update: boolean): WatchBuild | WatchGallerySheet {
+  if (!published) return build;
+  if (!canTakeCurrent) return published;
+  // Both are the same without a change. The result of a public copy counts there, else the one still kept up to date.
+  return (state === 'changed' ? !update : isLive) ? published : build;
+}
+
+/** Where a candidate stands: by the build as it is now, so that a choice never moves it. */
+export const groupedBuild = ({ build, published, canTakeCurrent }: GalleryCandidate): BuildLoadout =>
+  canTakeCurrent || !published ? build.build : published.build;
+
+export const CANDIDATE_FILTERS = ['all', 'chosen', 'attention'] as const;
+export type CandidateFilter = (typeof CANDIDATE_FILTERS)[number];
+
+export function matchesFilter(candidate: GalleryCandidate, filter: CandidateFilter, draft: GalleryDraft): boolean {
+  if (filter === 'chosen') return draft.sheets[candidate.build.id] !== undefined;
+  return filter === 'all' || candidate.state === 'changed' || shownCopy(candidate, false).status === 'invalid';
 }
 
 /** What deleting a build means outside the watchlist, as message keys: its sheet ends, and webhooks tell the team. */
