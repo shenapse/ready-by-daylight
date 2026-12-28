@@ -494,7 +494,7 @@ function CandidateRow({
           />
           <span className="wrap-anywhere min-w-0">
             <span className="font-bold text-slate-100">{build.title}</span>{' '}
-            <span className="text-slate-400">{t(`gallery.kind.${galleryKind(shown.build)}`)}</span>
+            <span className="text-slate-400">{t(`crafter.role.${galleryKind(shown.build)}`)}</span>
           </span>
         </label>
         <span className="flex flex-wrap items-center gap-2">

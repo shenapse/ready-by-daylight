@@ -110,7 +110,7 @@ import type {
 import { useFileDrop } from '../lib/useFileDrop';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
 import { useSignOutGuard } from '../lib/signOut';
-import { buildFromCrafter, cleanTitle, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
+import { buildFromCrafter, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
 const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
@@ -624,10 +624,11 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         // A watched build keeps its mode.
         const watchedMode = fix.base?.build.mode;
         const mismatch = fixing && watchedMode ? sheetMismatch(metadata.build, watchedMode) : null;
-        if (mismatch) {
-          const text = t('watch.fix.wrongMode', {
-            actual: t(`watch.build.mode.${metadata.build.mode}`),
-            expected: t(`watch.build.mode.${watchedMode}`),
+        if (mismatch && watchedMode) {
+          const change = describeModeChange(t, metadata.build.mode, watchedMode);
+          const text = t(change.checkChanged ? 'watch.fix.wrongCheck' : 'watch.fix.wrongMode', {
+            actual: change.before,
+            expected: change.after,
           });
           setImportBanner({
             tone: 'error',

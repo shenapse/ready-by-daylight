@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { getCatalog } from '@rbd/catalog';
 import { type BuildMode, type BuildSlotRef, validateBuild } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
-import { Download, ExternalLink, History, Link2, MoreHorizontal, Skull, Trash2, User, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { Download, ExternalLink, History, Link2, MoreHorizontal, Skull, Trash2, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { createInitialBuild, describeViolationSource, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
@@ -18,7 +18,7 @@ import { BuildStateText, RelativeTime } from './WatchStatus';
 
 const MODE_ICONS: Record<BuildMode, LucideIcon> = {
   solo_killer: Skull,
-  solo_survivor: User,
+  solo_survivor: Users,
   survivor_squad: Users,
   full_squad: Users,
 };

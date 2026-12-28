@@ -212,7 +212,18 @@ export function buildFromCrafter(build: BuildLoadout, roster: Roster, isFullSqua
   return canonicalBuild(isFullSquad ? switchBuildMode(build, 'full_squad', roster) : build);
 }
 
-/** A name for a build without a title, such as "The Nurse" or "4 Survivors · The Nurse". */
+/** Only a change in the validation scope distinguishes two Survivor modes. */
+export function describeModeChange(t: Translate, before: BuildMode, after: BuildMode) {
+  const checkChanged =
+    (before === 'solo_survivor' && after === 'survivor_squad') ||
+    (before === 'survivor_squad' && after === 'solo_survivor');
+  const label = (mode: BuildMode) => checkChanged
+    ? t(mode === 'solo_survivor' ? 'crafter.survivor.check.personal' : 'watch.fix.wholeTeam')
+    : t(`watch.build.mode.${mode}`);
+  return { checkChanged, before: label(before), after: label(after) };
+}
+
+/** A name for a build without a title, such as "The Nurse" or "Survivor · The Nurse". */
 export function suggestBuildTitle(build: BuildLoadout, t: Translate, gameLocale: string): string {
   const slug = getRuleKillerSlug(build);
   const killer = slug && getCatalog().killers[slug];

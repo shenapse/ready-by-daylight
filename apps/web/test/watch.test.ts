@@ -18,6 +18,7 @@ import {
   canonicalBuild,
   checkBuildsCommand,
   describeHistory,
+  describeModeChange,
   diffBuilds,
   groupByTarget,
   parseTargetPath,
@@ -185,6 +186,20 @@ describe('build changes', () => {
     const t = (key: string) => UI_LOCALES[0]!.messages[key] ?? key;
     expect(suggestBuildTitle(nurse(), t, 'en')).toContain('Nurse');
     expect(suggestBuildTitle(fullSquad, t, 'en')).toMatch(/^Full match · .*Nurse/);
+  });
+
+  it('uses one Survivor label but explains different checks on incompatible sheets', () => {
+    const one = { mode: 'solo_survivor', survivor: survivor('lithe') } as unknown as BuildLoadout;
+    for (const locale of UI_LOCALES) {
+      const t = (key: string) => locale.messages[key] ?? key;
+      for (const build of [one, emptySquad(1), emptySquad(4)]) {
+        expect(suggestBuildTitle(build, t, 'en')).toBe(t('crafter.role.survivor'));
+      }
+      const change = describeModeChange(t, 'solo_survivor', 'survivor_squad');
+      expect(change.checkChanged).toBe(true);
+      expect(change.before).not.toBe(change.after);
+      expect(describeModeChange(t, 'solo_killer', 'solo_survivor').checkChanged).toBe(false);
+    }
   });
 
   it('refuses sheets of another mode, and knows which one can be converted', () => {

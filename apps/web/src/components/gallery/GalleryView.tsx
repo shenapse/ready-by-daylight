@@ -81,7 +81,7 @@ export function GalleryView({
       () => showToast(t('common.actionFailed'), 'error'),
     );
   const groupLabel = (key: string) =>
-    group === 'side' ? t(`gallery.group.${key}`) : key === NO_KILLER ? t('gallery.commonRules') : killerName(key, gameLocale);
+    group === 'side' ? t(`crafter.role.${key}`) : key === NO_KILLER ? t('gallery.commonRules') : killerName(key, gameLocale);
 
   const renderGroups = (entries: SheetGroup[]) =>
     entries.map(({ key, sheets: members }) => (
@@ -195,7 +195,7 @@ export function GalleryView({
           <option value="">{t('gallery.filter.allKinds')}</option>
           {GALLERY_KINDS.map((kind) => (
             <option key={kind} value={kind}>
-              {t(`gallery.kind.${kind}`)}
+              {t(`crafter.role.${kind}`)}
             </option>
           ))}
         </select>

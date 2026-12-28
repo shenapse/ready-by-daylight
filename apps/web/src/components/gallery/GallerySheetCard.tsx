@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { getCatalog } from '@rbd/catalog';
 import { type BuildSlotRef, type BuildViolation, validateBuild } from '@rbd/core';
-import { AlertTriangle, CheckCircle2, CircleDashed, Download, Skull, User, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Download, Skull, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { describeViolationSource, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
@@ -16,7 +16,7 @@ import { Button, buttonClass, StateText } from '../ui';
 import { playerName } from '../watch/WatchBuildDiff';
 import { RelativeTime } from '../watch/WatchStatus';
 
-const KIND_ICONS: Record<GalleryKind, LucideIcon> = { killer: Skull, solo: User, team: Users };
+const KIND_ICONS: Record<GalleryKind, LucideIcon> = { killer: Skull, survivor: Users };
 const KILLER: BuildSlotRef = { role: 'killer', slotType: 'character' };
 
 function State({ sheet }: { sheet: PublicGallerySheet }): React.JSX.Element {
@@ -91,7 +91,7 @@ export function GallerySheetCard({
         <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-300">
           <span className="inline-flex items-center gap-1.5">
             <KindIcon className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            {t(`gallery.kind.${kind}`)}
+            {t(`crafter.role.${kind}`)}
           </span>
           {killerSlug ? (
             <span className="inline-flex items-center gap-1.5">

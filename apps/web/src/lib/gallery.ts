@@ -1,7 +1,7 @@
 import { compareNames, getCatalog, normalizeSearchText, resolveEntityName, searchCatalog } from '@rbd/catalog';
 import type { BuildLoadout, BuildViolation } from '@rbd/core';
 import type { ExportSheetDialogProps } from '../components/ExportSheetDialog';
-import { localizeViolation } from './buildState';
+import { getBuildSide, localizeViolation } from './buildState';
 import { getPlayer, getRuleKillerSlug, getSlotContent, listLoadoutSlots } from './loadout';
 import type {
   GalleryContent,
@@ -28,7 +28,7 @@ const LOGO_SIZE = 256;
 // What the visitor looks at. It is in the address, so that a view can be shared.
 // ---------------------------------------------------------------------------
 
-export const GALLERY_KINDS = ['killer', 'solo', 'team'] as const;
+export const GALLERY_KINDS = ['killer', 'survivor'] as const;
 export type GalleryKind = (typeof GALLERY_KINDS)[number];
 
 /** In place of a Killer: Survivor builds that name no opponent. */
@@ -48,15 +48,15 @@ export function parseGallerySearch(search: Record<string, unknown>): GallerySear
   const q = typeof search.q === 'string' || typeof search.q === 'number' ? String(search.q).slice(0, 100) : '';
   return {
     group: search.group === 'killer' || search.group === 'side' ? search.group : undefined,
-    kind: GALLERY_KINDS.find((kind) => kind === search.kind),
+    // Links shared before the two Survivor filters were combined still open on that side.
+    kind: search.kind === 'solo' || search.kind === 'team' ? 'survivor' : GALLERY_KINDS.find((kind) => kind === search.kind),
     killer: typeof search.killer === 'string' && /^[a-z0-9_]{1,80}$/.test(search.killer) ? search.killer : undefined,
     q: q.trim() ? q : undefined,
   };
 }
 
-/** A team of one stays a team: it is checked by the rules for teams. */
-export const galleryKind = (build: BuildLoadout): GalleryKind =>
-  build.mode === 'solo_killer' ? 'killer' : build.mode === 'solo_survivor' ? 'solo' : 'team';
+/** Group by the Crafter's side without changing how each sheet is validated. */
+export const galleryKind = getBuildSide;
 
 export const sheetKiller = (sheet: Pick<PublicGallerySheet, 'build'>): string => getRuleKillerSlug(sheet.build) ?? NO_KILLER;
 
