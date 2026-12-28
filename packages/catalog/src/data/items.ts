@@ -41,7 +41,8 @@ const ITEM_SEEDS: ItemSeed[] = [
   ['rainbow_map', 'map', 'ultra_rare', 'base_game', 'Rainbow Map', '虹色の地図', 29],
 
   // Firecrackers
-  ['chinese_firecracker', 'firecracker', 'event', 'base_game', 'Chinese Firecracker', '中国製爆竹', 0],
+  // Renamed from Chinese Firecracker. Saved builds and published rulesets keep referring to it by this slug.
+  ['chinese_firecracker', 'firecracker', 'event', 'base_game', 'Firecracker', '爆竹', 0],
   ['winter_party_starter', 'firecracker', 'event', 'base_game', 'Winter Party Starter', '冬祭りの爆竹'],
 ];
 
