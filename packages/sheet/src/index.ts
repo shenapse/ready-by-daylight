@@ -22,6 +22,8 @@ export {
 
 export {
   SHEET_WIDTH,
+  SLOT_SIZE_RATIOS,
+  SLOT_GAP_RATIOS,
   SERVICE_NAME,
   SERVICE_HOST,
   SHEET_DISPLAY_RANGES,
@@ -51,6 +53,7 @@ export {
 
 export {
   renderBuildSheetToContext,
+  ROLE_COLORS,
   type CanvasGradientLike,
   type CanvasStyleLike,
   type CanvasImageSourceLike,

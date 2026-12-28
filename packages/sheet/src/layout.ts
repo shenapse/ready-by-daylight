@@ -71,6 +71,43 @@ const ITEM_SIZE = 92;
 const ADDON_SIZE = 84;
 const OFFERING_SIZE = 104;
 
+/**
+ * Relative to the perks. Their diamond fills less of its box than the other icons do, so these
+ * make all of them look alike in size. Build Watch and Build Gallery use them too.
+ */
+export const SLOT_SIZE_RATIOS = {
+  item: ITEM_SIZE / PERK_DIAGONAL,
+  addon: ADDON_SIZE / PERK_DIAGONAL,
+  offering: OFFERING_SIZE / PERK_DIAGONAL,
+} as const;
+
+/** The room from one icon to the next, or to the divider, whose size is 0. */
+const gapRatio = (from: number, fromSize: number, to: number, toSize: number): number =>
+  (to - toSize / 2 - (from + fromSize / 2)) / PERK_DIAGONAL;
+
+/**
+ * The room between the icons of a row, relative to the perks as well. Build Watch and Build Gallery
+ * spread their rows up to this. The two sides differ, because the Killer's row starts with a portrait.
+ */
+export const SLOT_GAP_RATIOS = {
+  killer: {
+    perk: gapRatio(KILLER_PERK_CENTERS_X[0]!, PERK_DIAGONAL, KILLER_PERK_CENTERS_X[1]!, PERK_DIAGONAL),
+    beforeDivider: gapRatio(KILLER_PERK_CENTERS_X[3]!, PERK_DIAGONAL, KILLER_DIVIDER_X, 0),
+    afterDivider: gapRatio(KILLER_DIVIDER_X, 0, KILLER_ADDON_CENTERS_X[0]!, ADDON_SIZE),
+    addon: gapRatio(KILLER_ADDON_CENTERS_X[0]!, ADDON_SIZE, KILLER_ADDON_CENTERS_X[1]!, ADDON_SIZE),
+    offering: gapRatio(KILLER_ADDON_CENTERS_X[1]!, ADDON_SIZE, KILLER_OFFERING_CENTER_X, OFFERING_SIZE),
+  },
+  survivor: {
+    perk: gapRatio(SURVIVOR_PERK_CENTERS_X[0]!, PERK_DIAGONAL, SURVIVOR_PERK_CENTERS_X[1]!, PERK_DIAGONAL),
+    beforeDivider: gapRatio(SURVIVOR_PERK_CENTERS_X[3]!, PERK_DIAGONAL, SURVIVOR_DIVIDER_X, 0),
+    afterDivider: gapRatio(SURVIVOR_DIVIDER_X, 0, ITEM_CENTER_X, ITEM_SIZE),
+    /** Between the item and the first add-on. */
+    item: gapRatio(ITEM_CENTER_X, ITEM_SIZE, SURVIVOR_ADDON_CENTERS_X[0]!, ADDON_SIZE),
+    addon: gapRatio(SURVIVOR_ADDON_CENTERS_X[0]!, ADDON_SIZE, SURVIVOR_ADDON_CENTERS_X[1]!, ADDON_SIZE),
+    offering: gapRatio(SURVIVOR_ADDON_CENTERS_X[1]!, ADDON_SIZE, SURVIVOR_OFFERING_CENTER_X, OFFERING_SIZE),
+  },
+} as const;
+
 const LABEL_GAP = 6;
 const LABEL_MAX_LINES = 3;
 

@@ -11,6 +11,8 @@ import {
   SHEET_DISPLAY_RANGES,
   SERVICE_HOST,
   SHEET_WIDTH,
+  SLOT_GAP_RATIOS,
+  SLOT_SIZE_RATIOS,
   type SlotVisualLayout,
   buildSlotMonogram,
   computeBuildSheetLayout,
@@ -522,6 +524,24 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
         'Ready by Daylight',
       ].sort(),
     );
+  });
+
+  it('has the gaps that it gives to Build Watch and Build Gallery', () => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD]) {
+      const [row] = computeBuildSheetLayout(payload).rows;
+      const { perkSlots, dividerX, itemSlot, addonSlots, offeringSlot } = row!;
+      // A perk's size is the side of its diamond, which is drawn from tip to tip.
+      const perk = perkSlots[0]!.size * Math.SQRT2;
+      const { item, addon, offering } = SLOT_SIZE_RATIOS;
+      const { killer, survivor } = SLOT_GAP_RATIOS;
+      const gaps = row!.role === 'killer' ? killer : survivor;
+      const divider = perkSlots[0]!.centerX + perk * (3.5 + 3 * gaps.perk + gaps.beforeDivider);
+      expect(dividerX).toBeCloseTo(divider);
+      const equipment = itemSlot ? item + survivor.item : 0;
+      const end = divider + perk * (gaps.afterDivider + equipment + 2 * addon + gaps.addon + gaps.offering + offering);
+      expect(addonSlots[1]!.centerX).toBeCloseTo(end - perk * (offering + gaps.offering + addon / 2));
+      expect(offeringSlot.centerX + offeringSlot.size / 2).toBeCloseTo(end);
+    }
   });
 
   it('shows a portrait for the Killer only, and the nickname of every player', () => {
