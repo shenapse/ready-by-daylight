@@ -4,7 +4,7 @@ import { getWatchBuildHistory } from '../../lib/api';
 import { useApp } from '../../lib/context';
 import { useErrorMessage } from '../../lib/eligibility';
 import type { WatchBuild, WatchHistoryEntry } from '../../lib/types';
-import { actorName, describeHistory } from '../../lib/watch';
+import { actorName, buildName, describeHistory } from '../../lib/watch';
 import { Dialog } from '../Dialog';
 import { Badge, Button, Loading, Notice } from '../ui';
 import { BuildDiffList } from './WatchBuildDiff';
@@ -39,7 +39,7 @@ export function WatchHistoryDialog({
   const items = useMemo(() => history && describeHistory(history, gameLocale), [history, gameLocale]);
 
   return (
-    <Dialog wide title={t('watch.history.heading', { name: build.title })} onClose={onClose} footer={<Button onClick={onClose}>{t('common.close')}</Button>}>
+    <Dialog wide title={t('watch.history.heading', { name: buildName(build, t, gameLocale) })} onClose={onClose} footer={<Button onClick={onClose}>{t('common.close')}</Button>}>
       {failure !== null && <Notice tone="error">{errorMessage(failure, t('common.loadFailed'))}</Notice>}
       {!items && failure === null && <Loading label={t('common.loading')} />}
       {items && (

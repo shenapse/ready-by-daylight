@@ -29,6 +29,8 @@ export interface WatchSeed {
   /** A player with personal watchlists, and their teammate. */
   player: UserRow;
   teammate: UserRow;
+  /** Edits the organization's watchlist without belonging to the organization. */
+  guest: UserRow;
   org: OrgRow;
   rulesetId: string;
   activeEventId: string | null;
@@ -139,7 +141,6 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
           discordUrl: null,
           showPlayerNames: false,
           showDates: true,
-          defaultGroup: 'side',
           violationDisplay: 'warn',
         },
         sheets: created.map((row) => ({ buildId: row.id, revision: row.revision + Number(row.id === fixed.id), description: null })),
@@ -203,6 +204,10 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
   // An organization's watchlist, kept in sync by an external service.
   await ensure('dev-watch-org', 'Recommended builds', { org }, { rulesetId: seed.rulesetId }, 'all_changes', async (list) => {
     await addToken(list, 'League site', 'sync', org.owner_user_id);
+    await db
+      .prepare('INSERT INTO watchlist_members (watchlist_id, user_id, joined_at) VALUES (?, ?, ?)')
+      .bind(list.id, seed.guest.id, now - 2 * DAY_MS)
+      .run();
     const external = (id: string) => ({ externalId: id, externalUrl: `https://example.com/builds/${id}` });
     await writeBuilds(
       c,

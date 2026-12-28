@@ -520,7 +520,8 @@ export function revokeProjectAccessStatements(
 
 /**
  * Ends what a former member holds or handed out for an organization's projects and watchlists, so that none of it
- * works again if they rejoin. Their personal projects and other organizations are not touched.
+ * works again if they rejoin. That includes a seat in a single watchlist from before they became a member.
+ * Their personal projects and other organizations are not touched.
  */
 export function revokeMemberAccessStatements(
   db: D1Database,
@@ -554,6 +555,17 @@ export function revokeMemberAccessStatements(
            AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
       )
       .bind(orgId, userId, now, ...onlyIf.params),
+    db
+      .prepare(
+        `UPDATE watchlist_invites SET revoked_at = ?3
+         WHERE watchlist_id IN (SELECT id FROM watchlists WHERE org_id = ?1) AND created_by_user_id = ?2
+           AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
+      )
+      .bind(orgId, userId, now, ...onlyIf.params),
+    byMember(
+      `DELETE FROM watchlist_members
+       WHERE watchlist_id IN (SELECT id FROM watchlists WHERE org_id = ?1) AND user_id = ?2`,
+    ),
   ];
 }
 

@@ -5,7 +5,7 @@ import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import { relativeTime } from '../../lib/relativeTime';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
-import { actorName, targetName, type WatchFixState } from '../../lib/watch';
+import { actorName, buildName, targetName, type WatchFixState } from '../../lib/watch';
 import { Dialog } from '../Dialog';
 import { Button, buttonClass, Loading, Notice } from '../ui';
 import { BuildComparison } from './WatchBuildDiff';
@@ -122,7 +122,7 @@ export function WatchFixBar({
       <div className="min-w-0 space-y-1 text-xs text-slate-300">
         <p className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-slate-100">
           <Eye className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
-          <span className="wrap-anywhere">{t(BROKEN.has(state) ? 'watch.fix.heading' : 'watch.fix.headingWatched', { name: base.title })}</span>
+          <span className="wrap-anywhere">{t(BROKEN.has(state) ? 'watch.fix.heading' : 'watch.fix.headingWatched', { name: buildName(base, t, gameLocale) })}</span>
           <Link to="/watch/$listId" params={{ listId }} search={{}} className="wrap-anywhere text-xs font-semibold text-sky-300 underline">
             {details.watchlist.name}
           </Link>

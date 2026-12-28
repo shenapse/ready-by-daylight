@@ -24,13 +24,13 @@ A watchlist is either personal or owned by an organization.
 | Builds in all watchlists | 200 per owner | No limit |
 | Notification destinations | 2 | 5 |
 | Active API tokens | 5 | 10 |
-| Members | 12, including the owner | The organization's members |
+| Members | 12, including the owner | The organization's members, and up to 20 invited editors per watchlist |
 
 Watchlists that others share with you do not count towards your own limits.
 
 ## When builds are checked
 
-- **On saving.** A new build, or one whose loadout changed, is checked at once and shows its result. Changing only the title or note keeps the previous result.
+- **On saving.** A new build, or one whose loadout changed, is checked at once and shows its result. Changing only the title, the note or the names of players keeps the previous result.
 - **When the target changes.** Every publication, hotfix, settings change and moderation decision on the ruleset or event queues a check of all its watchlists.
 - **Every hour.** A sweep catches what no request triggers, such as an event that reached its end date.
 - **On request.** Any member can select **Check again now**.
@@ -77,24 +77,37 @@ A Discord message lists up to three violations per build and stops when it reach
 | **Owner** | The person who created a personal watchlist |
 | **Manager** | An owner or admin of the organization that owns the watchlist |
 | **Editor** | A teammate who joined a personal watchlist through an invite link, or any other member of the organization |
+| **Invited editor** | Somebody outside the organization who joined one of its watchlists through an invite link |
 
 | Action | Owner or manager | Editor |
 | :--- | :--- | :--- |
-| See builds, results, history, destinations and recent deliveries | Yes | Yes |
+| See builds, results and history | Yes | Yes |
+| See destinations and recent deliveries | Yes | Yes, except invited editors of an organization's watchlist |
 | Add, edit and delete builds | Yes | Yes |
 | Check again now | Yes | Yes |
 | Rename the watchlist, change what is notified | Yes | No |
 | Add, resume, test or remove a destination | Yes | No |
 | See, create or revoke API tokens and invite links | Yes | No |
 | Preview, publish or withdraw the gallery | Yes | No |
-| Remove a member | Owner | Only themselves, by leaving |
+| Remove a member of a personal watchlist, or an invited editor | Yes | Only themselves, by leaving |
 | Delete the watchlist | Yes | No |
 
-Webhook URLs are stored encrypted and shown masked to everyone. A signing secret, an API token and an invite link are each shown once, when they are created.
+Webhook URLs are stored encrypted and shown masked to everyone who can see them. A signing secret, an API token and an invite link are each shown once, when they are created.
 
-**Account requirements.** Owning a personal watchlist needs a Discord account with a verified email address that is at least 30 days old. Joining one as an editor needs 7 days. In an organization's watchlist, the requirements of your role in the organization apply. If an account stops meeting them, it can no longer add or change anything. Deleting the watchlist, removing a destination, revoking a token or an invite and withdrawing the gallery remain possible.
+**Account requirements.** Owning a personal watchlist needs a Discord account with a verified email address that is at least 30 days old. Joining one as an editor needs 7 days. In an organization's watchlist, the requirements of your role in the organization apply, and invited editors need the same 7 days. If an account stops meeting them, it can no longer add or change anything. Deleting the watchlist, removing a destination, revoking a token or an invite and withdrawing the gallery remain possible.
 
-**Personal teams.** The owner creates an invite link, which expires after 72 hours and admits as many people as there are free seats. The owner cannot leave, only delete the watchlist. Builds added by a member who leaves or is removed stay. An organization's watchlist has no invites: its members are the organization's members.
+**Personal teams.** The owner creates an invite link, which expires after 72 hours and admits as many people as there are free seats. The owner cannot leave, only delete the watchlist. Builds added by a member who leaves or is removed stay.
+
+**Organization watchlists.** Every member of the organization has access to all of its watchlists. Members and their roles are managed on the <a href="/organizer">Organizers</a> page, for the whole organization.
+
+To let somebody else help with one watchlist, an owner or admin of the organization creates an invite link on its **Team** tab. The link expires after 72 hours. Whoever joins:
+
+- can open this watchlist, edit its builds and check them again,
+- does not become a member of the organization, and gets no access to its other watchlists, rulesets, events or projects,
+- does not see the organization's members, notification destinations or API tokens, and
+- cannot preview, publish or withdraw the gallery.
+
+An owner or admin can remove an invited editor on the same tab at any time. This also revokes all open invite links of the watchlist, so that nobody returns with an old one. A link stops working when the person who created it can no longer manage the watchlist. Nobody can join or edit while the organization is suspended. An invited editor who later becomes a member has access as a member, and loses it entirely when removed from the organization.
 
 **API tokens.** A token works for one watchlist, for at most 90 days, and can either read or also sync builds. It depends on the person who created it. It stops working when that person can no longer manage the watchlist or is suspended, and it is deleted with their account.
 
@@ -136,6 +149,8 @@ Every build has a revision number that grows with each change. An edit or a dele
 - **Keep editing** leaves both versions as they are.
 - **Load their version** discards your changes.
 - **Save mine over theirs** stores your version as the next revision.
+
+The title and the Survivors' nicknames can be changed on the build's card, without opening the Crafter. Select the pencil, or the name itself. Enter saves all of them as one revision, and Escape cancels. An empty field removes the name. If somebody else saved first, the card shows their version with what you typed, and saving again changes only those names. If the build is in the public gallery, visitors keep seeing the earlier version until a manager publishes again.
 
 **History** keeps the last 20 revisions of each build with who made them: a member, or an API token by its name. The history of a deleted build is kept as well.
 

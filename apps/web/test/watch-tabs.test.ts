@@ -82,11 +82,10 @@ describe('the Builds tab', () => {
     expect(headings(render(BUILDS, true), 'h2')).toEqual(['Against The Nurse(1)']);
   });
 
-  it('opens all the reasons with the filter, and on demand otherwise', () => {
-    expect(render()).toContain('aria-expanded="false"');
-    expect(count(render(), '<ul id=')).toBe(0);
-    const open = render(BUILDS, true).match(/<ul id=.*?<\/ul>/s)![0];
-    for (const { message } of violations) expect(open).toContain(message);
+  it('shows all the reasons, with the filter and without', () => {
+    for (const violationsOnly of [false, true]) {
+      for (const { message } of violations) expect(render(BUILDS, violationsOnly)).toContain(`<li class="wrap-anywhere"><span>${message}</span>`);
+    }
   });
 
   it('offers a fix only to those who can make one', () => {
@@ -113,7 +112,7 @@ describe('the rules that explain a result', () => {
 describe('a candidate for the gallery', () => {
   const build = watched('Now', solo('the_trapper'));
   const published = { ...build, ...invalid, buildId: 'Now', title: 'Before', build: solo('the_nurse'), description: null } as unknown as WatchGallerySheet;
-  const candidate: GalleryCandidate = { build, published, state: 'changed', canTakeCurrent: true, isLive: true };
+  const candidate: GalleryCandidate = { build, published, state: 'changed', defaultRevision: 1, canTakeCurrent: true, isLive: true };
   const render = (update: boolean, description = '', of = candidate) =>
     page(
       createElement(GalleryCandidateCard, {
@@ -135,8 +134,8 @@ describe('a candidate for the gallery', () => {
     }
   });
 
-  it('opens the reasons of either copy, whichever is in view', () => {
-    for (const update of [false, true]) expect(count(render(update), 'aria-expanded="false"')).toBe(1);
+  it('shows the reasons of either copy, whichever is in view', () => {
+    for (const update of [false, true]) expect(count(render(update), '<li class="wrap-anywhere"><span>Reason 1')).toBe(1);
   });
 
   it('does not call the copy of a withdrawn gallery valid once the rules moved on, but keeps its violations', () => {

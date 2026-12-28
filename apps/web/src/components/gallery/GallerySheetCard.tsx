@@ -1,35 +1,26 @@
 import React, { memo, useMemo } from 'react';
 import type { BuildViolation } from '@rbd/core';
-import { AlertTriangle, CheckCircle2, CircleDashed, Download, Wrench } from 'lucide-react';
+import { CircleDashed, Download, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import { playerCount } from '../../lib/gallery';
 import type { EntityView } from '../../lib/entityView';
 import type { PublicGallerySheet } from '../../lib/types';
 import { explainViolations, type WatchRules } from '../../lib/useWatchRules';
+import { buildName } from '../../lib/watch';
 import { BuildOverview } from '../BuildOverview';
 import { Button, buttonClass, StateText } from '../ui';
 import { ViolationList } from '../ViolationList';
-import { RelativeTime } from '../watch/WatchStatus';
+import { BuildStateText, RelativeTime } from '../watch/WatchStatus';
 
 function State({ sheet }: { sheet: PublicGallerySheet }): React.JSX.Element {
   const { t } = useI18n();
-  switch (sheet.status) {
-    case 'valid':
-      return (
-        <StateText tone="good" icon={CheckCircle2}>
-          {t('gallery.sheet.valid')}
-        </StateText>
-      );
-    case 'invalid':
-      return (
-        <StateText tone="bad" icon={AlertTriangle}>
-          {t('gallery.sheet.invalid', { count: sheet.violationCount })}
-        </StateText>
-      );
-    case 'checking':
-      return <StateText icon={CircleDashed}>{t('gallery.sheet.checking')}</StateText>;
-  }
+  // Only here can a result be of an earlier version. Otherwise the words are those of Build Watch.
+  return sheet.status === 'checking' ? (
+    <StateText icon={CircleDashed}>{t('gallery.sheet.checking')}</StateText>
+  ) : (
+    <BuildStateText status={sheet.status} count={sheet.violationCount} />
+  );
 }
 
 /** One published build. Everything on it comes from the public answer. Memoized, because a gallery can have hundreds. */
@@ -57,17 +48,18 @@ export const GallerySheetCard = memo(function GallerySheetCard({
   const { gameLocale } = useApp();
   const violations = useMemo(() => explainViolations(sheet, rules, gameLocale), [sheet, rules, gameLocale]);
 
+  const name = buildName(sheet, t, gameLocale);
   const details = [sheet.description && t('gallery.sheet.description'), sheet.dates && t('gallery.sheet.dates')].filter(Boolean);
 
   return (
     <article data-players={playerCount(sheet.build)} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5">
       <div className="flex flex-wrap items-center gap-x-3">
-        <Heading className="wrap-anywhere min-w-0 text-sm font-bold text-slate-100">{sheet.title}</Heading>
+        <Heading className={sheet.title ? 'wrap-anywhere min-w-0 text-sm font-bold text-slate-100' : 'sr-only'}>{name}</Heading>
         <State sheet={sheet} />
       </div>
 
       <BuildOverview
-        title={sheet.title}
+        title={name}
         build={sheet.build}
         violations={violations}
         view={view}

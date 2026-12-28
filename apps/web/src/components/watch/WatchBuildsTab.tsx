@@ -7,7 +7,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { CheckCircle2, FileImage, Upload, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { addWatchBuilds, buildToReconcile, deleteWatchBuild } from '../../lib/api';
-import { countSheets, galleryDeletionNotes, groupSheets, headingBlocks, takeGroups } from '../../lib/gallery';
+import { countSheets, galleryCandidates, galleryDeletionNotes, groupSheets, headingBlocks, type SheetState, takeGroups } from '../../lib/gallery';
 import { buildBalancingContext, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
@@ -15,7 +15,7 @@ import { useAction } from '../../lib/useAction';
 import { useFileDrop } from '../../lib/useFileDrop';
 import { FIRST_ENTRIES, useGradual } from '../../lib/useGradual';
 import { useWatchRules, type WatchRules } from '../../lib/useWatchRules';
-import { readSheets, type SheetImport, suggestBuildTitle, targetName } from '../../lib/watch';
+import { buildName, readSheets, type SheetImport, suggestBuildTitle, targetName } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
 import { DropOverlay } from '../DropOverlay';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
@@ -83,7 +83,7 @@ export function WatchBuildsTab({
 
   const remove = async (build: WatchBuild) => {
     const confirmed = await confirm({
-      title: t('watch.build.deleteConfirm', { name: build.title }),
+      title: t('watch.build.deleteConfirm', { name: buildName(build, t, gameLocale) }),
       body: [
         t('watch.build.deleteNote'),
         ...galleryDeletionNotes(details, build.id).map((key) => t(key)),
@@ -130,6 +130,10 @@ export function WatchBuildsTab({
   };
 
   const shown = useMemo(() => (violationsOnly ? builds.filter(({ status }) => status === 'invalid') : builds), [builds, violationsOnly]);
+  const sheets = useMemo(
+    () => new Map(galleryCandidates(details).flatMap(({ build, state, isLive }) => (isLive ? [[build.id, state] as const] : []))),
+    [details],
+  );
   const importButton = (
     <Button tone="info" icon={Upload} busy={busy === 'import'} disabled={!canAdd} onClick={() => input.current?.click()}>
       {t(builds.length === 0 ? 'watch.import.choose' : 'watch.import.action')}
@@ -218,7 +222,7 @@ export function WatchBuildsTab({
       )}
       {shown.length > 0 && (
         <BuildList
-          // Another filter starts anew: at the first page, and with the reasons open or closed.
+          // Another filter starts anew at the first page.
           key={String(violationsOnly)}
           listId={watchlist.id}
           builds={builds}
@@ -227,7 +231,8 @@ export function WatchBuildsTab({
           rules={rules}
           canEdit={canEdit}
           busy={busy !== null}
-          reasonsOpen={violationsOnly}
+          sheets={sheets}
+          onReload={onReload}
           onHistory={setHistory}
           onDownload={download}
           onDelete={(build) => void remove(build)}
@@ -249,7 +254,8 @@ function BuildList({
   rules,
   canEdit,
   busy,
-  reasonsOpen,
+  sheets,
+  onReload,
   onHistory,
   onDownload,
   onDelete,
@@ -262,7 +268,9 @@ function BuildList({
   rules: WatchRules | null;
   canEdit: boolean;
   busy: boolean;
-  reasonsOpen: boolean;
+  /** The builds in the public gallery, and whether visitors see them as they are now. */
+  sheets: ReadonlyMap<string, SheetState>;
+  onReload: () => Promise<void>;
   onHistory: (build: WatchBuild) => void;
   onDownload: (build: WatchBuild) => void;
   onDelete: (build: WatchBuild) => void;
@@ -271,7 +279,7 @@ function BuildList({
   const { gameLocale } = useApp();
   const [minimum, setMinimum] = useState(PAGE_SIZE);
   const list = useRef<HTMLDivElement>(null);
-  const groups = useMemo(() => groupSheets(shown, 'killer', gameLocale), [shown, gameLocale]);
+  const groups = useMemo(() => groupSheets(shown, gameLocale), [shown, gameLocale]);
   const page = takeGroups(groups, minimum);
   const pageSize = page.reduce((sum, { sections }) => sum + countSheets(sections), 0);
 
@@ -292,7 +300,8 @@ function BuildList({
       rules={rules}
       canEdit={canEdit}
       busy={busy}
-      reasonsOpen={reasonsOpen}
+      sheet={sheets.get(build.id)}
+      onReload={onReload}
       {...place}
       onHistory={() => onHistory(build)}
       onDownload={() => onDownload(build)}

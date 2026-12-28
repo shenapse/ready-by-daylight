@@ -37,6 +37,8 @@ const TABS = [
   { id: 'api', icon: KeyRound },
 ] as const;
 type WatchTab = (typeof TABS)[number]['id'];
+/** How an organization is notified and which services sync its list is not shown to its guests. */
+const GUEST_TABS: readonly WatchTab[] = ['builds', 'gallery', 'team'];
 
 export interface WatchlistSearch {
   tab?: WatchTab;
@@ -67,7 +69,7 @@ export function WatchlistPage(): React.JSX.Element {
 function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   const { t } = useI18n();
   const { auth, setCraftTarget, showToast } = useApp();
-  const { tab = 'builds', filter }: WatchlistSearch = useSearch({ strict: false });
+  const { tab: wantedTab = 'builds', filter }: WatchlistSearch = useSearch({ strict: false });
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -123,9 +125,10 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   }
 
   const { watchlist, target, webhooks, builds, members } = details;
-  const { org } = watchlist;
+  const { org, isGuest } = watchlist;
+  const tab = isGuest && !GUEST_TABS.includes(wantedTab) ? 'builds' : wantedTab;
   const isOwner = watchlist.role === 'owner';
-  const suspended = org !== null && Boolean(auth.memberships.find(({ orgSlug }) => orgSlug === org.slug)?.suspendedAt);
+  const suspended = org?.isSuspended ?? false;
   const unmet = unmetForWatch(auth, watchlist.canManage ? 'manage' : 'edit', org?.slug);
   // An owner whose requirements lapse may still meet the lower ones for editing builds.
   const canEdit = !suspended && unmetForWatch(auth, 'edit', org?.slug) === null;
@@ -185,7 +188,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
           { key: 'rename', label: t('watch.rename'), icon: Pencil, disabled: !canManage, onSelect: () => setRenaming(true) },
           { key: 'delete', label: t('watch.delete'), icon: Trash2, danger: true, onSelect: () => void remove() },
         ]
-      : org
+      : org && !isGuest
         ? []
         : [{ key: 'leave', label: t('watch.team.leave'), icon: LogOut, danger: true, onSelect: () => void leave() }]),
   ];
@@ -218,7 +221,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
             </p>
             <div className="flex flex-wrap gap-1.5">
               <WatchStateBadge list={watchlist} />
-              {!org && !isOwner && <Badge>{t('watch.shared')}</Badge>}
+              {(isGuest || (!org && !isOwner)) && <Badge>{t('watch.shared')}</Badge>}
               {watchState(watchlist) !== 'pings_only' && (
                 <Badge>
                   <BellRing className="h-3 w-3" aria-hidden="true" />
@@ -273,7 +276,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
             </div>
           </Notice>
         )
-      ) : webhooks.length === 0 && target.available ? (
+      ) : webhooks.length === 0 && target.available && !isGuest ? (
         tab !== 'notifications' && (
           <Notice>
             <p>{t('watch.nudge.noWebhook')}</p>
@@ -294,7 +297,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
       )}
 
       <div role="tablist" aria-label={watchlist.name} className="flex gap-1 overflow-x-auto pb-1 sm:gap-1.5">
-        {TABS.map(({ id, icon: Icon }) => (
+        {TABS.filter(({ id }) => !isGuest || GUEST_TABS.includes(id)).map(({ id, icon: Icon }) => (
           <button
             key={id}
             type="button"

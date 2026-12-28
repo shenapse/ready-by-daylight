@@ -84,12 +84,14 @@ describe('the slots', () => {
     expect(render({ mode: 'solo_survivor', againstKillerSlug: null, survivor: alone })).not.toContain(number);
   });
 
-  it('have one row per player, by name or by number', () => {
+  it('have one row per player, by name or, for screen readers only, by number', () => {
     const html = render(team());
     expect(count(html, 'class="build-player"')).toBe(4);
     expect(html).toContain('>Ada<');
     expect(html).not.toContain(text('crafter.survivor.heading', { index: 1 }));
-    for (const index of [2, 3, 4]) expect(html).toContain(text('crafter.survivor.heading', { index }));
+    for (const index of [2, 3, 4]) expect(html).toContain(`<span class="sr-only">${text('crafter.survivor.heading', { index })}</span>`);
+    // Nothing takes room for a name that is not there.
+    expect(count(html, 'build-player-name')).toBe(1);
   });
 
   it('are buttons with a name where icons stand alone', () => {
@@ -232,6 +234,49 @@ describe('violations', () => {
   });
 });
 
+describe('a card in Watch', () => {
+  const none = () => undefined;
+  const card = (more: Partial<WatchBuild>, props: object = {}) =>
+    page(
+      createElement(WatchBuildCard, {
+        listId: 'l',
+        build: {
+          id: 'x', title: 'T', build: team(), status: 'valid', violationCount: 0, violations: [],
+          externalId: null, externalUrl: null, updatedBy: null, updatedAt: 0, revision: 1, ...more,
+        } as unknown as WatchBuild,
+        target: {} as WatchlistDetails['target'],
+        rules: null, canEdit: true, onReload: async () => undefined, onHistory: none, onDownload: none, onDelete: none, ...props,
+      }),
+    );
+
+  it('says how the build is, and shows the reasons without a click', () => {
+    const broken = card({ status: 'invalid', violationCount: 1, violations: [violation(perk(0, 0))] });
+    expect(broken).toContain(text('watch.build.violations', { count: 1 }));
+    // Once at the slot, and once in the list.
+    expect(count(broken, 'Not allowed here')).toBe(2);
+    expect(card({})).toContain(text('watch.build.valid'));
+    expect(card({ status: 'unchecked' })).toContain(text('watch.build.unchecked'));
+  });
+
+  it('has no visible stand-in for a title, only a name for screen readers', () => {
+    expect(card({})).toMatch(/<h2 class="wrap-anywhere/);
+    expect(card({ title: '' })).toMatch(/<h2 class="sr-only">.*?The Nurse.*?<\/h2>/);
+  });
+
+  it('offers to edit names only where that lasts', () => {
+    const edit = text('watch.names.edit');
+    expect(card({})).toContain(edit);
+    expect(card({ externalId: 'a' })).not.toContain(edit);
+    expect(card({}, { canEdit: false })).not.toContain(edit);
+  });
+
+  it('says that visitors still see an earlier version', () => {
+    const changed = text('watch.gallery.sheet.changed');
+    expect(card({}, { sheet: 'changed' })).toContain(changed);
+    expect(card({}, { sheet: 'published' })).not.toContain(changed);
+  });
+});
+
 describe('Watch and Gallery', () => {
   it('show the same build the same way', () => {
     const build = team();
@@ -245,7 +290,7 @@ describe('Watch and Gallery', () => {
       externalId: null, externalUrl: null, updatedBy: null, updatedAt: 0, revision: 1,
     } as unknown as WatchBuild;
     expect(
-      page(createElement(WatchBuildCard, { listId: 'l', build: watched, target: {} as WatchlistDetails['target'], rules: null, canEdit: true, onHistory: none, onDownload: none, onDelete: none })),
+      page(createElement(WatchBuildCard, { listId: 'l', build: watched, target: {} as WatchlistDetails['target'], rules: null, canEdit: false, onReload: async () => undefined, onHistory: none, onDownload: none, onDelete: none })),
     ).toContain(body);
   });
 });

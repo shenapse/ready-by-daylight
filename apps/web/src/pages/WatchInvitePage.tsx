@@ -24,7 +24,7 @@ export function inviteOutcome(error: unknown): InviteOutcome | null {
   return error.status === 404 || error.code === 'invite_unavailable' ? { kind: 'gone' } : null;
 }
 
-/** Joins a personal watchlist. The page names the list and who invited, before logging in too. */
+/** Joins one watchlist, of a person or an organization. The page names the list and who invited, before logging in too. */
 export function WatchInvitePage(): React.JSX.Element {
   const { t, locale } = useI18n();
   const { token = '' } = useParams({ strict: false });
@@ -117,7 +117,9 @@ export function WatchInvitePage(): React.JSX.Element {
             </p>
           </div>
         )}
-        <p className="rounded-xl border border-slate-800 bg-[#0b0f19] p-4 text-xs leading-relaxed text-slate-300">{t('watch.invite.about')}</p>
+        <p className="rounded-xl border border-slate-800 bg-[#0b0f19] p-4 text-xs leading-relaxed text-slate-300">
+          {preview?.org ? t('watch.invite.aboutOrg', { org: preview.org.name }) : t('watch.invite.about')}
+        </p>
         {!auth.authenticated ? (
           <LoginPrompt message={t('watch.invite.loginFirst')} />
         ) : (

@@ -54,7 +54,7 @@ function diffRows(t: Translate, diff: BuildDiff, title?: { before: string; after
   const none = t('common.none');
   const change = diff.mode && describeModeChange(t, diff.mode.before, diff.mode.after);
   return [
-    ...(title ? [{ key: 'title', label: t('watch.build.title'), ...title }] : []),
+    ...(title ? [{ key: 'title', label: t('watch.build.title'), before: title.before || none, after: title.after || none }] : []),
     ...(change
       ? [
           {

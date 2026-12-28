@@ -90,7 +90,6 @@ const SETTINGS = {
   discordUrl: null,
   showPlayerNames: false,
   showDates: false,
-  defaultGroup: 'side',
   violationDisplay: 'warn',
 };
 
@@ -236,6 +235,17 @@ describe('publishing', () => {
     expect(withoutIds(shown)).toEqual(withoutIds(preview));
   });
 
+  it('takes settings that still have a grouping, and forgets it', async () => {
+    const build = await addBuild('Runner', solo('lithe'));
+    const old = { ...SETTINGS, defaultGroup: 'side' };
+    const { gallery } = await put({ sheets: [sheetOf(build)] });
+    sqlite.prepare('UPDATE watch_galleries SET settings_json = ?').run(JSON.stringify(old));
+    expect((await view(gallery.id)).gallery).not.toHaveProperty('defaultGroup');
+    const loaded = (await player.get(`${LISTS}/${list}`)).gallery;
+    const again = await put({ sheets: [sheetOf(build)], settings: { ...loaded.settings, defaultGroup: 'side' }, expectedRevision: loaded.revision });
+    expect(again.gallery.settings).toEqual(SETTINGS);
+  });
+
   it('refuses unsafe links and images', async () => {
     const sheets = [sheetOf(await addBuild('Runner', solo('dead_hard')))];
     for (const settings of [
@@ -285,6 +295,40 @@ describe('publishing', () => {
     expect((await view(gallery.id)).sheets).toHaveLength(1);
     sqlite.prepare("UPDATE organizations SET suspended_at = 1 WHERE slug = 'night-league'").run();
     await view(gallery.id, 404);
+  });
+
+  it('names its watchlist to those who may manage it, and to nobody else', async () => {
+    const watchlistOf = async (client: Client, id: string) => (await client.get(`/api/watch/galleries/${id}`)).watchlistId;
+    const build = await addBuild('Runner', solo('lithe'));
+    const { inviteToken } = await player.post(`${LISTS}/${list}/invites`, {}, 201);
+    const editor = await login('editor');
+    await editor.post(`/api/watch/invites/${inviteToken}/accept`);
+    const { gallery } = await put({ sheets: [sheetOf(build)] });
+    expect(await watchlistOf(player, gallery.id)).toBe(list);
+    // No difference between a gallery of others and none at all.
+    for (const client of [editor, organizer]) expect(await watchlistOf(client, gallery.id)).toBeNull();
+    expect(await watchlistOf(player, 'missing')).toBeNull();
+    await visitor.get(`/api/watch/galleries/${gallery.id}`, 401);
+
+    const own = (await organizer.post(LISTS, { name: 'Org', orgSlug: 'night-league', target: RULESET }, 201)).watchlist.id;
+    const { builds } = await organizer.post(`${LISTS}/${own}/builds`, { title: 'Nurse', build: killer }, 201);
+    const publication = { expectedRevision: 0, settings: SETTINGS, sheets: [sheetOf(builds[0])] };
+    const shared = (await organizer.put(`${LISTS}/${own}/gallery`, publication)).gallery.id;
+    // Somebody from outside the organization who edits this one list.
+    const guest = await organizer.post(`${LISTS}/${own}/invites`, {}, 201);
+    await editor.post(`/api/watch/invites/${guest.inviteToken}/accept`);
+    expect((await editor.get(`${LISTS}/${own}`)).watchlist.canManage).toBe(false);
+    expect(await watchlistOf(organizer, shared)).toBe(own);
+    for (const client of [editor, player]) expect(await watchlistOf(client, shared)).toBeNull();
+    // Members of the organization who only edit do not manage it either.
+    const addMember = (role: string) =>
+      sqlite
+        .prepare("INSERT OR REPLACE INTO org_members (org_id, user_id, role, joined_at) SELECT id, ?, ?, 0 FROM organizations WHERE slug = 'night-league'")
+        .run(player.userId, role);
+    addMember('editor');
+    expect(await watchlistOf(player, shared)).toBeNull();
+    addMember('admin');
+    expect(await watchlistOf(player, shared)).toBe(own);
   });
 
   it('publishes an unlisted ruleset, and tells the manager that it is one', async () => {

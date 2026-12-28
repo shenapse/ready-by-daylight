@@ -293,10 +293,10 @@
     scroll-margin-top: 9.5rem;
   }
 
-  /* Wide enough for the names of a team beside their slots. */
+  /* Wide enough for all slots of a Survivor in one row at full size, and twice in the width of the page. */
   .gallery-sheets-survivor,
   .gallery-sheets-full_squad {
-    --sheet-width: 37rem;
+    --sheet-width: 33rem;
   }
 
   /* Builds that are the only one for their Killer. Two at most next to each other, and each of its own height. */
@@ -307,11 +307,6 @@
 
   .gallery-violations {
     grid-column: 1 / -1;
-  }
-
-  /* The panel around them in Build Watch takes some of the room for two next to each other. */
-  .gallery-candidates .gallery-sheets-survivor {
-    --sheet-width: 35.75rem;
   }
 
   .build-overview {
@@ -340,23 +335,33 @@
   }
 
   .build-player {
+    position: relative;
     display: grid;
     gap: 0.25rem;
     min-width: 0;
   }
 
-  .build-slots,
-  .build-slots > ul {
+  /*
+   * Names stand above the slots, so that no name takes room from them and the perks of a team form
+   * columns. The equipment is a square beside the perks, a row where there is room, and below them on phones.
+   */
+  .build-slots {
+    --build-equipment: 2.25rem;
+    /* Between the perks, around the 1px divider, and the square itself. */
+    --build-slot: min(4.5rem, calc((100cqi - 2rem - 1px - 2 * var(--build-equipment)) / 4));
     display: flex;
     align-items: center;
-    gap: 0.25rem;
-  }
 
-  .build-slots {
-    /* Four perks and four pieces of equipment at 3/4 of the size, with their gaps and the 1px divider. */
-    --build-slot: min(3rem, calc((100cqi - 2.75rem - 1px) / 7));
+    > ul {
+      display: grid;
+      flex: none;
+      grid-template-columns: repeat(4, auto);
+      align-items: center;
+      gap: 0.25rem;
+    }
 
     > ul + ul {
+      grid-template-columns: repeat(2, auto);
       margin-left: 0.25rem;
       border-left: 1px solid var(--color-slate-700);
       padding-left: 0.5rem;
@@ -364,7 +369,8 @@
   }
 
   .build-slots-detailed {
-    --build-slot: 2.5rem;
+    --build-slot: 3rem;
+    --build-equipment: 2rem;
     display: grid;
     gap: 0.5rem;
 
@@ -380,32 +386,34 @@
   }
 
   .build-slot-equipment {
-    width: calc(var(--build-slot) * 0.75);
-    height: calc(var(--build-slot) * 0.75);
+    width: var(--build-equipment);
+    height: var(--build-equipment);
   }
 
   /* Killers have no item. Next to Survivors, their add-ons and offering keep the same columns. */
   .build-player:not(:only-child) .build-slots > .build-equipment-killer::before {
-    width: calc(var(--build-slot) * 0.75);
+    width: var(--build-equipment);
     content: '';
   }
 
-  /* One row would make the icons too small: the equipment goes below the perks. */
-  @container (width < 18rem) {
+  @container (width < 22rem) {
+    /* Tells whose equipment it is, now that it stands between two rows of perks. */
+    .build-players {
+      gap: 0.75rem;
+    }
+
     .build-slots {
-      --build-slot: min(3rem, calc((100cqi - 1.25rem) / 4));
+      --build-slot: min(4.5rem, calc((100cqi - 1rem) / 4));
       flex-direction: column;
       align-items: flex-start;
+      gap: 0.25rem;
 
       > ul + ul {
+        grid-template-columns: repeat(4, auto);
         margin-left: 0;
         border-left: 0;
         padding-left: 0;
       }
-    }
-
-    .build-player .build-slots > .build-equipment-killer::before {
-      display: none;
     }
   }
 
@@ -415,16 +423,28 @@
     }
   }
 
-  @container (width >= 34rem) {
-    .build-player:has(> .build-player-name) {
-      grid-template-columns: 7rem minmax(0, 1fr);
-      align-items: center;
-      column-gap: 0.75rem;
+  @container (width >= 30.75rem) {
+    .build-slots {
+      --build-equipment: 2.5rem;
+      --build-slot: 4.5rem;
+
+      > ul + ul {
+        grid-template-columns: repeat(4, auto);
+      }
+    }
+
+    /* Empty slots are left out between names, but the others keep their column. */
+    .build-slots-detailed > ul {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+
+      > li {
+        grid-column: var(--slot-column);
+      }
     }
   }
 
   /* A single row leaves room for the Killer beside it. */
-  @container (width >= 34rem) {
+  @container (width >= 43.5rem) {
     .build-overview-body:not(:has(.build-player-name, .build-slots-detailed)) {
       flex-direction: row;
       align-items: center;
