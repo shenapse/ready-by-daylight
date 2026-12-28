@@ -53,23 +53,35 @@ const PORTRAIT_SIZE = 100;
 const NICKNAME_INSET_X = 20;
 const NICKNAME_GAP = 4;
 
-const KILLER_PERK_CENTERS_X = [274, 442, 610, 778];
-const SURVIVOR_PERK_CENTERS_X = [152, 338, 524, 710];
+/** The widest that a name below a perk or below other equipment gets, if its neighbors leave that much. */
 const PERK_COLUMN_WIDTH = 168;
-/** Tip to tip, at 100 %. The largest allowed scale still fits the column. */
-const PERK_DIAGONAL = 144;
-const KILLER_DIVIDER_X = 876;
-const SURVIVOR_DIVIDER_X = 827;
-
-const ITEM_CENTER_X = 920;
-const SURVIVOR_ADDON_CENTERS_X = [1057, 1194];
-const SURVIVOR_OFFERING_CENTER_X = 1331;
-const KILLER_ADDON_CENTERS_X = [1000, 1150];
-const KILLER_OFFERING_CENTER_X = 1300;
 const EQUIPMENT_COLUMN_WIDTH = 126;
-const ITEM_SIZE = 92;
-const ADDON_SIZE = 84;
-const OFFERING_SIZE = 104;
+/** Kept free between the names of two neighbors. */
+const LABEL_SPACING = 8;
+/** Tip to tip, at 100 %. */
+const PERK_DIAGONAL = 164;
+const ITEM_SIZE = 105;
+/** Of an item: smaller than it, because the item leads and its add-ons follow. */
+const ADDON_SIZE = 96;
+/** Of a power: its two add-ons are peers and all there is to it, so they are larger than an item. */
+const POWER_ADDON_SIZE = 134;
+const OFFERING_SIZE = 118;
+
+/** Between two perks. */
+const PERK_GAP = 22;
+/** At each side of a line between the perks, the item or power with its add-ons, and the offering. */
+const GROUP_GAP = 31;
+/** From an item to its first add-on: always more than between the add-ons, which stay close. */
+const ITEM_ADDON_GAP = 29;
+const ADDON_GAP = 12;
+/** Between the add-ons of a power: about as far apart as perks. */
+const POWER_ADDON_GAP = 20;
+
+/** Where the first perk starts, at its left tip: in a row of its own, and after the Killer's shield. */
+const ROW_START_X = 80;
+const SHIELD_ROW_START_X = 186;
+/** Left free at the end of a row. */
+const ROW_END_INSET = 22;
 
 /**
  * Relative to the perks. Their diamond fills less of its box than the other icons do, so these
@@ -78,35 +90,67 @@ const OFFERING_SIZE = 104;
 export const SLOT_SIZE_RATIOS = {
   item: ITEM_SIZE / PERK_DIAGONAL,
   addon: ADDON_SIZE / PERK_DIAGONAL,
+  powerAddon: POWER_ADDON_SIZE / PERK_DIAGONAL,
   offering: OFFERING_SIZE / PERK_DIAGONAL,
 } as const;
 
-/** The room from one icon to the next, or to the divider, whose size is 0. */
-const gapRatio = (from: number, fromSize: number, to: number, toSize: number): number =>
-  (to - toSize / 2 - (from + fromSize / 2)) / PERK_DIAGONAL;
-
 /**
  * The room between the icons of a row, relative to the perks as well. Build Watch and Build Gallery
- * spread their rows up to this. The two sides differ, because the Killer's row starts with a portrait.
+ * spread their rows up to this.
  */
 export const SLOT_GAP_RATIOS = {
-  killer: {
-    perk: gapRatio(KILLER_PERK_CENTERS_X[0]!, PERK_DIAGONAL, KILLER_PERK_CENTERS_X[1]!, PERK_DIAGONAL),
-    beforeDivider: gapRatio(KILLER_PERK_CENTERS_X[3]!, PERK_DIAGONAL, KILLER_DIVIDER_X, 0),
-    afterDivider: gapRatio(KILLER_DIVIDER_X, 0, KILLER_ADDON_CENTERS_X[0]!, ADDON_SIZE),
-    addon: gapRatio(KILLER_ADDON_CENTERS_X[0]!, ADDON_SIZE, KILLER_ADDON_CENTERS_X[1]!, ADDON_SIZE),
-    offering: gapRatio(KILLER_ADDON_CENTERS_X[1]!, ADDON_SIZE, KILLER_OFFERING_CENTER_X, OFFERING_SIZE),
-  },
-  survivor: {
-    perk: gapRatio(SURVIVOR_PERK_CENTERS_X[0]!, PERK_DIAGONAL, SURVIVOR_PERK_CENTERS_X[1]!, PERK_DIAGONAL),
-    beforeDivider: gapRatio(SURVIVOR_PERK_CENTERS_X[3]!, PERK_DIAGONAL, SURVIVOR_DIVIDER_X, 0),
-    afterDivider: gapRatio(SURVIVOR_DIVIDER_X, 0, ITEM_CENTER_X, ITEM_SIZE),
-    /** Between the item and the first add-on. */
-    item: gapRatio(ITEM_CENTER_X, ITEM_SIZE, SURVIVOR_ADDON_CENTERS_X[0]!, ADDON_SIZE),
-    addon: gapRatio(SURVIVOR_ADDON_CENTERS_X[0]!, ADDON_SIZE, SURVIVOR_ADDON_CENTERS_X[1]!, ADDON_SIZE),
-    offering: gapRatio(SURVIVOR_ADDON_CENTERS_X[1]!, ADDON_SIZE, SURVIVOR_OFFERING_CENTER_X, OFFERING_SIZE),
-  },
+  perk: PERK_GAP / PERK_DIAGONAL,
+  group: GROUP_GAP / PERK_DIAGONAL,
+  itemAddon: ITEM_ADDON_GAP / PERK_DIAGONAL,
+  addon: ADDON_GAP / PERK_DIAGONAL,
+  powerAddon: POWER_ADDON_GAP / PERK_DIAGONAL,
 } as const;
+
+interface RowPlaces {
+  perkCenters: number[];
+  dividerX: number;
+  itemCenter?: number;
+  addonSize: number;
+  addonCenters: number[];
+  offeringDividerX: number;
+  offeringCenter: number;
+  endX: number;
+}
+
+/**
+ * Where the icons of a row stand, from the left tip of the first perk. With `maxEndX`, all gaps
+ * shrink alike until the row ends there: the Killer's shield takes room that the row was drawn for.
+ */
+function placeRowSlots(role: 'killer' | 'survivor', startX: number, maxEndX = Infinity): RowPlaces {
+  const isKiller = role === 'killer';
+  const addonSize = isKiller ? POWER_ADDON_SIZE : ADDON_SIZE;
+  const icons = 4 * PERK_DIAGONAL + (isKiller ? 0 : ITEM_SIZE) + 2 * addonSize + OFFERING_SIZE;
+  const gaps = 3 * PERK_GAP + 4 * GROUP_GAP + (isKiller ? POWER_ADDON_GAP : ITEM_ADDON_GAP + ADDON_GAP);
+  const fit = Math.min(1, (maxEndX - startX - icons) / gaps);
+  let x = startX;
+  /** The center of the next icon, after this much room. */
+  const next = (gap: number, size: number): number => {
+    x += gap * fit + size;
+    return x - size / 2;
+  };
+  const line = (): number => {
+    x += GROUP_GAP * fit;
+    return x;
+  };
+  const perkCenters = [0, 1, 2, 3].map((i) => next(i === 0 ? 0 : PERK_GAP, PERK_DIAGONAL));
+  const dividerX = line();
+  const itemCenter = isKiller ? undefined : next(GROUP_GAP, ITEM_SIZE);
+  const addonCenters = [
+    next(isKiller ? GROUP_GAP : ITEM_ADDON_GAP, addonSize),
+    next(isKiller ? POWER_ADDON_GAP : ADDON_GAP, addonSize),
+  ];
+  const offeringDividerX = line();
+  const offeringCenter = next(GROUP_GAP, OFFERING_SIZE);
+  return { perkCenters, dividerX, itemCenter, addonSize, addonCenters, offeringDividerX, offeringCenter, endX: x };
+}
+
+/** A Killer's row without the shield is as wide as its icons need, and so narrower than the others. */
+const KILLER_ROW_WIDTH = placeRowSlots('killer', ROW_START_X).endX + ROW_END_INSET - MARGIN_X;
 
 const LABEL_GAP = 6;
 const LABEL_MAX_LINES = 3;
@@ -116,8 +160,6 @@ const LABEL_MAX_LINES = 3;
  * so that the rows keep their size.
  */
 const LORE_COLUMN_WIDTH = { solo: 260, squad: 340 } as const;
-/** The shield at the start of the Killer row, left out when the portrait is beside it. */
-const KILLER_PORTRAIT_SPACE = KILLER_PERK_CENTERS_X[0]! - SURVIVOR_PERK_CENTERS_X[0]!;
 /** A single row is centered in a band this high, where the upper body of the Killer fits. */
 const LORE_SOLO_BAND_HEIGHT = 300;
 
@@ -140,7 +182,8 @@ export interface BuildSheetDisplayOptions {
 export const SHEET_DISPLAY_RANGES = {
   nameFontSize: { min: 12, max: 22, step: 1 },
   nicknameFontSize: { min: 12, max: 32, step: 1 },
-  perkIconScale: { min: 60, max: 115, step: 5 },
+  // The largest still leaves the perks of the narrowest row apart.
+  perkIconScale: { min: 55, max: 105, step: 5 },
 } as const;
 
 /** The display settings that are either on or off. */
@@ -234,7 +277,10 @@ export interface LoadoutRowLayout {
   /** The player's nickname, if any, at the top left of the row. */
   nickname?: SlotLabelLayout;
   perkSlots: SlotVisualLayout[];
+  /** The line between the perks and the item or power. */
   dividerX: number;
+  /** The line before the offering. */
+  offeringDividerX: number;
   itemSlot?: SlotVisualLayout;
   addonSlots: SlotVisualLayout[];
   offeringSlot: SlotVisualLayout;
@@ -581,9 +627,12 @@ function buildRow(
   const isKiller = 'killerSlug' in slot;
   // The portrait column shows the Killer, so their row leaves out the shield and moves left.
   const showShield = isKiller && loreWidth === 0;
-  const shiftX = loreWidth - (isKiller && !showShield ? KILLER_PORTRAIT_SPACE : 0);
+  const shiftX = loreWidth;
   const rowX = MARGIN_X + loreWidth;
-  const rowWidth = ROW_WIDTH - (isKiller && !showShield ? KILLER_PORTRAIT_SPACE : 0);
+  const rowWidth = isKiller && !showShield ? KILLER_ROW_WIDTH : ROW_WIDTH;
+  const places = showShield
+    ? placeRowSlots('killer', SHIELD_ROW_START_X, MARGIN_X + ROW_WIDTH - ROW_END_INSET)
+    : placeRowSlots(player.role, ROW_START_X);
 
   const resolveSlot = (
     kind: SlotKind,
@@ -624,19 +673,13 @@ function buildRow(
   const characterSlot = showShield
     ? resolveSlot('character', slot.killerSlug, PORTRAIT_CENTER_X, PORTRAIT_SIZE)
     : undefined;
-  const perkSlots = (isKiller ? KILLER_PERK_CENTERS_X : SURVIVOR_PERK_CENTERS_X).map((x, i) =>
+  const perkSlots = places.perkCenters.map((x, i) =>
     resolveSlot('perk', slot.perks[i], x, perkDiagonal / Math.SQRT2, i),
   );
-  const itemSlot = isKiller ? undefined : resolveSlot('item', slot.item, ITEM_CENTER_X, ITEM_SIZE);
-  const addonSlots = (isKiller ? KILLER_ADDON_CENTERS_X : SURVIVOR_ADDON_CENTERS_X).map((x, i) =>
-    resolveSlot('addon', slot.addons[i], x, ADDON_SIZE, i),
-  );
-  const offeringSlot = resolveSlot(
-    'offering',
-    slot.offering,
-    isKiller ? KILLER_OFFERING_CENTER_X : SURVIVOR_OFFERING_CENTER_X,
-    OFFERING_SIZE,
-  );
+  const itemSlot =
+    places.itemCenter === undefined || isKiller ? undefined : resolveSlot('item', slot.item, places.itemCenter, ITEM_SIZE);
+  const addonSlots = places.addonCenters.map((x, i) => resolveSlot('addon', slot.addons[i], x, places.addonSize, i));
+  const offeringSlot = resolveSlot('offering', slot.offering, places.offeringCenter, OFFERING_SIZE);
 
   const addLabel = (
     target: SlotVisualLayout,
@@ -656,6 +699,10 @@ function buildRow(
   };
 
   const equipmentSlots = [...(itemSlot ? [itemSlot] : []), ...addonSlots, offeringSlot];
+  const centers = [...perkSlots, ...equipmentSlots].map(({ centerX }) => centerX);
+  /** Names of neighbors never meet: none is wider than the way to the nearest icon. */
+  const nearest = (target: SlotVisualLayout): number =>
+    Math.min(...centers.filter((x) => x !== target.centerX).map((x) => Math.abs(x - target.centerX)));
   const named = [
     ...(display.showPerkNames ? perkSlots : []),
     ...(display.showEquipmentNames ? equipmentSlots : []),
@@ -665,7 +712,7 @@ function buildRow(
       // Right below its own icon: the tip of a perk's diamond, otherwise the bottom edge.
       top: (target.shape === 'diamond' ? perkDiagonal : target.size) / 2 + LABEL_GAP,
       fontSize: display.nameFontSize,
-      maxWidth: (target.kind === 'perk' ? PERK_COLUMN_WIDTH : EQUIPMENT_COLUMN_WIDTH) - 8,
+      maxWidth: Math.min(target.kind === 'perk' ? PERK_COLUMN_WIDTH : EQUIPMENT_COLUMN_WIDTH, nearest(target)) - LABEL_SPACING,
       maxLines: LABEL_MAX_LINES,
     });
   }
@@ -706,7 +753,8 @@ function buildRow(
     characterSlot,
     nickname,
     perkSlots,
-    dividerX: (isKiller ? KILLER_DIVIDER_X : SURVIVOR_DIVIDER_X) + shiftX,
+    dividerX: places.dividerX + shiftX,
+    offeringDividerX: places.offeringDividerX + shiftX,
     itemSlot,
     addonSlots,
     offeringSlot,
@@ -923,7 +971,7 @@ export function computeBuildSheetLayout(
     }
     lore = buildLore(effectiveLore, { top: FIRST_ROW_Y, bottom: rowsEnd }, context);
   }
-  // The rows of a Killer without the shield end where those of the Survivors do.
+  // The row of a Killer without the shield is narrower than those of Survivors, and the sheet with it.
   const contentRight = Math.max(...rows.map(({ bounds }) => bounds.x + bounds.width));
   const width = loreWidth ? contentRight + MARGIN_X : SHEET_WIDTH;
   const contentWidth = width - MARGIN_X * 2;
