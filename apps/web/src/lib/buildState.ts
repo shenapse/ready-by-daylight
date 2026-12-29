@@ -515,6 +515,15 @@ export function getEntityRuleStatus(
   if (effective.banned.includes(slug)) {
     return { status: 'banned', provenance };
   }
+  if (category === 'survivor_items') {
+    // A limit of 0 bans the whole item type, whatever the item rules say.
+    const itemType = getCatalog().items[slug]?.itemType;
+    const { itemTypeCaps, provenance: sources } = scope.teamConstraints;
+    if (itemType && itemTypeCaps[itemType] === 0) {
+      const source = sources?.[`item_type_caps.${itemType}`];
+      return { status: 'banned', ...(source && { provenance: { status: 'banned', ...source } }) };
+    }
+  }
   return { status: 'allowed', provenance };
 }
 
