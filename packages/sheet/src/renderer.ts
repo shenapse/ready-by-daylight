@@ -1,5 +1,5 @@
 import type { ItemType, Rarity } from '@rbd/catalog';
-import { BRAND_COLORS, BRAND_MARK, BRAND_WORDMARK } from './brand.js';
+import { BRAND_COLORS, BRAND_WORDMARK } from './brand.js';
 import {
   type BuildSheetLayout,
   type BuildSheetLayoutOptions,
@@ -102,6 +102,14 @@ export interface Canvas2DContextLike {
   ): void;
 }
 
+/** The brand's marks, both square. The sheet leaves out one that is missing. */
+export interface BrandImages {
+  /** The detailed logo, in the header. */
+  logo?: CanvasImageSourceLike;
+  /** The simplified mark for small sizes, before the site's address. */
+  favicon?: CanvasImageSourceLike;
+}
+
 export interface RenderBuildSheetContextOptions
   extends Omit<BuildSheetLayoutOptions, 'measurer' | 'showLore'> {
   /**
@@ -109,6 +117,7 @@ export interface RenderBuildSheetContextOptions
    * (see `getSheetLoreIconKey`), the sheet shows it left of the rows.
    */
   icons?: Record<string, CanvasImageSourceLike>;
+  brandImages?: BrandImages;
   /** Whether to apply `ctx.scale(pixelRatio, pixelRatio)`. Defaults to `true`. */
   applyPixelRatioScale?: boolean;
 }
@@ -505,76 +514,60 @@ function fillPath(ctx: Canvas2DContextLike, d: string): void {
   ctx.fill();
 }
 
-/** The logo's mark, in a square of `size` from the top left corner at `x`, `y`. */
-function drawBrandMark(ctx: Canvas2DContextLike, x: number, y: number, size: number): void {
-  const { ring, zone, check } = BRAND_MARK;
-  const angleOf = ([px, py]: readonly [number, number]) => Math.atan2(py - ring.cy, px - ring.cx);
-
+/** Draws one of the brand's square images, and tells whether there is one. */
+function drawBrandImage(
+  ctx: Canvas2DContextLike,
+  image: CanvasImageSourceLike | undefined,
+  x: number,
+  y: number,
+  size: number,
+): boolean {
+  if (!image || !ctx.drawImage) return false;
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size / BRAND_MARK.size, size / BRAND_MARK.size);
-
-  ctx.beginPath();
-  ctx.arc(ring.cx, ring.cy, ring.r, 0, Math.PI * 2);
-  ctx.strokeStyle = BRAND_COLORS.ring;
-  ctx.lineWidth = ring.width;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(ring.cx, ring.cy, ring.r, angleOf(zone.from), angleOf(zone.to));
-  ctx.strokeStyle = BRAND_COLORS.zone;
-  ctx.lineWidth = zone.width;
-  ctx.stroke();
-
-  ctx.beginPath();
-  check.points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
-  ctx.strokeStyle = BRAND_COLORS.check;
-  ctx.lineWidth = check.width;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.stroke();
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, x, y, size, size);
   ctx.restore();
+  return true;
 }
 
 /**
- * The logo as on the site: the mark, then the name as outlines, with "by" held back. Returns
- * where the logo starts.
+ * The logo: the mark, then the name as outlines, with "by" held back. Without the mark's image, the
+ * name is centered alone. Returns where the logo starts.
  */
-function drawBrand(ctx: Canvas2DContextLike, layout: BuildSheetLayout): number {
+function drawBrand(
+  ctx: Canvas2DContextLike,
+  layout: BuildSheetLayout,
+  logo: CanvasImageSourceLike | undefined,
+): number {
   const { bounds, serviceName, brand } = layout.header;
+  const centerX = brand.bounds.x + brand.bounds.width / 2;
   const centerY = brand.bounds.y + brand.bounds.height / 2;
-  const markY = centerY - brand.markSize / 2;
+  const markSpace = logo && ctx.drawImage ? brand.wordmark.x - brand.bounds.x : 0;
 
-  if (!ctx.bezierCurveTo) {
-    // Without curves the name is plain text, centered together with the mark.
-    const gap = brand.wordmark.x - brand.bounds.x - brand.markSize;
-    ctx.save();
-    ctx.font = makeFont(800, 28);
-    ctx.fillStyle = INK.text;
+  ctx.save();
+  ctx.font = makeFont(800, 34);
+  // Without curves the name is plain text.
+  const nameWidth = ctx.bezierCurveTo ? brand.wordmark.width : ctx.measureText(serviceName).width;
+  const x = Math.max(bounds.x, centerX - (markSpace + nameWidth) / 2);
+  drawBrandImage(ctx, logo, x, brand.bounds.y, brand.markSize);
+
+  ctx.fillStyle = INK.text;
+  if (ctx.bezierCurveTo) {
+    const { box, ready, by, daylight } = BRAND_WORDMARK;
+    const scale = brand.wordmark.width / box.width;
+    ctx.translate(x + markSpace - box.x * scale, brand.wordmark.y - box.y * scale);
+    ctx.scale(scale, scale);
+    fillPath(ctx, ready);
+    fillPath(ctx, daylight);
+    ctx.fillStyle = BRAND_COLORS.quiet;
+    fillPath(ctx, by);
+  } else {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const width = brand.markSize + gap + ctx.measureText(serviceName).width;
-    const x = bounds.x + (bounds.width - width) / 2;
-    ctx.fillText(serviceName, x + brand.markSize + gap, centerY);
-    ctx.restore();
-    drawBrandMark(ctx, x, markY, brand.markSize);
-    return x;
+    ctx.fillText(serviceName, x + markSpace, centerY);
   }
-
-  drawBrandMark(ctx, brand.bounds.x, markY, brand.markSize);
-
-  const { box, ready, by, daylight } = BRAND_WORDMARK;
-  const scale = brand.wordmark.width / box.width;
-  ctx.save();
-  ctx.translate(brand.wordmark.x - box.x * scale, brand.wordmark.y - box.y * scale);
-  ctx.scale(scale, scale);
-  ctx.fillStyle = INK.text;
-  fillPath(ctx, ready);
-  fillPath(ctx, daylight);
-  ctx.fillStyle = BRAND_COLORS.quiet;
-  fillPath(ctx, by);
   ctx.restore();
-  return brand.bounds.x;
+  return x;
 }
 
 const STATUS_MARK_RADIUS = 9;
@@ -604,11 +597,12 @@ function drawHeader(
   ctx: Canvas2DContextLike,
   layout: BuildSheetLayout,
   status: BuildSheetComplianceStatus,
+  logo: CanvasImageSourceLike | undefined,
 ): void {
   const { bounds, title, checkLabel, balancingLabel } = layout.header;
   const textY = bounds.y + bounds.height / 2;
   // The logo is centered, so it leaves as much room at its right.
-  const sideWidth = drawBrand(ctx, layout) - bounds.x - 32;
+  const sideWidth = drawBrand(ctx, layout, logo) - bounds.x - 32;
 
   ctx.save();
   ctx.textBaseline = 'middle';
@@ -1142,7 +1136,13 @@ function drawLoadoutRow(
 // Footer
 // ---------------------------------------------------------------------------
 
-function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
+const FOOTER_MARK_GAP = 8;
+
+function drawFooter(
+  ctx: Canvas2DContextLike,
+  layout: BuildSheetLayout,
+  favicon: CanvasImageSourceLike | undefined,
+): void {
   const { bounds, violationsBox: boxRect, ...footer } = layout.footer;
 
   if (boxRect) {
@@ -1176,8 +1176,8 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
     ctx.restore();
   }
 
-  // Bottom line: timestamp (left), import hint and the site's address (right)
-  const lineY = bounds.y + bounds.height - 8;
+  // Bottom line: timestamp (left), import hint, small mark and the site's address (right)
+  const lineY = bounds.y + bounds.height - footer.lineHeight / 2;
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.font = makeFont(600, 12);
@@ -1191,14 +1191,19 @@ function drawFooter(ctx: Canvas2DContextLike, layout: BuildSheetLayout): void {
   ctx.fillStyle = INK.textSoft;
   ctx.textAlign = 'right';
   ctx.fillText(footer.serviceHost, right, lineY);
-  const hostWidth = ctx.measureText(footer.serviceHost).width;
+  let addressWidth = ctx.measureText(footer.serviceHost).width;
+  const markWidth = footer.markSize + FOOTER_MARK_GAP;
+  const markX = right - addressWidth - markWidth;
+  if (drawBrandImage(ctx, favicon, markX, lineY - footer.markSize / 2, footer.markSize)) {
+    addressWidth += markWidth;
+  }
 
   // The hint gets what the address leaves over.
   if (footer.importHint) {
     ctx.font = makeFont(600, 12);
     ctx.fillStyle = INK.textMuted;
-    const hintWidth = bounds.width - timestampWidth - hostWidth - 48;
-    ctx.fillText(truncateText(ctx, footer.importHint, hintWidth), right - hostWidth - 16, lineY);
+    const hintWidth = bounds.width - timestampWidth - addressWidth - 48;
+    ctx.fillText(truncateText(ctx, footer.importHint, hintWidth), right - addressWidth - 16, lineY);
   }
   ctx.restore();
 }
@@ -1239,13 +1244,13 @@ export function renderBuildSheetToContext(
     drawBackground(ctx, layout);
   }
   drawFrame(ctx, layout);
-  drawHeader(ctx, layout, payload.compliance.status);
+  drawHeader(ctx, layout, payload.compliance.status, options.brandImages?.logo);
   if (layout.lore) drawLoreNameplate(ctx, layout.lore);
 
   for (const row of layout.rows) {
     drawLoadoutRow(ctx, row, options.icons);
   }
-  drawFooter(ctx, layout);
+  drawFooter(ctx, layout, options.brandImages?.favicon);
   ctx.restore();
 
   return layout;

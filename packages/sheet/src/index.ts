@@ -54,6 +54,7 @@ export {
 export {
   renderBuildSheetToContext,
   ROLE_COLORS,
+  type BrandImages,
   type CanvasGradientLike,
   type CanvasStyleLike,
   type CanvasImageSourceLike,
@@ -71,4 +72,4 @@ export {
   type RenderBuildSheetResult,
 } from './browser.js';
 
-export { BRAND_COLORS, BRAND_MARK, BRAND_WORDMARK } from './brand.js';
+export { BRAND_COLORS, BRAND_WORDMARK } from './brand.js';

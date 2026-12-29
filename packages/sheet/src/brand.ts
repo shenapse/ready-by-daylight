@@ -1,24 +1,13 @@
 /*
- * The brand's geometry and colors, for the site (apps/web's Logo.tsx) and for the sheet's canvas.
+ * The brand's name as outlines, for the site (apps/web's Logo.tsx) and for the sheet's canvas. The
+ * marks beside it are images, which the caller of the sheet loads (see `BrandImages`).
  * This module imports nothing, so that the site's shell can load it without the sheet.
  */
 
-/** The mark's own colors: the ring is the site's sky, dimmed, and the zone is sunlight. */
+/** The wordmark's own colors. The other words take the text color. */
 export const BRAND_COLORS = {
-  ring: '#0d4a73',
-  zone: '#ffd447',
-  check: '#f8fafc',
   /** "by" in the wordmark, held back. */
   quiet: '#94a3b8',
-} as const;
-
-/** The skill-check gauge, in a box of `size` units: a ring, the zone on it, and the check mark. */
-export const BRAND_MARK = {
-  size: 32,
-  ring: { cx: 16, cy: 16, r: 12.25, width: 2.5 },
-  /** An arc of the ring. Its ends are points of `ring`, clockwise from `from` to `to`. */
-  zone: { from: [18.96, 4.11], to: [27.89, 13.04], width: 5.5 },
-  check: { points: [[9.6, 16.4], [14.1, 20.9], [22.1, 11.2]], width: 3 },
 } as const;
 
 /**
