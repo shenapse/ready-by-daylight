@@ -623,14 +623,15 @@ export async function exportEphemeralResponse(
     return send(JSON.stringify(compiled), 'application/json; charset=utf-8', 'json');
   }
   const ruleset = visibility ? projectEphemeral(compiled, visibility) : compiled;
+  const audience = visibility ? 'public' : 'author';
   return format === 'markdown'
     ? send(
-        exportRulesetText(ruleset, { format: 'discord_markdown', locale }),
+        exportRulesetText(ruleset, { audience, format: 'discord_markdown', locale }),
         'text/markdown; charset=utf-8',
         'md',
       )
     : send(
-        exportRulesetText(ruleset, { format: 'plain_text', locale }),
+        exportRulesetText(ruleset, { audience, format: 'plain_text', locale }),
         'text/plain; charset=utf-8',
         'txt',
       );

@@ -61,7 +61,22 @@ For teams that keep their ruleset in Git, connect a repository through Ready by 
 
 ## 4. Local CLI & Studio (`rbd`)
 
-Install and run the local tools with Node.js 22+—no account required:
+The local tools need no account. They are not published on npm; run them from a clone of the repository.
+
+### Installing the CLI
+
+You need [Git](https://git-scm.com/), [Node.js](https://nodejs.org/) 22 or later and [pnpm](https://pnpm.io/installation).
+
+```bash
+git clone https://github.com/shenapse/ready-by-daylight.git
+cd ready-by-daylight
+pnpm install
+pnpm rbd --help
+```
+
+Wherever these docs say `rbd <command>`, run `pnpm rbd <command>` in that folder. Your rulesets can live anywhere: pass their path, such as `pnpm rbd validate ~/leagues/my-cup`. Relative paths start at the cloned folder. To update the tools and the game data, run `git pull` and `pnpm install` again.
+
+### Commands
 
 ```bash
 # Create or migrate a workspace
@@ -70,18 +85,34 @@ rbd import-bbd ./legacy.json --out ./my-ruleset
 
 # Validate, inspect, compare, and review locally
 rbd validate ./my-ruleset [--json]               # Exits 1 on errors
-rbd explain ./my-ruleset --killer the_nurse [--entity dead_hard] [--locale en]
+rbd explain ./my-ruleset --killer the_nurse [--entity dead_hard] [--locale en] [--json]
 rbd diff ./old-ruleset ./new-ruleset [--locale en] [--json]
 rbd review ./live-ruleset ./new-ruleset          # Same review as web publishing
 
-# Export a bundle or Discord-ready rulebook
+# Export a bundle or a Discord-ready rulebook for players
 rbd export ./my-ruleset --format zip --out my-cup.zip
 rbd export ./my-ruleset --format markdown --locale en
+
+# Export what every killer allows, for scripts or a spreadsheet
+rbd export ./my-ruleset --format effective-json --out rules.json
+rbd export ./my-ruleset --format effective-csv --out rules.csv
 
 # Run the local review Studio (with HTTP MCP at /mcp) or stdio MCP server
 rbd serve ./my-ruleset --port 4321
 rbd mcp ./my-ruleset
 ```
+
+### Export formats
+
+| `--format` | Contents |
+| --- | --- |
+| `zip` (default) | The YAML files, ready to upload |
+| `markdown`, `text` | A rulebook for players. Like the website, it leaves out what [`visibility`](/guides/visibility/) in `manifest.yaml` hides, such as groups. `--author` includes everything; do not share that version if you hide any rules |
+| `effective-json` | For each playable killer, the allowed slugs per category and in `maps`, plus team and killer limits, required equipment and banned combinations. `excluded` names the other killers |
+| `effective-csv` | The same verdicts as a table: one row per entry (`allowed`, `banned` or `out_of_pool`), one column per killer, then one row per limit. Banned combinations and required equipment do not fit in it |
+| `json` | The complete compiled ruleset, with the origin of every rule. It can take many megabytes and includes everything `visibility` hides |
+
+`rbd explain --json` covers one killer in detail: every entity with its `status` and the `provenance` that decided it. It exits with 1 if an `--entity` matches nothing.
 
 The CLI never publishes directly. To publish, upload the exported `.zip` to a project on <a href="/workspace">Projects</a> or push to a GitHub-synced repository.
 

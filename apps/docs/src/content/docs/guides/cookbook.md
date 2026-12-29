@@ -237,7 +237,7 @@ team_constraints:
 
 ## Recipe 7: Migrate a Legacy *Balanced by Daylight* JSON Preset
 
-If you have an existing *Balanced by Daylight* JSON export, use the `rbd` CLI to convert it into a clean multi-file v3 workspace:
+If you have an existing *Balanced by Daylight* JSON export, use the `rbd` CLI (see [Installing the CLI](/guides/workflows/#installing-the-cli)) to convert it into a clean multi-file v3 workspace:
 
 ```bash
 rbd import-bbd ./legacy-preset.json --out ./my-ruleset

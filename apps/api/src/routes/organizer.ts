@@ -23,7 +23,7 @@ import {
   userJson,
   versionJson,
 } from '../db.js';
-import { ApiError, notFound, readJson } from '../http.js';
+import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import { pauseLinks } from '../github/sync.js';
 import { publishUpload, revokeMemberAccessStatements } from '../projects.js';
 import {
@@ -846,10 +846,13 @@ const rulesetRoutes = new Hono<AppEnv>()
     const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
     const ruleset = await requireRuleset(c, org, rulesetSlug);
     const version = await getVersion(c.env.DB, ruleset, c.req.query('version'));
+    // The rulebook is made for sharing, so hidden rules are in it only on request.
+    const audience = parseWith(z.enum(['public', 'author']).default('public'), c.req.query('audience'));
     return exportResponse(c, {
       ...readExportQuery(c),
       version,
       filename: `${org.slug}-${ruleset.slug}-${version.version_tag}`,
+      ...(audience === 'public' && { visibility: effectiveVisibility(ruleset) }),
     });
   });
 

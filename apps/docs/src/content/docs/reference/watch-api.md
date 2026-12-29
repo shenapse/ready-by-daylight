@@ -67,6 +67,8 @@ Team fix notifications go to Discord only. Failed deliveries are not retried. Af
 
 ## Checking builds locally
 
+To get the `rbd` command, see [Installing the CLI](/guides/workflows/#installing-the-cli).
+
 ```sh
 rbd check-builds ./builds --ruleset league/main --format json
 rbd check-builds ./sheets --from-sheet

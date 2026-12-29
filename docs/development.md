@@ -35,7 +35,8 @@ pnpm rbd explain ./examples/sample-league --killer the_nurse --locale en
 pnpm rbd diff ./examples/sample-league ./my-league
 pnpm rbd review ./examples/sample-league ./my-league   # newly allowed first, with the acknowledgement token
 pnpm rbd export ./examples/sample-league --format zip --out release.zip
-pnpm rbd export ./examples/sample-league --format markdown --locale ja --out rules-ja.md
+pnpm rbd export ./examples/sample-league --format markdown --locale ja --out rules-ja.md   # for players; --author adds what visibility hides
+pnpm rbd export ./examples/sample-league --format effective-csv --out rules.csv   # or effective-json
 pnpm rbd import-bbd ./legacy-preset.json --out ./migrated-league
 ```
 

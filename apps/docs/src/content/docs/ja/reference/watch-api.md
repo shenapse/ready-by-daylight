@@ -67,6 +67,8 @@ description: 外部IDによるビルドの同期、応答の読み方、HTTPS通
 
 ## 手元のビルドを検証する
 
+`rbd` コマンドの入手方法は [CLI の準備](/ja/guides/workflows/#cli-の準備)を参照してください。
+
 ```sh
 rbd check-builds ./builds --ruleset league/main --format json
 rbd check-builds ./sheets --from-sheet

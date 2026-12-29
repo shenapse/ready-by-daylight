@@ -15,6 +15,7 @@ export {
 export * from './compile-for.js';
 export * from './diff.js';
 export * from './exporter.js';
+export * from './effective-export.js';
 export { compiledPoolMapList } from './map-list.js';
 export * from './mutator.js';
 export * from './parser.js';

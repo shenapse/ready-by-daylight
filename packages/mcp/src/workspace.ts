@@ -1,4 +1,4 @@
-import type { BalancingFileMap, CompiledRuleset, CompileResult } from '@rbd/core';
+import type { BalancingFileMap, CompiledRuleset, CompileResult, VisibilityPolicy } from '@rbd/core';
 
 /** A compiled view of a ruleset's files, wherever they are stored. */
 export interface WorkspaceSnapshot {
@@ -16,6 +16,11 @@ export interface WorkspaceSnapshot {
    * snapshot); for a project on the server, the live published version, or for a personal one its baseline.
    */
   baselineRuleset: CompiledRuleset | null;
+  /**
+   * What players may see, where the manifest does not decide it: a published ruleset has settings of
+   * its own.
+   */
+  visibility?: VisibilityPolicy;
   /** Increases with every change. */
   revision: number;
   /** ISO 8601. */

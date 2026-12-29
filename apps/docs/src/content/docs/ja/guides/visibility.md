@@ -73,6 +73,7 @@ visibility:
 | **バランス閲覧画面（Rules Explorer）** | キラー別最終ルール、マップ、禁止コンボ、チーム制限、更新履歴、および任意の共通ルール／グループタブ | `show_general_rules`、`show_groups`、`show_killer_overrides`、`allow_data_download`（コメント理由とダウンロードボタン） |
 | **ビルド作成画面（Build Crafter）** | 選択したキラーに対するリアルタイム検証（`show_general_rules: true` ならキラー未選択時の共通検証も可）、違反内容の説明、任意の運営メモ | `show_general_rules`、`show_notes_in_crafter`、`allow_data_download`（違反詳細のコメント理由） |
 | **ビルドシート PNG** | 装備構成とルールセットのバージョンタグを描画した画像カード | ビルド作成画面と同じ実効ルール・公開プロジェクションを反映 |
+| **ルールブックの書き出し**（Discord 用 Markdown・テキスト。Web サイト、`rbd export`、ローカル版スタジオ、MCP） | バランス閲覧画面と同じ範囲のルール。運営者は `rbd export --author` や `audience: author` で全内容を書き出せます。運営者向けの JSON・ZIP は常に全内容を含みます | `show_general_rules`、`show_groups`、`show_killer_overrides` |
 | **プレビューリンク（`/preview/<token>`）** | プロジェクト最新有効版（`good`）のプレイヤービュー | 同じ `visibility` ポリシーを適用。**ただし**生ファイルのダウンロードは常に無効 |
 
 公開前に実際の見え方を確かめるには、プロジェクトのプレビュー画面で **参加者プレビュー** に切り替えて確認してください（[編集ワークフローと公開手順](/ja/guides/workflows/#プレビューと-7-日間プレビューリンク) を参照）。

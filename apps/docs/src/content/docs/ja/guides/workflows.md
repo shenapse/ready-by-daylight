@@ -61,7 +61,22 @@ YAML を Git で管理したいチーム向けに、プロジェクトの **GitH
 
 ## 4. ローカル CLI & スタジオ（`rbd`）
 
-Node.js 22 以上があれば、アカウント不要でローカルツールを利用できます。
+ローカルツールはアカウント不要で使えます。npm では配布していないため、リポジトリをクローンして実行します。
+
+### CLI の準備
+
+[Git](https://git-scm.com/)、[Node.js](https://nodejs.org/) 22 以上、[pnpm](https://pnpm.io/ja/installation) が必要です。
+
+```bash
+git clone https://github.com/shenapse/ready-by-daylight.git
+cd ready-by-daylight
+pnpm install
+pnpm rbd --help
+```
+
+このドキュメントで `rbd <コマンド>` と書かれている箇所は、このフォルダで `pnpm rbd <コマンド>` を実行してください。ルールセットはどこに置いても構いません。`pnpm rbd validate ~/leagues/my-cup` のようにパスを渡します（相対パスはクローンしたフォルダが基準です）。ツールとゲームデータを更新するには、`git pull` と `pnpm install` をもう一度実行します。
+
+### コマンド
 
 ```bash
 # ワークスペースの新規作成・旧 BBD プリセットからの移行
@@ -70,18 +85,34 @@ rbd import-bbd ./legacy.json --out ./my-ruleset
 
 # ローカルでの検証・根拠確認・差分比較・公開前レビュー
 rbd validate ./my-ruleset [--json]               # エラーがあると終了コード 1
-rbd explain ./my-ruleset --killer the_nurse [--entity dead_hard] [--locale ja]
+rbd explain ./my-ruleset --killer the_nurse [--entity dead_hard] [--locale ja] [--json]
 rbd diff ./old-ruleset ./new-ruleset [--locale ja] [--json]
 rbd review ./live-ruleset ./new-ruleset          # Web の公開前レビューと同じ検査
 
-# ZIP バンドルや Discord 用ルールブックの書き出し
+# ZIP バンドルや、プレイヤー向け Discord 用ルールブックの書き出し
 rbd export ./my-ruleset --format zip --out my-cup.zip
 rbd export ./my-ruleset --format markdown --locale ja
+
+# 全キラーの最終的な許可内容をスクリプトや表計算ソフト向けに書き出し
+rbd export ./my-ruleset --format effective-json --out rules.json
+rbd export ./my-ruleset --format effective-csv --out rules.csv
 
 # ローカル版レビュースタジオ（/mcp で HTTP MCP も提供）または stdio MCP サーバー起動
 rbd serve ./my-ruleset --port 4321
 rbd mcp ./my-ruleset
 ```
+
+### 書き出し形式
+
+| `--format` | 内容 |
+| --- | --- |
+| `zip`（デフォルト） | YAML ファイル一式。そのままアップロードできます |
+| `markdown`、`text` | プレイヤー向けのルールブック。Web サイトと同じく、`manifest.yaml` の [`visibility`](/ja/guides/visibility/) で非公開にした内容（グループなど）は含みません。`--author` を付けるとすべて含まれます。非公開のルールがある場合、この版は共有しないでください |
+| `effective-json` | 使用可能なキラーごとに、カテゴリ別と `maps` の許可スラッグ、チームとキラーの上限、必須装備、禁止コンボをまとめたもの。それ以外のキラーは `excluded` に入ります |
+| `effective-csv` | 同じ判定の一覧表。1 行が 1 項目（`allowed`・`banned`・`out_of_pool`）、1 列が 1 キラーで、末尾に上限の行が続きます。禁止コンボと必須装備は表に収まらないため含みません |
+| `json` | 全ルールの適用根拠を含むコンパイル済みルールセット全体。数 MB 以上になることがあり、`visibility` で非公開にした内容もすべて含みます |
+
+`rbd explain --json` は 1 体のキラーの詳細を出力します。全項目に `status` と、判定の根拠を示す `provenance` が付きます。`--entity` に一致する項目がないと終了コード 1 になります。
 
 CLI から直接公開することはできません。公開するには書き出した `.zip` を <a href="/workspace">プロジェクト</a> へアップロードするか、GitHub 連携リポジトリに push してください。
 

@@ -27,6 +27,7 @@ import {
   type EffectiveRules,
   type ExportTextOptions,
   exportRulesetText,
+  projectPublicRuleset,
   GENERAL_PATH,
   groupPath,
   knownCatalogVersions,
@@ -527,6 +528,12 @@ export function diffWorkspace(
   };
 }
 
-export const exportRulebook = (snapshot: WorkspaceSnapshot, options: ExportTextOptions): string =>
-  exportRulesetText(requireCompiled(snapshot.compileResult), options);
+/** For players unless `audience` is `author`: then hidden groups and rules are in it as well. */
+export function exportRulebook(snapshot: WorkspaceSnapshot, options: ExportTextOptions): string {
+  const ruleset = requireCompiled(snapshot.compileResult);
+  return exportRulesetText(
+    options.audience === 'author' ? ruleset : projectPublicRuleset(ruleset, snapshot.visibility),
+    options,
+  );
+}
 

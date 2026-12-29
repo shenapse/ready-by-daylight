@@ -82,6 +82,8 @@ ChatGPT does not accept bearer tokens; connect it with OAuth.
 
 ### Local MCP (`rbd mcp` and `rbd serve`)
 
+To get the `rbd` command, see [Installing the CLI](/guides/workflows/#installing-the-cli).
+
 For rulesets stored in a local folder or Git repository (Node.js 22+, no account required):
 
 - **Stdio MCP server:** `rbd mcp ./my-ruleset`
@@ -104,7 +106,7 @@ Both Remote MCP and local MCP expose the exact same tools and resources from `@r
 | `explain_killer_rules` | Full effective rules for one killer (status, groups, maps, notes, team limits, combo bans, combo bans lifted by an exception (`comboBans.exempt`), allowed/banned entries) with every applicable check and provenance reason. |
 | `check_build` | Validate a `solo_killer`, `solo_survivor`, or `survivor_squad` build against the current workspace. For one Survivor, `solo_survivor` lets unseen teammates meet team requirements; a `survivor_squad` of one must meet them alone. |
 | `diff_workspace` | Summarize all effective changes since the baseline (for org projects: live version + hotfix), highlighting **newly allowed** content and relaxed restrictions first. |
-| `export_rulebook` | Render the ruleset as `discord_markdown` or `plain_text` in a chosen locale. |
+| `export_rulebook` | Render a rulebook for players as `discord_markdown` or `plain_text` in a chosen locale. It leaves out what the visibility settings hide; `audience: author` includes everything. |
 
 ### Mutation Tools (`edit` access only)
 
