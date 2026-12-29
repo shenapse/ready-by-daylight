@@ -47,6 +47,7 @@ export default defineConfig({
       sidebar: ['index', ...SIDEBAR],
       customCss: ['./src/styles/theme.css'],
       components: {
+        Header: './src/components/Header.astro',
         ThemeProvider: './src/components/ThemeProvider.astro',
         SiteTitle: './src/components/SiteTitle.astro',
         SocialIcons: './src/components/SocialIcons.astro',
