@@ -248,7 +248,7 @@ export function gallerySheetPng(
       : {
           status: 'violations',
           violationCount: sheet.violationCount,
-          summaryMessages: violations.slice(0, 4).map((violation) => localizeViolation(t, violation)),
+          summaryMessages: violations.map((violation) => localizeViolation(t, violation)),
         },
     catalog: getCatalog(),
   };

@@ -589,7 +589,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         ? {
             status: 'violations',
             violationCount: validation.violations.length,
-            summaryMessages: validation.violations.slice(0, 4).map((v) => localizeViolation(t, v)),
+            summaryMessages: validation.violations.map((v) => localizeViolation(t, v)),
           }
         : { status: activeRuleset ? 'compliant' : 'unrestricted', violationCount: 0 };
     return {

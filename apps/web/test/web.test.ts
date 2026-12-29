@@ -238,6 +238,35 @@ describe('@rbd/web build state helpers', () => {
     expect(status(null)).toBe('allowed');
   });
 
+  it('bans items whose type has a limit of 0, even when the item rules allow them', () => {
+    const demo = getDemoRuleset();
+    const items = Object.values(getCatalog().items);
+    const slugs = items.map(({ slug }) => slug);
+    const killer = demo.killers.the_demogorgon!;
+    const ruleset = {
+      ...demo,
+      killers: {
+        ...demo.killers,
+        the_demogorgon: {
+          ...killer,
+          rules: { ...killer.rules, survivor_items: { allowed: slugs, banned: [], outOfPool: [] } },
+          teamConstraints: {
+            ...killer.teamConstraints,
+            itemTypeCaps: { med_kit: 0, toolbox: 1 },
+            provenance: { 'item_type_caps.med_kit': { layer: 'group' as const, file: 'groups/tier-4.yaml' } },
+          },
+        },
+      },
+    };
+    const status = (slug: string) => getEntityRuleStatus(ruleset, 'survivor_items', slug, 'the_demogorgon');
+    expect(status('ranger_med_kit')).toEqual({
+      status: 'banned',
+      provenance: { status: 'banned', layer: 'group', file: 'groups/tier-4.yaml' },
+    });
+    expect(status('commodious_toolbox').status).toBe('allowed');
+    expect(status('sport_flashlight').status).toBe('allowed');
+  });
+
   it('builds balancing context metadata for Build Sheet PNG export', () => {
     const demo = getDemoRuleset();
     expect(buildBalancingContext({ kind: 'unrestricted' }, null, 'en', (key) => key)).toBeNull();

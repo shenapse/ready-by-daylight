@@ -111,7 +111,7 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
       compliance: {
         status: violations.length > 0 ? 'violations' : 'compliant',
         violationCount: violations.length,
-        summaryMessages: violations.slice(0, 4).map((violation) => localizeViolation(t, violation)),
+        summaryMessages: violations.map((violation) => localizeViolation(t, violation)),
       },
       catalog,
     };

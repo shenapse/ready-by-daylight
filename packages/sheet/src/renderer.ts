@@ -1160,7 +1160,7 @@ function drawFooter(
     ctx.textBaseline = 'top';
     ctx.fillText(footer.violationsTitle, boxRect.x + 14, boxRect.y + 8);
 
-    // Render up to 4 violation messages in a clean 2x2 grid
+    // Two violation messages per line
     ctx.font = makeFont(500, 11.5);
     ctx.fillStyle = VIOLATION.pale;
     const colGap = 24;
