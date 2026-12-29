@@ -9,7 +9,11 @@ import {
   compileRuleset,
   createStarterWorkspace,
   diffCompiledRulesets,
+  exportEffectiveCsv,
+  exportEffectiveRules,
   exportRulesetText,
+  type ExportTextOptions,
+  hasRulesBeyondCsv,
   importLegacyBbdJson,
   packBundleZip,
   reviewPublication,
@@ -51,7 +55,8 @@ Author
 
 Inspect
   rbd validate [dir] [--json]                    Exits with 1 if there are errors
-  rbd explain [dir] --killer <killerSlug> [--entity <slug>]... [--locale <locale>]
+  rbd explain [dir] --killer <killerSlug> [--entity <slug>]... [--locale <locale>] [--json]
+      --json lists every entity with its status and the rules that decided it.
   rbd diff <dirA> <dirB> [--locale <locale>] [--json]
   rbd review [<liveDir>] [dir] [--locale <locale>] [--json]
       What publishing <dir> over <liveDir> changes, newly allowed content first. Without <liveDir>,
@@ -74,8 +79,13 @@ Check
       2 on usage, input or fetch errors.
 
 Share
-  rbd export [dir] [--format zip|json|markdown|text] [--out <file>] [--locale <locale>]
-      zip is the default and is written to <slug>.zip; other formats go to standard output.
+  rbd export [dir] [--format <format>] [--out <file>] [--locale <locale>] [--author]
+      zip (default)    The YAML files, written to <slug>.zip; other formats go to standard output
+      markdown, text   A rulebook for players. It leaves out what "visibility" in manifest.yaml
+                       hides, such as groups; --author includes everything
+      effective-json   What is allowed for each playable killer, and the limits, as slugs
+      effective-csv    The same as a table: one row per entry, one column per killer
+      json             The complete compiled ruleset with the origin of every rule (large)
 
 Publish
   The CLI does not publish. Upload the exported zip on the Organizer page, or link a GitHub
@@ -125,6 +135,20 @@ export async function runCli(argv: string[], io: CliIo = processIo): Promise<num
   }
 }
 
+const rulebook =
+  (format: ExportTextOptions['format']) =>
+  (ruleset: CompiledRuleset, options: ExportTextOptions): string =>
+    exportRulesetText(ruleset, { ...options, format });
+
+/** The formats of `rbd export` that can go to standard output. */
+const TEXT_EXPORTS: Record<string, (ruleset: CompiledRuleset, options: ExportTextOptions) => string> = {
+  json: (ruleset) => JSON.stringify(ruleset, null, 2),
+  markdown: rulebook('discord_markdown'),
+  text: rulebook('plain_text'),
+  'effective-json': (ruleset) => JSON.stringify(exportEffectiveRules(ruleset), null, 2),
+  'effective-csv': (ruleset, { locale }) => exportEffectiveCsv(ruleset, { locale }),
+};
+
 type Command = (args: string[], io: CliIo) => Promise<number>;
 
 const COMMANDS: Record<string, Command> = {
@@ -169,15 +193,16 @@ const COMMANDS: Record<string, Command> = {
   },
 
   explain: async (args, io) => {
-    const { values, positionals } = parse(args, ['killer', 'entity*', 'locale'], 1);
+    const { values, positionals } = parse(args, ['killer', 'entity*', 'locale', 'json!'], 1);
     const killerSlug = required(values.killer, '--killer <killerSlug>');
     const manager = await SandboxWorkspaceManager.open(workspaceDir(positionals));
-    const explanation = explainKiller(manager.snapshot, {
-      killerSlug,
-      entitySlugs: values.entity,
-      locale: values.locale ?? 'en',
-    });
-    io.stdout(formatExplanation(explanation));
+    const explanation = explainKiller(
+      manager.snapshot,
+      { killerSlug, entitySlugs: values.entity, locale: values.locale ?? 'en' },
+      // One shape for scripts, whichever options are given.
+      values.json ? 'entities' : 'groups',
+    );
+    io.stdout(values.json ? `${JSON.stringify(explanation, null, 2)}\n` : formatExplanation(explanation));
     return explanation.unmatchedEntities.length > 0 ? 1 : 0;
   },
 
@@ -204,11 +229,11 @@ const COMMANDS: Record<string, Command> = {
   },
 
   export: async (args, io) => {
-    const { values, positionals } = parse(args, ['format', 'out', 'locale'], 1);
+    const { values, positionals } = parse(args, ['format', 'out', 'locale', 'author!'], 1);
     const { format = 'zip', locale } = values;
-    if (!['zip', 'json', 'markdown', 'text'].includes(format)) {
-      throw new UsageError(`Unknown format: ${format}`);
-    }
+    if (!['zip', ...Object.keys(TEXT_EXPORTS)].includes(format)) throw new UsageError(`Unknown format: ${format}`);
+    const isRulebook = format === 'markdown' || format === 'text';
+    if (values.author && !isRulebook) throw new UsageError('--author only applies to the formats markdown and text');
     const dir = workspaceDir(positionals);
     const files = await readWorkspaceFromDisk(dir);
     const ruleset = compileFiles(files, dir);
@@ -218,13 +243,18 @@ const COMMANDS: Record<string, Command> = {
       io.stderr(`Wrote ${out}\n`);
       return 0;
     }
-    const text =
-      format === 'json'
-        ? JSON.stringify(ruleset, null, 2)
-        : exportRulesetText(ruleset, {
-            format: format === 'markdown' ? 'discord_markdown' : 'plain_text',
-            locale,
-          });
+    const text = TEXT_EXPORTS[format]!(ruleset, { locale, audience: values.author ? 'author' : 'public' });
+    const { showGeneralRules, showGroups, showKillerOverrides } = ruleset.visibility;
+    if (isRulebook && !(showGeneralRules && showGroups && showKillerOverrides)) {
+      io.stderr(
+        values.author
+          ? 'Note: this rulebook includes rules that "visibility" in manifest.yaml hides from players.\n'
+          : 'Note: "visibility" in manifest.yaml hides some rules, so they are left out. Use --author to include them.\n',
+      );
+    }
+    if (format === 'effective-csv' && hasRulesBeyondCsv(ruleset)) {
+      io.stderr('Note: the table has no room for banned combinations and required equipment. Use effective-json for them.\n');
+    }
     const output = text.endsWith('\n') ? text : `${text}\n`;
     if (values.out === undefined) {
       io.stdout(output);

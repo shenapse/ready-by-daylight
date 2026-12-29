@@ -883,6 +883,18 @@ describe('rbd CLI', () => {
     expect(await rbd('explain', dir, '--killer', 'nurse')).toMatchObject({ code: 1, stderr: expect.stringContaining('the_nurse') });
   });
 
+  it('explain --json lists entities in one shape, whatever is asked for', async () => {
+    const all = await rbd('explain', dir, '--killer', 'the_nurse', '--json');
+    expect(all.code).toBe(0);
+    const some = JSON.parse((await rbd('explain', dir, '--killer', 'the_nurse', '--entity', 'unbreakable', '--json')).stdout);
+    expect(some).toMatchObject({ killerSlug: 'the_nurse', status: 'allowed', unmatchedEntities: [] });
+    expect(some.rules.survivor_perks.entities).toMatchObject([{ slug: 'unbreakable', status: 'allowed', provenance: { file: 'general.yaml' } }]);
+    expect(JSON.parse(all.stdout).rules.survivor_perks.entities).toContainEqual(some.rules.survivor_perks.entities[0]);
+    const unknown = await rbd('explain', dir, '--killer', 'the_nurse', '--entity', 'nope', '--json');
+    expect(unknown.code).toBe(1);
+    expect(JSON.parse(unknown.stdout).unmatchedEntities).toMatchObject([{ slug: 'nope' }]);
+  });
+
   it('diff compares two folders', async () => {
     expect(await rbd('diff', SAMPLE, dir)).toMatchObject({ code: 0, stdout: 'No changes.\n' });
     const manager = await openManager();
@@ -971,6 +983,38 @@ describe('rbd CLI', () => {
     expect((await rbd('export', dir, '--format', 'pdf')).code).toBe(2);
     await breakGeneral();
     expect(await rbd('export', dir, '--out', out)).toMatchObject({ code: 1, stderr: expect.stringContaining('general.yaml:') });
+  });
+
+  it('export leaves hidden groups out of the rulebook unless --author is given', async () => {
+    const manifest = join(dir, 'manifest.yaml');
+    await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('show_groups: true', 'show_groups: false'));
+    for (const format of ['markdown', 'text']) {
+      const shared = await rbd('export', dir, '--format', format);
+      expect(shared.stdout).not.toMatch(/S Tier|High Mobility/);
+      expect(shared.stderr).toMatch(/manifest\.yaml hides some rules.*--author/);
+      const full = await rbd('export', dir, '--format', format, '--author');
+      expect(full.stdout).toContain('S Tier');
+      expect(full.stderr).toMatch(/hides from players/);
+    }
+    expect(await rbd('export', dir, '--format', 'json', '--author')).toMatchObject({ code: 2, stderr: expect.stringContaining('--author') });
+    const manager = await openManager();
+    const book = async (args: object) => {
+      const response = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'export_rulebook', arguments: args } }, manager);
+      return JSON.stringify(response);
+    };
+    expect(await book({})).not.toContain('S Tier');
+    expect(await book({ audience: 'author' })).toContain('S Tier');
+  });
+
+  it('export writes the effective rules of all killers', async () => {
+    const json = await rbd('export', dir, '--format', 'effective-json');
+    const { slug, killers } = JSON.parse(json.stdout);
+    expect(slug).toBe('sample-league');
+    expect(killers.the_nurse.survivor_perks).toContain('unbreakable');
+    expect(json.stdout.length).toBeLessThan(3_000_000);
+    const csv = await rbd('export', dir, '--format', 'effective-csv', '--locale', 'ja');
+    expect(csv.stdout).toMatch(/^category,slug,name,/);
+    expect(csv.stdout).toMatch(/^survivor_perks,unbreakable,不滅,/m);
   });
 
   it('import-bbd converts a legacy preset', async () => {
