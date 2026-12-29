@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useBlocker } from '@tanstack/react-router';
 import { CheckCircle2, ExternalLink, Eye, EyeOff, ImagePlus, LayoutGrid, RefreshCw, Trash2 } from 'lucide-react';
-import { formatMessage, useI18n } from '../../i18n';
+import { useI18n } from '../../i18n';
 import { ApiClientError, previewWatchGallery, publishWatchGallery, withdrawWatchGallery } from '../../lib/api';
 import { useApp } from '../../lib/context';
 import {
@@ -9,7 +9,6 @@ import {
   type CandidateFilter,
   type DraftBase,
   draftContent,
-  embedCode,
   type GalleryCandidate,
   galleryCandidates,
   type GalleryDraft,
@@ -34,14 +33,16 @@ import { useWatchRules } from '../../lib/useWatchRules';
 import { targetName } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
 import { Dialog } from '../Dialog';
+import { GalleryEmbedFields, useGalleryEmbed } from '../gallery/GalleryEmbedFields';
 import { GalleryView } from '../gallery/GalleryView';
 import { KillerGroups } from '../KillerGroup';
-import { CodeBlock } from '../ProjectMcpPanel';
+import { CodeBlock } from '../CodeBlock';
 import { Button, buttonClass, inputClass, Notice, Panel, StateText } from '../ui';
 import { BuildFilter } from './BuildFilter';
 import { GalleryCandidateCard } from './GalleryCandidateCard';
 import { RelativeTime } from './WatchStatus';
 
+const WHOLE_GALLERY: GallerySearch = {};
 const VIOLATION_DISPLAYS: readonly GalleryViolationDisplay[] = ['collapse', 'warn', 'hide'];
 
 interface Review {
@@ -65,7 +66,7 @@ export function WatchGalleryTab({
   onDetails: (details: WatchlistDetails) => void;
   onReload: () => Promise<void>;
 }): React.JSX.Element {
-  const { t, locale, locales } = useI18n();
+  const { t } = useI18n();
   const { gameLocale } = useApp();
   const confirm = useConfirm();
   const { busy, run } = useAction();
@@ -79,7 +80,6 @@ export function WatchGalleryTab({
   const [filter, setFilter] = useState<CandidateFilter>('all');
   /** Changed by hand since the filter was chosen. These stay, so that a click never removes what it was on. */
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
-  const [embedLocale, setEmbedLocale] = useState(locale);
   const [logoFailed, setLogoFailed] = useState(false);
   const logoInput = useRef<HTMLInputElement>(null);
 
@@ -264,32 +264,8 @@ export function WatchGalleryTab({
             <CodeBlock title={t('watch.gallery.url')} code={url} />
             <details>
               <summary className="cursor-pointer text-xs font-semibold text-sky-300">{t('watch.gallery.embed')}</summary>
-              <div className="mt-2 space-y-2">
-                <p className="text-xs text-slate-400">{t('watch.gallery.embedNote')}</p>
-                <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-400">
-                  {t('watch.gallery.embedLanguage')}
-                  <select
-                    value={embedLocale}
-                    onChange={(e) => setEmbedLocale(e.target.value)}
-                    className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-slate-100 focus:border-sky-500 focus:outline-none"
-                  >
-                    {locales.map(({ code, nativeName }) => (
-                      <option key={code} value={code}>
-                        {nativeName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <CodeBlock
-                  title="HTML"
-                  code={embedCode(
-                    window.location.origin,
-                    gallery.id,
-                    gallery.settings.teamName ?? formatMessage(embedLocale, 'gallery.title'),
-                    embedLocale,
-                  )}
-                />
-                <p className="text-xs text-slate-400">{t('watch.gallery.embedHeight')}</p>
+              <div className="mt-2">
+                <GalleryEmbed galleryId={gallery.id} teamName={gallery.settings.teamName} />
               </div>
             </details>
             <div className="flex flex-wrap items-center gap-2">
@@ -547,6 +523,21 @@ function PreviewDialog({
       {hiddenSheets > 0 && <Notice tone="warning">{t('watch.gallery.hiddenSheets', { count: hiddenSheets })}</Notice>}
       <GalleryView data={preview} view={view} onView={setView} surface="preview" />
     </Dialog>
+  );
+}
+
+/** The whole gallery for another website. Parts of it are made on the public page, where the filters are. */
+function GalleryEmbed({ galleryId, teamName }: { galleryId: string; teamName: string | null }): React.JSX.Element {
+  const { t } = useI18n();
+  const embed = useGalleryEmbed(galleryId, teamName, WHOLE_GALLERY);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-slate-400">{t('watch.gallery.embedNote')}</p>
+      <GalleryEmbedFields embed={embed}>
+        <CodeBlock title="HTML" code={embed.code} wrap />
+      </GalleryEmbedFields>
+      <p className="text-xs text-slate-400">{t('watch.gallery.embedFixedHint')}</p>
+    </div>
   );
 }
 

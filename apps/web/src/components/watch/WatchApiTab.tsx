@@ -8,7 +8,7 @@ import { REPOSITORY_URL } from '../../lib/site';
 import type { CreatedWatchToken, WatchlistDetails, WatchTokenAccess } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
 import { checkBuildsCommand, parseTargetPath, watchCurl, WATCH_NAME_MAX } from '../../lib/watch';
-import { CodeBlock } from '../ProjectMcpPanel';
+import { CodeBlock } from '../CodeBlock';
 import { Button, inputClass, Notice } from '../ui';
 
 /** Watchlist → API: for services that keep their builds elsewhere. */

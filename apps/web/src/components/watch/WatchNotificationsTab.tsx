@@ -6,7 +6,7 @@ import type { WatchlistDetails, WatchWebhook, WatchWebhookKind } from '../../lib
 import { useAction } from '../../lib/useAction';
 import { isWebhookPaused, WATCH_NAME_MAX } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
-import { CodeBlock } from '../ProjectMcpPanel';
+import { CodeBlock } from '../CodeBlock';
 import { Badge, Button, inputClass, Notice, Panel, SELECTED_SEGMENT, StateText } from '../ui';
 import { NotifyModeCards, RelativeTime } from './WatchStatus';
 

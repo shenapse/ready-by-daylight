@@ -88,6 +88,17 @@ Visitors look for a Killer first. Every Killer therefore has a heading, larger t
 - Viewing a gallery writes nothing to D1 and has no per-IP counter in the Worker, like every public read: tournament venues share addresses, and floods are the edge's business. See [`architecture.md`](./architecture.md).
 - An embed's language comes from `?lang=` in the copied code, and its visitors can switch it there. Neither touches their settings on the site.
 
+### Shared views and embeds
+
+- On the public page, **Share** offers the current view to any visitor as an ordinary link or as iframe code. Neither asks for a login or a role, because both only repeat what is public. Fixing the filters is off at first. The preview opens the embed's address in a new tab, never in a frame on the page, so that the site's own policy need not allow frames.
+- The address is a public contract that other sites build themselves: `killer` (a catalog slug or `none`), `kind` (`killer` or `survivor`) and `q` on `/gallery/:galleryId` and `/embed/gallery/:galleryId`, plus `lang` and `fixed` on the embed only. Do not rename them or change their meaning.
+- `fixed=1` locks `killer` and `kind`, each only if the address sets it. Without either it locks nothing. A malformed `killer` stays locked and matches nothing, so that a mistake never shows every Killer's builds. An unknown `kind` is ignored. `q` stays editable, and clearing filters keeps the locked ones. Ordinary links never carry `fixed`.
+- A lock is presentation, not access control. The public answer still holds every visible sheet, and the address can be edited. Never describe it as a restriction.
+- No match is a normal result. Say so and keep the locked filters instead of widening the view.
+- A filtered address follows the gallery's lifecycle: later publications appear in it, and it ends with the gallery. It holds no copy and needs no record of its own.
+
+The guide [Build Gallery](../apps/docs/src/content/docs/guides/build-gallery.md) documents the parameters, examples and Killer slugs for integrators.
+
 ## Webhook payloads about galleries
 
 Generic webhooks get the common fields `event`, `deliveryId`, `createdAt`, `watchlist`, `target`, `totals`, `regressions` and `resolved` with every event. Two more fields are about the gallery. They have separate names because their items differ, and no event carries both.

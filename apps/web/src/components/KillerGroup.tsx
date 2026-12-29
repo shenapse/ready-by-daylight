@@ -16,6 +16,12 @@ type Level = 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
 
 const Count = ({ value }: { value: number }) => <span className="shrink-0 text-xs font-normal text-slate-400">({value})</span>;
 
+/** What has not been checked, for builds that name no Killer. */
+function CommonRulesNote({ killer }: { killer: string }): React.JSX.Element | null {
+  const { t } = useI18n();
+  return killer === NO_KILLER ? <p className="px-1 text-xs text-slate-400">{t('gallery.commonRulesNote')}</p> : null;
+}
+
 /** Whose builds follow. It stays in view, because the cards show the face again only to mark a violation. */
 function KillerHeading({
   killer,
@@ -36,7 +42,6 @@ function KillerHeading({
   prominent: boolean;
   level: Level;
 }): React.JSX.Element {
-  const { t } = useI18n();
   const face = `shrink-0 rounded-md ${prominent ? 'h-12 w-12 sm:h-16 sm:w-16' : 'h-10 w-10 sm:h-12 sm:w-12'}`;
   return (
     <>
@@ -54,7 +59,7 @@ function KillerHeading({
         {count !== undefined && <Count value={count} />}
         {note}
       </Level>
-      {killer === NO_KILLER && <p className="px-1 text-xs text-slate-400">{t('gallery.commonRulesNote')}</p>}
+      <CommonRulesNote killer={killer} />
     </>
   );
 }
@@ -92,6 +97,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
   surface,
   headings: [groupLevel, sectionLevel, cardLevel],
   prominent = false,
+  hideKiller = false,
   note,
   children,
 }: {
@@ -101,6 +107,8 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
   headings: HeadingLevels;
   /** For readers who first look for a Killer: larger headings, also for a Killer with one build. */
   prominent?: boolean;
+  /** All builds are for one Killer, whom the page names already. */
+  hideKiller?: boolean;
   /** Stands at the end of a heading. */
   note?: (members: readonly T[]) => React.ReactNode;
   /** The cards of one section. */
@@ -118,13 +126,17 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
               {sections.map((section) =>
                 prominent ? (
                   <section key={section.killer} className="min-w-0 space-y-2">
-                    <KillerHeading
-                      killer={section.killer}
-                      name={headingName(t, section, gameLocale)}
-                      surface={surface}
-                      prominent
-                      level={groupLevel}
-                    />
+                    {hideKiller ? (
+                      <CommonRulesNote killer={section.killer} />
+                    ) : (
+                      <KillerHeading
+                        killer={section.killer}
+                        name={headingName(t, section, gameLocale)}
+                        surface={surface}
+                        prominent
+                        level={groupLevel}
+                      />
+                    )}
                     {children(section, { underKiller: true, heading: sectionLevel })}
                   </section>
                 ) : (
@@ -144,15 +156,19 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
         );
         return (
           <section key={killer} className="space-y-2">
-            <KillerHeading
-              killer={killer}
-              name={killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale)}
-              count={countSheets(sections)}
-              note={note?.(sections.flatMap(({ sheets }) => sheets))}
-              surface={surface}
-              prominent={prominent}
-              level={groupLevel}
-            />
+            {hideKiller ? (
+              <CommonRulesNote killer={killer} />
+            ) : (
+              <KillerHeading
+                killer={killer}
+                name={killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale)}
+                count={countSheets(sections)}
+                note={note?.(sections.flatMap(({ sheets }) => sheets))}
+                surface={surface}
+                prominent={prominent}
+                level={groupLevel}
+              />
+            )}
             {isOneSided ? (
               <div className={SECTION_PANEL}>{cards(first!)}</div>
             ) : (

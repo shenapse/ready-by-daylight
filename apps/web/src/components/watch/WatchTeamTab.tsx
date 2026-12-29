@@ -8,7 +8,7 @@ import { formatDate } from '../../lib/eligibility';
 import type { WatchInvite, WatchlistDetails, WatchMember } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
 import { useConfirm } from '../ConfirmDialog';
-import { CodeBlock } from '../ProjectMcpPanel';
+import { CodeBlock } from '../CodeBlock';
 import { Badge, Button, Panel } from '../ui';
 import { Avatar } from './WatchStatus';
 
