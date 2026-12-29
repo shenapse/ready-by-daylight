@@ -99,7 +99,7 @@ describe('SandboxWorkspaceManager', () => {
 
   it('loads the bundled example league without problems', async () => {
     const { snapshot } = await openManager(EXAMPLE);
-    expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [] });
+    expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [{ severity: 'info', code: 'redundant_ban' }] });
     expect(snapshot.lastGoodRuleset).toMatchObject({ slug: 'sample-league', catalogVersion: '2026.9.30' });
   });
 

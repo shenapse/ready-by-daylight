@@ -1,4 +1,4 @@
-import { type GameCatalog, PERK_NAMES, perkNameKey, resolvePerkName } from '@rbd/catalog';
+import { type GameCatalog, PERK_FORMER_NAMES, PERK_NAMES, perkNameKey, resolvePerkName } from '@rbd/catalog';
 import { type Document, isAlias, isMap, isScalar, isSeq, Scalar, type YAMLMap, type YAMLSeq } from 'yaml';
 
 /*
@@ -48,6 +48,7 @@ export function plainPerkEntry(catalog: GameCatalog, seq: YAMLSeq, index: number
   if (name === undefined) return;
   const value = node.items[0]!.value as Scalar;
   const scalar = new Scalar(name);
+  scalar.source = name;
   scalar.range = node.range;
   scalar.commentBefore = node.commentBefore;
   scalar.comment = value.comment ?? node.comment;
@@ -55,24 +56,47 @@ export function plainPerkEntry(catalog: GameCatalog, seq: YAMLSeq, index: number
   seq.items[index] = scalar;
 }
 
-export interface RepeatedPerkKey {
+/** One place where a perk is written, by a name other than its slug. */
+export interface WrittenPerk {
   offset: number;
   written: string;
   slug: string;
 }
 
+export interface CanonicalizedPerks {
+  /** The per-perk limits given twice under different names. */
+  repeated: WrittenPerk[];
+  /** The perks written by a name that they no longer have. */
+  former: WrittenPerk[];
+}
+
+/** Whether `written` is a name the perk had before. Aliases such as "DS" are no former names. */
+function isFormerName(catalog: GameCatalog, slug: string, written: string): boolean {
+  const former = Object.hasOwn(PERK_FORMER_NAMES, slug) ? (PERK_FORMER_NAMES[slug]!.en ?? []) : [];
+  if (former.length === 0) return false;
+  const key = perkNameKey(written);
+  return key !== perkNameKey(catalog.perks[slug]?.names.en ?? slug) && former.some((name) => perkNameKey(name) === key);
+}
+
 /**
  * Replaces every perk reference of a parsed (not to be saved) document with its slug, so that the rest
- * of the reader deals in slugs only. Returns the per-perk limits given twice under different names.
+ * of the reader deals in slugs only. What was written stays available as the `source` of each scalar.
  */
-export function canonicalizePerkRefs(catalog: GameCatalog, doc: Document): RepeatedPerkKey[] {
-  const repeated: RepeatedPerkKey[] = [];
+export function canonicalizePerkRefs(catalog: GameCatalog, doc: Document): CanonicalizedPerks {
+  const repeated: WrittenPerk[] = [];
+  const former: WrittenPerk[] = [];
+  const noteFormer = (node: Scalar, written: string, slug: string): void => {
+    if (isFormerName(catalog, slug, written)) former.push({ offset: node.range?.[0] ?? 0, written, slug });
+  };
   const resolved = (node: unknown): unknown => (isAlias(node) ? node.resolve(doc) : node);
   const child = (map: unknown, key: string): unknown =>
     isMap(map) ? resolved(map.get(key, true)) : undefined;
 
   const scalar = (node: unknown): void => {
-    if (isScalar(node) && typeof node.value === 'string') node.value = canonicalPerk(catalog, node.value);
+    if (!isScalar(node) || typeof node.value !== 'string') return;
+    const written = node.value;
+    node.value = canonicalPerk(catalog, written);
+    noteFormer(node, written, node.value as string);
   };
   /** A list of names, or of maps with the name under `slug`. */
   const list = (node: unknown): void => {
@@ -136,9 +160,10 @@ export function canonicalizePerkRefs(catalog: GameCatalog, doc: Document): Repea
         return false;
       }
       seen.add(slug);
+      noteFormer(key, written, slug);
       key.value = slug;
       return true;
     });
   }
-  return repeated;
+  return { repeated, former };
 }

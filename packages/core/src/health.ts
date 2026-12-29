@@ -25,11 +25,11 @@ export type HealthNoticeCode =
 export type HealthSeverity = 'error' | 'warning' | 'notice';
 
 export interface HealthItem {
-  /** Where it is recorded; absent for notices, which no single line causes. */
+  /** Where it is recorded; absent for the notices found here, which no single line causes. */
   file?: string;
   line?: number;
   column?: number;
-  /** The compiler's English message; absent for notices. */
+  /** The compiler's English message; absent for the notices found here. */
   message?: string;
   suggestions?: string[];
   /** Whose rules the file holds. */
@@ -73,7 +73,9 @@ export function buildHealthReport(
     entry.items.push(item);
     entries.set(key, entry);
   };
-  for (const diagnostic of diagnostics) add(diagnostic.severity, diagnostic.code, diagnosticItem(ruleset, diagnostic));
+  for (const diagnostic of diagnostics) {
+    add(diagnostic.severity === 'info' ? 'notice' : diagnostic.severity, diagnostic.code, diagnosticItem(ruleset, diagnostic));
+  }
   if (ruleset) for (const { code, ...item } of notices(ruleset, diagnostics)) add('notice', code, item);
 
   const list = [...entries.values()].map((entry) => ({

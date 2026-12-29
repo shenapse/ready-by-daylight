@@ -140,10 +140,12 @@ export function diagnosticsSummary({ ok, diagnostics }: CompileResult): {
   ok: boolean;
   errorCount: number;
   warningCount: number;
+  /** Notes on valid rules, which need no action. */
+  infoCount: number;
   diagnostics: ValidationDiagnostic[];
 } {
-  const errorCount = diagnostics.filter(({ severity }) => severity === 'error').length;
-  return { ok, errorCount, warningCount: diagnostics.length - errorCount, diagnostics };
+  const count = (wanted: ValidationDiagnostic['severity']) => diagnostics.filter(({ severity }) => severity === wanted).length;
+  return { ok, errorCount: count('error'), warningCount: count('warning'), infoCount: count('info'), diagnostics };
 }
 
 export const formatDiagnostic = ({ severity, file, line, column, message }: ValidationDiagnostic): string =>
@@ -151,7 +153,7 @@ export const formatDiagnostic = ({ severity, file, line, column, message }: Vali
 
 export function workspaceStatus(snapshot: WorkspaceSnapshot) {
   const { dirPath, files, revision, updatedAt, compileResult, lastGoodRuleset } = snapshot;
-  const { ok, errorCount, warningCount } = diagnosticsSummary(compileResult);
+  const { ok, errorCount, warningCount, infoCount } = diagnosticsSummary(compileResult);
   const ruleset = compileResult.ruleset ?? lastGoodRuleset;
   const killers = Object.values(ruleset?.killers ?? {});
   const withStatus = (status: RuleStatus): string[] =>
@@ -163,6 +165,7 @@ export function workspaceStatus(snapshot: WorkspaceSnapshot) {
     ok,
     errorCount,
     warningCount,
+    infoCount,
     usingLastGood: isUsingLastGood(snapshot),
     files: Object.keys(files),
     /** What the files are locked to, or the newest one while they name none that is known. */

@@ -163,7 +163,7 @@ const COMMANDS: Record<string, Command> = {
       io.stdout(`${JSON.stringify(summary, null, 2)}\n`);
     } else {
       for (const diagnostic of result.diagnostics) io.stdout(`${formatDiagnostic(diagnostic)}\n`);
-      io.stdout(`${summary.errorCount} errors, ${summary.warningCount} warnings\n`);
+      io.stdout(`${summary.errorCount} errors, ${summary.warningCount} warnings${summary.infoCount > 0 ? `, ${summary.infoCount} info` : ''}\n`);
     }
     return summary.errorCount > 0 ? 1 : 0;
   },

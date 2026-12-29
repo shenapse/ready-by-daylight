@@ -27,6 +27,9 @@ const league: BalancingFileMap = Object.freeze(
   ),
 );
 
+/** Diagnostics that call for a change. The league itself repeats one ban, which is only noted. */
+const problems = (diagnostics: readonly { severity: string }[]) => diagnostics.filter(({ severity }) => severity !== 'info');
+
 /** A host in memory that, like the sandbox, keeps the last ruleset that compiled. */
 function open(initial: BalancingFileMap = league) {
   let files = normalizeFileMap(initial);
@@ -71,7 +74,7 @@ function open(initial: BalancingFileMap = league) {
   /** An edit that must leave the workspace without errors or warnings. */
   const edit = async (type: string, input: unknown): Promise<any> => {
     const result = await call(`mutate_${type}`, input);
-    expect(result, type).toMatchObject({ ok: true, diagnostics: [] });
+    expect({ ...result, diagnostics: problems(result.diagnostics) }, type).toMatchObject({ ok: true, diagnostics: [] });
     return result;
   };
   const read = async (uri: string): Promise<string> => (await rpc('resources/read', { uri })).contents[0].text;
@@ -200,7 +203,7 @@ describe('authoring examples/sample-league from a starter workspace', () => {
     });
 
     const rebuilt = compileRuleset(files());
-    expect(rebuilt.diagnostics).toEqual([]);
+    expect(problems(rebuilt.diagnostics)).toEqual([]);
     // Visibility is the organizer's decision on the website, so MCP leaves it as the starter has it.
     const { visibility } = source;
     expect(rebuilt.ruleset!.visibility).not.toEqual(visibility);
@@ -228,7 +231,13 @@ describe('getting to know the league', () => {
       expect(reference).toContain(key);
     }
     expect(await read('rbd://workspace/manifest')).toBe(league['manifest.yaml']);
-    expect(JSON.parse(await read('rbd://workspace/diagnostics'))).toEqual({ ok: true, errorCount: 0, warningCount: 0, diagnostics: [] });
+    expect(JSON.parse(await read('rbd://workspace/diagnostics'))).toMatchObject({
+      ok: true,
+      errorCount: 0,
+      warningCount: 0,
+      infoCount: 1,
+      diagnostics: [{ severity: 'info', code: 'redundant_ban' }],
+    });
 
     const status = await call('workspace_status');
     expect(status).toMatchObject({
@@ -598,7 +607,7 @@ describe('recovering from mistakes', () => {
 
   it('warns about edits that do less than they say', async () => {
     const { call } = open();
-    const codes = async (type: string, input: object) => (await call(`mutate_${type}`, input)).diagnostics.map(({ code }: { code: string }) => code);
+    const codes = async (type: string, input: object) => problems((await call(`mutate_${type}`, input)).diagnostics).map((diagnostic) => (diagnostic as unknown as { code: string }).code);
     expect(await codes('team_constraints', { scope: killer('the_lich'), itemTypeCaps: { med_kit: 1 } })).toEqual(['overruled_team_limit']);
     expect(await codes('team_constraints', { scope: killer('the_lich'), itemTypeCaps: { med_kit: null } })).toEqual([]);
     // Eruption is part of a combination ban of Tier 1.

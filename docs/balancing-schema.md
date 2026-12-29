@@ -202,7 +202,8 @@ power_addons:
 - **Exception targets** depend on the file: a restriction in `general.yaml` may name a `killer` or a `group`; a restriction in a group file may name a `killer` or **another** `group`, which spares the killers both groups share (its own group is an `invalid_exception` error, and an exception that no member of the group can use is reported as `unused_exception`); restrictions in killer files take no exceptions (edit the killer's own rule instead). A rarity exception names the exempt `slug`, optionally with a target.
 - A `group` exception covers every member of the group, whatever other groups the killer is in.
 - When lists of several files together ban every entry of a category for a killer, although none does alone, a `category_fully_banned` warning names them.
-- A whitelist entry that another scope bans, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
+- A whitelist entry that other rules ban for every killer the list applies to, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
+- A list that names an entry twice is reported as a `duplicate_entry` warning. Normal situations are only noted (severity `info`): a whitelist that other rules narrow for some killers (`whitelist_narrowed`), a ban that a broader file already makes (`redundant_ban`) and a perk under a former name (`former_name`).
 
 **Equipment requirements (`require`)** may be included in any restriction block alongside `blacklist`, `whitelist` and `ban_rarities`, and accumulate across applicable scopes:
 

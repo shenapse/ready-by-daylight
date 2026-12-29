@@ -8,9 +8,9 @@ const state = demoSandboxState(files);
 afterEach(() => vi.unstubAllGlobals());
 
 describe('review demo', () => {
-  it('compiles the edited sample league without diagnostics', () => {
+  it('compiles the edited sample league without errors or warnings', () => {
     expect(state.ok).toBe(true);
-    expect(state.diagnostics).toEqual([]);
+    expect(state.diagnostics.filter(({ severity }) => severity !== 'info')).toEqual([]);
     expect(state.files).toEqual(Object.keys(files.before));
     expect(state.rawFiles).toEqual(files.after);
   });

@@ -35,7 +35,8 @@ const TIERS = {
 describe('examples/sample-league', () => {
   it('compiles without errors or warnings', () => {
     const result = compileRuleset(files, { catalog });
-    expect(result.diagnostics).toEqual([]);
+    // Tier 5 bans Lightweight itself, which the General rules ban as well.
+    expect(result.diagnostics).toMatchObject([{ severity: 'info', code: 'redundant_ban', file: 'groups/tier-5.yaml', affected: { entities: ['lightweight'] } }]);
     expect(result.ruleset).toMatchObject({ slug: 'sample-league', version: 'v1.0.0', catalogVersion: '2026.9.30' });
   });
 

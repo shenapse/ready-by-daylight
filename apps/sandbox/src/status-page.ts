@@ -18,7 +18,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 li { padding: .6rem 0; border-top: 1px solid var(--line); }
 li:first-child { border-top: 0; }
 .muted { color: var(--muted); }
-.ok { color: var(--ok); } .warning { color: var(--warning); } .error { color: var(--error); }
+.ok { color: var(--ok); } .warning { color: var(--warning); } .error { color: var(--error); } .info { color: var(--link); }
 `;
 
 const LIVE_RELOAD = `
@@ -60,7 +60,7 @@ ${isUsingLastGood(snapshot) ? html`<p class="muted">Build checks use the last va
 <h2>Diagnostics</h2>
 ${
   diagnostics.length === 0
-    ? html`<p class="muted">No errors or warnings.</p>`
+    ? html`<p class="muted">Nothing to report.</p>`
     : html`<ul>${diagnostics.map(
         ({ severity, file, line, column, message }) => html`<li>
 <span class="${severity}">${severity}</span> <code>${[file, line, column].filter((part) => part !== undefined).join(':')}</code>

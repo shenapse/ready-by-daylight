@@ -116,17 +116,16 @@ export function compileDraft({ slug, owner }: DraftProject, files: BalancingFile
   return entry.result;
 }
 
-const countErrors = (diagnostics: readonly ValidationDiagnostic[]) =>
-  diagnostics.filter(({ severity }) => severity === 'error').length;
+const count = (diagnostics: readonly ValidationDiagnostic[], wanted: ValidationDiagnostic['severity']) =>
+  diagnostics.filter(({ severity }) => severity === wanted).length;
 
 function draftSnapshot({ revision }: ProjectDraft, files: BalancingFileMap, diagnostics: ValidationDiagnostic[], valid: boolean): ProjectSnapshot {
-  const errorCount = countErrors(diagnostics);
   return {
     id: 'draft',
     revision,
     valid,
-    errorCount,
-    warningCount: diagnostics.length - errorCount,
+    errorCount: count(diagnostics, 'error'),
+    warningCount: count(diagnostics, 'warning'),
     fileCount: Object.keys(files).length,
     diagnostics,
     via: 'upload',
