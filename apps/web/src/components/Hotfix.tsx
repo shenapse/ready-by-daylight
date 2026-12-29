@@ -8,6 +8,7 @@ import { useApp } from '../lib/context';
 import type { EphemeralEventItem, HotfixResolution } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useDialog } from '../lib/useDialog';
+import { useConfirmedClose } from '../lib/useUnsavedInput';
 import { PublicationReviewDialog } from './PublicationReview';
 import { SearchInput } from './SearchInput';
 import { Button, inputClass } from './ui';
@@ -204,7 +205,7 @@ export function HotfixResolutionChoice({
 export function EventHotfixDialog({
   event,
   onDone,
-  onClose,
+  onClose: onClosed,
 }: {
   event: EphemeralEventItem;
   onDone: () => Promise<void> | void;
@@ -217,6 +218,7 @@ export function EventHotfixDialog({
   const [overlay, setOverlay] = useState<HotfixOverlay>({});
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState<{ review: PublicationReview; hotfix: HotfixOverlay | null } | null>(null);
+  const onClose = useConfirmedClose(hotfixBansAnything(overlay) || reason.trim() !== '', onClosed);
   // The review dialog on top handles its own keys.
   useDialog(panelRef, pending === null, onClose);
 
@@ -229,7 +231,7 @@ export function EventHotfixDialog({
           expectedRevision: event.revision,
           ...(acknowledgeNewlyAllowed && { acknowledgeNewlyAllowed }),
         });
-        onClose();
+        onClosed();
         await onDone();
       },
       {

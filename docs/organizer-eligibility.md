@@ -115,13 +115,31 @@ organization appointed, and only inside that organization. The local tools (`rbd
 | `guild` | `identify email guilds` | Requires a session and `guildId`; only this server is checked. |
 
 The signed, 10-minute `rbd_oauth_state` cookie carries the `state` nonce, the purpose, the bound
-user and the chosen server. For `reconfirm` and `guild`, the callback refuses (redirects with
+user, the chosen server and the page to return to. For `reconfirm` and `guild`, the callback refuses (redirects with
 `?discord=account_mismatch`) if Discord answers for a different Discord ID, and nothing is updated.
 OAuth tokens are used only within the callback request and never stored; the guild list is never
 stored — only one `discord_guild_verifications` row for the chosen server.
 
-Callback results are shown via `/organizer?discord=<result>`: `reconfirmed`, `guild_verified`,
+Callback results are shown via `?discord=<result>`: `reconfirmed`, `guild_verified`,
 `guild_not_permitted`, `guild_not_found`, `account_mismatch`, `session_mismatch`, `cancelled`.
+
+### Page to return to
+
+`returnTo` names the page that the person started from, with its query, such as a Build Watch invite.
+Only the pages listed in `RETURN_TO` are accepted (`apps/api/src/routes/auth.ts`, mirrored in
+`apps/web/src/lib/returnTo.ts`), never another site, `/api` or `/embed`. The address travels in the
+signed cookie and is checked again in the callback.
+
+| `purpose` | Returns to | Without `returnTo` | `returnTo` not accepted |
+| :--- | :--- | :--- | :--- |
+| `login` | `returnTo` after a login; `/organizer?discord=cancelled` after a cancellation | `/organizer` | `400 invalid_request` |
+| `reconfirm` | `returnTo` with `discord=<result>` added, also when cancelled or refused (`account_mismatch`, `session_mismatch`) | `/organizer?discord=<result>` | the same as without |
+| `guild` | always `/organizer?discord=<result>`, where the input for the check is kept | — | ignored |
+
+`returnTo` may have 3000 characters for `login` and 2800 for `reconfirm`, whose cookie also names the
+user. A callback with a wrong or expired `state` (`400 invalid_state`) and a failure of Discord itself
+(`502 discord_error`) redirect nowhere. A page with a re-confirm button calls
+`useDiscordRedirectNotice`, which shows the result once and takes it out of the address.
 
 ## Stored data (`apps/api/migrations/0001_initial.sql`)
 

@@ -134,15 +134,29 @@ function factsFrom(profile: DiscordUser, now: number): DiscordFacts {
   };
 }
 
-/** Pages a login may return to: every page of the web app, each spelled out (`/try` is the former address of the Web Editor). Keep in step with `RETURN_TO` in `apps/web/src/lib/returnTo.ts`. */
+/** Pages a login or a re-confirmation may return to: every page of the web app, each spelled out (`/try` is the former address of the Web Editor). Keep in step with `RETURN_TO` in `apps/web/src/lib/returnTo.ts`. */
 const RETURN_TO =
   /^\/(|admin|editor|oauth\/consent|organizer|privacy|sandbox|terms|try|rules(?:\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})?|workspace(?:\/[A-Za-z0-9-]{1,64}(?:\/preview)?)?|preview\/[A-Za-z0-9_-]{1,128}|gallery\/[A-Za-z0-9_-]{1,128}|watch(?:\/[A-Za-z0-9_-]{1,128}|\/invite\/[A-Za-z0-9_-]{1,128})?|e\/[A-Za-z0-9_-]{1,64}(?:\/craft)?)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
 
-const startSchema = z.object({
-  purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),
-  guildId: z.string().optional(),
-  returnTo: z.string().max(3000).regex(RETURN_TO).optional(),
-});
+const MAX_RETURN_TO: Record<'login' | 'reconfirm', number> = {
+  login: 3000,
+  // Together with the user it is bound to, the state must fit in a cookie of 4096 bytes.
+  reconfirm: 2800,
+};
+const isReturnTo = (address: string, purpose: keyof typeof MAX_RETURN_TO): boolean =>
+  address.length <= MAX_RETURN_TO[purpose] && RETURN_TO.test(address);
+
+const startSchema = z
+  .object({
+    purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),
+    guildId: z.string().optional(),
+    returnTo: z.string().optional(),
+  })
+  // A login with a bad address is refused. A re-confirmation goes on, and ends at the organizer page.
+  .refine(({ purpose, returnTo }) => purpose !== 'login' || returnTo === undefined || isReturnTo(returnTo, purpose), {
+    path: ['returnTo'],
+    message: 'Not a page to return to',
+  });
 
 const devLoginSchema = z.object({
   persona: z.enum(['admin', 'reviewer', 'organizer', 'collaborator', 'applicant']),
@@ -226,8 +240,14 @@ export const guildVerificationJson = (row: GuildVerificationRow) => ({
   verifiedAt: row.verified_at,
 });
 
-const redirectWith = (c: AppContext, result: string) =>
-  c.redirect(`/organizer?discord=${encodeURIComponent(result)}`);
+/** Reports the result on the page that a re-confirmation was started from, or else on the organizer page. */
+function redirectWith(c: AppContext, claims: TokenClaims, result: string) {
+  const isKnown = claims.purpose === 'reconfirm' && claims.ret !== undefined && isReturnTo(claims.ret, 'reconfirm');
+  const [path, query] = (isKnown ? claims.ret! : '/organizer').split('?');
+  const params = new URLSearchParams(query);
+  params.set('discord', result);
+  return c.redirect(`${path}?${params}`);
+}
 
 export const authRoutes = new Hono<AppEnv>()
   .get('/discord', async (c) => {
@@ -246,7 +266,8 @@ export const authRoutes = new Hono<AppEnv>()
       nonce: state,
       purpose,
       ...(purpose === 'guild' && { gid: guildId }),
-      ...(purpose === 'login' && returnTo && { ret: returnTo }),
+      // A server check always ends at the organizer page, which keeps what was typed for it.
+      ...(purpose !== 'guild' && returnTo && isReturnTo(returnTo, purpose) && { ret: returnTo }),
     });
     const url = new URL('https://discord.com/oauth2/authorize');
     url.search = new URLSearchParams({
@@ -267,7 +288,7 @@ export const authRoutes = new Hono<AppEnv>()
     if (!claims?.nonce || state !== claims.nonce) {
       throw new ApiError(400, 'invalid_state', 'Login expired; please try again');
     }
-    if (error) return redirectWith(c, 'cancelled');
+    if (error) return redirectWith(c, claims, 'cancelled');
     if (!code) throw new ApiError(400, 'invalid_request', 'Missing authorization code');
     const purpose = claims.purpose ?? 'login';
     const now = c.var.deps.now();
@@ -295,7 +316,7 @@ export const authRoutes = new Hono<AppEnv>()
     // Re-confirmation: the session must still be the user who started it, and Discord must answer
     // for the same account. Another Discord account never replaces the stored facts.
     const user = await currentUser(c);
-    if (!user || user.id !== claims.sub) return redirectWith(c, 'session_mismatch');
+    if (!user || user.id !== claims.sub) return redirectWith(c, claims, 'session_mismatch');
     const { profile, guild } = await fetchDiscord(c, code, claims.gid);
     if (profile.id !== user.discord_id) {
       await auditStatement(c.env.DB, {
@@ -306,7 +327,7 @@ export const authRoutes = new Hono<AppEnv>()
         metadata: { purpose },
         now,
       }).run();
-      return redirectWith(c, 'account_mismatch');
+      return redirectWith(c, claims, 'account_mismatch');
     }
     const updated = (await updateUserFacts(
       c.env.DB,
@@ -319,7 +340,7 @@ export const authRoutes = new Hono<AppEnv>()
       },
       now,
     ))!;
-    if (purpose === 'reconfirm') return redirectWith(c, 'reconfirmed');
+    if (purpose === 'reconfirm') return redirectWith(c, claims, 'reconfirmed');
 
     const basis = guild && guildPermissionBasis(guild);
     if (!guild || !basis) {
@@ -331,7 +352,7 @@ export const authRoutes = new Hono<AppEnv>()
         metadata: { guildId: claims.gid, member: guild !== null },
         now,
       }).run();
-      return redirectWith(c, guild ? 'guild_not_permitted' : 'guild_not_found');
+      return redirectWith(c, claims, guild ? 'guild_not_permitted' : 'guild_not_found');
     }
     const verification = (await insertGuildVerification(c, updated, guild, basis, now))!;
     await auditStatement(c.env.DB, {
@@ -342,7 +363,7 @@ export const authRoutes = new Hono<AppEnv>()
       metadata: { verificationId: verification.id, basis },
       now,
     }).run();
-    return redirectWith(c, 'guild_verified');
+    return redirectWith(c, claims, 'guild_verified');
   })
 
   .post('/dev-login', async (c) => {

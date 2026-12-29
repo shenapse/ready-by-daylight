@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
@@ -85,6 +85,8 @@ import {
   takeOrganizerReturn,
 } from '../lib/organizerReturn';
 import { useSignOut } from '../lib/signOut';
+import { usePageParams } from '../lib/usePageParams';
+import { useUnsavedInput } from '../lib/useUnsavedInput';
 import type {
   HotfixResolution,
   OrgDetailsResponse,
@@ -109,7 +111,8 @@ function fromDateTimeLocalValue(value: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-type OrgTab = 'projects' | 'publish' | 'hotfix' | 'visibility' | 'collaborators';
+const ORG_TABS = ['projects', 'publish', 'hotfix', 'visibility', 'collaborators'] as const;
+type OrgTab = (typeof ORG_TABS)[number];
 
 export function OrganizerPage(): React.JSX.Element {
   const { t, locale } = useI18n();
@@ -135,10 +138,18 @@ export function OrganizerPage(): React.JSX.Element {
   const [acceptingInvite, setAcceptingInvite] = useState(false);
 
   // Selected view: '__events__', an orgSlug, or '__register__'
-  const [selectedView, setSelectedView] = useState<string>('__events__');
+  const [params, setParams] = usePageParams();
+  const isView = (view: unknown): view is string =>
+    view === '__register__' || auth.memberships.some(({ orgSlug }) => orgSlug === view);
+  const selectedView = isView(params.view) ? params.view : '__events__';
+  const setSelectedView = useCallback(
+    (view: string) => setParams({ view: view === '__events__' ? undefined : view }),
+    [setParams],
+  );
   const [orgDetails, setOrgDetails] = useState<OrgDetailsResponse | null>(null);
   const [orgLoading, setOrgLoading] = useState(false);
-  const [orgTab, setOrgTab] = useState<OrgTab>('projects');
+  const orgTab = ORG_TABS.find((tab) => tab === params.tab) ?? 'projects';
+  const setOrgTab = (tab: OrgTab) => setParams({ tab });
 
   // My org requests
   const [myRequests, setMyRequests] = useState<OrgRequestItem[]>([]);
@@ -246,10 +257,12 @@ export function OrganizerPage(): React.JSX.Element {
     setReqForm(verified ? { ...kept.form, verificationId: '' } : kept.form);
     setReturned(verified ? { ...kept, guildId: '' } : kept);
     setSelectedView(kept.view);
-  }, [userId, discordResult]);
+  }, [userId, discordResult, setSelectedView]);
 
+  const isKept = useRef(false);
   const keepInput = (input?: { guildId: string; recheck?: OrganizerReturn['recheck'] }) => {
     if (!userId) return;
+    isKept.current = true;
     storeOrganizerReturn(userId, {
       view: selectedView,
       form: reqForm,
@@ -257,6 +270,21 @@ export function OrganizerPage(): React.JSX.Element {
       recheck: input?.recheck ?? null,
     });
   };
+
+  // The views and tabs keep their input, but another page does not.
+  const { representativeMethod: _method, verificationId: _check, ...typed } = reqForm;
+  const hasRequest = Object.values(typed).some((text) => text.trim() !== '');
+  const unsaved = [
+    ...(hasRequest ? [t('organizer.register.heading')] : []),
+    ...(Object.values(pubChangelog).some((text) => text.trim() !== '') ? [t('organizer.tab.publish')] : []),
+    ...(hotfixBansAnything(hotfixOverlay) || hotfixReason.trim() !== '' ? [t('organizer.tab.hotfix')] : []),
+  ];
+  const isOnlyRequest = hasRequest && unsaved.length === 1;
+  useUnsavedInput({
+    label: unsaved.length > 0 ? unsaved.join(t('common.listSeparator')) : null,
+    // The Discord check brings back the request alone.
+    isLeaving: () => isKept.current && isOnlyRequest,
+  });
 
   useEffect(() => {
     if (!auth.authenticated) {
@@ -345,7 +373,7 @@ export function OrganizerPage(): React.JSX.Element {
       showToast(t('organizer.invites.joined', { org: res.org.name, role: t(`organizer.role.${res.role}`) }), 'success');
       setInviteTokenInput('');
       await refreshAuth();
-      setSelectedView(res.org.slug);
+      setParams({ view: res.org.slug, invite: undefined });
     } catch (err) {
       showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {

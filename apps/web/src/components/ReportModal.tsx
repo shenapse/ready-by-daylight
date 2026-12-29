@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Flag, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { ApiClientError, submitAbuseReport } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { AbuseReportReasonCategory } from '../lib/types';
+import { useDialog } from '../lib/useDialog';
+import { useConfirmedClose } from '../lib/useUnsavedInput';
 import { HumanGate } from './HumanGate';
 
 export interface ReportModalProps {
@@ -26,7 +28,7 @@ export function ReportModal({
   targetType,
   targetId,
   targetLabel,
-  onClose,
+  onClose: onClosed,
   onSubmitted,
 }: ReportModalProps): React.JSX.Element {
   const { t } = useI18n();
@@ -38,6 +40,9 @@ export function ReportModal({
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onClose = useConfirmedClose(details.trim() !== '', onClosed);
+  useDialog(panelRef, true, onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +57,7 @@ export function ReportModal({
         details: details.trim(),
       });
       onSubmitted();
-      onClose();
+      onClosed();
     } catch (err) {
       // The check has expired since it was passed: ask for it again, keeping what was written.
       if (err instanceof ApiClientError && err.code === 'human_verification_required') {
@@ -70,10 +75,12 @@ export function ReportModal({
       onClick={onClose}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="report-modal-title"
-        className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-[#111623] p-5 shadow-2xl"
+        className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-[#111623] p-5 shadow-2xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">

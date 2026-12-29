@@ -7,6 +7,7 @@ import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import type { HotfixResolution, ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { useUnsavedInput } from '../lib/useUnsavedInput';
 import { ChangelogEditor } from './ChangelogEditor';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
@@ -64,6 +65,9 @@ export function ProjectPublishPanel({
   const [hideGroups, setHideGroups] = useState(true);
   const [allowDownload, setAllowDownload] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+
+  const hasInput = [versionTag, eventName, ...Object.values(changelog)].some((text) => text.trim() !== '');
+  useUnsavedInput({ label: hasInput ? t('workspace.publish.heading') : null, parts: ['tab'] });
 
   const targetKey = target.kind === 'event' ? `event:${target.eventId}` : target.kind;
   const data = reviewed?.target === targetKey ? reviewed.data : null;

@@ -129,6 +129,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                     to="/rules/$orgSlug/$rulesetSlug"
                     params={{ orgSlug: rep.targetLabel.split('/')[0]!, rulesetSlug: rep.targetLabel.split('/')[1]! }}
                     search={{}}
+                    target="_blank"
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
                   >
                     <span>{t('events.manager.open')}</span>
@@ -151,6 +152,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                   <Link
                     to="/e/$eventId"
                     params={{ eventId: rep.targetId }}
+                    target="_blank"
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
                   >
                     <span>{t('events.manager.open')}</span>

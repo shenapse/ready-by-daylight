@@ -63,6 +63,7 @@ import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase }
 import { editBlocker } from '../lib/projects';
 import { type EditedEntry, editedEntry, editedSide, followEdits, type PlayerTarget, playerTarget, type RecentEdit, rulingByKiller, targetStatus } from '../lib/editingTarget';
 import { usePlaceScroll } from '../lib/usePlaceScroll';
+import { useReturnClick } from '../lib/useReturn';
 import { useProjectDraft } from '../lib/useProjectDraft';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
 
@@ -439,8 +440,9 @@ export function LoadedPreview({ input, compareBases, editBar, headerActions, sto
 
 function BackLink({ projectId }: { projectId: string }): React.JSX.Element {
   const { t } = useI18n();
+  const onReturn = useReturnClick();
   return (
-    <Link to="/workspace/$projectId" params={{ projectId }} className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200">
+    <Link to="/workspace/$projectId" params={{ projectId }} onClick={onReturn} className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200">
       <ArrowLeft className="h-3.5 w-3.5" />
       {t('preview.back')}
     </Link>

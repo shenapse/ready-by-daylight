@@ -385,7 +385,7 @@ export function devLogin(login: DevLogin): Promise<{ user: AuthUser }> {
 export function discordAuthUrl(
   purpose: 'login' | 'reconfirm' | 'guild' = 'login',
   guildId?: string,
-  /** For `login`: the same-site page to return to, such as the OAuth consent page. */
+  /** For `login` and `reconfirm`: the same-site page to return to, such as the OAuth consent page. */
   returnTo?: string,
 ): string {
   const params = new URLSearchParams();

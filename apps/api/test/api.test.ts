@@ -1946,6 +1946,85 @@ describe('Discord eligibility policy', () => {
     });
   });
 
+  describe('the page that a re-confirmation returns to', () => {
+    const profile = { id: snowflakeAt(Date.UTC(2020, 0, 1)), username: 'guest', verified: true, mfa_enabled: true };
+    const INVITE = '/watch/invite/abc_DEF-1';
+    const reconfirm = (returnTo: string) => `?purpose=reconfirm&returnTo=${encodeURIComponent(returnTo)}`;
+    let client: Client;
+
+    beforeEach(async () => {
+      Object.assign(env, { DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'secret' });
+      app = makeApp({ fetch: discordApi(profile) });
+      client = new Client();
+      await oauth(client);
+    });
+
+    /** Leaves for Discord, and returns the address that Discord answers to. */
+    async function leave(query: string) {
+      const start = await client.raw('GET', `/api/auth/discord${query}`);
+      expect(start.status).toBe(302);
+      return `/api/auth/discord/callback?state=${new URL(start.headers.get('Location')!).searchParams.get('state')}`;
+    }
+    const arrive = async (address: string) => (await client.raw('GET', address)).headers.get('Location');
+
+    it('is the one it was started from, with its search', async () => {
+      expect(await oauth(client, reconfirm(INVITE))).toEqual({ scope: 'identify email', location: `${INVITE}?discord=reconfirmed` });
+      const { location } = await oauth(client, reconfirm('/organizer?invite=abc&view=night%26league&discord=cancelled'));
+      const url = new URL(location!, 'http://localhost');
+      expect(url.pathname).toBe('/organizer');
+      expect(Object.fromEntries(url.searchParams)).toEqual({ invite: 'abc', view: 'night&league', discord: 'reconfirmed' });
+      expect(url.searchParams.getAll('discord')).toHaveLength(1);
+    });
+
+    it('is the organizer page for any other address, and without one', async () => {
+      const bad = ['', 'https://evil.example/', '//evil.example/', '/\\evil.example', '/unknown', '/api/auth/logout', '/embed/gallery/abc', '/watch/invite/a/b', `${INVITE}#x`, `${INVITE}\n`, `/?x=${'a'.repeat(3000)}`];
+      for (const page of bad) expect((await oauth(client, reconfirm(page))).location, page).toBe('/organizer?discord=reconfirmed');
+      expect((await oauth(client, '?purpose=reconfirm')).location).toBe('/organizer?discord=reconfirmed');
+    });
+
+    it('keeps the longest address in a cookie that browsers accept', async () => {
+      const longest = `/?x=${'a'.repeat(2800 - 4)}`;
+      const callback = await leave(reconfirm(longest));
+      expect('rbd_oauth_state'.length + client.cookies.get('rbd_oauth_state')!.length).toBeLessThanOrEqual(4096);
+      expect(await arrive(`${callback}&code=c`)).toBe(`${longest}&discord=reconfirmed`);
+      expect((await oauth(client, reconfirm(`${longest}a`))).location).toBe('/organizer?discord=reconfirmed');
+    });
+
+    it('is the same after a cancelled or refused one, which changes nothing', async () => {
+      const facts = () => sqlite.prepare('SELECT * FROM users WHERE discord_id = ?').get(profile.id);
+      const before = facts();
+      clock += HOUR;
+      expect(await arrive(`${await leave(reconfirm(INVITE))}&error=access_denied`)).toBe(`${INVITE}?discord=cancelled`);
+
+      app = makeApp({ fetch: discordApi({ ...profile, id: snowflakeAt(Date.UTC(2021, 0, 1)) }) });
+      expect((await oauth(client, reconfirm(INVITE))).location).toBe(`${INVITE}?discord=account_mismatch`);
+
+      app = makeApp({ fetch: discordApi(profile) });
+      const callback = await leave(reconfirm(INVITE));
+      client.cookies.delete('rbd_session');
+      expect(await arrive(`${callback}&code=c`)).toBe(`${INVITE}?discord=session_mismatch`);
+      expect(facts()).toEqual(before);
+    });
+
+    it('needs the login to start, and the state to return', async () => {
+      await new Client().get(`/api/auth/discord${reconfirm(INVITE)}`, 401);
+      await leave(reconfirm(INVITE));
+      for (const answer of ['code=c', 'error=access_denied']) {
+        const cookie = client.cookies.get('rbd_oauth_state')!;
+        const response = await client.raw('GET', `/api/auth/discord/callback?state=forged&${answer}`);
+        expect([response.status, response.headers.get('Location')]).toEqual([400, null]);
+        client.cookies.set('rbd_oauth_state', cookie);
+      }
+    });
+
+    it('does not apply to a server check or a cancelled login', async () => {
+      const guild = `?purpose=guild&guildId=${GUILD_ID}&returnTo=${encodeURIComponent(INVITE)}`;
+      expect((await oauth(client, guild)).location).toBe('/organizer?discord=guild_not_found');
+      const login = await leave(`?returnTo=${encodeURIComponent(INVITE)}`);
+      expect(await arrive(`${login}&error=access_denied`)).toBe('/organizer?discord=cancelled');
+    });
+  });
+
   it('gates temporary events at 180 days and treats missing facts as re-confirm', async () => {
     const young = await login('applicant', 'young', 179);
     const denied = await young.post('/api/events', { files: bundle() }, 403);

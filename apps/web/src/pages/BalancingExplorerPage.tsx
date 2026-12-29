@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import { type AnyRuleset, type PublicRulesetProjection, exportRulesetText } from '@rbd/core';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
@@ -128,13 +128,19 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const explorer = useExplorerState({ scope: parseScopeParam(scopeParam) });
   const [copiedMd, setCopiedMd] = useState(false);
 
+  // Only the newest answer counts, so that a slow one never replaces the rules that the address names.
+  const sequence = useRef(0);
+  /** `/rules` alone names no ruleset, so the page picks one, until the person picks the demo. */
+  const picksFirst = useRef(true);
   const loadPublic = useCallback(
     async (orgSlug: string, rulesetSlug: string, versionTag?: string) => {
+      const own = ++sequence.current;
       setLoading(true);
       setExpiredEventNotice(false);
       setEventDetail(null);
       try {
         const detail = await getPublicRuleset(orgSlug, rulesetSlug, versionTag);
+        if (own !== sequence.current) return;
         setPublicDetail(detail);
         setRecentRulesets(
           recordRecentRuleset({
@@ -147,12 +153,13 @@ export function BalancingExplorerPage(): React.JSX.Element {
           }),
         );
       } catch (err) {
+        if (own !== sequence.current) return;
         if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
         }
         showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
       } finally {
-        setLoading(false);
+        if (own === sequence.current) setLoading(false);
       }
     },
     [showToast, errorMessage, t],
@@ -160,11 +167,13 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   const loadEvent = useCallback(
     async (eventId: string) => {
+      const own = ++sequence.current;
       setLoading(true);
       setExpiredEventNotice(false);
       setPublicDetail(null);
       try {
         const detail = await getPublicEphemeralEvent(eventId);
+        if (own !== sequence.current) return;
         setEventDetail(detail);
         setRecentEvents(
           recordRecentEvent({
@@ -176,6 +185,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
           }),
         );
       } catch (err) {
+        if (own !== sequence.current) return;
         setEventDetail(null);
         if (err instanceof ApiClientError && (err.status === 410 || err.status === 404)) {
           setRecentEvents(removeRecentEvent(eventId));
@@ -186,13 +196,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
         }
         showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
       } finally {
-        setLoading(false);
+        if (own === sequence.current) setLoading(false);
       }
     },
     [showToast, errorMessage, t],
   );
 
   // Load permalink target
+  const hasSandbox = useRef(false);
+  hasSandbox.current = Boolean(sandbox.state?.ruleset);
   const routeKind = routeTarget?.kind;
   const routeOrgSlug = routeTarget?.kind === 'public' ? routeTarget.orgSlug : undefined;
   const routeRulesetSlug = routeTarget?.kind === 'public' ? routeTarget.rulesetSlug : undefined;
@@ -235,6 +247,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
   }, [sharedToken, errorMessage, t]);
 
   useEffect(() => {
+    if (routeKind === undefined) {
+      // Back at `/rules`: what another address named must not stay on display.
+      setSourceKey((key) => (/^(public|event):/.test(key) ? (hasSandbox.current ? 'sandbox' : 'demo') : key));
+      return;
+    }
+    picksFirst.current = true;
     if (routeKind === 'event' && routeEventId) {
       setSourceKey(`event:${routeEventId}`);
       void loadEvent(routeEventId);
@@ -257,7 +275,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   // Auto-select first active published ruleset once available if still on demo and sandbox isn't active
   useEffect(() => {
     if (routeOrgSlug || routeRulesetSlug || routeEventId || isPreview) return;
-    if (sourceKey === 'demo' && !sandbox.active && publicRulesets.length > 0) {
+    if (picksFirst.current && sourceKey === 'demo' && !sandbox.active && publicRulesets.length > 0) {
       const firstActive =
         publicRulesets.find((rs) => (rs.effectiveStatus ?? 'active') === 'active') ??
         publicRulesets[0]!;
@@ -299,6 +317,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   }, [onRulesPage, nextScopeParam, scopeParam, navigate]);
 
   const handleSourceChange = (val: string) => {
+    picksFirst.current = val !== 'demo';
     setSourceKey(val);
     setExpiredEventNotice(false);
     if (val.startsWith('public:')) {
