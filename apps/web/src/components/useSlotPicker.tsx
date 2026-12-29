@@ -13,6 +13,7 @@ import {
   getSlotSlug,
   getSurvivors,
   getTeammateSelections,
+  hasOtherEmptySlot,
   pickEntity,
   type PickResult,
   type PlayerRef,
@@ -122,8 +123,10 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale, opponent
       killerSlug: getRuleKillerSlug(build),
       itemType: itemSlug ? catalog.items[itemSlug]?.itemType : undefined,
       equippedSlugs: getEquippedSlugs(build, activeSlot),
-      tray: (
+      fillsLastSlot: !hasOtherEmptySlot(build, activeSlot),
+      tray: (isCompact) => (
         <LoadoutTray
+          isCompact={isCompact}
           build={build}
           activeSlot={activeSlot}
           violations={violations}

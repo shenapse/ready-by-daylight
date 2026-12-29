@@ -189,6 +189,13 @@ export function getEquippedSlugs(build: BuildLoadout, slotRef: BuildSlotRef): Se
   return new Set(listSiblingSlots(slotRef).flatMap((slot) => getSlotSlug(build, slot) ?? []));
 }
 
+/** Whether a slot of this kind other than this one is still to be filled. */
+export function hasOtherEmptySlot(build: BuildLoadout, slotRef: BuildSlotRef): boolean {
+  return listSiblingSlots(slotRef).some(
+    (slot) => !matchesSlotRef(slot, slotRef) && !getSlotSlug(build, slot),
+  );
+}
+
 export interface PickResult {
   build: BuildLoadout;
   /** The slot that the next pick fills. */
