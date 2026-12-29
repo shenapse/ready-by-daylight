@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GalleryView } from '../src/components/gallery/GalleryView.js';
+import { GalleryShareDialog } from '../src/components/gallery/GalleryShareDialog.js';
 import { GallerySheetCard } from '../src/components/gallery/GallerySheetCard.js';
 import { detectInitialLocale, formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { getPublicGallery, getPublicRuleset } from '../src/lib/api.js';
@@ -13,9 +14,13 @@ import {
   countSheets,
   draftContent,
   embedCode,
+  embedHeight,
   filterSheets,
   galleryDeletionNotes,
   galleryCandidates,
+  galleryEmbedUrl,
+  type GalleryLocks,
+  galleryLocks,
   type GallerySearch,
   gallerySheetPng,
   galleryUrl,
@@ -23,14 +28,19 @@ import {
   groupSheets,
   initialDraft,
   isDiscordInvite,
+  isNarrowed,
   isWebsiteUrl,
+  killerName,
   listKillers,
   matchesFilter,
+  parseGalleryEmbedSearch,
   parseGallerySearch,
   pendingChanges,
   rebaseAfterWithdrawal,
   shownCopy,
   takeGroups,
+  viewSummary,
+  withLocks,
 } from '../src/lib/gallery.js';
 import type { GallerySettings, PublicGallery, PublicGallerySheet, WatchBuild, WatchGallery, WatchWebhook } from '../src/lib/types.js';
 import { rulesOfVersion, type WatchRules } from '../src/lib/useWatchRules.js';
@@ -89,11 +99,78 @@ describe('the view in the address', () => {
     expect(parseGallerySearch({ group: 'x', kind: 'full_squad', killer: '<b>', q: ' ' })).toEqual({});
   });
 
-  it('is in shared links, but not in the embed code', () => {
+  it('is in shared links, and in the embed code only if it is asked for', () => {
     expect(galleryUrl('https://x.test', 'abc', { kind: 'survivor', q: 'デッド', killer: undefined })).toBe(
       'https://x.test/gallery/abc?kind=survivor&q=%E3%83%87%E3%83%83%E3%83%89',
     );
-    expect(embedCode('https://x.test', 'abc', 'A "B" <c>', 'ja')).toContain('src="https://x.test/embed/gallery/abc?lang=ja" title="A &quot;B&quot; &lt;c&gt;"');
+    expect(embedCode('https://x.test', 'abc', 'A "B" <c>', { lang: 'ja' })).toContain('src="https://x.test/embed/gallery/abc?lang=ja" title="A &quot;B&quot; &lt;c&gt;"');
+    expect(embedCode('https://x.test', 'abc', 'A', { lang: 'en', view: { kind: 'killer', q: '"x" & y' } })).toContain(
+      'src="https://x.test/embed/gallery/abc?kind=killer&amp;q=%22x%22+%26+y&amp;lang=en"',
+    );
+  });
+});
+
+describe('a fixed embed', () => {
+  const read = (address: string) => parseGalleryEmbedSearch(Object.fromEntries(new URL(address).searchParams));
+  const url = (view: GallerySearch) => galleryEmbedUrl('https://x.test', 'abc', { lang: 'en', view, fixed: true });
+
+  it('fixes what its address names, and nothing else', () => {
+    expect(url({ killer: 'the_nurse', q: 'bond' })).toBe('https://x.test/embed/gallery/abc?killer=the_nurse&q=bond&lang=en&fixed=1');
+    expect(galleryLocks(read(url({ killer: 'the_nurse', q: 'bond' })))).toEqual({ killer: 'the_nurse' });
+    expect(galleryLocks(read(url({ kind: 'survivor' })))).toEqual({ kind: 'survivor' });
+    expect(galleryLocks(read(url({ kind: 'killer', killer: 'the_nurse' })))).toEqual({ kind: 'killer', killer: 'the_nurse' });
+    expect(galleryLocks(read(url({ killer: 'none' })))).toEqual({ killer: 'none' });
+  });
+
+  it('needs something to fix', () => {
+    expect(url({ q: 'bond' })).toBe('https://x.test/embed/gallery/abc?q=bond&lang=en');
+    expect(parseGalleryEmbedSearch({ fixed: 1, q: 'bond' })).toEqual({ kind: undefined, killer: undefined, q: 'bond' });
+  });
+
+  it('is asked for by its address only, which the router may read as a number', () => {
+    expect(parseGalleryEmbedSearch({ fixed: 1, killer: 'the_nurse' }).fixed).toBe(1);
+    for (const fixed of [undefined, 0, true, 'yes']) expect(galleryLocks(parseGalleryEmbedSearch({ fixed, killer: 'the_nurse' }))).toEqual({});
+    // The page itself has no locks.
+    expect(parseGallerySearch({ fixed: 1, killer: 'the_nurse' })).not.toHaveProperty('fixed');
+  });
+
+  it('never shows other builds in place of a Killer that is not there', () => {
+    // The router reads JSON in an address, so that a value may be of any type.
+    for (const killer of ['the_blight', 'constructor', 'The Nurse', ' ', 9, true, false, null, ['the_nurse'], { a: 1 }]) {
+      const search = parseGalleryEmbedSearch({ fixed: 1, killer });
+      expect(search.fixed).toBe(1);
+      expect(galleryLocks(search).killer).toBeTruthy();
+      expect(find(galleryLocks(search))).toEqual([]);
+      // Another language writes the address anew.
+      expect(parseGalleryEmbedSearch({ ...search })).toEqual(search);
+    }
+    expect(parseGalleryEmbedSearch({ killer: 'The Nurse' }).killer).toBeUndefined();
+    // Nobody was named.
+    expect(parseGalleryEmbedSearch({ fixed: 1, killer: '' })).not.toHaveProperty('fixed');
+  });
+
+  it('keeps its locks whatever a visitor chooses, and locks no choice', () => {
+    const locks = galleryLocks(parseGalleryEmbedSearch({ fixed: 1, killer: 'the_nurse', q: 'bond' }));
+    expect(withLocks({ kind: 'survivor' }, locks)).toEqual({ kind: 'survivor', killer: 'the_nurse' });
+    expect(withLocks({ killer: 'the_blight', q: 'x' }, locks)).toEqual({ killer: 'the_nurse', q: 'x' });
+    expect(withLocks({}, locks)).toEqual({ killer: 'the_nurse' });
+  });
+
+  it('survives a word that every object knows', () => {
+    expect(killerName('constructor', 'en')).toBe('constructor');
+  });
+
+  it('has a height within limits, and less of it at first', () => {
+    expect([embedHeight('', false), embedHeight('', true), embedHeight('5', true), embedHeight('99999', false), embedHeight('700.4', false)]).toEqual([800, 600, 320, 2000, 700]);
+    expect(embedCode('https://x.test', 'abc', 'A', { lang: 'en', height: 600 })).toContain('height="600"');
+    expect(embedCode('https://x.test', 'abc', 'A', { lang: 'en' })).toContain('height="800"');
+  });
+
+  it('tells what a visitor can clear', () => {
+    expect(isNarrowed({ killer: 'the_nurse' }, { killer: 'the_nurse' })).toBe(false);
+    expect(isNarrowed({ killer: 'the_nurse', kind: 'killer' }, { killer: 'the_nurse' })).toBe(true);
+    expect(isNarrowed({ killer: 'the_nurse', q: 'x' }, { killer: 'the_nurse' })).toBe(true);
+    expect(isNarrowed({ kind: 'killer' })).toBe(true);
   });
 });
 
@@ -439,6 +516,100 @@ describe('the page', () => {
     expect(render('embed')).not.toContain(text('report.button'));
     // The preview shows sheets that have no address yet.
     expect(render('preview')).not.toContain('sheet=');
+  });
+
+  describe('as a fixed embed', () => {
+    const fixed = (locks: GalleryLocks, view: GallerySearch = locks, data: PublicGallery = GALLERY) => {
+      useApp.mockReturnValue({ gameLocale: 'en', showToast: () => undefined });
+      return renderToStaticMarkup(
+        createElement(
+          I18nProvider,
+          null,
+          createElement(GalleryView, { data, view, locks, onView: () => undefined, surface: 'embed', languageSwitch: 'LANGUAGES' }),
+        ),
+      );
+    };
+    const kinds = `aria-label="${text('gallery.filter.kind')}"`;
+    const killers = 'aria-haspopup="dialog"';
+
+    it('has controls for what is not locked only', () => {
+      expect(fixed({ killer: 'the_nurse' })).toContain(kinds);
+      expect(fixed({ killer: 'the_nurse' })).not.toContain(killers);
+      expect(fixed({ kind: 'survivor' })).toContain(killers);
+      expect(fixed({ kind: 'survivor' })).not.toContain(kinds);
+      const both = fixed({ killer: 'the_nurse', kind: 'survivor' }, { killer: 'the_nurse', kind: 'survivor', q: 'bond' });
+      expect(both).not.toContain(kinds);
+      expect(both).not.toContain(killers);
+      expect(both).toContain(`aria-label="${text('common.clearSearch')}"`);
+      // The only build is against the Trapper, so there is no side to choose.
+      expect(fixed({ killer: 'the_trapper' })).not.toContain(kinds);
+    });
+
+    it('names what is locked once, with the publisher, the rules and the notice', () => {
+      const html = fixed({ killer: 'the_nurse' });
+      expect(html.match(/<h1.*?<\/h1>/gs)).toHaveLength(1);
+      expect(html).toMatch(/<h1[^>]*>The Nurse<\/h1>/);
+      expect(html).not.toMatch(/\bsticky\b/);
+      for (const part of [GALLERY.ruleset.versionLabel, GALLERY.ruleset.orgName, text('gallery.unverified'), text('gallery.publisherNote'), 'LANGUAGES']) {
+        expect(html).toContain(part);
+      }
+      expect(html).toContain('Title versus');
+      expect(html).not.toContain('Title alone');
+      expect(fixed({ killer: 'none' })).toContain(text('gallery.commonRulesNote'));
+    });
+
+    it('leads to the whole gallery, and counts its own part only', () => {
+      const html = fixed({ killer: 'the_nurse' }, { killer: 'the_nurse', q: 'bond' });
+      expect(html).toContain('href="/gallery/g1"');
+      expect(html).not.toContain('href="/gallery/g1?');
+      expect(html).toContain(formatMessage('en', 'gallery.count.filtered', { shown: 1, count: 2 }));
+    });
+
+    it('stays empty without a match, and offers to clear the search alone', () => {
+      for (const killer of ['the_blight', 'constructor', 'invalid']) {
+        const html = fixed({ killer });
+        expect(html).toContain(text('gallery.fixed.empty'));
+        expect(html).not.toContain('<article');
+        expect(html).not.toContain(text('gallery.filter.clear'));
+      }
+      const searched = fixed({ killer: 'the_nurse' }, { killer: 'the_nurse', q: 'zzzz' });
+      expect(searched).toContain(text('gallery.noMatches'));
+      expect(searched).toContain(`>${text('gallery.filter.clearSearch')}<`);
+      expect(searched).not.toContain(text('gallery.filter.clear'));
+    });
+  });
+
+  it('is shared from the page only, by anybody', () => {
+    const share = `>${text('gallery.share')}<`;
+    expect(render('page')).toContain(share);
+    for (const surface of ['embed', 'preview'] as const) expect(render(surface)).not.toContain(share);
+    expect(render('embed')).toContain(text('gallery.copyLink'));
+
+    vi.stubGlobal('window', { location: { origin: 'https://x.test', pathname: '/gallery/g1', search: '' }, navigator: { language: 'en' } });
+    const dialog = (view: GallerySearch) =>
+      renderToStaticMarkup(
+        createElement(
+          I18nProvider,
+          null,
+          createElement(GalleryShareDialog, { galleryId: 'g1', teamName: null, sheets: SHEETS, view, onClose: () => undefined }),
+        ),
+      );
+    expect(dialog({ killer: 'the_nurse', kind: 'survivor' })).toContain('https://x.test/gallery/g1?kind=survivor&amp;killer=the_nurse<');
+    expect(dialog({ killer: 'the_nurse', kind: 'survivor' })).toContain('Survivor builds against The Nurse');
+    expect(dialog({ killer: 'the_blight' })).toContain(text('gallery.share.none'));
+    expect(dialog({})).not.toContain(text('gallery.share.includeFilters'));
+    vi.unstubAllGlobals();
+  });
+
+  it('has words for every view in each language', () => {
+    for (const locale of ['en', 'ja']) {
+      const t = (key: string, params?: Record<string, string | number>) => formatMessage(locale, key, params);
+      for (const killer of [undefined, 'none', 'the_nurse']) {
+        for (const kind of [undefined, 'killer', 'survivor'] as const) {
+          expect(viewSummary(t, { killer, kind, q: 'x' }, locale)).not.toMatch(/gallery\.|\{\{/);
+        }
+      }
+    }
   });
 
   it('marks builds without an opponent', () => {

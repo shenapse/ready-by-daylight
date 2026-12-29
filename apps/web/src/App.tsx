@@ -8,7 +8,6 @@ import {
   Outlet,
   redirect,
   RouterProvider,
-  useNavigate,
   useRouterState,
 } from '@tanstack/react-router';
 import {
@@ -30,13 +29,14 @@ import {
 import { AccountMenu } from './components/AccountMenu';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import { DevAccountSwitcher } from './components/DevAccountSwitcher';
+import { LanguageSwitch } from './components/LanguageSwitch';
 import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
 import { dialogHistory } from './lib/dialogHistory';
 import { isEmbedPath, parseEmbedSearch } from './lib/embed';
-import { parseGallerySearch } from './lib/gallery';
+import { parseGalleryEmbedSearch, parseGallerySearch } from './lib/gallery';
 import { parseEditorSearch, parsePreviewSearch } from './lib/projectPreview';
 import { SignOutProvider } from './lib/signOut';
 import { docsUrl } from './lib/site';
@@ -117,29 +117,6 @@ function Toast(): React.JSX.Element {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function LanguageSwitch({ onChange }: { onChange: (locale: string) => void }): React.JSX.Element {
-  const { t, locale, locales } = useI18n();
-  return (
-    <div
-      className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-xs font-bold"
-      role="group"
-      aria-label={t('nav.language')}
-    >
-      {locales.map(({ code, shortName }) => (
-        <button
-          key={code}
-          type="button"
-          aria-pressed={locale === code}
-          onClick={() => onChange(code)}
-          className={`rounded-md px-2 py-1 transition ${locale === code ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'}`}
-        >
-          {shortName}
-        </button>
-      ))}
     </div>
   );
 }
@@ -419,18 +396,18 @@ const watchSaveSearch = (search: Record<string, unknown>): { watchSave?: 1 } => 
 function EmbedShell(): React.JSX.Element {
   const isKnown = useRouterState({ select: (s) => s.matches.some(({ routeId }) => routeId === '/embed/gallery/$galleryId') });
   const { setLocale } = useI18n();
-  const navigate = useNavigate();
-  const choose = (lang: string) => {
-    setLocale(lang);
-    // Kept in the address of the frame only, for when it is loaded again.
-    if (isKnown) void navigate({ to: '.', search: (view: Record<string, unknown>) => ({ ...view, lang }), replace: true, resetScroll: false });
-  };
   return (
     <div className="min-h-dvh bg-[#090b10] p-3 text-slate-100 sm:p-4">
-      <div className="mb-3 flex justify-end">
-        <LanguageSwitch onChange={choose} />
-      </div>
-      {isKnown ? <Outlet /> : <GalleryUnavailable />}
+      {isKnown ? (
+        <Outlet />
+      ) : (
+        <>
+          <div className="mb-3 flex justify-end">
+            <LanguageSwitch onChange={setLocale} />
+          </div>
+          <GalleryUnavailable />
+        </>
+      )}
       <Toast />
     </div>
   );
@@ -584,7 +561,7 @@ const galleryRoute = createRoute({
 const galleryEmbedRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/embed/gallery/$galleryId',
-  validateSearch: (search: Record<string, unknown>) => ({ ...parseGallerySearch(search), ...parseEmbedSearch(search) }),
+  validateSearch: (search: Record<string, unknown>) => ({ ...parseGalleryEmbedSearch(search), ...parseEmbedSearch(search) }),
   component: () => <GalleryPage embed />,
 });
 

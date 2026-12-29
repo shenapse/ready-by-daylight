@@ -32,6 +32,8 @@ export type GalleryKind = (typeof GALLERY_KINDS)[number];
 
 /** In place of a Killer: Survivor builds that name no opponent. */
 export const NO_KILLER = 'none';
+/** In place of a Killer that a fixed embed names but nobody can read. No build is for it. */
+const UNREADABLE_KILLER = 'invalid';
 
 export interface GallerySearch {
   kind?: GalleryKind;
@@ -51,6 +53,35 @@ export function parseGallerySearch(search: Record<string, unknown>): GallerySear
   };
 }
 
+/** The part of the view that a publisher or visitor fixed for an embed. An axis that is left out stays free. */
+export type GalleryLocks = Pick<GallerySearch, 'kind' | 'killer'>;
+
+/** The address of an embed. `fixed` is there only together with something to fix. */
+export interface GalleryEmbedSearch extends GallerySearch {
+  fixed?: 1;
+}
+
+export function parseGalleryEmbedSearch(search: Record<string, unknown>): GalleryEmbedSearch {
+  const view = parseGallerySearch(search);
+  if (String(search.fixed) !== '1') return view;
+  // Without a Killer the embed would show the builds of all, which its publisher did not ask for.
+  // The router reads JSON in an address, so that the value may be of any type.
+  if (!view.killer && search.killer !== undefined && search.killer !== '') view.killer = UNREADABLE_KILLER;
+  return view.kind || view.killer ? { ...view, fixed: 1 } : view;
+}
+
+export const galleryLocks = ({ fixed, kind, killer }: GalleryEmbedSearch): GalleryLocks =>
+  fixed ? { ...(kind && { kind }), ...(killer && { killer }) } : {};
+
+/** The view of a fixed embed: what the visitor chose, except where a lock says otherwise. */
+export const withLocks = (chosen: GallerySearch, locks: GalleryLocks): GallerySearch => ({ ...chosen, ...locks });
+
+export const hasLocks = ({ kind, killer }: GalleryLocks): boolean => Boolean(kind || killer);
+
+/** What is filtered beyond the locks, which a visitor can clear. */
+export const isNarrowed = (view: GallerySearch, locks: GalleryLocks = {}): boolean =>
+  Boolean(view.q || (view.kind && !locks.kind) || (view.killer && !locks.killer));
+
 /** Group by the Crafter's side without changing how each sheet is validated. */
 export const galleryKind = getBuildSide;
 
@@ -65,8 +96,9 @@ export const playerCount = (build: BuildLoadout): number => listPlayers(build).l
 export const sheetKiller = ({ build }: HasBuild): string => getRuleKillerSlug(build) || NO_KILLER;
 
 export function killerName(slug: string, gameLocale: string): string {
-  const killer = getCatalog().killers[slug];
-  return killer ? resolveEntityName(killer, gameLocale) : slug;
+  const { killers } = getCatalog();
+  // The address may hold any word, also one that every object knows, such as `constructor`.
+  return Object.hasOwn(killers, slug) ? resolveEntityName(killers[slug]!, gameLocale) : slug;
 }
 
 /** The Killers of a gallery by name, and last `NO_KILLER` if there are sheets for it. */
@@ -210,6 +242,20 @@ export function matchupName(t: Translate, { kind, killer }: Pick<SheetSection, '
   return killer === NO_KILLER ? t('gallery.commonRules') : t(`gallery.section.${kind}`, { killer: killerName(killer, gameLocale) });
 }
 
+/** What a view shows, as one sentence. A Killer's two sides are never named as a pair. */
+export function viewSummary(t: Translate, { kind, killer, q }: GallerySearch, gameLocale: string): string {
+  const summary = 'gallery.share.summary';
+  let what: string;
+  if (killer === NO_KILLER) what = t(`${summary}.common`);
+  else if (killer) what = t(`${summary}.killer.${kind ?? 'both'}`, { killer: killerName(killer, gameLocale) });
+  else what = t(`${summary}.${kind ? `side.${kind}` : 'all'}`);
+  return q ? `${what}${t('gallery.share.summary.search', { q })}` : what;
+}
+
+/** The names of what is locked, for a sentence. */
+export const lockNames = (t: Translate, { killer, kind }: GalleryLocks, gameLocale: string): string =>
+  [killer && headingName(t, { killer }, gameLocale), kind && t(`crafter.role.${kind}`)].filter(Boolean).join(t('common.listSeparator'));
+
 // ---------------------------------------------------------------------------
 // The PNG of a published sheet
 // ---------------------------------------------------------------------------
@@ -258,19 +304,47 @@ export function gallerySheetPng(
 // Sharing
 // ---------------------------------------------------------------------------
 
+const viewQuery = ({ kind, killer, q }: GallerySearch): URLSearchParams =>
+  new URLSearchParams(Object.entries({ kind, killer, q }).filter((entry): entry is [string, string] => Boolean(entry[1])));
+
+const withQuery = (path: string, query: URLSearchParams): string => (query.size > 0 ? `${path}?${query}` : path);
+
 /** The address of a gallery, with the view that a visitor has open. */
-export function galleryUrl(origin: string, galleryId: string, view: GallerySearch = {}, embed = false): string {
-  const query = new URLSearchParams(Object.entries(view).filter((entry): entry is [string, string] => Boolean(entry[1])));
-  const suffix = query.size > 0 ? `?${query}` : '';
-  return `${origin}${embed ? '/embed' : ''}/gallery/${encodeURIComponent(galleryId)}${suffix}`;
+export const galleryUrl = (origin: string, galleryId: string, view: GallerySearch = {}): string =>
+  withQuery(`${origin}/gallery/${encodeURIComponent(galleryId)}`, viewQuery(view));
+
+export interface EmbedOptions {
+  lang: string;
+  /** What the embed shows at first. */
+  view?: GallerySearch;
+  /** Visitors of the embed cannot change the Killer and the side that `view` names. */
+  fixed?: boolean;
+  /** Of the frame in pixels. */
+  height?: number;
+}
+
+export const EMBED_HEIGHT = { min: 320, max: 2000, step: 20, default: 800, fixed: 600 } as const;
+
+/** The height that somebody typed, within the limits. Without a number, the usual one. */
+export function embedHeight(typed: string, fixed: boolean): number {
+  const height = Math.round(Number(typed));
+  if (!typed.trim() || !Number.isFinite(height)) return fixed ? EMBED_HEIGHT.fixed : EMBED_HEIGHT.default;
+  return Math.min(EMBED_HEIGHT.max, Math.max(EMBED_HEIGHT.min, height));
+}
+
+export function galleryEmbedUrl(origin: string, galleryId: string, { lang, view = {}, fixed = false }: EmbedOptions): string {
+  const query = viewQuery(view);
+  query.set('lang', lang);
+  if (fixed && hasLocks(view)) query.set('fixed', '1');
+  return withQuery(`${origin}/embed/gallery/${encodeURIComponent(galleryId)}`, query);
 }
 
 const escapeAttribute = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-/** What a publisher pastes into their own website. */
-export const embedCode = (origin: string, galleryId: string, title: string, lang: string): string =>
-  `<iframe src="${escapeAttribute(`${galleryUrl(origin, galleryId, {}, true)}?${new URLSearchParams({ lang })}`)}" title="${escapeAttribute(title)}" width="100%" height="800" style="border:0" loading="lazy" allow="clipboard-write"></iframe>`;
+/** What somebody pastes into their own website. */
+export const embedCode = (origin: string, galleryId: string, title: string, options: EmbedOptions): string =>
+  `<iframe src="${escapeAttribute(galleryEmbedUrl(origin, galleryId, options))}" title="${escapeAttribute(title)}" width="100%" height="${options.height ?? EMBED_HEIGHT.default}" style="border:0" loading="lazy" allow="clipboard-write"></iframe>`;
 
 // ---------------------------------------------------------------------------
 // Preparing what to publish

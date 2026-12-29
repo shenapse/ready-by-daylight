@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { LayoutGrid } from 'lucide-react';
 import { GalleryView } from '../components/gallery/GalleryView';
+import { LanguageSwitch } from '../components/LanguageSwitch';
 import { ReportModal } from '../components/ReportModal';
 import { Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
@@ -9,7 +10,7 @@ import { ApiClientError, getGalleryWatchlistId, getPublicGallery } from '../lib/
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { EmbedSearch } from '../lib/embed';
-import type { GallerySearch } from '../lib/gallery';
+import { type GalleryEmbedSearch, galleryLocks, type GallerySearch, hasLocks, withLocks } from '../lib/gallery';
 import type { PublicGallery } from '../lib/types';
 
 type Loaded = { state: 'loading' } | { state: 'gone' } | { state: 'failed'; message: string } | { state: 'ready'; data: PublicGallery };
@@ -28,12 +29,18 @@ export function GalleryUnavailable(): React.JSX.Element {
 
 /** A published gallery, for anyone with its address. It never asks for a login. */
 export function GalleryPage({ embed = false }: { embed?: boolean }): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, setLocale } = useI18n();
   const { auth, showToast } = useApp();
   const errorMessage = useErrorMessage();
   const { galleryId = '' } = useParams({ strict: false });
   // The language belongs to the embed, not to the view that a visitor shares.
-  const { lang, ...view }: GallerySearch & EmbedSearch = useSearch({ strict: false });
+  const { lang, fixed, ...addressed }: GalleryEmbedSearch & EmbedSearch = useSearch({ strict: false });
+  const { kind, killer } = addressed;
+  const locks = useMemo(() => (embed ? galleryLocks({ fixed, kind, killer }) : {}), [embed, fixed, kind, killer]);
+  const isFixed = hasLocks(locks);
+  // In a fixed embed the address says what is locked. A visitor's own choice there would become a lock too.
+  const [chosen, setChosen] = useState<GallerySearch>(addressed);
+  const view = isFixed ? withLocks(chosen, locks) : addressed;
   const navigate = useNavigate();
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -77,44 +84,68 @@ export function GalleryPage({ embed = false }: { embed?: boolean }): React.JSX.E
   }, [galleryId, userId]);
 
   const setView = useCallback(
-    (next: GallerySearch) =>
-      void navigate({ to: '.', search: () => ({ ...next, ...(lang && { lang }) }), replace: true, resetScroll: false }),
-    [navigate, lang],
+    (next: GallerySearch) => {
+      if (isFixed) setChosen(next);
+      else void navigate({ to: '.', search: () => ({ ...next, ...(lang && { lang }) }), replace: true, resetScroll: false });
+    },
+    [navigate, lang, isFixed],
   );
 
-  switch (loaded.state) {
-    case 'loading':
-      return <Loading label={t('common.loading')} />;
-    case 'gone':
-      return <GalleryUnavailable />;
-    case 'failed':
-      return (
-        <Notice tone="error">
-          <p>{loaded.message}</p>
-          <Button onClick={() => setAttempt((count) => count + 1)}>{t('gallery.retry')}</Button>
-        </Notice>
-      );
-    case 'ready':
-      return (
-        <>
-          <GalleryView
-            data={loaded.data}
-            view={view}
-            onView={setView}
-            surface={embed ? 'embed' : 'page'}
-            watchlistId={watchlistId}
-            onReport={embed ? undefined : () => setIsReporting(true)}
-          />
-          {isReporting && (
-            <ReportModal
-              targetType="build_gallery"
-              targetId={galleryId}
-              targetLabel={loaded.data.gallery.teamName ?? t('gallery.title')}
-              onClose={() => setIsReporting(false)}
-              onSubmitted={() => showToast(t('report.submitted'), 'success')}
+  const languageSwitch = embed && (
+    <LanguageSwitch
+      onChange={(next) => {
+        setLocale(next);
+        // Kept in the address of the frame only, for when it is loaded again.
+        void navigate({ to: '.', search: (search: Record<string, unknown>) => ({ ...search, lang: next }), replace: true, resetScroll: false });
+      }}
+    />
+  );
+  // A fixed embed has it in its header.
+  const aboveContents = embed && !(isFixed && loaded.state === 'ready') && <div className="mb-3 flex justify-end">{languageSwitch}</div>;
+
+  const contents = () => {
+    switch (loaded.state) {
+      case 'loading':
+        return <Loading label={t('common.loading')} />;
+      case 'gone':
+        return <GalleryUnavailable />;
+      case 'failed':
+        return (
+          <Notice tone="error">
+            <p>{loaded.message}</p>
+            <Button onClick={() => setAttempt((count) => count + 1)}>{t('gallery.retry')}</Button>
+          </Notice>
+        );
+      case 'ready':
+        return (
+          <>
+            <GalleryView
+              data={loaded.data}
+              view={view}
+              onView={setView}
+              locks={locks}
+              surface={embed ? 'embed' : 'page'}
+              languageSwitch={languageSwitch}
+              watchlistId={watchlistId}
+              onReport={embed ? undefined : () => setIsReporting(true)}
             />
-          )}
-        </>
-      );
-  }
+            {isReporting && (
+              <ReportModal
+                targetType="build_gallery"
+                targetId={galleryId}
+                targetLabel={loaded.data.gallery.teamName ?? t('gallery.title')}
+                onClose={() => setIsReporting(false)}
+                onSubmitted={() => showToast(t('report.submitted'), 'success')}
+              />
+            )}
+          </>
+        );
+    }
+  };
+  return (
+    <>
+      {aboveContents}
+      {contents()}
+    </>
+  );
 }

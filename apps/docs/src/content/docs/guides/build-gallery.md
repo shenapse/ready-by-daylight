@@ -82,14 +82,85 @@ Visitors can show one side only, choose a Killer by face or name, and search for
 
 Sheets first show icons only. Hover over an icon or tap it for its name. With the keyboard, Tab reaches each sheet's icons once, and the arrow keys move between them. The switch beside the search shows all names instead. The browser remembers the choice.
 
-**Copy link to this view** keeps the current filters in the link. Filters are shortcuts, not access control: visitors can clear them to see the rest of the gallery.
+On the public page, any visitor can open **Share** without an account and choose **Link** or **Embed**. Both start from the Killer, side and search that are set at that moment. An ordinary link always lets its visitors change or clear the filters.
 
 If you are signed in and may publish the gallery, its public page also has **Open in Watch**, which leads to the Gallery tab of the watchlist. Nobody else sees this link, and embeds never show it.
 
-For a website, use the code under **Embed in a website**. The ordinary public page cannot be framed. Later publications appear in the embed by themselves.
+For a website, copy the code under **Share** → **Embed**. You can preview the embed in a new tab first. The Gallery tab of the watchlist has embed code as well. The ordinary public page cannot be framed. Later publications appear in the embed by themselves.
 
-- **Language:** chosen above the code, which then ends the address with `?lang=en` or `?lang=ja`. It applies to the texts and the game's names. Visitors can switch inside the embed without changing their settings on RBD.
-- **Height:** the frame is 800 pixels high, and longer galleries scroll inside it. Change `height="800"` in the code to fit your page. The frame does not grow by itself.
+- **Fixed filters:** off at first, so visitors can change the filters. When on, they lock the chosen Killer, side or both inside the embed. Without a Killer or side there is nothing to fix. A search is never locked: visitors can always change or clear it.
+- **Language:** chosen with the code, which then has `lang=en` or `lang=ja` in the address. It applies to the texts and the game's names. Visitors can switch inside the embed without changing their settings on RBD.
+- **Height:** set above the code, from 320 to 2,000 pixels. It starts at 800, or 600 with fixed filters. Longer galleries scroll inside the frame. The frame does not grow by itself.
+
+:::caution[Filters are not access control]
+Fixed filters only remove the controls. Anyone can edit the address or open the full gallery, and the embed's data contains every visible sheet. Publish only what everyone may see.
+:::
+
+### Build the address yourself
+
+A website can fill in the address itself, for example to show a gallery on each Killer's page. Copy the gallery's ID from its URL. Replace `https://rbd.example` below with the address of RBD.
+
+| Page | Address |
+| :--- | :--- |
+| Ordinary link | `https://rbd.example/gallery/GALLERY_ID` |
+| Embed | `https://rbd.example/embed/gallery/GALLERY_ID` |
+
+All parameters are optional:
+
+| Parameter | Value | Works on |
+| :--- | :--- | :--- |
+| `killer` | A [Killer slug](#killer-slugs), or `none` for Survivor builds without an opposing Killer | Both |
+| `kind` | `killer` or `survivor`. Leave it out for both sides | Both |
+| `q` | Search text, up to 100 characters, URL-encoded | Both |
+| `lang` | `en` or `ja`. Without it, the browser's language applies | Embed only |
+| `fixed` | `1` locks `killer` and `kind`, each only if the address sets it. Without either, nothing is locked | Embed only |
+
+Examples for The Wraith:
+
+| To show | Address after the domain |
+| :--- | :--- |
+| Builds that play The Wraith and Survivor builds against them | `/gallery/GALLERY_ID?killer=the_wraith` |
+| Survivor builds against The Wraith, both filters locked | `/embed/gallery/GALLERY_ID?killer=the_wraith&kind=survivor&lang=en&fixed=1` |
+| The Wraith locked, side open, search prefilled | `/embed/gallery/GALLERY_ID?killer=the_wraith&q=lithe&lang=en&fixed=1` |
+
+In HTML, write `&` as `&amp;` inside the attribute:
+
+```html
+<iframe src="https://rbd.example/embed/gallery/GALLERY_ID?killer=the_wraith&amp;kind=survivor&amp;lang=en&amp;fixed=1" title="Survivor builds against The Wraith" width="100%" height="800" style="border:0" loading="lazy" allow="clipboard-write"></iframe>
+```
+
+If no sheet matches, the page says so and does not fall back to other builds. This also happens when a slug is misspelled, or when every matching sheet is [hidden for violations](#when-the-rules-change). Matching sheets appear once they are published or pass again. Use slugs exactly as listed. With `fixed=1`, a malformed `killer` such as `The Wraith` stays locked and matches nothing. Otherwise it is ignored, as an unknown `kind` always is.
+
+An address stays the same through later publications, and stops working [with the gallery](#when-the-gallery-is-not-visible).
+
+### Killer slugs
+
+| Killer | `killer` | Killer | `killer` |
+| :--- | :--- | :--- | :--- |
+| The Trapper | `the_trapper` | The Trickster | `the_trickster` |
+| The Wraith | `the_wraith` | The Nemesis | `the_nemesis` |
+| The Hillbilly | `the_hillbilly` | The Cenobite | `the_cenobite` |
+| The Nurse | `the_nurse` | The Artist | `the_artist` |
+| The Shape | `the_shape` | The Onryō | `the_onryo` |
+| The Hag | `the_hag` | The Dredge | `the_dredge` |
+| The Doctor | `the_doctor` | The Mastermind | `the_mastermind` |
+| The Huntress | `the_huntress` | The Knight | `the_knight` |
+| The Cannibal | `the_cannibal` | The Skull Merchant | `the_skull_merchant` |
+| The Nightmare | `the_nightmare` | The Singularity | `the_singularity` |
+| The Pig | `the_pig` | The Xenomorph | `the_xenomorph` |
+| The Clown | `the_clown` | The Good Guy | `the_good_guy` |
+| The Spirit | `the_spirit` | The Unknown | `the_unknown` |
+| The Legion | `the_legion` | The Lich | `the_lich` |
+| The Plague | `the_plague` | The Dark Lord | `the_dark_lord` |
+| The Ghost Face | `the_ghost_face` | The Houndmaster | `the_houndmaster` |
+| The Demogorgon | `the_demogorgon` | The Ghoul | `the_ghoul` |
+| The Oni | `the_oni` | The Animatronic | `the_animatronic` |
+| The Deathslinger | `the_deathslinger` | The First | `the_first` |
+| The Executioner | `the_executioner` | The Judgement | `the_judgement` |
+| The Blight | `the_blight` | The Krasue | `the_krasue` |
+| The Twins | `the_twins` | The Slasher | `the_slasher` |
+
+For a Killer released since, choose them in the gallery's filter and read `killer` from the copied link.
 
 ## When a sheet ends
 
