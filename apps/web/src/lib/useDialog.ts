@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react';
+import { useBackCloses } from './dialogHistory';
 
 /** Open dialogs, the topmost last: only that one listens to the keyboard. */
 const open: RefObject<HTMLElement | null>[] = [];
@@ -17,7 +18,7 @@ function lockPage(): () => void {
 let unlockPage: (() => void) | null = null;
 
 /**
- * Behavior of a modal dialog: Escape closes it, Tab stays inside, the page behind it does not scroll,
+ * Behavior of a modal dialog: Escape and the browser's Back button close it, Tab stays inside, the page behind it does not scroll,
  * and the focus returns to where it was once it closes.
  */
 export function useDialog(
@@ -27,6 +28,8 @@ export function useDialog(
   /** Selects what to focus first instead of the dialog itself. */
   initialFocus?: string,
 ): void {
+  useBackCloses(isOpen, onClose);
+
   useEffect(() => {
     if (!isOpen) return;
     const opener = document.activeElement;

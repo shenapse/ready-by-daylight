@@ -3,6 +3,7 @@ import { resolveLocalizedText } from '@rbd/catalog';
 import { Building2, Check, ChevronDown } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useApp } from '../lib/context';
+import { useBackCloses } from '../lib/dialogHistory';
 import type { RecentEventEntry, RecentRulesetEntry } from '../lib/recentRulesets';
 import { countRulesetsByStatus, filterPublicRulesets } from '../lib/rulesetFilter';
 import type { RulesetEffectiveStatus } from '../lib/types';
@@ -82,6 +83,11 @@ export function RulesetPicker({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
+
+  useBackCloses(open, () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  });
 
   const counts = useMemo(() => countRulesetsByStatus(publicRulesets, org), [publicRulesets, org]);
   const listed = useMemo(

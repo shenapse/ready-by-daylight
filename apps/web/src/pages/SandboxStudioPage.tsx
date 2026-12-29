@@ -44,12 +44,14 @@ import {
 import { defaultKillerSlug, downloadText } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { usePageParams } from '../lib/usePageParams';
 import { createSlugFilter } from '../lib/entitySearch';
 import { DEMO_EXAMPLE } from '../lib/demoSandbox';
 import { SELECTED_TAB } from '../components/ui';
 import { DEFAULT_RULE_CATEGORY, sortRuleSlugs } from '../lib/ruleCategories';
 
-type SandboxTab = 'diagnostics' | 'rules' | 'provenance' | 'diff' | 'mcp';
+const TABS = ['diagnostics', 'rules', 'provenance', 'diff', 'mcp'] as const;
+type SandboxTab = (typeof TABS)[number];
 type ProvenanceCategory = RuleCategory | 'maps';
 
 const LAYER_BADGE: Record<RuleLayer, string> = {
@@ -123,8 +125,9 @@ export function SandboxStudioPage(): React.JSX.Element {
   const killerName = (slug: string) => resolveEntityName(catalog.killers[slug]!, gameLocale);
   const isDemo = sandbox.mode === 'demo';
   // Local work starts at the diagnostics; the demo at the effect of its example edit.
-  const [chosenTab, setActiveTab] = useState<SandboxTab | null>(null);
-  const activeTab = chosenTab ?? (isDemo ? 'diff' : 'diagnostics');
+  const [params, setParams] = usePageParams();
+  const setActiveTab = (tab: SandboxTab) => setParams({ tab });
+  const activeTab = TABS.find((tab) => tab === params.tab) ?? (isDemo ? 'diff' : 'diagnostics');
   const [selectedFile, setSelectedFile] = useState<string>('');
   const [fileContent, setFileContent] = useState<string>('');
   const [fileLoading, setFileLoading] = useState(false);

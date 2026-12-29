@@ -27,6 +27,7 @@ import { useErrorMessage } from '../lib/eligibility';
 import { pendingChanges } from '../lib/gallery';
 import type { WatchlistDetails } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { useReturnClick, useReturnTo } from '../lib/useReturn';
 import { isWebhookPaused, parseTargetPath, saveLastWatchlist, unmetForWatch, WATCH_NAME_MAX, watchState } from '../lib/watch';
 
 const TABS = [
@@ -72,6 +73,8 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   const { tab: wantedTab = 'builds', filter }: WatchlistSearch = useSearch({ strict: false });
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
+  const returnTo = useReturnTo();
+  const onReturn = useReturnClick();
   const confirm = useConfirm();
   const { busy, run } = useAction();
   const [details, setDetails] = useState<WatchlistDetails | null>(null);
@@ -159,7 +162,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
     if (!confirmed) return;
     await run('leave', async () => {
       await removeWatchMember(listId, auth.user!.id);
-      await navigate({ to: '/watch' });
+      returnTo({ to: '/watch' });
     });
   };
   const remove = async () => {
@@ -172,7 +175,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
     if (!confirmed) return;
     await run('delete', async () => {
       await deleteWatchlist(listId);
-      await navigate({ to: '/watch' });
+      returnTo({ to: '/watch' });
     });
   };
   const menu: ActionMenuItem[] = [
@@ -202,7 +205,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   return (
     <div className="space-y-4">
       <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-        <Link to="/watch" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+        <Link to="/watch" onClick={onReturn} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
           <ArrowLeft className="h-3.5 w-3.5" />
           {t('watch.back')}
         </Link>

@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
 import { DocsLink } from '../components/DocsLink';
-import { EligibilityReasons, ReconfirmButton } from '../components/DiscordEligibilityPanel';
+import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '../components/DiscordEligibilityPanel';
 import { HotfixSummary } from '../components/Hotfix';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
@@ -58,6 +58,8 @@ import { formatDate, useErrorMessage } from '../lib/eligibility';
 import { editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { usePageParams } from '../lib/usePageParams';
+import { useReturnClick, useReturnTo } from '../lib/useReturn';
 
 type ProjectTab = 'files' | 'publish' | 'events' | 'mcp' | 'github' | 'settings';
 
@@ -82,6 +84,7 @@ export function ProjectPage(): React.JSX.Element {
   const { t } = useI18n();
   const { projectId } = useParams({ strict: false });
   const { auth } = useApp();
+  useDiscordRedirectNotice();
   if (auth.loading) return <Loading label={t('common.loading')} />;
   if (!auth.authenticated) {
     return (
@@ -100,9 +103,10 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const { busy, run } = useAction();
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [tab, setTab] = useState<ProjectTab>(() =>
-    new URLSearchParams(window.location.search).has('github') ? 'github' : 'files',
-  );
+  const [params, setParams] = usePageParams();
+  const [firstTab] = useState<ProjectTab>(() => (new URLSearchParams(window.location.search).has('github') ? 'github' : 'files'));
+  const setTab = (id: ProjectTab) => setParams({ tab: id });
+  const onReturn = useReturnClick();
   const [target, setTarget] = useState<PublishTarget | null>(null);
   useGitHubRedirectNotice();
   const userId = auth.user?.id ?? '';
@@ -162,6 +166,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const blocker = editBlocker(project, auth);
   const props: PanelProps = { project, canAuthor, onProject: update, onReload: load };
   const tabs = TABS.filter(({ id }) => id !== 'events' || project.owner.kind === 'personal');
+  const tab = tabs.find(({ id }) => id === params.tab)?.id ?? firstTab;
   const unpublished =
     project.owner.kind === 'org'
       ? (project.published?.hasUnpublishedChanges ?? true)
@@ -170,7 +175,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   return (
     <div className="space-y-4">
       <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-        <Link to="/workspace" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+        <Link to="/workspace" onClick={onReturn} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
           <ArrowLeft className="h-3.5 w-3.5" />
           {t('workspace.back')}
         </Link>
@@ -716,6 +721,7 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
   const { t, locale } = useI18n();
   const { auth } = useApp();
   const navigate = useNavigate();
+  const returnTo = useReturnTo();
   const { busy, run } = useAction();
   const [name, setName] = useState(project.name);
   const canDelete = project.owner.kind === 'personal' || project.owner.role !== 'editor';
@@ -835,7 +841,7 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
               async () => {
                 await deleteProject(project.id);
                 storeProjectDraft(auth.user?.id ?? '', project.id, null);
-                await navigate({ to: '/workspace' });
+                returnTo({ to: '/workspace' });
               },
               { success: t('workspace.delete.done') },
             );

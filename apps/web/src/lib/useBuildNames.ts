@@ -3,6 +3,7 @@ import { useI18n } from '../i18n';
 import { ApiClientError, buildToReconcile, updateWatchBuild } from './api';
 import type { WatchBuild } from './types';
 import { useAction } from './useAction';
+import { useUnsavedInput } from './useUnsavedInput';
 import { type NameChanges, renamedBuild } from './watch';
 
 /** Which name was selected: the title, or the nickname of the Survivor at this position. */
@@ -28,6 +29,10 @@ export function useBuildNames(listId: string, success: string, onReload: () => P
   const [editing, setEditing] = useState<Editing | null>(null);
   const change = (update: (changes: NameChanges) => NameChanges) =>
     setEditing((current) => current && { ...current, changes: update(current.changes) });
+
+  const isChanged = editing !== null && renamedBuild(editing.base, editing.changes) !== null;
+  // The card, and the input with it, is gone on another tab and perhaps with another filter.
+  useUnsavedInput({ label: isChanged ? t('watch.names.edit') : null, parts: ['tab', 'filter'] });
 
   return {
     editing,

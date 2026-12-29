@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { CheckCircle2, Users } from 'lucide-react';
-import { EligibilityReasons, ReconfirmButton } from '../components/DiscordEligibilityPanel';
+import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '../components/DiscordEligibilityPanel';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { Button, buttonClass, Loading, Notice, Panel, StateText } from '../components/ui';
 import { useI18n } from '../i18n';
@@ -29,6 +29,7 @@ export function WatchInvitePage(): React.JSX.Element {
   const { t, locale } = useI18n();
   const { token = '' } = useParams({ strict: false });
   const { auth, showToast } = useApp();
+  useDiscordRedirectNotice();
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,7 @@ export function WatchInvitePage(): React.JSX.Element {
     try {
       const { watchlist } = await acceptWatchInvite(token);
       showToast(t('watch.invite.joined', { name: watchlist.name }), 'success');
-      await navigate({ to: '/watch/$listId', params: { listId: watchlist.id }, search: {} });
+      await navigate({ to: '/watch/$listId', params: { listId: watchlist.id }, search: {}, replace: true });
     } catch (error) {
       const known = inviteOutcome(error);
       setOutcome(known);

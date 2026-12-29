@@ -15,7 +15,7 @@ import { Button, inputClass, Loading, Notice } from '../ui';
 export function SaveTrialDialog({
   trial,
   name: shownName,
-  onClose,
+  onClose: onClosed,
   onDownload,
   onCreated,
 }: {
@@ -32,6 +32,10 @@ export function SaveTrialDialog({
   const { busy, run } = useAction();
   const [name, setName] = useState(shownName.slice(0, 100));
   const panel = useRef<HTMLDivElement>(null);
+  // The new project opens by itself, which nobody expects after closing the dialog.
+  const onClose = () => {
+    if (busy === null) onClosed();
+  };
   useDialog(panel, true, onClose);
   const unmet = auth.eligibility && !auth.eligibility.personalProject.eligible ? auth.eligibility.personalProject : null;
 
@@ -40,8 +44,9 @@ export function SaveTrialDialog({
       const own = name.trim();
       const project = await createProject({ name: own, files: trialProjectFiles(trial, own, shownName) });
       onCreated();
-      if (project.good) await navigate({ to: '/workspace/$projectId/preview', params: { projectId: project.id }, search: { edit: 1 } });
-      else await navigate({ to: '/workspace/$projectId', params: { projectId: project.id } });
+      // In the place of the editor with this dialog, which Back would open again without the draft.
+      if (project.good) await navigate({ to: '/workspace/$projectId/preview', params: { projectId: project.id }, search: { edit: 1 }, replace: true });
+      else await navigate({ to: '/workspace/$projectId', params: { projectId: project.id }, replace: true });
     });
 
   return (

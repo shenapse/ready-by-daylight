@@ -13,7 +13,7 @@ export interface TokenClaims {
   gid?: string;
   /** GitHub authorization state: the project (ID) that the repository grant is for. */
   project?: string;
-  /** Discord login state: the same-site path to return to afterwards. */
+  /** Discord login or re-confirmation state: the same-site path to return to afterwards. */
   ret?: string;
   /** A validated MCP authorization request, waiting for the person's consent. */
   req?: McpAuthorizationRequest;

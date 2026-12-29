@@ -34,6 +34,7 @@ import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
+import { dialogHistory } from './lib/dialogHistory';
 import { isEmbedPath, parseEmbedSearch } from './lib/embed';
 import { parseGallerySearch } from './lib/gallery';
 import { parseEditorSearch, parsePreviewSearch } from './lib/projectPreview';
@@ -657,6 +658,7 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
+  ...(dialogHistory && { history: dialogHistory.history }),
   defaultNotFoundComponent: BuildCrafterPage,
 });
 

@@ -27,6 +27,7 @@ import { AdminEventsPanel } from '../components/AdminEventsPanel';
 import { AdminReportsPanel } from '../components/AdminReportsPanel';
 import { useI18n } from '../i18n';
 import { useErrorMessage } from '../lib/eligibility';
+import { usePageParams } from '../lib/usePageParams';
 import {
   getAdminAuditLogs,
   getAdminOrganizations,
@@ -56,7 +57,9 @@ import type {
 } from '../lib/types';
 import { SELECTED_TAB } from '../components/ui';
 
-type AdminTab = 'requests' | 'reports' | 'events' | 'moderation' | 'users' | 'audit';
+const TABS = ['requests', 'reports', 'events', 'moderation', 'users', 'audit'] as const;
+type AdminTab = (typeof TABS)[number];
+const ADMIN_ONLY: readonly AdminTab[] = ['events', 'moderation', 'users'];
 
 export function AdminPage(): React.JSX.Element {
   const { t } = useI18n();
@@ -68,7 +71,9 @@ export function AdminPage(): React.JSX.Element {
   const isAuthorized = role === 'admin' || role === 'reviewer';
   const isAdmin = role === 'admin';
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('requests');
+  const [params, setParams] = usePageParams();
+  const activeTab = TABS.find((tab) => tab === params.tab && (isAdmin || !ADMIN_ONLY.includes(tab))) ?? 'requests';
+  const setActiveTab = (tab: AdminTab) => setParams({ tab });
   const [statusFilter, setStatusFilter] = useState<'all' | OrgRequestStatus>('pending');
   const [requests, setRequests] = useState<AdminOrgRequestItem[]>([]);
   const [organizations, setOrganizations] = useState<AdminModerationOrgItem[]>([]);

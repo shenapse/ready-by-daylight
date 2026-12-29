@@ -13,7 +13,7 @@ import { SandboxStudioPage } from '../src/pages/SandboxStudioPage.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
 vi.mock('../src/lib/context', () => ({ useApp }));
-vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => () => undefined }));
+vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => () => undefined, useSearch: () => ({}) }));
 
 const state = demoSandboxState(await loadDemoFiles());
 const ruleset = state.ruleset!;

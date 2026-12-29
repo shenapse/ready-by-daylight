@@ -14,6 +14,7 @@ import type { PublicGallerySheet, WatchBuild, WatchlistDetails } from '../src/li
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn(() => ({ gameLocale: 'en' })) }));
 vi.mock('../src/lib/context', () => ({ useApp }));
+vi.mock('../src/lib/useUnsavedInput', () => ({ useUnsavedInput: () => undefined }));
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
   Link: ({ children }: { children: React.ReactNode }) => createElement('a', null, children),

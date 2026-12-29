@@ -109,6 +109,7 @@ import type {
   PublicRulesetDetailResponse,
 } from '../lib/types';
 import { useFileDrop } from '../lib/useFileDrop';
+import { useReturnTo } from '../lib/useReturn';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
 import { useSignOutGuard } from '../lib/signOut';
 import { buildName, canonicalBuild, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
@@ -452,26 +453,27 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     return `public:${selection.orgSlug}/${selection.rulesetSlug}`;
   }, [selection, pending]);
 
+  // A setting of this page, like the killer: Back leads to the page before, not to the same one.
   const handleRulesetChange = (value: string) => {
     if (value === 'unrestricted') {
       setSelection({ kind: 'unrestricted' });
       setPublicDetail(null);
       setEventDetail(null);
-      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {} });
+      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value === 'sandbox') {
       setSelection({ kind: 'sandbox' });
       setPublicDetail(null);
       setEventDetail(null);
-      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {} });
+      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value === 'demo') {
       setSelection({ kind: 'demo' });
       setPublicDetail(null);
       setEventDetail(null);
-      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {} });
+      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value.startsWith('event:')) {
       const eventId = value.slice('event:'.length);
       if (eventId) {
-        void navigate({ to: '/e/$eventId/craft', params: { eventId } });
+        void navigate({ to: '/e/$eventId/craft', params: { eventId }, replace: true });
         void loadEventRuleset(eventId);
       }
     } else if (value.startsWith('public:')) {
@@ -480,6 +482,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         void navigate({
           to: '/',
           search: { ruleset: `${orgSlug}/${rulesetSlug}` },
+          replace: true,
         });
         void loadPublicRuleset(orgSlug, rulesetSlug);
       }
@@ -561,7 +564,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     },
     enableBeforeUnload: () => unsaved,
   });
-  const exitFix = () => void navigate({ to: '/', search: {} });
+  const returnTo = useReturnTo();
+  // To the watchlist, which most people come from. The person's own build has a link in the bar.
+  const exitFix = () => fixing && returnTo({ to: '/watch/$listId', params: { listId: fixing.listId }, search: {} });
 
   // Saving the build to a watchlist. Visitors log in first and return to the same address.
   const wantsWatch = useCrafterParam('watchSave') === '1' && !fixing;

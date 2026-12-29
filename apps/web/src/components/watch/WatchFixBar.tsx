@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
 import { relativeTime } from '../../lib/relativeTime';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
+import { useReturnClick } from '../../lib/useReturn';
 import { actorName, buildName, targetName, type WatchFixState } from '../../lib/watch';
 import { Dialog } from '../Dialog';
 import { Button, buttonClass, Loading, Notice } from '../ui';
@@ -26,10 +27,12 @@ const TONES: Record<WatchFixState, string> = {
 
 const BROKEN: ReadonlySet<WatchFixState> = new Set(['broken', 'dirty_broken', 'saved_broken']);
 
+/** The work on the build is done, so Back must not open it again: the list takes its place. */
 function BackToList({ listId }: { listId: string }): React.JSX.Element {
   const { t } = useI18n();
+  const onReturn = useReturnClick();
   return (
-    <Link to="/watch/$listId" params={{ listId }} search={{}} className={`${buttonClass('primary')} justify-center max-sm:flex-1 max-sm:py-2`}>
+    <Link to="/watch/$listId" params={{ listId }} search={{}} replace onClick={onReturn} className={`${buttonClass('primary')} justify-center max-sm:flex-1 max-sm:py-2`}>
       {t('watch.fix.back')}
     </Link>
   );
@@ -94,6 +97,7 @@ export function WatchFixBar({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
+  const onReturn = useReturnClick();
   if (!details || !base) {
     return (
       <div className={`rounded-2xl border px-4 ${TONES.loading}`}>
@@ -121,7 +125,7 @@ export function WatchFixBar({
         <p className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-slate-100">
           <Eye className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
           <span className="wrap-anywhere">{t(BROKEN.has(state) ? 'watch.fix.heading' : 'watch.fix.headingWatched', { name: buildName(base, t, gameLocale) })}</span>
-          <Link to="/watch/$listId" params={{ listId }} search={{}} className="wrap-anywhere text-xs font-semibold text-sky-300 underline">
+          <Link to="/watch/$listId" params={{ listId }} search={{}} onClick={onReturn} className="wrap-anywhere text-xs font-semibold text-sky-300 underline">
             {details.watchlist.name}
           </Link>
         </p>
@@ -135,6 +139,11 @@ export function WatchFixBar({
         {/* In words as well: a disabled control has no tooltip on touch screens. */}
         <p className="text-slate-400">
           {t('watch.fix.lockedModeNote', { mode: t(`watch.build.mode.${base.build.mode}`) })}
+        </p>
+        <p>
+          <Link to="/" search={{}} className="font-semibold text-sky-300 underline">
+            {t('watch.fix.openCrafter')}
+          </Link>
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2 max-sm:w-full">

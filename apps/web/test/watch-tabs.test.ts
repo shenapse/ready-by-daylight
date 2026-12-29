@@ -11,6 +11,7 @@ import type { WatchBuild, WatchGallerySheet, WatchlistDetails } from '../src/lib
 
 vi.mock('../src/lib/context', () => ({ useApp: () => ({ gameLocale: 'en', showToast: () => undefined }) }));
 vi.mock('../src/components/ConfirmDialog', () => ({ useConfirm: () => async () => false }));
+vi.mock('../src/lib/useUnsavedInput', () => ({ useUnsavedInput: () => undefined }));
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
   Link: ({ children }: { children: React.ReactNode }) => createElement('a', null, children),

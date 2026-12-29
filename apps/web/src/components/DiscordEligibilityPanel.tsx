@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { devGuildVerify, discordAuthUrl } from '../lib/api';
 import { useApp } from '../lib/context';
 import { describeUnmetReason, formatDate, useErrorMessage } from '../lib/eligibility';
+import { loginReturnTo } from '../lib/returnTo';
 import type { Eligibility, EligibilitySummary, EligibilityUnmetCode, EligibilityUnmetReason, GuildVerificationItem } from '../lib/types';
 
 const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
@@ -17,7 +18,7 @@ const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
   'orgCollaboratorPublishing',
 ];
 
-/** Shows the result of a Discord redirect (`/organizer?discord=...`) once. */
+/** Shows the result of a Discord redirect (`?discord=...`) once. For every page with a `ReconfirmButton`, which returns to it. */
 export function useDiscordRedirectNotice(): void {
   const { t } = useI18n();
   const { showToast, refreshAuth } = useApp();
@@ -56,12 +57,12 @@ export function EligibilityReasons({ eligibility }: { eligibility: Eligibility }
   );
 }
 
-/** `onLeave` runs before the page goes to Discord, to keep what was typed. */
+/** Returns to this page. `onLeave` runs before the page goes to Discord, to keep what was typed. */
 export function ReconfirmButton({ onLeave }: { onLeave?: () => void }): React.JSX.Element {
   const { t } = useI18n();
   return (
     <a
-      href={discordAuthUrl('reconfirm')}
+      href={discordAuthUrl('reconfirm', undefined, loginReturnTo(window.location))}
       onClick={onLeave}
       className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500"
     >
