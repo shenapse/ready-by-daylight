@@ -10,7 +10,7 @@
     "build": "pnpm -r build && pnpm copy:docs",
     "build:site": "pnpm --filter @rbd/web build && pnpm --filter @rbd/docs build && pnpm copy:docs",
     "copy:docs": "tsx scripts/copy-docs.ts",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r --no-sort typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
     "i18n:check": "tsx scripts/check-i18n.ts",

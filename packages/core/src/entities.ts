@@ -64,7 +64,8 @@ export interface EntityScope {
   killerSlug?: string;
 }
 
-const belongsTo = (entity: CatalogEntity, { killerSlug }: EntityScope): boolean => {
+/** Whether an entity is usable by the killer of the scope. Only power add-ons have an owner. */
+export const belongsTo = (entity: CatalogEntity, { killerSlug }: EntityScope): boolean => {
   const owner = (entity as { killerSlug?: string }).killerSlug;
   return !killerSlug || !owner || owner === killerSlug;
 };
