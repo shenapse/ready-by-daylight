@@ -15,6 +15,7 @@ import { Ban } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { RULE_CATEGORY_INFO, resolveRuleEntity, sortRuleSlugs } from '../lib/ruleCategories';
 import { EntityIcon } from './EntityIcon';
+import { AllowedRarities } from './allowances';
 
 export interface GroupRulesProps {
   /** What the group itself sets. */
@@ -85,7 +86,7 @@ export function GroupRules({ rules, ruleset, gameLocale }: GroupRulesProps): Rea
     );
   };
 
-  const block = (category: RuleCategory, { list, whitelist, whitelistExceptions, blacklist, banRarities, require: required = [] }: RuleBlock) => (
+  const block = (category: RuleCategory, { list, whitelist, whitelistRarities, whitelistExceptions, blacklist, banRarities, require: required = [] }: RuleBlock) => (
     <>
       {required.length > 0 && (
         <div className="space-y-1.5">
@@ -115,12 +116,13 @@ export function GroupRules({ rules, ruleset, gameLocale }: GroupRulesProps): Rea
       )}
       {list === 'whitelist' && (
         <div className="space-y-1.5">
-          <p className="text-slate-400">{t('studio.onlyThese', { count: whitelist.length })}</p>
+          <p className="text-slate-400">{whitelistRarities ? t('studio.onlyListed') : t('studio.onlyThese', { count: whitelist.length })}</p>
           <div className="flex flex-wrap gap-1.5">
             {sortRuleSlugs(category, whitelist, gameLocale).map((slug) => (
               <React.Fragment key={slug}>{chip(category, slug, 'allowed')}</React.Fragment>
             ))}
           </div>
+          <AllowedRarities list={whitelistRarities} />
           {exceptions(whitelistExceptions, category)}
         </div>
       )}

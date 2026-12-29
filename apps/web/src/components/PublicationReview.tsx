@@ -56,6 +56,8 @@ function useCauseText(locale: string) {
       case 'limit_set':
       case 'was_limited':
         return t(`review.cause.${cause.kind}`, { where: cause.where });
+      case 'rarity_listed':
+        return t('review.cause.rarity_listed', { where: cause.where, rarity: t(`studio.rarity.${cause.rarity}`) });
       default:
         return t(`review.cause.${cause.kind}`);
     }

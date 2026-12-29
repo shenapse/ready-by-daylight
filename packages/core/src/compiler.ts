@@ -1,10 +1,10 @@
 import { type GameCatalog, getCatalog, type Rarity } from '@rbd/catalog';
-import { belongsTo, type EntityKind, entitiesOf, entityPool } from './entities.js';
+import { admittingRarity, belongsTo, type EntityKind, entitiesOf, entityPool } from './entities.js';
 import { killerMapList } from './map-list.js';
 import { currentHotfix } from './renamed-perks.js';
-import { CATALOG_FILE, HOTFIX_FILE, WORKSPACE_FILE } from './paths.js';
+import { CATALOG_FILE, HOTFIX_FILE, killerPath, WORKSPACE_FILE } from './paths.js';
 import { compareSeverity, hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
-import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind } from './scope.js';
+import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind, listedSlugPositions } from './scope.js';
 import type { YamlPath, YamlSource } from './source.js';
 import {
   type AppliedException,
@@ -21,6 +21,7 @@ import {
   type EffectiveScope,
   type EffectiveTeamConstraints,
   type HotfixOverlay,
+  RARITY_CATEGORIES,
   RULE_CATEGORIES,
   type RestrictionCheck,
   type RuleBlock,
@@ -421,8 +422,24 @@ export class Compiler {
       }
     } else if (block.list === 'whitelist') {
       const index = indexed.whitelist.get(slug);
-      if (index !== undefined) {
-        const entryPath = [...path, 'whitelist', index];
+      const byRarity = index === undefined ? admittingRarity(this.catalog, category, slug, block.whitelistRarities) : -1;
+      if (byRarity >= 0) {
+        const { rarity, index: rarityAt } = block.whitelistRarities![byRarity]!;
+        const entryPath = [...path, 'whitelist', rarityAt];
+        checks.push({
+          kind: 'whitelist',
+          outcome: 'listed',
+          layer,
+          file,
+          path: entryPath,
+          rarity,
+          reason: indexed.reason(
+            `allowed:${byRarity}`,
+            () => entryComment(source, entryPath, 'rarity') ?? `Rarity ${rarity} is listed in ${label}.whitelist`,
+          ),
+        });
+      } else if (index !== undefined) {
+        const entryPath = [...path, 'whitelist', indexed.slugPositions[index]!];
         checks.push({
           kind: 'whitelist',
           outcome: 'listed',
@@ -660,6 +677,8 @@ export class Compiler {
               if (!check.path) continue;
               const key = findingKey(check.file, check.path, slug);
               if (check.outcome === 'listed') {
+                // A rarity covers many entries that nobody chose one by one: see #idleAllowances.
+                if (check.rarity !== undefined) continue;
                 const killers = listedFor.get(key) ?? new Set();
                 listedFor.set(key, killers.add(killer.killerSlug));
                 if (banning.length > 0) note(overruled, check.file, check.path, slug, category, killer.killerSlug, banning);
@@ -727,6 +746,16 @@ export class Compiler {
         continue;
       }
       push(finding.file, finding.path, 'whitelist_entry_banned', `"${finding.slug}" is on this whitelist, but stays banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Check whether an exception was intended.`, subject(finding));
+    }
+
+    for (const { scope, path, category, allowance, killers, blockedBy } of this.#idleAllowances(ruleset, scopes)) {
+      const what = `${allowance.itemType ? `${allowance.itemType} add-on` : 'add-on'} of rarity ${allowance.rarity}`;
+      const why = blockedBy.size > 0 ? `every one stays banned by ${[...blockedBy].join('; ')}` : 'the pool has none';
+      push(scope.file, path, 'whitelist_entry_banned', `This entry lets no ${what} through for ${killerNames(killers)}: ${why}.`, {
+        killers: sorted(killers),
+        category,
+        ...(blockedBy.size > 0 && { blockedBy: [...blockedBy] }),
+      });
     }
 
     for (const findings of narrowed.values()) {
@@ -821,7 +850,11 @@ export class Compiler {
         );
         block.whitelistExceptions.forEach((exception, j) =>
           unused(exception, [...blockPath, 'except', j], {
-            hint: block.whitelist.includes(exception.slug!) ? `"${exception.slug}" is already on the whitelist` : undefined,
+            hint: block.whitelist.includes(exception.slug!)
+              ? `"${exception.slug}" is already on the whitelist`
+              : admittingRarity(this.catalog, category, exception.slug!, block.whitelistRarities) >= 0
+                ? `the whitelist already allows the rarity of "${exception.slug}"`
+                : undefined,
             category,
           }),
         );
@@ -895,6 +928,33 @@ export class Compiler {
       });
     }
     return diagnostics;
+  }
+
+  /** The rarities on whitelists that let nothing through for any playable killer the file covers. */
+  #idleAllowances(ruleset: CompiledRuleset, scopes: readonly AuthoredScope[]) {
+    const killers = Object.values(ruleset.killers).filter(({ status }) => status === 'allowed');
+    return scopes.flatMap((scope) => {
+      const covered = killers.filter(
+        ({ killerSlug, groupSlugs }) =>
+          scope.layer === 'general' || (scope.layer === 'group' ? groupSlugs?.includes(scope.group!) : scope.file === killerPath(killerSlug)),
+      );
+      if (covered.length === 0) return [];
+      return RARITY_CATEGORIES.flatMap((category) =>
+        (scope.rules.rules[category]?.whitelistRarities ?? []).flatMap((allowance) => {
+          const matches = (slug: string) => admittingRarity(this.catalog, category, slug, [allowance]) >= 0;
+          const blockedBy = new Set<string>();
+          for (const { rules } of covered) {
+            const { allowed, banned, provenance } = rules[category];
+            if (allowed.some(matches)) return [];
+            for (const slug of banned.filter(matches)) {
+              for (const check of provenance?.[slug]?.checks ?? []) if (check.outcome === 'banned') blockedBy.add(describeCheck(check));
+            }
+          }
+          const path: YamlPath = [...scope.blockPaths[category]!, 'whitelist', allowance.index];
+          return [{ scope, path, category, allowance, killers: new Set(covered.map(({ killerSlug }) => killerSlug)), blockedBy }];
+        }),
+      );
+    });
   }
 
   /** Records a category whose every entry is banned by several files, none of which bans them all. */
@@ -1278,6 +1338,8 @@ interface BlockIndex {
   /** Slug -> position of its first entry. */
   blacklist: ReadonlyMap<string, number>;
   whitelist: ReadonlyMap<string, number>;
+  /** Position in `whitelist` -> position in the file's list. */
+  slugPositions: readonly number[];
   /** The reason of an entry, read from the file the first time only. */
   reason(entry: number | string, read: () => string): string;
 }
@@ -1294,6 +1356,7 @@ function indexBlock(block: RuleBlock): BlockIndex {
   return {
     blacklist: firstIndexes(block.blacklist.map((entry) => entry.slug)),
     whitelist: firstIndexes(block.whitelist),
+    slugPositions: listedSlugPositions(block),
     reason(entry, read) {
       let reason = reasons.get(entry);
       if (reason === undefined) {

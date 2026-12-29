@@ -56,6 +56,8 @@ export interface ReviewEntry {
 export type ReviewCause =
   | { kind: 'exception'; where: string; killer?: string; group?: string; slug?: string }
   | { kind: 'pool_inclusion' }
+  /** A whitelist lets everything of the entity's rarity through. */
+  | { kind: 'rarity_listed'; where: string; rarity: string }
   | { kind: 'was_banned'; where: string }
   | { kind: 'hotfix_withdrawn' }
   | { kind: 'was_out_of_pool' }
@@ -914,6 +916,11 @@ function allowedCauses(provenance: RuleProvenance | undefined, includedInPool: b
         detail: { kind: 'exception', where, ...(killer && { killer }), ...(group && { group }), ...(slug && { slug }) },
       };
     });
+  for (const check of provenance?.checks ?? []) {
+    if (check.outcome !== 'listed' || check.rarity === undefined) continue;
+    const where = describeCheck(check);
+    causes.push({ text: `Rarity ${check.rarity} is allowed by ${where}`, detail: { kind: 'rarity_listed', where, rarity: check.rarity } });
+  }
   if (includedInPool) causes.push({ text: 'Included in the pool (pool exception)', detail: { kind: 'pool_inclusion' } });
   return causes;
 }

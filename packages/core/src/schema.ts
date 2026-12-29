@@ -1,4 +1,4 @@
-import { RARITIES } from '@rbd/catalog';
+import { ITEM_TYPES, RARITIES } from '@rbd/catalog';
 import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
 
@@ -172,7 +172,16 @@ const rarityBan = z.union([
   rarity,
   z.object({ rarity, except: z.array(rarityException).optional() }).strict(),
 ]);
-const addonRuleBlock = ruleBlock.extend({ ban_rarities: z.array(rarityBan).optional() }).strict();
+const addonRuleBlock = <T extends z.ZodType>(allowance: T) =>
+  ruleBlock
+    .extend({
+      /** Entries by slug, or every add-on of a rarity. */
+      whitelist: z.array(z.union([slug, allowance])).optional(),
+      ban_rarities: z.array(rarityBan).optional(),
+    })
+    .strict();
+const powerAddonRuleBlock = addonRuleBlock(z.object({ rarity }).strict());
+const itemAddonRuleBlock = addonRuleBlock(z.object({ rarity, item_type: z.enum(ITEM_TYPES).optional() }).strict());
 
 const perkRepetitionLimit = z.number().int().min(0).max(4);
 const perkRepetitionException = z
@@ -210,7 +219,7 @@ const survivorRules = z
     combo_perks_ban: comboList.optional(),
     team_combo_perks_ban: comboList.optional(),
     items: ruleBlock.optional(),
-    item_addons: addonRuleBlock.optional(),
+    item_addons: itemAddonRuleBlock.optional(),
     offerings: ruleBlock.optional(),
   })
   .strict();
@@ -221,7 +230,7 @@ const killerRules = z
     max_power_addons: z.number().int().min(0).max(2).optional(),
     perks: ruleBlock.optional(),
     combo_perks_ban: comboList.optional(),
-    power_addons: addonRuleBlock.optional(),
+    power_addons: powerAddonRuleBlock.optional(),
     offerings: ruleBlock.optional(),
   })
   .strict();
@@ -347,7 +356,7 @@ export const killerSchema = z
     // Shorthands for the matching `killer.*` keys, usable while `killer` is a plain slug.
     killer_max_perks: z.number().int().min(0).max(4).optional(),
     max_power_addons: z.number().int().min(0).max(2).optional(),
-    power_addons: addonRuleBlock.optional(),
+    power_addons: powerAddonRuleBlock.optional(),
     killer_perks: ruleBlock.optional(),
     killer_combo_perks_ban: comboList.optional(),
     killer_offerings: ruleBlock.optional(),
@@ -386,7 +395,7 @@ export type KillerDoc = z.infer<typeof killerSchema>;
 export type TeamConstraintsDoc = z.infer<typeof teamConstraints>;
 export type SurvivorRulesDoc = z.infer<typeof survivorRules>;
 export type KillerRulesDoc = z.infer<typeof killerRules>;
-export type RuleBlockDoc = z.infer<typeof addonRuleBlock>;
+export type RuleBlockDoc = z.infer<typeof itemAddonRuleBlock>;
 export type RequireEntryDoc = z.infer<typeof requireEntry>;
 export type PerkRepetitionOverrideDoc = z.infer<typeof perkRepetitionOverride>;
 export type MapListDoc = z.infer<typeof mapListBlock>;

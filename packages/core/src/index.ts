@@ -35,5 +35,5 @@ export * from './compare-targets.js';
 export * from './health.js';
 export * from './lookup.js';
 export * from './changes.js';
-export { entitiesOf, entityName, entityPool, type EntityKind } from './entities.js';
+export { admittingRarity, entitiesOf, entityName, entityPool, type EntityKind } from './entities.js';
 export { COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, SHARED_COMBO_PATHS } from './scope.js';

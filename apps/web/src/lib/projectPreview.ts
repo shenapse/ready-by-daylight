@@ -72,6 +72,7 @@ export function sectionOfChange({ scope, subject, before, after }: DraftChange, 
     case 'entry':
     case 'list':
     case 'rarity':
+    case 'allowedRarity':
     case 'require':
       return subject.category === 'maps' ? 'maps' : ruleViewOf(subject.category);
     default:
@@ -261,6 +262,7 @@ export function changeTarget({ scope, subject, after }: DraftChange, ruleset: Co
     case 'entry':
     case 'list':
     case 'rarity':
+    case 'allowedRarity':
     case 'require':
       return to(sectionOfCategory(subject.category), ruleCardId(scope, subject.category));
     case 'combo': {

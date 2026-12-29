@@ -56,6 +56,7 @@ description: どの YAML ファイルがどのバランス設定を担当し、�
 
 - 両方のチェックを通過する必要があります（AND 条件）。
 - ウルトラレアのアドオンを `whitelist` に書いても `ban_rarities: [ultra_rare]` は解除されません。解除するには `ban_rarities` の項目側に例外を書きます（例：`{ rarity: ultra_rare, except: [{ slug: gel_dressings }] }`）。
+- `{ rarity: common }` のようなホワイトリスト項目はそのレアリティのアドオンをすべて許可しますが、これも禁止は解除しません。同じブロックの `whitelist` と（例外なしの）`ban_rarities` に同じレアリティを書くと `conflicting_rule` エラーになります。
 - レアリティ例外は、`slug` のみ（その禁止が効く全場面で免除）、`killer` / `group` のみ（対象に対してそのレアリティ全体を免除）、または `slug` と `killer` / `group` の組み合わせで指定できます。
 
 ### 3. `perk_repetition_overrides` と `max_perk_repetition`

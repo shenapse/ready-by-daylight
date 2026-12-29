@@ -128,7 +128,7 @@ export interface RestrictionCheck {
   path?: (string | number)[];
   /** The organizer's inline YAML comment when there is one, otherwise a generated explanation. */
   reason?: string;
-  /** For rarity bans. */
+  /** For rarity bans, and for whitelists that let the entity through by its rarity. */
   rarity?: string;
   /** Set when `outcome` is `exempt`. */
   exception?: AppliedException;
@@ -201,6 +201,19 @@ export interface RarityBan {
   except: RuleException[];
 }
 
+/** A whitelist entry that lets every add-on of a rarity through, or only those for one type of item. */
+export interface RarityAllowance {
+  rarity: Rarity;
+  /** Only for item add-ons. */
+  itemType?: ItemType;
+}
+
+/** A rarity as an authored whitelist has it, which may mix rarities with slugs. */
+export interface ListedRarity extends RarityAllowance {
+  /** Its position in the whole list of the file. */
+  index: number;
+}
+
 export interface BlacklistEntry {
   slug: string;
   /** Targets only. */
@@ -222,8 +235,10 @@ export interface RuleBlock {
   list?: RuleListKind;
   /** Blacklist entries with their exceptions; empty for whitelists. */
   blacklist: BlacklistEntry[];
-  /** Whitelisted slugs; empty for blacklists. */
+  /** Slugs the whitelist names; empty for blacklists. {@link whitelistRarities} may let more through. */
   whitelist: string[];
+  /** Rarities the whitelist lets through. Absent when it names none. */
+  whitelistRarities?: ListedRarity[];
   /** Whitelist exceptions: unlisted entities permitted for a killer or group. */
   whitelistExceptions: RuleException[];
   banRarities: RarityBan[];

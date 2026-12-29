@@ -2,7 +2,7 @@ import { type GameCatalog, getCatalog } from '@rbd/catalog';
 import { type AuthoredFile, authoredFiles, type AuthoredRestriction, exceptionsIn } from './authored.js';
 import { addedAfter } from './catalog-lock.js';
 import type { RuledCategory } from './compare-targets.js';
-import { entitiesOf } from './entities.js';
+import { admittingRarity, entitiesOf } from './entities.js';
 import { ASSIGNMENT_PATH, POOL_PATH } from './paths.js';
 import { pooledEntities } from './pool.js';
 import { limitValues, type ReviewLimitKind } from './review.js';
@@ -16,6 +16,7 @@ import {
   type MapList,
   POOL_CATEGORIES,
   type PoolCategory,
+  type RarityAllowance,
   RULE_CATEGORIES,
   type RuleBlock,
   type RuleCategory,
@@ -69,6 +70,8 @@ export interface AuthoredChange {
   rule: AuthoredRule;
   /** For whitelists, map lists (also blacklists), assignments and the pool: what was added and removed. */
   entries?: { added: string[]; removed: string[] };
+  /** For whitelists: the rarities they let through, if those changed. */
+  rarities?: { added: RarityAllowance[]; removed: RarityAllowance[] };
   /** For limits. `null`: the file sets none. */
   values?: { before: number | null; after: number | null };
   impact: ChangeImpact;
@@ -279,13 +282,29 @@ function blockChanges(
       added: after.filter((slug) => !before.includes(slug)),
       removed: before.filter((slug) => !after.includes(slug)),
     };
-    if (listed !== lists || entries.added.length + entries.removed.length > 0) {
+    const key = ({ rarity, itemType }: RarityAllowance) => `${rarity}|${itemType ?? ''}`;
+    const [wasRare, nowRare] = [(listed && was!.whitelistRarities) || [], (lists && now!.whitelistRarities) || []];
+    const missingIn = (others: RarityAllowance[]) => (allowance: RarityAllowance) => !others.some((other) => key(other) === key(allowance));
+    const rarities = { added: nowRare.filter(missingIn(wasRare)), removed: wasRare.filter(missingIn(nowRare)) };
+    const changedRarities = [...rarities.added, ...rarities.removed];
+    if (listed !== lists || entries.added.length + entries.removed.length + changedRarities.length > 0) {
       changes.push({
         change: listed === lists ? 'changed' : lists ? 'added' : 'removed',
         rule: { kind: 'whitelist', category },
         entries,
+        ...(changedRarities.length > 0 && { rarities }),
         // A whitelist that appears or goes away concerns everything of its category.
-        impact: impact(listed === lists ? [...entries.added, ...entries.removed] : entitiesOf(context.catalog, category).map(({ slug }) => slug)),
+        impact: impact(
+          entitiesOf(context.catalog, category)
+            .map(({ slug }) => slug)
+            .filter(
+              (slug) =>
+                listed !== lists ||
+                entries.added.includes(slug) ||
+                entries.removed.includes(slug) ||
+                admittingRarity(context.catalog, category, slug, changedRarities) >= 0,
+            ),
+        ),
       });
     }
   }

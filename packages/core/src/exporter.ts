@@ -79,6 +79,8 @@ interface Labels {
   required: (what: string) => string;
   anyOfJoiner: string;
   bannedRarities: (what: string) => string;
+  /** Everything of a rarity, or only what is for one type of item. */
+  everyOf: (rarity: string, itemType?: string) => string;
   exceptFor: (list: string) => string;
   against: (who: string) => string;
   alsoAllowed: (what: string) => string;
@@ -125,6 +127,7 @@ const EN: Labels = {
   required: (what) => `Required ${what}`,
   anyOfJoiner: ' / ',
   bannedRarities: (what) => `Banned rarities for ${what}`,
+  everyOf: (rarity, itemType) => `all ${rarity}${itemType ? ` (${itemType})` : ''}`,
   exceptFor: (list) => `except ${list}`,
   against: (who) => `against ${who}`,
   alsoAllowed: (what) => `Also allowed ${what}`,
@@ -179,6 +182,7 @@ const JA: Labels = {
   required: (what) => `必須${what}`,
   anyOfJoiner: ' / ',
   bannedRarities: (what) => `禁止${what}のレアリティ`,
+  everyOf: (rarity, itemType) => `${rarity}すべて${itemType ? ` (${itemType})` : ''}`,
   exceptFor: (list) => `${list}を除く`,
   against: (who) => `${who}戦`,
   alsoAllowed: (what) => `例外として許可される${what}`,
@@ -382,7 +386,11 @@ class RulebookWriter {
       );
     }
     if (block.list === 'whitelist') {
-      this.#bullet(labels.only(what), this.#entityNames(category, block.whitelist) || labels.none);
+      const names = this.#entityNames(category, block.whitelist);
+      const rarities = (block.whitelistRarities ?? []).map(({ rarity, itemType }) =>
+        labels.everyOf(this.#term(rarity), itemType && this.#term(itemType)),
+      );
+      this.#bullet(labels.only(what), [...rarities, ...(names ? [names] : [])].join(labels.separator) || labels.none);
       this.#list(
         labels.alsoAllowed(what),
         block.whitelistExceptions.map(

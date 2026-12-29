@@ -166,6 +166,19 @@ Valid rarity values are `common`, `uncommon`, `rare`, `very_rare`, `ultra_rare`,
 
 ---
 
+To allow only certain rarities instead, whitelist them. This saves you from listing every add-on by name:
+
+```yaml
+survivor:
+  item_addons:
+    whitelist:
+      - rarity: common
+      - rarity: uncommon
+        item_type: med_kit
+```
+
+See [Whitelist by rarity](/schema/overview/#whitelist-by-rarity-add-ons-only) for what happens when a game update changes a rarity.
+
 ## Recipe 5: Restrict Maps at Pool Level and Carve Out Per-Killer Rules
 
 Maps are configured in two places only: **`pool.yaml`** (which maps exist in the tournament at all) and **`killers/<slug>.yaml`** (which of those maps a specific killer can play on). General and group files do not restrict maps.
