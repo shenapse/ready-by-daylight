@@ -1,5 +1,5 @@
 import { type GameCatalog, getCatalog, type Rarity } from '@rbd/catalog';
-import { type EntityKind, entitiesOf, entityPool } from './entities.js';
+import { belongsTo, type EntityKind, entitiesOf, entityPool } from './entities.js';
 import { killerMapList } from './map-list.js';
 import { currentHotfix } from './renamed-perks.js';
 import { CATALOG_FILE, HOTFIX_FILE } from './paths.js';
@@ -23,6 +23,7 @@ import {
   type HotfixOverlay,
   RULE_CATEGORIES,
   type RestrictionCheck,
+  type RuleBlock,
   type RuleCategory,
   type RuleException,
   type RuleProvenance,
@@ -354,6 +355,18 @@ export class Compiler {
 
   readonly #resolved = new Map<string, EffectiveRules>();
 
+  /** One block is checked for every entity of every killer, so its entries are looked up once. */
+  #indexOf(block: RuleBlock): BlockIndex {
+    let indexed = this.#blockIndexes.get(block);
+    if (!indexed) {
+      indexed = indexBlock(block);
+      this.#blockIndexes.set(block, indexed);
+    }
+    return indexed;
+  }
+
+  readonly #blockIndexes = new Map<RuleBlock, BlockIndex>();
+
   /** Every check one rule block makes on one entity. */
   #checkBlock(
     scope: AuthoredScope,
@@ -365,6 +378,7 @@ export class Compiler {
     const path = scope.blockPaths[category]!;
     const label = path.join('.');
     const { source, layer, file } = scope;
+    const indexed = this.#indexOf(block);
     const checks: RestrictionCheck[] = [];
     const exempted = (
       exceptions: readonly RuleException[],
@@ -385,7 +399,7 @@ export class Compiler {
     };
 
     if (block.list === 'blacklist') {
-      const index = indexOf(block.blacklist.map((entry) => entry.slug), slug);
+      const index = indexed.blacklist.get(slug);
       if (index !== undefined) {
         const entryPath = [...path, 'blacklist', index];
         const exception = exempted(block.blacklist[index]!.except, [...entryPath, 'except'], () => true);
@@ -395,12 +409,12 @@ export class Compiler {
           layer,
           file,
           path: entryPath,
-          reason: entryComment(source, entryPath, 'slug') ?? `Listed in ${label}.blacklist`,
+          reason: indexed.reason(index, () => entryComment(source, entryPath, 'slug') ?? `Listed in ${label}.blacklist`),
           ...(exception && { exception }),
         });
       }
     } else if (block.list === 'whitelist') {
-      const index = indexOf(block.whitelist, slug);
+      const index = indexed.whitelist.get(slug);
       if (index !== undefined) {
         const entryPath = [...path, 'whitelist', index];
         checks.push({
@@ -409,7 +423,7 @@ export class Compiler {
           layer,
           file,
           path: entryPath,
-          reason: source.commentAt(entryPath) ?? `Listed in ${label}.whitelist`,
+          reason: indexed.reason(index, () => source.commentAt(entryPath) ?? `Listed in ${label}.whitelist`),
         });
       } else {
         const exception = exempted(
@@ -445,7 +459,10 @@ export class Compiler {
           file,
           path: banPath,
           rarity,
-          reason: entryComment(source, banPath, 'rarity') ?? `Rarity ${rarity} is listed in ${label}.ban_rarities`,
+          reason: indexed.reason(
+            `rarity:${index}`,
+            () => entryComment(source, banPath, 'rarity') ?? `Rarity ${rarity} is listed in ${label}.ban_rarities`,
+          ),
           ...(exception && { exception }),
         });
       });
@@ -465,9 +482,7 @@ export class Compiler {
     const removed = this.workspace.resolvedPool.removed[entityPool(kind)!];
     const allowed = catalogDefault();
     const verdicts = new Map<string, RuleProvenance>();
-    for (const slug of entitiesOf(this.catalog, kind, { killerSlug })
-      .map((entity) => entity.slug)
-      .sort(compareStrings)) {
+    for (const slug of this.#slugsOf(kind, killerSlug)) {
       const out = removed.get(slug);
       if (out) {
         verdicts.set(slug, out);
@@ -478,6 +493,18 @@ export class Compiler {
     }
     return toEffectiveRules(verdicts);
   }
+
+  /** The sorted slugs of a kind. The catalog is searched and sorted once, not again for every killer. */
+  #slugsOf(kind: EntityKind, killerSlug: string | undefined): string[] {
+    let entities = this.#entities.get(kind);
+    if (!entities) {
+      entities = entitiesOf(this.catalog, kind).sort((a, b) => compareStrings(a.slug, b.slug));
+      this.#entities.set(kind, entities);
+    }
+    return entities.filter((entity) => belongsTo(entity, { killerSlug })).map((entity) => entity.slug);
+  }
+
+  readonly #entities = new Map<EntityKind, ReturnType<typeof entitiesOf>>();
 
   #hotfixCheck(key: keyof HotfixOverlay): RestrictionCheck {
     return {
@@ -1162,10 +1189,36 @@ export function describeCheck(check: RestrictionCheck): string {
   return path ? `${check.file} ${path}` : check.file;
 }
 
-const indexOf = (values: readonly string[], value: string): number | undefined => {
-  const index = values.indexOf(value);
-  return index < 0 ? undefined : index;
-};
+interface BlockIndex {
+  /** Slug -> position of its first entry. */
+  blacklist: ReadonlyMap<string, number>;
+  whitelist: ReadonlyMap<string, number>;
+  /** The reason of an entry, read from the file the first time only. */
+  reason(entry: number | string, read: () => string): string;
+}
+
+function indexBlock(block: RuleBlock): BlockIndex {
+  const firstIndexes = (slugs: readonly string[]) => {
+    const indexes = new Map<string, number>();
+    slugs.forEach((slug, index) => {
+      if (!indexes.has(slug)) indexes.set(slug, index);
+    });
+    return indexes;
+  };
+  const reasons = new Map<number | string, string>();
+  return {
+    blacklist: firstIndexes(block.blacklist.map((entry) => entry.slug)),
+    whitelist: firstIndexes(block.whitelist),
+    reason(entry, read) {
+      let reason = reasons.get(entry);
+      if (reason === undefined) {
+        reason = read();
+        reasons.set(entry, reason);
+      }
+      return reason;
+    },
+  };
+}
 
 /** The comment on a list entry, which may be a plain value or a map such as `{ slug: ... }`. */
 function entryComment(source: YamlSource, path: YamlPath, key: string): string | undefined {
@@ -1173,12 +1226,12 @@ function entryComment(source: YamlSource, path: YamlPath, key: string): string |
 }
 
 function toEffectiveRules(verdicts: Map<string, RuleProvenance>): EffectiveRules {
-  const withStatus = (status: RuleProvenance['status']) =>
-    [...verdicts].filter(([, verdict]) => verdict.status === status).map(([slug]) => slug);
+  const slugs: Record<RuleProvenance['status'], string[]> = { allowed: [], banned: [], out_of_pool: [] };
+  for (const [slug, { status }] of verdicts) slugs[status].push(slug);
   return {
-    allowed: withStatus('allowed'),
-    banned: withStatus('banned'),
-    outOfPool: withStatus('out_of_pool'),
+    allowed: slugs.allowed,
+    banned: slugs.banned,
+    outOfPool: slugs.out_of_pool,
     provenance: Object.fromEntries(verdicts),
   };
 }
