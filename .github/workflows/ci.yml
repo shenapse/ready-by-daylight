@@ -23,8 +23,10 @@ jobs:
         include:
           - name: Typecheck
             run: pnpm typecheck && pnpm i18n:check
-          - name: Test
-            run: pnpm test
+          - name: Test (1/2)
+            run: pnpm test --shard=1/2
+          - name: Test (2/2)
+            run: pnpm test --shard=2/2
           # The dry run bundles the Worker without contacting Cloudflare.
           - name: Build
             run: pnpm build && pnpm --filter @rbd/api exec wrangler deploy --dry-run
@@ -41,3 +43,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.run }}
+
+  # The rules of the main branch require a check named "Test", which stands for both halves.
+  test:
+    name: Test
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.check.result }}
