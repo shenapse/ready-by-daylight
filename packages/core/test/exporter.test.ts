@@ -31,7 +31,7 @@ const section = (text: string, heading: string) => text.split(`\n${heading}\n`)[
 
 describe('exportRulesetText', () => {
   it('writes Discord Markdown in English', () => {
-    const text = exportRulesetText(ruleset, { catalog });
+    const text = exportRulesetText(ruleset, { audience: 'author', catalog });
     expect(text.startsWith('# Cup (v1.2.0)\n')).toBe(true);
     expect(text).toContain('- **Content up to and including:** Chapter 34');
     expect(section(text, '## General rules')).toBe(
@@ -61,7 +61,7 @@ describe('exportRulesetText', () => {
   });
 
   it('localizes labels, names and notes, falling back to English names', () => {
-    const text = exportRulesetText(ruleset, { catalog, locale: 'ja' });
+    const text = exportRulesetText(ruleset, { audience: 'author', catalog, locale: 'ja' });
     expect(text.startsWith('# カップ (v1.2.0)\n')).toBe(true);
     expect(text).toContain('- **禁止サバイバーパーク：**アドレナリン (Sティア戦を除く)、デッド・ハード');
     expect(text).toContain('### ナース\n茶のみ。\n- **グループ：**Sティア');
@@ -70,17 +70,35 @@ describe('exportRulesetText', () => {
   });
 
   it('lists Killers by name in the language of the text', () => {
-    const text = exportRulesetText(ruleset, { catalog, locale: 'ja' });
+    const text = exportRulesetText(ruleset, { audience: 'author', catalog, locale: 'ja' });
     expect(text.indexOf('### トラッパー')).toBeLessThan(text.indexOf('### ナース'));
-    const english = exportRulesetText(ruleset, { catalog });
+    const english = exportRulesetText(ruleset, { audience: 'author', catalog });
     expect(english.indexOf('### The Nurse')).toBeLessThan(english.indexOf('### The Trapper'));
   });
 
   it('writes plain text without Markdown', () => {
-    const text = exportRulesetText(ruleset, { catalog, format: 'plain_text' });
+    const text = exportRulesetText(ruleset, { audience: 'author', catalog, format: 'plain_text' });
     expect(text).not.toMatch(/\*\*|^#/m);
     expect(text).toContain('General rules\n-------------');
     expect(text).toContain('[The Nurse]');
+  });
+
+  it('leaves out by default what the visibility settings hide', () => {
+    // Groups are hidden unless the manifest shows them.
+    const text = exportRulesetText(ruleset, { catalog });
+    expect(text).not.toMatch(/S Tier|A Tier|Groups/);
+    expect(text).toContain('- **Banned Survivor perks:** Adrenaline, Dead Hard');
+    expect(section(text, '### The Nurse')).toContain('- **Allowed Survivor perks:** Adrenaline');
+    expect(text).toBe(exportRulesetText(projectPublicRuleset(ruleset), { catalog }));
+  });
+
+  it.each(['discord_markdown', 'plain_text'] as const)('still tells players what applies to each killer with every layer hidden (%s)', (format) => {
+    const visibility = { ...ruleset.visibility, showGeneralRules: false, showGroups: false, showKillerOverrides: false };
+    const text = exportRulesetText({ ...ruleset, visibility }, { catalog, format });
+    expect(text).not.toMatch(/S Tier|A Tier|Groups|General rules|Play fair/);
+    expect(text).toContain('Plaid Flannel');
+    expect(text).toMatch(/Banned Survivor perks:(\*\*)? Dead Hard/);
+    expect(text).toContain('Deadlock + Eruption');
   });
 
   it('spells out full rules per killer when general rules and groups are hidden', () => {

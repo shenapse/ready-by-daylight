@@ -246,6 +246,19 @@ describe('Remote MCP endpoint', () => {
     });
   });
 
+  it('exports the rulebook under the settings of the published ruleset, not the manifest', async () => {
+    const owner = await createOrg();
+    const files = bundle();
+    await owner.post(`${MAIN}/publish`, { files });
+    const mcp = agent((await createToken(owner, 'edit')).token);
+    await mcp.tool('mutate_group', { action: 'create', groupSlug: 'titan', name: 'Titan Bracket', addKillers: ['the_wraith'] });
+    const book = async (args = {}) => (await mcp.tool('export_rulebook', args)).value;
+    expect((await book()).organizerText).not.toContain('Titan');
+    expect(await book({ audience: 'author' })).toMatchObject({ audience: 'author', organizerText: expect.stringContaining('Titan Bracket') });
+    sqlite.exec(`UPDATE rulesets SET visibility_config_json = json_set(visibility_config_json, '$.showGroups', json('true'))`);
+    expect((await book()).organizerText).toContain('Titan Bracket');
+  });
+
   it('stores no version for a deletion that is not confirmed', async () => {
     const owner = await createOrg();
     await owner.post(`${MAIN}/publish`, { files: bundle() });

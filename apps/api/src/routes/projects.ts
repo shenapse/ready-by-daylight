@@ -16,7 +16,7 @@ import { changedPaths } from '@rbd/mcp';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
-import { auditStatement, effectiveVisibility, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
+import { auditStatement, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
 import { requireEligible, requireOrgWriteEligible } from '../eligibility.js';
 import {
   compileAndPackEphemeral,
@@ -53,6 +53,7 @@ import {
   type ProjectAccess,
   projectAccess,
   projectConflict,
+  publishedVisibility,
   readProjectSource,
   requireAuthoring,
   requireOrgForProjects,
@@ -366,10 +367,8 @@ async function requireProjectEvent(c: AppContext, access: ProjectAccess, eventId
 }
 
 /** What players could see of the project: the published ruleset's settings, else the manifest's. */
-async function previewVisibility(c: ServiceContext, project: ProjectRow, manifest: VisibilityPolicy) {
-  const ruleset = project.org_id === null ? null : await findRuleset(c.env.DB, project.org_id, project.slug);
-  return ruleset ? effectiveVisibility(ruleset) : manifest;
-}
+const previewVisibility = async (c: ServiceContext, project: ProjectRow, manifest: VisibilityPolicy) =>
+  (await publishedVisibility(c, project)) ?? manifest;
 
 const PREVIEW_SNAPSHOTS = {
   source: 'source_snapshot_id',

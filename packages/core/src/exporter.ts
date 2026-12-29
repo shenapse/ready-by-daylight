@@ -24,22 +24,33 @@ import {
   type TeamConstraintValues,
 } from './types.js';
 import { comboKey, lookup } from './util.js';
+import { projectPublicRuleset } from './visibility.js';
+
+/**
+ * Who reads a rulebook. `public` follows the visibility settings, like the website. `author` holds
+ * everything, hidden groups included, and is not meant to be shared.
+ */
+export type RulebookAudience = 'public' | 'author';
 
 export interface ExportTextOptions {
+  /** `public` by default, so that hidden rules only ever show up on request. */
+  audience?: RulebookAudience;
   format?: 'discord_markdown' | 'plain_text';
   locale?: string;
   catalog?: GameCatalog;
 }
 
 /**
- * Renders a readable rulebook. A public projection yields a document that reveals exactly what the
- * projection contains, so hidden groups never show up in it.
+ * Renders a readable rulebook. A compiled ruleset is reduced to what its own visibility settings make
+ * public, unless `audience` is `author`. Where other settings apply, as for a published ruleset, pass
+ * the projection made with them: it is written as it is.
  */
 export function exportRulesetText(
   ruleset: AnyRuleset,
-  { format = 'discord_markdown', locale = 'en', catalog = getCatalog() }: ExportTextOptions = {},
+  { audience = 'public', format = 'discord_markdown', locale = 'en', catalog = getCatalog() }: ExportTextOptions = {},
 ): string {
-  return new RulebookWriter(ruleset, catalog, locale, format === 'discord_markdown').write();
+  const shown = audience === 'public' && ruleset.kind !== 'public' ? projectPublicRuleset(ruleset) : ruleset;
+  return new RulebookWriter(shown, catalog, locale, format === 'discord_markdown').write();
 }
 
 interface Labels {

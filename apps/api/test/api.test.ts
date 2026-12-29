@@ -849,7 +849,12 @@ describe('publishing', () => {
     await player.get(`${PUBLIC_MAIN}/versions/v9`, 404);
 
     const dump = async (query: string) => (await owner.raw('GET', `${MAIN}/dump?${query}`)).text();
-    expect(await dump('format=markdown')).toMatch(/Titan Bracket/);
+    // The rulebook is for players, unless the author's version is asked for.
+    for (const format of ['markdown', 'text']) {
+      expect(await dump(`format=${format}`)).not.toMatch(GROUP_LEAK);
+      expect(await dump(`format=${format}&audience=author`)).toMatch(/Titan Bracket/);
+    }
+    expect((await owner.raw('GET', `${MAIN}/dump?audience=everyone`)).status).toBe(400);
     expect(await dump('format=text')).toMatch(/Dead Hard/);
     expect(await dump('format=text&version=v1.0.0')).not.toMatch(/Dead Hard/);
     expect((await owner.raw('GET', `${MAIN}/dump?format=zip`)).status).toBe(200);

@@ -8,6 +8,7 @@ import {
   packBundleZip,
   SAFE_SLUG,
   unpackBundleZip,
+  type VisibilityPolicy,
 } from '@rbd/core';
 import {
   changedPaths,
@@ -17,7 +18,7 @@ import {
   type WorkspaceSnapshot,
 } from '@rbd/mcp';
 import { sha256Hex } from './crypto.js';
-import type { OnlyIf } from './db.js';
+import { effectiveVisibility, type OnlyIf } from './db.js';
 import { DAY_MS, requireEligible, requireOrgWriteEligible } from './eligibility.js';
 import { loadEphemeralCompiled } from './ephemeral.js';
 import { ApiError, notFound } from './http.js';
@@ -776,6 +777,12 @@ export async function comparisonBase(c: ServiceContext, project: ProjectRow): Pr
 const projectUri = (project: ProjectRow, org: OrgRow | null) =>
   `rbd://projects/${org ? org.slug : 'personal'}/${project.slug}`;
 
+/** What players could see of the project: the published ruleset's settings. `null`: the manifest decides. */
+export async function publishedVisibility(c: ServiceContext, project: ProjectRow): Promise<VisibilityPolicy | null> {
+  const ruleset = project.org_id === null ? null : await findRuleset(c.env.DB, project.org_id, project.slug);
+  return ruleset && effectiveVisibility(ruleset);
+}
+
 /** One project as the MCP tools of one token see it. */
 export class ProjectWorkspace implements McpWorkspace {
   readonly #c: ServiceContext;
@@ -808,6 +815,7 @@ export class ProjectWorkspace implements McpWorkspace {
       compileResult,
       lastGoodRuleset,
       baselineRuleset: await comparisonBase(c, project),
+      visibility: (await publishedVisibility(c, project)) ?? undefined,
       revision: project.revision,
       updatedAt: new Date(project.updated_at).toISOString(),
     };
