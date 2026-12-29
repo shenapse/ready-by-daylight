@@ -785,7 +785,6 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       onClear={() => setBuild((prev) => clearPlayer(prev, player))}
       onPickSlot={setActiveSlot}
       swap={swap}
-      killerReadOnly
     />
   );
 

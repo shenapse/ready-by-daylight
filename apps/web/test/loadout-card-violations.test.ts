@@ -98,3 +98,12 @@ describe('LoadoutCard slot frames', () => {
     }
   });
 });
+
+describe('LoadoutCard Killer slot', () => {
+  it('opens the picker in both views', () => {
+    for (const view of ['detailed', 'icons'] as const) {
+      const html = render([], { view });
+      expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*class="loadout-slot [^>]*>(?:(?!<\/button>).)*Select Killer/);
+    }
+  });
+});
