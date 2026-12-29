@@ -107,3 +107,14 @@ describe('LoadoutCard Killer slot', () => {
     }
   });
 });
+
+describe('LoadoutCard heading', () => {
+  it('names the player for screen readers only', () => {
+    expect(render([])).toContain('<h3 class="sr-only">Killer</h3>');
+    const survivor = render([], {
+      build: createInitialBuild('solo_survivor'),
+      player: { role: 'survivor', survivorIndex: 0 },
+    });
+    expect(survivor).toContain('<h3 class="sr-only">Survivor 1</h3>');
+  });
+});

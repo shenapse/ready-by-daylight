@@ -384,29 +384,28 @@ export function LoadoutCard({
         >
           {isKiller ? <Skull className="h-4 w-4" /> : <User className="h-4 w-4" />}
         </span>
-        <h3 className="mr-auto flex shrink-0 items-center gap-1.5 text-sm font-bold tracking-wide text-slate-100">
-          {heading}
-          {hasCardViolation && (
-            <button
-              type="button"
-              onClick={() => setShowCardReasons((open) => !open)}
-              aria-expanded={showCardReasons}
-              aria-controls={cardReasonsId}
-              title={cardViolations.map((v) => localizeViolation(t, v)).join('\n')}
-              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white transition hover:bg-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-1 focus-visible:ring-offset-rose-950"
-            >
-              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-              <span className="sr-only">{t('crafter.slot.violation')}</span>
-            </button>
-          )}
-        </h3>
+        {/* The icon and the slots show whose card this is; only screen readers need it in words. */}
+        <h3 className="sr-only">{heading}</h3>
+        {hasCardViolation && (
+          <button
+            type="button"
+            onClick={() => setShowCardReasons((open) => !open)}
+            aria-expanded={showCardReasons}
+            aria-controls={cardReasonsId}
+            title={cardViolations.map((v) => localizeViolation(t, v)).join('\n')}
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white transition hover:bg-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-1 focus-visible:ring-offset-rose-950"
+          >
+            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+            <span className="sr-only">{t('crafter.slot.violation')}</span>
+          </button>
+        )}
         <input
           type="text"
           value={slot.playerLabel ?? ''}
           onChange={(e) => onChangePlayerLabel(e.target.value)}
           aria-label={`${heading}: ${t('crafter.survivor.playerLabelPlaceholder')}`}
           placeholder={t('crafter.survivor.playerLabelPlaceholder')}
-          className="w-40 min-w-0 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 placeholder-slate-400 focus:border-slate-500 focus:outline-none"
+          className="mr-auto w-40 min-w-0 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 placeholder-slate-400 focus:border-slate-500 focus:outline-none"
         />
         <button
           type="button"
