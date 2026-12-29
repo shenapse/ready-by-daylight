@@ -1,37 +1,23 @@
 import React from 'react';
-import { BRAND_COLORS, BRAND_MARK, BRAND_WORDMARK } from '@rbd/sheet/brand';
+import { BRAND_COLORS, BRAND_WORDMARK } from '@rbd/sheet/brand';
 
 /*
- * The brand: a skill-check gauge whose needle is a check mark resting in the zone, beside the name.
- * Its colors are its own and stand outside the color policy in ui.tsx: the ring is the site's sky,
- * dimmed, and the zone is sunlight. Its geometry is shared with the Build Sheet, which draws it on
- * a canvas. public/favicon.svg holds a heavier cut of the mark for 16px.
+ * The brand: a skill-check gauge with a check mark, beside the name. The mark comes in two cuts:
+ * public/favicon.svg is simplified for small sizes, such as the header, the browser tab and the
+ * Build Sheet's footer; public/logo.svg is the detailed one, for the Build Sheet's header. The PNG
+ * icons in public/ are made from favicon.svg. The wordmark's outlines are shared with the Build Sheet.
  */
 
 export interface LogoProps {
   className?: string;
 }
 
-/** The symbol. Decorative: what holds it carries the name. */
+/**
+ * The symbol. Decorative: what holds it carries the name. An image rather than inline SVG, so that
+ * the ids of its gradients cannot collide with others on the page.
+ */
 export function LogoMark({ className }: LogoProps): React.JSX.Element {
-  const { size, ring, zone, check } = BRAND_MARK;
-  return (
-    <svg viewBox={`0 0 ${size} ${size}`} fill="none" aria-hidden="true" className={className}>
-      <circle cx={ring.cx} cy={ring.cy} r={ring.r} stroke={BRAND_COLORS.ring} strokeWidth={ring.width} />
-      <path
-        d={`M${zone.from.join(' ')}A${ring.r} ${ring.r} 0 0 1 ${zone.to.join(' ')}`}
-        stroke={BRAND_COLORS.zone}
-        strokeWidth={zone.width}
-      />
-      <path
-        d={`M${check.points.map((point) => point.join(' ')).join('L')}`}
-        stroke={BRAND_COLORS.check}
-        strokeWidth={check.width}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  return <img src="/favicon.svg" alt="" aria-hidden="true" className={className} />;
 }
 
 /**

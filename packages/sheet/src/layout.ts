@@ -33,15 +33,15 @@ export const SERVICE_HOST = 'ready-by-daylight.shena47.workers.dev';
 
 const MARGIN_X = 36;
 const ROW_WIDTH = SHEET_WIDTH - MARGIN_X * 2;
-const HEADER_Y = 28;
-const HEADER_HEIGHT = 44;
+const HEADER_Y = 24;
+const HEADER_HEIGHT = 64;
 /** The logo in the header: the mark, then the wordmark at this size per em. */
-const BRAND_MARK_SIZE = 36;
-const BRAND_GAP = 11;
-const BRAND_WORDMARK_EM = 27;
-/** The line at the bottom with the site's address. */
-const FOOTER_LINE_HEIGHT = 18;
-const FIRST_ROW_Y = 88;
+const BRAND_MARK_SIZE = 64;
+const BRAND_GAP = 16;
+const BRAND_WORDMARK_EM = 34;
+/** The line at the bottom with the site's address, as high as the small mark before it. */
+const FOOTER_LINE_HEIGHT = 22;
+const FIRST_ROW_Y = 104;
 const ROW_PADDING = 14;
 const ROW_GAP = 10;
 
@@ -304,6 +304,10 @@ export interface BuildSheetFooterLayout {
   violationsTitle: string;
   violationMessages: string[];
   timestampText: string;
+  /** The last line, with everything below the violations, at the bottom of `bounds`. */
+  lineHeight: number;
+  /** Of the small mark before the site's address. */
+  markSize: number;
   /** The site's address, always shown. */
   serviceHost: string;
   /** Empty if hidden. */
@@ -1034,6 +1038,8 @@ export function computeBuildSheetLayout(
       violationsTitle: strings.violationsTitle,
       violationMessages,
       timestampText: formatTimestamp(payload.createdAt),
+      lineHeight: FOOTER_LINE_HEIGHT,
+      markSize: FOOTER_LINE_HEIGHT,
       serviceHost: SERVICE_HOST,
       importHint: display.showImportHint ? strings.importHint : '',
     },

@@ -83,7 +83,7 @@ class MockCanvas2DContext implements Canvas2DContextLike {
   readonly texts: RecordedTextDraw[] = [];
   readonly scales: Array<[number, number]> = [];
   readonly rotations: number[] = [];
-  readonly drawnImages: Array<{ dx: number; dy: number; dw: number; dh: number }> = [];
+  readonly drawnImages: Array<{ image: unknown; dx: number; dy: number; dw: number; dh: number }> = [];
   private readonly stack: Array<{
     fillStyle: string | object;
     strokeStyle: string | object;
@@ -166,8 +166,8 @@ class MockCanvas2DContext implements Canvas2DContextLike {
     return { width };
   }
 
-  drawImage(_image: unknown, dx: number, dy: number, dw: number, dh: number): void {
-    this.drawnImages.push({ dx, dy, dw, dh });
+  drawImage(image: unknown, dx: number, dy: number, dw: number, dh: number): void {
+    this.drawnImages.push({ image, dx, dy, dw, dh });
   }
 
   allTextJoined(): string {
@@ -639,13 +639,77 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(layout.footer.serviceHost).toBe(SERVICE_HOST);
   });
 
+  it('gives the header a 64px mark beside the name, centered as one', () => {
+    const { header, rows, lore } = computeBuildSheetLayout(SOLO_KILLER_PAYLOAD, { showLore: true });
+    const { bounds, brand } = header;
+    expect(bounds).toMatchObject({ y: 24, height: 64 });
+    expect(brand.markSize).toBe(64);
+    expect(brand.bounds).toMatchObject({ y: 24, height: 64 });
+    expect(brand.wordmark.x - brand.bounds.x).toBeCloseTo(64 + 16);
+    expect(brand.wordmark.width).toBeCloseTo(291.55);
+    expect(brand.wordmark.y + brand.wordmark.height / 2).toBeCloseTo(56);
+    expect(brand.bounds.x + brand.bounds.width / 2).toBeCloseTo(bounds.x + bounds.width / 2);
+    // The portrait starts just below the header.
+    expect(lore!.clip.y).toBe(bounds.y + bounds.height + 4);
+    expect(rows[0]!.bounds.y).toBeGreaterThanOrEqual(104);
+    expect(computeBuildSheetLayout(SOLO_KILLER_PAYLOAD).rows[0]!.bounds.y).toBe(104);
+  });
+
+  describe('brand images', () => {
+    const logo = { width: 512, height: 512, name: 'logo' } as unknown as CanvasImageSourceLike;
+    const favicon = { width: 512, height: 512, name: 'favicon' } as unknown as CanvasImageSourceLike;
+    /** Has curves, so that the name is drawn as outlines, as in browsers. */
+    class CurvesContext extends MockCanvas2DContext {
+      readonly translations: Array<[number, number]> = [];
+      bezierCurveTo(): void {}
+      override translate(x: number, y: number): void {
+        this.translations.push([x, y]);
+      }
+    }
+
+    it('draws the logo in the header, and the favicon right before the site address', () => {
+      const ctx = new CurvesContext();
+      const { header, footer } = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD, {
+        brandImages: { logo, favicon },
+      });
+      expect(ctx.drawnImages).toHaveLength(2);
+      const [mark, small] = ctx.drawnImages;
+      expect(mark).toMatchObject({ image: logo, dy: 24, dw: 64, dh: 64 });
+      expect(mark!.dx).toBeCloseTo(header.brand.bounds.x);
+      expect(ctx.translations.some(([x]) => Math.abs(x - header.brand.wordmark.x) < 1e-6)).toBe(true);
+
+      expect(small).toMatchObject({ image: favicon, dw: 22, dh: 22 });
+      const host = ctx.texts.find(({ text }) => text === SERVICE_HOST)!;
+      ctx.font = host.font;
+      expect(small!.dx + 22 + 8).toBeCloseTo(host.x - ctx.measureText(SERVICE_HOST).width);
+      expect(small!.dy + 11).toBeCloseTo(host.y);
+      expect(small!.dy).toBeCloseTo(footer.bounds.y);
+      // The import hint, right-aligned, ends before the mark.
+      const hint = ctx.texts.find(({ text }) => text === footer.importHint)!;
+      expect(hint.x).toBeCloseTo(small!.dx - 16);
+    });
+
+    it('centers the name alone, and leaves no gap in the footer, without them', () => {
+      const ctx = new CurvesContext();
+      const { header, footer } = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD);
+      expect(ctx.drawnImages).toEqual([]);
+      const nameX = header.bounds.x + (header.bounds.width - header.brand.wordmark.width) / 2;
+      expect(ctx.translations.some(([x]) => Math.abs(x - nameX) < 1e-6)).toBe(true);
+      const host = ctx.texts.find(({ text }) => text === SERVICE_HOST)!;
+      const hint = ctx.texts.find(({ text }) => text === footer.importHint)!;
+      ctx.font = host.font;
+      expect(hint.x).toBeCloseTo(host.x - ctx.measureText(SERVICE_HOST).width - 16);
+    });
+  });
+
   it('shortens a long title and ruleset name so that they do not overlap the centered logo', () => {
     const ctx = new MockCanvas2DContext();
+    const logo = { width: 512, height: 512 } as unknown as CanvasImageSourceLike;
     renderBuildSheetToContext(ctx, {
       ...SOLO_KILLER_PAYLOAD,
       title: 'Long title '.repeat(20),
       balancing: { rulesetSlug: 'long', rulesetName: 'Very Long Ruleset Name '.repeat(20) },
-    });
+    }, { brandImages: { logo } });
     const widthOf = (entry: (typeof ctx.texts)[number]) => {
       ctx.font = entry.font;
       return ctx.measureText(entry.text).width;
@@ -656,18 +720,18 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     // The mark sits left of the name, and both are centered together.
     const brandRight = service.x + widthOf(service);
     const brandLeft = SHEET_WIDTH - brandRight;
-    expect(service.x - brandLeft).toBeGreaterThan(30);
+    expect(service.x - brandLeft).toBeCloseTo(64 + 16);
+    expect(ctx.drawnImages[0]!.dx).toBeCloseTo(brandLeft);
     expect(title.x + widthOf(title)).toBeLessThan(brandLeft);
     expect(brandRight).toBeLessThan(balancing.x - widthOf(balancing));
   });
 
-  it("draws the brand's mark in the header of every sheet", () => {
+  it("draws the brand's marks in the header and the footer of every sheet", () => {
+    const image = { width: 512, height: 512 } as unknown as CanvasImageSourceLike;
     for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
-      const strokes: unknown[] = [];
       const ctx = new MockCanvas2DContext();
-      ctx.stroke = () => void strokes.push(ctx.strokeStyle);
-      renderBuildSheetToContext(ctx, payload);
-      expect(strokes.filter((color) => color === '#0d4a73' || color === '#ffd447')).toEqual(['#0d4a73', '#ffd447']);
+      renderBuildSheetToContext(ctx, payload, { brandImages: { logo: image, favicon: image } });
+      expect(ctx.drawnImages.map(({ dw, dh }) => [dw, dh])).toEqual([[64, 64], [22, 22]]);
     }
   });
 
@@ -999,6 +1063,7 @@ describe('Browser PNG export and import helpers', () => {
       },
     });
 
+    const brandImage = { width: 512, height: 512 } as unknown as CanvasImageSourceLike;
     const requestedIcons: string[] = [];
     const result = await renderBuildSheetPng({
       build: SOLO_KILLER_PAYLOAD.build,
@@ -1008,6 +1073,7 @@ describe('Browser PNG export and import helpers', () => {
           ? ({ width: 64, height: 64 } as unknown as CanvasImageSourceLike)
           : undefined;
       },
+      loadBrandImages: async () => ({ logo: brandImage, favicon: brandImage }),
       title: SOLO_KILLER_PAYLOAD.title,
       locale: 'en',
       createdAt: SOLO_KILLER_PAYLOAD.createdAt,
@@ -1017,7 +1083,8 @@ describe('Browser PNG export and import helpers', () => {
 
     expect(requestedIcons).toContain('killers/the_trapper.webp');
     expect(requestedIcons).toContain('killers/portrait/the_trapper.webp');
-    expect(mockCtx.drawnImages.length).toBe(
+    expect(mockCtx.drawnImages.filter(({ image }) => image === brandImage).map(({ dw }) => dw)).toEqual([64, 22]);
+    expect(mockCtx.drawnImages.filter(({ image }) => image !== brandImage).length).toBe(
       requestedIcons.filter((iconKey) => iconKey.startsWith('perks/')).length,
     );
     expect(result.filename).toBe('rbd-trapper-finals-set-1-20261219.png');

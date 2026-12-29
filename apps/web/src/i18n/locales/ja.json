@@ -1,6 +1,5 @@
 {
   "app.title": "Ready by Daylight",
-  "app.subtitle": "競技用バランス管理＆ビルド検証ツール",
   "nav.crafter": "ビルド作成",
   "nav.explorer": "バランス閲覧",
   "nav.sandbox": "レビュースタジオ",

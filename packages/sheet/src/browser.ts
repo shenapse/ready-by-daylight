@@ -15,6 +15,7 @@ import {
   extractBuildMetadataFromPng,
 } from './png-codec.js';
 import {
+  type BrandImages,
   type Canvas2DContextLike,
   type CanvasImageSourceLike,
   renderBuildSheetToContext,
@@ -45,6 +46,8 @@ export interface RenderBuildSheetOptions {
    * portrait is requested too, and without it the sheet has no portrait column.
    */
   loadIcon?: (iconKey: string) => Promise<CanvasImageSourceLike | undefined>;
+  /** Loads the brand's marks. The sheet leaves out what is missing. */
+  loadBrandImages?: () => Promise<BrandImages>;
   /** Optional canvas factory for custom environments (`OffscreenCanvas`, tests, etc.). */
   createCanvas?: (width: number, height: number) => CanvasLike;
 }
@@ -226,7 +229,10 @@ export async function renderBuildSheetPng(
   const loreKey = getSheetLoreIconKey(metadata.build, options.catalog);
   // Which icons a sheet needs does not depend on the portrait, but its size does.
   const plainLayout = computeBuildSheetLayout(metadata, { ...layoutOptions, measurer: ctx });
-  const icons = options.loadIcon && (await loadSheetIcons(plainLayout, options.loadIcon, loreKey));
+  const [icons, brandImages] = await Promise.all([
+    options.loadIcon && loadSheetIcons(plainLayout, options.loadIcon, loreKey),
+    options.loadBrandImages?.(),
+  ]);
   const layout = computeBuildSheetLayout(metadata, {
     ...layoutOptions,
     measurer: ctx,
@@ -235,7 +241,7 @@ export async function renderBuildSheetPng(
   canvas.width = layout.physicalWidth;
   canvas.height = layout.physicalHeight;
 
-  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons });
+  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons, brandImages });
 
   const rawPngBytes = await canvasToPngBytes(canvas);
   const bytes = embedBuildMetadataInPng(rawPngBytes, metadata);

@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <clipPath id="outer-circle-clip">
+      <circle cx="256" cy="256" r="256" />
+    </clipPath>
+
+    
+    <radialGradient id="bg-grad" cx="50%" cy="48%" r="54%" fx="48%" fy="44%">
+      <stop offset="0%" stop-color="#1d3b4d" />
+      <stop offset="45%" stop-color="#132535" />
+      <stop offset="82%" stop-color="#0f1e2c" />
+      <stop offset="100%" stop-color="#0b1622" />
+    </radialGradient>
+
+    
+    <linearGradient id="bezel-grad" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#6db7ce" />
+      <stop offset="28%" stop-color="#539cb5" />
+      <stop offset="65%" stop-color="#3c7596" />
+      <stop offset="100%" stop-color="#2f5b7d" />
+    </linearGradient>
+
+    
+    <linearGradient id="bezel-gloss" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#a8e8f8" stop-opacity="0.85" />
+      <stop offset="35%" stop-color="#68bcd4" stop-opacity="0.35" />
+      <stop offset="70%" stop-color="#3a7494" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#5fa5c2" stop-opacity="0.45" />
+    </linearGradient>
+
+    
+    <linearGradient id="cyan-ring-grad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#7ef2ff" />
+      <stop offset="35%" stop-color="#56d9e8" />
+      <stop offset="70%" stop-color="#3ea6cb" />
+      <stop offset="100%" stop-color="#4ab9d6" />
+    </linearGradient>
+
+    
+    <linearGradient id="orange-arc-grad" x1="10%" y1="0%" x2="95%" y2="95%">
+      <stop offset="0%" stop-color="#fff099" />
+      <stop offset="40%" stop-color="#ffd563" />
+      <stop offset="78%" stop-color="#f7b643" />
+      <stop offset="100%" stop-color="#ed962b" />
+    </linearGradient>
+
+    
+    <linearGradient id="inner-ring-grad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#63bdd1" />
+      <stop offset="50%" stop-color="#489eb8" />
+      <stop offset="100%" stop-color="#3a84a3" />
+    </linearGradient>
+
+    
+    <linearGradient id="check-grad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="45%" stop-color="#d8f8ff" />
+      <stop offset="80%" stop-color="#9ee8f8" />
+      <stop offset="100%" stop-color="#7adcf2" />
+    </linearGradient>
+
+    
+    <linearGradient id="check-hi-grad" x1="20%" y1="10%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+      <stop offset="60%" stop-color="#ebfcff" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#c4f4ff" stop-opacity="0.2" />
+    </linearGradient>
+
+    
+    <filter id="cyan-glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="5.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <filter id="orange-glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur1" />
+      <feColorMatrix in="blur1" type="matrix" values="1.2 0 0 0 0.05
+                0 0.85 0 0 0
+                0 0 0.3 0 0
+                0 0 0 0.75 0" result="warmBlur" />
+      <feMerge>
+        <feMergeNode in="warmBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <filter id="check-glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur" />
+      <feColorMatrix in="blur" type="matrix" values="0.5 0 0 0 0
+                0 0.95 0 0 0.05
+                0 0 1.0 0 0.1
+                0 0 0 0.65 0" result="cyanBlur" />
+      <feMerge>
+        <feMergeNode in="cyanBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  
+  <g clip-path="url(#outer-circle-clip)">
+    
+    <circle cx="256" cy="256" r="256" fill="url(#bg-grad)" />
+
+    
+    <circle cx="256" cy="256" r="145" fill="#2cc4e8" fill-opacity="0.06" />
+
+    
+    <circle cx="256" cy="256" r="251.75" fill="none" stroke="url(#bezel-grad)" stroke-width="8.5" />
+    
+    <circle cx="256" cy="256" r="255.2" fill="none" stroke="url(#bezel-gloss)" stroke-width="1.6" />
+    
+    <circle cx="256" cy="256" r="247.8" fill="none" stroke="#8ad8ee" stroke-opacity="0.45" stroke-width="1.2" />
+    <circle cx="256" cy="256" r="246.2" fill="none" stroke="#09131d" stroke-opacity="0.85" stroke-width="2.0" />
+
+    
+    <g fill="url(#inner-ring-grad)">
+      <path d="M 397.30 196.02 A 153.50 153.50 0 0 1 373.59 354.67 L 363.25 345.99 A 140.00 140.00 0 0 0 384.87 201.30 Z" />
+      <path d="M 354.67 373.59 A 153.50 153.50 0 0 1 157.33 373.59 L 166.01 363.25 A 140.00 140.00 0 0 0 345.99 363.25 Z" />
+      <path d="M 138.41 354.67 A 153.50 153.50 0 0 1 138.41 157.33 L 148.75 166.01 A 140.00 140.00 0 0 0 148.75 345.99 Z" />
+      <path d="M 157.33 138.41 A 153.50 153.50 0 0 1 348.38 133.41 L 340.25 144.19 A 140.00 140.00 0 0 0 166.01 148.75 Z" />
+    </g>
+
+    
+    <g filter="url(#cyan-glow)">
+      <path d="M 448.03 269.43 A 192.50 192.50 0 0 1 425.17 347.85 L 437.92 354.77 A 207.00 207.00 0 0 1 354.77 437.92 L 347.85 425.17 A 192.50 192.50 0 0 1 164.15 425.17 L 157.23 437.92 A 207.00 207.00 0 0 1 74.08 354.77 L 86.83 347.85 A 192.50 192.50 0 0 1 86.83 164.15 L 74.08 157.23 A 207.00 207.00 0 0 1 157.23 74.08 L 164.15 86.83 A 192.50 192.50 0 0 1 249.28 63.62 L 249.72 76.11 A 180.00 180.00 0 1 0 435.56 268.56 Z" fill="url(#cyan-ring-grad)" />
+    </g>
+
+    
+    <g filter="url(#orange-glow)">
+      <path d="M 273.65 54.27 A 202.50 202.50 0 0 1 458.22 245.40 L 432.26 246.76 A 176.50 176.50 0 0 0 271.38 80.17 Z" fill="url(#orange-arc-grad)" />
+      
+      <path d="M 282.37 68.34 A 189.50 189.50 0 0 1 444.46 236.19" fill="none" stroke="#fff7c2" stroke-width="6.5" stroke-linecap="butt" stroke-opacity="0.72" />
+    </g>
+
+    
+    <g filter="url(#check-glow)">
+      <polygon points="160.0,255.0 188.5,229.5 235.5,274.5 357.0,155.0 374.5,176.5 237.0,340.0" fill="url(#check-grad)" />
+      
+      <polygon points="160.0,255.0 188.5,229.5 235.5,274.5 357.0,155.0 367.5,168.0 236.5,296.0 174.0,264.0" fill="url(#check-hi-grad)" />
+      
+      <polygon points="160.0,255.0 188.5,229.5 235.5,274.5 357.0,155.0 374.5,176.5 237.0,340.0" fill="none" stroke="#e8fcff" stroke-width="1.2" stroke-linejoin="miter" stroke-opacity="0.7" />
+    </g>
+  </g>
+</svg>
