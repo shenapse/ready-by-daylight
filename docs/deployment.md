@@ -2,6 +2,25 @@
 
 Sync the [game icons](development.md#sync-game-icons-and-catalog-data) before deploying.
 
+## Apply D1 migrations
+
+The deployment scripts do not change the database. Before deploying, list the [migrations](../apps/api/migrations) that production has not applied:
+
+```bash
+pnpm --filter @rbd/api exec wrangler d1 migrations list DB --remote
+```
+
+If any are listed, read their SQL, then record the current bookmark and apply them:
+
+```bash
+pnpm --filter @rbd/api exec wrangler d1 time-travel info DB
+pnpm --filter @rbd/api exec wrangler d1 migrations apply DB --remote
+```
+
+The database may be unable to serve requests while a migration runs. `wrangler d1 time-travel restore DB --bookmark=<bookmark>` returns it to the recorded state and discards everything written since.
+
+## Deploy
+
 ```bash
 pnpm run deploy:production
 ```
