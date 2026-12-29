@@ -200,6 +200,17 @@ describe('@rbd/mcp', () => {
   };
   const general = { kind: 'general' };
 
+  it('lets a whitelist of add-ons allow rarities', async () => {
+    const { workspace, call } = open();
+    const input = { scope: general, category: 'survivor_item_addons', list: 'whitelist', slugs: [] };
+    const run = (rarities: object[]) => call('mutate_batch', { operations: [{ type: 'rule_list', input: { ...input, rarities } }] });
+    expect(await run([{ rarity: 'common' }, { rarity: 'rare', itemType: 'toolbox' }])).toMatchObject({ ok: true });
+    expect(compileRuleset(workspace.files()).ruleset!.general.rules.survivor_item_addons).toMatchObject({
+      whitelistRarities: [{ rarity: 'common' }, { rarity: 'rare', itemType: 'toolbox' }],
+    });
+    expect(await run([{ rarity: 'shiny' }])).toHaveProperty('error');
+  });
+
   describe('reasons of exceptions', () => {
     const target = { killer: 'the_nurse' };
 

@@ -191,6 +191,19 @@ power_addons:
           killer: the_trapper    # ...or only against one killer
 ```
 
+```yaml
+item_addons:
+  whitelist:
+    - rarity: common              # Every common add-on
+    - rarity: uncommon            # Every uncommon add-on for Med-Kits
+      item_type: med_kit
+    - gel_dressings               # And one by name
+```
+
+In add-on blocks only, a whitelist may name rarities next to slugs. `item_type` narrows a rarity to the add-ons for one type of item, in `item_addons` only. An add-on passes when any entry covers it. A rarity takes no `except` entries: bans of other scopes and `ban_rarities` still apply, and allowing a rarity that the same block bans without exceptions is a `conflicting_rule` error.
+
+Like `ban_rarities`, such an entry follows the rarities of the current game data. `catalog_version` locks which add-ons exist, not their rarity. When a game update moves an add-on into or out of an allowed rarity, the next publication review lists it, and newly allowed ones need an acknowledgement.
+
 | Rule | Listed content | Unlisted content |
 | --- | --- | --- |
 | `blacklist` | Banned here | Passes this check |

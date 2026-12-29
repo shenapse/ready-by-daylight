@@ -527,6 +527,35 @@ describe('whole lists', () => {
     expect(sameRuleList(ruleListState(compile(files).general.rules.survivor_items), after)).toBe(true);
   });
 
+  it('keep the effect of rarities on a whitelist, and show their changes', () => {
+    const addons = 'survivor_item_addons';
+    const start = mutateRuleList(base, { scope: GENERAL, category: addons, list: 'whitelist', slugs: [], rarities: [{ rarity: 'common' }] });
+    const all = listableSlugs(saved, getCatalog(), GENERAL, addons);
+    const common = all.filter((slug) => getCatalog().itemAddons[slug]!.rarity === 'common');
+    const block = compile(start).general.rules[addons];
+    const before = ruleListState(block);
+    expect(before).toEqual({ list: 'whitelist', slugs: [], rarities: [{ rarity: 'common' }] });
+    expect(authoredVerdict(compile(start).general, addons, common[0]!)).toMatchObject({ banned: false, allowedBy: { rarity: 'common' } });
+    const blacklist = convertRuleList(before, 'blacklist', all);
+    expect(blacklist).toEqual({ list: 'blacklist', slugs: all.filter((slug) => !common.includes(slug)) });
+    expect(previewRuleList(block, blacklist, all)).toMatchObject({ banned: [], lifted: [] });
+    const switched = runOperations(start, ruleListEdit(GENERAL, addons, before, blacklist));
+    expect(compile(switched).baseline.rules[addons].allowed).toEqual(compile(start).baseline.rules[addons].allowed);
+
+    const wider: RuleListState = { ...before, rarities: [{ rarity: 'common' }, { rarity: 'event', itemType: 'med_kit' }] };
+    expect(sameRuleList(before, wider)).toBe(false);
+    const files = runOperations(start, ruleListEdit(GENERAL, addons, before, wider));
+    expect(ruleListState(compile(files).general.rules[addons])).toEqual(wider);
+    const cleared = runOperations(files, ruleListEdit(GENERAL, addons, wider, { list: 'whitelist', slugs: [common[0]!] }));
+    expect(ruleListState(compile(cleared).general.rules[addons])).toEqual({ list: 'whitelist', slugs: [common[0]] });
+    // The name goes, although the rarity still allows the add-on.
+    const both: RuleListState = { ...before, slugs: [common[0]!] };
+    const named = mutateRuleList(start, { scope: GENERAL, category: addons, ...both, list: 'whitelist' });
+    expect(ruleListState(compile(named).general.rules[addons])).toEqual(both);
+    const unnamed = runOperations(named, ruleListEdit(GENERAL, addons, both, before));
+    expect(ruleListState(compile(unnamed).general.rules[addons])).toEqual(before);
+  });
+
   it('offer power add-ons of the scope only, and never in the General rules', () => {
     const own = listableSlugs(saved, getCatalog(), WRAITH, 'killer_power_addons');
     expect(own.length).toBeGreaterThan(0);
@@ -575,6 +604,17 @@ describe('what a draft changes', () => {
     expect(draftChanges(saved, saved)).toEqual([]);
     expect(changed(status(true), status(null))).toEqual([]);
     expect(changed(banPerk(first), unbanPerk(first))).toEqual([]);
+  });
+
+  it('names a rarity that a whitelist came to allow', () => {
+    const scope = { kind: 'killer', killerSlug: 'the_wraith' } as const;
+    const list = (...rarities: { rarity: 'common' | 'event' }[]): FileMutation => (files) =>
+      mutateRuleList(files, { scope, category: 'killer_power_addons', list: 'whitelist', slugs: [], rarities });
+    const before = compile(draftFiles(edit(createDraft(base, 7), list({ rarity: 'common' }))));
+    const after = compile(draftFiles(edit(createDraft(base, 7), list({ rarity: 'common' }, { rarity: 'event' }))));
+    expect(draftChanges(before, after)).toMatchObject([
+      { subject: { kind: 'allowedRarity', category: 'killer_power_addons', allowance: { rarity: 'event' } }, before: { state: 'unlisted' }, after: { state: 'listed' } },
+    ]);
   });
 
   it('names each entry with its state before and after', () => {

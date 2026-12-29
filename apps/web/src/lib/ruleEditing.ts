@@ -1,5 +1,6 @@
 import { type GameCatalog, getCatalog, type LocalizedText } from '@rbd/catalog';
 import {
+  admittingRarity,
   COMBO_KINDS,
   type ComboBan,
   type ComboKind,
@@ -19,6 +20,7 @@ import {
   POOL_CATEGORIES,
   type PoolCategory,
   type PoolList,
+  type RarityAllowance,
   type RarityBan,
   type ReasonedEntry,
   type ReviewLimitKind,
@@ -43,6 +45,8 @@ export interface AuthoredVerdict {
   banned: boolean;
   /** Who is exempt from that. */
   exceptions: RuleException[];
+  /** What the whitelist lets the entity through by, whether or not it also names the entity. */
+  allowedBy?: RarityAllowance;
   /** The ban of the entity's rarity, with the exceptions that cover the entity. */
   rarity?: RarityBan;
 }
@@ -54,9 +58,11 @@ export function authoredVerdict(rules: ScopeRules | undefined, category: RuleCat
   const ban = entity && 'rarity' in entity ? block.banRarities.find(({ rarity }) => rarity === entity.rarity) : undefined;
   const rarity = ban && { rarity: ban.rarity, except: ban.except.filter((exception) => exception.slug === undefined || exception.slug === slug) };
   if (block.list === 'whitelist') {
+    const allowedBy = block.whitelistRarities?.[admittingRarity(getCatalog(), category, slug, block.whitelistRarities)];
     return {
       list: 'whitelist',
-      banned: !block.whitelist.includes(slug),
+      banned: !block.whitelist.includes(slug) && !allowedBy,
+      ...(allowedBy && { allowedBy }),
       exceptions: block.whitelistExceptions.filter((exception) => exception.slug === slug),
       rarity,
     };
@@ -87,21 +93,38 @@ export const exclusiveWithOf = (ruleset: Pick<CompiledRuleset, 'exclusiveGroups'
 export interface RuleListState {
   list: RuleListKind | null;
   slugs: string[];
+  /** The rarities a whitelist of add-ons lets through besides. Absent when there are none. */
+  rarities?: RarityAllowance[];
 }
 
 export function ruleListState(block: RuleBlock | undefined): RuleListState {
   if (!block?.list) return { list: null, slugs: [] };
-  return { list: block.list, slugs: block.list === 'whitelist' ? block.whitelist : block.blacklist.map(({ slug }) => slug) };
+  if (block.list === 'blacklist') return { list: 'blacklist', slugs: block.blacklist.map(({ slug }) => slug) };
+  return {
+    list: 'whitelist',
+    slugs: block.whitelist,
+    ...(block.whitelistRarities && { rarities: block.whitelistRarities.map(({ index: _, ...allowance }) => allowance) }),
+  };
 }
 
-const prohibits = ({ list, slugs }: RuleListState): ((slug: string) => boolean) => {
+/** Whether a list lets an add-on through by its rarity. */
+export const letThroughByRarity = ({ rarities }: Pick<RuleListState, 'rarities'>, slug: string): boolean =>
+  (['killer_power_addons', 'survivor_item_addons'] as const).some((category) => admittingRarity(getCatalog(), category, slug, rarities) >= 0);
+
+const prohibits = ({ list, slugs, rarities }: RuleListState): ((slug: string) => boolean) => {
   if (list === null) return () => false;
   const listed = new Set(slugs);
-  return (slug) => listed.has(slug) === (list === 'blacklist');
+  if (list === 'blacklist') return (slug) => listed.has(slug);
+  return (slug) => !listed.has(slug) && !letThroughByRarity({ rarities }, slug);
+};
+
+const sameRarities = ({ rarities: a = [] }: RuleListState, { rarities: b = [] }: RuleListState): boolean => {
+  const keys = (list: readonly RarityAllowance[]) => [...new Set(list.map(({ rarity, itemType }) => `${rarity}|${itemType ?? ''}`))].sort().join();
+  return keys(a) === keys(b);
 };
 
 export const sameRuleList = (a: RuleListState, b: RuleListState): boolean =>
-  a.list === b.list && (a.list === null || (new Set([...a.slugs, ...b.slugs]).size === new Set(a.slugs).size && new Set(a.slugs).size === new Set(b.slugs).size));
+  a.list === b.list && sameRarities(a, b) && (a.list === null || (new Set([...a.slugs, ...b.slugs]).size === new Set(a.slugs).size && new Set(a.slugs).size === new Set(b.slugs).size));
 
 /** Everything a list of this scope could decide on: what the pool has, for the scope's killer only. */
 export function listableSlugs({ pool }: Pick<CompiledRuleset, 'pool'>, catalog: GameCatalog, scope: MutationScope, category: RuleCategory): string[] {
@@ -150,7 +173,7 @@ const MANY = 10;
 
 /** Whether a changed list deserves a question of its own before it is written. */
 export const isFarReaching = (current: RuleListState, next: RuleListState, { banned, lifted }: Pick<RuleListPreview, 'banned' | 'lifted'>): boolean =>
-  current.list !== next.list || banned.length + lifted.length >= MANY || (next.list === 'whitelist' && next.slugs.length === 0);
+  current.list !== next.list || banned.length + lifted.length >= MANY || (next.list === 'whitelist' && next.slugs.length === 0 && !next.rarities?.length);
 
 /** What an edited list decides differently, while its kind stays. */
 const listChanges = (before: RuleListState, after: RuleListState) => {
@@ -165,8 +188,11 @@ const listChanges = (before: RuleListState, after: RuleListState) => {
  * that was on display, and is refused when the file holds a different one by then.
  */
 export function ruleListEdit(scope: MutationScope, category: RuleCategory, before: RuleListState, after: RuleListState): DraftOperation[] {
-  if (before.list !== after.list) return [{ op: 'ruleList', args: { scope, category, ...after, replaces: before } }];
   const { allowed, banned } = listChanges(before, after);
+  // An entry whose rarity stays allowed can be taken off the list, but that bans nothing.
+  if (before.list !== after.list || !sameRarities(before, after) || banned.some((slug) => letThroughByRarity(after, slug))) {
+    return [{ op: 'ruleList', args: { scope, category, ...after, ...(after.list === 'whitelist' && before.rarities && { rarities: after.rarities ?? [] }), replaces: before } }];
+  }
   return ([['unban', allowed], ['ban', banned]] as const)
     .filter(([, slugs]) => slugs.length > 0)
     .map(([action, slugs]) => ({ op: 'entityRule', args: { scope, category, action, slugs } }));

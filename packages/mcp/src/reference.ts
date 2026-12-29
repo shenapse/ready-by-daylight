@@ -27,7 +27,7 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'inf
   conflicting_rule: { severity: 'error', help: 'One block has both a blacklist and a whitelist, or the pool both includes and disables an entity. Keep one.' },
   invalid_exception: { severity: 'error', help: 'An exception where none is possible: in a killer file, for the own group of a group file, or as a block-level `except` without a whitelist. Record it on the restriction itself, or change the rule.' },
   empty_whitelist: { severity: 'warning', help: 'An empty whitelist bans the whole category. Confirm that this is meant, or remove the list.' },
-  whitelist_entry_banned: { severity: 'warning', help: 'Other scopes ban the entry for every killer this whitelist applies to; a whitelist does not lift bans. Record an exception on that ban, or remove the entry.' },
+  whitelist_entry_banned: { severity: 'warning', help: 'Other scopes ban the entry for every killer this whitelist applies to; a whitelist does not lift bans. For a rarity, it lets nothing through at all. Record an exception on that ban, or remove the entry.' },
   whitelist_narrowed: { severity: 'info', help: 'Other rules ban these entries of the whitelist for some of its killers, as usual when groups and killers narrow a broader list. Nothing to fix unless an exception was intended.' },
   redundant_ban: { severity: 'info', help: 'A broader scope already bans the entry for every killer this file applies to. Remove it, or keep it so that the ban outlasts a change of the broader rule.' },
   duplicate_entry: { severity: 'warning', help: 'A list names the same entry twice, possibly a perk under two names. Only the first counts, with its exceptions: remove the other with mutate_repair_file.' },
@@ -148,6 +148,7 @@ killer:                          # max_perks (0-4), max_power_addons (0-2), perk
 \`\`\`
 
 - A block has a \`blacklist\` or a \`whitelist\`, never both.
+- A whitelist of add-ons may also list rarities: \`whitelist: [{ rarity: common }, odd_bulb]\`; in \`item_addons\` also with \`item_type: flashlight\`. A ban of another scope still wins, and rarities follow the current game data, not the locked version.
 - \`power_addons\` is not allowed in \`general.yaml\`.
 - An exception names exactly one \`killer\` or \`group\`. One on a rarity ban may instead, or also, name a \`slug\`.
 - Killer files take no exceptions. A group file cannot name its own group.

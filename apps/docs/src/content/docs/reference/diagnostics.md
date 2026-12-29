@@ -172,6 +172,7 @@ Two codes depend on context: [`unknown_file`](#unknown_file) is an error or a wa
 - **When it triggers:** One file or rule block makes two contradictory statements:
   - A rule block defines both `blacklist` and `whitelist`.
   - A rule block requires (`require`) an entry that the same block bans (listed in `blacklist`, omitted from `whitelist`, or covered by `ban_rarities` without exemption).
+  - An add-on block lists the same rarity in `whitelist` and, without exceptions, in `ban_rarities`.
   - A `maps` block (in `pool.yaml` or `killers/<slug>.yaml`) defines both `blacklist` and `whitelist`.
   - `pool.yaml` lists the same slug in both `include_*` and `disabled_*`.
   - `pool.yaml` has non-empty `disabled_maps` alongside `maps.whitelist`.
@@ -271,14 +272,14 @@ Warnings never grant permission and never lift a ban. Always review them before 
 ### `whitelist_entry_banned`
 
 - **Severity:** Warning
-- **When it triggers:** An entity is explicitly listed on a `whitelist`, but other restrictions (such as a `general.yaml` blacklist or a narrower group whitelist) ban it for **every** killer the list applies to. Disabled and out-of-pool killers and hotfix bans do not count. If it stays allowed for at least one killer, the list is reported once as [`whitelist_narrowed`](#whitelist_narrowed) instead.
+- **When it triggers:** An entity is explicitly listed on a `whitelist`, but other restrictions (such as a `general.yaml` blacklist or a narrower group whitelist) ban it for **every** killer the list applies to. Disabled and out-of-pool killers and hotfix bans do not count. If it stays allowed for at least one killer, the list is reported once as [`whitelist_narrowed`](#whitelist_narrowed) instead. A rarity on a whitelist is reported only when it lets **no** add-on through for any of those killers, because all are banned elsewhere or the pool has none.
 - **Effect:** The entity stays **banned**—listing it on a whitelist only satisfies that whitelist.
 - **How to fix:** If you intended to allow the entity for those matchups, record an exception on the banning restriction (`except:`). Otherwise, remove the entry from the whitelist so the file reflects what is actually allowed.
 
 ### `duplicate_entry`
 
 - **Severity:** Warning
-- **When it triggers:** One list names the same entry twice. For perks this includes two spellings of one perk, such as its former name `Deadlock` and its current name `No Holds Barred`; the message quotes both.
+- **When it triggers:** One list names the same entry twice. For perks this includes two spellings of one perk, such as its former name `Deadlock` and its current name `No Holds Barred`; the message quotes both. A rarity counts as listed twice when an earlier entry covers the same add-ons; an add-on listed by name next to its rarity is not reported.
 - **Effect:** None: the entry counts once. On a blacklist, the exceptions of **each** entry apply only to that entry, so an exception on one of them does not lift the other.
 - **How to fix:** Delete one of the two entries. If you meant a different perk, correct the name.
 

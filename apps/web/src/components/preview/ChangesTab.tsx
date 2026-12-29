@@ -10,6 +10,7 @@ import { usePreview } from './context';
 import { useKept } from './memory';
 import { ChangeList } from './edit/DraftChanges';
 import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, selectClass, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
+import { useAllowanceLabel } from '../allowances';
 
 const SHOWN = 30;
 /** Longer lists of entries are folded. */
@@ -200,7 +201,8 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
   const restrictionLabel = useRestrictionLabel();
   const targetLabel = useTargetLabel();
   const limitLabel = useLimitLabel();
-  const { file, layer, owner, rule, entries, values, impact } = change;
+  const { file, layer, owner, rule, entries, rarities, values, impact } = change;
+  const allowanceLabel = useAllowanceLabel();
   const label = () => {
     if (rule.kind === 'limit') return limitLabel(rule.limit, rule.key);
     switch (rule.kind) {
@@ -246,6 +248,17 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
         <span className="font-mono text-xs text-slate-400">{file}</span>
       </div>
       {entries && (['added', 'removed'] as const).map((side) => <Entries key={side} rule={rule} side={side} slugs={entries[side]} />)}
+      {rarities &&
+        rule.kind === 'whitelist' &&
+        (['added', 'removed'] as const).map(
+          (side) =>
+            rarities[side].length > 0 && (
+              <p key={side}>
+                <span className="text-slate-400">{t(`studio.whitelist.${side}`, { category: categoryLabel(t, rule.category) })}</span>{' '}
+                {rarities[side].map(allowanceLabel).join(t('common.listSeparator'))}
+              </p>
+            ),
+        )}
       {lines.length === 0 ? (
         <p className="text-slate-400">{t('studio.impact.none')}</p>
       ) : (

@@ -138,7 +138,11 @@ export function useBlockSummary(): (block: RuleBlock | undefined) => string {
   return (block) => {
     const said = [
       ...(block && (block.require?.length ?? 0) > 0 ? [t('studio.card.required', { count: block.require.length })] : []),
-      ...(block?.list === 'whitelist' ? [t('studio.card.only', { count: block.whitelist.length })] : []),
+      ...(block?.list !== 'whitelist'
+        ? []
+        : block.whitelistRarities
+          ? [t('studio.card.onlyListed', { count: block.whitelist.length, rarities: block.whitelistRarities.length })]
+          : [t('studio.card.only', { count: block.whitelist.length })]),
       ...(block && block.blacklist.length > 0 ? [t('studio.card.banned', { count: block.blacklist.length })] : []),
       ...(block && block.banRarities.length > 0 ? [t('studio.card.rarities', { count: block.banRarities.length })] : []),
     ];

@@ -30,7 +30,7 @@ function useGrounds(): (status: RuleStatus, provenance: RuleProvenance | undefin
         const target = exempted ? killerName(exempted) : group ? t('review.target.group', { group: groupName(group) }) : t('review.target.everyone');
         return [t('studio.edit.verdict.ground.exempt', { ...names, target })];
       }
-      if (check.outcome === 'listed') return [t('studio.edit.verdict.ground.listed', names)];
+      if (check.outcome === 'listed') return [t(`studio.edit.verdict.ground.${check.rarity === undefined ? 'listed' : 'rarityListed'}`, names)];
       const key = check.kind === 'rarity' || check.kind === 'whitelist' ? check.kind : 'banned';
       return [t(`studio.edit.verdict.ground.${key}`, names)];
     });

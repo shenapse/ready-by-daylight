@@ -62,6 +62,12 @@ export const SHARED_BLOCK_PATHS: Record<RuleCategory, YamlPath> = {
   killer_offerings: ['killer', 'offerings'],
 };
 
+/** The positions that the slugs of a whitelist have in the file, where rarities may stand between them. */
+export function listedSlugPositions({ whitelist, whitelistRarities = [] }: RuleBlock): number[] {
+  const taken = new Set(whitelistRarities.map(({ index }) => index));
+  return Array.from({ length: whitelist.length + taken.size }, (_, index) => index).filter((index) => !taken.has(index));
+}
+
 export const SHARED_COMBO_PATHS: Record<ComboKind, YamlPath> = {
   survivorCombos: ['survivor', 'combo_perks_ban'],
   survivorTeamCombos: ['survivor', 'team_combo_perks_ban'],
@@ -75,12 +81,16 @@ function toRequired(doc: RequireEntryDoc): RequiredEntry {
 }
 
 function toBlock(doc: RuleBlockDoc): RuleBlock {
+  const rarities = (doc.whitelist ?? []).flatMap((entry, index) =>
+    typeof entry === 'string' ? [] : [{ rarity: entry.rarity, ...(entry.item_type !== undefined && { itemType: entry.item_type }), index }],
+  );
   return {
     list: doc.whitelist ? 'whitelist' : doc.blacklist ? 'blacklist' : undefined,
     blacklist: (doc.blacklist ?? []).map((entry) =>
       typeof entry === 'string' ? { slug: entry, except: [] } : { slug: entry.slug, except: entry.except ?? [] },
     ),
-    whitelist: doc.whitelist ?? [],
+    whitelist: (doc.whitelist ?? []).filter((entry) => typeof entry === 'string'),
+    ...(rarities.length > 0 && { whitelistRarities: rarities }),
     whitelistExceptions: doc.except ?? [],
     banRarities: (doc.ban_rarities ?? []).map((ban) =>
       typeof ban === 'string' ? { rarity: ban, except: [] } : { rarity: ban.rarity, except: ban.except ?? [] },

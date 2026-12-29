@@ -2,9 +2,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCatalog } from '@rbd/catalog';
-import { type BalancingFileMap, mutateComboRule, mutateEntityRule, mutateKillerSettings, type MutationScope, type RuleCategory } from '@rbd/core';
+import { type BalancingFileMap, mutateComboRule, mutateEntityRule, mutateKillerSettings, mutateRuleList, type MutationScope, type RuleCategory } from '@rbd/core';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
 import { type PreviewInput, PreviewContext, previewNavigation, usePreviewModel } from '../src/components/preview/context.js';
+import { RuleListForm } from '../src/components/preview/edit/RuleListEditor.js';
 import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { GeneralTab } from '../src/components/preview/GeneralTab.js';
 import { GroupsTab } from '../src/components/preview/GroupsTab.js';
@@ -150,6 +151,25 @@ describe('a long list of rules', () => {
     expect(page(12).open).toBe(true);
     expect(page(13).open).toBe(false);
     expect(page(13).button).toMatch(new RegExp(text('studio.edit.unsavedHere', { count: 0 }).replace('0', '[1-9]')));
+  });
+
+  it('shows the rarities a whitelist allows, and offers them in the form for the list', () => {
+    const category = 'killer_power_addons';
+    const mutate: Mutation = (files) => mutateRuleList(files, { scope: NURSE, category, list: 'whitelist', slugs: [], rarities: [{ rarity: 'common' }] });
+    const { button, header, content } = card(tab(nurse, { mutate }), `killer:the_nurse:${category}`);
+    const label = text('studio.rarityAllowed', { rarity: text('studio.rarity.common') });
+    expect(button + header).toContain(text('studio.card.onlyListed', { count: 0, rarities: 1 }));
+    expect(content).toContain(text('studio.onlyListed'));
+    expect(content).toContain(label);
+
+    const given = input(nurse, mutate);
+    const block = given.preview.ruleset.killers.the_nurse!.overrides!.rules[category];
+    const Form = () =>
+      createElement(PreviewContext.Provider, { value: usePreviewModel(given) }, createElement(RuleListForm, { scope: NURSE, category, block, onClose: nothing }));
+    const form = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Form)));
+    const group = form.slice(form.indexOf(`aria-label="${text('studio.edit.list.rarities')}"`));
+    expect(group.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(form).not.toContain(text('studio.edit.list.emptyWhitelist'));
   });
 
   it('can be closed from its end, unlike a short one', () => {

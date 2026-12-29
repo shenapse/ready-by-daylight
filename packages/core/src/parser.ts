@@ -1,6 +1,7 @@
 import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText } from '@rbd/catalog';
 import { z } from 'zod';
 import {
+  admittingRarity,
   checkEntity,
   type EntityKind,
   type EntityScope,
@@ -44,6 +45,7 @@ import {
   type ComboKind,
   KILLER_SHORTHANDS,
   killerScope,
+  listedSlugPositions,
   type SourceDoc,
   sharedScope,
 } from './scope.js';
@@ -55,6 +57,7 @@ import {
   type HotfixOverlay,
   POOL_CATEGORIES,
   RULE_CATEGORIES,
+  type RuleBlock,
   type RuleCategory,
   type RuleException,
   type ValidationDiagnostic,
@@ -1110,8 +1113,9 @@ class WorkspaceParser {
         if (this.#checkReference(source, entryPath, category, entry.slug, owner)) return;
         if (this.#checkTargets(scope, entry.except, [...entryPath, 'except'])) return;
       }
-      if (this.#checkReferences(source, [...path, 'whitelist'], category, block.whitelist, owner)) return;
-      if (raw.whitelist != null && block.whitelist.length === 0) {
+      if (this.#checkReferences(source, [...path, 'whitelist'], category, block.whitelist, owner, listedSlugPositions(block))) return;
+      this.#checkAllowances(source, path, block);
+      if (raw.whitelist != null && block.whitelist.length === 0 && !block.whitelistRarities) {
         this.#warn(source, [...path, 'whitelist'], 'empty_whitelist', `The ${formatPath(path)} whitelist is empty, so it prohibits every entry of this category. Confirm that this is intended.`);
       }
       for (let index = 0; index < block.whitelistExceptions.length; index++) {
@@ -1230,6 +1234,7 @@ class WorkspaceParser {
       if (
         block.list === 'whitelist' &&
         !block.whitelist.includes(slug) &&
+        admittingRarity(this.catalog, category, slug, block.whitelistRarities) < 0 &&
         !block.whitelistExceptions.some((exception) => exception.slug === slug)
       ) {
         return true;
@@ -1392,6 +1397,21 @@ class WorkspaceParser {
     }
   }
 
+  /** Checks the rarities a whitelist lets through. An entry that also has its rarity listed is no mistake. */
+  #checkAllowances(source: YamlSource, path: YamlPath, block: RuleBlock): void {
+    const allowances = block.whitelistRarities ?? [];
+    allowances.forEach(({ rarity, itemType, index: position }, index) => {
+      const at = source.locate([...path, 'whitelist', position]);
+      const earlier = allowances.slice(0, index).find((other) => other.rarity === rarity && (other.itemType === undefined || other.itemType === itemType));
+      if (earlier) {
+        this.#report('warning', 'duplicate_entry', source, at, `Rarity ${rarity}${itemType ? ` for ${itemType}` : ''} is already in this list. Remove one of them.`);
+      }
+      if (block.banRarities.some((ban) => ban.rarity === rarity && ban.except.length === 0)) {
+        this.#report('error', 'conflicting_rule', source, at, `${formatPath(path)} both allows and bans rarity ${rarity}. Keep only one: "whitelist" or "ban_rarities".`);
+      }
+    });
+  }
+
   /** Warns about entries that name what an earlier one of the same list does: only the first counts. */
   #checkRepeats(source: YamlSource, slugs: readonly string[], pathOf: (index: number) => YamlPath): void {
     const first = new Map<string, number>();
@@ -1418,11 +1438,14 @@ class WorkspaceParser {
     kind: EntityKind,
     slugs: readonly string[] | undefined,
     owner?: EntityScope,
+    /** Where the entries are in the list, if it holds others as well. */
+    positions?: readonly number[],
   ): boolean {
     if (!slugs) return false;
-    this.#checkRepeats(source, slugs, (index) => [...path, index]);
+    const pathOf = (index: number) => [...path, positions?.[index] ?? index];
+    this.#checkRepeats(source, slugs, pathOf);
     for (let index = 0; index < slugs.length; index++) {
-      if (this.#checkReference(source, [...path, index], kind, slugs[index]!, owner)) return true;
+      if (this.#checkReference(source, pathOf(index), kind, slugs[index]!, owner)) return true;
     }
     return false;
   }

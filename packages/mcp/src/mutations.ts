@@ -311,12 +311,16 @@ const SINGLE_MUTATIONS = {
   }),
   rule_list: define({
     description:
-      'Replace the list one scope uses for a category: a blacklist (bans exactly these) or a whitelist (bans everything else), or null to remove it. Exceptions recorded on entries that stay are kept.',
+      'Replace the list one scope uses for a category: a blacklist (bans exactly these) or a whitelist (bans everything else), or null to remove it. A whitelist of add-ons can also let whole rarities through. Exceptions recorded on entries that stay are kept.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
       list: z.enum(['blacklist', 'whitelist']).nullable(),
       slugs: slugs.optional().describe('The complete list. Ignored when list is null.'),
+      rarities: z
+        .array(z.strictObject({ rarity: z.enum(RARITIES), itemType: z.enum(ITEM_TYPES).optional().describe('Only for survivor_item_addons.') }))
+        .optional()
+        .describe('For a whitelist of add-ons: every rarity it lets through, next to slugs. Omitted: a whitelist keeps the rarities it has. [] removes them.'),
     }),
     apply: (files, mutation, catalog) => mutateRuleList(files, mutation, catalog),
   }),

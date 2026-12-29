@@ -56,6 +56,7 @@ In `item_addons` and `power_addons` blocks, `ban_rarities` can be combined with 
 
 - Both checks must pass (AND semantics).
 - Putting an ultra-rare add-on in `whitelist` does **not** lift `ban_rarities: [ultra_rare]`; record an exception on the `ban_rarities` entry (`{ rarity: ultra_rare, except: [{ slug: gel_dressings }] }`).
+- A whitelist entry such as `{ rarity: common }` allows every add-on of that rarity, but does not lift a ban of it either. Listing a rarity in both `whitelist` and `ban_rarities` (without exceptions) of one block is a `conflicting_rule` error.
 - A rarity exception can target a `slug` alone (exempt everywhere the ban applies), a `killer`/`group` alone (exempts all add-ons of that rarity for that target), or both `slug` and `killer`/`group`.
 
 ### 3. `perk_repetition_overrides` vs. `max_perk_repetition`

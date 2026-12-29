@@ -5,6 +5,7 @@ import { ArrowRight, LocateFixed, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import type { ChangeSubject, ChangeValue, DraftChange } from '../../../lib/draftChanges';
 import { changeTarget } from '../../../lib/projectPreview';
+import { useAllowanceLabel } from '../../allowances';
 import { Dialog } from '../../Dialog';
 import { Button, buttonClass, Notice } from '../../ui';
 import { usePreview } from '../context';
@@ -29,6 +30,7 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
   const scopeLabel = useScopeLabel();
   const limitLabel = useLimitLabel();
   const targetLabel = useTargetLabel();
+  const allowanceLabel = useAllowanceLabel();
   const join = (names: readonly string[]) => names.join(t('common.listSeparator')) || t('common.none');
   const chapterName = (slug: string) => {
     const { chapters } = getCatalog();
@@ -47,6 +49,8 @@ export function useChangeText(): (change: DraftChange) => ChangeText {
         return t('studio.edit.subject.list', { category: categoryLabel(t, subject.category) });
       case 'rarity':
         return t('studio.rule.rarity', { category: categoryLabel(t, subject.category), rarity: t(`studio.rarity.${subject.rarity}`) });
+      case 'allowedRarity':
+        return `${categoryLabel(t, subject.category)} — ${allowanceLabel(subject.allowance)}`;
       case 'require':
         return t('studio.rule.require', {
           category: categoryLabel(t, subject.category),
