@@ -238,7 +238,7 @@ team_constraints:
 
 ## レシピ 7：旧 *Balanced by Daylight* の JSON プリセットから移行する
 
-*Balanced by Daylight* から書き出した JSON プリセットがある場合は、`rbd` CLI でスキーマ v3 の複数 YAML 構成へ一括変換できます。
+*Balanced by Daylight* から書き出した JSON プリセットがある場合は、`rbd` CLI（[CLI の準備](/ja/guides/workflows/#cli-の準備)を参照）でスキーマ v3 の複数 YAML 構成へ一括変換できます。
 
 ```bash
 rbd import-bbd ./legacy-preset.json --out ./my-ruleset

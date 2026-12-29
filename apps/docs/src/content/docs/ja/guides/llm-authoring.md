@@ -82,6 +82,8 @@ ChatGPT は Bearer トークンに対応していないため、OAuth で接続�
 
 ### ローカル MCP（`rbd mcp` と `rbd serve`）
 
+`rbd` コマンドの入手方法は [CLI の準備](/ja/guides/workflows/#cli-の準備)を参照してください。
+
 ローカルフォルダや Git リポジトリ上のルールセットを扱う場合（Node.js 22 以上、アカウント不要）：
 
 - **Stdio MCP サーバー：** `rbd mcp ./my-ruleset`
@@ -104,7 +106,7 @@ ChatGPT は Bearer トークンに対応していないため、OAuth で接続�
 | `explain_killer_rules` | 指定キラーの実効ルール全体（状態、グループ、マップ、メモ、チーム制限、コンボ禁止、例外で解除されたコンボ禁止（`comboBans.exempt`）、許可／禁止項目）と各チェックの適用根拠を取得。 |
 | `check_build` | `solo_killer`、`solo_survivor`、`survivor_squad` のビルドを現在のワークスペースに対して検証。サバイバー1人の場合、`solo_survivor` はチームの必須条件を表示されていない味方が満たせるものとして扱い、1人だけの `survivor_squad` はすべて1人で満たす必要がある。 |
 | `diff_workspace` | 基準版（団体プロジェクトでは公開版＋ホットフィックス）との実効差分を集計。**新たに許可される項目**と緩和される制限を先頭に出力。 |
-| `export_rulebook` | 指定言語で `discord_markdown` または `plain_text` 形式のルールブックを生成。 |
+| `export_rulebook` | プレイヤー向けルールブックを、指定言語の `discord_markdown` または `plain_text` 形式で生成。公開範囲の設定で非公開にした内容は含まず、`audience: author` を指定するとすべて含む。 |
 
 ### 編集ツール（`edit` 権限のみ）
 
