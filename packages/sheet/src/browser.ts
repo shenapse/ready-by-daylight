@@ -70,7 +70,7 @@ function deriveCompliance(
     return {
       status: 'violations',
       violationCount: violations.length,
-      summaryMessages: violations.slice(0, 4).map((v) => v.message),
+      summaryMessages: violations.map((v) => v.message),
     };
   }
   if (options.balancing) {

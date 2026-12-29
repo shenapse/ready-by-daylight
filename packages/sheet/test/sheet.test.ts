@@ -618,6 +618,19 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(computeBuildSheetLayout(SURVIVOR_SQUAD_PAYLOAD).footer.violationsBox).toBeUndefined();
   });
 
+  it('lists every violation once, however many there are', () => {
+    const messages = ['One.', 'Two.', 'Three.', 'Two.', 'Four.', 'Too many Med-Kits.'];
+    const ctx = new MockCanvas2DContext();
+    const layout = renderBuildSheetToContext(ctx, {
+      ...SURVIVOR_SQUAD_PAYLOAD,
+      compliance: { status: 'violations', violationCount: messages.length, summaryMessages: messages },
+    });
+    const { violationMessages, violationsBox } = layout.footer;
+    expect(violationMessages).toEqual(['One.', 'Two.', 'Three.', 'Four.', 'Too many Med-Kits.']);
+    const last = ctx.texts.find(({ text }) => text.includes('Too many Med-Kits.'))!;
+    expect(last.y).toBeLessThan(violationsBox!.y + violationsBox!.height);
+  });
+
   it('draws the logo as outlines where the canvas has curves, and writes the site address', () => {
     const fills: unknown[] = [];
     const ctx = new (class extends MockCanvas2DContext {

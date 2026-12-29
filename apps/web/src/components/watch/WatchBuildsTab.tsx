@@ -122,7 +122,7 @@ export function WatchBuildsTab({
           ? {
               status: 'violations',
               violationCount: violations.length,
-              summaryMessages: violations.slice(0, 4).map((violation) => localizeViolation(t, violation)),
+              summaryMessages: violations.map((violation) => localizeViolation(t, violation)),
             }
           : { status: ruleset ? 'compliant' : 'unrestricted', violationCount: 0 },
       catalog: getCatalog(),

@@ -975,8 +975,9 @@ export function computeBuildSheetLayout(
     payload.compliance.summaryMessages && payload.compliance.summaryMessages.length > 0
       ? payload.compliance.summaryMessages
       : (options.validation?.violations.map((v) => v.message) ?? []);
-  const violationMessages =
-    payload.compliance.violationCount > 0 ? rawSummary.slice(0, 4) : [];
+  // All of them: team rules come last, and a cut-off list would hide them. Players who break the same
+  // rule share a line.
+  const violationMessages = payload.compliance.violationCount > 0 ? [...new Set(rawSummary)] : [];
   const footerY = rowsEnd + 18;
   const violationsBox: Rect | undefined =
     violationMessages.length > 0
