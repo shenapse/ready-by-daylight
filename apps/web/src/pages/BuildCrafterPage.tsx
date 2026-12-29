@@ -30,6 +30,7 @@ import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/Ex
 import { EntityIcon } from '../components/EntityIcon';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { LoadoutCard } from '../components/LoadoutCard';
+import { OpponentPicker } from '../components/OpponentPicker';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { RulesetPicker } from '../components/RulesetPicker';
@@ -1208,6 +1209,13 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                   : 'loadout-solo space-y-3 sm:space-y-4'
               }
             >
+              <OpponentPicker
+                build={build}
+                violations={validation.violations}
+                gameLocale={gameLocale}
+                view={entityView}
+                onPickSlot={setActiveSlot}
+              />
               {getSurvivors(build).map((_, survivorIndex) => (
                 <React.Fragment key={survivorIndex}>
                   {renderCard({ role: 'survivor', survivorIndex })}
