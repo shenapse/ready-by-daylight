@@ -195,11 +195,6 @@
     }
   }
 
-  .loadout-opponent {
-    margin-inline: auto;
-    max-width: calc(23rem * var(--loadout-scale, 1) + 2rem);
-  }
-
   .loadout-killer-slot {
     display: grid;
     max-width: calc(19rem * var(--loadout-scale, 1) - 0.25rem);

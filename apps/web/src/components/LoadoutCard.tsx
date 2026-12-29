@@ -269,6 +269,15 @@ export function SlotButton({
   );
 }
 
+/** Sizes the slot of a Killer, whether played or faced. */
+export function KillerSlotFrame({ view, children }: { view: EntityView; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className={view === 'icons' ? 'loadout-killer-slot max-[50rem]:max-w-none' : 'loadout-killer-slot'}>
+      {children}
+    </div>
+  );
+}
+
 export interface LoadoutCardProps {
   build: BuildLoadout;
   player: PlayerRef;
@@ -436,9 +445,7 @@ export function LoadoutCard({
 
       <div className="space-y-2.5 sm:space-y-3">
         {isKiller && (
-          <div className={view === 'icons' ? 'loadout-killer-slot max-[50rem]:max-w-none' : 'loadout-killer-slot'}>
-            {renderSlot('character', t('crafter.killer.selectKiller'))}
-          </div>
+          <KillerSlotFrame view={view}>{renderSlot('character', t('crafter.killer.selectKiller'))}</KillerSlotFrame>
         )}
         {view === 'icons' ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-[50rem]:flex-nowrap">

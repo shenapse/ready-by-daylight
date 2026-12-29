@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
+import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import { type AnyRuleset, type BuildLoadout, type CompiledRuleset, validateBuild } from '@rbd/core';
 import { AlertTriangle, CheckCircle2, Download, RotateCcw, Skull, Users } from 'lucide-react';
 import { useI18n } from '../../i18n';
@@ -9,7 +9,6 @@ import {
   createInitialBuild,
   describeViolationSource,
   getBuildSide,
-  getSlotViolations,
   localizeViolation,
   MAX_SURVIVORS,
   normalizeRoster,
@@ -23,11 +22,12 @@ import { useEntityView } from '../../lib/entityView';
 import { clearPlayer, getRuleKillerSlug, getSurvivors, type PlayerRef, setPlayerLabel } from '../../lib/loadout';
 import { EntityViewSwitch } from '../EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
-import { LoadoutCard, SlotButton } from '../LoadoutCard';
+import { LoadoutCard } from '../LoadoutCard';
+import { OpponentPicker } from '../OpponentPicker';
 import { SlotPickerModal } from '../SlotPickerModal';
 import { SoleCheckControl, SurvivorSizeControl } from '../SurvivorTeamControls';
 import { Button, Notice } from '../ui';
-import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../useSlotPicker';
+import { useSlotPicker } from '../useSlotPicker';
 import { Segmented } from './parts';
 
 /** A build on trial. Kept by the page, so that it survives a look at another tab. */
@@ -131,7 +131,6 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
     />
   );
   const opponent = getRuleKillerSlug(build);
-  const opponentEntity = opponent ? catalog.killers[opponent] : undefined;
 
   return (
     <div className="space-y-4">
@@ -237,20 +236,13 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
         {build.mode === 'solo_killer' ? (
           card({ role: 'killer' })
         ) : (
-          <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <SlotButton
-              kind="character"
-              label={t('crafter.survivor.againstKiller')}
-              emptyLabel={t('crafter.survivor.anyKiller')}
-              content={
-                opponent
-                  ? { category: 'killer', slug: opponent, role: 'killer', name: opponentEntity ? resolveEntityName(opponentEntity, gameLocale) : opponent }
-                  : null
-              }
-              violations={getSlotViolations(violations, KILLER_CHARACTER_SLOT)}
-              onClick={() => picker.setActiveSlot(KILLER_CHARACTER_SLOT)}
-            />
-          </div>
+          <OpponentPicker
+            build={build}
+            violations={violations}
+            gameLocale={gameLocale}
+            view={view}
+            onPickSlot={picker.setActiveSlot}
+          />
         )}
         {getSurvivors(build).map((_, survivorIndex) => card({ role: 'survivor', survivorIndex }))}
       </div>
