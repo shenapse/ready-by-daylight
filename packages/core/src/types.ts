@@ -10,7 +10,8 @@ export type BalancingFileMap = Record<string, string>;
 // Diagnostics
 // ---------------------------------------------------------------------------
 
-export type DiagnosticSeverity = 'error' | 'warning';
+/** `info` states a fact about valid rules that may well be intended, such as an entry without effect. */
+export type DiagnosticSeverity = 'error' | 'warning' | 'info';
 
 export type DiagnosticCode =
   | 'invalid_path'
@@ -31,6 +32,10 @@ export type DiagnosticCode =
   | 'invalid_exception'
   | 'empty_whitelist'
   | 'whitelist_entry_banned'
+  | 'whitelist_narrowed'
+  | 'redundant_ban'
+  | 'duplicate_entry'
+  | 'former_name'
   | 'ineffective_exception'
   | 'unused_exception'
   | 'category_fully_banned'

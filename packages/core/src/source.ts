@@ -182,6 +182,12 @@ export class YamlSource {
     return commentOf(raw);
   }
 
+  /** The text of the value at `path` as the file has it, before perk names were replaced by slugs. */
+  writtenAt(path: YamlPath): string | undefined {
+    const node = this.#nodeAt(path);
+    return isScalar(node) ? (node.source ?? String(node.value)) : undefined;
+  }
+
   #nodeAt(path: YamlPath): Node | null {
     let node = this.#resolve(this.doc.contents);
     for (const segment of path) node = this.#resolve(this.#child(node, segment)?.value);

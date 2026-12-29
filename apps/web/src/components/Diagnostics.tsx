@@ -33,7 +33,7 @@ export function DiagnosticCodeLink({
   );
 }
 
-/** Validation errors and warnings with their file, line, and diagnostic code doc link. */
+/** Validation errors, warnings and notes with their file, line, and diagnostic code doc link. */
 export function Diagnostics({ items }: { items: ValidationDiagnostic[] }): React.JSX.Element | null {
   if (items.length === 0) return null;
   return (
@@ -44,7 +44,9 @@ export function Diagnostics({ items }: { items: ValidationDiagnostic[] }): React
           className={`rounded-lg border px-3 py-2 ${
             item.severity === 'error'
               ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'
-              : 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+              : item.severity === 'warning'
+                ? 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+                : 'border-sky-500/40 bg-sky-950/25 text-sky-200'
           }`}
         >
           <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">

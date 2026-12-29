@@ -70,7 +70,7 @@ export function HealthCard({ entry, killers = true, locate = true }: { entry: He
           {t(`studio.code.${code}`)}
           {items.length > 1 && <span className={`text-xs ${text}`}>×{items.length}</span>}
         </span>
-        {severity !== 'notice' && (
+        {!isNotice(code) && (
           <DiagnosticCodeLink code={code as DiagnosticCode} className="font-normal text-slate-300" />
         )}
       </h3>

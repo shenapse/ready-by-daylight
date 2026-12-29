@@ -2,8 +2,8 @@ import { type GameCatalog, getCatalog, type Rarity } from '@rbd/catalog';
 import { belongsTo, type EntityKind, entitiesOf, entityPool } from './entities.js';
 import { killerMapList } from './map-list.js';
 import { currentHotfix } from './renamed-perks.js';
-import { CATALOG_FILE, HOTFIX_FILE } from './paths.js';
-import { hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
+import { CATALOG_FILE, HOTFIX_FILE, WORKSPACE_FILE } from './paths.js';
+import { compareSeverity, hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
 import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind } from './scope.js';
 import type { YamlPath, YamlSource } from './source.js';
 import {
@@ -26,6 +26,7 @@ import {
   type RuleBlock,
   type RuleCategory,
   type RuleException,
+  type RuleLayer,
   type RuleProvenance,
   type ValidationDiagnostic,
   type VisibilityPolicy,
@@ -80,7 +81,7 @@ export function compileRuleset(
   }
   const compiler = new Compiler(workspace.catalog, workspace, hotfix);
   const ruleset = compiler.compile(manifest.data, general);
-  return { ok: true, ruleset, diagnostics: [...diagnostics, ...compiler.analyze(ruleset)] };
+  return { ok: true, ruleset, diagnostics: [...diagnostics, ...compiler.analyze(ruleset)].sort(compareSeverity) };
 }
 
 const HOTFIX_BANS: Record<RuleCategory, keyof HotfixOverlay> = {
@@ -112,8 +113,13 @@ const CATEGORY_LABELS: Record<RuleCategory, string> = {
   killer_offerings: 'killer offerings',
 };
 
-/** Analysis warnings are capped so that a large ruleset cannot flood the list. */
-const MAX_ANALYSIS_WARNINGS = 100;
+/** Analysis findings of each severity are capped so that a large ruleset cannot flood the list. */
+const MAX_ANALYSIS_FINDINGS = 100;
+
+/** How many entries a message about a whole list names. */
+const MAX_NAMED_ENTRIES = 5;
+
+const LAYER_RANK: Partial<Record<RuleLayer, number>> = { general: 0, group: 1, killer: 2 };
 
 /** Resolves the rules of one workspace. {@link compileRuleset} is the way in; group-stack.ts reuses the resolution. */
 export class Compiler {
@@ -586,7 +592,7 @@ export class Compiler {
 
   // --- Analysis --------------------------------------------------------------
 
-  /** Warnings about rules whose effect differs from what they seem to say. */
+  /** Warnings and notes about rules whose effect differs from what they seem to say. */
   analyze(ruleset: CompiledRuleset): ValidationDiagnostic[] {
     const sources = new Map<string, YamlSource>();
     const scopes = [
@@ -606,7 +612,13 @@ export class Compiler {
     }
     const ineffective = new Map<string, Finding>();
     const overruled = new Map<string, Finding>();
+    /** Whitelist entry -> the playable killers it is meant for. */
+    const listedFor = new Map<string, Set<string>>();
+    const redundant = new Map<string, Finding>();
+    /** Blacklist entries that decide something for a killer. */
+    const effective = new Set<string>();
     const emptied = new Map<string, EmptiedCategory>();
+    const findingKey = (file: string, path: YamlPath, slug: string) => `${file}#${path.join('.')}#${slug}`;
     const note = (
       findings: Map<string, Finding>,
       file: string,
@@ -616,7 +628,7 @@ export class Compiler {
       killer: string,
       remaining: RestrictionCheck[],
     ) => {
-      const key = `${file}#${path.join('.')}#${slug}`;
+      const key = findingKey(file, path, slug);
       let finding = findings.get(key);
       if (!finding) {
         finding = { file, path, slug, category, killers: new Set(), remaining: new Set() };
@@ -636,8 +648,26 @@ export class Compiler {
           for (const check of checks) {
             if (check.outcome === 'exempt' && check.exception) {
               note(ineffective, check.file, check.exception.path, slug, category, killer.killerSlug, banning);
-            } else if (check.outcome === 'listed' && check.path) {
-              note(overruled, check.file, check.path, slug, category, killer.killerSlug, banning);
+            }
+          }
+        }
+        if (killer.status === 'allowed') {
+          // A hotfix is deliberate and temporary; it says nothing about the files.
+          for (const slug of [...rules.allowed, ...rules.banned]) {
+            const checks = (rules.provenance?.[slug]?.checks ?? []).filter(({ kind }) => kind !== 'hotfix');
+            const banning = checks.filter((check) => check.outcome === 'banned');
+            for (const check of checks) {
+              if (!check.path) continue;
+              const key = findingKey(check.file, check.path, slug);
+              if (check.outcome === 'listed') {
+                const killers = listedFor.get(key) ?? new Set();
+                listedFor.set(key, killers.add(killer.killerSlug));
+                if (banning.length > 0) note(overruled, check.file, check.path, slug, category, killer.killerSlug, banning);
+              } else if (check.outcome === 'banned' && check.kind === 'blacklist') {
+                const broader = banning.filter(({ layer }) => LAYER_RANK[layer]! < LAYER_RANK[check.layer]!);
+                if (broader.length > 0) note(redundant, check.file, check.path, slug, category, killer.killerSlug, broader);
+                else effective.add(key);
+              }
             }
           }
         }
@@ -646,10 +676,19 @@ export class Compiler {
     }
 
     const diagnostics: ValidationDiagnostic[] = [];
-    const push = (file: string, path: YamlPath, code: ValidationDiagnostic['code'], message: string, affected: DiagnosticSubject) => {
-      if (diagnostics.length >= MAX_ANALYSIS_WARNINGS) return;
+    const counts = { warning: 0, info: 0 };
+    const push = (
+      file: string,
+      path: YamlPath,
+      code: ValidationDiagnostic['code'],
+      message: string,
+      affected: DiagnosticSubject,
+      severity: keyof typeof counts = 'warning',
+    ) => {
+      counts[severity] += 1;
+      if (counts[severity] > MAX_ANALYSIS_FINDINGS) return;
       const source = sources.get(file);
-      diagnostics.push({ severity: 'warning', code, file, ...source?.locate(path), message, affected });
+      diagnostics.push({ severity, code, file, ...source?.locate(path), message, affected });
     };
     const sorted = (values: Iterable<string>) => [...values].sort(compareStrings);
     const subject = ({ slug, category, killers, remaining }: Finding): DiagnosticSubject => ({
@@ -679,8 +718,42 @@ export class Compiler {
         },
       );
     }
-    for (const finding of overruled.values()) {
+    // Lists narrowed step by step are the normal case: only an entry that no killer is left for stands out.
+    const narrowed = new Map<string, Finding[]>();
+    for (const [key, finding] of overruled) {
+      if (finding.killers.size < listedFor.get(key)!.size) {
+        const list = findingKey(finding.file, finding.path.slice(0, -1), '');
+        narrowed.set(list, [...(narrowed.get(list) ?? []), finding]);
+        continue;
+      }
       push(finding.file, finding.path, 'whitelist_entry_banned', `"${finding.slug}" is on this whitelist, but stays banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. Check whether an exception was intended.`, subject(finding));
+    }
+
+    for (const findings of narrowed.values()) {
+      const { file, path, category } = findings[0]!;
+      const slugs = findings.map(({ slug }) => slug).sort(compareStrings);
+      const named = slugs.slice(0, MAX_NAMED_ENTRIES).map((slug) => `"${slug}"`).join(', ');
+      const more = slugs.length > MAX_NAMED_ENTRIES ? ` and ${slugs.length - MAX_NAMED_ENTRIES} more` : '';
+      push(
+        file,
+        path.slice(0, -1),
+        'whitelist_narrowed',
+        `Other rules ban ${slugs.length === 1 ? 'one entry' : `${slugs.length} entries`} of this whitelist for some of its killers: ${named}${more}.`,
+        {
+          killers: sorted(new Set(findings.flatMap(({ killers }) => [...killers]))),
+          entities: slugs,
+          category,
+          blockedBy: [...new Set(findings.flatMap(({ remaining }) => [...remaining]))],
+        },
+        'info',
+      );
+    }
+    for (const [key, finding] of redundant) {
+      if (effective.has(key)) continue;
+      const block = scopes.find(({ file }) => file === finding.file)!.rules.rules[finding.category]!;
+      // Its exceptions may be the point of such an entry.
+      if (block.blacklist[Number(finding.path.at(-1))]!.except.length > 0) continue;
+      push(finding.file, finding.path, 'redundant_ban', `"${finding.slug}" is already banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. This entry has no effect.`, subject(finding), 'info');
     }
 
     // Whitelists of several scopes intersect, so together they can leave nothing to choose from.
@@ -807,9 +880,21 @@ export class Compiler {
       push(warning.file, warning.path, 'unsatisfiable_requirement', warning.message, warning.affected);
     }
 
-    return diagnostics.sort(
+    diagnostics.sort(
       (a, b) => compareStrings(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0),
     );
+    for (const severity of ['warning', 'info'] as const) {
+      const omitted = counts[severity] - MAX_ANALYSIS_FINDINGS;
+      if (omitted <= 0) continue;
+      const noun = `${severity === 'info' ? 'note' : 'warning'}${omitted === 1 ? '' : 's'}`;
+      diagnostics.push({
+        severity,
+        code: 'diagnostics_truncated',
+        file: WORKSPACE_FILE,
+        message: `${omitted} more ${noun} about how the rules combine omitted (limit: ${MAX_ANALYSIS_FINDINGS}).`,
+      });
+    }
+    return diagnostics;
   }
 
   /** Records a category whose every entry is banned by several files, none of which bans them all. */

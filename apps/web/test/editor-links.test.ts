@@ -275,8 +275,16 @@ describe('the findings', () => {
     });
     const html = show(HealthTab, {}, { tab: 'health' }, { change: broken });
     expect(html).toContain('general.yaml:3:1');
-    expect(html).not.toContain(text('studio.health.open.rule'));
-    expect(html).not.toContain(text('studio.health.file'));
+    const newest = html.slice(0, html.indexOf(text('studio.health.shownHeading')));
+    expect(newest).toContain('general.yaml:3:1');
+    expect(newest).not.toContain(text('studio.health.open.rule'));
+    expect(newest).not.toContain(text('studio.health.file'));
+  });
+
+  it('link the notes of the compiler to their explanation', () => {
+    const html = show(HealthTab, {}, { tab: 'health' });
+    expect(html).toContain(text('studio.code.redundant_ban'));
+    expect(html).toContain('#redundant_ban');
   });
 
   it('that no place is about show their file once, in front', () => {
@@ -366,7 +374,7 @@ describe('the overview', () => {
   const PAIR = 'grid gap-3 xl:grid-cols-2';
 
   it('puts errors and warnings first, and what is fine in one line after the tasks', () => {
-    const fine = overview();
+    const fine = overview({ change: (input) => ({ ...input, preview: { ...input.preview, ...without } as PreviewInput['preview'] }) });
     expect(at(fine, tasks)).toBeLessThan(at(fine, health));
     expect(lines(fine)).toHaveLength(2);
     expect(fine).toContain(PAIR);

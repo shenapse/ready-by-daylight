@@ -305,7 +305,7 @@ async function prepareSnapshot(
     hash: await sha256Hex(zip),
     valid: ruleset !== null,
     errorCount: errors.length,
-    warningCount: diagnostics.length - errors.length,
+    warningCount: diagnostics.filter((d) => d.severity === 'warning').length,
     fileCount: Object.keys(files).length,
     diagnosticsJson: JSON.stringify(errors.slice(0, MAX_STORED_DIAGNOSTICS)),
   };

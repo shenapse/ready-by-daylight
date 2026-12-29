@@ -145,3 +145,31 @@ describe('a ruleset stored before a perk was renamed', () => {
     expect(withCurrentPerks(current)).toEqual(current);
   });
 });
+
+describe('the names a list uses', () => {
+  const diagnose = (general: string, more: Record<string, string> = {}) =>
+    compileRuleset({ ...files(general), ...more }).diagnostics.filter(({ code }) => code !== 'catalog_update_available');
+
+  it('warns when one list names a perk twice, and says under which names', () => {
+    const found = diagnose('killer:\n  perks:\n    whitelist:\n      - Deadlock\n      - No Holds Barred\n      - no_holds_barred\n');
+    expect(found.filter(({ code }) => code === 'duplicate_entry')).toMatchObject([
+      { severity: 'warning', file: 'general.yaml', line: 5, message: expect.stringContaining('"No Holds Barred" and "Deadlock"'), affected: { entities: ['no_holds_barred'] } },
+      { line: 6, message: expect.stringContaining('"no_holds_barred" and "Deadlock"') },
+    ]);
+  });
+
+  it('warns about repeated entries of every kind of list', () => {
+    const codes = (general: string, more?: Record<string, string>) => diagnose(general, more).map(({ code, line }) => [code, line]);
+    expect(codes('survivor:\n  perks:\n    blacklist:\n      - bond\n      - { slug: bond, except: [{ killer: the_nurse }] }\n')).toContainEqual(['duplicate_entry', 5]);
+    expect(codes('survivor:\n  items:\n    whitelist: [flashlight, flashlight]\n')).toEqual([['duplicate_entry', 3]]);
+    expect(codes('{}\n', { 'pool.yaml': 'disabled_perks: [bond, Bond]\n' })).toEqual([['duplicate_entry', 1]]);
+  });
+
+  it('notes a former name, but no alias and no current name', () => {
+    expect(diagnose('killer:\n  perks:\n    blacklist: [Deadlock]\n')).toMatchObject([
+      { severity: 'info', code: 'former_name', line: 3, column: 17, message: '"Deadlock" is now "No Holds Barred" (no_holds_barred).', affected: { killers: [] } },
+    ]);
+    expect(diagnose('survivor:\n  perks:\n    blacklist: [DS, Will to Live, bond]\n').filter(({ code }) => code === 'former_name')).toEqual([]);
+    expect(diagnose('team_constraints:\n  perk_repetition_overrides:\n    Decisive Strike: 1\n')).toMatchObject([{ code: 'former_name', line: 3 }]);
+  });
+});

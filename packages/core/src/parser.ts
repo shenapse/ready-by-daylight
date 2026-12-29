@@ -78,7 +78,13 @@ export const DIAGNOSTIC_LIMITS = {
 
 const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`);
 
-/** Collects diagnostics with separate error/warning caps so warnings can never hide errors. */
+const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 } as const;
+
+/** Errors first, then warnings, then information. */
+export const compareSeverity = (a: ValidationDiagnostic, b: ValidationDiagnostic): number =>
+  SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
+
+/** Collects diagnostics with separate caps per severity, so that lesser ones can never hide others. */
 class DiagnosticCollector {
   readonly #items: ValidationDiagnostic[] = [];
   readonly #fileErrors = new Map<string, number>();
@@ -86,6 +92,9 @@ class DiagnosticCollector {
   readonly #fileSuggestions = new Map<string, number>();
   readonly #fileOmittedErrors = new Map<string, { count: number; skippedRemainder: boolean }>();
   readonly #fileOmittedWarnings = new Map<string, number>();
+  readonly #fileInfos = new Map<string, number>();
+  #totalInfos = 0;
+  #omittedInfos = 0;
   #totalErrors = 0;
   #totalWarnings = 0;
   #totalSuggestions = 0;
@@ -153,6 +162,17 @@ class DiagnosticCollector {
       this.#items.push(diagnostic);
       this.#fileErrors.set(file, (this.#fileErrors.get(file) ?? 0) + 1);
       this.#totalErrors += 1;
+      return true;
+    }
+    if (severity === 'info') {
+      const inFile = this.#fileInfos.get(file) ?? 0;
+      if (inFile >= DIAGNOSTIC_LIMITS.maxPerFile || this.#totalInfos >= DIAGNOSTIC_LIMITS.maxTotal) {
+        this.#omittedInfos += 1;
+        return false;
+      }
+      this.#items.push(diagnostic);
+      this.#fileInfos.set(file, inFile + 1);
+      this.#totalInfos += 1;
       return true;
     }
     if (!this.canEmitWarning(file)) {
@@ -230,6 +250,15 @@ class DiagnosticCollector {
       });
     }
 
+    if (this.#omittedInfos > 0) {
+      this.#items.push({
+        severity: 'info',
+        code: 'diagnostics_truncated',
+        file: WORKSPACE_FILE,
+        message: `${this.#omittedInfos} more ${plural(this.#omittedInfos, 'note')} omitted.`,
+      });
+    }
+
     const isWorkspaceTruncated = (d: ValidationDiagnostic) =>
       d.code === 'diagnostics_truncated' && d.file === WORKSPACE_FILE;
     const isFileTruncated = (d: ValidationDiagnostic) =>
@@ -237,7 +266,7 @@ class DiagnosticCollector {
 
     return this.#items.sort(
       (a, b) =>
-        Number(b.severity === 'error') - Number(a.severity === 'error') ||
+        compareSeverity(a, b) ||
         Number(isWorkspaceTruncated(a)) - Number(isWorkspaceTruncated(b)) ||
         compareStrings(a.file, b.file) ||
         Number(isFileTruncated(a)) - Number(isFileTruncated(b)) ||
@@ -549,7 +578,12 @@ class WorkspaceParser {
     if (syntax.hasErrors) return undefined;
 
     // Changes this in-memory document only: the rest of the parser reads perk slugs.
-    for (const { offset, written, slug } of canonicalizePerkRefs(this.catalog, source.doc)) {
+    const { repeated, former } = canonicalizePerkRefs(this.catalog, source.doc);
+    for (const { offset, written, slug } of former) {
+      const name = this.catalog.perks[slug]?.names.en ?? slug;
+      this.#report('info', 'former_name', source, source.positionAt(offset), `"${written}" is now "${name}" (${slug}).`, [], entryOnly(slug));
+    }
+    for (const { offset, written, slug } of repeated) {
       if (!this.#diagnostics.canEmitError(file)) {
         this.#diagnostics.recordOmittedErrors(file, 1, true);
         break;
@@ -1059,6 +1093,14 @@ class WorkspaceParser {
       if (raw.blacklist != null && raw.whitelist != null) {
         this.#report('error', 'conflicting_rule', source, source.locateKey(path, 'whitelist'), `${formatPath(path)} has both a blacklist and a whitelist. Each scope answers with one list: keep only one.`);
       }
+      this.#checkRepeats(
+        source,
+        block.blacklist.map(({ slug }) => slug),
+        (index) => {
+          const entryPath = [...path, 'blacklist', index];
+          return typeof this.#rawAt(source, entryPath) === 'object' ? [...entryPath, 'slug'] : entryPath;
+        },
+      );
       if (raw.except != null && raw.whitelist == null) {
         this.#report('error', 'invalid_exception', source, source.locateKey(path, 'except'), `"except" in ${formatPath(path)} records exceptions to a whitelist. To exempt a blacklisted entry, write the exception on that entry: { slug: ..., except: [{ killer: ... }] }.`);
       }
@@ -1350,6 +1392,25 @@ class WorkspaceParser {
     }
   }
 
+  /** Warns about entries that name what an earlier one of the same list does: only the first counts. */
+  #checkRepeats(source: YamlSource, slugs: readonly string[], pathOf: (index: number) => YamlPath): void {
+    const first = new Map<string, number>();
+    slugs.forEach((slug, index) => {
+      const earlier = first.get(slug);
+      if (earlier === undefined) {
+        first.set(slug, index);
+        return;
+      }
+      if (!this.#diagnostics.canEmitWarning(source.file)) {
+        this.#diagnostics.recordOmittedWarnings(source.file, 1);
+        return;
+      }
+      const [was, now] = [earlier, index].map((at) => source.writtenAt(pathOf(at)) ?? slug);
+      const what = was === now ? `"${now}" is already in this list` : `"${now}" and "${was}" in this list are the same entry (${slug})`;
+      this.#report('warning', 'duplicate_entry', source, source.locate(pathOf(index)), `${what}. Remove one of them.`, [], entryOnly(slug));
+    });
+  }
+
   /** Returns `true` when the file's error cap was exceeded and remaining checks should stop. */
   #checkReferences(
     source: YamlSource,
@@ -1359,6 +1420,7 @@ class WorkspaceParser {
     owner?: EntityScope,
   ): boolean {
     if (!slugs) return false;
+    this.#checkRepeats(source, slugs, (index) => [...path, index]);
     for (let index = 0; index < slugs.length; index++) {
       if (this.#checkReference(source, [...path, index], kind, slugs[index]!, owner)) return true;
     }
@@ -1409,6 +1471,9 @@ class WorkspaceParser {
     return false;
   }
 }
+
+/** A note on how an entry is written, which concerns no killer in particular. */
+const entryOnly = (slug: string): DiagnosticSubject => ({ killers: [], entities: [slug] });
 
 /** What a reference names, for diagnostics about it. */
 const subjectOf = (kind: EntityKind, slug: string): DiagnosticSubject =>

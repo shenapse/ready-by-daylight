@@ -624,7 +624,9 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                       className={`rounded-xl border p-3 text-xs ${
                         diag.severity === 'error'
                           ? 'border-rose-500/40 bg-rose-950/25 text-rose-100'
-                          : 'border-amber-500/40 bg-amber-950/20 text-amber-100'
+                          : diag.severity === 'warning'
+                            ? 'border-amber-500/40 bg-amber-950/20 text-amber-100'
+                            : 'border-sky-500/40 bg-sky-950/20 text-sky-100'
                       }`}
                     >
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-xs">

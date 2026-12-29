@@ -9,7 +9,7 @@ import { MAX_BATCH_OPERATIONS } from './mutations.js';
  */
 
 /** Cause and remedy of every diagnostic. A code without an entry does not compile. */
-const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'error or warning'; help: string }> = {
+const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'info' | 'error or warning' | 'error, warning or info'; help: string }> = {
   invalid_path: { severity: 'error', help: 'A path is absolute, contains "..", or is otherwise unsafe. Use plain relative paths.' },
   unknown_file: { severity: 'error or warning', help: 'A YAML file outside the layout is ignored (warning): correct its name. Files under `tiers/` are an error: schema 3 uses `groups/`.' },
   missing_file: { severity: 'error', help: '`manifest.yaml` and `general.yaml` are required.' },
@@ -27,7 +27,11 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'err
   conflicting_rule: { severity: 'error', help: 'One block has both a blacklist and a whitelist, or the pool both includes and disables an entity. Keep one.' },
   invalid_exception: { severity: 'error', help: 'An exception where none is possible: in a killer file, for the own group of a group file, or as a block-level `except` without a whitelist. Record it on the restriction itself, or change the rule.' },
   empty_whitelist: { severity: 'warning', help: 'An empty whitelist bans the whole category. Confirm that this is meant, or remove the list.' },
-  whitelist_entry_banned: { severity: 'warning', help: 'Another scope still bans the entry; a whitelist does not lift bans. Record an exception on that ban, or remove the entry.' },
+  whitelist_entry_banned: { severity: 'warning', help: 'Other scopes ban the entry for every killer this whitelist applies to; a whitelist does not lift bans. Record an exception on that ban, or remove the entry.' },
+  whitelist_narrowed: { severity: 'info', help: 'Other rules ban these entries of the whitelist for some of its killers, as usual when groups and killers narrow a broader list. Nothing to fix unless an exception was intended.' },
+  redundant_ban: { severity: 'info', help: 'A broader scope already bans the entry for every killer this file applies to. Remove it, or keep it so that the ban outlasts a change of the broader rule.' },
+  duplicate_entry: { severity: 'warning', help: 'A list names the same entry twice, possibly a perk under two names. Only the first counts, with its exceptions: remove the other with mutate_repair_file.' },
+  former_name: { severity: 'info', help: 'A perk is written by a name it no longer has. It still works; the message gives the current name and slug.' },
   ineffective_exception: { severity: 'warning', help: 'The exception lifts one ban while another stays in force; `affected.blockedBy` names it. Record an exception there too, or remove this one.' },
   unused_exception: { severity: 'warning', help: 'The exception matches no matchup: its target is not covered by the rule, or the entity is not restricted by it. Correct the target or remove it.' },
   category_fully_banned: { severity: 'warning', help: 'Several scopes together leave nothing allowed in a category, often through whitelists of overlapping groups. `affected.blockedBy` names the rules.' },
@@ -40,7 +44,7 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'err
   undeclared_group: { severity: 'error', help: 'Every group that is used must be declared in `groups/assignment.yaml`. Correct the slug, or declare it with mutate_group.' },
   exclusive_group_conflict: { severity: 'error', help: 'A killer is in two groups of one `exclusive` set. Take it out of one with mutate_killer_groups.' },
   too_many_groups: { severity: 'error', help: `A killer can be in at most ${MAX_GROUPS_PER_KILLER} groups.` },
-  diagnostics_truncated: { severity: 'error or warning', help: 'There are more problems than are shown. Fix those listed, then validate again.' },
+  diagnostics_truncated: { severity: 'error, warning or info', help: 'There are more problems than are shown. Fix those listed, then validate again.' },
 };
 
 const code = (values: readonly string[]): string => values.map((value) => `\`${value}\``).join(', ');

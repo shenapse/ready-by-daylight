@@ -7,8 +7,9 @@ The Ready by Daylight compiler validates every file in a ruleset workspace and p
 
 - **Errors** block compilation and publishing. You can still save a draft with errors in a project (previews keep using the last valid version), but publishing is refused until all errors are resolved.
 - **Warnings** never block compilation and **never grant permission**. They flag rules that have no effect, conflict with another scope, or deserve a closer look before publishing.
+- **Information** (`severity: info`) describes normal situations worth knowing, such as a whitelist that a narrower file tightens. Nothing needs fixing. The project pages list these entries as notices.
 
-Two codes—[`unknown_file`](#unknown_file) and [`diagnostics_truncated`](#diagnostics_truncated)—can be emitted as either an error or a warning depending on context.
+Two codes depend on context: [`unknown_file`](#unknown_file) is an error or a warning, and [`diagnostics_truncated`](#diagnostics_truncated) has the severity of the entries it left out.
 
 ## Quick Reference
 
@@ -37,7 +38,7 @@ Two codes—[`unknown_file`](#unknown_file) and [`diagnostics_truncated`](#diagn
 | [`exclusive_group_conflict`](#exclusive_group_conflict) | `groups/assignment.yaml` | Killer assigned to two groups in the same `exclusive` set |
 | [`too_many_groups`](#too_many_groups) | `groups/assignment.yaml` | Killer assigned to more than 20 groups |
 | [`unknown_file`](#unknown_file) *(error or warning)* | Workspace | Legacy `tiers/*.yaml` file (error) or unrecognized YAML file (warning) |
-| [`diagnostics_truncated`](#diagnostics_truncated) *(error or warning)* | File / Workspace | Diagnostic limit reached; remaining checks or messages omitted |
+| [`diagnostics_truncated`](#diagnostics_truncated) *(any severity)* | File / Workspace | Diagnostic limit reached; remaining checks or messages omitted |
 
 ### Warnings
 
@@ -46,11 +47,20 @@ Two codes—[`unknown_file`](#unknown_file) and [`diagnostics_truncated`](#diagn
 | [`catalog_update_available`](#catalog_update_available) | `manifest.yaml` | A newer game catalog version is available |
 | [`out_of_pool_reference`](#out_of_pool_reference) | Pool / Any rule | Referenced entity is outside the pool and stays `out_of_pool` |
 | [`empty_whitelist`](#empty_whitelist) | Pool / Rule block / Maps | Empty `whitelist: []` bans every entry in the category |
-| [`whitelist_entry_banned`](#whitelist_entry_banned) | Group / Killer / General | Whitelisted entry remains banned by another scope |
+| [`whitelist_entry_banned`](#whitelist_entry_banned) | Group / Killer / General | Whitelisted entry is banned by other rules for every killer the list applies to |
+| [`duplicate_entry`](#duplicate_entry) | Pool / Any list | The same entry is listed twice |
 | [`ineffective_exception`](#ineffective_exception) | General / Group | Exception lifts one ban, but another restriction still prohibits the entry |
 | [`unused_exception`](#unused_exception) | General / Group | Exception never matches or lifts any restriction |
 | [`category_fully_banned`](#category_fully_banned) | Cross-scope | Multiple scopes together leave zero allowed entries in a category |
 | [`overruled_team_limit`](#overruled_team_limit) | Group / Killer | Team limit is looser than a broader scope's limit and has no effect |
+
+### Information
+
+| Code | Scope | Summary |
+| --- | --- | --- |
+| [`whitelist_narrowed`](#whitelist_narrowed) | Group / Killer / General | Other rules ban some entries of a whitelist for some of its killers |
+| [`redundant_ban`](#redundant_ban) | Group / Killer | A broader file already bans the entry |
+| [`former_name`](#former_name) | Any perk list | A perk is written with a name it no longer has |
 
 ---
 
@@ -226,8 +236,8 @@ Two codes—[`unknown_file`](#unknown_file) and [`diagnostics_truncated`](#diagn
 
 ### `diagnostics_truncated`
 
-- **Severity:** **Error** (when error caps are reached) or **Warning** (when warning caps are reached).
-- **When it triggers:** A single file or the workspace as a whole exceeds the compiler's diagnostic cap, so additional errors or warnings are omitted (and remaining files may be skipped).
+- **Severity:** That of the omitted entries: **Error**, **Warning** or **Information**. Each has a cap of its own, so many notes never hide a warning.
+- **When it triggers:** A single file or the workspace as a whole exceeds the compiler's diagnostic cap, so additional entries are omitted (and remaining files may be skipped).
 - **How to fix:** Fix the reported errors or warnings first and re-validate so any remaining diagnostics can surface.
 
 ---
@@ -261,9 +271,16 @@ Warnings never grant permission and never lift a ban. Always review them before 
 ### `whitelist_entry_banned`
 
 - **Severity:** Warning
-- **When it triggers:** An entity is explicitly listed on a `whitelist` in one scope (for example, a group or killer file), but another scope's restriction (such as a `general.yaml` blacklist or another group's rule) still bans it for one or more killers.
-- **Effect:** The entity stays **banned** for those matchups—listing it on a whitelist only satisfies that whitelist.
+- **When it triggers:** An entity is explicitly listed on a `whitelist`, but other restrictions (such as a `general.yaml` blacklist or a narrower group whitelist) ban it for **every** killer the list applies to. Disabled and out-of-pool killers and hotfix bans do not count. If it stays allowed for at least one killer, the list is reported once as [`whitelist_narrowed`](#whitelist_narrowed) instead.
+- **Effect:** The entity stays **banned**—listing it on a whitelist only satisfies that whitelist.
 - **How to fix:** If you intended to allow the entity for those matchups, record an exception on the banning restriction (`except:`). Otherwise, remove the entry from the whitelist so the file reflects what is actually allowed.
+
+### `duplicate_entry`
+
+- **Severity:** Warning
+- **When it triggers:** One list names the same entry twice. For perks this includes two spellings of one perk, such as its former name `Deadlock` and its current name `No Holds Barred`; the message quotes both.
+- **Effect:** None: the entry counts once. On a blacklist, the exceptions of **each** entry apply only to that entry, so an exception on one of them does not lift the other.
+- **How to fix:** Delete one of the two entries. If you meant a different perk, correct the name.
 
 ### `ineffective_exception`
 
@@ -305,3 +322,30 @@ Warnings never grant permission and never lift a ban. Always review them before 
   - Killer requirements demand more perks or power add-ons than `killer.max_perks` / `killer.max_power_addons` (or more distinct items/offerings than slots exist).
 - **Effect:** No build can be compliant in the affected matchups until the contradiction is resolved.
 - **How to fix:** Lower `count`, exempt the affected killer/group on either the `require` entry or the conflicting ban/limit (`except:`), or raise the conflicting slot/team limit.
+
+---
+
+## Information
+
+These entries need no action. They have `severity: info` in the CLI, the MCP tools and the API.
+
+### `whitelist_narrowed`
+
+- **Severity:** Information
+- **When it triggers:** Other rules ban some entries of a `whitelist` for some, but not all, of the killers it applies to. This is how layered whitelists normally work: `general.yaml` lists everything that is allowed anywhere, and each group file lists fewer entries.
+- **What it shows:** One entry per whitelist. `affected.entities` holds the banned entries, `affected.killers` the killers, and `affected.blockedBy` the restrictions responsible.
+- **What to do:** Nothing, if the narrower list is intended. To see what one killer ends up with, use `rbd explain` or `explain_killer_rules`.
+
+### `redundant_ban`
+
+- **Severity:** Information
+- **When it triggers:** A `blacklist` entry in a group or killer file is already banned by a broader file (`general.yaml`, or a group for a killer file) for every killer it affects. Entries with an `except` and bans repeated between two groups are not reported.
+- **Effect:** The entry changes nothing today. It would take effect if the broader ban were removed.
+- **What to do:** Delete the entry, or keep it if the ban should survive a change to the broader file.
+
+### `former_name`
+
+- **Severity:** Information
+- **When it triggers:** A perk is written with an English name it had in an earlier game version. The message gives the current name and slug. Nicknames and other aliases are not reported.
+- **Effect:** None: former names keep working.
+- **What to do:** Replace the name if you want the file to match the current game.
