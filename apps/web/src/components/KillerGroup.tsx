@@ -1,12 +1,12 @@
 import React from 'react';
 import type { BuildLoadout } from '@rbd/core';
-import { Shield, Skull, Swords, Users, type LucideIcon } from 'lucide-react';
+import { Shield, Skull, Users, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { countSheets, type HeadingBlock, headingName, killerName, NO_KILLER, type SectionKind, type SheetSection } from '../lib/gallery';
+import { countSheets, type GalleryKind, type HeadingBlock, headingName, killerName, NO_KILLER, type SheetSection } from '../lib/gallery';
 import { EntityIcon } from './EntityIcon';
 import { SheetGrid } from './SheetGrid';
 
-const SECTION_ICONS: Record<SectionKind, LucideIcon> = { killer: Skull, survivor: Users, full_squad: Swords };
+const SECTION_ICONS: Record<GalleryKind, LucideIcon> = { killer: Skull, survivor: Users };
 const SECTION_PANEL = 'space-y-2 rounded-xl border border-slate-800 bg-[#111623] p-2 sm:p-2.5';
 
 /** Right below the site header, which has a second row on phones. The preview's dialog has a padding to make up for. */
@@ -59,13 +59,13 @@ function KillerHeading({
   );
 }
 
-function SectionTitle({ kind, count }: { kind: SectionKind; count: number }): React.JSX.Element {
+function SectionTitle({ kind, count }: { kind: GalleryKind; count: number }): React.JSX.Element {
   const { t } = useI18n();
   const Icon = SECTION_ICONS[kind];
   return (
     <>
       <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-      {t(kind === 'full_squad' ? 'watch.build.mode.full_squad' : `crafter.role.${kind}`)}
+      {t(`crafter.role.${kind}`)}
       <Count value={count} />
     </>
   );
@@ -136,7 +136,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
         }
         // With one side only, the heading stands for it and the panel needs no title.
         const [first] = sections;
-        const isOneSided = sections.length === 1 && first!.kind !== 'full_squad';
+        const isOneSided = sections.length === 1;
         const cards = (section: SheetSection<T>) => (
           <SheetGrid kind={section.kind}>
             {children(section, { underKiller: true, heading: isOneSided ? sectionLevel : cardLevel })}

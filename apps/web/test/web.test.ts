@@ -20,9 +20,11 @@ import {
   getSlotViolations,
   localizeViolation,
   normalizeBuild,
+  normalizeRoster,
   replaceDefaultKiller,
   switchBuildMode,
   uint8ArrayToBase64,
+  updateRoster,
 } from '../src/lib/buildState.js';
 import { getRuleKillerSlug } from '../src/lib/loadout.js';
 
@@ -98,12 +100,11 @@ describe('@rbd/web build state helpers', () => {
     soloKiller.killer.killerSlug = 'the_nurse';
     soloKiller.killer.perks[0] = 'corrupt_intervention';
 
-    const squad = switchBuildMode(soloKiller, 'full_squad');
-    expect(squad.mode).toBe('full_squad');
-    if (squad.mode !== 'full_squad') throw new Error('expected full_squad');
-    expect(squad.killer.killerSlug).toBe('the_nurse');
-    expect(squad.killer.perks[0]).toBe('corrupt_intervention');
+    const squad = switchBuildMode(soloKiller, 'survivor_squad');
+    if (squad.mode !== 'survivor_squad') throw new Error('expected survivor_squad');
+    expect(squad.againstKillerSlug).toBe('the_nurse');
     expect(squad.survivors).toHaveLength(4);
+    expect(switchBuildMode(squad, 'solo_killer', updateRoster(normalizeRoster(null), soloKiller))).toEqual(soloKiller);
 
     squad.survivors[0]!.perks[0] = 'dead_hard';
     const soloSurvivor = switchBuildMode(squad, 'solo_survivor');
@@ -135,8 +136,8 @@ describe('@rbd/web build state helpers', () => {
 
     const catalog = getCatalog();
     // Starter workspace bans ultra_rare power add-ons and caps perk repetition to 1
-    const squad = createInitialBuild('full_squad');
-    if (squad.mode !== 'full_squad') throw new Error('expected full_squad');
+    const squad = createInitialBuild('survivor_squad');
+    if (squad.mode !== 'survivor_squad') throw new Error('expected survivor_squad');
     squad.survivors[0]!.perks[0] = 'dead_hard';
     squad.survivors[1]!.perks[0] = 'dead_hard';
 
@@ -180,9 +181,7 @@ describe('@rbd/web build state helpers', () => {
   });
 
   it('names the rules behind a violation without exposing files or comments', () => {
-    const build = createInitialBuild('full_squad');
-    if (build.mode !== 'full_squad') throw new Error('expected full_squad');
-    build.killer.killerSlug = 'the_nurse';
+    const build = createInitialBuild('solo_killer', 'the_nurse');
     const demo = getDemoRuleset();
     const ruleset = {
       ...demo,

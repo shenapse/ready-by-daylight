@@ -490,14 +490,7 @@ export interface SoloSurvivorBuild {
   survivor: SurvivorBuildSlot;
 }
 
-export interface FullSquadBuild {
-  mode: 'full_squad';
-  killer: KillerBuildSlot;
-  /** Up to 4. */
-  survivors: SurvivorBuildSlot[];
-}
-
-/** A team of Survivors without a Killer loadout. */
+/** A team of Survivors. */
 export interface SurvivorSquadBuild {
   mode: 'survivor_squad';
   /** Decides which rules apply, as in SoloSurvivorBuild. */
@@ -506,7 +499,7 @@ export interface SurvivorSquadBuild {
   survivors: SurvivorBuildSlot[];
 }
 
-export type BuildLoadout = SoloKillerBuild | SoloSurvivorBuild | FullSquadBuild | SurvivorSquadBuild;
+export type BuildLoadout = SoloKillerBuild | SoloSurvivorBuild | SurvivorSquadBuild;
 export type BuildMode = BuildLoadout['mode'];
 
 export interface BuildSlotRef {

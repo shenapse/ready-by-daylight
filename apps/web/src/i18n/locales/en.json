@@ -2225,7 +2225,6 @@
   "watch.build.mode.solo_killer": "Killer",
   "watch.build.mode.solo_survivor": "Survivor",
   "watch.build.mode.survivor_squad": "Survivor",
-  "watch.build.mode.full_squad": "Full match",
   "watch.build.violations": "Invalid · Violations: {{count}}",
   "watch.build.valid": "Valid",
   "watch.build.unchecked": "Not checked yet",
@@ -2291,7 +2290,6 @@
   "watch.fix.lockedTarget": "The watchlist decides the ruleset",
   "watch.fix.lockedMode": "A watched build keeps its type",
   "watch.fix.lockedModeNote": "Watched as “{{mode}}”. This type can’t be changed here.",
-  "watch.fix.fullSquad": "A full match: switch between Killer and Survivor to edit both sides.",
   "watch.fix.wholeTeam": "Entire team",
   "watch.fix.wrongCheck": "This sheet uses “{{actual}}”. Choose a sheet that uses “{{expected}}” to match the watched build.",
   "watch.fix.wrongMode": "This sheet is a “{{actual}}” build, but the watched build is “{{expected}}”.",
@@ -2503,7 +2501,6 @@
   "watch.gallery.filter.chosen": "Selected ({{count}})",
   "watch.gallery.filter.attention": "Needs attention ({{count}})",
   "watch.gallery.filter.none": "No builds match this filter.",
-  "watch.gallery.fullMatches": "Full match builds cannot be published: {{count}}",
   "watch.gallery.pending": "Builds with unpublished changes: {{count}}",
   "watch.gallery.ended": "Sheets that ended since the last publication: {{count}}",
   "watch.gallery.endedNote": "Their builds were deleted, here or by a sync, so visitors no longer see them. Publish again to confirm the current selection and reset this count.",
@@ -2516,7 +2513,6 @@
   "watch.gallery.sheet.shown": "Shown",
   "watch.gallery.sheet.elsewhere": "The version shown belongs under “{{place}}”.",
   "watch.gallery.sheet.update": "Publish the current build",
-  "watch.gallery.sheet.nowFullMatch": "This build is now a full match, so only the earlier published version can stay.",
   "watch.gallery.sheet.description": "Public description (optional)",
   "watch.gallery.sheet.descriptionLine": "Description: {{text}}",
   "watch.gallery.sheet.noDescription": "No public description",
@@ -2573,6 +2569,5 @@
   "admin.reports.galleryRestored": "The gallery is no longer hidden.",
   "error.gallery_changed": "The gallery or one of its builds changed meanwhile. Check the current state and preview it again.",
   "error.gallery_unsupported": "Builds for a temporary event cannot be published in a gallery.",
-  "error.gallery_full_match": "Full match builds cannot be published.",
   "error.gallery_hidden": "A moderator has hidden this gallery, so it cannot be published."
 }

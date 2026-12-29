@@ -59,12 +59,6 @@ interface HasBuild {
   build: BuildLoadout;
 }
 
-/** Full matches saved earlier hold both sides, so they belong to neither. Galleries have none. */
-export const SECTION_KINDS = [...GALLERY_KINDS, 'full_squad'] as const;
-export type SectionKind = (typeof SECTION_KINDS)[number];
-
-export const sectionKind = (build: BuildLoadout): SectionKind => (build.mode === 'full_squad' ? 'full_squad' : galleryKind(build));
-
 /** Also on each card as `data-players`: in a grid, another number starts a new row. */
 export const playerCount = (build: BuildLoadout): number => listPlayers(build).length;
 
@@ -133,7 +127,7 @@ export function filterSheets(
 
 /** The builds of one side for one Killer. They are compared with each other, never with the other side's. */
 export interface SheetSection<T extends HasBuild = PublicGallerySheet> {
-  kind: SectionKind;
+  kind: GalleryKind;
   /** Who is played or faced: a Killer's slug or `NO_KILLER`. */
   killer: string;
   sheets: T[];
@@ -151,16 +145,16 @@ export interface SheetGroup<T extends HasBuild = PublicGallerySheet> {
  * Larger teams come first, because builds with another number of players are not alike.
  */
 export function groupSheets<T extends HasBuild>(sheets: readonly T[], gameLocale: string): SheetGroup<T>[] {
-  const section = (kind: SectionKind, killer: string): SheetSection<T> => ({
+  const section = (kind: GalleryKind, killer: string): SheetSection<T> => ({
     kind,
     killer,
     sheets: sheets
-      .filter((sheet) => sectionKind(sheet.build) === kind && sheetKiller(sheet) === killer)
+      .filter((sheet) => galleryKind(sheet.build) === kind && sheetKiller(sheet) === killer)
       .sort((a, b) => playerCount(b.build) - playerCount(a.build)),
   });
   return listKillers(sheets, gameLocale).map((killer) => ({
     key: killer,
-    sections: SECTION_KINDS.map((kind) => section(kind, killer)).filter((entry) => entry.sheets.length > 0),
+    sections: GALLERY_KINDS.map((kind) => section(kind, killer)).filter((entry) => entry.sheets.length > 0),
   }));
 }
 
@@ -207,14 +201,12 @@ export function takeGroups<T extends HasBuild>(groups: readonly SheetGroup<T>[],
 }
 
 /** What a heading or a card calls its builds. The side is left out, because the builds show it. */
-export function headingName(t: Translate, { kind, killer }: Pick<SheetSection, 'kind' | 'killer'>, gameLocale: string): string {
-  if (kind === 'full_squad') return t('watch.build.mode.full_squad');
+export function headingName(t: Translate, { killer }: Pick<SheetSection, 'killer'>, gameLocale: string): string {
   return killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale);
 }
 
 /** "Playing" or "Against" and the Killer, for a sentence that has to tell the side. */
 export function matchupName(t: Translate, { kind, killer }: Pick<SheetSection, 'kind' | 'killer'>, gameLocale: string): string {
-  if (kind === 'full_squad') return t('watch.build.mode.full_squad');
   return killer === NO_KILLER ? t('gallery.commonRules') : t(`gallery.section.${kind}`, { killer: killerName(killer, gameLocale) });
 }
 
@@ -337,8 +329,6 @@ export interface GalleryCandidate {
   state: SheetState;
   /** Gets published unless the person takes the current build. The older one, if only a name that is not shown differs. */
   defaultRevision: number;
-  /** Full matches are never published, although an earlier copy of the build may be. */
-  canTakeCurrent: boolean;
   /** The gallery is public. The copies of a withdrawn one are not checked again. */
   isLive: boolean;
 }
@@ -354,29 +344,22 @@ export function galleryCandidates(
   const visible = <T extends { build: BuildLoadout }>(copy: T): T =>
     showPlayerNames ? copy : { ...copy, build: withoutPlayerNames(copy.build) };
   const sheets = new Map((gallery?.sheets ?? []).map((sheet) => [sheet.buildId, sheet]));
-  return builds.flatMap((source) => {
+  return builds.map((source) => {
     const copy = sheets.get(source.id);
     const build = visible(source);
     const published = copy ? visible(copy) : null;
     const defaultRevision = copy && hasDrifted(copy, source) ? copy.revision : source.revision;
-    const canTakeCurrent = build.build.mode !== 'full_squad';
-    if (!published && !canTakeCurrent) return [];
     const state = !published ? 'unpublished' : hasDrifted(published, build) ? 'changed' : 'published';
-    return [{ build, published, state, defaultRevision, canTakeCurrent, isLive: published !== null && gallery!.isPublished }];
+    return { build, published, state, defaultRevision, isLive: published !== null && gallery!.isPublished };
   });
 }
 
 /** What would be published if the build is chosen: the copy that is there, until the person takes the build as it is now. */
-export function shownCopy({ build, published, state, canTakeCurrent, isLive }: GalleryCandidate, update: boolean): WatchBuild | WatchGallerySheet {
+export function shownCopy({ build, published, state, isLive }: GalleryCandidate, update: boolean): WatchBuild | WatchGallerySheet {
   if (!published) return build;
-  if (!canTakeCurrent) return published;
   // Both are the same without a change. The result of a public copy counts there, else the one still kept up to date.
   return (state === 'changed' ? !update : isLive) ? published : build;
 }
-
-/** Where a candidate stands: by the build as it is now, so that a choice never moves it. */
-export const groupedBuild = ({ build, published, canTakeCurrent }: GalleryCandidate): BuildLoadout =>
-  canTakeCurrent || !published ? build.build : published.build;
 
 export const CANDIDATE_FILTERS = ['all', 'chosen', 'attention'] as const;
 export type CandidateFilter = (typeof CANDIDATE_FILTERS)[number];
@@ -399,10 +382,10 @@ export const pendingChanges = (details: Pick<WatchlistDetails, 'builds' | 'galle
 export function draftContent(draft: GalleryDraft, candidates: readonly GalleryCandidate[]): GalleryContent {
   return {
     settings: draft.settings,
-    sheets: candidates.flatMap(({ build, state, defaultRevision, canTakeCurrent }) => {
+    sheets: candidates.flatMap(({ build, state, defaultRevision }) => {
       const chosen = draft.sheets[build.id];
       if (!chosen) return [];
-      const takesCurrent = state === 'changed' && canTakeCurrent && chosen.update;
+      const takesCurrent = state === 'changed' && chosen.update;
       return [
         {
           buildId: build.id,

@@ -5,7 +5,7 @@ import { AlertTriangle, Info } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getSlotViolations, localizeViolation } from '../lib/buildState';
 import type { EntityView } from '../lib/entityView';
-import { headingName, killerName, sectionKind } from '../lib/gallery';
+import { killerName } from '../lib/gallery';
 import {
   getPlayer,
   getRuleKillerSlug,
@@ -315,7 +315,6 @@ export const BuildOverview = memo(function BuildOverview({
   const entries = useMemo(() => listEntries(build, violations, view, gameLocale), [build, violations, view, gameLocale]);
   const isTeam = entries.length > 1 || build.mode === 'survivor_squad';
   const killerSlug = getRuleKillerSlug(build);
-  const kind = sectionKind(build);
   const isPlayed = getPlayer(build, KILLER) !== null;
   // A shortage is not the fault of the Killer: it is marked on their loadout, if the build has it.
   const onKiller = getSlotViolations(violations, KILLER).filter((violation) => !isPlayed || !isRequirementShortage(violation));
@@ -372,9 +371,7 @@ export const BuildOverview = memo(function BuildOverview({
               <span className="build-face relative shrink-0 rounded-lg bg-[#141a2b]">{face}</span>
             )}
             <span className={`wrap-anywhere min-w-0 text-sm font-bold ${broken ? 'text-rose-300' : 'text-slate-100'}`}>
-              {headingName(t, { kind, killer: killerSlug }, gameLocale)}
-              {/* "Full match" does not say whose. */}
-              {kind === 'full_squad' && <span className="block text-xs">{killerName(killerSlug, gameLocale)}</span>}
+              {killerName(killerSlug, gameLocale)}
             </span>
           </div>
         ) : (

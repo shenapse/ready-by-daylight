@@ -77,7 +77,6 @@ export function WatchFixBar({
   newer,
   state,
   violationCount,
-  isFullSquad,
   busy,
   onSave,
   onExit,
@@ -89,7 +88,6 @@ export function WatchFixBar({
   newer: WatchBuild | null;
   state: WatchFixState;
   violationCount: number;
-  isFullSquad: boolean;
   busy: boolean;
   onSave: () => void;
   onExit: () => void;
@@ -136,7 +134,7 @@ export function WatchFixBar({
         </p>
         {/* In words as well: a disabled control has no tooltip on touch screens. */}
         <p className="text-slate-400">
-          {isFullSquad ? t('watch.fix.fullSquad') : t('watch.fix.lockedModeNote', { mode: t(`watch.build.mode.${base.build.mode}`) })}
+          {t('watch.fix.lockedModeNote', { mode: t(`watch.build.mode.${base.build.mode}`) })}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2 max-sm:w-full">

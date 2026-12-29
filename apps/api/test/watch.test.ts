@@ -119,6 +119,13 @@ const survivor = (...perks: string[]) => ({
   survivor: { perks: [...perks, null, null, null, null].slice(0, 4), addons: [null, null] },
 });
 
+/** Both sides in one build, which nothing accepts. */
+const bothSides = {
+  mode: 'full_squad',
+  killer: { killerSlug: 'the_nurse', perks: [null, null, null, null], addons: [null, null] },
+  survivors: [survivor('lithe').survivor],
+};
+
 const MAIN = '/api/orgs/night-league/rulesets/main';
 const LISTS = '/api/watch/lists';
 const RULESET = { type: 'ruleset', orgSlug: 'night-league', rulesetSlug: 'main' };
@@ -508,6 +515,8 @@ describe('builds and the team', () => {
     const post = (body: unknown) => owner.post(`${LISTS}/${list}/builds`, body, 400);
     await post({ title: '', build: survivor() });
     await post({ title: 'x', build: { mode: 'other' } });
+    await post({ title: 'x', build: bothSides });
+    await owner.patch(`${LISTS}/${list}/builds/${build.id}`, { expectedRevision: 1, build: bothSides }, 400);
     await post({ title: 'x', build: { ...survivor(), survivor: { perks: Array(5).fill('lithe'), addons: [] } } });
     await post({ title: 'x', build: survivor('Bad Slug!') });
     await post({ title: 'x', build: survivor(), externalUrl: 'http://example.com' });
@@ -1148,6 +1157,7 @@ describe('the sync API', () => {
       ['created', { kind: 'token', name: 'Arena bot' }],
     ]);
     await api.put(builds, { builds: [item('a'), item('a')] }, 400);
+    await api.put(builds, { builds: [{ ...item('a'), build: bothSides }] }, 400);
     const tooMany = Array.from({ length: 300 }, (_, i) => item(`x${i}`, 'lithe'));
     expect((await api.put(builds, { builds: tooMany }, 409)).error).toBe('build_limit_exceeded');
     // The deletions of the refused request were undone too.

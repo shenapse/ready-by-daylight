@@ -149,14 +149,6 @@ describe('the slots', () => {
     expect(render(team(), [], 'detailed')).not.toContain('<button');
     expect(render(team(), [], 'detailed')).toContain('Bond');
   });
-
-  it('still show both sides of a full match saved earlier', () => {
-    const html = render({ mode: 'full_squad', killer: (nurse as { killer: never }).killer, survivors: [survivor(['bond']), survivor()] });
-    expect(slots(html)).toBe(7 + 2 * 8);
-    expect(html).toContain(`>${text('watch.build.mode.full_squad')}<`);
-    expect(html).toContain('>The Nurse<');
-    expect(count(html, 'build-player-killer')).toBe(1);
-  });
 });
 
 describe('the grid of cards', () => {

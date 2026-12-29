@@ -233,20 +233,14 @@ const SOLO_SURVIVOR_PAYLOAD: BuildSheetMetadataPayload = {
   },
 };
 
-const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
+const SURVIVOR_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
   schemaVersion: 1,
   createdAt: '2026-12-19T16:45:00.000Z',
   locale: 'ja',
-  title: '決勝戦マッチA — トラッパー編成',
+  title: '決勝戦マッチA — トラッパー対策',
   build: {
-    mode: 'full_squad',
-    killer: {
-      killerSlug: 'the_trapper',
-      perks: ['hex_ruin', 'barbecue_and_chili', 'agitation', 'sloppy_butcher'],
-      addons: ['trapper_bag', 'honing_stone'],
-      offering: 'survivor_pudding',
-      playerLabel: '鬼プレイヤー',
-    },
+    mode: 'survivor_squad',
+    againstKillerSlug: 'the_trapper',
     survivors: [
       {
         perks: ['dead_hard', 'unbreakable', 'deliverance', 'resilience'],
@@ -289,14 +283,14 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
     status: 'violations',
     violationCount: 2,
     summaryMessages: [
-      'Hex: Ruin is banned in this ruleset.',
+      'Dead Hard is banned in this ruleset.',
       'Med-Kit team cap exceeded (2 / 1).',
     ],
   },
 };
 
-if (FULL_SQUAD_JA_PAYLOAD.build.mode !== 'full_squad') throw new Error('Expected full_squad fixture');
-const SQUAD_SURVIVORS = FULL_SQUAD_JA_PAYLOAD.build.survivors;
+if (SURVIVOR_SQUAD_JA_PAYLOAD.build.mode !== 'survivor_squad') throw new Error('Expected survivor_squad fixture');
+const SQUAD_SURVIVORS = SURVIVOR_SQUAD_JA_PAYLOAD.build.survivors;
 
 const SURVIVOR_SQUAD_PAYLOAD: BuildSheetMetadataPayload = {
   ...SOLO_SURVIVOR_PAYLOAD,
@@ -312,10 +306,10 @@ describe('PNG iTXt metadata codec', () => {
     expect(crc32(createTextBytes('123456789'))).toBe(0xcbf43926);
   });
 
-  it('round-trips solo_killer, solo_survivor, and Japanese full_squad payloads losslessly', () => {
+  it('round-trips solo_killer, solo_survivor, and Japanese survivor_squad payloads losslessly', () => {
     const basePng = createMinimalValidPng();
 
-    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const embedded = embedBuildMetadataInPng(basePng, payload);
 
       // Every chunk in output PNG must pass strict CRC32 verification
@@ -359,6 +353,8 @@ describe('PNG iTXt metadata codec', () => {
       { mode: 'survivor_squad' },
       { mode: 'survivor_squad', againstKillerSlug: 1, survivors },
       { mode: 'survivor_squad', survivors: [{ perks: 'dead_hard', addons: [] }] },
+      // Both sides in one build
+      { mode: 'full_squad', killer: { killerSlug: 'the_trapper', perks: [], addons: [] }, survivors },
     ]) {
       expect(() => extractBuildMetadataFromPng(embed(build))).toThrow(PngCodecError);
     }
@@ -577,13 +573,15 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it('shows a portrait for the Killer only, and the nickname of every player', () => {
-    const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD);
-    expect(layout.rows.map((row) => row.characterSlot?.slug)).toEqual([
-      'the_trapper', undefined, undefined, undefined, undefined,
-    ]);
-    const texts = ctx.texts.map(({ text }) => text);
-    expect(texts).toEqual(expect.arrayContaining(['鬼プレイヤー', '選手A', '選手B', '選手C', '選手D']));
+    for (const [payload, portraits, nicknames] of [
+      [SOLO_KILLER_PAYLOAD, ['the_trapper'], ['Kuro']],
+      [SURVIVOR_SQUAD_JA_PAYLOAD, [undefined, undefined, undefined, undefined], ['選手A', '選手B', '選手C', '選手D']],
+    ] as const) {
+      const ctx = new MockCanvas2DContext();
+      const layout = renderBuildSheetToContext(ctx, payload);
+      expect(layout.rows.map((row) => row.characterSlot?.slug)).toEqual(portraits);
+      expect(ctx.texts.map(({ text }) => text)).toEqual(expect.arrayContaining([...nicknames]));
+    }
   });
 
   it.each(['en', 'ja'])('draws no placeholder texts for empty slots or a missing balancing (%s)', (locale) => {
@@ -664,7 +662,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it("draws the brand's mark in the header of every sheet", () => {
-    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const strokes: unknown[] = [];
       const ctx = new MockCanvas2DContext();
       ctx.stroke = () => void strokes.push(ctx.strokeStyle);
@@ -674,7 +672,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it('shows the address of the site on every sheet, and shortens the import hint before it', () => {
-    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const ctx = new MockCanvas2DContext();
       const layout = renderBuildSheetToContext(ctx, payload);
       const widthOf = (entry: (typeof ctx.texts)[number]) => {
@@ -702,7 +700,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       expect(drawnTexts({ ...team, locale })).toContain(teamOfOne);
       expect(drawnTexts({ ...team, locale })).not.toContain(personalCheck);
     }
-    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       expect(computeBuildSheetLayout(payload).header.checkLabel).toBe('');
     }
   });
@@ -716,8 +714,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(equipmentOnly).not.toContain('Dead Hard');
     expect(`${perkOnly} ${equipmentOnly}`).not.toMatch(/Dwight|Wraith/);
 
-    const japanese = drawnTexts(FULL_SQUAD_JA_PAYLOAD, { display: { showPerkNames: true } });
-    expect(japanese).toContain('呪術：破滅');
+    const japanese = drawnTexts(SURVIVOR_SQUAD_JA_PAYLOAD, { display: { showPerkNames: true } });
+    expect(japanese).toContain('デッド・ハード');
   });
 
   it.each([
@@ -725,7 +723,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     [true, false],
     [false, true],
   ])('centers icons without names in their row (perk names: %s, equipment names: %s)', (showPerkNames, showEquipmentNames) => {
-    for (const payload of [SOLO_KILLER_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const { rows } = computeBuildSheetLayout(payload, {
         display: { showPerkNames, showEquipmentNames, showNicknames: false },
       });
@@ -751,11 +749,11 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it('hides the nicknames and the import hint independently, but never the service name', () => {
-    for (const payload of [SOLO_KILLER_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const all = drawnTexts(payload);
-      const nicknames = all.filter((text) => /^(Kuro|鬼プレイヤー|選手.)$/.test(text));
+      const nicknames = all.filter((text) => /^(Kuro|選手.)$/.test(text));
       const hints = all.filter((text) => /Drop this PNG|このPNG/.test(text));
-      expect(nicknames).toHaveLength(payload === SOLO_KILLER_PAYLOAD ? 1 : 5);
+      expect(nicknames).toHaveLength(payload === SOLO_KILLER_PAYLOAD ? 1 : 4);
       expect(hints).toHaveLength(1);
       expect(all).toContain('Ready by Daylight');
       const without = (hidden: string[]) => all.filter((text) => !hidden.includes(text)).sort();
@@ -765,9 +763,12 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it('applies the nickname size to the Killer and the Survivors', () => {
-    const ctx = new MockCanvas2DContext();
-    renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, { display: { nicknameFontSize: 20 } });
-    for (const nickname of ['鬼プレイヤー', '選手A']) {
+    for (const [payload, nickname] of [
+      [SOLO_KILLER_PAYLOAD, 'Kuro'],
+      [SURVIVOR_SQUAD_JA_PAYLOAD, '選手A'],
+    ] as const) {
+      const ctx = new MockCanvas2DContext();
+      renderBuildSheetToContext(ctx, payload, { display: { nicknameFontSize: 20 } });
       expect(ctx.texts.find(({ text }) => text === nickname)?.font).toContain(' 20px ');
     }
   });
@@ -785,7 +786,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       })),
     ),
   );
-  it.each([SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD])(
+  it.each([SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD])(
     'keeps everything inside its card without overlaps ($build.mode)',
     (payload) => {
       for (const display of displays) {
@@ -870,11 +871,10 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       return { ctx, layout };
     };
 
-    it('picks the played or faced Killer, and none for full squads or unknown Killers', () => {
+    it('picks the played or faced Killer, and none without one or for unknown Killers', () => {
       expect(getSheetLoreIconKey(SOLO_KILLER_PAYLOAD.build)).toBe('killers/portrait/the_trapper.webp');
       expect(getSheetLoreIconKey(SOLO_SURVIVOR_PAYLOAD.build)).toBe('killers/portrait/the_wraith.webp');
       expect(getSheetLoreIconKey(SURVIVOR_SQUAD_PAYLOAD.build)).toBe('killers/portrait/the_wraith.webp');
-      expect(getSheetLoreIconKey(FULL_SQUAD_JA_PAYLOAD.build)).toBeNull();
       expect(
         getSheetLoreIconKey({ mode: 'solo_survivor', againstKillerSlug: null, survivor: SQUAD_SURVIVORS[0]! }),
       ).toBeNull();
@@ -933,15 +933,6 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       expect(drawn.dh).toBeCloseTo((image.width * 571) / 484);
       expect(drawn.dy).toBe(image.y);
       expect(drawn.dy + drawn.dh).toBeLessThan(clip.y + clip.height);
-    });
-
-    it('has no portrait on full squad sheets', () => {
-      const ctx = new MockCanvas2DContext();
-      const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, {
-        icons: { 'killers/portrait/the_trapper.webp': portrait },
-      });
-      expect(layout.lore).toBeUndefined();
-      expect(layout.rows[0]!.characterSlot?.slug).toBe('the_trapper');
     });
 
     it('renders 1 to 3 survivor rows when fewer than 4 survivors are configured and marks excess survivor rows', () => {

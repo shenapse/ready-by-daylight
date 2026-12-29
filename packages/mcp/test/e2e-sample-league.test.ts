@@ -510,12 +510,14 @@ describe('updating the league for a new season', () => {
     expect(await violations(team(['lithe'], ['lithe']))).toEqual(['perk_repetition_exceeded: lithe']);
     expect(await violations(team(['adrenaline'], ['hope']))).toEqual([expect.stringMatching(/combo\w*: adrenaline\+hope$/)]);
 
-    // A whole match
+    // Both sides of a match, each checked on its own
     const survivors = [{ perks: ['lithe'], item: 'camping_aid_kit' }, { perks: ['dead_hard'] }, { perks: ['hope'] }, { perks: ['vigil'] }];
-    expect(await violations({ mode: 'full_squad', killer: { killerSlug: 'the_slasher', perks: ['surge'] }, survivors })).toEqual([]);
+    expect(await violations({ mode: 'solo_killer', killer: { killerSlug: 'the_slasher', perks: ['surge'] } })).toEqual([]);
+    expect(await violations({ mode: 'survivor_squad', againstKillerSlug: 'the_slasher', survivors })).toEqual([]);
     const twoMedKits = [survivors[0], { ...survivors[1], item: 'camping_aid_kit' }];
-    expect(await violations({ mode: 'full_squad', killer: { killerSlug: 'the_slasher', perks: ['agitation'] }, survivors: twoMedKits })).toEqual(
-      expect.arrayContaining(['perk_banned: agitation', expect.stringMatching(/^item_type_cap_exceeded/)]),
+    expect(await violations({ mode: 'solo_killer', killer: { killerSlug: 'the_slasher', perks: ['agitation'] } })).toEqual(['perk_banned: agitation']);
+    expect(await violations({ mode: 'survivor_squad', againstKillerSlug: 'the_slasher', survivors: twoMedKits })).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^item_type_cap_exceeded/)]),
     );
   });
 

@@ -44,8 +44,6 @@ const FOOTER_LINE_HEIGHT = 18;
 const FIRST_ROW_Y = 88;
 const ROW_PADDING = 14;
 const ROW_GAP = 10;
-/** Between the Killer and the Survivors. */
-const TEAM_GAP = 22;
 
 const PORTRAIT_CENTER_X = 114;
 const PORTRAIT_SIZE = 100;
@@ -818,7 +816,7 @@ function placeRows(
 
   let y = FIRST_ROW_Y;
   rows.forEach((row, i) => {
-    if (i > 0) y += rows[i - 1]!.role === row.role ? ROW_GAP : TEAM_GAP;
+    if (i > 0) y += ROW_GAP;
     row.bounds.y = y;
     row.bounds.height = height;
     for (const { getSlots, above, below } of groups) {
@@ -839,24 +837,19 @@ const EMPTY_SURVIVOR: SurvivorBuildSlot = {
 };
 
 function buildRows(build: BuildSheetMetadataPayload['build'], context: RowContext): LoadoutRowLayout[] {
-  const killerRow = (slot: KillerBuildSlot) => buildRow(slot, { role: 'killer' }, context);
   const survivorRow = (slot: SurvivorBuildSlot, survivorIndex: number) =>
     buildRow(slot, { role: 'survivor', survivorIndex }, context);
-  // Draws the configured 1..4 rows; an empty list still draws one blank row.
-  const squadRows = (survivors: readonly SurvivorBuildSlot[]) =>
-    Array.from({ length: Math.max(1, Math.min(4, survivors.length)) }, (_, i) =>
-      survivorRow(survivors[i] ?? EMPTY_SURVIVOR, i),
-    );
 
   switch (build.mode) {
     case 'solo_killer':
-      return [killerRow(build.killer)];
+      return [buildRow(build.killer, { role: 'killer' }, context)];
     case 'solo_survivor':
       return [survivorRow(build.survivor, 0)];
     case 'survivor_squad':
-      return squadRows(build.survivors);
-    case 'full_squad':
-      return [killerRow(build.killer), ...squadRows(build.survivors)];
+      // Draws the configured 1..4 rows; an empty list still draws one blank row.
+      return Array.from({ length: Math.max(1, Math.min(4, build.survivors.length)) }, (_, i) =>
+        survivorRow(build.survivors[i] ?? EMPTY_SURVIVOR, i),
+      );
   }
 }
 
@@ -875,8 +868,6 @@ function getLoreKiller(
       return build.againstKillerSlug
         ? { slug: build.againstKillerSlug, relation: 'opponent', kind: 'squad' }
         : null;
-    case 'full_squad':
-      return null;
   }
 }
 

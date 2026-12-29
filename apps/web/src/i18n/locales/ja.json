@@ -2225,7 +2225,6 @@
   "watch.build.mode.solo_killer": "キラー",
   "watch.build.mode.solo_survivor": "サバイバー",
   "watch.build.mode.survivor_squad": "サバイバー",
-  "watch.build.mode.full_squad": "フルマッチ",
   "watch.build.violations": "無効 · 違反 {{count}} 件",
   "watch.build.valid": "有効",
   "watch.build.unchecked": "未確認",
@@ -2291,7 +2290,6 @@
   "watch.fix.lockedTarget": "ルールは監視リストで決まっています",
   "watch.fix.lockedMode": "監視中のビルドの種類は変更できません",
   "watch.fix.lockedModeNote": "「{{mode}}」として監視中です。この種類はここでは変更できません。",
-  "watch.fix.fullSquad": "フルマッチのビルドです。「キラー」と「サバイバー」を切り替えて両方を編集できます。",
   "watch.fix.wholeTeam": "チーム全体",
   "watch.fix.wrongCheck": "このシートの確認方法は「{{actual}}」です。監視中のビルドと同じ「{{expected}}」のシートを使用してください。",
   "watch.fix.wrongMode": "このシートは「{{actual}}」のビルドですが、監視中のビルドは「{{expected}}」です。",
@@ -2503,7 +2501,6 @@
   "watch.gallery.filter.chosen": "選択中（{{count}}）",
   "watch.gallery.filter.attention": "要確認（{{count}}）",
   "watch.gallery.filter.none": "条件に一致するビルドはありません。",
-  "watch.gallery.fullMatches": "フルマッチのビルドは公開できません：{{count}}件",
   "watch.gallery.pending": "未反映の変更があるビルド：{{count}}件",
   "watch.gallery.ended": "前回の公開後に掲載が終了したシート：{{count}}件",
   "watch.gallery.endedNote": "元のビルドが、この画面での操作か同期によって削除されたため、閲覧者には表示されません。今の内容でもう一度公開すると、この件数は0に戻ります。",
@@ -2516,7 +2513,6 @@
   "watch.gallery.sheet.shown": "表示中",
   "watch.gallery.sheet.elsewhere": "表示中の内容は「{{place}}」の区分で公開されます。",
   "watch.gallery.sheet.update": "現在のビルドに更新する",
-  "watch.gallery.sheet.nowFullMatch": "現在はフルマッチのビルドになったため、公開済みの内容だけを残せます。",
   "watch.gallery.sheet.description": "公開用の説明（任意）",
   "watch.gallery.sheet.descriptionLine": "説明：{{text}}",
   "watch.gallery.sheet.noDescription": "公開用の説明なし",
@@ -2573,6 +2569,5 @@
   "admin.reports.galleryRestored": "ギャラリーの非表示を解除しました。",
   "error.gallery_changed": "ギャラリーまたはビルドが変更されました。現在の内容を確認して、もう一度プレビューしてください。",
   "error.gallery_unsupported": "一時イベントのビルドは、ギャラリーに公開できません。",
-  "error.gallery_full_match": "フルマッチのビルドは公開できません。",
   "error.gallery_hidden": "運営が非表示にしているため、このギャラリーは公開できません。"
 }

@@ -6,10 +6,9 @@ import {
   DESCRIPTION_MAX,
   type GalleryCandidate,
   type GalleryDraft,
-  groupedBuild,
+  galleryKind,
   matchupName,
   playerCount,
-  sectionKind,
   sheetKiller,
   shownCopy,
 } from '../../lib/gallery';
@@ -83,7 +82,7 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
-  const { build, published, state, canTakeCurrent, isLive } = candidate;
+  const { build, published, state, isLive } = candidate;
   const shown = shownCopy(candidate, chosen?.update ?? false);
   // The copy of a withdrawn gallery is not checked again, so that it passed holds only for the version it was for.
   const isStale = published !== null && !isLive && published.checkedVersionKey !== target.versionKey;
@@ -92,13 +91,12 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
   const violations = useMemo(() => explainViolations(shown, rules, gameLocale), [shown, rules, gameLocale]);
 
   const name = buildName(shown, t, gameLocale);
-  const place = { kind: sectionKind(shown.build), killer: sheetKiller(shown) };
-  const grouped = groupedBuild(candidate);
-  const isElsewhere = place.kind !== sectionKind(grouped) || place.killer !== sheetKiller({ build: grouped });
+  const place = { kind: galleryKind(shown.build), killer: sheetKiller(shown) };
+  const isElsewhere = place.kind !== galleryKind(build.build) || place.killer !== sheetKiller(build);
   const change = (patch: Partial<ChosenSheet>) => chosen && onChange(build.id, { ...chosen, ...patch });
 
   return (
-    <article data-players={playerCount(grouped)} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5 text-xs">
+    <article data-players={playerCount(build.build)} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <Heading className="min-w-0 flex-[1_1_12rem] text-sm font-bold text-slate-100">
           <label className="flex cursor-pointer items-center gap-2.5 py-1">
@@ -146,20 +144,16 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
             ))}
           </ul>
           {/* Above whatever the choice changes, so that it stays under the pointer. */}
-          {canTakeCurrent ? (
-            <label className="flex w-fit cursor-pointer items-center gap-2 py-1 font-semibold text-slate-200">
-              <input
-                type="checkbox"
-                checked={chosen?.update ?? false}
-                disabled={disabled || !chosen}
-                onChange={(e) => change({ update: e.target.checked })}
-                className="h-4 w-4"
-              />
-              {t('watch.gallery.sheet.update')}
-            </label>
-          ) : (
-            <p className="text-slate-300">{t('watch.gallery.sheet.nowFullMatch')}</p>
-          )}
+          <label className="flex w-fit cursor-pointer items-center gap-2 py-1 font-semibold text-slate-200">
+            <input
+              type="checkbox"
+              checked={chosen?.update ?? false}
+              disabled={disabled || !chosen}
+              onChange={(e) => change({ update: e.target.checked })}
+              className="h-4 w-4"
+            />
+            {t('watch.gallery.sheet.update')}
+          </label>
         </div>
       ) : (
         <div>

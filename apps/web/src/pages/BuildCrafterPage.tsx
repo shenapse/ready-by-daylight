@@ -62,10 +62,10 @@ import {
   MAX_SURVIVORS,
   normalizeBuild,
   normalizeRoster,
-  openBuild,
   replaceDefaultKiller,
   type Roster,
   saveDraftToStorage,
+  switchBuildMode,
   switchBuildSide,
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
@@ -110,7 +110,7 @@ import type {
 import { useFileDrop } from '../lib/useFileDrop';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
 import { useSignOutGuard } from '../lib/signOut';
-import { buildFromCrafter, buildName, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
+import { buildName, canonicalBuild, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
 const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
@@ -435,17 +435,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (chosen) setBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
   }, [activeRuleset]);
 
-  // A watched full match opens as its Survivors, but is checked and saved as a whole.
-  const [isFullSquad, setIsFullSquad] = useState(false);
-  const wholeBuild = useMemo(
-    () => (isFullSquad ? buildFromCrafter(build, roster, true) : build),
-    [build, roster, isFullSquad],
-  );
-
   // Real-time <1ms validation
   const validation = useMemo(
-    () => validateBuild(wholeBuild, activeRuleset, catalog, { locale: gameLocale }),
-    [wholeBuild, activeRuleset, catalog, gameLocale],
+    () => validateBuild(build, activeRuleset, catalog, { locale: gameLocale }),
+    [build, activeRuleset, catalog, gameLocale],
   );
 
   // Select value string for the ruleset dropdown
@@ -509,12 +502,11 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   // A watched build
   const openLoadout = useCallback(
     (next: BuildLoadout) => {
-      // Don't mix the previous team into the opened one.
-      const opened = openBuild(normalizeBuild(next), normalizeRoster(null));
       // Its killer is part of it, whatever the ruleset says.
       defaultKillerRef.current = null;
-      setBuild(opened.build);
-      setRoster(opened.roster);
+      setBuild(normalizeBuild(next));
+      // Don't mix the previous team into the opened one.
+      setRoster(normalizeRoster(null));
       setActiveSlot(null);
       setIsExportOpen(false);
     },
@@ -524,7 +516,6 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   const [rulesFailed, setRulesFailed] = useState(false);
   const fix = useWatchFix(auth.authenticated ? fixing : null, (watched, details) => {
     openLoadout(watched.build);
-    setIsFullSquad(watched.build.mode === 'full_squad');
     setTitle(watched.title);
     const target = parseTargetPath(details.target.path);
     if (!target) return;
@@ -537,7 +528,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   });
   const mine = fix.base && {
     title: cleanTitle(title) || fix.base.title,
-    build: buildFromCrafter(build, roster, isFullSquad),
+    build: canonicalBuild(build),
   };
   const isDirty =
     fix.base !== null && mine !== null && (mine.title !== fix.base.title || !sameBuild(mine.build, fix.base.build));
@@ -602,7 +593,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           }
         : { status: activeRuleset ? 'compliant' : 'unrestricted', violationCount: 0 };
     return {
-      build: wholeBuild,
+      build,
       title: title.trim() || undefined,
       locale: gameLocale,
       balancing: buildBalancingContext(selection, activeRuleset, gameLocale, t),
@@ -610,7 +601,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       compliance,
       catalog,
     };
-  }, [isExportOpen, wholeBuild, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
+  }, [isExportOpen, build, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
 
   // PNG Import
   const handleImportPngFile = useCallback(
@@ -640,7 +631,6 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         openLoadout(metadata.build);
         if (fixing) {
           // Only the loadout: the watchlist decides the rules, and the build keeps its name.
-          setIsFullSquad(metadata.build.mode === 'full_squad');
           setImportBanner({ tone: 'success', text: t('crafter.import.success') });
           return;
         }
@@ -713,8 +703,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (!wanted || openedSheet.current === wanted) return;
     openedSheet.current = wanted;
     // Both sides, because opening a build also replaces the one that is not in view.
-    const draft = buildFromCrafter(build, roster, true);
-    const hasDraft = listPlayers(draft).some((player) => !isPlayerEmpty(draft, player));
+    const hasDraft = (['solo_killer', 'survivor_squad'] as const).some((mode) => {
+      const side = switchBuildMode(build, mode, roster);
+      return listPlayers(side).some((player) => !isPlayerEmpty(side, player));
+    });
     const open = async () => {
       const { sheets, ruleset } = await getPublicGallery(galleryId!);
       const sheet = sheets.find(({ id }) => id === sheetId);
@@ -1029,7 +1021,6 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             newer={fix.newer}
             state={fixState}
             violationCount={validation.violations.length}
-            isFullSquad={isFullSquad}
             busy={fix.busy}
             onSave={saveWatched}
             onExit={exitFix}
@@ -1132,9 +1123,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                     key={side}
                     type="button"
                     aria-pressed={active}
-                    // A watched build stays what it is; of a full match, either side can be shown.
-                    disabled={fixing !== null && !active && !isFullSquad}
-                    title={fixing && !active && !isFullSquad ? t('watch.fix.lockedMode') : undefined}
+                    // A watched build stays what it is.
+                    disabled={fixing !== null && !active}
+                    title={fixing && !active ? t('watch.fix.lockedMode') : undefined}
                     onClick={() => changeTeam(switchBuildSide(build, roster, side, defaultKillerSlug(activeRuleset)))}
                     className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 ${
                       active

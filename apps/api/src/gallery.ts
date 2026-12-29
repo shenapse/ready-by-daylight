@@ -182,7 +182,7 @@ type PublicSheetSource = Pick<
 >;
 
 /** Copies the build field by field, so that nothing unknown in it gets out. */
-function publicBuild(build: BuildLoadout, showPlayerNames: boolean): BuildLoadout | null {
+function publicBuild(build: BuildLoadout, showPlayerNames: boolean): BuildLoadout {
   const label = (slot: { playerLabel?: string }) =>
     showPlayerNames && slot.playerLabel ? { playerLabel: slot.playerLabel } : {};
   const killer = (slot: KillerBuildSlot): KillerBuildSlot => ({
@@ -214,9 +214,6 @@ function publicBuild(build: BuildLoadout, showPlayerNames: boolean): BuildLoadou
         againstKillerSlug: build.againstKillerSlug ?? null,
         survivors: build.survivors.map(survivor),
       };
-    // Full matches are never published.
-    case 'full_squad':
-      return null;
   }
 }
 
@@ -229,7 +226,6 @@ function publicGallery(
   const { settings } = gallery;
   const sheets = rows.flatMap((row) => {
     const build = publicBuild(JSON.parse(row.build_json) as BuildLoadout, settings.showPlayerNames);
-    if (!build) return [];
     // A result of an earlier version says nothing about this one.
     const status = row.last_checked_version_key === target.key ? row.last_status : ('checking' as const);
     if (settings.violationDisplay === 'hide' && status !== 'valid') return [];
@@ -336,9 +332,6 @@ async function prepareSheets(
       build?.revision === revision ? build : build && before?.source_revision === revision ? before : undefined;
     if (!source) throw galleryChanged();
     const loadout = JSON.parse(source.build_json) as BuildLoadout;
-    if (loadout.mode === 'full_squad') {
-      throw new ApiError(400, 'gallery_full_match', 'Full match builds cannot be published', { buildId });
-    }
     const isSame =
       before !== undefined &&
       before.title === source.title &&

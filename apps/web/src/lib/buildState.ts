@@ -60,12 +60,7 @@ export function createDefaultKillerSlot(killerSlug = DEFAULT_KILLER_SLUG): Kille
   };
 }
 
-const BUILD_MODES: readonly BuildMode[] = [
-  'solo_killer',
-  'solo_survivor',
-  'survivor_squad',
-  'full_squad',
-];
+const BUILD_MODES: readonly BuildMode[] = ['solo_killer', 'solo_survivor', 'survivor_squad'];
 
 export const MIN_SURVIVORS = 1;
 export const MAX_SURVIVORS = 4;
@@ -99,8 +94,6 @@ export function createInitialBuild(mode: BuildMode = 'solo_killer', killerSlug?:
       return { mode, againstKillerSlug: null, survivor: createEmptySurvivorSlot() };
     case 'survivor_squad':
       return { mode, againstKillerSlug: null, survivors: createSquad([], survivorCount) };
-    case 'full_squad':
-      return { mode, killer: createDefaultKillerSlot(killerSlug), survivors: createSquad([], survivorCount) };
   }
 }
 
@@ -154,12 +147,6 @@ export function normalizeBuild(build: BuildLoadout): BuildLoadout {
         againstKillerSlug: build.againstKillerSlug ?? null,
         survivors: createSquad(build.survivors),
       };
-    case 'full_squad':
-      return {
-        mode: build.mode,
-        killer: normalizeKillerSlot(build.killer),
-        survivors: createSquad(build.survivors),
-      };
   }
 }
 
@@ -187,7 +174,7 @@ export type BuildSide = 'killer' | 'survivor';
 
 export const getBuildSide = (build: BuildLoadout): BuildSide => (build.mode === 'solo_killer' ? 'killer' : 'survivor');
 
-/** Null unless the build is a single Survivor without a Killer loadout. */
+/** Null unless the build is a single Survivor. */
 export function getSoleCheck(build: BuildLoadout): SoleCheck | null {
   if (build.mode === 'solo_survivor') return 'personal';
   return build.mode === 'survivor_squad' && build.survivors.length === 1 ? 'team' : null;
@@ -212,15 +199,13 @@ export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
         : build.survivors;
   const survivors = createFourSurvivors(roster.survivors.map((slot, i) => shown[i] ?? slot));
   const survivorCount =
-    build.mode === 'survivor_squad' || build.mode === 'full_squad'
-      ? clampSurvivorCount(build.survivors.length)
-      : roster.survivorCount;
+    build.mode === 'survivor_squad' ? clampSurvivorCount(build.survivors.length) : roster.survivorCount;
   const wasPersonal = build.mode === 'solo_survivor' || (build.mode === 'solo_killer' && roster.wasPersonal);
   const team = {
     ...(survivorCount !== undefined && survivorCount !== MAX_SURVIVORS && { survivorCount }),
     ...(wasPersonal && { wasPersonal: true as const }),
   };
-  if (build.mode === 'solo_killer' || build.mode === 'full_squad') {
+  if (build.mode === 'solo_killer') {
     return { killer: normalizeKillerSlot(build.killer), survivors, ...team };
   }
 
@@ -260,7 +245,6 @@ export function setSurvivorCount(
   };
   const survivors = updated.survivors.slice(0, count);
   if (build.mode === 'solo_killer') return { build, roster: { ...nextRoster, ...(updated.wasPersonal && { wasPersonal: true }) } };
-  if (build.mode === 'full_squad') return { build: { ...build, survivors }, roster: nextRoster };
   if (getSurvivorCount(build) === count) return { build, roster: nextRoster };
   const team: BuildLoadout = {
     mode: 'survivor_squad',
@@ -316,7 +300,7 @@ export function switchBuildSide(
  * any other killer than `chosen`, is the player's own choice and stays, violation or not.
  */
 export function replaceDefaultKiller(build: BuildLoadout, chosen: string, ruleset: AnyRuleset | null): BuildLoadout {
-  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') return build;
+  if (build.mode !== 'solo_killer') return build;
   const { killer } = build;
   const untouched = killer.killerSlug === chosen && ![...killer.perks, ...killer.addons, killer.offering].some(Boolean);
   if (!untouched || getEntityRuleStatus(ruleset, 'killers', chosen).status === 'allowed') return build;
@@ -336,11 +320,8 @@ export function switchBuildMode(
   if (current.mode === nextMode) return current;
 
   const { killer, survivors, survivorCount } = updateRoster(roster, current);
-  const teamSurvivors = survivors.slice(0, clampSurvivorCount(survivorCount ?? MAX_SURVIVORS));
   const againstKillerSlug =
-    current.mode === 'solo_survivor' || current.mode === 'survivor_squad'
-      ? (current.againstKillerSlug ?? null)
-      : current.killer.killerSlug;
+    current.mode === 'solo_killer' ? current.killer.killerSlug : (current.againstKillerSlug ?? null);
 
   switch (nextMode) {
     case 'solo_killer':
@@ -348,25 +329,12 @@ export function switchBuildMode(
     case 'solo_survivor':
       return { mode: nextMode, againstKillerSlug, survivor: survivors[0]! };
     case 'survivor_squad':
-      return { mode: nextMode, againstKillerSlug, survivors: teamSurvivors };
-    case 'full_squad':
-      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(killerSlug), survivors: teamSurvivors };
+      return {
+        mode: nextMode,
+        againstKillerSlug,
+        survivors: survivors.slice(0, clampSurvivorCount(survivorCount ?? MAX_SURVIVORS)),
+      };
   }
-}
-
-/**
- * Prepares a saved build for the crafter, which has no full match mode: full matches open as
- * their Survivor team against that killer, and the roster keeps the Killer's loadout.
- */
-export function openBuild(
-  build: BuildLoadout,
-  roster: Roster,
-): { build: BuildLoadout; roster: Roster } {
-  if (build.mode !== 'full_squad') return { build, roster };
-  return {
-    build: switchBuildMode(build, 'survivor_squad', roster),
-    roster: updateRoster(roster, build),
-  };
 }
 
 export function loadDraftFromStorage(): StoredDraft {
@@ -389,7 +357,8 @@ export function loadDraftFromStorage(): StoredDraft {
     ) {
       return {
         title: typeof parsed.title === 'string' ? parsed.title : '',
-        ...openBuild(normalizeBuild(parsed.build), normalizeRoster(parsed.roster)),
+        build: normalizeBuild(parsed.build),
+        roster: normalizeRoster(parsed.roster),
       };
     }
   } catch {

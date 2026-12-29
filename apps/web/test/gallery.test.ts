@@ -19,7 +19,6 @@ import {
   type GallerySearch,
   gallerySheetPng,
   galleryUrl,
-  groupedBuild,
   headingBlocks,
   groupSheets,
   initialDraft,
@@ -76,7 +75,6 @@ const SHEETS = [
   sheet('killer', nurse(['a_nurse_s_calling']), { description: 'For open maps' }),
   sheet('alone', team('the_trapper', 1)),
 ];
-const full = { ...team('the_nurse'), mode: 'full_squad', killer: (nurse() as { killer: unknown }).killer } as unknown as BuildLoadout;
 const ids = (sheets: readonly { id: string }[]) => sheets.map(({ id }) => id);
 const find = (view: GallerySearch, locale = 'en') => ids(filterSheets(SHEETS, view, locale));
 
@@ -133,16 +131,6 @@ describe('filters and groups', () => {
     expect(parts([])).toEqual([]);
   });
 
-  it('gives a full match a part of its own, last under its Killer', () => {
-    const builds = [sheet('full', full), ...SHEETS];
-    const [first] = groupSheets(builds, 'en');
-    expect(first!.sections.map(({ kind, sheets }) => [kind, ids(sheets)])).toEqual([
-      ['killer', ['killer']],
-      ['survivor', ['versus']],
-      ['full_squad', ['full']],
-    ]);
-  });
-
   it('puts larger teams first and otherwise keeps the order', () => {
     const builds = [sheet('solo', solo('the_nurse')), sheet('four', team('the_nurse', 4)), sheet('one', team('the_nurse', 1)), sheet('four too', team('the_nurse', 4))];
     expect(ids(groupSheets(builds, 'en')[0]!.sections[0]!.sheets)).toEqual(['four', 'four too', 'solo', 'one']);
@@ -189,15 +177,10 @@ const published = (entries: Array<[id: string, build: BuildLoadout, revision: nu
   }) as unknown as WatchGallery;
 
 describe('preparing a gallery', () => {
-  it('offers no full matches, and starts empty', () => {
-    const details = { gallery: null, builds: [watched('a', nurse()), watched('full', full)] };
+  it('starts empty', () => {
+    const details = { gallery: null, builds: [watched('a', nurse())] };
     expect(galleryCandidates(details).map(({ build, state }) => [build.id, state])).toEqual([['a', 'unpublished']]);
     expect(initialDraft(details).sheets).toEqual({});
-    // The earlier copy of a build that has become a full match may stay, but not be updated.
-    const changed = { gallery: published([['full', nurse(), 1]]), builds: [watched('full', full, 2)] };
-    const draft = initialDraft(changed);
-    draft.sheets.full!.update = true;
-    expect(draftContent(draft, galleryCandidates(changed)).sheets).toEqual([{ buildId: 'full', revision: 1, description: 'Text' }]);
   });
 
   it('never publishes a change that nobody chose', () => {
@@ -296,21 +279,19 @@ describe('preparing a gallery', () => {
     }
   });
 
-  it('shows what the choice would publish, in the place of the current build', () => {
+  it('shows what the choice would publish', () => {
     const details = {
-      gallery: published([['same', nurse(), 1], ['moved', solo('the_nurse'), 1], ['full', nurse(), 1]]),
-      builds: [watched('new', nurse()), watched('same', nurse()), watched('moved', solo('the_trapper'), 2), watched('full', full, 2)],
+      gallery: published([['same', nurse(), 1], ['moved', solo('the_nurse'), 1]]),
+      builds: [watched('new', nurse()), watched('same', nurse()), watched('moved', solo('the_trapper'), 2)],
     };
     const shown = (isPublished: boolean, update: boolean) =>
       galleryCandidates({ ...details, gallery: { ...details.gallery, isPublished } }).map((candidate) =>
         shownCopy(candidate, update) === candidate.build ? 'build' : 'copy',
       );
-    expect(shown(true, false)).toEqual(['build', 'copy', 'copy', 'copy']);
-    expect(shown(true, true)).toEqual(['build', 'copy', 'build', 'copy']);
+    expect(shown(true, false)).toEqual(['build', 'copy', 'copy']);
+    expect(shown(true, true)).toEqual(['build', 'copy', 'build']);
     // Copies of a withdrawn gallery are not checked again, so an equal build knows better.
-    expect(shown(false, false)).toEqual(['build', 'build', 'copy', 'copy']);
-    // A build that cannot be taken stands where its copy belongs.
-    expect(galleryCandidates(details).map(groupedBuild)).toEqual([nurse(), nurse(), solo('the_trapper'), nurse()]);
+    expect(shown(false, false)).toEqual(['build', 'build', 'copy']);
   });
 
   it('filters the chosen builds, and those that need attention', () => {

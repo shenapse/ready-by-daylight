@@ -341,7 +341,6 @@
   }
 
   .gallery-sheets-survivor,
-  .gallery-sheets-full_squad,
   .gallery-sheets-alone {
     --sheet-width: calc(var(--survivor-row) + var(--sheet-frame));
     --card-max: var(--survivor-card-max);

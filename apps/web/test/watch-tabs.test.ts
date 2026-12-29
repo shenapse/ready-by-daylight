@@ -113,7 +113,7 @@ describe('the rules that explain a result', () => {
 describe('a candidate for the gallery', () => {
   const build = watched('Now', solo('the_trapper'));
   const published = { ...build, ...invalid, buildId: 'Now', title: 'Before', build: solo('the_nurse'), description: null } as unknown as WatchGallerySheet;
-  const candidate: GalleryCandidate = { build, published, state: 'changed', defaultRevision: 1, canTakeCurrent: true, isLive: true };
+  const candidate: GalleryCandidate = { build, published, state: 'changed', defaultRevision: 1, isLive: true };
   const render = (update: boolean, description = '', of = candidate) =>
     page(
       createElement(GalleryCandidateCard, {

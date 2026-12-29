@@ -13,7 +13,7 @@ A watchlist follows one ruleset or one temporary event, always at its latest pub
 
 Builds are checked against what the public sees of the rules, so results and notifications never contain private group names. [What a Build Check Covers](/concepts/build-validation/) explains how a build is judged.
 
-Killer and Survivor builds are separate entries. A Survivor build holds one to four players and may name the opposing Killer. Without one, it is checked against the common rules only. Full matches that hold both sides cannot be created any more. Those saved earlier are still checked.
+Killer and Survivor builds are separate entries. A Survivor build holds one to four players and may name the opposing Killer. Without one, it is checked against the common rules only. One build cannot hold both sides.
 
 A watchlist is either personal or owned by an organization.
 

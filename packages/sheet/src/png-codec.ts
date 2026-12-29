@@ -403,12 +403,6 @@ function isValidBuildLoadout(value: unknown): value is BuildLoadout {
       return isValidKillerSlot(value.killer);
     case 'solo_survivor':
       return isOptionalNullableString(value.againstKillerSlug) && isValidSurvivorSlot(value.survivor);
-    case 'full_squad':
-      return (
-        isValidKillerSlot(value.killer) &&
-        Array.isArray(value.survivors) &&
-        value.survivors.every((s) => isValidSurvivorSlot(s))
-      );
     case 'survivor_squad':
       return (
         isOptionalNullableString(value.againstKillerSlug) &&

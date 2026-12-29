@@ -12,7 +12,7 @@ This guide covers what is published and how it behaves afterwards. The **Gallery
 - **One gallery per watchlist.** Its URL belongs to the watchlist.
 - **Rulesets only.** Listed and unlisted rulesets are supported. A watchlist for a temporary event has no gallery.
 - **Owners and managers publish.** That is the owner of a personal watchlist, or an owner or admin of the organization. Editors can see the tab but cannot preview, publish or withdraw. See [Roles and permissions](/guides/build-watch/#roles-and-permissions).
-- **One sheet per build.** You can publish Killer builds and Survivor builds. Full matches saved in the past cannot be published, and RBD does not split them into sheets.
+- **One sheet per build.** You can publish Killer builds and Survivor builds.
 
 A Survivor build without an opposing Killer is labelled **Common rules only**, because restrictions for specific Killers have not been checked. [What a Build Check Covers](/concepts/build-validation/) explains the difference, and how one Survivor is checked as a member of a team or as a whole team.
 
@@ -53,8 +53,6 @@ What you reviewed is what gets published. Publication is refused, and the previe
 - Another manager published or withdrew the gallery meanwhile.
 
 Check the current state and open the preview again. Your own withdrawal keeps your unpublished changes in the form.
-
-If a sync turns a published build into a full match, its earlier copy can stay, but the current build cannot be published.
 
 ## When the rules change
 
