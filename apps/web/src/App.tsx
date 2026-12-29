@@ -241,10 +241,14 @@ function AppShell(): React.JSX.Element {
             <LogoMark className="h-8 w-8 shrink-0" />
             {/* Only where the name fits beside the controls: `sm` adds the game language, `lg` the navigation. */}
             <div className={`hidden min-w-0 min-[34rem]:max-sm:block md:block ${wordmarkBesideNav}`}>
-              <LogoWordmark className="h-[18px] w-auto text-white" />
-              <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
-                {inAuthoring ? t('nav.authoring') : t('app.subtitle')}
-              </div>
+              <LogoWordmark
+                className={`w-auto text-white ${inAuthoring ? 'h-[18px]' : 'h-[22px] md:h-6 lg:h-[20px] xl:h-[26px]'}`}
+              />
+              {inAuthoring && (
+                <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
+                  {t('nav.authoring')}
+                </div>
+              )}
             </div>
           </Link>
 
