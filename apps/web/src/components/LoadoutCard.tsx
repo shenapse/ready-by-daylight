@@ -16,6 +16,7 @@ import {
 } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
 import { IconButton } from './IconButton';
+import { SLOT_SURFACE } from './ui';
 import type { SlotSwap, SlotSwapState } from './useSlotSwap';
 
 type SlotKind = BuildSlotRef['slotType'];
@@ -174,7 +175,7 @@ export function SlotButton({
     : hasViolation
       ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50 hover:bg-rose-950/45'
       : content
-        ? 'border-slate-700/80 bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]'
+        ? SLOT_SURFACE
         : 'border-dashed border-slate-700/80 bg-[#0c101b] hover:border-slate-500 hover:bg-[#121828]';
   // An empty icon draws its own outline instead of the box.
   const compactBox = content

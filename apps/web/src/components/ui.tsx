@@ -21,6 +21,17 @@ export const SELECTED_TAB = 'border-sky-500 bg-sky-600/30 text-sky-50';
 /** The selected part of a segmented control, whose parts have no border of their own. */
 export const SELECTED_SEGMENT = 'bg-sky-600/30 text-sky-100 ring-1 ring-sky-500/50';
 
+/** A slot that holds something, and whatever else is chosen like one. */
+export const SLOT_SURFACE = 'border-slate-700/80 bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]';
+
+export const FOCUS_OUTLINE = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400';
+
+/** Fills a bordered tile with a color that is data, faint enough for light text on it. */
+export const tintedTile = (color: string): React.CSSProperties => ({
+  backgroundColor: `color-mix(in srgb, ${color} 25%, transparent)`,
+  borderColor: `color-mix(in srgb, ${color} 60%, transparent)`,
+});
+
 const TONES = {
   primary: 'border-sky-700 bg-sky-700 text-white hover:bg-sky-600',
   info: 'border-sky-500/50 bg-sky-950/40 text-sky-200 hover:bg-sky-900/50',

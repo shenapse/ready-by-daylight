@@ -22,12 +22,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { ContextBar } from '../components/ContextBar';
+import { ContextChip } from '../components/ContextChip';
 import { useConfirm } from '../components/ConfirmDialog';
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
 import { DropOverlay } from '../components/DropOverlay';
 import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
-import { EntityIcon } from '../components/EntityIcon';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { LoadoutCard } from '../components/LoadoutCard';
 import { OpponentPicker } from '../components/OpponentPicker';
@@ -497,6 +497,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     onBuild: setBuild,
     violations: validation.violations,
     gameLocale,
+    ruleset: activeRuleset,
   });
 
   const { swap, step, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
@@ -965,37 +966,16 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           </select>
         )}
 
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
-          aria-label={`${killerLabel}: ${killerName}`}
+        <ContextChip
+          subject={opponent ? { kind: 'killer', slug: opponent.slug } : { kind: 'none' }}
+          name={killerName}
+          label={`${killerLabel}: ${killerName}`}
           title={`${killerLabel}: ${killerName}`}
-          className={`inline-flex shrink-0 items-center gap-2 rounded-xl border p-1 text-sm transition sm:max-w-60 sm:pr-3 ${
-            killerViolations.length > 0
-              ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50'
-              : 'border-slate-700/90 bg-[#0b0f19] hover:border-slate-500'
-          }`}
-        >
-          {opponent ? (
-            <EntityIcon
-              category="killer"
-              slug={opponent.slug}
-              role="killer"
-              label={opponent.name}
-              alt=""
-              className="h-7 w-7 rounded-md"
-            />
-          ) : (
-            <Skull className="h-7 w-7 p-1 text-slate-500" aria-hidden="true" />
-          )}
-          <span
-            className={`hidden truncate font-semibold sm:block ${opponent ? 'text-slate-100' : 'text-slate-400'}`}
-          >
-            {facesKiller && opponent && <span className="font-medium text-slate-400">vs </span>}
-            {killerName}
-          </span>
-        </button>
+          prefix={facesKiller && opponent ? 'vs' : undefined}
+          tone={killerViolations.length > 0 ? 'violation' : 'plain'}
+          constrained
+          onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+        />
 
         {React.createElement(
           hasViolations ? 'button' : 'div',
