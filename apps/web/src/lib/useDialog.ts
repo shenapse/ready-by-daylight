@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import { useBackCloses } from './dialogHistory';
+import { isTouchDevice } from './onScreenKeyboard';
 
 /** Open dialogs, the topmost last: only that one listens to the keyboard. */
 const open: RefObject<HTMLElement | null>[] = [];
@@ -36,7 +37,7 @@ export function useDialog(
     const panel = panelRef.current;
     // On touch devices, focusing a field would open the keyboard over the dialog.
     const field =
-      initialFocus && !window.matchMedia('(pointer: coarse)').matches
+      initialFocus && !isTouchDevice()
         ? panel?.querySelector<HTMLElement>(initialFocus)
         : null;
     (field ?? panel)?.focus();

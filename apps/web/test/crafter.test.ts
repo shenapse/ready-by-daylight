@@ -28,6 +28,7 @@ import {
   isPlayerEmpty,
   listLoadoutSlots,
   parseSlotKey,
+  hasOtherEmptySlot,
   pickEntity,
   setPlayerLabel,
   setSlot,
@@ -242,6 +243,14 @@ describe('picking entities', () => {
     state = pickEntity(state.build, state.activeSlot, 'sprint_burst');
     expect(getSlotSlug(state.build, perk(1))).toBe('sprint_burst');
     expect(state.activeSlot).toEqual(perk(1));
+  });
+
+  it('knows when the active slot is the last one of its kind to fill', () => {
+    expect(hasOtherEmptySlot(squad(['dead_hard', 'lithe']), perk(2))).toBe(true);
+    expect(hasOtherEmptySlot(squad(['dead_hard', 'lithe', 'resilience']), perk(3))).toBe(false);
+    // Other kinds of slots don't count.
+    expect(hasOtherEmptySlot(squad([...PERKS]), perk(0))).toBe(false);
+    expect(hasOtherEmptySlot(squad(), survivorSlot(0, 'item'))).toBe(false);
   });
 
   it('unequips an entity the player already has and refills its slot next', () => {
