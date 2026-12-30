@@ -1,5 +1,5 @@
 import { resolveLocalizedText, type GameLocaleCode } from '@rbd/catalog';
-import type { PublicRulesetListItem, RulesetEffectiveStatus } from './types';
+import type { PublicOrgFilterItem, PublicRulesetListItem, RulesetEffectiveStatus } from './types';
 
 export interface RulesetFilterOptions {
   status: RulesetEffectiveStatus;
@@ -51,6 +51,11 @@ export function countRulesetsByStatus(
     else active += 1;
   }
   return { active, archived };
+}
+
+/** Those with an active ruleset first, otherwise in the order given. */
+export function orderPublicOrgs(orgs: readonly PublicOrgFilterItem[]): PublicOrgFilterItem[] {
+  return [...orgs.filter((org) => org.activeCount > 0), ...orgs.filter((org) => org.activeCount === 0)];
 }
 
 export function parseRulesetParam(
