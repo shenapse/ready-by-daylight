@@ -48,6 +48,7 @@ import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
 import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { buttonClass, Loading, Panel, SELECTED_TAB } from '../components/ui';
 import { ProjectListItem } from './WorkspacePage';
 import { useI18n } from '../i18n';
@@ -1533,22 +1534,15 @@ export function OrganizerPage(): React.JSX.Element {
                       </button>
 
                       {visRulesetSlug && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const origin =
-                              typeof window !== 'undefined' ? window.location.origin : '';
-                            const url = `${origin}/rules/${encodeURIComponent(orgDetails.org.slug)}/${encodeURIComponent(visRulesetSlug)}`;
-                            void navigator.clipboard
-                              .writeText(url)
-                              .then(() => showToast(t('explorer.share.copied'), 'success'))
-                              .catch(() => showToast(url, 'info'));
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:border-slate-500"
-                        >
-                          <Link2 className="h-3.5 w-3.5" />
-                          <span>{t('explorer.share.copyLink')}</span>
-                        </button>
+                        <>
+                          {(['rules', 'craft'] as const).map((destination) => (
+                            <ShareLinkButton
+                              key={destination}
+                              target={{ kind: 'public', orgSlug: orgDetails.org.slug, rulesetSlug: visRulesetSlug }}
+                              destination={destination}
+                            />
+                          ))}
+                        </>
                       )}
                     </div>
                   </div>

@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { ApiClientError, hotfixToResolve, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
+import { shareUrl } from '../lib/shareLinks';
 import type { HotfixResolution, ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useUnsavedInput } from '../lib/useUnsavedInput';
@@ -139,7 +140,7 @@ export function ProjectPublishPanel({
         onProject(result.project);
         if (result.event) {
           onTarget({ kind: 'event', eventId: result.event.id });
-          const url = `${window.location.origin}/e/${encodeURIComponent(result.event.id)}`;
+          const url = shareUrl(window.location.origin, { kind: 'event', eventId: result.event.id }, 'rules');
           if (target.kind === 'new_event') void navigator.clipboard?.writeText(url).catch(() => undefined);
           showToast(t(target.kind === 'new_event' ? 'events.manager.created' : 'events.manager.updated', { rev: result.event.revision }), 'success');
         } else if (result.version) {

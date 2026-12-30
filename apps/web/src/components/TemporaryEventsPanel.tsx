@@ -22,6 +22,7 @@ import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
 import { PublicationReviewDialog } from './PublicationReview';
+import { shareUrl } from '../lib/shareLinks';
 import type { EphemeralEventItem, EphemeralEventLimits, HotfixResolution } from '../lib/types';
 import { HotfixResolutionChoice } from './Hotfix';
 import { TemporaryEventCard } from './TemporaryEventCard';
@@ -115,8 +116,8 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       setStagedFileName('');
       await loadEvents();
       if (typeof window !== 'undefined') {
-        const shareUrl = `${window.location.origin}/e/${encodeURIComponent(res.event.id)}`;
-        void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+        const url = shareUrl(window.location.origin, { kind: 'event', eventId: res.event.id }, 'rules');
+        void navigator.clipboard.writeText(url).catch(() => undefined);
       }
     } catch (err) {
       const review = reviewToAcknowledge(err);
