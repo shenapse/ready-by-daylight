@@ -25,7 +25,7 @@ Every write stores an immutable snapshot. A project points to at most four of th
 | The one before (`previousGood`) | To compare with or go back to. |
 | Baseline (`baseline`) | Optional, chosen by a person: a version without errors, the published version or an event. |
 
-The published version belongs to the ruleset or event, not to the project. The page shows whether the project has unpublished changes, and whether something else was published since the draft started.
+The published version belongs to the ruleset or event, not to the project. The page shows whether the project has unpublished changes, or only changed files that would publish the same content (`onlyFilesChanged`, [what counts](github-app-sync.md#changes-without-effect)), and whether something else was published since the draft started.
 
 Files with errors are stored and shown with their diagnostics, and the last version without errors stays available. Publishing by hand is refused until the **newest** files are valid (`409 source_invalid`); an older version is never published in their place.
 

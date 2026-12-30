@@ -17,11 +17,12 @@ import type { LocalizedText } from '@rbd/catalog';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
-import { auditStatement, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
+import { auditStatement, ephemeralEffectiveStatus, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
 import { requireEligible, requireOrgWriteEligible } from '../eligibility.js';
 import {
   compileAndPackEphemeral,
   createEvent,
+  effectiveEphemeralVisibility,
   ephemeralLimits,
   loadEphemeralCompiled,
   loadEphemeralSourceZip,
@@ -49,6 +50,7 @@ import {
   loadSnapshotFiles,
   loadStoredZip,
   maxProjectBytes,
+  onlyFilesDiffer,
   pointBaseline,
   PROJECT_LIMITS,
   type ProjectAccess,
@@ -170,6 +172,7 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
       : db.prepare('SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY created_at DESC')
           .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
   ]);
+  const onlyFilesChanged = fileOnlyChanges(c, project, source);
   return {
     ...projectBaseJson(project, org && role && { org, role }, now),
     /** The newest files, which may have errors. */
@@ -184,14 +187,50 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
     published: live && {
       version: versionJson(live),
       hasUnpublishedChanges: source !== null && source.content_hash !== live.source_hash,
+      /** The unpublished changes make no difference to the rules or to what players see. */
+      onlyFilesChanged: await onlyFilesChanged(
+        live.source_hash,
+        () => loadSourceZip(c.env.STORAGE, live),
+        () => publishedVisibility(c, project),
+      ),
       /** Something else became live after the draft started from (or was published as) its base. */
       behindLive: project.base_version_id !== live.id,
     },
-    events: events.map((event) => ({
+    events: await Promise.all(events.map(async (event) => ({
       ...ephemeralEventAdminJson(event, now),
       nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
       hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
-    })),
+      onlyFilesChanged:
+        ephemeralEffectiveStatus(event, now) === 'active' &&
+        (await onlyFilesChanged(
+          event.source_hash,
+          () => loadEphemeralSourceZip(c.env.STORAGE, event),
+          async () => effectiveEphemeralVisibility(event),
+        )),
+    }))),
+  };
+}
+
+/**
+ * Compares the newest files with published ones, compiling only when they differ. `false` also when
+ * that cannot be told: the changes are then shown as ordinary ones.
+ */
+function fileOnlyChanges(c: ServiceContext, project: ProjectRow, source: SnapshotRow | null) {
+  let compiled: ReturnType<typeof compileSnapshot> | undefined;
+  return async (
+    publishedHash: string,
+    loadPublished: () => Promise<Uint8Array<ArrayBuffer>>,
+    loadVisibility: () => Promise<VisibilityPolicy | null>,
+  ): Promise<boolean> => {
+    if (!source || source.valid !== 1 || source.content_hash === publishedHash) return false;
+    try {
+      compiled ??= compileSnapshot(c, project, source);
+      const [{ ruleset }, zip, visibility] = await Promise.all([compiled, loadPublished(), loadVisibility()]);
+      return ruleset !== null && visibility !== null && onlyFilesDiffer(project, zip, ruleset, visibility);
+    } catch (error) {
+      console.error('Could not compare a project with its published files', project.id, error);
+      return false;
+    }
   };
 }
 

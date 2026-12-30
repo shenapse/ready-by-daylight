@@ -50,7 +50,7 @@ For teams that keep their ruleset in Git, connect a repository through Ready by 
 - **Sync modes:** `push` (syncs on every push to the tracked branch) or `manual` (only when you click **Sync now**). **Sync now** updates the project draft and never publishes.
 - **Publish modes:**
   - `manual` (default, and the only mode for personal projects): syncs update the draft; a human publishes on the web.
-  - `push` (organizations only, requires sync mode `push`): automatically publishes each synced push.
+  - `push` (organizations only, requires sync mode `push`): automatically publishes each synced push. Changes without any effect on the rules or on what players see, such as plain YAML comments, are synced but not published.
   - `release` (organizations only): publishes each non-draft, non-prerelease GitHub Release from its own commit without touching newer draft commits.
 - **Safety gate:** Automatic publications that **newly allow** content, **relax** a restriction, or conflict with a live hotfix pause as `awaiting_approval` until an organization owner or manager reviews and approves them on the GitHub tab.
 - **Returning to Ready by Daylight:** Pausing or deleting a link does not unlock web editing. Use **Return to Ready by Daylight** explicitly to switch management back; files remain at the last synced state.

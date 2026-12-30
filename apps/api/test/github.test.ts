@@ -795,6 +795,50 @@ describe('sync processing', () => {
     expect(versions()).toHaveLength(1);
   });
 
+  it('syncs but does not publish changes without effect, and keeps a live hotfix', async () => {
+    const { owner } = await linkedOrg();
+    const commented = (version: string, note: string, options: Parameters<typeof bundle>[1] = {}): BalancingFileMap => {
+      const files: BalancingFileMap = bundle(version, options);
+      return { ...files, 'manifest.yaml': `# ${note}\n${files['manifest.yaml']}` };
+    };
+    const project = async () => (await owner.get(`/api/projects/${projectId()}`)).project;
+    const { revision } = await project();
+
+    await deliver('push', push(github.commit(repository(commented('v1.0.0', 'first')))));
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'unchanged', error_code: 'content_unchanged', version_tag: 'v1.0.0' });
+    expect(versions()).toHaveLength(1);
+    // The project has the new files nevertheless.
+    expect(await project()).toMatchObject({
+      revision: revision + 1,
+      published: { hasUnpublishedChanges: true, onlyFilesChanged: true, behindLive: false },
+    });
+
+    // A changelog text is read by players, so it is published, under a tag of its own.
+    const files = commented('v1.0.0', 'first');
+    const changelog = Object.keys(files).find((path) => path.startsWith('changelog/'))!;
+    const reworded = { ...files, [changelog]: `${files[changelog]}\n- Reworded.\n` };
+    await deliver('push', push(github.commit(repository(reworded)), [`balancing/${changelog}`]));
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'published' });
+    expect(versions()).toHaveLength(2);
+    expect((await project()).published).toMatchObject({ hasUnpublishedChanges: false, onlyFilesChanged: false });
+
+    // Also on top of such a version, and with a hotfix, which would otherwise ask for a decision.
+    sqlite.prepare("UPDATE ruleset_versions SET hotfix_json = '{}' WHERE version_number = 2").run();
+    const again = { ...reworded, 'manifest.yaml': `# second\n${reworded['manifest.yaml']}` };
+    await deliver('push', push(github.commit(repository(again))));
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'unchanged', error_code: 'content_unchanged' });
+    expect(versions()).toHaveLength(2);
+    sqlite.prepare('UPDATE ruleset_versions SET hotfix_json = NULL').run();
+
+    // The next real change goes live as usual.
+    await deliver('push', push(github.commit(repository(commented('v1.1.0', 'third', { banned: ['lithe', 'dead_hard'] })))));
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'published', version_tag: 'v1.1.0' });
+  });
+
   it('collapses bursts and out-of-order deliveries into the branch head', async () => {
     await linkedOrg();
     const older = github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })));

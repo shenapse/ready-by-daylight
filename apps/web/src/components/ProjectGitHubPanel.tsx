@@ -913,6 +913,9 @@ function RunHistory({
             </span>
             <span className="text-xs text-slate-400">{new Date(run.createdAt).toLocaleString()}</span>
           </button>
+          {run.errorCode === 'content_unchanged' && (
+            <p className="mt-1 text-xs text-slate-400">{t('organizer.github.contentUnchanged')}</p>
+          )}
           {run.errorCode && run.status !== 'unchanged' && (
             <p className="mt-1 text-xs text-rose-300">
               <span className="font-mono">{run.errorCode}</span>
