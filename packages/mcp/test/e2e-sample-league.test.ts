@@ -430,6 +430,7 @@ describe('updating the league for a new season', () => {
   let season: Promise<Session> | undefined;
   const nextSeason = () => (season ??= buildNextSeason());
 
+  // The first test also waits for all the edits, which take up to five seconds on a busy CI runner.
   it('moves killers between tiers and keeps the rest of every file', async () => {
     const { call, files } = await nextSeason();
     const { ruleset } = await call('workspace_status');
@@ -451,7 +452,7 @@ describe('updating the league for a new season', () => {
     expect(files()['groups/assignment.yaml']).toContain('- [tier-1, tier-2, tier-3, tier-4, tier-5, tier-6]');
     // Neither the slug nor the visibility ever changes over MCP.
     expect(compileRuleset(files()).ruleset).toMatchObject({ slug: 'sample-league', visibility: compileRuleset(league).ruleset!.visibility });
-  });
+  }, 20_000);
 
   it('explains the new rules with the reasons behind them', async () => {
     const { call } = await nextSeason();
