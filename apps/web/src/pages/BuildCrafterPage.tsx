@@ -929,7 +929,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           id={rulesetFieldId}
           value={selectValue}
           label={selectionLabel}
-          leading={[
+          others={[
             ...(pending ? [{ value: 'pending', label: t('crafter.balancing.pending') }] : []),
             { value: 'unrestricted', label: t('crafter.balancing.unrestricted') },
             ...(sandboxLabel ? [{ value: 'sandbox', label: sandboxLabel }] : []),

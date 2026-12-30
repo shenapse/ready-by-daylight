@@ -519,8 +519,10 @@ export function BalancingExplorerPage(): React.JSX.Element {
       <RulesetPicker
         value={sourceKey}
         label={sourceLabel}
-        leading={sandboxLabel ? [{ value: 'sandbox', label: sandboxLabel }] : []}
-        trailing={[{ value: 'demo', label: demoLabel }]}
+        others={[
+          ...(sandboxLabel ? [{ value: 'sandbox', label: sandboxLabel }] : []),
+          { value: 'demo', label: demoLabel },
+        ]}
         recentRulesets={recentRulesets}
         recentEvents={recentEvents}
         onChange={handleSourceChange}
