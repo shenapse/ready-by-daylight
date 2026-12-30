@@ -134,7 +134,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
   /** `/rules` alone names no ruleset, so the page picks one, until the person picks the demo. */
   const picksFirst = useRef(true);
   const loadPublic = useCallback(
-    async (orgSlug: string, rulesetSlug: string, versionTag?: string) => {
+    async (orgSlug: string, rulesetSlug: string, versionTag?: string, isOwnPick = false) => {
       const own = ++sequence.current;
       setLoading(true);
       setExpiredEventNotice(false);
@@ -143,6 +143,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
         const detail = await getPublicRuleset(orgSlug, rulesetSlug, versionTag);
         if (own !== sequence.current) return;
         setPublicDetail(detail);
+        // Recent are the rulesets that the person opened, not the one that the page picked.
+        if (isOwnPick) return;
         setRecentRulesets(
           recordRecentRuleset({
             orgSlug: detail.org.slug,
@@ -282,7 +284,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         publicRulesets[0]!;
       const nextKey = `public:${firstActive.org.slug}/${firstActive.slug}`;
       setSourceKey(nextKey);
-      void loadPublic(firstActive.org.slug, firstActive.slug);
+      void loadPublic(firstActive.org.slug, firstActive.slug, undefined, true);
     }
   }, [routeOrgSlug, routeRulesetSlug, routeEventId, isPreview, publicRulesets, sandbox.active, sourceKey, loadPublic]);
 
