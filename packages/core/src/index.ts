@@ -20,6 +20,7 @@ export * from './effective-export.js';
 export { compiledPoolMapList } from './map-list.js';
 export * from './mutator.js';
 export * from './parser.js';
+export * from './public-content.js';
 export * from './paths.js';
 export { type FileRepair, repairFile, REPAIRABLE_CODES } from './repair.js';
 export * from './scaffold.js';
