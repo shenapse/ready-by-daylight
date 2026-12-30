@@ -1,9 +1,23 @@
 import { type BalancingFileMap, mutateManifest, SAFE_SLUG } from '@rbd/core';
 import { slugFromName } from './projects';
 
-/** `blank` is the server's starter ruleset, or the live version of an organization's ruleset. */
-export type StarterTemplate = 'blank' | 'sample' | 'zip';
-export const STARTER_TEMPLATES: readonly StarterTemplate[] = ['blank', 'sample', 'zip'];
+/** `live` is the published version of the ruleset with the project's slug, `published` any other ruleset. */
+export type StarterTemplate = 'live' | 'empty' | 'published' | 'sample' | 'zip';
+
+/** The ways to start a project. Only one that belongs to a published ruleset can continue from it. */
+export const starterTemplates = (isLive: boolean): readonly StarterTemplate[] => [
+  ...(isLive ? (['live'] as const) : []),
+  'empty',
+  'published',
+  'sample',
+  'zip',
+];
+
+/** The choice in force: the first one until somebody chooses, and again when the slug rules theirs out. */
+export function effectiveTemplate(chosen: StarterTemplate | null, isLive: boolean): StarterTemplate {
+  const templates = starterTemplates(isLive);
+  return chosen !== null && templates.includes(chosen) ? chosen : templates[0]!;
+}
 
 /**
  * The sample league under the project's own name and slug. What is true of the public example only stays

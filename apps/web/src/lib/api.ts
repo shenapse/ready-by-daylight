@@ -544,12 +544,17 @@ const projectOf = async (response: Promise<{ project: ProjectDetail }>): Promise
 
 export const listProjects = (): Promise<ProjectListResponse> => requestJson('/api/projects');
 
+/** No rules, the live version of the ruleset with the project's slug, or another published ruleset. */
+export type ProjectBase = 'empty' | 'live' | { orgSlug: string; rulesetSlug: string };
+
 export const createProject = (payload: {
   /** Leave out for a personal project. */
   orgSlug?: string;
   name: string;
   slug?: string;
+  /** At most one of these. Without either: the live version if there is one, otherwise no rules. */
   files?: BalancingFileMap;
+  base?: ProjectBase;
 }): Promise<ProjectDetail> => projectOf(send('/api/projects', 'POST', payload));
 
 export const getProject = (projectId: string): Promise<ProjectDetail> =>

@@ -5,18 +5,23 @@ import { useI18n } from '../i18n';
 import { useApp } from '../lib/context';
 import { useBackCloses } from '../lib/dialogHistory';
 import type { RecentEventEntry, RecentRulesetEntry } from '../lib/recentRulesets';
-import { countRulesetsByStatus, filterPublicRulesets } from '../lib/rulesetFilter';
-import type { RulesetEffectiveStatus } from '../lib/types';
+import { countRulesetsByStatus, filterPublicRulesets, parseRulesetParam } from '../lib/rulesetFilter';
+import type { PublicRulesetListItem, RulesetEffectiveStatus } from '../lib/types';
 import { SearchInput } from './SearchInput';
 import { SELECTED_SEGMENT } from './ui';
 
 export interface RulesetPickerOption {
   value: string;
   label: string;
+  /** Why it cannot be chosen. */
+  disabledReason?: string;
 }
 
 export const publicRulesetValue = (orgSlug: string, rulesetSlug: string): string =>
   `public:${orgSlug}/${rulesetSlug}`;
+/** The ruleset behind a value of {@link publicRulesetValue}. */
+export const rulesetOfValue = (value: string): { orgSlug: string; rulesetSlug: string } | null =>
+  value.startsWith('public:') ? parseRulesetParam(value.slice('public:'.length)) : null;
 export const eventRulesetValue = (eventId: string): string => `event:${eventId}`;
 
 export interface RulesetPickerProps {
@@ -26,6 +31,9 @@ export interface RulesetPickerProps {
   label: string;
   /** Choices that are no published ruleset, before and after the lists. */
   leading?: readonly RulesetPickerOption[];
+  leadingHeading?: string;
+  /** Why a listed ruleset cannot be chosen here, if so. */
+  disabledReasonOf?: (ruleset: PublicRulesetListItem) => string | undefined;
   trailing?: readonly RulesetPickerOption[];
   recentRulesets: readonly RecentRulesetEntry[];
   recentEvents: readonly RecentEventEntry[];
@@ -44,6 +52,8 @@ export function RulesetPicker({
   value,
   label,
   leading = [],
+  leadingHeading,
+  disabledReasonOf,
   trailing = [],
   recentRulesets,
   recentEvents,
@@ -98,15 +108,19 @@ export function RulesetPicker({
 
   const groups: { key: string; heading?: string; options: RulesetPickerOption[] }[] = useMemo(() => {
     const listedValues = new Set(listed.map((rs) => publicRulesetValue(rs.org.slug, rs.slug)));
+    const leadingValues = new Set(leading.map((option) => option.value));
     return [
-      { key: 'leading', options: leading.filter((option) => matches(option.label)) },
+      { key: 'leading', heading: leadingHeading, options: leading.filter((option) => matches(option.label)) },
       {
         key: 'listed',
         heading: t(status === 'active' ? 'explorer.filter.groupActive' : 'explorer.filter.groupArchived'),
-        options: listed.map((rs) => ({
-          value: publicRulesetValue(rs.org.slug, rs.slug),
-          label: `${rs.org.name} — ${resolveLocalizedText(rs.name, gameLocale) || rs.slug} (${rs.latestVersionTag})`,
-        })),
+        options: listed
+          .map((rs) => ({
+            value: publicRulesetValue(rs.org.slug, rs.slug),
+            label: `${rs.org.name} — ${resolveLocalizedText(rs.name, gameLocale) || rs.slug} (${rs.latestVersionTag})`,
+            disabledReason: disabledReasonOf?.(rs),
+          }))
+          .filter((option) => !leadingValues.has(option.value)),
       },
       {
         key: 'recent',
@@ -131,7 +145,7 @@ export function RulesetPicker({
       },
       { key: 'trailing', options: trailing.filter((option) => matches(option.label)) },
     ].filter((group) => group.options.length > 0);
-  }, [leading, trailing, listed, recentRulesets, recentEvents, status, query, gameLocale, t]);
+  }, [leading, leadingHeading, disabledReasonOf, trailing, listed, recentRulesets, recentEvents, status, query, gameLocale, t]);
 
   const choose = (next: string) => {
     setOpen(false);
@@ -243,12 +257,23 @@ export function RulesetPicker({
                         <button
                           type="button"
                           aria-current={selected || undefined}
-                          onClick={() => choose(option.value)}
-                          className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition hover:bg-slate-800/70 ${
-                            selected ? 'bg-sky-600/20 font-semibold text-sky-50' : 'text-slate-200'
+                          // Still focusable, so that everybody can read the reason.
+                          aria-disabled={option.disabledReason !== undefined || undefined}
+                          onClick={() => {
+                            if (option.disabledReason === undefined) choose(option.value);
+                          }}
+                          className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition ${
+                            option.disabledReason !== undefined
+                              ? 'cursor-not-allowed text-slate-400'
+                              : `hover:bg-slate-800/70 ${selected ? 'bg-sky-600/20 font-semibold text-sky-50' : 'text-slate-200'}`
                           }`}
                         >
-                          <span className="wrap-anywhere min-w-0 flex-1">{option.label}</span>
+                          <span className="wrap-anywhere min-w-0 flex-1">
+                            {option.label}
+                            {option.disabledReason !== undefined && (
+                              <span className="block text-xs font-normal text-slate-400">{option.disabledReason}</span>
+                            )}
+                          </span>
                           {selected && <Check className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />}
                         </button>
                       </li>
