@@ -34,6 +34,7 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { initialGitHubSource, sourcePayload, sourceRepository } from '../lib/githubSource';
 import { canContinueAutoPublish, sourceConfirmation } from '../lib/projects';
 import type {
   AutoPublishDecision,
@@ -52,6 +53,7 @@ import { useAction } from '../lib/useAction';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
+import { GitHubAccessBar, GitHubSourceFields } from './GitHubSourceFields';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
 import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel } from './ui';
@@ -416,11 +418,7 @@ function ConnectSection({
   const { busy, run } = useAction();
   const { link, grant } = status;
   const repositories = grant?.repositories ?? [];
-  const keyOf = (repo: { installationId: number; repositoryId: number }) => `${repo.installationId}:${repo.repositoryId}`;
-  const initial = repositories.find((repo) => link && keyOf(repo) === keyOf(link)) ?? repositories[0];
-  const [repoKey, setRepoKey] = useState(initial ? keyOf(initial) : '');
-  const [branch, setBranch] = useState(link?.branch ?? initial?.defaultBranch ?? 'main');
-  const [directory, setDirectory] = useState(link?.directory ?? '');
+  const [source, setSource] = useState(() => initialGitHubSource(repositories, link));
   const [modes, setModes] = useState<{ syncMode: GitHubSyncMode; publishMode: GitHubPublishMode }>({
     syncMode: link?.syncMode ?? 'push',
     // Never taken over from the current link: `AutoPublishStep` asks about that.
@@ -431,7 +429,7 @@ function ConnectSection({
   const [prepared, setPrepared] = useState<GitHubCandidateResponse | null>(null);
   const [errors, setErrors] = useState<GitHubCandidateResponse['diagnostics']>([]);
   const [confirmed, setConfirmed] = useState(false);
-  const repository = repositories.find((repo) => keyOf(repo) === repoKey) ?? initial;
+  const repository = sourceRepository(repositories, source);
   const switching = project.management === 'rbd';
 
   const reset = () => {
@@ -449,14 +447,7 @@ function ConnectSection({
     void run(
       'prepare',
       async () =>
-        setPrepared(
-          await prepareGitHubSource(project.id, {
-            installationId: repository.installationId,
-            repositoryId: repository.repositoryId,
-            branch: branch.trim(),
-            directory: directory.trim(),
-          }),
-        ),
+        setPrepared(await prepareGitHubSource(project.id, sourcePayload(repository, source))),
       {
         onError: (error) => {
           if (error instanceof ApiClientError) setErrors(error.details?.diagnostics ?? []);
@@ -489,82 +480,18 @@ function ConnectSection({
       icon={ExternalLink}
       description={t('organizer.github.permissionsNote')}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        {allowed ? (
-          <a href={githubConnectUrl(project.id)} className={buttonClass('info')}>
-            <ExternalLink className="h-3.5 w-3.5" />
-            {t(grant ? 'organizer.github.reauthorize' : 'organizer.github.authorize')}
-          </a>
-        ) : (
-          <Button tone="info" icon={ExternalLink} disabled>
-            {t('organizer.github.authorize')}
-          </Button>
-        )}
-        {status.canInstall && allowed && (
-          <a href={githubConnectUrl(project.id, true)} className={buttonClass()}>
-            {t('organizer.github.install')}
-          </a>
-        )}
-        {grant && (
-          <span className="text-xs text-slate-400">
-            {t('organizer.github.grantInfo', {
-              login: grant.githubLogin,
-              count: grant.repositories.length,
-              time: new Date(grant.expiresAt).toLocaleTimeString(),
-            })}
-          </span>
-        )}
-      </div>
-      {grant && repositories.length === 0 && (
-        <p className="text-xs text-amber-200">{t('organizer.github.noRepositories')}</p>
-      )}
+      <GitHubAccessBar access={status} allowed={allowed} connectUrl={(install) => githubConnectUrl(project.id, install)} />
 
       {repository && (
         <form onSubmit={prepare} className="grid gap-2.5 md:grid-cols-3">
-          <label className="space-y-1 text-xs text-slate-400">
-            <span>{t('organizer.github.field.repository')}</span>
-            <select
-              value={keyOf(repository)}
-              onChange={(e) => {
-                setRepoKey(e.target.value);
-                const next = repositories.find((repo) => keyOf(repo) === e.target.value);
-                if (next) setBranch(next.defaultBranch);
-                reset();
-              }}
-              className={inputClass}
-            >
-              {repositories.map((repo) => (
-                <option key={keyOf(repo)} value={keyOf(repo)}>
-                  {repo.fullName}
-                  {repo.private ? ` (${t('organizer.github.private')})` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs text-slate-400">
-            <span>{t('organizer.github.field.branch')}</span>
-            <input
-              required
-              value={branch}
-              onChange={(e) => {
-                setBranch(e.target.value);
-                reset();
-              }}
-              className={`font-mono ${inputClass}`}
-            />
-          </label>
-          <label className="space-y-1 text-xs text-slate-400">
-            <span>{t('organizer.github.field.directory')}</span>
-            <input
-              value={directory}
-              onChange={(e) => {
-                setDirectory(e.target.value);
-                reset();
-              }}
-              placeholder={t('organizer.github.field.directoryPlaceholder')}
-              className={`font-mono ${inputClass}`}
-            />
-          </label>
+          <GitHubSourceFields
+            repositories={repositories}
+            source={source}
+            onChange={(next) => {
+              setSource(next);
+              reset();
+            }}
+          />
           <div className="md:col-span-3">
             <Button type="submit" tone="info" icon={RefreshCw} busy={busy === 'prepare'} disabled={busy !== null || !allowed}>
               {t('organizer.github.prepare')}

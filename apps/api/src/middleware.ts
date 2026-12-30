@@ -79,7 +79,7 @@ export async function issueCookie(
   c: AppContext,
   typ: CookieType,
   sub?: string,
-  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'project' | 'ret'> = {},
+  extra: Pick<TokenClaims, 'nonce' | 'purpose' | 'gid' | 'project' | 'scope' | 'orgId' | 'orgSlug' | 'ret'> = {},
 ): Promise<number> {
   const { cookie, ttlSeconds } = TOKENS[typ];
   const iat = Math.floor(c.var.deps.now() / 1000);

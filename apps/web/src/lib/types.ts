@@ -587,9 +587,22 @@ export interface OrgBaseRuleset {
   usableAsBase: boolean;
 }
 
+/** Whether the person may start projects from a GitHub repository for this owner. */
+export interface GitHubCreation {
+  canConnectGitHub: boolean;
+  /** Why not, as the server would refuse it. */
+  gitHubBlocker: {
+    error: string;
+    message: string;
+    eligibility?: Eligibility;
+    representative?: OrgRepresentativeStatus;
+  } | null;
+}
+
 export interface ProjectListResponse {
-  personal: { limit: number; maxBytes: number; projects: ProjectSummary[] };
-  organizations: Array<{
+  github: { configured: boolean; canInstall: boolean };
+  personal: GitHubCreation & { limit: number; maxBytes: number; projects: ProjectSummary[] };
+  organizations: Array<GitHubCreation & {
     slug: string;
     name: string;
     role: OrgRole;
@@ -745,14 +758,18 @@ export interface GitHubGrantRepository {
   private: boolean;
 }
 
-export interface GitHubSyncStatus {
+/** What the person can reach on GitHub, for one project or for creating projects. */
+export interface GitHubAccess {
   configured: boolean;
   canInstall: boolean;
   canManage: boolean;
+  grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
+}
+
+export interface GitHubSyncStatus extends GitHubAccess {
   /** Organizations may publish pushes or releases automatically; personal projects never do. */
   canAutoPublish: boolean;
   link: GitHubLink | null;
-  grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
 }
 
 /** A checked repository state. Nothing changes until it is confirmed. */

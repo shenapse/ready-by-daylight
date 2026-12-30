@@ -964,6 +964,12 @@ describe('the ways to start a project', () => {
     // The slug was changed to one that is not published.
     expect(effectiveTemplate('live', false)).toBe('empty');
   });
+
+  it('offers GitHub only where it is set up, and uses it only for those who may', () => {
+    expect(starterTemplates(true, true)).toEqual(['live', 'empty', 'published', 'sample', 'zip', 'github']);
+    expect(effectiveTemplate('github', false, true)).toBe('github');
+    expect(effectiveTemplate('github', false, false)).toBe('empty');
+  });
 });
 
 describe('the sample league as a starter', () => {

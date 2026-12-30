@@ -103,12 +103,15 @@ export function requireProjectSlug(slug: string): void {
 // Access
 // ---------------------------------------------------------------------------
 
-export interface ProjectAccess {
-  project: ProjectRow;
+export interface ProjectOwnerAccess {
   user: UserRow;
   /** Set for organization projects. */
   org: OrgRow | null;
   role: OrgRole | null;
+}
+
+export interface ProjectAccess extends ProjectOwnerAccess {
+  project: ProjectRow;
 }
 
 export const findProject = (db: D1Database, id: string): Promise<ProjectRow | null> =>
@@ -148,33 +151,54 @@ export interface AuthoringOptions {
   publishes?: boolean;
   /** Uses GitHub: MFA for everyone, and in an organization the owner or a manager. */
   github?: boolean;
+  /** Already looked up for this user in this request, for checks of many owners. */
+  ownsSuspendedOrg?: boolean;
 }
 
 /**
- * The guard of every operation that uses the server to author a ruleset. Personal: an active project
- * and the 180-day requirements (MFA for GitHub). Organization: not suspended, and the member's own
- * role requirements.
+ * What authoring asks of a person, whichever project it is or before there is one. Personal: the
+ * 180-day requirements (MFA for GitHub). Organization: not suspended, and the member's own role
+ * requirements.
  */
-export async function requireAuthoring(
+export async function requireOwnerAuthoring(
   c: ServiceContext,
-  { project, user, org, role }: ProjectAccess,
+  { user, org, role }: ProjectOwnerAccess,
   options: AuthoringOptions = {},
 ): Promise<void> {
   if (!org || !role) {
-    // Whatever is done with a GitHub-managed personal project uses GitHub, publishing included.
     await requireEligible(c, user, 'personal_project', {
-      requireMfa: options.github === true || project.management === 'github',
+      requireMfa: options.github === true,
+      ownsSuspendedOrg: options.ownsSuspendedOrg,
     });
-    if (isInactive(project, c.var.deps.now())) {
-      throw new ApiError(409, 'project_inactive', 'This project is inactive; reactivate it first');
-    }
     return;
   }
   requireActiveOrg(org);
   if (options.github && !ORG_MANAGERS.includes(role)) {
     throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
   }
-  await requireOrgWriteEligible(c, { user, org, role }, { publishes: options.publishes || options.github });
+  await requireOrgWriteEligible(
+    c,
+    { user, org, role },
+    { publishes: options.publishes || options.github, ownsSuspendedOrg: options.ownsSuspendedOrg },
+  );
+}
+
+/**
+ * The guard of every operation that uses the server to author a ruleset: `requireOwnerAuthoring`, and
+ * a personal project must be active.
+ */
+export async function requireAuthoring(
+  c: ServiceContext,
+  access: ProjectAccess,
+  options: AuthoringOptions = {},
+): Promise<void> {
+  const { project } = access;
+  if (project.org_id !== null) return requireOwnerAuthoring(c, access, options);
+  // Whatever is done with a GitHub-managed personal project uses GitHub, publishing included.
+  await requireOwnerAuthoring(c, access, { ...options, github: options.github || project.management === 'github' });
+  if (isInactive(project, c.var.deps.now())) {
+    throw new ApiError(409, 'project_inactive', 'This project is inactive; reactivate it first');
+  }
 }
 
 export const githubManaged = () =>
@@ -561,7 +585,8 @@ export function revokeMemberAccessStatements(
     byMember(
       `DELETE FROM mcp_oauth_tokens WHERE grant_id IN (SELECT id FROM mcp_tokens WHERE ${ofOrg} AND user_id = ?2)`,
     ),
-    byMember(`DELETE FROM github_access_grants WHERE ${ofOrg} AND user_id = ?2`),
+    // Also the one for creating projects of the organization.
+    byMember(`DELETE FROM github_access_grants WHERE (${ofOrg} OR org_id = ?1) AND user_id = ?2`),
     byMember(`DELETE FROM github_link_candidates WHERE ${ofOrg} AND user_id = ?2`),
     db
       .prepare(
@@ -606,69 +631,108 @@ export const stillAccessible = ({ project, user }: Pick<ProjectAccess, 'project'
 // Creating and deleting
 // ---------------------------------------------------------------------------
 
+export type ProjectOwner = { kind: 'personal'; user: UserRow } | { kind: 'org'; org: OrgRow };
+
 export interface NewProject extends SnapshotOrigin {
-  owner: { kind: 'personal'; user: UserRow } | { kind: 'org'; org: OrgRow };
+  owner: ProjectOwner;
   slug: string;
   name: string;
   files: BalancingFileMap;
   baseVersionId?: string | null;
+  /** Who manages the files from the start; Ready by Daylight when left out. */
+  management?: ProjectRow['management'];
+  /** Another SQL condition for the commit, with `?` parameters. */
+  guard?: { sql: string; params: unknown[] };
+  /** More statements for the same transaction. Each must be conditional on `committed`. */
+  also?: (projectId: string, committed: OnlyIf) => D1PreparedStatement[];
 }
 
-const RULESET_EXISTS = 'EXISTS (SELECT 1 FROM rulesets r WHERE r.org_id = ?2 AND r.slug = ?3)';
-const UNPUBLISHED_COUNT = `(SELECT COUNT(*) FROM projects p WHERE p.org_id = ?2 AND NOT EXISTS
+const RULESET_EXISTS = 'EXISTS (SELECT 1 FROM rulesets r WHERE r.org_id = ?1 AND r.slug = ?2)';
+const UNPUBLISHED_COUNT = `(SELECT COUNT(*) FROM projects p WHERE p.org_id = ?1 AND NOT EXISTS
   (SELECT 1 FROM rulesets r WHERE r.org_id = p.org_id AND r.slug = p.slug))`;
-const PERSONAL_COUNT = '(SELECT COUNT(*) FROM projects p WHERE p.owner_user_id = ?2)';
+const PERSONAL_COUNT = '(SELECT COUNT(*) FROM projects p WHERE p.owner_user_id = ?1)';
+
+/** The owner's limit as SQL. `params` are ?1 to ?3: the owner, the slug and the limit. */
+function projectRoom(owner: ProjectOwner, slug: string) {
+  return owner.kind === 'personal'
+    ? {
+        column: 'owner_user_id',
+        max: PROJECT_LIMITS.personal.maxProjects,
+        allowed: `${PERSONAL_COUNT} < ?3`,
+        params: [owner.user.id, slug, PROJECT_LIMITS.personal.maxProjects] as const,
+      }
+    : {
+        column: 'org_id',
+        max: PROJECT_LIMITS.org.maxUnpublished,
+        allowed: `(${RULESET_EXISTS} OR ${UNPUBLISHED_COUNT} < ?3)`,
+        params: [owner.org.id, slug, PROJECT_LIMITS.org.maxUnpublished] as const,
+      };
+}
+
+/** Refuses a slug that is taken and a project beyond the owner's limit. Creating one checks both again. */
+export async function requireProjectRoom(c: ServiceContext, owner: ProjectOwner, slug: string): Promise<void> {
+  requireProjectSlug(slug);
+  const { column, max, allowed, params } = projectRoom(owner, slug);
+  const room = await c.env.DB.prepare(
+    `SELECT EXISTS (SELECT 1 FROM projects WHERE ${column} = ?1 AND slug = ?2) AS taken, ${allowed} AS allowed`,
+  )
+    .bind(...params)
+    .first<{ taken: number; allowed: number }>();
+  if (room!.taken) throw new ApiError(409, 'project_exists', `A project named "${slug}" already exists here`);
+  if (room!.allowed) return;
+  throw new ApiError(
+    409,
+    'project_limit_reached',
+    owner.kind === 'personal'
+      ? `You can keep at most ${max} projects. Delete one first.`
+      : `This organization already has ${max} unpublished projects. Publish or delete one first.`,
+  );
+}
 
 /** Creates a project within the owner's limits, which the insert itself checks. */
 export async function createProject(c: ServiceContext, input: NewProject): Promise<ProjectRow> {
-  const { owner, slug } = input;
+  const { owner, slug, guard } = input;
   requireProjectSlug(slug);
   const db = c.env.DB;
   const now = c.var.deps.now();
-  const personal = owner.kind === 'personal';
-  const ownerId = personal ? owner.user.id : owner.org.id;
-  const max = personal ? PROJECT_LIMITS.personal.maxProjects : PROJECT_LIMITS.org.maxUnpublished;
+  const { column, allowed, params } = projectRoom(owner, slug);
   const id = crypto.randomUUID();
-  const snapshot = await prepareSnapshot(c, { id, org_id: personal ? null : ownerId, slug }, input.files);
-  const allowed = personal ? `${PERSONAL_COUNT} < ?9` : `(${RULESET_EXISTS} OR ${UNPUBLISHED_COUNT} < ?9)`;
+  const orgId = owner.kind === 'org' ? owner.org.id : null;
+  const snapshot = await prepareSnapshot(c, { id, org_id: orgId, slug }, input.files);
   const [inserted] = await db.batch<ProjectRow>([
     db
       .prepare(
-        `INSERT INTO projects (id, ${personal ? 'owner_user_id' : 'org_id'}, slug, name, source_snapshot_id,
-           good_snapshot_id, base_version_id, last_used_at, created_by_user_id, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, CASE WHEN ?6 = 1 THEN ?5 END, ?7, ?8, ?10, ?8, ?8
-         WHERE ${allowed} ON CONFLICT DO NOTHING RETURNING *`,
+        `INSERT INTO projects (${column}, slug, id, name, source_snapshot_id, good_snapshot_id, base_version_id,
+           last_used_at, created_by_user_id, management, created_at, updated_at)
+         SELECT ?1, ?2, ?4, ?5, ?6, CASE WHEN ?7 = 1 THEN ?6 END, ?8, ?9, ?10, ?11, ?9, ?9
+         WHERE ${allowed} ${guard ? `AND (${guard.sql})` : ''} ON CONFLICT DO NOTHING RETURNING *`,
       )
       .bind(
+        ...params,
         id,
-        ownerId,
-        slug,
         input.name,
         snapshot.id,
         Number(snapshot.valid),
         input.baseVersionId ?? null,
         now,
-        max,
         input.actorUserId,
+        input.management ?? 'rbd',
+        // SQLite numbers a plain `?` after the largest number so far, so these come last.
+        ...(guard?.params ?? []),
       ),
     insertSnapshot(db, id, snapshot, input, now),
     keepIfCommitted(db, snapshot.key),
+    ...(input.also?.(id, {
+      sql: (n) => `SELECT 1 FROM projects WHERE id = ?${n} AND source_snapshot_id = ?${n + 1}`,
+      params: [id, snapshot.id],
+    }) ?? []),
   ]);
   const project = inserted!.results[0];
   if (project) return project;
   await deleteListedNow(c.env, [snapshot.key]);
-  const taken = await db
-    .prepare(`SELECT 1 AS hit FROM projects WHERE ${personal ? 'owner_user_id' : 'org_id'} = ? AND slug = ?`)
-    .bind(ownerId, slug)
-    .first<number>('hit');
-  if (taken) throw new ApiError(409, 'project_exists', `A project named "${slug}" already exists here`);
-  throw new ApiError(
-    409,
-    'project_limit_reached',
-    personal
-      ? `You can keep at most ${max} projects. Delete one first.`
-      : `This organization already has ${max} unpublished projects. Publish or delete one first.`,
-  );
+  await requireProjectRoom(c, owner, slug);
+  // The guard failed, or what was in the way is gone again.
+  throw new ApiError(409, 'project_not_created', 'Your access or your projects changed meanwhile; try again');
 }
 
 export interface LiveState {
