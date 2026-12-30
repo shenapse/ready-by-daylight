@@ -34,6 +34,7 @@ import { OpponentPicker } from '../components/OpponentPicker';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { RulesetPicker } from '../components/RulesetPicker';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { SurvivorSizeControl, TeamOfOneNotice } from '../components/SurvivorTeamControls';
 import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
@@ -108,6 +109,7 @@ import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
 } from '../lib/types';
+import { parseVersionParam, shareTargetOf } from '../lib/shareLinks';
 import { useFileDrop } from '../lib/useFileDrop';
 import { useReturnTo } from '../lib/useReturn';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
@@ -185,7 +187,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       return {
         kind: 'public' as const,
         ...parsed,
-        versionTag: params.get('v')?.trim() || undefined,
+        versionTag: parseVersionParam(params.get('v')),
       };
     },
   });
@@ -855,6 +857,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             })
         : null;
 
+  const shareTarget = shareTargetOf(selection);
+
   const facesKiller = build.mode === 'solo_survivor' || build.mode === 'survivor_squad';
   // A watched build keeps its mode, and with it how it is checked.
   const lockedMode = fixing ? (fix.base?.build.mode ?? build.mode) : null;
@@ -888,6 +892,14 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             <BookOpen className="h-3.5 w-3.5" />
             <span>{t('crafter.balancing.viewRules')}</span>
           </button>
+        )}
+        {shareTarget && (
+          <ShareLinkButton
+            target={shareTarget}
+            destination="craft"
+            disabled={loadingRuleset}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white disabled:opacity-50"
+          />
         )}
         {/* Opening a sheet replaces the ruleset and the killer as well, so it belongs up here. */}
         <input

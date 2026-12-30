@@ -23,6 +23,7 @@ import { ReportModal } from '../components/ReportModal';
 import { ContextBar } from '../components/ContextBar';
 import { resolveExplorerScope, RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
 import { RulesetPicker } from '../components/RulesetPicker';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { useI18n } from '../i18n';
 import { useErrorMessage } from '../lib/eligibility';
 import {
@@ -47,6 +48,7 @@ import {
   type RecentRulesetEntry,
 } from '../lib/recentRulesets';
 import { formatScopeParam, parseScopeParam } from '../lib/ruleViews';
+import { parseVersionParam, type ShareTarget } from '../lib/shareLinks';
 import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
@@ -90,7 +92,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       const match = /^\/rules\/([^/]+)\/([^/]+)$/.exec(s.location.pathname);
       if (!match) return null;
       const params = new URLSearchParams(s.location.searchStr);
-      const versionTag = params.get('v')?.trim() || undefined;
+      const versionTag = parseVersionParam(params.get('v'));
       return {
         kind: 'public' as const,
         orgSlug: decodeURIComponent(match[1]!),
@@ -116,7 +118,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     loadRecentRulesets(),
   );
   const [recentEvents, setRecentEvents] = useState<RecentEventEntry[]>(() => loadRecentEvents());
-  const [copiedLink, setCopiedLink] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const scopeParam = useRouterState({
     select: (s) => new URLSearchParams(s.location.searchStr).get('scope') ?? undefined,
@@ -349,31 +350,17 @@ export function BalancingExplorerPage(): React.JSX.Element {
     }
   };
 
-  const handleCopyShareLink = async () => {
-    if (typeof window === 'undefined') return;
-    let url: URL | null = null;
-    if (sourceKey.startsWith('event:') && eventDetail) {
-      url = new URL(`/e/${encodeURIComponent(eventDetail.event.id)}`, window.location.origin);
-    } else if (publicDetail) {
-      url = new URL(
-        `/rules/${encodeURIComponent(publicDetail.org.slug)}/${encodeURIComponent(publicDetail.ruleset.slug)}`,
-        window.location.origin,
-      );
-      if (publicDetail.isOutdated) {
-        url.searchParams.set('v', publicDetail.versionTag);
-      }
-    }
-    if (!url) return;
-    if (nextScopeParam) url.searchParams.set('scope', nextScopeParam);
-    try {
-      await navigator.clipboard.writeText(url.toString());
-      setCopiedLink(true);
-      showToast(t('explorer.share.copied'), 'success');
-      window.setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      showToast(url.toString(), 'info');
-    }
-  };
+  const shareTarget: ShareTarget | null =
+    sourceKey.startsWith('event:') && eventDetail
+      ? { kind: 'event', eventId: eventDetail.event.id }
+      : sourceKey.startsWith('public:') && publicDetail
+        ? {
+            kind: 'public',
+            orgSlug: publicDetail.org.slug,
+            rulesetSlug: publicDetail.ruleset.slug,
+            ...(publicDetail.isOutdated && { versionTag: publicDetail.versionTag }),
+          }
+        : null;
 
   const handleCopyMarkdown = async () => {
     if (!activeRuleset) return;
@@ -645,16 +632,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
           {/* What to do with the whole ruleset. Building with it is in the bar, next to the killer. */}
           <div className="relative flex flex-wrap items-center gap-2">
-          {((sourceKey.startsWith('public:') && publicDetail) ||
-            (sourceKey.startsWith('event:') && eventDetail)) && (
-            <button
-              type="button"
-              onClick={() => void handleCopyShareLink()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-            >
-              {copiedLink ? <Check className="h-4 w-4 text-emerald-400" /> : <Link2 className="h-4 w-4" />}
-              <span>{t('explorer.share.copyLink')}</span>
-            </button>
+          {shareTarget && (
+            <ShareLinkButton
+              target={shareTarget}
+              destination="rules"
+              scope={nextScopeParam}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-50"
+              iconClassName="h-4 w-4"
+            />
           )}
 
           {secondaryActions.map(({ key, label, icon: Icon, onSelect, href, disabled, hint }) =>

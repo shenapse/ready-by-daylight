@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
-import { Archive, CalendarClock, Check, ExternalLink, Flame, FolderKanban, Link2, Settings2, Trash2, Wrench } from 'lucide-react';
+import { Archive, CalendarClock, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { deleteEphemeralEvent, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
 import type { EphemeralEventItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { EventHotfixDialog, HotfixSummary } from './Hotfix';
+import { ShareLinkButton } from './ShareLinkButton';
 import { Badge, Button, buttonClass, inputClass } from './ui';
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -38,29 +39,16 @@ export function TemporaryEventCard({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const { t, locale } = useI18n();
-  const { gameLocale, showToast } = useApp();
+  const { gameLocale } = useApp();
   const { busy, run } = useAction();
-  const [copied, setCopied] = useState<string | null>(null);
   const [hotfixOpen, setHotfixOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const title = resolveLocalizedText(event.name, gameLocale) || event.id;
   const archived = event.effectiveStatus === 'archived';
   const hidden = event.moderationStatus === 'hidden';
   const ended = Date.now() >= event.endsAt;
-  const path = `/e/${encodeURIComponent(event.id)}`;
+  const shareTarget = { kind: 'event', eventId: event.id } as const;
   const date = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-
-  const copy = async (key: string, target: string) => {
-    const url = `${window.location.origin}${target}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(key);
-      showToast(t('explorer.share.copied'), 'success');
-      window.setTimeout(() => setCopied(null), 1800);
-    } catch {
-      showToast(url, 'info');
-    }
-  };
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
@@ -89,12 +77,8 @@ export function TemporaryEventCard({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button icon={copied === 'rules' ? Check : Link2} onClick={() => void copy('rules', path)}>
-            {t('events.manager.copyRulesLink')}
-          </Button>
-          <Button icon={copied === 'craft' ? Check : Wrench} onClick={() => void copy('craft', `${path}/craft`)}>
-            {t('events.manager.copyCrafterLink')}
-          </Button>
+          <ShareLinkButton target={shareTarget} destination="rules" />
+          <ShareLinkButton target={shareTarget} destination="craft" />
           <Link to="/e/$eventId" params={{ eventId: event.id }} className={buttonClass('info')}>
             <ExternalLink className="h-3.5 w-3.5" />
             {t('events.manager.open')}
