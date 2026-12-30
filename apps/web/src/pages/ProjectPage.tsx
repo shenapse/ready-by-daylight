@@ -167,10 +167,11 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const props: PanelProps = { project, canAuthor, onProject: update, onReload: load };
   const tabs = TABS.filter(({ id }) => id !== 'events' || project.owner.kind === 'personal');
   const tab = tabs.find(({ id }) => id === params.tab)?.id ?? firstTab;
-  const unpublished =
+  const targets =
     project.owner.kind === 'org'
-      ? (project.published?.hasUnpublishedChanges ?? true)
-      : project.events.some((event) => event.effectiveStatus === 'active' && event.hasUnpublishedChanges);
+      ? [project.published ?? { hasUnpublishedChanges: true, onlyFilesChanged: false }]
+      : project.events.filter((event) => event.effectiveStatus === 'active');
+  const changed = targets.filter((target) => target.hasUnpublishedChanges);
 
   return (
     <div className="space-y-4">
@@ -191,7 +192,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
                 {t(`workspace.management.${project.management}`)}
               </Badge>
               {publishBlocker(project) && <Badge tone="bad">{t('workspace.state.invalid')}</Badge>}
-              {unpublished && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
+              {changed.length > 0 && <UnpublishedBadge onlyFiles={changed.every((target) => target.onlyFilesChanged)} />}
               {project.owner.kind === 'org' && (
                 <Badge tone={project.published ? 'good' : 'neutral'}>
                   {project.published ? project.published.version.versionTag : t('workspace.unpublished')}
@@ -701,7 +702,7 @@ function EventsTab({
                 {t('workspace.events.from', { revision: event.projectRevision })}
               </span>
             )}
-            {active && event.hasUnpublishedChanges && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
+            {active && event.hasUnpublishedChanges && <UnpublishedBadge onlyFiles={event.onlyFilesChanged} />}
             {active && waiting && (
               <span className="text-xs text-slate-400">
                 {t('workspace.publish.wait', { time: new Date(event.nextUpdateAt!).toLocaleTimeString(locale) })}
@@ -852,5 +853,15 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
         </Button>
       </Panel>
     </div>
+  );
+}
+
+/** `onlyFiles`: the files differ from the published ones, but publishing them would change nothing. */
+function UnpublishedBadge({ onlyFiles }: { onlyFiles: boolean }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <Badge tone={onlyFiles ? 'neutral' : 'warning'}>
+      {t(onlyFiles ? 'workspace.onlyFilesChanged' : 'workspace.unpublishedChanges')}
+    </Badge>
   );
 }

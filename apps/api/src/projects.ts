@@ -4,6 +4,7 @@ import {
   type CompiledRuleset,
   compileProjectFiles,
   createEmptyWorkspace,
+  hasSamePublicContent,
   normalizeFileMap,
   packBundleZip,
   rebaseWorkspace,
@@ -252,6 +253,21 @@ export const compileProject = (project: Pick<ProjectRow, 'slug' | 'org_id'>, fil
 export async function compileSnapshot(c: ServiceContext, project: ProjectRow, snapshot: SnapshotRow) {
   const files = await loadSnapshotFiles(c, snapshot);
   return { files, ...compileProject(project, files) };
+}
+
+/**
+ * Whether files that differ from the published ones would still publish the same content, for example
+ * because only YAML comments changed. The published files are compiled again: the stored ruleset may
+ * hold a hotfix, or a changelog that was written for its version tag.
+ */
+export function onlyFilesDiffer(
+  project: Pick<ProjectRow, 'slug' | 'org_id'>,
+  publishedZip: Uint8Array<ArrayBuffer>,
+  next: CompiledRuleset,
+  visibility: VisibilityPolicy,
+): boolean {
+  const published = compileProject(project, unpackBundleZip(publishedZip)).ruleset;
+  return published !== null && hasSamePublicContent(published, next, visibility);
 }
 
 /** Checks the owner's size limit, on the files and on the stored zip. */

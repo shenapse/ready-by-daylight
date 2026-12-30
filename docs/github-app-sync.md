@@ -14,7 +14,7 @@ While GitHub manages a project, the repository is the only way to change its fil
 | Automatic publication and a new source | It never carries over silently. If the current link publishes automatically, a **separate step** after the usual confirmation asks whether to continue it or to return to publishing by hand; nothing is preselected, and cancelling changes nothing. The API refuses a confirmation without that decision, or with one about a setting that is no longer in force (`409 auto_publish_confirmation_required`). New connections publish by hand unless somebody chooses otherwise. |
 | Sync mode | `push` (default): every push to the branch. `manual`: only when somebody asks. |
 | Sync now | Brings the project to the branch head and **never publishes**, whatever the publish mode. At most once a minute per link. It does not take the place of a waiting automatic run: with publish mode `push`, the push's own run still publishes, or the hourly check does if its webhook was lost. |
-| Publish mode | `manual` (default, and the only one for personal projects): a person publishes. Organizations can choose `push` (every synced push; needs sync mode `push`) or `release` (each GitHub Release). |
+| Publish mode | `manual` (default, and the only one for personal projects): a person publishes. Organizations can choose `push` (every synced push [with an effect](#changes-without-effect); needs sync mode `push`) or `release` (each GitHub Release). |
 | Releases | A release is published **from its own commit** and never touches the project's files, which may be newer. Drafts, pre-releases and releases of another branch are ignored, as are releases from before release publishing was turned on. **Publish latest release** (`POST …/github/publish-release` with `confirm: true`) publishes the latest one after an explicit confirmation; approvals and hotfix protection apply as usual. |
 | Errors | Files that do not compile are stored with their diagnostics. A state that cannot be read at all (for example without `manifest.yaml`) leaves the project at the older commit. Either way the last version without errors stays available for previews, and publishing by hand is refused until the newest state is valid. |
 | Files read | Only `*.yaml` / `*.yml` and `changelog/*.md` inside the directory. Hidden paths, symlinks and submodules are skipped. At most 150 files of 512 KiB, and 2 MiB (personal) or 8 MiB (organization) in total. |
@@ -31,6 +31,16 @@ While GitHub manages a project, the repository is the only way to change its fil
 | Missed webhooks | The hourly cron re-queues runs that are stuck for 30 minutes. It also compares up to 20 links with GitHub (branch head for sync mode `push`, latest release for publish mode `release`) and queues a `recovery` run when they differ, or when a manual sync brought in a push that is still to be published automatically. Recovery runs publish as the publish mode says. It purges expired grants and candidates, old deliveries, finished staging bundles, and quiet history older than 180 days. |
 | Inactivity | Automatic syncs do not count as use of a personal project ([rules](projects.md#7-inactive-personal-projects)). |
 | Audit | `project.management.github/rbd`, `github.link.update/pause/resume/delete`, `github.sync.request/await_approval/approve/reject`, `github.release.publish_request`, `org.github_sync.pause_all`. Automatic publications carry the run, link, repository and commit in their audit metadata. |
+
+### Changes without effect
+
+An automatic publication, of a push or a release, is skipped when it would make no difference. The project's files are still updated, the run ends as `unchanged` with the code `content_unchanged`, and a live hotfix stays. The files go live with the next change that has an effect, or when a person publishes them.
+
+- **No effect:** YAML comments, formatting, and a new version tag by itself.
+- **An effect:** effective rules, groups, visibility, the catalog version, names, descriptions, notes and the changelog. So does everything else on the players' page, such as the order of the rules listed there.
+- **Comments used as reasons** count when players can see those reasons, which depends on the published visibility settings.
+
+The files on both sides are compiled again for this comparison (`hasSamePublicContent`). If the published ones no longer compile, the change counts as one with an effect.
 
 ### Security model
 

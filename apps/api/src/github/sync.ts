@@ -29,7 +29,7 @@ import {
 } from '@rbd/core';
 import type { LocalizedText } from '@rbd/catalog';
 import { decodeBase64, sha256Hex } from '../crypto.js';
-import { auditStatement, type OnlyIf } from '../db.js';
+import { auditStatement, effectiveVisibility, type OnlyIf } from '../db.js';
 import { ApiError } from '../http.js';
 import {
   compileProject,
@@ -37,6 +37,7 @@ import {
   findSnapshot,
   loadSnapshotFiles,
   maxProjectBytes,
+  onlyFilesDiffer,
   packProjectFiles,
   projectAccess,
   requireAuthoring,
@@ -47,6 +48,7 @@ import {
   latestVersion,
   listVersions,
   loadCompiled,
+  loadSourceZip,
   publishVersion,
   versionTagSchema,
 } from '../rulesets.js';
@@ -1179,6 +1181,23 @@ async function publishRun(
     await supersedeApprovals();
     await recordPublished(ctx, link, run, liveRow.id);
     await finishRun(ctx, run.id, 'unchanged', { version_tag: liveRow.version_tag, version_id: liveRow.id });
+    return 'unchanged';
+  }
+
+  // Other files, but nothing that players or the rules would notice, such as YAML comments. The draft
+  // has them, and the next real change publishes them.
+  if (
+    ruleset &&
+    liveRow &&
+    onlyFilesDiffer(project, await loadSourceZip(ctx.env.STORAGE, liveRow), compiled.ruleset!, effectiveVisibility(ruleset))
+  ) {
+    await supersedeApprovals();
+    await recordPublished(ctx, link, run, liveRow.id);
+    await finishRun(ctx, run.id, 'unchanged', {
+      version_tag: liveRow.version_tag,
+      version_id: liveRow.id,
+      error_code: 'content_unchanged',
+    });
     return 'unchanged';
   }
 

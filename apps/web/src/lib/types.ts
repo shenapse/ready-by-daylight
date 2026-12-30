@@ -557,6 +557,7 @@ export interface ProjectSnapshot {
 export interface ProjectEvent extends EphemeralEventItem {
   nextUpdateAt: number | null;
   hasUnpublishedChanges: boolean;
+  onlyFilesChanged: boolean;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -567,7 +568,13 @@ export interface ProjectDetail extends ProjectSummary {
   /** Why the newest repository state could not be read, while GitHub manages the project. */
   sourceErrorCode: string | null;
   share: { createdAt: number; expiresAt: number } | null;
-  published: { version: OrgVersionItem; hasUnpublishedChanges: boolean; behindLive: boolean } | null;
+  published: {
+    version: OrgVersionItem;
+    hasUnpublishedChanges: boolean;
+    /** The unpublished changes make no difference to the rules or to what players see. */
+    onlyFilesChanged: boolean;
+    behindLive: boolean;
+  } | null;
   events: ProjectEvent[];
 }
 
