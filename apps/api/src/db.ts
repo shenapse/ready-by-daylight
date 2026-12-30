@@ -266,11 +266,12 @@ export function changeVisibility(
   return completeVisibility({ ...next, allowDataDownload: allowDataDownload ?? next.allowDataDownload });
 }
 
-/** Text of what everyone can read is still not offered when the publisher allows viewing only, to nobody. */
-export function requireTextExport(visibility: VisibilityPolicy): void {
-  if (!visibility.allowTextExport) {
-    throw new ApiError(403, 'text_export_disabled', 'The publisher allows viewing only, without text export');
-  }
+/** View only closes every public export to everyone, organizers included: they have their own dump. */
+export function requirePublicExport(visibility: VisibilityPolicy, isRaw: boolean): void {
+  if (visibility.allowTextExport) return;
+  throw isRaw
+    ? new ApiError(403, 'download_disabled', 'The publisher allows viewing only, without raw data')
+    : new ApiError(403, 'text_export_disabled', 'The publisher allows viewing only, without text export');
 }
 
 export const rulesetEffectiveStatus = (

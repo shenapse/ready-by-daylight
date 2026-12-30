@@ -699,8 +699,11 @@ describe('the export policy', () => {
     const { ruleset } = await set({ visibility: { allowTextExport: false } });
     expect(ruleset).toMatchObject({ allowDataDownload: false, visibility: VIEW });
     expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
-    // Members keep the source data, as before, but the public text is off for everyone.
-    expect(await statuses(owner, EXPORT)).toEqual([403, 403, 200, 200]);
+    // Members too: they export from the management side instead.
+    expect(await statuses(owner, EXPORT)).toEqual([403, 403, 403, 403]);
+    const raw = await owner.raw('GET', `${EXPORT}?format=zip`);
+    expect(raw.headers.get('Cache-Control')).toBe('no-store');
+    expect(((await raw.json()) as Json).error).toBe('download_disabled');
     const refused = await anyone.raw('GET', `${EXPORT}?format=markdown`);
     expect(refused.headers.get('Cache-Control')).toBe('no-store');
     expect(((await refused.json()) as Json).error).toBe('text_export_disabled');
@@ -715,6 +718,11 @@ describe('the export policy', () => {
     // A new version does not open it again.
     await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' });
     expect((await anyone.raw('GET', `${PUBLIC_MAIN}/versions/v2/export?format=text`)).status).toBe(403);
+
+    // With the text allowed, members get the source data from the public export as well.
+    await set({ visibility: { allowTextExport: true } });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+    expect(await statuses(owner, EXPORT)).toEqual([200, 200, 200, 200]);
 
     await set({ visibility: { allowTextExport: true, allowDataDownload: true } });
     expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 200, 200]);
@@ -770,13 +778,14 @@ describe('the export policy', () => {
     const { event } = await creator.post('/api/events', { files: bundle(), visibility: VIEW }, 201);
     const path = `/api/public/events/${event.id}/export`;
     expect(await statuses(anyone, path)).toEqual([403, 403, 403, 403]);
-    expect(await statuses(creator, path)).toEqual([403, 403, 200, 200]);
+    expect(await statuses(creator, path)).toEqual([403, 403, 403, 403]);
     expect((await anyone.get(`/api/public/events/${event.id}`)).projection.visibility).toMatchObject(VIEW);
 
     const settings = `/api/events/${event.id}/settings`;
     expect((await creator.call('PATCH', settings, { body: { allowDataDownload: true }, status: 400 })).error).toBe('export_policy_conflict');
     await creator.call('PATCH', settings, { body: { visibility: { allowTextExport: true } } });
     expect(await statuses(anyone, path)).toEqual([200, 200, 403, 403]);
+    expect(await statuses(creator, path)).toEqual([200, 200, 200, 200]);
     await creator.call('PATCH', settings, { body: { visibility: { allowDataDownload: true } } });
     expect(await statuses(anyone, path)).toEqual([200, 200, 200, 200]);
     await (await login('organizer')).call('PATCH', settings, { body: { visibility: VIEW }, status: 404 });
@@ -786,6 +795,38 @@ describe('the export policy', () => {
     const closed = await creator.post('/api/events', { files, visibility: { showGroups: false }, allowDataDownload: false }, 201);
     expect(closed.event.visibility).toMatchObject(VIEW);
     await creator.post('/api/events', { files, allowDataDownload: true }, 400);
+  });
+
+  it('leaves the export of an event to its creator, whatever the policy is', async () => {
+    const creator = await login('applicant');
+    const { event } = await creator.post('/api/events', { files: bundle(), visibility: VIEW }, 201);
+    const dump = `/api/events/${event.id}/dump`;
+    expect(await statuses(creator, dump)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(new Client(), dump)).toEqual([401, 401, 401, 401]);
+    expect(await statuses(await login('organizer'), dump)).toEqual([404, 404, 404, 404]);
+    expect((await creator.raw('GET', `${dump}?audience=everyone`)).status).toBe(400);
+
+    // The rulebook is for players, unless the author's version is asked for.
+    const text = await creator.raw('GET', `${dump}?format=text`);
+    expect(text.headers.get('Cache-Control')).toBe('no-store');
+    expect(await text.text()).not.toMatch(GROUP_LEAK);
+    expect(await (await creator.raw('GET', `${dump}?format=text&audience=author`)).text()).toMatch(/Titan Bracket/);
+
+    // Ending the event does not matter, but a moderator's decision and the deletion do.
+    await creator.call('PATCH', `/api/events/${event.id}/settings`, { body: { archived: true } });
+    expect((await creator.raw('GET', dump)).status).toBe(200);
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'hidden'").run();
+    expect((await creator.get(dump, 403)).error).toBe('event_hidden');
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'active', purge_at = ?").run(clock);
+    await creator.get(dump, 404);
+  });
+
+  it('does not stop members from starting a project from a view-only ruleset', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { visibility: VIEW } });
+    const base = { orgSlug: 'night-league', rulesetSlug: 'main' };
+    await owner.post('/api/projects', { name: 'Copy', base }, 201);
+    expect((await (await login('organizer')).post('/api/projects', { name: 'Copy', base }, 403)).error).toBe('download_disabled');
   });
 
   it('can always be tightened, but loosened only with the publishing requirements', async () => {

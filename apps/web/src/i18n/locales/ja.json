@@ -2008,6 +2008,8 @@
   "events.manager.openProject": "プロジェクトを開く",
   "events.manager.settings": "設定",
   "events.manager.settingsSaved": "イベントの設定を保存しました。",
+  "events.manager.export": "エクスポート",
+  "events.manager.exportNote": "イベント作成者用です。出力ポリシーによる制限は受けません。",
   "events.manager.endLabel": "イベントの終了日時",
   "events.manager.intervalNote": "更新には {{minutes}} 分以上の間隔が必要です（回数の制限はありません）。ホットフィックスは待たずに適用できます。",
   "events.manager.continueUpdate": "更新を続ける",

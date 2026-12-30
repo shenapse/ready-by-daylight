@@ -604,6 +604,10 @@ const exportQuerySchema = z.object({
 export const readExportQuery = (c: AppContext): z.infer<typeof exportQuerySchema> =>
   parseWith(exportQuerySchema, c.req.query());
 
+/** Whom the text of a dump is for. It is made for sharing, so hidden rules are in it only on request. */
+export const readDumpAudience = (c: AppContext): 'public' | 'author' =>
+  parseWith(z.enum(['public', 'author']).default('public'), c.req.query('audience'));
+
 export async function exportResponse(
   c: AppContext,
   {

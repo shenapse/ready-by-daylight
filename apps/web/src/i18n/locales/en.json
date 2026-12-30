@@ -2008,6 +2008,8 @@
   "events.manager.openProject": "Open project",
   "events.manager.settings": "Settings",
   "events.manager.settingsSaved": "Event settings saved.",
+  "events.manager.export": "Export",
+  "events.manager.exportNote": "For you as the creator of the event. The export policy does not limit these files.",
   "events.manager.endLabel": "End of the event",
   "events.manager.intervalNote": "Updates are at least {{minutes}} minutes apart; there is no limit on their number. Hotfixes do not have to wait.",
   "events.manager.continueUpdate": "Continue the update",

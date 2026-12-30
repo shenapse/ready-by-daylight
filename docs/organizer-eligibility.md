@@ -94,7 +94,7 @@ creating, uploading, restoring and Remote MCP `edit` tokens (by the member's rol
 requirement for editors, since nothing is published).
 
 Always available: login, `/api/auth/me`, reading organizations/rulesets/versions/dumps, viewing,
-exporting and deleting projects, revoking preview links, deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites, pausing
+exporting and deleting projects, revoking preview links, exporting and deleting temporary events, archiving / unlisting / withdrawing downloads, revoking invites, pausing
 or unlinking GitHub links, rejecting GitHub changes, removing members, demoting admins to editors,
 creating read-only Remote MCP tokens for organization projects, revoking Remote MCP tokens.
 Removing or demoting the responsible manager pauses their GitHub links until another manager resumes

@@ -5,7 +5,7 @@ import {
   effectiveVisibility,
   ephemeralEventJson,
   orgJson,
-  requireTextExport,
+  requirePublicExport,
   rulesetEffectiveStatus,
   rulesetJson,
   versionSummaryJson,
@@ -47,7 +47,7 @@ import type { AppContext, AppEnv, RulesetRow } from '../types.js';
  */
 const CACHE_LIVE = 'public, max-age=30, s-maxage=60';
 const CACHE_VERSION = 'public, max-age=60, s-maxage=300';
-/** For downloads that only members or the owner may have. */
+/** For raw data that only members or the owner may have, while everyone may have the text. */
 const CACHE_PRIVATE = 'private, no-store';
 
 async function rulesetResponse(
@@ -213,11 +213,10 @@ export const publicRoutes = new Hono<AppEnv>()
     const { org, ruleset } = await findPublished(c, orgSlug, rulesetSlug);
     const visibility = effectiveVisibility(ruleset);
     const isRaw = query.format === 'json' || query.format === 'zip';
+    requirePublicExport(visibility, isRaw);
     if (isRaw) {
       const user = visibility.allowDataDownload ? null : await currentUser(c);
       await requireSourceAccess(c, { org, ruleset }, user?.id ?? null);
-    } else {
-      requireTextExport(visibility);
     }
     const version = await getVersion(c.env.DB, ruleset, versionTag);
     if (version.hidden_at !== null) throw notFound('Version');
@@ -273,14 +272,13 @@ export const publicRoutes = new Hono<AppEnv>()
     }
     const visibility = effectiveEphemeralVisibility(event);
     const isRaw = query.format === 'json' || query.format === 'zip';
+    requirePublicExport(visibility, isRaw);
     if (isRaw) {
       const user = visibility.allowDataDownload ? null : await currentUser(c);
       const allowed = visibility.allowDataDownload || user?.id === event.owner_user_id;
       if (!allowed) {
         throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
       }
-    } else {
-      requireTextExport(visibility);
     }
     const response = await exportEphemeralResponse(c, {
       ...query,

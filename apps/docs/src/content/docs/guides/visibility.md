@@ -40,8 +40,8 @@ The website offers the two `allow_…` flags as one choice with three levels:
 | **Allow copying the displayed content** (default) | `true` | `false` | Discord Markdown and plain text of what the page shows |
 | **Allow using the source data too** | `true` | `true` | Also the original YAML and the compiled JSON, including comments and hidden groups. Others can start their own ruleset from it |
 
-- **No setting prevents copying by hand.** Whoever can read the page can retype, screenshot or rebuild its content, and the page still loads the displayed rules as data. "View only" removes the **Export** menu and makes the public text export answer `403`, for organizers too.
-- Members of the organization can still export every format under **Dump Balancing Data**, and authors in the Studio, with `rbd export` or over MCP. As before, members and the creator of an event can get ZIP and JSON.
+- **No setting prevents copying by hand.** Whoever can read the page can retype, screenshot or rebuild its content, and the page still loads the displayed rules as data. "View only" removes the **Export** menu and makes the public export answer `403` in every format, for organizers too.
+- Members of the organization can still export every format under **Dump Balancing Data**, and authors in the Studio, with `rbd export` or over MCP. The creator of a temporary event can do the same with **Export** on the event under **Organizers** or in its project.
 - `allow_text_export: false` together with `allow_data_download: true` is an error, because the source data contains everything the text does.
 - Rulesets and files without `allow_text_export` keep working as before: it counts as `true`.
 - The manifest sets the policy of the **first** publication only. After that, the settings on the website decide: open the project's **Settings** tab, or **Organizers → Visibility & export** to go through all rulesets of the organization. Saving there changes the live ruleset right away, without publishing the draft again.

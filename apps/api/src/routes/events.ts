@@ -13,6 +13,7 @@ import {
   DAY_MS,
   deleteEphemeralEvent,
   effectiveEphemeralVisibility,
+  exportEphemeralResponse,
   ephemeralLimits,
   findEphemeralEvent,
   hotfixEvent,
@@ -20,7 +21,13 @@ import {
   resolveEndsAt,
   updateEvent,
 } from '../ephemeral.js';
-import { acknowledgementSchema, effectiveHotfixSchema, hotfixResolutionSchema } from '../rulesets.js';
+import {
+  acknowledgementSchema,
+  effectiveHotfixSchema,
+  hotfixResolutionSchema,
+  readDumpAudience,
+  readExportQuery,
+} from '../rulesets.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import { requireEligible } from '../eligibility.js';
 import { accountRateLimit, rateLimit, requireUser } from '../middleware.js';
@@ -257,6 +264,25 @@ export const eventRoutes = new Hono<AppEnv>()
     // What is visible, or whether the event has ended, may differ now.
     await watchTargetChanged(c, 'ephemeral_ruleset', eventId);
     return c.json({ event: ephemeralEventAdminJson(result!.results[0]!, now) });
+  })
+
+  /** The creator's own export, which the export policy does not limit. */
+  .get('/:eventId/dump', async (c) => {
+    const user = await requireUser(c);
+    const event = await findEphemeralEvent(c.env.DB, c.req.param('eventId'));
+    if (!event || event.owner_user_id !== user.id || c.var.deps.now() >= event.purge_at) {
+      throw notFound('Event');
+    }
+    if (event.moderation_status === 'hidden') {
+      throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
+    }
+    const audience = readDumpAudience(c);
+    return exportEphemeralResponse(c, {
+      ...readExportQuery(c),
+      event,
+      filename: `event-${event.id}-rev-${event.revision}`,
+      ...(audience === 'public' && { visibility: effectiveEphemeralVisibility(event) }),
+    });
   })
 
   .delete('/:eventId', async (c) => {

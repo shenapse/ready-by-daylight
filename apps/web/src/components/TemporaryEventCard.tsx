@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
-import { Archive, CalendarClock, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
+import { Archive, CalendarClock, Download, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { deleteEphemeralEvent, updateEphemeralEventSettings } from '../lib/api';
+import { deleteEphemeralEvent, eventDumpUrl, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
 import { changedVisibility } from '../lib/rulesetSettings';
 import type { EphemeralEventItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { DumpLinks } from './DumpLinks';
 import { PublicationSettings } from './PublicationSettings';
 import { EventHotfixDialog, HotfixSummary } from './Hotfix';
 import { ShareLinkButton } from './ShareLinkButton';
@@ -22,7 +23,7 @@ export function toLocalInput(timestamp: number): string {
 }
 
 /**
- * One published temporary event: links, settings, hotfix, ending and deletion. `children` holds what
+ * One published temporary event: links, settings, export, hotfix, ending and deletion. `children` holds what
  * updates its files, which differs between direct uploads and projects.
  */
 export function TemporaryEventCard({
@@ -45,6 +46,7 @@ export function TemporaryEventCard({
   const { busy, run } = useAction();
   const [hotfixOpen, setHotfixOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const title = resolveLocalizedText(event.name, gameLocale) || event.id;
   const archived = event.effectiveStatus === 'archived';
   const hidden = event.moderationStatus === 'hidden';
@@ -113,6 +115,11 @@ export function TemporaryEventCard({
             {t('events.manager.settings')}
           </Button>
         )}
+        {!hidden && (
+          <Button icon={Download} aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}>
+            {t('events.manager.export')}
+          </Button>
+        )}
         {!hidden && !ended && (
           <Button
             icon={Archive}
@@ -167,6 +174,12 @@ export function TemporaryEventCard({
             await onChanged();
           }}
         />
+      )}
+      {exportOpen && !hidden && (
+        <div className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3">
+          <p className="text-xs text-slate-400">{t('events.manager.exportNote')}</p>
+          <DumpLinks href={(format) => eventDumpUrl(event.id, format, gameLocale)} />
+        </div>
       )}
       {hotfixOpen && (
         <EventHotfixDialog event={event} onDone={onChanged} onClose={() => setHotfixOpen(false)} />
