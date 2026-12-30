@@ -117,7 +117,19 @@ This covers what the `mutate_*` tools of [Remote MCP](remote-mcp.md) do, and the
 - A draft with errors can be saved like any other files. The page then shows the last state without errors, says so next to the save button on every tab, and lists the errors on the *Health* tab.
 - **Edit Mode is unavailable**, and says why, while GitHub manages the project, while the project is inactive or its organization suspended, and for people who miss the requirements. It also needs one version without errors to start from.
 
-A new project starts from the starter ruleset (or the live version, for an organization's published ruleset), from the sample league, or from a `.zip`. The first two open in Edit Mode. The sample league is copied without its description and without the permission to download the files, which hold for the public example only.
+A new project starts from one of these. All but the `.zip` open in Edit Mode.
+
+| Start | Files |
+|---|---|
+| Current live version | Only for an organization project whose slug is already published, and then the default. Any other start becomes a draft that would replace the live rules, and the form says so. |
+| Empty ruleset | The default otherwise: `manifest.yaml` and a `general.yaml` without rules. Edits add the other files. |
+| Published ruleset | A copy of the newest version that is not hidden, archived rulesets included. |
+| Sample league | The bundled example. |
+| `.zip` | Files of one's own. |
+
+**A published ruleset can be the base** when it allows downloads (`allow_data_download`), or when the person is a member of its organization. The others are listed with the reason why not: their comments and hidden groups are private. The copy keeps the rules, their comments, the catalog version and the other visibility settings. It leaves behind the name, slug, description, changelog and the permission to download, and a live hotfix, which is no part of the files. The origin is kept in the audit log and with the version (`via: copy`), and is not published. Later versions of the original do not change the copy.
+
+The sample league is copied without its description and without the permission to download the files, which hold for the public example only.
 
 ### Without an account
 
@@ -147,7 +159,7 @@ All under `/api/projects`, for a logged-in person. Projects that the person cann
 
 | Request | Purpose |
 |---|---|
-| `GET /`, `POST /` | List; create (starter files, `files` or `zipBase64`; `orgSlug` for an organization) |
+| `GET /`, `POST /` | List; create from `files`, `zipBase64` or `base` (`empty`, `live` or `{ orgSlug, rulesetSlug }`), by default the live version or no rules; `orgSlug` for an organization |
 | `GET`, `PATCH`, `DELETE /:id` | Details; rename; delete (organizations: owner or manager) |
 | `GET`, `PUT /:id/files` | The newest files with their `revision`; save web edits as one version, needs `expectedRevision` |
 | `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |

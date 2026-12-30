@@ -531,10 +531,11 @@ const formatDateTime = (timestamp: number, locale: string): string =>
 function SnapshotLine({ snapshot }: { snapshot: ProjectSnapshot }): React.JSX.Element {
   const { t, locale } = useI18n();
   const webEdit = snapshot.via === 'upload' && snapshot.label === 'web_edit';
+  const via = webEdit ? 'web_edit' : snapshot.via === 'copy' && snapshot.label ? 'copy_published' : snapshot.via;
   const label = webEdit ? null : snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
   return (
     <p className="text-slate-400">
-      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${webEdit ? 'web_edit' : snapshot.via}`)}
+      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${via}`)}
       {label && <span className="font-mono"> {label}</span>} · {formatDateTime(snapshot.createdAt, locale)} ·{' '}
       <span className={snapshot.valid ? 'text-emerald-300' : 'text-rose-300'}>
         {t('workspace.diagnostics', { errors: snapshot.errorCount, warnings: snapshot.warningCount })}

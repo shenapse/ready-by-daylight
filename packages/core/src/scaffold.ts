@@ -1,5 +1,6 @@
 import { getCatalog } from '@rbd/catalog';
-import { GENERAL_PATH, MANIFEST_PATH, ASSIGNMENT_PATH, POOL_PATH, SAFE_SLUG, groupPath } from './paths.js';
+import { mutateManifest } from './mutator.js';
+import { classifyPath, GENERAL_PATH, MANIFEST_PATH, ASSIGNMENT_PATH, POOL_PATH, SAFE_SLUG, groupPath } from './paths.js';
 import type { BalancingFileMap } from './types.js';
 
 export interface StarterWorkspaceOptions {
@@ -9,20 +10,13 @@ export interface StarterWorkspaceOptions {
   catalogVersion?: string;
 }
 
-/**
- * A small workspace that compiles as is. Example slugs appear only in comments, so it stays valid
- * with any catalog version.
- */
-export function createStarterWorkspace({
-  slug = 'my-balancing',
-  name = 'My Balancing',
-  catalogVersion = getCatalog().version,
-}: StarterWorkspaceOptions = {}): BalancingFileMap {
+const requireSlug = (slug: string): void => {
   if (!SAFE_SLUG.test(slug)) {
     throw new Error(`Invalid ruleset slug ${JSON.stringify(slug)}; use lowercase words joined by "-".`);
   }
-  return {
-    [MANIFEST_PATH]: `schema_version: 3
+};
+
+const manifestText = ({ slug, name, catalogVersion }: Required<StarterWorkspaceOptions>): string => `schema_version: 3
 slug: ${JSON.stringify(slug)}
 name: ${JSON.stringify(name)}          # or a map per language: { en: "...", ja: "..." }
 catalog_version: ${JSON.stringify(catalogVersion)}   # The game data this event is locked to
@@ -34,7 +28,42 @@ visibility:
   show_killer_overrides: true
   show_notes_in_crafter: true    # Show the notes to players while they make a build
   allow_data_download: false
-`,
+`;
+
+/** A workspace without a single rule: only the files that every ruleset must have. Edits add the others. */
+export function createEmptyWorkspace({
+  slug = 'my-balancing',
+  name = 'My Balancing',
+  catalogVersion = getCatalog().version,
+}: StarterWorkspaceOptions = {}): BalancingFileMap {
+  requireSlug(slug);
+  return {
+    [MANIFEST_PATH]: manifestText({ slug, name, catalogVersion }),
+    [GENERAL_PATH]: '# Restrictions for every match. Group and killer files add their own; a single ban prohibits.\n',
+  };
+}
+
+/**
+ * The files of another ruleset as the start of a new one. What is true of the original only stays
+ * behind: its identity, description and changelog, and that anyone may download the files.
+ */
+export function rebaseWorkspace(files: BalancingFileMap, { slug, name }: { slug: string; name: string }): BalancingFileMap {
+  const rules = Object.fromEntries(Object.entries(files).filter(([path]) => classifyPath(path)?.kind !== 'changelog'));
+  return mutateManifest(rules, { slug, name, description: null, allowDataDownload: null });
+}
+
+/**
+ * A small workspace that compiles as is. Example slugs appear only in comments, so it stays valid
+ * with any catalog version.
+ */
+export function createStarterWorkspace({
+  slug = 'my-balancing',
+  name = 'My Balancing',
+  catalogVersion = getCatalog().version,
+}: StarterWorkspaceOptions = {}): BalancingFileMap {
+  requireSlug(slug);
+  return {
+    [MANIFEST_PATH]: manifestText({ slug, name, catalogVersion }),
     [POOL_PATH]: `# The content this event has adopted. Nothing outside the pool can be allowed by any rule.
 # until_chapter: chapter_34      # Keep content up to and including this chapter
 # until_date: "2026-10-01"       # Keep content released on or before this date

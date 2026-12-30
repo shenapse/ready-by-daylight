@@ -96,7 +96,7 @@ import {
 } from '../src/lib/ruleEditing.js';
 import { RULE_VIEWS, VIEW_CATEGORIES } from '../src/lib/ruleViews.js';
 import { SAMPLE_LEAGUE_FILES } from '../src/lib/sampleLeagueFiles.js';
-import { sampleStarterFiles } from '../src/lib/starters.js';
+import { effectiveTemplate, sampleStarterFiles, starterTemplates } from '../src/lib/starters.js';
 import type { AuthMeResponse, ProjectDetail, ProjectPreviewResponse } from '../src/lib/types.js';
 import type { DraftController } from '../src/lib/useProjectDraft.js';
 import { LoadedPreview } from '../src/pages/ProjectPreviewPage.js';
@@ -952,6 +952,17 @@ describe('the catalog version', () => {
       { version: '2026.9.30', available: true },
       { version: '2026.1.1', available: false },
     ]);
+  });
+});
+
+describe('the ways to start a project', () => {
+  it('offers the live version only for a published slug, and then first', () => {
+    expect(starterTemplates(false)).toEqual(['empty', 'published', 'sample', 'zip']);
+    expect(effectiveTemplate(null, false)).toBe('empty');
+    expect(effectiveTemplate(null, true)).toBe('live');
+    expect(effectiveTemplate('published', true)).toBe('published');
+    // The slug was changed to one that is not published.
+    expect(effectiveTemplate('live', false)).toBe('empty');
   });
 });
 

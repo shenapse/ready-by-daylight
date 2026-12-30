@@ -21,23 +21,22 @@ import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   clientIp,
   currentUser,
-  findOrg,
   humanAccess,
   isDevelopment,
   issueCookie,
-  membershipRole,
   rateLimit,
   requireHumanSession,
   TEST_SITE_KEY,
 } from '../middleware.js';
 import {
   exportResponse,
-  findRuleset,
+  findPublished,
   getVersion,
   listVersions,
   loadCompiled,
   projectVersion,
   readExportQuery,
+  requireSourceAccess,
 } from '../rulesets.js';
 import type { AppContext, AppEnv, RulesetRow } from '../types.js';
 
@@ -49,21 +48,6 @@ const CACHE_LIVE = 'public, max-age=30, s-maxage=60';
 const CACHE_VERSION = 'public, max-age=60, s-maxage=300';
 /** For downloads that only members or the owner may have. */
 const CACHE_PRIVATE = 'private, no-store';
-
-/** Unlisted rulesets are left out of the list but can still be opened by direct link. */
-async function findPublished(c: AppContext, orgSlug: string, rulesetSlug: string) {
-  const org = await findOrg(c.env.DB, orgSlug);
-  const ruleset = org && (await findRuleset(c.env.DB, org.id, rulesetSlug));
-  if (
-    !org ||
-    org.suspended_at !== null ||
-    !ruleset?.latest_version_id ||
-    ruleset.moderation_status === 'hidden'
-  ) {
-    throw notFound('Ruleset');
-  }
-  return { org, ruleset };
-}
 
 async function rulesetResponse(
   c: AppContext,
@@ -136,7 +120,7 @@ export const publicRoutes = new Hono<AppEnv>()
     const now = c.var.deps.now();
     const { results } = await c.env.DB.prepare(
       `SELECT r.*, o.slug AS org_slug, o.name AS org_name, o.avatar_url AS org_avatar_url,
-              v.version_tag
+              v.version_tag, v.hotfix_json IS NOT NULL AS has_hotfix
        FROM rulesets r
        JOIN organizations o ON o.id = r.org_id
        JOIN ruleset_versions v ON v.id = (
@@ -152,6 +136,7 @@ export const publicRoutes = new Hono<AppEnv>()
         org_name: string;
         org_avatar_url: string | null;
         version_tag: string;
+        has_hotfix: number;
       }
     >();
 
@@ -169,6 +154,7 @@ export const publicRoutes = new Hono<AppEnv>()
       ReturnType<typeof rulesetJson> & {
         org: { slug: string; name: string; avatarUrl: string | null };
         latestVersionTag: string;
+        hasHotfix: boolean;
       }
     > = [];
 
@@ -195,6 +181,7 @@ export const publicRoutes = new Hono<AppEnv>()
         ...rulesetJson(row, now),
         org: { slug: row.org_slug, name: row.org_name, avatarUrl: row.org_avatar_url },
         latestVersionTag: row.version_tag,
+        hasHotfix: row.has_hotfix === 1,
       });
     }
 
@@ -226,12 +213,7 @@ export const publicRoutes = new Hono<AppEnv>()
     const isRaw = query.format === 'json' || query.format === 'zip';
     if (isRaw) {
       const user = ruleset.allow_data_download === 1 ? null : await currentUser(c);
-      const allowed =
-        ruleset.allow_data_download === 1 ||
-        (user !== null && (await membershipRole(c.env.DB, org.id, user.id)) !== null);
-      if (!allowed) {
-        throw new ApiError(403, 'download_disabled', 'This organization does not share raw data');
-      }
+      await requireSourceAccess(c, { org, ruleset }, user?.id ?? null);
     }
     const version = await getVersion(c.env.DB, ruleset, versionTag);
     if (version.hidden_at !== null) throw notFound('Version');

@@ -266,6 +266,7 @@ export interface PublicRulesetListResponse {
 export interface PublicRulesetListItem extends RulesetSummaryItem {
   org: PublicOrgSummary;
   latestVersionTag: string;
+  hasHotfix: boolean;
 }
 
 export interface PublicVersionSummary {
@@ -548,7 +549,7 @@ export interface ProjectSnapshot {
   fileCount: number;
   diagnostics: ValidationDiagnostic[];
   via: 'create' | 'upload' | 'mcp' | 'github' | 'restore' | 'copy' | 'baseline' | 'publish';
-  /** The commit, version or event the files came from, if any; `web_edit` for an edit on the website. */
+  /** The commit, version, event or published ruleset the files came from, if any; `web_edit` for an edit on the website. */
   label: string | null;
   createdAt: number;
 }
@@ -570,6 +571,15 @@ export interface ProjectDetail extends ProjectSummary {
   events: ProjectEvent[];
 }
 
+export interface OrgBaseRuleset {
+  slug: string;
+  name: LocalizedText;
+  latestVersionTag: string | null;
+  hasHotfix: boolean;
+  /** Whether a new project can start from it. */
+  usableAsBase: boolean;
+}
+
 export interface ProjectListResponse {
   personal: { limit: number; maxBytes: number; projects: ProjectSummary[] };
   organizations: Array<{
@@ -581,6 +591,8 @@ export interface ProjectListResponse {
     unpublishedCount: number;
     maxBytes: number;
     projects: Array<ProjectSummary & { isPublished: boolean }>;
+    /** Everything published, unlisted rulesets and those without a project included. */
+    rulesets: OrgBaseRuleset[];
   }>;
 }
 
