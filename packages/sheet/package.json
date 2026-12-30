@@ -20,6 +20,7 @@
   "dependencies": {
     "@rbd/catalog": "workspace:*",
     "@rbd/core": "workspace:*",
+    "budoux": "^0.11.0",
     "fflate": "^0.8.2"
   }
 }

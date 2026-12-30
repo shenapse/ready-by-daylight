@@ -4,6 +4,15 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      treeshake: {
+        // The sheet needs only BudouX's parser. Its unused HTML support imports a whole DOM for Node,
+        // which Rollup keeps unless it knows that BudouX has no side effects.
+        moduleSideEffects: (id) => !id.includes('/node_modules/budoux/'),
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

@@ -22,7 +22,7 @@ import type {
   BuildSheetMetadataPayload,
 } from './png-codec.js';
 import { BRAND_WORDMARK } from './brand.js';
-import { type TextMeasurer, createTextEstimator, makeFont, wrapText } from './text.js';
+import { type TextMeasurer, createTextEstimator, fitText, makeFont, wrapText } from './text.js';
 
 export const SHEET_WIDTH = 1440;
 export const DEFAULT_PIXEL_RATIO = 2;
@@ -688,15 +688,14 @@ function buildRow(
     text: string,
     options: { top: number; fontSize: number; maxWidth: number; maxLines: number },
   ) => {
-    measurer.font = makeFont(600, options.fontSize);
-    const lines = wrapText(measurer, text, options.maxWidth, options.maxLines);
+    const { lines, fontSize } = fitText(measurer, text, { weight: 600, ...options });
     if (lines.length === 0) return;
     target.label = {
       lines,
       x: target.centerX,
       y: options.top,
-      fontSize: options.fontSize,
-      lineHeight: getLineHeight(options.fontSize),
+      fontSize,
+      lineHeight: getLineHeight(fontSize),
     };
   };
 
