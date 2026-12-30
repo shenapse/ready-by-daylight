@@ -1,24 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type PublicRulesetProjection, exportRulesetText } from '@rbd/core';
+import { type AnyRuleset, type PublicRulesetProjection } from '@rbd/core';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
   Archive,
   BookOpen,
   CalendarClock,
-  Check,
   Eye,
-  Copy,
-  Ellipsis,
-  FileText,
   Flag,
   Link2,
   Loader2,
-  Lock,
   Wrench,
 } from 'lucide-react';
-import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
+import { ExportMenu } from '../components/ExportMenu';
 import { ReportModal } from '../components/ReportModal';
 import { ContextBar } from '../components/ContextBar';
 import { resolveExplorerScope, RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
@@ -31,10 +26,8 @@ import {
   getPublicEphemeralEvent,
   getPublicRuleset,
   getSharedPreview,
-  publicEventExportUrl,
-  publicExportUrl,
 } from '../lib/api';
-import { downloadText, getDemoRuleset } from '../lib/buildState';
+import { getDemoRuleset } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import {
@@ -47,6 +40,7 @@ import {
   type RecentEventEntry,
   type RecentRulesetEntry,
 } from '../lib/recentRulesets';
+import { zipExportOf, type ZipSource } from '../lib/rulesetExport';
 import { formatScopeParam, parseScopeParam } from '../lib/ruleViews';
 import { parseVersionParam, type ShareTarget } from '../lib/shareLinks';
 import type {
@@ -54,8 +48,8 @@ import type {
   PublicRulesetDetailResponse,
 } from '../lib/types';
 
-const SECONDARY_ACTION_CLASS =
-  'hidden items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:border-slate-800 disabled:bg-[#0b0f19] disabled:text-slate-400 sm:inline-flex';
+const ACTION_CLASS =
+  'inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-50 pointer-coarse:min-h-11';
 
 /** The unpublished version a preview link shows. */
 interface PreviewDetail {
@@ -127,7 +121,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
   });
   // A link may name the killer or group whose rules it shows.
   const explorer = useExplorerState({ scope: parseScopeParam(scopeParam) });
-  const [copiedMd, setCopiedMd] = useState(false);
 
   // Only the newest answer counts, so that a slow one never replaces the rules that the address names.
   const sequence = useRef(0);
@@ -297,8 +290,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
     return null;
   }, [sourceKey, sandbox.state?.ruleset, publicDetail, eventDetail, preview]);
 
-  const canDownloadZip = Boolean(activeRuleset?.visibility.allowDataDownload);
-
   // What is on display, which may be less than what a link asked for.
   const shownScope = useMemo(
     () => (activeRuleset ? resolveExplorerScope(activeRuleset, explorer.scope) : null),
@@ -364,33 +355,6 @@ export function BalancingExplorerPage(): React.JSX.Element {
           }
         : null;
 
-  const handleCopyMarkdown = async () => {
-    if (!activeRuleset) return;
-    const md = exportRulesetText(activeRuleset, {
-      format: 'discord_markdown',
-      locale: gameLocale,
-      catalog,
-    });
-    try {
-      await navigator.clipboard.writeText(md);
-      setCopiedMd(true);
-      showToast(t('common.copied'), 'success');
-      window.setTimeout(() => setCopiedMd(false), 2000);
-    } catch {
-      downloadText(md, `${activeRuleset.slug}-rulebook.md`, 'text/markdown;charset=utf-8');
-    }
-  };
-
-  const handleDownloadText = () => {
-    if (!activeRuleset) return;
-    const txt = exportRulesetText(activeRuleset, {
-      format: 'plain_text',
-      locale: gameLocale,
-      catalog,
-    });
-    downloadText(txt, `${activeRuleset.slug}-rulebook.txt`);
-  };
-
   const handleCraftWithThis = () => {
     // The build is for the killer whose rules were on display.
     const killerSlug = shownKillerSlug;
@@ -423,61 +387,20 @@ export function BalancingExplorerPage(): React.JSX.Element {
     }
   };
 
-  const zipDownloadHref = useMemo(() => {
-    if (!canDownloadZip) return null;
-    // The studio, local or demo, only reviews: `rbd export` creates the bundle.
-    if (sourceKey === 'sandbox') return null;
-    if (sourceKey.startsWith('event:') && eventDetail) {
-      return publicEventExportUrl(eventDetail.event.id, 'zip', gameLocale);
-    }
-    if (publicDetail) {
-      return publicExportUrl(
-        publicDetail.org.slug,
-        publicDetail.ruleset.slug,
-        publicDetail.versionTag,
-        'zip',
-        gameLocale,
-      );
-    }
-    return null;
-  }, [canDownloadZip, sourceKey, eventDetail, publicDetail, gameLocale]);
-
-  const reportable =
-    (sourceKey.startsWith('public:') && publicDetail !== null) ||
-    (sourceKey.startsWith('event:') && eventDetail !== null);
-  /** Buttons where there is room, a menu on phones. */
-  const secondaryActions: ActionMenuItem[] = [
-    {
-      key: 'markdown',
-      label: t('explorer.export.markdown'),
-      icon: copiedMd ? Check : Copy,
-      onSelect: () => void handleCopyMarkdown(),
-      disabled: !activeRuleset,
-    },
-    {
-      key: 'text',
-      label: t('explorer.export.text'),
-      icon: FileText,
-      onSelect: handleDownloadText,
-      disabled: !activeRuleset,
-    },
-    ...(zipDownloadHref
-      ? [{ key: 'zip', label: t('explorer.export.zip'), icon: Archive, href: zipDownloadHref }]
-      : reportable
-        ? [
-            {
-              key: 'zip',
-              label: t('explorer.export.zip'),
-              icon: Lock,
-              disabled: true,
-              hint: t('explorer.export.downloadDisabled'),
-            },
-          ]
-        : []),
-    ...(reportable
-      ? [{ key: 'report', label: t('report.button'), icon: Flag, onSelect: () => setReportModalOpen(true) }]
-      : []),
-  ];
+  const zipSource: ZipSource | null =
+    sourceKey.startsWith('event:') && eventDetail
+      ? { kind: 'event', eventId: eventDetail.event.id }
+      : sourceKey.startsWith('public:') && publicDetail
+        ? {
+            kind: 'public',
+            orgSlug: publicDetail.org.slug,
+            rulesetSlug: publicDetail.ruleset.slug,
+            versionTag: publicDetail.versionTag,
+          }
+        : null;
+  const zip = zipExportOf(zipSource, Boolean(activeRuleset?.visibility.allowDataDownload), gameLocale);
+  /** Whatever is published can be reported. */
+  const reportable = zipSource !== null;
 
   const changelog = useMemo(
     () =>
@@ -642,37 +565,19 @@ export function BalancingExplorerPage(): React.JSX.Element {
               destination="rules"
               scope={nextScopeParam}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-50"
+              className={ACTION_CLASS}
               iconClassName="h-4 w-4"
             />
           )}
 
-          {secondaryActions.map(({ key, label, icon: Icon, onSelect, href, disabled, hint }) =>
-            href ? (
-              <a key={key} href={href} download className={SECONDARY_ACTION_CLASS}>
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
-              </a>
-            ) : (
-              <button
-                key={key}
-                type="button"
-                disabled={disabled}
-                title={disabled ? hint : undefined}
-                onClick={onSelect}
-                className={SECONDARY_ACTION_CLASS}
-              >
-                <Icon className={`h-4 w-4 ${key === 'markdown' && copiedMd ? 'text-emerald-400' : ''}`} />
-                <span>{label}</span>
-              </button>
-            ),
+          <ExportMenu ruleset={activeRuleset} zip={zip} className={ACTION_CLASS} />
+
+          {reportable && (
+            <button type="button" onClick={() => setReportModalOpen(true)} className={ACTION_CLASS}>
+              <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t('report.button')}</span>
+            </button>
           )}
-          <ActionMenu
-            label={t('common.moreActions')}
-            icon={Ellipsis}
-            items={secondaryActions}
-            className="sm:hidden"
-          />
           </div>
         </div>
         )}
