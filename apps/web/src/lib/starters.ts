@@ -2,20 +2,27 @@ import { type BalancingFileMap, mutateManifest, SAFE_SLUG } from '@rbd/core';
 import { slugFromName } from './projects';
 
 /** `live` is the published version of the ruleset with the project's slug, `published` any other ruleset. */
-export type StarterTemplate = 'live' | 'empty' | 'published' | 'sample' | 'zip';
+export type StarterTemplate = 'live' | 'empty' | 'published' | 'sample' | 'zip' | 'github';
 
-/** The ways to start a project. Only one that belongs to a published ruleset can continue from it. */
-export const starterTemplates = (isLive: boolean): readonly StarterTemplate[] => [
+/**
+ * The ways to start a project. Only one that belongs to a published ruleset can continue from it, and
+ * GitHub needs a server that is set up for it.
+ */
+export const starterTemplates = (isLive: boolean, hasGitHub = false): readonly StarterTemplate[] => [
   ...(isLive ? (['live'] as const) : []),
   'empty',
   'published',
   'sample',
   'zip',
+  ...(hasGitHub ? (['github'] as const) : []),
 ];
 
-/** The choice in force: the first one until somebody chooses, and again when the slug rules theirs out. */
-export function effectiveTemplate(chosen: StarterTemplate | null, isLive: boolean): StarterTemplate {
-  const templates = starterTemplates(isLive);
+/**
+ * The choice in force: the first one until somebody chooses, and again when the slug, or not being
+ * allowed to use GitHub, rules theirs out.
+ */
+export function effectiveTemplate(chosen: StarterTemplate | null, isLive: boolean, mayUseGitHub = false): StarterTemplate {
+  const templates = starterTemplates(isLive, mayUseGitHub);
   return chosen !== null && templates.includes(chosen) ? chosen : templates[0]!;
 }
 

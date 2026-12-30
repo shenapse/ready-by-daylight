@@ -32,6 +32,17 @@ While GitHub manages a project, the repository is the only way to change its fil
 | Inactivity | Automatic syncs do not count as use of a personal project ([rules](projects.md#7-inactive-personal-projects)). |
 | Audit | `project.management.github/rbd`, `github.link.update/pause/resume/delete`, `github.sync.request/await_approval/approve/reject`, `github.release.publish_request`, `org.github_sync.pause_all`. Automatic publications carry the run, link, repository and commit in their audit metadata. |
 
+### Starting a project from a repository
+
+**Create project → GitHub repository** on the Projects page creates a project that GitHub manages from the start, without an empty project first. The same people may do it as may connect a repository.
+
+1. **Authorize.** `GET /api/github/connect?new=1` (`&org=<slug>` for an organization, `&install=1` to install the App) returns to `/workspace` with a grant for new projects of exactly that owner. It works for 30 minutes and is not used up, so several projects can start from one repository or from several. The page restores the form that was open. `GET /api/github/grant` (`?org=<slug>`) returns the grant.
+2. **Create.** `POST /api/projects` with `github: { installationId, repositoryId, branch, directory }` reads and checks the branch head, then creates the project, its first version and the link in one transaction.
+
+There is no separate confirmation, because no files are replaced. If the repository version has errors or cannot be read, nothing is created (`422` with the diagnostics, or `502`). A taken slug, a full limit and a missing grant are refused before GitHub is asked. If the access ends or the slug is taken while the repository is read, the answer is `409`.
+
+The link starts with sync mode `push` and publish mode `manual`, which can be changed afterwards with a grant for the project. A push that arrives before the project exists is found by the next hourly check.
+
 ### Changes without effect
 
 An automatic publication, of a push or a release, is skipped when it would make no difference. The project's files are still updated, the run ends as `unchanged` with the code `content_unchanged`, and a live hotfix stays. The files go live with the next change that has an effect, or when a person publishes them.
@@ -48,8 +59,8 @@ The files on both sides are compiled again for this comparison (`hasSamePublicCo
   - Each run mints a one-hour installation token for exactly one repository ID, with `contents: read` and `metadata: read`, and drops it.
   - The user's OAuth token is used once to list the installations and repositories the user can reach, then revoked.
   - Only the IDs are kept: a grant lasts 30 minutes, and the link keeps its IDs.
-- **Linking needs proof of access.** Connecting, changing or resuming a link requires a fresh GitHub grant for its installation and repository. Pausing, removing and returning to Ready by Daylight remain available without a grant. Changing the source or the publish mode cancels pending runs and approvals. Removing a member deletes their grants and checked versions for the organization's projects.
-  - The OAuth `state` is a signed, short-lived cookie bound to the Discord session and the project.
+- **Linking needs proof of access.** Connecting, changing or resuming a link requires a fresh GitHub grant for its installation and repository. Pausing, removing and returning to Ready by Daylight remain available without a grant. Changing the source or the publish mode cancels pending runs and approvals. Removing a member deletes their grants and checked versions for the organization's projects, and their grant for creating new ones. A grant for one project, for personal projects or for an organization never works for another.
+  - The OAuth `state` is a signed, short-lived cookie bound to the Discord session and to the project, or to the owner of the new projects.
   - The repository ID is pinned. A renamed repository keeps syncing, and a repository with a different ID behind the same name is refused (`repository_mismatch`).
 - **Webhooks are authenticated** with `X-Hub-Signature-256` (HMAC-SHA-256, compared in constant time) before their body is parsed.
 - **Content is pinned.** All files come from the run's pinned commit, by blob SHA.
@@ -112,4 +123,4 @@ For local development, put the same variable names in `apps/api/.dev.vars`. To r
 
 ## 4. Database setup
 
-The [initial D1 schema](../apps/api/migrations/0001_initial.sql) includes the GitHub sync tables and the `github` publication source. Apply it to a fresh database before deploying the Worker. See the [development setup](../README.md#5-run-cloudflare-production-stack-locally) for older databases.
+The [initial D1 schema](../apps/api/migrations/0001_initial.sql) includes the GitHub sync tables and the `github` publication source, and [`0004_github_creation_grants.sql`](../apps/api/migrations/0004_github_creation_grants.sql) adds grants for creating projects. Apply all [migrations](deployment.md#apply-d1-migrations) before deploying the Worker. See the [development setup](../README.md#5-run-cloudflare-production-stack-locally) for older databases.

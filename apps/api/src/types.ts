@@ -393,7 +393,9 @@ export interface GitHubGrantRepository {
 export interface GitHubGrantRow {
   id: string;
   user_id: string;
-  project_id: string;
+  /** `null` for a grant to create projects: for the organization in `org_id`, else personal ones. */
+  project_id: string | null;
+  org_id: string | null;
   github_user_id: number;
   github_login: string;
   repositories_json: string;

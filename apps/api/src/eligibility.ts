@@ -226,17 +226,17 @@ export const ownsSuspendedOrg = async (db: D1Database, userId: string): Promise<
     .bind(userId)
     .first<number>('hit')) === 1;
 
-/** Evaluates with live sanction data. */
+/** Evaluates with live sanction data. `ownsSuspendedOrg` is looked up unless the caller just did. */
 export async function checkEligibility(
   c: ServiceContext,
   user: UserRow,
   capability: Capability,
-  options: Omit<EvaluateOptions, 'now' | 'ownsSuspendedOrg'> = {},
+  options: Omit<EvaluateOptions, 'now'> = {},
 ): Promise<Eligibility> {
   return evaluateEligibility(user, capability, {
     ...options,
     now: c.var.deps.now(),
-    ownsSuspendedOrg: await ownsSuspendedOrg(c.env.DB, user.id),
+    ownsSuspendedOrg: options.ownsSuspendedOrg ?? (await ownsSuspendedOrg(c.env.DB, user.id)),
   });
 }
 
@@ -255,7 +255,7 @@ export async function requireEligible(
   c: ServiceContext,
   user: UserRow,
   capability: Capability,
-  options: Omit<EvaluateOptions, 'now' | 'ownsSuspendedOrg'> = {},
+  options: Omit<EvaluateOptions, 'now'> = {},
 ): Promise<Eligibility> {
   const eligibility = await checkEligibility(c, user, capability, options);
   if (!eligibility.eligible) throw eligibilityError(eligibility);
@@ -373,6 +373,8 @@ export interface OrgWriteOptions {
   publishes?: boolean;
   /** Skip the organization representative check (ownership transfer, representative re-check). */
   skipRepresentative?: boolean;
+  /** Already looked up for this user in this request, for checks of many organizations. */
+  ownsSuspendedOrg?: boolean;
 }
 
 /** The standard guard for an organization member's protected write. */
@@ -383,6 +385,7 @@ export async function requireOrgWriteEligible(
 ): Promise<void> {
   await requireEligible(c, access.user, capabilityForRole(access.role), {
     requireMfa: options.publishes === true,
+    ownsSuspendedOrg: options.ownsSuspendedOrg,
   });
   if (!options.skipRepresentative) requireOrgRepresentative(access.org, c.var.deps.now());
 }

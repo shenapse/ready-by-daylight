@@ -1,19 +1,29 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
-import { type BalancingFileMap, unpackBundleZip } from '@rbd/core';
+import { type BalancingFileMap, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRight, Building2, FolderKanban, GitBranch, Plus, RefreshCw, Upload, UserRound } from 'lucide-react';
+import { Diagnostics } from '../components/Diagnostics';
 import { EligibilityReasons } from '../components/DiscordEligibilityPanel';
+import { GitHubAccessBar, GitHubSourceFields } from '../components/GitHubSourceFields';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
 import { publicRulesetValue, RulesetPicker, rulesetOfValue } from '../components/RulesetPicker';
 import { Badge, Button, inputClass, Loading, Notice, Panel, ZipButton } from '../components/ui';
 import { useI18n } from '../i18n';
-import { createProject, listProjects } from '../lib/api';
+import {
+  ApiClientError,
+  createProject,
+  getGitHubCreationAccess,
+  githubCreateConnectUrl,
+  listProjects,
+} from '../lib/api';
 import { useApp } from '../lib/context';
+import { type CreateProjectReturn, returnedFor, storeCreateProjectReturn, takeCreateProjectReturn } from '../lib/createProjectReturn';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
+import { type GitHubSource, initialGitHubSource, sourcePayload, sourceRepository } from '../lib/githubSource';
 import { PROJECT_SLUG, projectState, slugFromName } from '../lib/projects';
-import type { ProjectListResponse, ProjectSummary, PublicRulesetListItem } from '../lib/types';
+import type { GitHubAccess, GitHubCreation, ProjectListResponse, ProjectSummary, PublicRulesetListItem } from '../lib/types';
 import { effectiveTemplate, sampleStarterFiles, starterTemplates, type StarterTemplate } from '../lib/starters';
 import { useAction } from '../lib/useAction';
 
@@ -70,7 +80,16 @@ export function WorkspacePage(): React.JSX.Element {
   const errorMessage = useErrorMessage();
   const [list, setList] = useState<ProjectListResponse | null>(null);
   const [failed, setFailed] = useState(false);
+  const [returned, setReturned] = useState<CreateProjectReturn | null>(null);
+  // Read while rendering: the notice takes the result out of the address.
+  const [fromGitHub] = useState(() => new URLSearchParams(window.location.search).has('github'));
   useGitHubRedirectNotice();
+  const userId = auth.user?.id;
+  // Back from GitHub: read before the list arrives, so that the form opens with its earlier input.
+  useEffect(() => {
+    const kept = userId ? takeCreateProjectReturn(userId, fromGitHub) : null;
+    if (kept) setReturned(kept);
+  }, [userId, fromGitHub]);
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -142,7 +161,13 @@ export function WorkspacePage(): React.JSX.Element {
                 ))}
               </ul>
             )}
-            <CreateProjectForm organizations={list.organizations} disabled={unmet !== null || list.personal.projects.length >= list.personal.limit} />
+            <CreateProjectForm
+              organizations={list.organizations}
+              hasGitHub={list.github.configured}
+              gitHub={list.personal}
+              returned={returnedFor(returned, undefined)}
+              disabled={unmet !== null || list.personal.projects.length >= list.personal.limit}
+            />
           </Panel>
 
           {list.organizations.map((org) => (
@@ -166,7 +191,14 @@ export function WorkspacePage(): React.JSX.Element {
                   ))}
                 </ul>
               )}
-              <CreateProjectForm organizations={list.organizations} orgSlug={org.slug} disabled={org.suspended} />
+              <CreateProjectForm
+                organizations={list.organizations}
+                orgSlug={org.slug}
+                hasGitHub={list.github.configured}
+                gitHub={org}
+                returned={returnedFor(returned, org.slug)}
+                disabled={org.suspended}
+              />
             </Panel>
           ))}
         </>
@@ -243,32 +275,88 @@ function BaseRulesetField({
   );
 }
 
-function CreateProjectForm({
+/** Why an owner cannot start projects from GitHub, in the person's language. */
+function useGitHubBlockerText(blocker: GitHubCreation['gitHubBlocker']): string | null {
+  const { t } = useI18n();
+  const errorMessage = useErrorMessage();
+  if (!blocker) return null;
+  if (blocker.error === 'forbidden') return t('organizer.github.redirect.forbidden');
+  const { error, message, ...details } = blocker;
+  return errorMessage(new ApiClientError(403, error, message, details), message);
+}
+
+/** Loads what the person can reach on GitHub once they choose to start from a repository. */
+function useGitHubCreationAccess(wanted: boolean, orgSlug: string | undefined) {
+  const [access, setAccess] = useState<GitHubAccess | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    setFailed(false);
+    try {
+      setAccess(await getGitHubCreationAccess(orgSlug));
+    } catch {
+      setFailed(true);
+    }
+  }, [orgSlug]);
+  useEffect(() => {
+    if (wanted) void load();
+  }, [wanted, load]);
+  return { access, failed, load };
+}
+
+interface CreationFailure {
+  message: string;
+  diagnostics: ValidationDiagnostic[];
+}
+
+export function CreateProjectForm({
   organizations,
   orgSlug,
+  hasGitHub,
+  gitHub,
+  returned,
   disabled,
 }: {
   organizations: Organizations;
   /** Left out for a personal project. */
   orgSlug?: string;
+  /** This server can connect to GitHub. */
+  hasGitHub: boolean;
+  /** Whether the person may do that for this owner. */
+  gitHub: GitHubCreation;
+  /** The input from before an authorization with GitHub, which opens the form. */
+  returned: CreateProjectReturn | null;
   disabled: boolean;
 }): React.JSX.Element {
   const { t } = useI18n();
+  const { auth } = useApp();
+  const errorMessage = useErrorMessage();
+  const gitHubBlocker = useGitHubBlockerText(gitHub.gitHubBlocker);
   const navigate = useNavigate();
   const { busy, run } = useAction();
   const radioName = useId();
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [slugInput, setSlug] = useState<string | null>(null);
-  const [chosen, setTemplate] = useState<StarterTemplate | null>(null);
+  const [open, setOpen] = useState(returned !== null);
+  const [name, setName] = useState(returned?.name ?? '');
+  const [slugInput, setSlug] = useState<string | null>(returned?.slug ?? null);
+  const [chosen, setTemplate] = useState<StarterTemplate | null>(returned ? 'github' : null);
+  const [chosenSource, setSource] = useState<GitHubSource | null>(null);
+  const [failure, setFailure] = useState<CreationFailure | null>(null);
   const [baseValue, setBaseValue] = useState('');
   const [upload, setUpload] = useState<{ files: BalancingFileMap; name: string } | null>(null);
   const slug = slugInput ?? slugFromName(name);
   const isLive =
     orgSlug !== undefined &&
     organizations.some((org) => org.slug === orgSlug && org.rulesets.some((ruleset) => ruleset.slug === slug));
-  const template = effectiveTemplate(chosen, isLive);
+  const template = effectiveTemplate(chosen, isLive, hasGitHub && gitHub.canConnectGitHub);
   const base = rulesetOfValue(baseValue);
+  const { access, failed: accessFailed, load: loadAccess } = useGitHubCreationAccess(open && template === 'github', orgSlug);
+  const repositories = access?.grant?.repositories ?? [];
+  const source = chosenSource ?? initialGitHubSource(repositories);
+  const repository = sourceRepository(repositories, source);
+  const formRef = useRef<HTMLFormElement>(null);
+  // The page may have many projects above the form that the person was filling in.
+  useEffect(() => {
+    if (returned) formRef.current?.scrollIntoView({ block: 'center' });
+  }, [returned]);
 
   if (!open) {
     return (
@@ -279,9 +367,11 @@ function CreateProjectForm({
   }
   return (
     <form
+      ref={formRef}
       onSubmit={(e) => {
         e.preventDefault();
-        void run('create', async () => {
+        setFailure(null);
+        const create = async () => {
           const files =
             template === 'zip'
               ? upload!.files
@@ -294,13 +384,32 @@ function CreateProjectForm({
             ...(files && { files }),
             ...((template === 'live' || template === 'empty') && { base: template }),
             ...(template === 'published' && { base: base! }),
+            ...(template === 'github' && { github: sourcePayload(repository!, source) }),
           });
+          if (template === 'github') {
+            await navigate({ to: '/workspace/$projectId', params: { projectId: project.id }, search: { tab: 'github' } });
+            return;
+          }
           // Somebody who starts from a template wants to change it; an upload is looked over first.
           if (template !== 'zip' && project.good) {
             await navigate({ to: '/workspace/$projectId/preview', params: { projectId: project.id }, search: { edit: 1 } });
           } else {
             await navigate({ to: '/workspace/$projectId', params: { projectId: project.id } });
           }
+        };
+        void run('create', create, {
+          // What is wrong with a repository takes reading, so it stays in the form.
+          onError: (error) => {
+            if (template !== 'github') return false;
+            const invalid = error instanceof ApiClientError && error.code === 'invalid_ruleset';
+            setFailure({
+              message: invalid ? t('workspace.github.invalid') : errorMessage(error, t('workspace.actionFailed')),
+              diagnostics: error instanceof ApiClientError ? (error.details?.diagnostics ?? []) : [],
+            });
+            // The authorization ran out: show the button for a new one.
+            if (error instanceof ApiClientError && error.code === 'github_access_unproven') void loadAccess();
+            return true;
+          },
         });
       }}
       className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4"
@@ -308,7 +417,16 @@ function CreateProjectForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-slate-400">
           {t('workspace.name')}
-          <input required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} className={`mt-1 ${inputClass}`} />
+          <input
+            required
+            maxLength={100}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setFailure(null);
+            }}
+            className={`mt-1 ${inputClass}`}
+          />
         </label>
         {orgSlug !== undefined && (
           <label className="text-xs font-semibold text-slate-400">
@@ -318,7 +436,10 @@ function CreateProjectForm({
               maxLength={64}
               value={slug}
               placeholder="season-1"
-              onChange={(e) => setSlug(e.target.value.toLowerCase())}
+              onChange={(e) => {
+                setSlug(e.target.value.toLowerCase());
+                setFailure(null);
+              }}
               className={`mt-1 font-mono ${inputClass}`}
             />
           </label>
@@ -327,25 +448,97 @@ function CreateProjectForm({
       <fieldset className="space-y-2">
         <legend className="text-xs font-semibold text-slate-400">{t('workspace.template.label')}</legend>
         <div className="grid gap-2 sm:grid-cols-2">
-          {starterTemplates(isLive).map((option) => (
-            <label
-              key={option}
-              className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-xs transition focus-within:ring-2 focus-within:ring-sky-500/60 ${
-                option === template ? 'border-sky-500 bg-sky-950/40' : 'border-slate-800 hover:border-slate-600'
-              }`}
-            >
-              <input type="radio" name={`${radioName}-template`} checked={option === template} onChange={() => setTemplate(option)} className="mt-0.5" />
-              <span className="min-w-0 space-y-1">
-                <span className="block font-bold text-slate-100">{t(`workspace.template.${option}`)}</span>
-                <span className="block leading-relaxed text-slate-400">
-                  {t(`workspace.template.${option}Note`)}
+          {starterTemplates(isLive, hasGitHub).map((option) => {
+            const unavailable = option === 'github' && !gitHub.canConnectGitHub;
+            return (
+              <label
+                key={option}
+                className={`flex items-start gap-2 rounded-xl border p-3 text-xs transition focus-within:ring-2 focus-within:ring-sky-500/60 ${
+                  option === template
+                    ? 'cursor-pointer border-sky-500 bg-sky-950/40'
+                    : unavailable
+                      ? 'cursor-not-allowed border-slate-800'
+                      : 'cursor-pointer border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={`${radioName}-template`}
+                  value={option}
+                  checked={option === template}
+                  disabled={unavailable}
+                  onChange={() => {
+                    setTemplate(option);
+                    setFailure(null);
+                  }}
+                  className="mt-0.5"
+                />
+                <span className="min-w-0 space-y-1">
+                  <span className={`block font-bold ${unavailable ? 'text-slate-400' : 'text-slate-100'}`}>
+                    {t(`workspace.template.${option}`)}
+                  </span>
+                  <span className="block leading-relaxed text-slate-400">
+                    {t(`workspace.template.${option}Note`)}
+                  </span>
+                  {unavailable && gitHubBlocker && (
+                    <span className="block leading-relaxed text-amber-200">{gitHubBlocker}</span>
+                  )}
                 </span>
-              </span>
-            </label>
-          ))}
+              </label>
+            );
+          })}
         </div>
       </fieldset>
       {template === 'published' && <BaseRulesetField organizations={organizations} value={baseValue} onChange={setBaseValue} />}
+      {template === 'github' && (
+        <div className="space-y-3 rounded-xl border border-slate-800 p-3">
+          {access ? (
+            <>
+              <GitHubAccessBar
+                access={access}
+                allowed={access.canManage}
+                connectUrl={(install) => githubCreateConnectUrl(orgSlug, install)}
+                onLeave={() => {
+                  if (auth.user) storeCreateProjectReturn(auth.user.id, { orgSlug: orgSlug ?? null, name, slug: slugInput });
+                }}
+              />
+              {repository ? (
+                <div className="grid gap-2.5 md:grid-cols-3">
+                  <GitHubSourceFields
+                    repositories={repositories}
+                    source={source}
+                    onChange={(next) => {
+                      setSource(next);
+                      setFailure(null);
+                    }}
+                  />
+                </div>
+              ) : (
+                // Without any repository, the bar above says what to do.
+                !access.grant && (
+                  <p className="text-xs leading-relaxed text-slate-400">{t('workspace.github.authorizeFirst')}</p>
+                )
+              )}
+            </>
+          ) : accessFailed ? (
+            <Notice tone="error">
+              <p>{t('organizer.github.loadFailed')}</p>
+              <Button icon={RefreshCw} onClick={() => void loadAccess()}>
+                {t('common.refresh')}
+              </Button>
+            </Notice>
+          ) : (
+            <Loading label={t('common.loading')} />
+          )}
+          <p className="text-xs leading-relaxed text-slate-400">{t('workspace.github.modesNote')}</p>
+        </div>
+      )}
+      {failure && (
+        <Notice tone="error" title={t('workspace.github.notCreated')}>
+          <p>{failure.message}</p>
+          <Diagnostics items={failure.diagnostics} />
+        </Notice>
+      )}
       {isLive && template !== 'live' && <Notice tone="warning">{t('workspace.template.replacesLive', { slug })}</Notice>}
       {template === 'zip' && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -369,7 +562,7 @@ function CreateProjectForm({
           tone="primary"
           icon={Plus}
           busy={busy === 'create'}
-          disabled={disabled || busy !== null || !name.trim() || (template === 'zip' && !upload) || (template === 'published' && !base) || (orgSlug !== undefined && !PROJECT_SLUG.test(slug))}
+          disabled={disabled || busy !== null || !name.trim() || (template === 'zip' && !upload) || (template === 'published' && !base) || (template === 'github' && (!repository || !source.branch.trim())) || (orgSlug !== undefined && !PROJECT_SLUG.test(slug))}
         >
           {t('workspace.create')}
         </Button>

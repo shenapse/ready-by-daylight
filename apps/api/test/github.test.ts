@@ -249,6 +249,8 @@ let app: ReturnType<typeof createApp>;
 let github: FakeGitHub;
 let deps: AppDeps;
 let sqlite: ReturnType<typeof createD1>['sqlite'];
+/** Everything in R2, by key. */
+let stored: ReturnType<typeof createR2>['objects'];
 let queued: Array<{ runId: string; delaySeconds?: number }>;
 
 beforeEach(() => {
@@ -257,6 +259,8 @@ beforeEach(() => {
   sqlite = d1.sqlite;
   github = new FakeGitHub();
   queued = [];
+  const r2 = createR2();
+  stored = r2.objects;
   const queue = {
     async send(body: GitHubSyncMessage, options?: { delaySeconds?: number }) {
       queued.push({ runId: body.runId, delaySeconds: options?.delaySeconds });
@@ -264,7 +268,7 @@ beforeEach(() => {
   };
   env = {
     DB: d1.DB,
-    STORAGE: createR2().STORAGE,
+    STORAGE: r2.STORAGE,
     APP_ENV: 'development',
     DEV_AUTH_BYPASS: 'true',
     SESSION_SECRET: 'test-session-secret',
@@ -402,6 +406,18 @@ async function authorize(client: Client, project = projectId()): Promise<string>
   const done = await client.raw('GET', `/api/github/callback?code=good-code&state=${encodeURIComponent(state)}`);
   expect(done.status).toBe(302);
   return new URL(done.headers.get('Location')!, 'http://localhost').search;
+}
+
+/** The same for creating projects: personal ones, or those of `org`. */
+async function authorizeNew(client: Client, org?: string): Promise<string> {
+  const start = await client.raw('GET', `/api/github/connect?new=1${org === undefined ? '' : `&org=${org}`}`);
+  expect(start.status).toBe(302);
+  const location = new URL(start.headers.get('Location')!, 'http://localhost');
+  if (location.pathname.startsWith('/workspace')) return location.pathname + location.search;
+  const state = location.searchParams.get('state')!;
+  const done = await client.raw('GET', `/api/github/callback?code=good-code&state=${encodeURIComponent(state)}`);
+  expect(done.status).toBe(302);
+  return done.headers.get('Location')!;
 }
 
 const SOURCE = { installationId: INSTALLATION, repositoryId: REPO_ID, branch: 'main', directory: 'balancing' };
@@ -715,6 +731,383 @@ describe('connecting repositories', () => {
     await drain();
     expect((sqlite.prepare('SELECT last_used_at AS at FROM projects').get() as Json).at).toBe(used);
     expect(linkRow().enabled).toBe(0);
+  });
+});
+
+describe('starting a project from a repository', () => {
+  const count = (table: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as Json).n as number;
+  const grants = () => sqlite.prepare('SELECT user_id, project_id, org_id FROM github_access_grants ORDER BY rowid').all() as Json[];
+  const orgId = (slug = 'night-league') => (sqlite.prepare('SELECT id FROM organizations WHERE slug = ?').get(slug) as Json).id as string;
+  const auditOf = (action: string) =>
+    (sqlite.prepare('SELECT * FROM audit_logs WHERE action = ? ORDER BY rowid').all(action) as Json[]).map((row) => ({
+      ...row,
+      metadata: JSON.parse(row.metadata_json),
+    }));
+  const solo = (mfaEnabled = true) => login('organizer', 'solo', { mfaEnabled });
+  const create = (client: Client, input: Json = {}, status = 201) =>
+    client.post('/api/projects', { name: 'Main Rules', github: SOURCE, ...input }, status);
+  const inOrg = { orgSlug: 'night-league', slug: 'main' };
+  /** Nothing is left behind: no project, snapshot, link or stored file. */
+  const expectNothing = (projects = 0) => {
+    expect(count('projects')).toBe(projects);
+    expect(count('project_snapshots')).toBe(projects);
+    expect(count('github_project_links')).toBe(0);
+    expect(count('r2_pending_deletions')).toBe(0);
+    expect(stored.size).toBe(projects);
+  };
+
+  it('creates personal projects in one step, managed by GitHub from the start', async () => {
+    const player = await solo();
+    const sha = github.commit(repository(bundle('v1.0.0')));
+    expect(await player.get('/api/github/grant')).toEqual({ configured: true, canInstall: true, canManage: true, grant: null });
+    expect((await create(player, {}, 403)).error).toBe('github_access_unproven');
+
+    expect(await authorizeNew(player)).toBe('/workspace?github=authorized');
+    expect(grants()).toEqual([{ user_id: player.userId, project_id: null, org_id: null }]);
+    expect(auditOf('github.grant')).toMatchObject([{ target_type: 'user', target_id: player.userId }]);
+    expect((await player.get('/api/github/grant')).grant).toMatchObject({
+      githubLogin: 'octo',
+      repositories: [{ repositoryId: REPO_ID, fullName: 'night/rules' }, { repositoryId: OTHER_REPO_ID }],
+    });
+
+    const { project } = await create(player, { slug: 'first' });
+    expect(project).toMatchObject({
+      slug: 'first',
+      management: 'github',
+      managementEpoch: 1,
+      revision: 1,
+      sourceValid: true,
+      source: { via: 'github', label: sha, valid: true, revision: 1 },
+      good: { label: sha },
+    });
+    const link = linkRow();
+    expect(link).toMatchObject({
+      project_id: project.id,
+      repository_id: REPO_ID,
+      repository_full_name: 'night/rules',
+      branch: 'main',
+      directory: 'balancing',
+      sync_mode: 'push',
+      publish_mode: 'manual',
+      enabled: 1,
+      responsible_user_id: player.userId,
+      linked_github_login: 'octo',
+      last_synced_sha: sha,
+      last_synced_at: clock,
+      last_checked_at: null,
+    });
+    expect(link.last_synced_tree_sha).toMatch(/^[0-9a-f]{40}$/);
+    const source = { repositoryId: REPO_ID, repository: 'night/rules', branch: 'main', directory: 'balancing', commitSha: sha, linkId: link.id };
+    expect(auditOf('project.create')).toMatchObject([{ target_id: project.id, metadata: { slug: 'first', ...source } }]);
+    expect(auditOf('project.management.github')).toMatchObject([
+      {
+        target_id: project.id,
+        metadata: { slug: 'first', ...source, epoch: 1, syncMode: 'push', publishMode: 'manual', endsAccess: false, githubLogin: 'octo' },
+      },
+    ]);
+    expect(count('r2_pending_deletions')).toBe(0);
+
+    // The grant is not used up: another folder or repository can follow within its 30 minutes.
+    clock += 29 * MINUTE;
+    await create(player, { slug: 'second' });
+    expect(count('github_project_links')).toBe(2);
+    clock += 2 * MINUTE;
+    expect((await create(player, { slug: 'third' }, 403)).error).toBe('github_access_unproven');
+    expect((await player.get('/api/github/grant')).grant).toBeNull();
+  });
+
+  it('picks up a push whose webhook came before the project existed', async () => {
+    const player = await solo();
+    github.commit(repository(bundle('v1.0.0')));
+    await authorizeNew(player);
+    const { project } = await create(player);
+    const next = github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })));
+    // Without waiting for an hour, because the link was never checked.
+    expect(await recoverGitHubSync(serviceContext(env, deps))).toMatchObject({ checked: 1, created: 1 });
+    await drain();
+    expect((await player.get(`/api/projects/${project.id}`)).project).toMatchObject({ revision: 2, source: { label: next } });
+  });
+
+  it('creates organization projects, also for a ruleset that is live', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: bundle('v1.0.0') });
+    // The ruleset outlives its first project.
+    sqlite.exec('DELETE FROM projects');
+    github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })));
+    expect(await authorizeNew(owner, 'night-league')).toBe('/workspace?github=authorized');
+    expect(grants()).toEqual([{ user_id: owner.userId, project_id: null, org_id: orgId() }]);
+    expect(auditOf('github.grant')).toMatchObject([{ target_type: 'organization', target_id: orgId() }]);
+
+    expect((await create(owner, { orgSlug: 'night-league' }, 400)).error).toBe('invalid_request');
+    const { project } = await create(owner, inOrg);
+    expect(project).toMatchObject({
+      owner: { kind: 'org', orgSlug: 'night-league' },
+      management: 'github',
+      published: { version: { versionTag: 'v1.0.0' }, hasUnpublishedChanges: true, behindLive: false },
+    });
+    expect(sqlite.prepare('SELECT base_version_id FROM projects').get()).toEqual(
+      sqlite.prepare('SELECT latest_version_id AS base_version_id FROM rulesets').get(),
+    );
+    expect(auditOf('project.create').at(-1)!.metadata).toMatchObject({ orgSlug: 'night-league', repository: 'night/rules' });
+    expect(versions()).toHaveLength(1);
+    // The new project has no grant of its own.
+    expect((await owner.get(`/api/projects/${project.id}/github`)).grant).toBeNull();
+  });
+
+  it('keeps grants within the owner they were made for', async () => {
+    const owner = await createOrg();
+    sqlite.exec(`
+      INSERT INTO organizations (id, slug, name, owner_user_id, representative_method, representative_verified_at,
+        representative_verified_user_id, created_at, updated_at)
+        SELECT 'o2', 'other', 'Other', owner_user_id, representative_method, representative_verified_at,
+          representative_verified_user_id, 1, 1 FROM organizations;
+      INSERT INTO org_members (org_id, user_id, role, joined_at) VALUES ('o2', '${owner.userId}', 'owner', 1);
+    `);
+    github.commit(repository(bundle('v1.0.0')));
+    const refused = async (input: Json) => expect((await create(owner, input, 403)).error).toBe('github_access_unproven');
+    const other = { orgSlug: 'other', slug: 'main' };
+
+    await authorizeNew(owner);
+    await refused(inOrg);
+    sqlite.exec('DELETE FROM github_access_grants');
+    await authorizeNew(owner, 'night-league');
+    await refused({});
+    await refused(other);
+    // A project's own grant does not create others, and theirs does not connect it.
+    const project = await createProject(owner, { slug: 'second' });
+    expect((await owner.post(`${GITHUB}/prepare`, SOURCE, 403)).error).toBe('github_access_unproven');
+    sqlite.exec('DELETE FROM github_access_grants');
+    await authorize(owner, project.id);
+    await refused(inOrg);
+
+    // One of each at most, however often they are renewed.
+    for (const org of [undefined, undefined, 'night-league', 'night-league', 'other']) await authorizeNew(owner, org);
+    expect(grants()).toEqual([
+      { user_id: owner.userId, project_id: project.id, org_id: null },
+      { user_id: owner.userId, project_id: null, org_id: null },
+      { user_id: owner.userId, project_id: null, org_id: orgId() },
+      { user_id: owner.userId, project_id: null, org_id: 'o2' },
+    ]);
+    await create(owner, other);
+    // Renewing one took no other away.
+    await create(owner, inOrg);
+  });
+
+  it('is for people who may connect repositories, and says why others may not', async () => {
+    const withoutMfa = await solo(false);
+    github.commit(repository(bundle('v1.0.0')));
+    expect(await authorizeNew(withoutMfa)).toBe('/workspace?github=eligibility_unmet');
+    expect((await create(withoutMfa, {}, 403)).error).toBe('eligibility_unmet');
+    expect(await withoutMfa.get('/api/github/grant')).toMatchObject({ canManage: false, grant: null });
+    // They may still create other projects.
+    await withoutMfa.post('/api/projects', { name: 'Mine' }, 201);
+
+    const owner = await createOrg();
+    const editor = await joinAs(owner, 'editor', 'eddie');
+    expect(await authorizeNew(editor, 'night-league')).toBe('/workspace?github=forbidden');
+    expect((await create(editor, inOrg, 403)).error).toBe('forbidden');
+    expect(await editor.get('/api/github/grant?org=night-league')).toMatchObject({ configured: true, canManage: false, grant: null });
+    expect(await authorizeNew(withoutMfa, 'night-league')).toBe('/workspace?github=not_found');
+    await withoutMfa.get('/api/github/grant?org=night-league', 404);
+    await withoutMfa.get('/api/github/grant?org=missing', 404);
+    await create(withoutMfa, inOrg, 403);
+    await new Client().get('/api/github/grant', 401);
+
+    expect(await withoutMfa.get('/api/projects')).toMatchObject({
+      github: { configured: true, canInstall: true },
+      personal: {
+        canConnectGitHub: false,
+        gitHubBlocker: { error: 'eligibility_unmet', eligibility: { unmet: [{ code: 'mfa_required' }] } },
+      },
+    });
+    expect((await editor.get('/api/projects')).organizations).toMatchObject([
+      { slug: 'night-league', canConnectGitHub: false, gitHubBlocker: { error: 'forbidden' } },
+    ]);
+    await authorizeNew(owner, 'night-league');
+    const listed = await owner.get('/api/projects');
+    expect(listed.organizations).toMatchObject([{ canConnectGitHub: true, gitHubBlocker: null }]);
+    // Names of private repositories stay out of the list.
+    expect(JSON.stringify(listed)).not.toContain('night/rules');
+  });
+
+  it('looks the person up once for the list, however many organizations there are', async () => {
+    const owner = await createOrg();
+    const db = env.DB as unknown as { prepare: (sql: string) => unknown };
+    const prepare = db.prepare;
+    let queries: string[] = [];
+    db.prepare = (sql) => {
+      queries.push(sql);
+      return prepare.call(db, sql);
+    };
+    const list = async () => {
+      queries = [];
+      const { personal, organizations } = await owner.get('/api/projects');
+      return { queries: queries.length, sanctions: queries.filter((sql) => /owner_user_id = \? AND suspended_at/.test(sql)).length, personal, organizations };
+    };
+    const one = await list();
+    expect(one.sanctions).toBe(1);
+    for (let i = 0; i < 3; i += 1) {
+      sqlite.exec(`
+        INSERT INTO organizations (id, slug, name, owner_user_id, suspended_at, created_at, updated_at)
+          VALUES ('x${i}', 'x${i}', 'X', '${owner.userId}', ${i === 0 ? 1 : 'NULL'}, 1, 1);
+        INSERT INTO org_members (org_id, user_id, role, joined_at) VALUES ('x${i}', '${owner.userId}', 'owner', 1);`);
+    }
+    const four = await list();
+    expect(four.organizations).toHaveLength(4);
+    expect(four.queries).toBe(one.queries);
+    // What was looked up still counts for every owner.
+    const suspended = { error: 'eligibility_unmet', eligibility: { unmet: [{ code: 'owns_suspended_organization' }] } };
+    expect(four.personal.gitHubBlocker).toMatchObject(suspended);
+    expect(four.organizations.find((org: Json) => org.slug === 'night-league').gitHubBlocker).toMatchObject(suspended);
+    expect(four.organizations.find((org: Json) => org.slug === 'x0').gitHubBlocker).toMatchObject({ error: 'org_suspended' });
+
+    delete env.GITHUB_APP_ID;
+    const without = await list();
+    expect(without.sanctions).toBe(0);
+    expect(without.personal).toMatchObject({ canConnectGitHub: false, gitHubBlocker: null });
+  });
+
+  it('checks the person again when GitHub returns, and binds the state to its scope', async () => {
+    const owner = await createOrg();
+    const admin = await joinAs(owner, 'admin', 'ada');
+    const start = await admin.raw('GET', '/api/github/connect?new=1&org=night-league');
+    const state = new URL(start.headers.get('Location')!).searchParams.get('state')!;
+    await owner.patch(`/api/orgs/night-league/members/${admin.userId}/role`, { role: 'editor' });
+    const done = await admin.raw('GET', `/api/github/callback?code=good-code&state=${state}`);
+    expect(done.headers.get('Location')).toBe('/workspace?github=forbidden');
+
+    await owner.raw('GET', '/api/github/connect?new=1');
+    const forged = await owner.raw('GET', '/api/github/callback?code=good-code&state=forged');
+    expect(forged.headers.get('Location')).toBe('/workspace?github=state_mismatch');
+    expect(grants()).toEqual([]);
+    const install = await owner.raw('GET', '/api/github/connect?new=1&org=night-league&install=1');
+    expect(install.headers.get('Location')).toMatch(/^https:\/\/github\.com\/apps\/rbd-sync\/installations\/new\?state=/);
+  });
+
+  it('creates nothing from a repository version that cannot be used', async () => {
+    const player = await solo();
+    await authorizeNew(player);
+    const refused = async (source: Json, status: number, error: string) => {
+      const answer = await create(player, { github: { ...SOURCE, ...source } }, status);
+      expect(answer.error).toBe(error);
+      expectNothing();
+      return answer;
+    };
+    const sha = github.commit(repository({ ...bundle('v1.0.0'), 'general.yaml': 'survivor: [' }));
+    const invalid = await refused({}, 422, 'invalid_ruleset');
+    expect(invalid.commitSha).toBe(sha);
+    expect(invalid.diagnostics.length).toBeGreaterThan(0);
+    await refused({ directory: 'nothing' }, 422, 'directory_not_found');
+    await refused({ directory: '' }, 422, 'missing_manifest');
+    await refused({ branch: 'missing' }, 422, 'ref_not_found');
+    github.failNext(/git\/trees/, 502);
+    await refused({}, 502, 'github_unavailable');
+
+    // Refused without asking GitHub.
+    const asked = github.log.length;
+    await refused({ directory: '../secrets' }, 400, 'invalid_request');
+    await refused({ branch: '../main' }, 400, 'invalid_request');
+    await refused({ repositoryId: 999 }, 403, 'github_access_unproven');
+    for (const modes of [{ syncMode: 'manual' }, { publishMode: 'push' }]) await refused(modes, 400, 'invalid_request');
+    for (const other of [{ base: 'empty' }, { files: bundle('v1.0.0') }]) {
+      expect((await create(player, other, 400)).error).toBe('invalid_request');
+    }
+    sqlite.exec('UPDATE github_installations SET suspended_at = 1');
+    await refused({}, 409, 'installation_unavailable');
+    delete env.GITHUB_WEBHOOK_SECRET;
+    await refused({}, 503, 'not_configured');
+    expect((await player.get('/api/projects')).github).toEqual({ configured: false, canInstall: false });
+    expect(github.log).toHaveLength(asked);
+    expect(auditOf('project.create')).toEqual([]);
+  });
+
+  it('refuses a taken slug and too many projects before reading the repository', async () => {
+    const player = await solo();
+    github.commit(repository(bundle('v1.0.0')));
+    await authorizeNew(player);
+    await player.post('/api/projects', { name: 'Taken', slug: 'taken' }, 201);
+    const asked = github.log.length;
+    expect((await create(player, { slug: 'taken' }, 409)).error).toBe('project_exists');
+    for (let i = 0; i < 4; i += 1) await player.post('/api/projects', { name: 'More' }, 201);
+    expect((await create(player, {}, 409)).error).toBe('project_limit_reached');
+    expect(github.log).toHaveLength(asked);
+    expectNothing(5);
+  });
+
+  it('answers cleanly when the slug, the last place or the access goes while it reads', async () => {
+    const owner = await createOrg();
+    const INSERT = /INSERT INTO projects/;
+    github.commit(repository(bundle('v1.0.0')));
+    await authorizeNew(owner, 'night-league');
+    const row = (id: string, slug: string) =>
+      sqlite.exec(`INSERT INTO projects (id, org_id, slug, name, source_snapshot_id, last_used_at, created_at, updated_at)
+        VALUES ('${id}', '${orgId()}', '${slug}', 'X', 's', 1, 1, 1)`);
+    const attempt = async (client: Client, meanwhile: () => Promise<unknown>, error: string) => {
+      let uploaded = 0;
+      const raced = beforeBatch(INSERT, async () => {
+        uploaded = stored.size;
+        await meanwhile();
+      });
+      expect((await create(client, inOrg, 409)).error).toBe(error);
+      raced();
+      // The files were stored already, and are gone again.
+      expect(uploaded).toBe(1);
+      expect([...stored.keys()]).toEqual([]);
+      expect(count('r2_pending_deletions')).toBe(0);
+      expect(count('github_project_links')).toBe(0);
+      expect(auditOf('project.create')).toEqual([]);
+      expect(auditOf('project.management.github')).toEqual([]);
+      sqlite.exec('DELETE FROM projects');
+    };
+    await attempt(owner, async () => row('p1', 'main'), 'project_exists');
+    await attempt(owner, async () => { for (let i = 0; i < 10; i += 1) row(`p${i}`, `s${i}`); }, 'project_limit_reached');
+    await attempt(owner, async () => sqlite.exec('UPDATE github_installations SET deleted_at = 1'), 'project_not_created');
+    await authorizeNew(owner, 'night-league');
+    await attempt(owner, async () => sqlite.exec('DELETE FROM github_access_grants'), 'project_not_created');
+
+    const admin = await joinAs(owner, 'admin', 'ada');
+    await authorizeNew(admin, 'night-league');
+    await attempt(
+      admin,
+      () => owner.patch(`/api/orgs/night-league/members/${admin.userId}/role`, { role: 'editor' }),
+      'project_not_created',
+    );
+  });
+
+  it("ends a removed member's grant for the organization, and no other", async () => {
+    const owner = await createOrg();
+    await joinAs(owner, 'admin', 'ada');
+    const admin = await login('collaborator', 'ada', { accountAgeDays: 400, mfaEnabled: true });
+    await authorizeNew(owner, 'night-league');
+    await authorizeNew(admin, 'night-league');
+    await authorizeNew(admin);
+    await owner.call('DELETE', `/api/orgs/night-league/members/${admin.userId}`);
+    expect(grants()).toEqual([
+      { user_id: owner.userId, project_id: null, org_id: orgId() },
+      { user_id: admin.userId, project_id: null, org_id: null },
+    ]);
+    // Rejoining does not bring it back.
+    const again = await joinAs(owner, 'admin', 'ada');
+    expect((await again.get('/api/github/grant?org=night-league')).grant).toBeNull();
+    // Nor does an authorization that was under way when they were removed.
+    const raced = beforeBatch(/INSERT INTO github_access_grants/, () =>
+      owner.call('DELETE', `/api/orgs/night-league/members/${again.userId}`));
+    await authorizeNew(again, 'night-league');
+    raced();
+    expect(grants().filter((grant) => grant.user_id === again.userId && grant.org_id !== null)).toEqual([]);
+  });
+
+  it('shares the limit on repository checks with connecting', async () => {
+    const player = await solo();
+    github.commit(repository({ ...bundle('v1.0.0'), 'general.yaml': 'survivor: [' }));
+    await authorizeNew(player);
+    const buckets = () =>
+      (sqlite.prepare("SELECT bucket_key, request_count FROM rate_limits WHERE bucket_key LIKE '%:user:%'").all() as Json[])
+        .map(({ bucket_key: key, request_count: n }) => [key.split(':')[0], n]);
+    await create(player, {}, 422);
+    expect(buckets()).toEqual(expect.arrayContaining([['project-create', 1], ['github-prepare', 1]]));
+    sqlite.exec("UPDATE rate_limits SET request_count = 20 WHERE bucket_key LIKE 'github-prepare%'");
+    expect((await create(player, {}, 429)).error).toBe('rate_limited');
   });
 });
 
@@ -1854,6 +2247,39 @@ describe('publication conflicts', () => {
     await expect(attempt).rejects.toMatchObject({ code: 'publish_conflict', status: 409 });
     expect(versions()).toHaveLength(1);
   });
+});
+
+it('migration keeps the newest grant of each project and separates those for new ones', () => {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const migrate = (name: string) => db.exec(readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8'));
+  for (const name of ['0001_initial', '0002_build_watch', '0003_build_gallery']) migrate(name);
+  db.exec(`
+    INSERT INTO users (id, discord_id, discord_username, created_at, updated_at) VALUES ('u1', '1', 'owner', 1, 1);
+    INSERT INTO organizations (id, slug, name, owner_user_id, created_at, updated_at) VALUES ('o1', 'league', 'League', 'u1', 1, 1);
+    INSERT INTO projects (id, org_id, slug, name, source_snapshot_id, last_used_at, created_at, updated_at)
+      VALUES ('p1', 'o1', 'main', 'Main', 's', 1, 1, 1), ('p2', 'o1', 'other', 'Other', 's', 1, 1, 1);
+    INSERT INTO github_access_grants (id, user_id, project_id, github_user_id, github_login, repositories_json, created_at, expires_at)
+      VALUES ('new', 'u1', 'p1', 1, 'octo', '[]', 2, 9), ('old', 'u1', 'p1', 1, 'octo', '[]', 1, 9), ('p2', 'u1', 'p2', 1, 'octo', '[1]', 1, 9);
+  `);
+  migrate('0004_github_creation_grants');
+  const ids = () => (db.prepare('SELECT id FROM github_access_grants ORDER BY id').all() as Json[]).map((row) => row.id);
+  expect(ids()).toEqual(['new', 'p2']);
+  expect(db.prepare("SELECT * FROM github_access_grants WHERE id = 'p2'").get()).toMatchObject({
+    project_id: 'p2', org_id: null, github_login: 'octo', repositories_json: '[1]', created_at: 1, expires_at: 9,
+  });
+  const grant = (id: string, project: string | null, org: string | null) =>
+    db.prepare(`INSERT INTO github_access_grants (id, user_id, project_id, org_id, github_user_id, github_login, repositories_json, created_at, expires_at)
+      VALUES (?, 'u1', ?, ?, 1, 'octo', '[]', 3, 9)`).run(id, project, org);
+  expect(() => grant('both', 'p1', 'o1')).toThrow(/CHECK/);
+  grant('org', null, 'o1');
+  grant('personal', null, null);
+  for (const [project, org] of [['p1', null], [null, 'o1'], [null, null]] as const) {
+    expect(() => grant('again', project, org)).toThrow(/UNIQUE/);
+  }
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  db.exec("DELETE FROM organizations WHERE id = 'o1'");
+  expect(ids()).toEqual(['personal']);
 });
 
 describe('initial publication schema', () => {

@@ -28,6 +28,7 @@ import type {
   MyEphemeralEventsResponse,
   GalleryContent,
   GalleryModerationStatus,
+  GitHubAccess,
   GitHubLink,
   GitHubSyncRun,
   GitHubSyncRunDetail,
@@ -544,6 +545,13 @@ const projectOf = async (response: Promise<{ project: ProjectDetail }>): Promise
 
 export const listProjects = (): Promise<ProjectListResponse> => requestJson('/api/projects');
 
+export interface GitHubSourcePayload {
+  installationId: number;
+  repositoryId: number;
+  branch: string;
+  directory: string;
+}
+
 /** No rules, the live version of the ruleset with the project's slug, or another published ruleset. */
 export type ProjectBase = 'empty' | 'live' | { orgSlug: string; rulesetSlug: string };
 
@@ -552,9 +560,11 @@ export const createProject = (payload: {
   orgSlug?: string;
   name: string;
   slug?: string;
-  /** At most one of these. Without either: the live version if there is one, otherwise no rules. */
+  /** At most one of these. Without any: the live version if there is one, otherwise no rules. */
   files?: BalancingFileMap;
   base?: ProjectBase;
+  /** GitHub manages the files from the start: pushes are synced, and a person publishes. */
+  github?: GitHubSourcePayload;
 }): Promise<ProjectDetail> => projectOf(send('/api/projects', 'POST', payload));
 
 export const getProject = (projectId: string): Promise<ProjectDetail> =>
@@ -670,12 +680,19 @@ const githubBase = (projectId: string) => `${projectBase(projectId)}/github`;
 export const githubConnectUrl = (projectId: string, install = false): string =>
   `/api/github/connect?${new URLSearchParams({ project: projectId, ...(install && { install: '1' }) })}`;
 
+/** The same for creating projects from GitHub: personal ones, or those of an organization. */
+export const githubCreateConnectUrl = (orgSlug: string | undefined, install = false): string =>
+  `/api/github/connect?${new URLSearchParams({ new: '1', ...(orgSlug !== undefined && { org: orgSlug }), ...(install && { install: '1' }) })}`;
+
+export const getGitHubCreationAccess = (orgSlug: string | undefined): Promise<GitHubAccess> =>
+  requestJson(`/api/github/grant${orgSlug === undefined ? '' : `?${new URLSearchParams({ org: orgSlug })}`}`);
+
 export const getGitHubSync = (projectId: string): Promise<GitHubSyncStatus> => requestJson(githubBase(projectId));
 
 /** Reads and checks a branch. The project changes only with `confirmGitHubSource`. */
 export const prepareGitHubSource = (
   projectId: string,
-  payload: { installationId: number; repositoryId: number; branch: string; directory: string },
+  payload: GitHubSourcePayload,
 ): Promise<GitHubCandidateResponse> => send(`${githubBase(projectId)}/prepare`, 'POST', payload);
 
 export const confirmGitHubSource = (

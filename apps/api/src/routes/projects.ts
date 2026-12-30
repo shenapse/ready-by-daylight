@@ -18,7 +18,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement, ephemeralEffectiveStatus, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
-import { requireEligible, requireOrgWriteEligible } from '../eligibility.js';
+import { ownsSuspendedOrg, requireEligible, requireOrgWriteEligible } from '../eligibility.js';
 import {
   compileAndPackEphemeral,
   createEvent,
@@ -30,6 +30,20 @@ import {
   UPDATE_INTERVAL_MS,
   updateEvent,
 } from '../ephemeral.js';
+import {
+  insertLink,
+  linkAudit,
+  newProjectBlocker,
+  newProjectScope,
+  type NewLink,
+  readRepositoryVersion,
+  repositorySourceSchema,
+  type RepositorySourceInput,
+  requireDirectory,
+  requireGrantedRepository,
+  stillOwner,
+} from '../github/access.js';
+import { githubConfig } from '../github/client.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   accountRateLimit,
@@ -50,21 +64,25 @@ import {
   loadSnapshotFiles,
   loadStoredZip,
   maxProjectBytes,
+  type NewProject,
   onlyFilesDiffer,
   pointBaseline,
   PROJECT_LIMITS,
   type ProjectAccess,
   projectAccess,
   projectConflict,
+  type ProjectOwner,
+  type ProjectOwnerAccess,
   publishedVisibility,
   readProjectSource,
   requireAuthoring,
   requireOrgForProjects,
+  requireOwnerAuthoring,
   requireProject,
+  requireProjectRoom,
   requireRbdManaged,
   revokeProjectAccessStatements,
   sourceSnapshot,
-  type ProjectStart,
   startingFiles,
   stillAccessible,
   touchProject,
@@ -244,7 +262,7 @@ const respond = async (c: AppContext, access: ProjectAccess, project: ProjectRow
 
 const projectAudit = (
   c: ServiceContext,
-  access: Pick<ProjectAccess, 'user' | 'org'>,
+  access: Pick<ProjectOwnerAccess, 'user' | 'org'>,
   project: Pick<ProjectRow, 'id' | 'slug'>,
   action: string,
   metadata: Record<string, unknown> = {},
@@ -289,10 +307,14 @@ const createSchema = z
         z.object({ orgSlug: z.string().min(1).max(64), rulesetSlug: z.string().min(1).max(64) }).strict(),
       ])
       .optional(),
+    /** The repository that manages the files from the start. It syncs pushes; a person publishes. */
+    github: repositorySourceSchema.strict().optional(),
   })
-  .refine(({ files, zipBase64, base }) => [files, zipBase64, base].filter((given) => given !== undefined).length <= 1, {
-    message: 'Provide only one of "files", "zipBase64" and "base"',
-  });
+  .refine(
+    ({ files, zipBase64, base, github }) =>
+      [files, zipBase64, base, github].filter((given) => given !== undefined).length <= 1,
+    { message: 'Provide only one of "files", "zipBase64", "base" and "github"' },
+  );
 
 const revisionSchema = z.number().int().positive();
 const restoreSchema = z.object({
@@ -363,6 +385,107 @@ function uploadedFiles(input: { files?: Record<string, string>; zipBase64?: stri
   } catch (error) {
     throw new ApiError(400, 'invalid_bundle', (error as Error).message, { reason: 'unsafe_path' });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Creating
+// ---------------------------------------------------------------------------
+
+/** What a new project starts with, and how the audit log describes it. */
+interface NewProjectSource extends Pick<NewProject, 'files' | 'baseVersionId' | 'via' | 'label' | 'management' | 'guard'> {
+  audit?: Record<string, unknown>;
+  link?: NewLink;
+}
+
+/**
+ * Reads the repository that a new project starts from. Whatever can be refused without GitHub is
+ * refused first, because reading a repository takes up to 160 requests.
+ */
+async function repositoryStart(
+  c: AppContext,
+  owner: ProjectOwnerAccess,
+  projectOwner: ProjectOwner,
+  slug: string,
+  input: RepositorySourceInput,
+): Promise<NewProjectSource> {
+  const config = githubConfig(c.env);
+  if (!config) throw new ApiError(503, 'not_configured', 'GitHub sync is not configured');
+  const { user, org } = owner;
+  const source = { ...input, directory: requireDirectory(input.directory) };
+  await requireProjectRoom(c, projectOwner, slug);
+  const { repository, grant } = await requireGrantedRepository(
+    c,
+    user.id,
+    newProjectScope(org),
+    source.installationId,
+    source.repositoryId,
+  );
+  await accountRateLimit(c, 'github-prepare', user.id, 20);
+  const { sha, treeSha, files } = await readRepositoryVersion(c, config, { slug, org_id: org?.id ?? null }, source);
+  const now = c.var.deps.now();
+  const allowed = stillOwner(owner);
+  const link: NewLink = {
+    id: crypto.randomUUID(),
+    ...source,
+    repositoryFullName: repository.fullName,
+    syncMode: 'push',
+    publishMode: 'manual',
+    sha,
+    treeSha,
+    githubLogin: grant.github_login,
+    userId: user.id,
+    now,
+    // A push while the repository was read found no link: the next hourly check looks for it.
+    lastCheckedAt: null,
+  };
+  return {
+    files,
+    baseVersionId: org ? ((await publishedVersion(c, org, slug))?.id ?? null) : null,
+    via: 'github',
+    label: sha,
+    management: 'github',
+    guard: {
+      sql: `${allowed.sql} AND EXISTS (SELECT 1 FROM github_access_grants WHERE id = ? AND expires_at > ?)
+        AND EXISTS (SELECT 1 FROM github_installations
+                    WHERE installation_id = ? AND deleted_at IS NULL AND suspended_at IS NULL)`,
+      params: [...allowed.params, grant.id, now, source.installationId],
+    },
+    audit: linkAudit(link),
+    link,
+  };
+}
+
+/** The files of a new project that does not start from a repository. */
+async function filesStart(
+  c: AppContext,
+  { user, org }: ProjectOwnerAccess,
+  slug: string,
+  input: z.infer<typeof createSchema>,
+): Promise<NewProjectSource> {
+  const files = uploadedFiles(input);
+  if (files) {
+    return { files, baseVersionId: org ? ((await publishedVersion(c, org, slug))?.id ?? null) : null, via: 'upload' };
+  }
+  const { basedOn, ...start } = await startingFiles(c, { user, org, slug, name: input.name }, input.base);
+  return { ...start, ...(basedOn && { audit: { basedOn } }) };
+}
+
+/**
+ * For each owner, whether the person may start projects from GitHub there, and otherwise why not. The
+ * number of queries does not grow with the owners.
+ */
+async function gitHubCreationJson(c: AppContext, user: UserRow, owners: ProjectOwnerAccess[]) {
+  if (!githubConfig(c.env)) return owners.map(() => ({ canConnectGitHub: false, gitHubBlocker: null }));
+  const known = { ownsSuspendedOrg: await ownsSuspendedOrg(c.env.DB, user.id) };
+  return Promise.all(
+    owners.map(async (owner) => {
+      const blocker = await newProjectBlocker(c, owner, known);
+      return {
+        canConnectGitHub: blocker === null,
+        gitHubBlocker: blocker && { ...blocker.details, error: blocker.code, message: blocker.message },
+      };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -477,18 +600,27 @@ export const projectRoutes = new Hono<AppEnv>()
         .bind(user.id)
         .all<RulesetRow & { version_tag: string | null; has_hotfix: number }>(),
     ]);
+    const config = githubConfig(c.env);
+    const [personalGitHub, ...orgGitHub] = await gitHubCreationJson(c, user, [
+      { user, org: null, role: null },
+      ...orgs.results.map((org) => ({ user, org, role: org.member_role })),
+    ]);
     return c.json({
+      /** Starting projects from a repository; `canConnectGitHub` below says for whom the person may. */
+      github: { configured: config !== null, canInstall: config?.appSlug != null },
       personal: {
+        ...personalGitHub!,
         limit: PROJECT_LIMITS.personal.maxProjects,
         maxBytes: PROJECT_LIMITS.personal.maxBytes,
         projects: personal.results.map((project) => projectBaseJson(project, null, now)),
       },
-      organizations: orgs.results.map((org) => {
+      organizations: orgs.results.map((org, index) => {
         const own = orgProjects.results.filter((project) => project.org_id === org.id);
         return {
           slug: org.slug,
           name: org.name,
           role: org.member_role,
+          ...orgGitHub[index]!,
           suspended: org.suspended_at !== null,
           unpublishedLimit: PROJECT_LIMITS.org.maxUnpublished,
           unpublishedCount: own.filter((project) => !project.is_published).length,
@@ -516,35 +648,46 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/', async (c) => {
     const user = await requireUser(c);
     const input = await readJson(c, createSchema);
-    let access: Omit<ProjectAccess, 'project'>;
-    let slug = input.slug;
-    if (input.orgSlug !== undefined) {
-      access = await requireOrgForProjects(c, input.orgSlug);
-      requireActiveOrg(access.org!);
-      await requireOrgWriteEligible(c, { user, org: access.org!, role: access.role! });
-      if (slug === undefined) throw new ApiError(400, 'invalid_request', 'slug: Choose the ruleset slug');
-    } else {
-      access = { user, org: null, role: null };
-      await requireEligible(c, user, 'personal_project');
-      slug ??= `project-${crypto.randomUUID().slice(0, 8)}`;
+    const usesGitHub = input.github !== undefined;
+    const access: ProjectOwnerAccess =
+      input.orgSlug === undefined ? { user, org: null, role: null } : await requireOrgForProjects(c, input.orgSlug);
+    await requireOwnerAuthoring(c, access, { publishes: usesGitHub, github: usesGitHub });
+    if (access.org && input.slug === undefined) {
+      throw new ApiError(400, 'invalid_request', 'slug: Choose the ruleset slug');
     }
+    const slug = input.slug ?? `project-${crypto.randomUUID().slice(0, 8)}`;
     await accountRateLimit(c, 'project-create', user.id, 20);
-    const files = uploadedFiles(input);
-    const { basedOn, ...start }: ProjectStart = files
-      ? {
-          files,
-          baseVersionId: access.org ? ((await publishedVersion(c, access.org, slug))?.id ?? null) : null,
-          via: 'upload',
-        }
-      : await startingFiles(c, { user, org: access.org, slug, name: input.name }, input.base);
+    const owner: ProjectOwner = access.org ? { kind: 'org', org: access.org } : { kind: 'personal', user };
+    const { audit, link, ...start } = input.github
+      ? await repositoryStart(c, access, owner, slug, input.github)
+      : await filesStart(c, access, slug, input);
     const project = await createProject(c, {
       ...start,
-      owner: access.org ? { kind: 'org', org: access.org } : { kind: 'personal', user },
+      owner,
       slug,
       name: input.name,
       actorUserId: user.id,
+      also: (id, committed) => {
+        const onlyIf = { sql: committed.sql(8), params: committed.params };
+        const created = { id, slug };
+        return [
+          projectAudit(c, access, created, 'project.create', audit, onlyIf),
+          ...(link
+            ? [
+                insertLink(c.env.DB, id, link, committed),
+                projectAudit(
+                  c,
+                  access,
+                  created,
+                  'project.management.github',
+                  { epoch: 1, ...linkAudit(link), endsAccess: false },
+                  onlyIf,
+                ),
+              ]
+            : []),
+        ];
+      },
     });
-    await projectAudit(c, access, project, 'project.create', { ...(basedOn && { basedOn }) }).run();
     return c.json({ project: await projectDetailJson(c, { ...access, project }) }, 201);
   })
 

@@ -43,7 +43,7 @@ See [Authoring with LLMs & MCP](/guides/llm-authoring/) for connection commands,
 
 ## 3. GitHub App Sync
 
-For teams that keep their ruleset in Git, connect a repository through Ready by Daylight's **read-only GitHub App** on the project's **GitHub** tab.
+For teams that keep their ruleset in Git, connect a repository through Ready by Daylight's **read-only GitHub App**: choose **GitHub repository** when you create a project, or use an existing project's **GitHub** tab.
 
 - **One-way source of truth:** While GitHub manages a project, the repository is the only way to modify files. Web uploads and Edit Mode are disabled (`409 project_github_managed`), and Remote MCP becomes read-only.
 - **Two-step switch:** Connecting (or changing repository, branch, or directory) first **prepares** and validates the branch, shows the diff, and refuses branches with errors; you then **confirm** that exact version.

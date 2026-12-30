@@ -36,6 +36,7 @@ Rules can be [edited on the website](#5-editing-on-the-website), though not as r
 A project is managed either by Ready by Daylight (web editor, web upload and [Remote MCP](remote-mcp.md)) or by [GitHub](github-app-sync.md).
 
 - **While GitHub manages it, only the repository changes the files.** Web edits, uploads and restores are refused (`409 project_github_managed`), and MCP is read-only.
+- **Starting from GitHub** creates a project whose files come from a repository from the first version on, in one step ([how](github-app-sync.md#starting-a-project-from-a-repository)). Nothing is created from a repository version with errors.
 - **Moving to GitHub** takes two steps. The first reads and checks the branch and shows the differences; a repository version with errors is refused. The second confirms exactly that version. A failure at any point leaves the project as it was.
 - **Returning to Ready by Daylight** is always an explicit step. Pausing, removing or breaking the GitHub link never does it. The files stay as last synced.
 - **A new source ends what was handed out for the old one.** Moving to GitHub, changing the GitHub repository, branch or directory, and returning to Ready by Daylight revoke the preview link and every MCP token, connection and pending code, `read` ones included. Issue a new link and authorize agents again. Ordinary edits, pushes, syncs, pauses and mode changes keep them, and so does connecting the same source again.
@@ -159,7 +160,7 @@ All under `/api/projects`, for a logged-in person. Projects that the person cann
 
 | Request | Purpose |
 |---|---|
-| `GET /`, `POST /` | List; create from `files`, `zipBase64` or `base` (`empty`, `live` or `{ orgSlug, rulesetSlug }`), by default the live version or no rules; `orgSlug` for an organization |
+| `GET /`, `POST /` | List; create from `files`, `zipBase64`, `base` (`empty`, `live` or `{ orgSlug, rulesetSlug }`) or `github` (`{ installationId, repositoryId, branch, directory }`), by default the live version or no rules; `orgSlug` for an organization |
 | `GET`, `PATCH`, `DELETE /:id` | Details; rename; delete (organizations: owner or manager) |
 | `GET`, `PUT /:id/files` | The newest files with their `revision`; save web edits as one version, needs `expectedRevision` |
 | `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |
