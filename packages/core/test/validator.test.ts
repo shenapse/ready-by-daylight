@@ -294,6 +294,9 @@ killer:
         i18nParams: { itemType: 'med_kit', count: 2, limit: 1 },
       },
     ]);
-    expect(codes(soloSurvivor({ item: 'skeleton_key' }), ruleset)).toEqual(['item_type_cap_exceeded']);
+    // A limit of 0 is a ban, reported once.
+    expect(violations(soloSurvivor({ item: 'skeleton_key' }), ruleset)).toMatchObject([
+      { code: 'item_banned', provenance: { file: 'general.yaml', reason: 'Set by team_constraints.item_type_caps.key' } },
+    ]);
   });
 });

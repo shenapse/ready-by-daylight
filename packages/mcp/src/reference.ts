@@ -29,6 +29,7 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'inf
   empty_whitelist: { severity: 'warning', help: 'An empty whitelist bans the whole category. Confirm that this is meant, or remove the list.' },
   whitelist_entry_banned: { severity: 'warning', help: 'Other scopes ban the entry for every killer this whitelist applies to; a whitelist does not lift bans. For a rarity, it lets nothing through at all. Record an exception on that ban, or remove the entry.' },
   whitelist_narrowed: { severity: 'info', help: 'Other rules ban these entries of the whitelist for some of its killers, as usual when groups and killers narrow a broader list. Nothing to fix unless an exception was intended.' },
+  addon_item_banned: { severity: 'info', help: 'The list allows add-ons for a type of which no item is allowed, so they cannot be used. Nothing to fix, unless an item of the type should be allowed; `affected.blockedBy` names the rules that ban them.' },
   redundant_ban: { severity: 'info', help: 'A broader scope already bans the entry for every killer this file applies to. Remove it, or keep it so that the ban outlasts a change of the broader rule.' },
   duplicate_entry: { severity: 'warning', help: 'A list names the same entry twice, possibly a perk under two names. Only the first counts, with its exceptions: remove the other with mutate_repair_file.' },
   former_name: { severity: 'info', help: 'A perk is written by a name it no longer has. It still works; the message gives the current name and slug.' },

@@ -445,7 +445,8 @@ describe('hotfix overlay', () => {
     });
     expect(nurse.rules.killer_perks.provenance!.eruption).toMatchObject(ban);
     expect(nurse.rules.survivor_items.banned).toEqual(['flashlight']);
-    expect(nurse.rules.survivor_item_addons.banned).toEqual(['bandages']);
+    // With the only flashlight banned, its add-ons are of no use.
+    expect(nurse.rules.survivor_item_addons.banned).toEqual(['bandages', 'battery', 'broken_bulb']);
     expect(nurse.rules.killer_power_addons.banned).toEqual(['plaid_flannel']);
     expect(nurse.rules.survivor_offerings.banned).toEqual(['sacrificial_ward']);
     expect(nurse.rules.killer_offerings.banned).toEqual(['sacrificial_ward']);

@@ -456,6 +456,8 @@ class BuildCheck {
     for (const [itemType, items] of byType) {
       const limit = lookup(limits.itemTypeCaps as Record<string, number>, itemType);
       if (limit === undefined || items.length <= limit) continue;
+      // A limit of 0 bans the items themselves, which is reported for each of them.
+      if (limit === 0 && items.every(({ slug }) => statusIndex(scope.rules.survivor_items).get(slug) === 'banned')) continue;
       this.#add(
         'item_type_cap_exceeded',
         items[limit]!.slotRef,

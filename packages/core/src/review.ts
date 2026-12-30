@@ -933,7 +933,7 @@ function previousCauses(provenance: RuleProvenance | undefined): Cause[] {
   return (provenance.checks ?? [])
     .filter((check) => check.outcome === 'banned')
     .map((check): Cause =>
-      check.kind === 'hotfix'
+      check.layer === 'hotfix'
         ? { text: 'Emergency hotfix ban withdrawn', detail: { kind: 'hotfix_withdrawn' } }
         : { text: `Was banned by ${describeCheck(check)}`, detail: { kind: 'was_banned', where: describeCheck(check) } },
     );
@@ -947,7 +947,7 @@ function bannedCauses(provenance: RuleProvenance | undefined): Cause[] {
   return (provenance.checks ?? [])
     .filter((check) => check.outcome === 'banned')
     .map((check): Cause =>
-      check.kind === 'hotfix'
+      check.layer === 'hotfix'
         ? { text: 'Banned by the emergency hotfix', detail: { kind: 'hotfix' } }
         : { text: `Banned by ${describeCheck(check)}`, detail: { kind: 'banned', where: describeCheck(check) } },
     );

@@ -27,6 +27,7 @@ import {
   type EffectiveRules,
   type ExportTextOptions,
   exportRulesetText,
+  isDerived,
   projectPublicRuleset,
   GENERAL_PATH,
   groupPath,
@@ -216,7 +217,8 @@ export interface ExplainedEntity {
 
 /**
  * Entities that share a verdict for the same reason. The paths of its checks name the lists that
- * decided it, without the position of each entry in them.
+ * decided it, without the position of each entry in them. Bans of a whole item type are left out
+ * where a rule bans the entry itself: with them, every type would need groups of its own.
  */
 export interface ExplainedGroup extends RuleProvenance {
   slugs: string[];
@@ -453,11 +455,14 @@ function listEntities(
   return [...list(allowed, 'allowed'), ...list(banned, 'banned'), ...list(outOfPool, 'out_of_pool')];
 }
 
-/** The provenance without positions in lists, which differ between entries that one rule decides alike. */
+/** The provenance without positions in lists and item types with a limit, which differ between entries that one rule decides alike. */
 function withoutPositions(provenance: RuleProvenance): RuleProvenance {
   if (!provenance.checks) return provenance;
-  const named = <T extends { path?: (string | number)[] }>(value: T): T =>
-    value.path ? { ...value, path: value.path.filter((segment) => typeof segment === 'string') } : value;
+  const named = <T extends { path?: (string | number)[] }>(value: T): T => {
+    if (!value.path) return value;
+    const path = value.path.filter((segment) => typeof segment === 'string');
+    return { ...value, path: path[1] === 'item_type_caps' ? path.slice(0, 2) : path };
+  };
   return {
     ...provenance,
     checks: provenance.checks.map((check) => named(check.exception ? { ...check, exception: named(check.exception) } : check)),
@@ -468,7 +473,9 @@ function groupByProvenance(entities: ExplainedEntity[]): ExplainedGroup[] {
   const groups = new Map<string, ExplainedGroup>();
   for (const { slug, provenance: own } of entities) {
     if (!own) continue;
-    const provenance = withoutPositions(own);
+    const { checks, ...rest } = withoutPositions(own);
+    const direct = checks?.filter((check) => !isDerived(check));
+    const provenance = checks ? { ...rest, checks: direct!.some(({ outcome }) => outcome === 'banned') ? direct! : checks } : rest;
     const key = JSON.stringify(provenance);
     const group = groups.get(key);
     if (group) group.slugs.push(slug);

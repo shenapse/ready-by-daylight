@@ -277,7 +277,7 @@ const limitPatterns = (scopes: readonly ComparedScope[]): TargetComparison['patt
 
 /** Explanations the compiler writes when a rule has no comment. */
 const GENERATED_REASON =
-  /^(Listed in |Required by |Set by (team_constraints\.|killer\.|killer_max_perks|max_power_addons)|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|Allowed: no restriction)/;
+  /^(Listed in |Required by |Set by (team_constraints\.|killer\.|killer_max_perks|max_power_addons)|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|No item of its type is allowed$|Allowed: no restriction)/;
 
 /** The organizer's own explanation, if there is one: a generated one only repeats where the rule is. */
 export const authoredReason = (reason: string | undefined): string | undefined =>
