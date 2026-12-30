@@ -5,6 +5,7 @@ import {
   effectiveVisibility,
   ephemeralEventJson,
   orgJson,
+  requirePublicExport,
   rulesetEffectiveStatus,
   rulesetJson,
   versionSummaryJson,
@@ -46,7 +47,7 @@ import type { AppContext, AppEnv, RulesetRow } from '../types.js';
  */
 const CACHE_LIVE = 'public, max-age=30, s-maxage=60';
 const CACHE_VERSION = 'public, max-age=60, s-maxage=300';
-/** For downloads that only members or the owner may have. */
+/** For raw data that only members or the owner may have, while everyone may have the text. */
 const CACHE_PRIVATE = 'private, no-store';
 
 async function rulesetResponse(
@@ -210,9 +211,11 @@ export const publicRoutes = new Hono<AppEnv>()
     const { orgSlug, rulesetSlug, versionTag } = c.req.param();
     const query = readExportQuery(c);
     const { org, ruleset } = await findPublished(c, orgSlug, rulesetSlug);
+    const visibility = effectiveVisibility(ruleset);
     const isRaw = query.format === 'json' || query.format === 'zip';
+    requirePublicExport(visibility, isRaw);
     if (isRaw) {
-      const user = ruleset.allow_data_download === 1 ? null : await currentUser(c);
+      const user = visibility.allowDataDownload ? null : await currentUser(c);
       await requireSourceAccess(c, { org, ruleset }, user?.id ?? null);
     }
     const version = await getVersion(c.env.DB, ruleset, versionTag);
@@ -221,9 +224,9 @@ export const publicRoutes = new Hono<AppEnv>()
       ...query,
       version,
       filename: `${org.slug}-${ruleset.slug}-${version.version_tag}`,
-      visibility: effectiveVisibility(ruleset),
+      visibility,
     });
-    const isPublic = !isRaw || ruleset.allow_data_download === 1;
+    const isPublic = !isRaw || visibility.allowDataDownload;
     response.headers.set('Cache-Control', isPublic ? CACHE_VERSION : CACHE_PRIVATE);
     return response;
   })
@@ -267,10 +270,12 @@ export const publicRoutes = new Hono<AppEnv>()
         'This temporary event has expired and is no longer available',
       );
     }
+    const visibility = effectiveEphemeralVisibility(event);
     const isRaw = query.format === 'json' || query.format === 'zip';
+    requirePublicExport(visibility, isRaw);
     if (isRaw) {
-      const user = event.allow_data_download === 1 ? null : await currentUser(c);
-      const allowed = event.allow_data_download === 1 || user?.id === event.owner_user_id;
+      const user = visibility.allowDataDownload ? null : await currentUser(c);
+      const allowed = visibility.allowDataDownload || user?.id === event.owner_user_id;
       if (!allowed) {
         throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
       }
@@ -279,9 +284,9 @@ export const publicRoutes = new Hono<AppEnv>()
       ...query,
       event,
       filename: `event-${event.id}-rev-${event.revision}`,
-      visibility: effectiveEphemeralVisibility(event),
+      visibility,
     });
-    const isPublic = !isRaw || event.allow_data_download === 1;
+    const isPublic = !isRaw || visibility.allowDataDownload;
     // Event export URLs do not include a revision, so keep the shorter live cache lifetime.
     response.headers.set('Cache-Control', isPublic ? CACHE_LIVE : CACHE_PRIVATE);
     return response;

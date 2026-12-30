@@ -681,6 +681,171 @@ describe('caching of public reads', () => {
   });
 });
 
+describe('the export policy', () => {
+  const FORMATS = ['markdown', 'text', 'json', 'zip'] as const;
+  const statuses = async (client: Client, path: string) =>
+    Promise.all(FORMATS.map(async (format) => (await client.raw('GET', `${path}${path.includes('?') ? '&' : '?'}format=${format}`)).status));
+  const VIEW = { allowTextExport: false, allowDataDownload: false };
+  const EXPORT = `${PUBLIC_MAIN}/versions/v1.0.0/export`;
+  const manifest = (visibility: string) =>
+    bundle({ 'manifest.yaml': `${bundle()['manifest.yaml']!.replace(/^visibility:[^]*$/m, '')}\nvisibility: ${visibility}\n` });
+
+  it('limits the public exports of a ruleset, for its organizers too, and leaves the dump alone', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    const set = (body: Json, status = 200) => owner.call('PATCH', `${MAIN}/settings`, { body, status });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+
+    const { ruleset } = await set({ visibility: { allowTextExport: false } });
+    expect(ruleset).toMatchObject({ allowDataDownload: false, visibility: VIEW });
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+    // Members too: they export from the management side instead.
+    expect(await statuses(owner, EXPORT)).toEqual([403, 403, 403, 403]);
+    const raw = await owner.raw('GET', `${EXPORT}?format=zip`);
+    expect(raw.headers.get('Cache-Control')).toBe('no-store');
+    expect(((await raw.json()) as Json).error).toBe('download_disabled');
+    const refused = await anyone.raw('GET', `${EXPORT}?format=markdown`);
+    expect(refused.headers.get('Cache-Control')).toBe('no-store');
+    expect(((await refused.json()) as Json).error).toBe('text_export_disabled');
+    // The page itself stays readable, and says what it may offer.
+    const page = await anyone.get(PUBLIC_MAIN);
+    expect(page.projection.visibility).toMatchObject(VIEW);
+    expect(page.projection.killers.the_nurse).toBeDefined();
+    expect(await statuses(owner, `${MAIN}/dump`)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(owner, `${MAIN}/dump?audience=author`)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(await login('organizer'), `${MAIN}/dump`)).toEqual([403, 403, 403, 403]);
+
+    // A new version does not open it again.
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' });
+    expect((await anyone.raw('GET', `${PUBLIC_MAIN}/versions/v2/export?format=text`)).status).toBe(403);
+
+    // With the text allowed, members get the source data from the public export as well.
+    await set({ visibility: { allowTextExport: true } });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+    expect(await statuses(owner, EXPORT)).toEqual([200, 200, 200, 200]);
+
+    await set({ visibility: { allowTextExport: true, allowDataDownload: true } });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 200, 200]);
+    // Withdrawing the text takes the source data with it.
+    expect((await set({ visibility: { allowTextExport: false } })).ruleset.visibility).toMatchObject(VIEW);
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+  });
+
+  it('is not widened by clients that do not know it', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { visibility: { allowTextExport: false } } });
+    const old = { showGeneralRules: true, showGroups: false, showKillerOverrides: true, showNotesInCrafter: true };
+    const saved = await owner.call('PATCH', `${MAIN}/settings`, {
+      body: { visibility: { ...old, allowDataDownload: false }, allowDataDownload: false, isListed: true },
+    });
+    expect(saved.ruleset.visibility).toMatchObject(VIEW);
+    for (const body of [
+      { allowDataDownload: true },
+      { visibility: { ...old, allowDataDownload: true }, allowDataDownload: true },
+      { visibility: { allowTextExport: false, allowDataDownload: true } },
+    ]) {
+      expect((await owner.call('PATCH', `${MAIN}/settings`, { body, status: 400 })).error).toBe('export_policy_conflict');
+    }
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+  });
+
+  it('reads settings stored before the flag as before, and a stored contradiction as view only', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    const store = (config: Json, download: number) =>
+      sqlite.prepare('UPDATE rulesets SET visibility_config_json = ?, allow_data_download = ?').run(JSON.stringify(config), download);
+    store({ showGroups: false }, 0);
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+    store({ showGroups: false }, 1);
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 200, 200]);
+    store({ showGroups: false, allowTextExport: false }, 1);
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+    expect((await owner.get('/api/orgs/night-league')).rulesets[0]).toMatchObject({ allowDataDownload: false, visibility: VIEW });
+  });
+
+  it('takes the first policy of a ruleset from its manifest', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: manifest('{ allow_text_export: false }') });
+    expect(await statuses(new Client(), EXPORT)).toEqual([403, 403, 403, 403]);
+    const conflict = manifest('{ allow_text_export: false, allow_data_download: true }');
+    expect((await owner.post(`${MAIN}/preview`, { files: conflict })).ok).toBe(false);
+  });
+
+  it('applies to temporary events, for their creator too', async () => {
+    const creator = await login('applicant');
+    const anyone = new Client();
+    const { event } = await creator.post('/api/events', { files: bundle(), visibility: VIEW }, 201);
+    const path = `/api/public/events/${event.id}/export`;
+    expect(await statuses(anyone, path)).toEqual([403, 403, 403, 403]);
+    expect(await statuses(creator, path)).toEqual([403, 403, 403, 403]);
+    expect((await anyone.get(`/api/public/events/${event.id}`)).projection.visibility).toMatchObject(VIEW);
+
+    const settings = `/api/events/${event.id}/settings`;
+    expect((await creator.call('PATCH', settings, { body: { allowDataDownload: true }, status: 400 })).error).toBe('export_policy_conflict');
+    await creator.call('PATCH', settings, { body: { visibility: { allowTextExport: true } } });
+    expect(await statuses(anyone, path)).toEqual([200, 200, 403, 403]);
+    expect(await statuses(creator, path)).toEqual([200, 200, 200, 200]);
+    await creator.call('PATCH', settings, { body: { visibility: { allowDataDownload: true } } });
+    expect(await statuses(anyone, path)).toEqual([200, 200, 200, 200]);
+    await (await login('organizer')).call('PATCH', settings, { body: { visibility: VIEW }, status: 404 });
+
+    // Files that allow viewing only stay closed for a client that does not send the flag.
+    const files = manifest('{ allow_text_export: false }');
+    const closed = await creator.post('/api/events', { files, visibility: { showGroups: false }, allowDataDownload: false }, 201);
+    expect(closed.event.visibility).toMatchObject(VIEW);
+    await creator.post('/api/events', { files, allowDataDownload: true }, 400);
+  });
+
+  it('leaves the export of an event to its creator, whatever the policy is', async () => {
+    const creator = await login('applicant');
+    const { event } = await creator.post('/api/events', { files: bundle(), visibility: VIEW }, 201);
+    const dump = `/api/events/${event.id}/dump`;
+    expect(await statuses(creator, dump)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(new Client(), dump)).toEqual([401, 401, 401, 401]);
+    expect(await statuses(await login('organizer'), dump)).toEqual([404, 404, 404, 404]);
+    expect((await creator.raw('GET', `${dump}?audience=everyone`)).status).toBe(400);
+
+    // The rulebook is for players, unless the author's version is asked for.
+    const text = await creator.raw('GET', `${dump}?format=text`);
+    expect(text.headers.get('Cache-Control')).toBe('no-store');
+    expect(await text.text()).not.toMatch(GROUP_LEAK);
+    expect(await (await creator.raw('GET', `${dump}?format=text&audience=author`)).text()).toMatch(/Titan Bracket/);
+
+    // Ending the event does not matter, but a moderator's decision and the deletion do.
+    await creator.call('PATCH', `/api/events/${event.id}/settings`, { body: { archived: true } });
+    expect((await creator.raw('GET', dump)).status).toBe(200);
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'hidden'").run();
+    expect((await creator.get(dump, 403)).error).toBe('event_hidden');
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'active', purge_at = ?").run(clock);
+    await creator.get(dump, 404);
+  });
+
+  it('does not stop members from starting a project from a view-only ruleset', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { visibility: VIEW } });
+    const base = { orgSlug: 'night-league', rulesetSlug: 'main' };
+    await owner.post('/api/projects', { name: 'Copy', base }, 201);
+    expect((await (await login('organizer')).post('/api/projects', { name: 'Copy', base }, 403)).error).toBe('download_disabled');
+  });
+
+  it('can always be tightened, but loosened only with the publishing requirements', async () => {
+    const owner = await createPublishedRuleset();
+    const { event } = await owner.post('/api/events', { files: bundle() }, 201);
+    const OPEN = { allowTextExport: true, allowDataDownload: true };
+    const paths = [`${MAIN}/settings`, `/api/events/${event.id}/settings`];
+    for (const path of paths) await owner.call('PATCH', path, { body: { visibility: OPEN } });
+    clock = Date.UTC(2026, 6, 3);
+    sqlite.prepare('UPDATE ephemeral_rulesets SET ends_at = ?, purge_at = ?').run(clock + 24 * HOUR, clock + 48 * HOUR);
+    const stale = await login('applicant', undefined, undefined, { verifiedDaysAgo: 181 });
+    for (const path of paths) {
+      await stale.call('PATCH', path, { body: { visibility: { allowDataDownload: false } } });
+      await stale.call('PATCH', path, { body: { visibility: VIEW } });
+      await stale.call('PATCH', path, { body: { visibility: { allowTextExport: true } }, status: 403 });
+    }
+  });
+});
+
 describe('publishing', () => {
   it('previews, publishes and enforces visibility and download settings', async () => {
     const owner = await createOrg();

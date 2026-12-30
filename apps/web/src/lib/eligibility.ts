@@ -120,6 +120,9 @@ export function useErrorMessage(): (error: unknown, fallback: string) => string 
         if (error.code === 'guild_verification_required') {
           return t('eligibility.guild.required');
         }
+        if (error.code === 'export_policy_conflict') {
+          return t('publication.export.conflict');
+        }
         if (error.code === 'representative_review_stale') {
           return t('admin.rechecks.stale');
         }

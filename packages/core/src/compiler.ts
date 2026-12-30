@@ -30,23 +30,14 @@ import {
   type RuleLayer,
   type RuleProvenance,
   type ValidationDiagnostic,
-  type VisibilityPolicy,
 } from './types.js';
 import { comboKey, compareStrings, coversMatchup, groupMemberships, lookup, type Matchup, sortedRecord } from './util.js';
+import { DEFAULT_VISIBILITY } from './visibility.js';
 
 export interface CompileOptions {
   catalog?: GameCatalog;
   hotfix?: HotfixOverlay;
 }
-
-/** Applied when `manifest.yaml` omits a flag: hide groups and raw data unless opted in. */
-export const DEFAULT_VISIBILITY: VisibilityPolicy = {
-  showGeneralRules: true,
-  showGroups: false,
-  showKillerOverrides: true,
-  showNotesInCrafter: true,
-  allowDataDownload: false,
-};
 
 /** Maximum survivors on a standard team when nothing restricts team size. */
 export const UNRESTRICTED_SURVIVORS = 4;
@@ -162,6 +153,7 @@ export class Compiler {
           visibility.show_killer_overrides ?? DEFAULT_VISIBILITY.showKillerOverrides,
         showNotesInCrafter:
           visibility.show_notes_in_crafter ?? DEFAULT_VISIBILITY.showNotesInCrafter,
+        allowTextExport: visibility.allow_text_export ?? DEFAULT_VISIBILITY.allowTextExport,
         allowDataDownload: visibility.allow_data_download ?? DEFAULT_VISIBILITY.allowDataDownload,
       },
       pool: workspace.resolvedPool.compiled,

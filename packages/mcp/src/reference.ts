@@ -83,7 +83,8 @@ visibility:                      # Optional; what the public sees. Not editable 
   show_groups: false
   show_killer_overrides: true
   show_notes_in_crafter: true
-  allow_data_download: false
+  allow_text_export: true        # Visitors can copy the rules as text
+  allow_data_download: false     # Visitors can download these files; needs allow_text_export
 \`\`\`
 
 ### pool.yaml

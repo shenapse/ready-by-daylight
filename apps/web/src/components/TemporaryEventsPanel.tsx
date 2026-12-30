@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   type BalancingFileMap,
   compileRuleset,
+  type ExportPolicy,
+  exportPolicyOf,
   type PublicationReview,
   reviewPublication,
   unpackBundleZip,
@@ -22,9 +24,11 @@ import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
 import { PublicationReviewDialog } from './PublicationReview';
+import { newEventVisibility } from '../lib/rulesetSettings';
 import { shareUrl } from '../lib/shareLinks';
 import type { EphemeralEventItem, EphemeralEventLimits, HotfixResolution } from '../lib/types';
 import { HotfixResolutionChoice } from './Hotfix';
+import { PublicationSettings } from './PublicationSettings';
 import { TemporaryEventCard } from './TemporaryEventCard';
 import { Button, buttonClass, ZipButton } from './ui';
 
@@ -49,8 +53,13 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   const [stagedFileName, setStagedFileName] = useState('');
   const [unpackError, setUnpackError] = useState<string | null>(null);
   const [durationDays, setDurationDays] = useState(14);
-  const [hideGroups, setHideGroups] = useState(true);
-  const [allowDownload, setAllowDownload] = useState(false);
+  const [showGroups, setShowGroups] = useState(false);
+  const [exportPolicy, setExportPolicy] = useState<ExportPolicy | null>(null);
+  const manifestVisibility = useMemo(
+    () => (stagedFiles ? compileRuleset(stagedFiles).ruleset?.visibility : undefined),
+    [stagedFiles],
+  );
+  const visibility = newEventVisibility(manifestVisibility, { showGroups, exportPolicy });
   const [creating, setCreating] = useState(false);
 
   // Per-event action busy states
@@ -86,16 +95,23 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     void loadEvents();
   }, [loadEvents]);
 
+  /** The settings chosen for one file do not carry over to the next, but those chosen before the first one stay. */
+  const stage = (files: BalancingFileMap | null, fileName = '', reset = stagedFiles !== null) => {
+    setStagedFiles(files);
+    setStagedFileName(fileName);
+    if (!reset) return;
+    setShowGroups(false);
+    setExportPolicy(null);
+  };
+
   const handleSelectZip = async (file: File) => {
     setUnpackError(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const files = unpackBundleZip(bytes);
-      setStagedFiles(files);
-      setStagedFileName(file.name);
+      stage(files, file.name);
     } catch (err) {
-      setStagedFiles(null);
-      setStagedFileName('');
+      stage(null);
       setUnpackError(errorMessage(err, t('organizer.publish.invalidZip')));
     }
   };
@@ -106,14 +122,12 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       const res = await createEphemeralEvent({
         files,
         durationDays,
-        visibility: { showGroups: !hideGroups },
-        allowDataDownload: allowDownload,
+        visibility,
         ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
       });
       setPendingReview(null);
       showToast(t('events.manager.created'), 'success');
-      setStagedFiles(null);
-      setStagedFileName('');
+      stage(null, '', true);
       await loadEvents();
       if (typeof window !== 'undefined') {
         const url = shareUrl(window.location.origin, { kind: 'event', eventId: res.event.id }, 'rules');
@@ -280,25 +294,14 @@ export function TemporaryEventsPanel(): React.JSX.Element {
             />
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-200">
-            <input
-              type="checkbox"
-              checked={hideGroups}
-              onChange={(e) => setHideGroups(e.target.checked)}
-              className="h-4 w-4 rounded"
-            />
-            <span>{t('events.manager.hideGroups')}</span>
-          </label>
-
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-200">
-            <input
-              type="checkbox"
-              checked={allowDownload}
-              onChange={(e) => setAllowDownload(e.target.checked)}
-              className="h-4 w-4 rounded"
-            />
-            <span>{t('organizer.visibility.allowDownload')}</span>
-          </label>
+          <PublicationSettings
+            value={visibility}
+            onChange={(next) => {
+              setShowGroups(next.showGroups);
+              // Only a choice made here counts as one: another file may start with another policy.
+              if (exportPolicyOf(next) !== exportPolicyOf(visibility)) setExportPolicy(exportPolicyOf(next));
+            }}
+          />
         </div>
 
         <button

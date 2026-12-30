@@ -270,6 +270,16 @@ export function publicEventExportUrl(
   return `/api/public/events/${encodeURIComponent(eventId)}/export?${params.toString()}`;
 }
 
+/** For the event's creator only. */
+export function eventDumpUrl(
+  eventId: string,
+  format: 'markdown' | 'text' | 'json' | 'zip',
+  locale = 'en',
+): string {
+  const params = new URLSearchParams({ format, locale });
+  return `/api/events/${encodeURIComponent(eventId)}/dump?${params.toString()}`;
+}
+
 export function submitAbuseReport(payload: {
   targetType: 'ephemeral_ruleset' | 'ruleset' | 'build_gallery';
   targetId: string;

@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
-import { Archive, CalendarClock, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
+import { Archive, CalendarClock, Download, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { deleteEphemeralEvent, updateEphemeralEventSettings } from '../lib/api';
+import { ApiClientError, deleteEphemeralEvent, eventDumpUrl, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
+import { changedVisibility } from '../lib/rulesetSettings';
 import type { EphemeralEventItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { DumpLinks } from './DumpLinks';
+import { PublicationSettings } from './PublicationSettings';
 import { EventHotfixDialog, HotfixSummary } from './Hotfix';
 import { ShareLinkButton } from './ShareLinkButton';
 import { Badge, Button, buttonClass, inputClass } from './ui';
@@ -20,7 +23,7 @@ export function toLocalInput(timestamp: number): string {
 }
 
 /**
- * One published temporary event: links, settings, hotfix, ending and deletion. `children` holds what
+ * One published temporary event: links, settings, export, hotfix, ending and deletion. `children` holds what
  * updates its files, which differs between direct uploads and projects.
  */
 export function TemporaryEventCard({
@@ -43,6 +46,7 @@ export function TemporaryEventCard({
   const { busy, run } = useAction();
   const [hotfixOpen, setHotfixOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const title = resolveLocalizedText(event.name, gameLocale) || event.id;
   const archived = event.effectiveStatus === 'archived';
   const hidden = event.moderationStatus === 'hidden';
@@ -111,6 +115,11 @@ export function TemporaryEventCard({
             {t('events.manager.settings')}
           </Button>
         )}
+        {!hidden && (
+          <Button icon={Download} aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}>
+            {t('events.manager.export')}
+          </Button>
+        )}
         {!hidden && !ended && (
           <Button
             icon={Archive}
@@ -164,7 +173,14 @@ export function TemporaryEventCard({
             setSettingsOpen(false);
             await onChanged();
           }}
+          onConflict={onChanged}
         />
+      )}
+      {exportOpen && !hidden && (
+        <div className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3">
+          <p className="text-xs text-slate-400">{t('events.manager.exportNote')}</p>
+          <DumpLinks href={(format) => eventDumpUrl(event.id, format, gameLocale)} />
+        </div>
       )}
       {hotfixOpen && (
         <EventHotfixDialog event={event} onDone={onChanged} onClose={() => setHotfixOpen(false)} />
@@ -177,29 +193,25 @@ function EventSettings({
   event,
   maxEndsAt,
   onSaved,
+  onConflict,
 }: {
   event: EphemeralEventItem;
   maxEndsAt: number;
   onSaved: () => Promise<void>;
+  /** The event was changed elsewhere: reads it again. */
+  onConflict: () => Promise<void> | void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const { busy, run } = useAction();
   const initialEnd = toLocalInput(event.endsAt);
-  const initialHide = !event.visibility.showGroups;
   const [endsAt, setEndsAt] = useState(initialEnd);
-  const [hideGroups, setHideGroups] = useState(initialHide);
-  const [showNotes, setShowNotes] = useState(event.visibility.showNotesInCrafter);
-  const [allowDownload, setAllowDownload] = useState(event.allowDataDownload);
+  const [policy, setPolicy] = useState(event.visibility);
 
   // Only what changed is sent: withdrawing something works even without the publishing requirements.
-  const visibility = {
-    ...(hideGroups !== initialHide && { showGroups: !hideGroups }),
-    ...(showNotes !== event.visibility.showNotesInCrafter && { showNotesInCrafter: showNotes }),
-  };
+  const visibility = changedVisibility(event.visibility, policy);
   const patch = {
     ...(endsAt !== initialEnd && { endsAt: new Date(endsAt).getTime() }),
     ...(Object.keys(visibility).length > 0 && { visibility }),
-    ...(allowDownload !== event.allowDataDownload && { allowDataDownload: allowDownload }),
   };
   return (
     <form
@@ -211,7 +223,12 @@ function EventSettings({
             await updateEphemeralEventSettings(event.id, patch);
             await onSaved();
           },
-          { success: t('events.manager.settingsSaved') },
+          {
+            success: t('events.manager.settingsSaved'),
+            onError: (error) => {
+              if (error instanceof ApiClientError && error.code === 'export_policy_conflict') void onConflict();
+            },
+          },
         );
       }}
       className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3 text-xs text-slate-200"
@@ -227,18 +244,7 @@ function EventSettings({
           className={`mt-1 block sm:max-w-xs ${inputClass}`}
         />
       </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
-        {t('events.manager.hideGroups')}
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} />
-        {t('organizer.visibility.showNotesInCrafter')}
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
-        {t('organizer.visibility.allowDownload')}
-      </label>
+      <PublicationSettings value={policy} onChange={setPolicy} />
       <Button type="submit" tone="primary" busy={busy !== null} disabled={Object.keys(patch).length === 0}>
         {t('common.save')}
       </Button>

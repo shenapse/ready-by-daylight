@@ -163,6 +163,9 @@ export interface VisibilityPolicy {
   showKillerOverrides: boolean;
   /** Organizer notes appear next to the build in the Build Crafter, not only on the rules page. */
   showNotesInCrafter: boolean;
+  /** Visitors can copy or download what they see as text. Rulesets compiled before the flag lack it. */
+  allowTextExport: boolean;
+  /** Visitors can have the source files and the compiled rules. Has no effect without `allowTextExport`. */
   allowDataDownload: boolean;
 }
 

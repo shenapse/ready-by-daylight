@@ -1,4 +1,4 @@
-import { projectPublicRuleset } from '@rbd/core';
+import { exportFlags, projectPublicRuleset } from '@rbd/core';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { ExportMenu, ExportPanel, type TextFormat } from '../src/components/Expo
 import { formatMessage, I18nProvider, UI_LOCALES } from '../src/i18n/index.js';
 import { getDemoRuleset } from '../src/lib/buildState.js';
 import { type ZipExport, zipExportOf } from '../src/lib/rulesetExport.js';
+import { offersTextExport } from '../src/lib/rulesetSettings.js';
 
 vi.mock('../src/lib/context', async (original) => ({
   ...(await original<object>()),
@@ -73,7 +74,7 @@ describe('ExportPanel', () => {
 
   it('shows why the YAML files cannot be downloaded', () => {
     const html = panel({ status: 'disabled' });
-    expect(html).toContain('>Raw data download disabled by organization</p>');
+    expect(html).toContain('>The publisher does not share the source data</p>');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Download YAML files \(\.zip\)"/);
     expect(html).not.toContain('<a ');
   });
@@ -90,6 +91,25 @@ describe('ExportPanel', () => {
     expect(panel(available, { copied: 'text' }).indexOf('text-emerald-400')).toBeGreaterThan(
       panel(available, { copied: 'text' }).indexOf('Plain text (.txt)'),
     );
+  });
+});
+
+describe('the export policy', () => {
+  const sources = [
+    ['public:alpha/main', { kind: 'public', orgSlug: 'alpha', rulesetSlug: 'main', versionTag: 'v1.0.0' }],
+    ['event:ev_1', { kind: 'event', eventId: 'ev_1' }],
+  ] as const;
+
+  it.each(sources)('decides what the menu offers for %s', (sourceKey, source) => {
+    const offered = (policy: 'view' | 'text' | 'data') => {
+      const ruleset = projectPublicRuleset(getDemoRuleset(), exportFlags(policy));
+      if (!offersTextExport(sourceKey, ruleset)) return null;
+      const html = panel(zipExportOf(source, ruleset.visibility.allowDataDownload, 'en'));
+      return { texts: names(html).filter((name) => !name!.includes('YAML')).length, files: html.includes('<a ') };
+    };
+    expect(offered('view')).toBeNull();
+    expect(offered('text')).toEqual({ texts: 4, files: false });
+    expect(offered('data')).toEqual({ texts: 4, files: true });
   });
 });
 

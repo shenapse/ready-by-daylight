@@ -3,7 +3,6 @@ export * from './bundle.js';
 export {
   type CompileOptions,
   compileRuleset,
-  DEFAULT_VISIBILITY,
   describeCheck,
   isDerived,
   UNRESTRICTED_KILLER_ADDONS,

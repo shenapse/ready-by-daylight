@@ -25,6 +25,7 @@ visibility:
   show_groups: false
   show_killer_overrides: true
   show_notes_in_crafter: true
+  allow_text_export: true
   allow_data_download: false
 ```
 
@@ -60,6 +61,7 @@ visibility:
 | `show_groups` | `boolean` | グループ定義と所属関係を隠し、キラー別の最終ルールだけを見せます。公開される運営メモや更新履歴に含まれるグループ名・スラッグも単語単位で伏せ字になります。 |
 | `show_killer_overrides` | `boolean` | キラー個別調整の内訳表示を隠します。 |
 | `show_notes_in_crafter` | `boolean` | 運営メモ（`notes`）をバランス閲覧画面のみに表示し、ビルド作成画面では非表示にします。 |
+| `allow_text_export` | `boolean` | 閲覧だけを許可し、表示中のルールの Markdown・テキスト出力を無効にします。デフォルトは `true` です。`allow_data_download` が `true` のときは `false` にできません。 |
 | `allow_data_download` | `boolean` | 生の YAML ファイル（インライン `# コメント` を含む）およびコンパイル済みデータのダウンロードを無効にします。`false` のときは、インラインコメントの理由も公開出力から除外されます。 |
 
 :::caution[`show_groups: false` のときの単語マッチによる伏せ字処理]

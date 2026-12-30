@@ -30,6 +30,7 @@ import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
 import { ProjectMcpPanel } from '../components/ProjectMcpPanel';
 import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../components/ProjectPublishPanel';
+import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary, useLiveSettings } from '../components/ProjectVisibility';
 import { PublicationReviewPanel } from '../components/PublicationReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { TemporaryEventCard } from '../components/TemporaryEventCard';
@@ -111,6 +112,8 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   useGitHubRedirectNotice();
   const userId = auth.user?.id ?? '';
   const unsaved = useMemo(() => loadProjectDraft(userId, projectId), [userId, projectId]);
+
+  const live = useLiveSettings(project);
 
   // Only the newest answer counts, so that a slow reload never hides a later change.
   const sequence = useRef(0);
@@ -218,6 +221,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
             </Button>
           </div>
         </div>
+        <ProjectVisibilitySummary project={project} live={live} />
         {blocker && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
         {unsaved && project.good && (
           <Notice tone="warning" title={t('workspace.keptDraft')}>
@@ -309,7 +313,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
       {tab === 'github' && (
         <ProjectGitHubPanel project={project} canAuthor={canAuthor} onProject={update} onReload={load} />
       )}
-      {tab === 'settings' && <SettingsTab {...props} />}
+      {tab === 'settings' && <SettingsTab {...props} live={live} />}
     </div>
   );
 }
@@ -719,7 +723,7 @@ function EventsTab({
 // Settings
 // ---------------------------------------------------------------------------
 
-function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.Element {
+function SettingsTab({ project, canAuthor, onProject, live }: PanelProps & { live: LiveSettings }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { auth } = useApp();
   const navigate = useNavigate();
@@ -769,6 +773,8 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
           </p>
         )}
       </Panel>
+
+      <ProjectVisibilityPanel project={project} live={live} />
 
       {project.owner.kind === 'personal' && (
         <Panel title={t('workspace.copy.heading')} icon={Copy} description={t('workspace.copy.description')}>

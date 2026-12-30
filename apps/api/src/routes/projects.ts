@@ -1001,6 +1001,8 @@ export const projectRoutes = new Hono<AppEnv>()
       diagnostics,
       diff: live && diffCompiledRulesets(live, compiled),
       review: reviewPublication(live, compiled, { diagnostics }),
+      /** What a new event shows unless its settings say otherwise. */
+      visibility: compiled.visibility,
     });
   })
 

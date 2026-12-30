@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import {
   auditStatement,
+  changeVisibility,
   effectiveVisibility,
   ifAudited,
   inviteJson,
@@ -57,6 +58,7 @@ import {
   nextHotfixTag,
   publishVersion,
   readBundleUpload,
+  readDumpAudience,
   readExportQuery,
   versionTagSchema,
 } from '../rulesets.js';
@@ -645,6 +647,7 @@ const settingsSchema = z
         showGroups: z.boolean(),
         showKillerOverrides: z.boolean(),
         showNotesInCrafter: z.boolean(),
+        allowTextExport: z.boolean(),
         allowDataDownload: z.boolean(),
       })
       .partial()
@@ -776,8 +779,7 @@ const rulesetRoutes = new Hono<AppEnv>()
       await requireOrgWriteEligible(c, access, { publishes: true });
     }
     const now = c.var.deps.now();
-    const visibility = { ...effectiveVisibility(ruleset), ...input.visibility };
-    visibility.allowDataDownload = input.allowDataDownload ?? visibility.allowDataDownload;
+    const visibility = changeVisibility(effectiveVisibility(ruleset), input.visibility, input.allowDataDownload);
     const nextLifecycleMode = input.lifecycleMode ?? ruleset.lifecycle_mode;
     const nextEndsAt =
       nextLifecycleMode === 'permanent'
@@ -846,8 +848,7 @@ const rulesetRoutes = new Hono<AppEnv>()
     const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
     const ruleset = await requireRuleset(c, org, rulesetSlug);
     const version = await getVersion(c.env.DB, ruleset, c.req.query('version'));
-    // The rulebook is made for sharing, so hidden rules are in it only on request.
-    const audience = parseWith(z.enum(['public', 'author']).default('public'), c.req.query('audience'));
+    const audience = readDumpAudience(c);
     return exportResponse(c, {
       ...readExportQuery(c),
       version,

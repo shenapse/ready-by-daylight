@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
+import { type ExportPolicy, exportPolicyOf } from '@rbd/core';
 import { Eye, RefreshCw, Send } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { ApiClientError, hotfixToResolve, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
+import { newEventVisibility } from '../lib/rulesetSettings';
 import { shareUrl } from '../lib/shareLinks';
 import type { HotfixResolution, ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
 import { useAction } from '../lib/useAction';
@@ -13,6 +15,7 @@ import { ChangelogEditor } from './ChangelogEditor';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
 import { HotfixResolutionChoice } from './Hotfix';
+import { PublicationSettings } from './PublicationSettings';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
 import { Button, inputClass, Notice, Panel } from './ui';
@@ -63,8 +66,8 @@ export function ProjectPublishPanel({
   const [changelog, setChangelog] = useState<Record<string, string>>({});
   const [eventName, setEventName] = useState('');
   const [durationDays, setDurationDays] = useState(14);
-  const [hideGroups, setHideGroups] = useState(true);
-  const [allowDownload, setAllowDownload] = useState(false);
+  const [showGroups, setShowGroups] = useState(false);
+  const [exportPolicy, setExportPolicy] = useState<ExportPolicy | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const hasInput = [versionTag, eventName, ...Object.values(changelog)].some((text) => text.trim() !== '');
@@ -72,6 +75,7 @@ export function ProjectPublishPanel({
 
   const targetKey = target.kind === 'event' ? `event:${target.eventId}` : target.kind;
   const data = reviewed?.target === targetKey ? reviewed.data : null;
+  const visibility = newEventVisibility(data?.visibility, { showGroups, exportPolicy });
   const outdated = data !== null && data.snapshotId !== project.source?.id;
   const { acknowledged, setAcknowledged, acknowledgement, ready } = useReviewAcknowledgement(data?.review);
   const blocker = publishBlocker(project);
@@ -127,8 +131,7 @@ export function ProjectPublishPanel({
                 : {
                     kind: 'new_event',
                     durationDays,
-                    visibility: { showGroups: !hideGroups },
-                    allowDataDownload: allowDownload,
+                    visibility,
                     ...(eventName.trim() && { name: eventName.trim() }),
                   },
         });
@@ -137,6 +140,9 @@ export function ProjectPublishPanel({
         setVersionTag('');
         setChangelog({});
         setEventName('');
+        // The next event starts from its own files again.
+        setShowGroups(false);
+        setExportPolicy(null);
         onProject(result.project);
         if (result.event) {
           onTarget({ kind: 'event', eventId: result.event.id });
@@ -272,14 +278,14 @@ export function ProjectPublishPanel({
                   className="mt-1 block w-full sm:max-w-md"
                 />
               </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
-                {t('events.manager.hideGroups')}
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
-                {t('organizer.visibility.allowDownload')}
-              </label>
+              <PublicationSettings
+                value={visibility}
+                onChange={(next) => {
+                  setShowGroups(next.showGroups);
+                  // Only a choice made here counts as one: another file may start with another policy.
+                  if (exportPolicyOf(next) !== exportPolicyOf(visibility)) setExportPolicy(exportPolicyOf(next));
+                }}
+              />
             </div>
           )}
 

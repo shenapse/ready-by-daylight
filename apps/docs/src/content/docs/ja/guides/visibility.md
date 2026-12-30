@@ -13,6 +13,7 @@ visibility:
   show_groups: false
   show_killer_overrides: true
   show_notes_in_crafter: true
+  allow_text_export: true
   allow_data_download: false
 ```
 
@@ -26,7 +27,25 @@ visibility:
 | `show_groups` | `true` | グループ定義（`groups`）、グループ別ルール、グループメモ、キラーの `groupSlugs`、グループ対象の例外を公開します。 | グループの痕跡を**すべて**除去します：グループ定義、所属キラー、グループ対象の例外、キラー別 `overrides`、運営者レイヤーの適用根拠、さらに運営メモや更新履歴内のグループ言及も伏せ字にします。 |
 | `show_killer_overrides` | `true` | 各キラーの `overrides`（`show_groups` も `true` の場合）および記述された `mapList` 構造を公開します。 | キラー別 `overrides` と `mapList` を隠し、運営者レイヤーの適用根拠を取り除きます。プレイヤーは引き続きキラー別の最終ルールと使用可能マップを見られます。 |
 | `show_notes_in_crafter` | `true` | 運営メモ（`notes`）をバランス閲覧画面だけでなくビルド作成画面にも表示します。 | 運営メモはバランス閲覧画面のみに表示し、ビルド作成画面をすっきり保ちます。 |
+| `allow_text_export` | `true` | 公開ページに表示される内容を、Discord 用 Markdown やテキストとしてコピー・ダウンロードできるようにします。 | 閲覧だけを許可します。公開ページのテキスト出力がなくなり、`allow_data_download` を `true` にできません。 |
 | `allow_data_download` | `false` | 生の YAML ファイル一式とコンパイル済み IR のダウンロードと、それをコピーして自分のプロジェクトを始めることを許可し、公開される適用根拠にインライン YAML コメント（`reason`）を含めます。 | 生 YAML / IR のダウンロードを無効にし、インライン YAML コメントの `reason` を公開データから除外します。 |
+
+### 出力ポリシー
+
+サイトの設定画面では、`allow_…` の 2 つのフラグを 3 段階から 1 つ選ぶ形で設定します。
+
+| 段階 | `allow_text_export` | `allow_data_download` | 公開ページから誰でも持ち出せるもの |
+| --- | :---: | :---: | --- |
+| **閲覧のみ** | `false` | `false` | なし（テキスト・Markdown・元データのいずれも不可） |
+| **表示内容のコピーを許可**（デフォルト） | `true` | `false` | ページに表示される内容の Discord 用 Markdown とテキスト |
+| **元データの利用も許可** | `true` | `true` | さらに YAML の原本とコンパイル済み JSON（コメントや非表示のグループを含む）。他の人が自分のルールセットのベースに使えます |
+
+- **どの設定でも手動コピーは防げません。** ページを閲覧できる人は、内容の書き写し、スクリーンショット、再作成ができます。表示用のルールデータも引き続き配信されます。「閲覧のみ」は**エクスポート**メニューをなくし、公開ページからの出力を、主催者も含めて全形式で `403` にする設定です。
+- 団体メンバーは **バランスデータ一括エクスポート** から引き続き全形式を出力できます。作者向けの Studio、`rbd export`、MCP の出力も変わりません。一時イベントの作成者は、**大会運営**またはプロジェクトにあるイベントの**エクスポート**から、同じく全形式を出力できます。
+- 元データにはテキストの内容がすべて含まれるため、`allow_text_export: false` と `allow_data_download: true` の組み合わせはエラーになります。
+- `allow_text_export` のない既存のルールセットやファイルは `true` として扱われ、動作は変わりません。
+- マニフェストの設定が使われるのは**初回公開時だけ**です。以後はサイトの設定が優先されます。プロジェクトの**設定**タブで変更できます。組織のルールセットをまとめて管理するときは、**大会運営 → 公開範囲・エクスポート**を使います。保存すると、下書きを再公開しなくても公開中のルールセットに反映されます。
+- 出力はキャッシュされることがあり、設定を厳しくする前の内容が最大 5 分ほど取得できる場合があります。
 
 > **重要：** どのフラグを `false` にしても、プレイヤーとビルド作成画面がビルドの適法性を判定できるよう、各キラーの**最終的な実効ルール**（`allowed`、`banned`、`outOfPool`、使用可能マップ、実効コンボ禁止、実効チーム制限）自体は常に配信されます。
 
@@ -70,7 +89,7 @@ visibility:
 
 | 画面・出力 | プレイヤーに見える内容 | 影響する `visibility` フラグ |
 | --- | --- | --- |
-| **バランス閲覧画面（Rules Explorer）** | キラー別最終ルール、マップ、禁止コンボ、チーム制限、更新履歴、および任意の共通ルール／グループタブ | `show_general_rules`、`show_groups`、`show_killer_overrides`、`allow_data_download`（コメント理由とダウンロードボタン） |
+| **バランス閲覧画面（Rules Explorer）** | キラー別最終ルール、マップ、禁止コンボ、チーム制限、更新履歴、および任意の共通ルール／グループタブ | `show_general_rules`、`show_groups`、`show_killer_overrides`、`allow_text_export`（コピー・テキスト出力ボタン）、`allow_data_download`（コメント理由とダウンロードボタン） |
 | **ビルド作成画面（Build Crafter）** | 選択したキラーに対するリアルタイム検証（`show_general_rules: true` ならキラー未選択時の共通検証も可）、違反内容の説明、任意の運営メモ | `show_general_rules`、`show_notes_in_crafter`、`allow_data_download`（違反詳細のコメント理由） |
 | **ビルドシート PNG** | 装備構成とルールセットのバージョンタグを描画した画像カード | ビルド作成画面と同じ実効ルール・公開プロジェクションを反映 |
 | **ルールブックの書き出し**（Discord 用 Markdown・テキスト。Web サイト、`rbd export`、ローカル版スタジオ、MCP） | バランス閲覧画面と同じ範囲のルール。運営者は `rbd export --author` や `audience: author` で全内容を書き出せます。運営者向けの JSON・ZIP は常に全内容を含みます | `show_general_rules`、`show_groups`、`show_killer_overrides` |

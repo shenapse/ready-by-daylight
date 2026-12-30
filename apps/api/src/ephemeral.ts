@@ -2,6 +2,7 @@ import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import {
   type CompiledRuleset,
   compileRuleset,
+  completeVisibility,
   exportRulesetText,
   packBundleZip,
   projectPublicRuleset,
@@ -15,7 +16,7 @@ import {
 } from '@rbd/core';
 import type { LocalizedText } from '@rbd/catalog';
 import { randomToken, sha256Hex } from './crypto.js';
-import { auditStatement, effectiveVisibility, ephemeralEffectiveStatus } from './db.js';
+import { auditStatement, changeVisibility, effectiveVisibility, ephemeralEffectiveStatus } from './db.js';
 import { ApiError, notFound } from './http.js';
 import {
   type HotfixResolution,
@@ -641,16 +642,7 @@ export const defaultEphemeralVisibility = (
   compiled: CompiledRuleset,
   override?: Partial<VisibilityPolicy>,
   allowDataDownload?: boolean,
-): VisibilityPolicy => {
-  const merged: VisibilityPolicy = {
-    ...compiled.visibility,
-    ...override,
-  };
-  if (allowDataDownload !== undefined) {
-    merged.allowDataDownload = allowDataDownload;
-  }
-  return merged;
-};
+): VisibilityPolicy => changeVisibility(completeVisibility(compiled.visibility), override, allowDataDownload);
 
 export const effectiveEphemeralVisibility = (event: EphemeralRulesetRow): VisibilityPolicy =>
   effectiveVisibility(event);
