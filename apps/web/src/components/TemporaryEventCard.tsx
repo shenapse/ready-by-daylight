@@ -3,7 +3,7 @@ import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
 import { Archive, CalendarClock, Download, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { deleteEphemeralEvent, eventDumpUrl, updateEphemeralEventSettings } from '../lib/api';
+import { ApiClientError, deleteEphemeralEvent, eventDumpUrl, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
 import { changedVisibility } from '../lib/rulesetSettings';
 import type { EphemeralEventItem } from '../lib/types';
@@ -173,6 +173,7 @@ export function TemporaryEventCard({
             setSettingsOpen(false);
             await onChanged();
           }}
+          onConflict={onChanged}
         />
       )}
       {exportOpen && !hidden && (
@@ -192,10 +193,13 @@ function EventSettings({
   event,
   maxEndsAt,
   onSaved,
+  onConflict,
 }: {
   event: EphemeralEventItem;
   maxEndsAt: number;
   onSaved: () => Promise<void>;
+  /** The event was changed elsewhere: reads it again. */
+  onConflict: () => Promise<void> | void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const { busy, run } = useAction();
@@ -219,7 +223,12 @@ function EventSettings({
             await updateEphemeralEventSettings(event.id, patch);
             await onSaved();
           },
-          { success: t('events.manager.settingsSaved') },
+          {
+            success: t('events.manager.settingsSaved'),
+            onError: (error) => {
+              if (error instanceof ApiClientError && error.code === 'export_policy_conflict') void onConflict();
+            },
+          },
         );
       }}
       className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3 text-xs text-slate-200"

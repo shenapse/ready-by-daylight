@@ -55,10 +55,11 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   const [durationDays, setDurationDays] = useState(14);
   const [showGroups, setShowGroups] = useState(false);
   const [exportPolicy, setExportPolicy] = useState<ExportPolicy | null>(null);
-  const visibility = useMemo(
-    () => newEventVisibility(stagedFiles ? compileRuleset(stagedFiles).ruleset?.visibility : undefined, { showGroups, exportPolicy }),
-    [stagedFiles, showGroups, exportPolicy],
+  const manifestVisibility = useMemo(
+    () => (stagedFiles ? compileRuleset(stagedFiles).ruleset?.visibility : undefined),
+    [stagedFiles],
   );
+  const visibility = newEventVisibility(manifestVisibility, { showGroups, exportPolicy });
   const [creating, setCreating] = useState(false);
 
   // Per-event action busy states
@@ -94,16 +95,23 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     void loadEvents();
   }, [loadEvents]);
 
+  /** The settings chosen for one file do not carry over to the next, but those chosen before the first one stay. */
+  const stage = (files: BalancingFileMap | null, fileName = '', reset = stagedFiles !== null) => {
+    setStagedFiles(files);
+    setStagedFileName(fileName);
+    if (!reset) return;
+    setShowGroups(false);
+    setExportPolicy(null);
+  };
+
   const handleSelectZip = async (file: File) => {
     setUnpackError(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const files = unpackBundleZip(bytes);
-      setStagedFiles(files);
-      setStagedFileName(file.name);
+      stage(files, file.name);
     } catch (err) {
-      setStagedFiles(null);
-      setStagedFileName('');
+      stage(null);
       setUnpackError(errorMessage(err, t('organizer.publish.invalidZip')));
     }
   };
@@ -119,8 +127,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       });
       setPendingReview(null);
       showToast(t('events.manager.created'), 'success');
-      setStagedFiles(null);
-      setStagedFileName('');
+      stage(null, '', true);
       await loadEvents();
       if (typeof window !== 'undefined') {
         const url = shareUrl(window.location.origin, { kind: 'event', eventId: res.event.id }, 'rules');

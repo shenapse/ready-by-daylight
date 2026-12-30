@@ -72,6 +72,13 @@ export function settingsPatch(live: Settings, next: Settings): SettingsPatch {
   };
 }
 
+/**
+ * What is left of an edit on top of newer live settings. A part that is live already, or that they rule out, is
+ * dropped for good, so that it cannot come back unseen with a later change of the live settings.
+ */
+export const rebaseSettingsPatch = (live: Settings, edit: SettingsPatch): SettingsPatch =>
+  settingsPatch(live, applySettingsPatch(live, edit));
+
 /** Whether a change makes nothing more public. The server allows it without the publishing requirements. */
 export const onlyWithdraws = ({ visibility = {}, isListed }: SettingsPatch): boolean =>
   !isListed && Object.values(visibility).every((value) => !value);
@@ -88,6 +95,9 @@ export function newEventVisibility(
   return { showGroups: chosen.showGroups, ...exportFlags(chosen.exportPolicy ?? start) };
 }
 
-/** Whether the rules page offers the text. The studio and the demo show someone's own files, which stay theirs to copy. */
+/**
+ * Whether the rules page offers the text. The studio and the demo show someone's own files, which stay theirs to copy.
+ * Any other ruleset offers nothing until it is loaded, because it may allow viewing only.
+ */
 export const offersTextExport = (sourceKey: string, ruleset: Pick<AnyRuleset, 'visibility'> | null): boolean =>
-  sourceKey === 'sandbox' || sourceKey === 'demo' || !ruleset || exportPolicyOf(ruleset.visibility) !== 'view';
+  sourceKey === 'sandbox' || sourceKey === 'demo' || (ruleset !== null && exportPolicyOf(ruleset.visibility) !== 'view');

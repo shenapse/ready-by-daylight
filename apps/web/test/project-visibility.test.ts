@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary } from '../src/components/ProjectVisibility.js';
 import { formatMessage, I18nProvider, UI_LOCALES } from '../src/i18n/index.js';
-import { applySettingsPatch, findSettingsRuleset, onlyWithdraws, settingsPatch, summarizeSettings } from '../src/lib/rulesetSettings.js';
+import { applySettingsPatch, findSettingsRuleset, onlyWithdraws, rebaseSettingsPatch, settingsPatch, summarizeSettings } from '../src/lib/rulesetSettings.js';
 import type { ProjectDetail, RulesetSummaryItem } from '../src/lib/types.js';
 
 const unmet = { eligible: false, unmet: [{ code: 'mfa_required' }] };
@@ -130,6 +130,20 @@ describe('a change to the live settings', () => {
   it('does not share the source data when somebody else allowed viewing only meanwhile', () => {
     const closed = { ...base, visibility: { ...base.visibility, ...exportFlags('view') } };
     expect(settingsPatch(closed, applySettingsPatch(closed, { visibility: { allowDataDownload: true } }))).toEqual({});
+  });
+
+  it('does not come back once newer live settings ruled it out', () => {
+    const view = { ...base, visibility: { ...base.visibility, ...exportFlags('view') } };
+    const edit = rebaseSettingsPatch(view, { visibility: { allowDataDownload: true, showGroups: true } });
+    // The part that still changes something stays.
+    expect(edit).toEqual({ visibility: { showGroups: true } });
+    expect(applySettingsPatch(base, rebaseSettingsPatch(base, edit)).visibility).toMatchObject({ showGroups: true, ...exportFlags('text') });
+  });
+
+  it('is forgotten once somebody else saved the same', () => {
+    const edit = rebaseSettingsPatch({ ...base, isListed: false }, { isListed: false });
+    expect(edit).toEqual({});
+    expect(rebaseSettingsPatch(base, edit)).toEqual({});
   });
 
   it('withdraws only if no part of it makes something public', () => {

@@ -449,7 +449,7 @@
   "publication.export.textNote": "ページに表示される内容をテキスト・Markdown で出力できます。元データは取得できません。",
   "publication.export.data": "元データの利用も許可",
   "publication.export.dataNote": "コメントや非表示のグループを含む YAML・JSON の原本も取得でき、他の人が自分のルールセットのベースに使えます。",
-  "publication.export.conflict": "出力ポリシーが「閲覧のみ」に変更されています。ページを再読み込みして選び直してください。",
+  "publication.export.conflict": "出力ポリシーが「閲覧のみ」に変更されています。更新された設定を確認して、出力ポリシーを選び直してください。",
   "organizer.lifecycle.heading": "掲載期間・アーカイブ設定",
   "organizer.lifecycle.activeBadge": "掲載中",
   "organizer.lifecycle.permanent": "常設（期限なし）",

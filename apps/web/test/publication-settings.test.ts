@@ -81,7 +81,14 @@ describe('the text export of the rules page', () => {
     }
   });
 
+  it('is not offered before it is known to be allowed', () => {
+    for (const source of ['public:org/main', 'event:e1', 'preview']) expect(offersTextExport(source, null)).toBe(false);
+  });
+
   it('stays for authors', () => {
-    expect(offersTextExport('sandbox', closed)).toBe(true);
+    for (const source of ['sandbox', 'demo']) {
+      expect(offersTextExport(source, closed)).toBe(true);
+      expect(offersTextExport(source, null)).toBe(true);
+    }
   });
 });

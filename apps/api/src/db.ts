@@ -285,21 +285,24 @@ export const rulesetEffectiveStatus = (
   return 'active';
 };
 
-export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => ({
-  id: ruleset.id,
-  slug: ruleset.slug,
-  name: JSON.parse(ruleset.name_json) as LocalizedText,
-  description: JSON.parse(ruleset.description_json) as LocalizedText,
-  isListed: ruleset.is_listed === 1,
-  allowDataDownload: effectiveVisibility(ruleset).allowDataDownload,
-  visibility: effectiveVisibility(ruleset),
-  lifecycleMode: ruleset.lifecycle_mode,
-  endsAt: ruleset.ends_at,
-  archivedAt: ruleset.archived_at,
-  effectiveStatus: rulesetEffectiveStatus(ruleset, now),
-  createdAt: ruleset.created_at,
-  updatedAt: ruleset.updated_at,
-});
+export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => {
+  const visibility = effectiveVisibility(ruleset);
+  return {
+    id: ruleset.id,
+    slug: ruleset.slug,
+    name: JSON.parse(ruleset.name_json) as LocalizedText,
+    description: JSON.parse(ruleset.description_json) as LocalizedText,
+    isListed: ruleset.is_listed === 1,
+    allowDataDownload: visibility.allowDataDownload,
+    visibility,
+    lifecycleMode: ruleset.lifecycle_mode,
+    endsAt: ruleset.ends_at,
+    archivedAt: ruleset.archived_at,
+    effectiveStatus: rulesetEffectiveStatus(ruleset, now),
+    createdAt: ruleset.created_at,
+    updatedAt: ruleset.updated_at,
+  };
+};
 
 /** For organization members and platform admins: includes moderation state and reason. */
 export const rulesetModerationJson = (ruleset: RulesetRow, now = Date.now()) => ({
@@ -339,25 +342,28 @@ export const ephemeralEffectiveStatus = (
   return 'active';
 };
 
-export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
-  id: event.id,
-  name: JSON.parse(event.name_json) as LocalizedText,
-  description: JSON.parse(event.description_json) as LocalizedText,
-  revision: event.revision,
-  /** When an emergency overlay is in force; its public notes are in the projection. */
-  hotfixAt: event.hotfix_at,
-  contentHash: event.content_hash,
-  visibility: effectiveVisibility(event),
-  allowDataDownload: effectiveVisibility(event).allowDataDownload,
-  endsAt: event.ends_at,
-  purgeAt: event.purge_at,
-  archivedAt: event.archived_at,
-  effectiveStatus: ephemeralEffectiveStatus(event, now),
-  isTemporary: true as const,
-  isVerified: false as const,
-  createdAt: event.created_at,
-  updatedAt: event.updated_at,
-});
+export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now()) => {
+  const visibility = effectiveVisibility(event);
+  return {
+    id: event.id,
+    name: JSON.parse(event.name_json) as LocalizedText,
+    description: JSON.parse(event.description_json) as LocalizedText,
+    revision: event.revision,
+    /** When an emergency overlay is in force; its public notes are in the projection. */
+    hotfixAt: event.hotfix_at,
+    contentHash: event.content_hash,
+    visibility,
+    allowDataDownload: visibility.allowDataDownload,
+    endsAt: event.ends_at,
+    purgeAt: event.purge_at,
+    archivedAt: event.archived_at,
+    effectiveStatus: ephemeralEffectiveStatus(event, now),
+    isTemporary: true as const,
+    isVerified: false as const,
+    createdAt: event.created_at,
+    updatedAt: event.updated_at,
+  };
+};
 
 /** For the event creator and platform admins: includes moderation details. */
 export const ephemeralEventAdminJson = (event: EphemeralRulesetRow, now = Date.now()) => ({

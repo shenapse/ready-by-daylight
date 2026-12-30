@@ -140,6 +140,9 @@ export function ProjectPublishPanel({
         setVersionTag('');
         setChangelog({});
         setEventName('');
+        // The next event starts from its own files again.
+        setShowGroups(false);
+        setExportPolicy(null);
         onProject(result.project);
         if (result.event) {
           onTarget({ kind: 'event', eventId: result.event.id });

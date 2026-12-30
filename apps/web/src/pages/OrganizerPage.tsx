@@ -205,6 +205,18 @@ export function OrganizerPage(): React.JSX.Element {
   const [visEndsAtInput, setVisEndsAtInput] = useState('');
   const [visArchived, setVisArchived] = useState(false);
   const [savingVis, setSavingVis] = useState(false);
+  const visEndsAt = visLifecycleMode === 'event' ? fromDateTimeLocalValue(visEndsAtInput) : null;
+  // Only what changed is sent: withdrawing something works even without the publishing requirements.
+  const visPatch = visRuleset && {
+    ...settingsPatch(visRuleset, { visibility: visPolicy, isListed: visListed }),
+    ...((visLifecycleMode !== (visRuleset.lifecycleMode ?? 'permanent') ||
+      (visLifecycleMode === 'event' && visEndsAtInput !== toDateTimeLocalValue(visRuleset.endsAt))) && {
+      lifecycleMode: visLifecycleMode,
+      endsAt: visEndsAt,
+    }),
+    ...(visArchived !== Boolean(visRuleset.archivedAt) && { archived: visArchived }),
+  };
+  const isVisChanged = visPatch !== null && Object.keys(visPatch).length > 0;
   const [rulesetVersions, setRulesetVersions] = useState<OrgVersionItem[]>([]);
   const [dumpVersion, setDumpVersion] = useState('');
 
@@ -581,28 +593,21 @@ export function OrganizerPage(): React.JSX.Element {
   };
 
   const handleSaveVisibility = async () => {
-    if (!orgDetails || !visRuleset) return;
-    const endsAt = visLifecycleMode === 'event' ? fromDateTimeLocalValue(visEndsAtInput) : null;
-    if (visLifecycleMode === 'event' && endsAt === null) {
+    if (!orgDetails || !visRuleset || !visPatch || !isVisChanged) return;
+    if (visLifecycleMode === 'event' && visEndsAt === null) {
       showToast(t('organizer.lifecycle.endsAtRequired'), 'error');
       return;
     }
-    // Only what changed is sent: withdrawing something works even without the publishing requirements.
-    const lifecycleChanged =
-      visLifecycleMode !== (visRuleset.lifecycleMode ?? 'permanent') ||
-      (visLifecycleMode === 'event' && visEndsAtInput !== toDateTimeLocalValue(visRuleset.endsAt));
     setSavingVis(true);
     try {
-      await updateRulesetSettings(orgDetails.org.slug, visRuleset.slug, {
-        ...settingsPatch(visRuleset, { visibility: visPolicy, isListed: visListed }),
-        ...(lifecycleChanged && { lifecycleMode: visLifecycleMode, endsAt }),
-        ...(visArchived !== Boolean(visRuleset.archivedAt) && { archived: visArchived }),
-      });
+      await updateRulesetSettings(orgDetails.org.slug, visRuleset.slug, visPatch);
       showToast(t('organizer.visibility.saved'), 'success');
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
       showToast(errorMessage(err, t('common.actionFailed')), 'error');
+      // Somebody else changed the settings: show what is live now. Loading resets the form, so other errors keep it.
+      if (err instanceof ApiClientError && err.code === 'export_policy_conflict') await loadOrg(orgDetails.org.slug);
     } finally {
       setSavingVis(false);
     }
@@ -1484,7 +1489,7 @@ export function OrganizerPage(): React.JSX.Element {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={savingVis || !visRulesetSlug}
+                        disabled={savingVis || !isVisChanged}
                         onClick={() => void handleSaveVisibility()}
                         className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
                       >

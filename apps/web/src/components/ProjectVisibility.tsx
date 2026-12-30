@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import { getOrgDetails, updateRulesetSettings } from '../lib/api';
 import { useApp } from '../lib/context';
 import { unmetForSharing } from '../lib/projects';
-import { applySettingsPatch, onlyWithdraws, settingsPatch, type SettingsPatch, summarizeSettings } from '../lib/rulesetSettings';
+import { applySettingsPatch, onlyWithdraws, rebaseSettingsPatch, settingsPatch, type SettingsPatch, summarizeSettings } from '../lib/rulesetSettings';
 import type { Eligibility, ProjectDetail, RulesetSummaryItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useUnsavedInput } from '../lib/useUnsavedInput';
@@ -138,8 +138,14 @@ function LiveSettingsForm({
   const { busy, run } = useAction();
   // Only the changes are kept, so that they survive a reload without hiding what somebody else saved.
   const [edit, setEdit] = useState<SettingsPatch>({});
-  const shown = applySettingsPatch(ruleset, edit);
-  const patch = settingsPatch(ruleset, shown);
+  const patch = rebaseSettingsPatch(ruleset, edit);
+  const shown = applySettingsPatch(ruleset, patch);
+  // Newer live settings: forget the parts of the edit that no longer change anything.
+  const [base, setBase] = useState(ruleset);
+  if (base !== ruleset) {
+    setBase(ruleset);
+    setEdit(patch);
+  }
   const isChanged = Object.keys(patch).length > 0;
   const isBlocked = unmet !== null && !onlyWithdraws(patch);
   useUnsavedInput({ label: isChanged ? t('organizer.visibility.heading') : null, parts: ['tab'] });
