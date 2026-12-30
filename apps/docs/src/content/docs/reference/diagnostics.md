@@ -59,6 +59,7 @@ Two codes depend on context: [`unknown_file`](#unknown_file) is an error or a wa
 | Code | Scope | Summary |
 | --- | --- | --- |
 | [`whitelist_narrowed`](#whitelist_narrowed) | Group / Killer / General | Other rules ban some entries of a whitelist for some of its killers |
+| [`addon_item_banned`](#addon_item_banned) | Group / Killer / General | A list allows item add-ons of a type of which no item is allowed |
 | [`redundant_ban`](#redundant_ban) | Group / Killer | A broader file already bans the entry |
 | [`former_name`](#former_name) | Any perk list | A perk is written with a name it no longer has |
 
@@ -336,6 +337,14 @@ These entries need no action. They have `severity: info` in the CLI, the MCP too
 - **When it triggers:** Other rules ban some entries of a `whitelist` for some, but not all, of the killers it applies to. This is how layered whitelists normally work: `general.yaml` lists everything that is allowed anywhere, and each group file lists fewer entries.
 - **What it shows:** One entry per whitelist. `affected.entities` holds the banned entries, `affected.killers` the killers, and `affected.blockedBy` the restrictions responsible.
 - **What to do:** Nothing, if the narrower list is intended. To see what one killer ends up with, use `rbd explain` or `explain_killer_rules`.
+
+### `addon_item_banned`
+
+- **Severity:** Information
+- **When it triggers:** An `item_addons` whitelist or exception allows add-ons, but for **every** killer it applies to, no item of their type is allowed. The items may be banned by item rules or by an `item_type_caps` limit of `0`. A rarity on a whitelist is reported if it allows nothing else.
+- **Effect:** The add-ons are **banned** in the effective rules, because no allowed item can carry them.
+- **What it shows:** One entry per list. `affected.entities` holds the add-ons, `affected.killers` the killers, and `affected.blockedBy` the rules that ban the items.
+- **What to do:** Nothing, if the item type is meant to be banned. Otherwise allow an item of that type.
 
 ### `redundant_ban`
 

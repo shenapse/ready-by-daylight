@@ -38,7 +38,7 @@ export function RuleChecks({
   const { t } = useI18n();
   const checks = provenance?.checks ?? [];
   const checkText = (check: RestrictionCheck) => {
-    const where = check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check);
+    const where = check.layer === 'hotfix' ? t('manage.hotfix') : describeCheck(check);
     const rarity = check.rarity ? ` [${check.rarity}]` : '';
     if (check.outcome !== 'exempt' || !check.exception) return `${where}${rarity}`;
     const { killer, group } = check.exception;

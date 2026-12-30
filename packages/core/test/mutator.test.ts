@@ -316,7 +316,7 @@ describe('mutateRuleException', () => {
       { category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'ultra_rare', slug: 'gel_dressings' }, target: undefined },
       files,
     );
-    expect(compile(rarity).baseline.rules.survivor_item_addons.allowed).toContain('gel_dressings');
+    expect(compile(rarity).baseline.rules.survivor_item_addons.provenance!.gel_dressings!.checks![0]).toMatchObject({ kind: 'rarity', outcome: 'exempt' });
     const back = exception(
       { action: 'remove', category: 'survivor_item_addons', restriction: { kind: 'rarity', rarity: 'ultra_rare', slug: 'gel_dressings' }, target: undefined },
       rarity,

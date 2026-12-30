@@ -118,6 +118,8 @@ Resolution works in two steps:
 1. **Within each scope**, a perk's cap is its `perk_repetition_overrides` value if present, otherwise that scope's `max_perk_repetition`. An override can therefore be looser than its *own* scope's `max_perk_repetition` (for example, `general.yaml` sets `max_perk_repetition: 1` and `borrowed_time: 2`).
 2. **Across all applicable scopes** (`general.yaml`, every group of the killer, `killers/<killer>.yaml`), the **strictest (lowest)** value wins for `max_perk_repetition`, for each per-perk cap, and for each `item_type_caps` key. A scope that omits a key adds no limit for it.
 
+An `item_type_caps` limit of `0` bans every item of that type. Item add-ons follow their items: when no item of a type is allowed in a matchup, whatever the reason, its add-ons are banned too.
+
 For example, if `general.yaml` sets `max_perk_repetition: 1` with `borrowed_time: 2`, and `groups/s-tier.yaml` also sets `max_perk_repetition: 1` with no override for `borrowed_time`, then S-Tier killers cap `borrowed_time` at `1`. A group or killer limit looser than an already-applicable broader scope has no effect and emits an `overruled_team_limit` warning.
 
 ## Maps

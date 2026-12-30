@@ -33,6 +33,7 @@ export type DiagnosticCode =
   | 'empty_whitelist'
   | 'whitelist_entry_banned'
   | 'whitelist_narrowed'
+  | 'addon_item_banned'
   | 'redundant_ban'
   | 'duplicate_entry'
   | 'former_name'
@@ -88,6 +89,10 @@ export type RestrictionKind =
   | 'blacklist'
   | 'whitelist'
   | 'rarity'
+  /** `item_type_caps` sets the limit of the item's type to 0. */
+  | 'item_type_cap'
+  /** No item of the add-on's type is allowed. The check points at a rule that bans such items. */
+  | 'no_item'
   | 'require'
   | 'perk_repetition'
   | 'combo'

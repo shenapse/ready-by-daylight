@@ -805,7 +805,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                               >
                                 {t(`manage.outcome.${check.outcome}`)}
                               </span>{' '}
-                              {check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check)}
+                              {check.layer === 'hotfix' ? t('manage.hotfix') : describeCheck(check)}
                               {check.exception &&
                                 ` (${check.exception.killer ?? (check.exception.group ? t('review.target.group', { group: check.exception.group }) : t('review.target.everyone'))})`}
                             </li>

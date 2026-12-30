@@ -34,7 +34,10 @@ describe('diffCompiledRulesets', () => {
     );
     expect(general).toEqual({
       notes: { before: 'Old', after: 'New' },
-      rules: { survivor_perks: { nowAllowed: ['bond'], nowBanned: ['alert'], nowOutOfPool: [] } },
+      rules: {
+        survivor_perks: { nowAllowed: ['bond'], nowBanned: ['alert'], nowOutOfPool: [] },
+        survivor_items: { nowAllowed: ['skeleton_key'], nowBanned: [], nowOutOfPool: [] },
+      },
       survivorCombos: { added: [['bond', 'kindred']], removed: [] },
       constraints: [
         { key: 'item_type_caps.key', before: 0, after: undefined },

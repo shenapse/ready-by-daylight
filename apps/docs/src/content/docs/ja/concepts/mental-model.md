@@ -118,6 +118,8 @@ Ready by Daylight では、パーク・アイテム・アドオン・オファ�
 1. **同一スコープ内での解決：** 各パークの上限は、そのスコープに `perk_repetition_overrides` があればその値、なければそのスコープの `max_perk_repetition` になります。そのため、**同じファイル内であれば** `max_perk_repetition` より緩い例外を書くことができます（例：`general.yaml` で `max_perk_repetition: 1` としつつ `borrowed_time: 2` とする）。
 2. **スコープ間での統合：** 適用されるすべてのスコープ（`general.yaml`、所属グループ、`killers/<killer>.yaml`）を比べ、`max_perk_repetition`・各パークの上限・`item_type_caps` のそれぞれについて**最も厳しい（最小の）値**が採用されます。キーを省略したスコープは制限を追加しません。
 
+`item_type_caps` の上限 `0` は、その種別のアイテムをすべて禁止します。アドオンはアイテムに従います。ある対面で使えるアイテムが 1 つもない種別は、理由を問わず、そのアドオンも禁止になります。
+
 たとえば、`general.yaml` に `max_perk_repetition: 1` と `borrowed_time: 2` があり、`groups/s-tier.yaml` にも `max_perk_repetition: 1`（`borrowed_time` の指定なし）がある場合、S ティアキラー対面では `borrowed_time` の上限も `1` になります。より広いスコープで決まっている上限より緩い値をグループやキラー別ファイルに書いても効力がなく、`overruled_team_limit` 警告が出ます。
 
 ## マップ

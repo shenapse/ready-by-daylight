@@ -335,7 +335,13 @@ describe('getting to know the league', () => {
     expect(verdict('survivor_perks', 'kindred')).toMatchObject({ status: 'banned', provenance: { file: 'general.yaml' } });
     expect(verdict('survivor_perks', 'saboteur')).toMatchObject({ status: 'allowed' });
     expect(verdict('killer_power_addons', 'vorpal_sword')).toMatchObject({ status: 'banned', provenance: { file: 'killers/the_lich.yaml' } });
-    expect(verdict('survivor_items', 'ranger_med_kit').provenance.reason).toEqual(text('Purple Med-Kit'));
+    expect(verdict('survivor_items', 'ranger_med_kit')).toMatchObject({
+      status: 'banned',
+      provenance: {
+        file: 'groups/tier-4.yaml',
+        checks: [{ kind: 'whitelist', outcome: 'listed', reason: text('Purple Med-Kit') }, { kind: 'item_type_cap', outcome: 'banned' }],
+      },
+    });
   });
 });
 
@@ -741,7 +747,9 @@ describe('answers an agent can act on', () => {
       expect(grouped.sort(), category).toEqual(listed.sort());
     }
     // A comment of its own keeps an entry apart.
-    expect(rules.survivor_items.groups).toContainEqual(expect.objectContaining({ reason: text('Purple Med-Kit'), slugs: ['ranger_med_kit'] }));
+    expect(rules.survivor_items.groups).toContainEqual(
+      expect.objectContaining({ checks: expect.arrayContaining([expect.objectContaining({ reason: text('Purple Med-Kit') })]), slugs: ['ranger_med_kit'] }),
+    );
   });
 
   it('gives reasons to team limits and shows them where they decide', async () => {

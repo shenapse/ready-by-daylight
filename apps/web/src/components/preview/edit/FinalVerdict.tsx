@@ -18,6 +18,7 @@ function useGrounds(): (status: RuleStatus, provenance: RuleProvenance | undefin
     if (status === 'out_of_pool') return [t('studio.edit.verdict.ground.pool')];
     const who = ({ layer, file }: RestrictionCheck) => {
       if (layer === 'general') return t('explorer.tab.general');
+      if (layer === 'pool') return t('studio.edit.verdict.ground.pool');
       if (layer === 'hotfix') return t('manage.hotfix');
       if (layer === 'killer') return t('studio.edit.verdict.ground.killerRules', { name: killer === undefined ? '' : killerName(killer) });
       const group = ruleset.groups.find(({ slug }) => groupPath(slug) === file);
@@ -31,7 +32,7 @@ function useGrounds(): (status: RuleStatus, provenance: RuleProvenance | undefin
         return [t('studio.edit.verdict.ground.exempt', { ...names, target })];
       }
       if (check.outcome === 'listed') return [t(`studio.edit.verdict.ground.${check.rarity === undefined ? 'listed' : 'rarityListed'}`, names)];
-      const key = check.kind === 'rarity' || check.kind === 'whitelist' ? check.kind : 'banned';
+      const key = check.kind === 'no_item' ? 'noItem' : check.kind === 'rarity' || check.kind === 'whitelist' ? check.kind : 'banned';
       return [t(`studio.edit.verdict.ground.${key}`, names)];
     });
     return grounds.length > 0 ? [...new Set(grounds)] : [t('studio.edit.verdict.ground.none')];

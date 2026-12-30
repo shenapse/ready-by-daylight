@@ -1,3 +1,4 @@
+import { isDerived } from './compiler.js';
 import { classifyPath } from './paths.js';
 import {
   type CompiledRuleset,
@@ -152,8 +153,13 @@ function* notices(
 
   for (const category of RULE_CATEGORIES) {
     const empty = playable.filter(({ killerSlug, rules }) => {
-      const { allowed, banned, outOfPool } = rules[category];
-      return allowed.length === 0 && banned.length + outOfPool.length > 0 && !reported.has(`${killerSlug}|${category}`);
+      const { allowed, banned, outOfPool, provenance } = rules[category];
+      // Team limits of 0 are deliberate, and add-ons without an item are no news.
+      const derived = banned.some((slug) => {
+        const bans = (provenance?.[slug]?.checks ?? []).filter(({ outcome }) => outcome === 'banned');
+        return bans.length > 0 && bans.every(isDerived);
+      });
+      return !derived && allowed.length === 0 && banned.length + outOfPool.length > 0 && !reported.has(`${killerSlug}|${category}`);
     });
     if (empty.length === 0) continue;
     yield { code: 'category_empty', category, killers: empty.map(({ killerSlug }) => killerSlug), ...none };
