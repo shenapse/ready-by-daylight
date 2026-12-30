@@ -13,6 +13,7 @@ import {
   withoutProvenance,
 } from '@rbd/core';
 import { changedPaths } from '@rbd/mcp';
+import type { LocalizedText } from '@rbd/catalog';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
@@ -61,6 +62,7 @@ import {
   requireRbdManaged,
   revokeProjectAccessStatements,
   sourceSnapshot,
+  type ProjectStart,
   startingFiles,
   stillAccessible,
   touchProject,
@@ -87,6 +89,7 @@ import type {
   OrgRole,
   OrgRow,
   ProjectRow,
+  RulesetRow,
   ServiceContext,
   ShareLinkRow,
   SnapshotRow,
@@ -237,9 +240,19 @@ const createSchema = z
     slug: slugSchema.optional(),
     files: z.record(z.string(), z.string()).optional(),
     zipBase64: z.string().optional(),
+    /**
+     * Without files: no rules (`empty`), the live version of the ruleset with this slug (`live`), or
+     * another published ruleset. Left out: the live version if there is one, otherwise no rules.
+     */
+    base: z
+      .union([
+        z.enum(['empty', 'live']),
+        z.object({ orgSlug: z.string().min(1).max(64), rulesetSlug: z.string().min(1).max(64) }).strict(),
+      ])
+      .optional(),
   })
-  .refine(({ files, zipBase64 }) => files === undefined || zipBase64 === undefined, {
-    message: 'Provide "files" or "zipBase64", not both',
+  .refine(({ files, zipBase64, base }) => [files, zipBase64, base].filter((given) => given !== undefined).length <= 1, {
+    message: 'Provide only one of "files", "zipBase64" and "base"',
   });
 
 const revisionSchema = z.number().int().positive();
@@ -396,7 +409,7 @@ export const projectRoutes = new Hono<AppEnv>()
     const user = await requireUser(c);
     const db = c.env.DB;
     const now = c.var.deps.now();
-    const [personal, orgs, orgProjects] = await Promise.all([
+    const [personal, orgs, orgProjects, orgRulesets] = await Promise.all([
       db.prepare('SELECT * FROM projects WHERE owner_user_id = ? ORDER BY updated_at DESC').bind(user.id).all<ProjectRow>(),
       db
         .prepare(
@@ -413,6 +426,17 @@ export const projectRoutes = new Hono<AppEnv>()
         )
         .bind(user.id)
         .all<ProjectRow & { is_published: number }>(),
+      db
+        .prepare(
+          `SELECT r.*, v.version_tag, v.hotfix_json IS NOT NULL AS has_hotfix
+           FROM rulesets r JOIN org_members m ON m.org_id = r.org_id
+           LEFT JOIN ruleset_versions v ON v.id = (
+             SELECT rv.id FROM ruleset_versions rv WHERE rv.ruleset_id = r.id AND rv.hidden_at IS NULL
+             ORDER BY rv.version_number DESC LIMIT 1)
+           WHERE m.user_id = ? AND r.latest_version_id IS NOT NULL ORDER BY r.updated_at DESC`,
+        )
+        .bind(user.id)
+        .all<RulesetRow & { version_tag: string | null; has_hotfix: number }>(),
     ]);
     return c.json({
       personal: {
@@ -434,6 +458,17 @@ export const projectRoutes = new Hono<AppEnv>()
             ...projectBaseJson(project, { org, role: org.member_role }, now),
             isPublished: project.is_published === 1,
           })),
+          /** Everything published, unlisted rulesets and those without a project included. */
+          rulesets: orgRulesets.results
+            .filter((ruleset) => ruleset.org_id === org.id)
+            .map((ruleset) => ({
+              slug: ruleset.slug,
+              name: JSON.parse(ruleset.name_json) as LocalizedText,
+              latestVersionTag: ruleset.version_tag,
+              hasHotfix: ruleset.has_hotfix === 1,
+              usableAsBase:
+                ruleset.version_tag !== null && ruleset.moderation_status !== 'hidden' && org.suspended_at === null,
+            })),
         };
       }),
     });
@@ -456,18 +491,21 @@ export const projectRoutes = new Hono<AppEnv>()
     }
     await accountRateLimit(c, 'project-create', user.id, 20);
     const files = uploadedFiles(input);
-    const start = files
-      ? { files, baseVersionId: access.org ? ((await publishedVersion(c, access.org, slug))?.id ?? null) : null }
-      : await startingFiles(c, access.org?.id ?? null, slug, input.name);
+    const { basedOn, ...start }: ProjectStart = files
+      ? {
+          files,
+          baseVersionId: access.org ? ((await publishedVersion(c, access.org, slug))?.id ?? null) : null,
+          via: 'upload',
+        }
+      : await startingFiles(c, { user, org: access.org, slug, name: input.name }, input.base);
     const project = await createProject(c, {
       ...start,
       owner: access.org ? { kind: 'org', org: access.org } : { kind: 'personal', user },
       slug,
       name: input.name,
-      via: files ? 'upload' : 'create',
       actorUserId: user.id,
     });
-    await projectAudit(c, access, project, 'project.create').run();
+    await projectAudit(c, access, project, 'project.create', { ...(basedOn && { basedOn }) }).run();
     return c.json({ project: await projectDetailJson(c, { ...access, project }) }, 201);
   })
 

@@ -472,6 +472,59 @@ describe('organization projects', () => {
     expect(again.project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
   });
 
+  it('starts from no rules, from the live version or from another published ruleset', async () => {
+    const owner = await createOrg();
+    const org = { orgSlug: 'night-league' };
+    const source = files(['lithe'], { 'manifest.yaml': `${files()['manifest.yaml']}description: "Theirs"\n` });
+    const { project: first } = await owner.post('/api/projects', { ...org, slug: 'main', name: 'Main', files: source }, 201);
+    const { version } = await publish(owner, `/api/projects/${first.id}`, { kind: 'ruleset' });
+    await owner.delete(`/api/projects/${first.id}`);
+    const base = { ...org, rulesetSlug: 'main' };
+    const start = async (client: Client, input: Json) => {
+      const { project } = await client.post('/api/projects', { name: 'New', ...input }, 201);
+      const { files: content } = await client.get(`/api/projects/${project.id}/files`);
+      return { project, content };
+    };
+    const discard = ({ project }: Json) => owner.delete(`/api/projects/${project.id}`);
+
+    // The own slug: the live rules, or a replacement that still knows what is live.
+    const live = await start(owner, { ...org, slug: 'main', base: 'live' });
+    expect(live.project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
+    await discard(live);
+    const empty = await start(owner, { ...org, slug: 'main', base: 'empty' });
+    expect(Object.keys(empty.content).sort()).toEqual(['general.yaml', 'manifest.yaml']);
+    expect(empty.project).toMatchObject({ source: { via: 'create', valid: true }, published: { hasUnpublishedChanges: true, behindLive: false } });
+    await discard(empty);
+    await owner.post('/api/projects', { ...org, slug: 'other', name: 'S', base: 'live' }, 404);
+    await owner.post('/api/projects', { name: 'S', base: 'empty', files: files() }, 400);
+
+    // Downloads are off: members may copy, others may not.
+    const outsider = await host();
+    expect((await outsider.post('/api/projects', { name: 'S', base }, 403)).error).toBe('download_disabled');
+    const own = await start(owner, { ...org, slug: 'season-2', name: 'Season 2', base });
+    expect(own.project).toMatchObject({ slug: 'season-2', published: null, source: { via: 'copy', valid: true, label: 'night-league/main v1.0.0' } });
+    const audit = sqlite.prepare("SELECT metadata_json FROM audit_logs WHERE action = 'project.create' AND target_id = ?").get(own.project.id) as Json;
+    expect(JSON.parse(audit.metadata_json).basedOn).toEqual({ ...base, versionTag: 'v1.0.0' });
+
+    sqlite.prepare('UPDATE rulesets SET allow_data_download = 1').run();
+    const { project, content } = await start(outsider, { name: 'Mine', base });
+    expect(project.source.valid).toBe(true);
+    expect(content['general.yaml']).toBe(source['general.yaml']);
+    expect(content['manifest.yaml']).toContain('name: "Mine"');
+    expect(content['manifest.yaml']).not.toContain('Theirs');
+    expect(Object.keys(content).some((path) => path.startsWith('changelog/'))).toBe(false);
+
+    // What the public cannot open is no base either.
+    const [listed] = (await owner.get('/api/projects')).organizations[0].rulesets;
+    expect(listed).toMatchObject({ slug: 'main', latestVersionTag: 'v1.0.0', hasHotfix: false, usableAsBase: true });
+    sqlite.prepare('UPDATE ruleset_versions SET hidden_at = 1 WHERE id = ?').run(version.id);
+    await outsider.post('/api/projects', { name: 'S', base }, 404);
+    expect((await owner.get('/api/projects')).organizations[0].rulesets[0]).toMatchObject({ slug: 'main', usableAsBase: false });
+    sqlite.prepare('UPDATE ruleset_versions SET hidden_at = NULL').run();
+    sqlite.prepare("UPDATE rulesets SET moderation_status = 'hidden'").run();
+    await outsider.post('/api/projects', { name: 'S', base }, 404);
+  });
+
   it('keeps the seven-day editors, who may draft but need MFA to publish', async () => {
     const owner = await createOrg();
     const { inviteToken } = await owner.post('/api/orgs/night-league/invites', { role: 'editor' }, 201);

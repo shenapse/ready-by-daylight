@@ -3,9 +3,10 @@ import {
   type BalancingFileMap,
   type CompiledRuleset,
   compileProjectFiles,
-  createStarterWorkspace,
+  createEmptyWorkspace,
   normalizeFileMap,
   packBundleZip,
+  rebaseWorkspace,
   SAFE_SLUG,
   unpackBundleZip,
   type VisibilityPolicy,
@@ -31,12 +32,15 @@ import {
 } from './middleware.js';
 import {
   type BundleUpload,
+  findPublished,
   findRuleset,
   latestVersion,
+  latestVisibleVersion,
   loadCompiled,
   loadSourceZip,
   publishVersion,
   type PublishResult,
+  requireSourceAccess,
 } from './rulesets.js';
 import { deleteListedNow, keepIfCommitted, listForDeletion, PENDING_WRITE_GRACE_MS } from './storage-gc.js';
 import type {
@@ -664,23 +668,57 @@ export async function liveState(c: ServiceContext, orgId: string, slug: string):
   return { version, compiled: version && (await loadCompiled(c.env.STORAGE, version)) };
 }
 
-/** The files of a project created without an upload: the live version's, or a starter ruleset. */
+/** What a project starts from: no rules, its own live version, or another published ruleset. */
+export type ProjectBase = 'empty' | 'live' | { orgSlug: string; rulesetSlug: string };
+
+export interface ProjectStart {
+  files: BalancingFileMap;
+  /** The live version of the project's own ruleset, whatever the files are. */
+  baseVersionId: string | null;
+  via: SnapshotVia;
+  label?: string;
+  /** The published ruleset that the files were copied from. */
+  basedOn?: { orgSlug: string; rulesetSlug: string; versionTag: string };
+}
+
+/** The files of a project created without an upload. By default the live version's, or no rules. */
 export async function startingFiles(
   c: ServiceContext,
-  orgId: string | null,
-  slug: string,
-  name: string,
-): Promise<{ files: BalancingFileMap; baseVersionId: string | null }> {
-  if (orgId !== null) {
-    const { version } = await liveState(c, orgId, slug);
-    if (version) {
-      return {
-        files: unpackBundleZip(await loadSourceZip(c.env.STORAGE, version)),
-        baseVersionId: version.id,
-      };
-    }
+  target: { user: UserRow; org: OrgRow | null; slug: string; name: string },
+  base?: ProjectBase,
+): Promise<ProjectStart> {
+  const { user, org, slug, name } = target;
+  const own = org && (await findRuleset(c.env.DB, org.id, slug));
+  const live = own?.latest_version_id ? await latestVersion(c.env.DB, own) : null;
+  const baseVersionId = live?.id ?? null;
+
+  if (typeof base === 'object') {
+    const published = await findPublished(c, base.orgSlug, base.rulesetSlug);
+    await requireSourceAccess(c, published, user.id);
+    const version = await latestVisibleVersion(c.env.DB, published.ruleset);
+    const files = unpackBundleZip(await loadSourceZip(c.env.STORAGE, version));
+    const basedOn = {
+      orgSlug: published.org.slug,
+      rulesetSlug: published.ruleset.slug,
+      versionTag: version.version_tag,
+    };
+    return {
+      files: rebaseWorkspace(files, { slug, name }),
+      baseVersionId,
+      via: 'copy',
+      label: `${basedOn.orgSlug}/${basedOn.rulesetSlug} ${basedOn.versionTag}`,
+      basedOn,
+    };
   }
-  return { files: createStarterWorkspace({ slug, name }), baseVersionId: null };
+  if (base === 'live' && !live) throw notFound('Published version');
+  return {
+    files:
+      live && base !== 'empty'
+        ? unpackBundleZip(await loadSourceZip(c.env.STORAGE, live))
+        : createEmptyWorkspace({ slug, name }),
+    baseVersionId,
+    via: 'create',
+  };
 }
 
 /**

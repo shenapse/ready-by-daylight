@@ -35,6 +35,7 @@ import type {
   ServiceContext,
   VersionRow,
 } from './types.js';
+import { findOrg, membershipRole } from './middleware.js';
 import { watchTargetChanged } from './watch.js';
 
 // ---------------------------------------------------------------------------
@@ -187,6 +188,19 @@ export const latestVersion = async (
     .bind(ruleset.latest_version_id)
     .first<VersionRow>();
 
+/** The newest version that is not hidden, as the public list and page show it. */
+export async function latestVisibleVersion(db: D1Database, ruleset: RulesetRow): Promise<VersionRow> {
+  const version = await db
+    .prepare(
+      `SELECT * FROM ruleset_versions WHERE ruleset_id = ? AND hidden_at IS NULL
+       ORDER BY version_number DESC LIMIT 1`,
+    )
+    .bind(ruleset.id)
+    .first<VersionRow>();
+  if (!version) throw notFound('Ruleset');
+  return version;
+}
+
 /** The version with the given tag, or the latest one. */
 export async function getVersion(
   db: D1Database,
@@ -202,6 +216,36 @@ export async function getVersion(
           .first<VersionRow>();
   if (!version) throw notFound('Version');
   return version;
+}
+
+/**
+ * A published ruleset that anyone with its link may see. Unlisted rulesets are left out of the list
+ * but can still be opened by direct link.
+ */
+export async function findPublished(c: ServiceContext, orgSlug: string, rulesetSlug: string) {
+  const org = await findOrg(c.env.DB, orgSlug);
+  const ruleset = org && (await findRuleset(c.env.DB, org.id, rulesetSlug));
+  if (
+    !org ||
+    org.suspended_at !== null ||
+    !ruleset?.latest_version_id ||
+    ruleset.moderation_status === 'hidden'
+  ) {
+    throw notFound('Ruleset');
+  }
+  return { org, ruleset };
+}
+
+/** The source files are for everyone when the organization shares them, and otherwise for its members. */
+export async function requireSourceAccess(
+  c: ServiceContext,
+  { org, ruleset }: { org: OrgRow; ruleset: RulesetRow },
+  userId: string | null,
+): Promise<void> {
+  if (ruleset.allow_data_download === 1) return;
+  if (userId === null || (await membershipRole(c.env.DB, org.id, userId)) === null) {
+    throw new ApiError(403, 'download_disabled', 'This organization does not share raw data');
+  }
 }
 
 async function readObject(storage: R2Bucket, key: string): Promise<R2ObjectBody> {
