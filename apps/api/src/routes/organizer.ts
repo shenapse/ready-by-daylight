@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import {
   auditStatement,
+  changeVisibility,
   effectiveVisibility,
   ifAudited,
   inviteJson,
@@ -645,6 +646,7 @@ const settingsSchema = z
         showGroups: z.boolean(),
         showKillerOverrides: z.boolean(),
         showNotesInCrafter: z.boolean(),
+        allowTextExport: z.boolean(),
         allowDataDownload: z.boolean(),
       })
       .partial()
@@ -776,8 +778,7 @@ const rulesetRoutes = new Hono<AppEnv>()
       await requireOrgWriteEligible(c, access, { publishes: true });
     }
     const now = c.var.deps.now();
-    const visibility = { ...effectiveVisibility(ruleset), ...input.visibility };
-    visibility.allowDataDownload = input.allowDataDownload ?? visibility.allowDataDownload;
+    const visibility = changeVisibility(effectiveVisibility(ruleset), input.visibility, input.allowDataDownload);
     const nextLifecycleMode = input.lifecycleMode ?? ruleset.lifecycle_mode;
     const nextEndsAt =
       nextLifecycleMode === 'permanent'

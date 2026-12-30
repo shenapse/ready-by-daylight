@@ -131,7 +131,10 @@ An organization controls `VisibilityPolicy` on each ruleset:
 - `showGroups: boolean` (group definitions, their rules, and which killers belong to them)
 - `showKillerOverrides: boolean` (whether to distinguish killer overrides from inherited group rules)
 - `showNotesInCrafter: boolean` (whether the Build Crafter shows the organizer notes that apply to the chosen killer; default on. The rules page shows them either way)
+- `allowTextExport: boolean` (whether the public page and the public export API offer Markdown and plain text; default on)
 - `allowDataDownload: boolean` (whether end users / other orgs can download structured YAML `.zip` / full IR JSON)
+
+The UI shows the last two as one export policy: view only (neither), text (`allowTextExport`) or source data (both). Source data without text is contradictory. `manifest.yaml` rejects it, and so do settings changes and event creation (`400 export_policy_conflict`) when a request allows source data while text stays off, which also stops clients that do not know `allowTextExport` from widening access. Withdrawing the text withdraws the source data too, and a stored contradiction is read as view only. `allowTextExport` lives in `visibility_config_json`; policies and compiled rulesets stored without it count as `true` and show no difference. View only makes the public `markdown` and `text` exports answer `403 text_export_disabled` to everyone, while the projection stays readable, `/dump` stays open to members, and `json` and `zip` keep their own access rule. Public exports are cached for up to five minutes, so a stricter policy can take that long to reach everyone. A Worker rolled back to a version without the flag offers the text again.
 
 When `showGroups` is `false`, `@rbd/core`'s `projectPublicRuleset(compiled, visibility)` produces a **Pre-Resolved Public Projection** containing only each killer's flattened effective allow/ban rules (plus general team rules if `showGeneralRules` is `true`), stripping all group names, group lists, and rule provenance pointers before the response leaves the Worker.
 

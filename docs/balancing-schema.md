@@ -79,7 +79,8 @@ visibility:
   show_groups: false             # If false, players only see flattened per-killer effective rules
   show_killer_overrides: true
   show_notes_in_crafter: true    # If false, notes appear only on the rules page, not in the Build Crafter
-  allow_data_download: false     # Whether visitors can download the raw YAML (with its comments) and IR
+  allow_text_export: true        # Whether visitors can copy the displayed rules as Markdown or text (default true)
+  allow_data_download: false     # Needs allow_text_export. Whether visitors can download the raw YAML (with its comments) and IR
 ```
 
 - `schema_version` must be `3`. Keys of older formats (v2: `tiers/`, `tier`, `tiers`, `show_tiers`, `show_tier_assignments`; v1: `mode`, `ban`, `allow`, `replace_combo_bans`) are rejected with a hint to the current key.

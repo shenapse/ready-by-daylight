@@ -665,6 +665,8 @@ export interface ProjectReview {
   diagnostics: ValidationDiagnostic[];
   diff: RulesetDiff | null;
   review: PublicationReview;
+  /** What the files allow, for the settings of a new event. */
+  visibility?: VisibilityPolicy;
 }
 
 // ---------------------------------------------------------------------------

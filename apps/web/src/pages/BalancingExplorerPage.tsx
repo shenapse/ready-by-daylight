@@ -41,6 +41,7 @@ import {
   type RecentRulesetEntry,
 } from '../lib/recentRulesets';
 import { zipExportOf, type ZipSource } from '../lib/rulesetExport';
+import { offersTextExport } from '../lib/rulesetSettings';
 import { formatScopeParam, parseScopeParam } from '../lib/ruleViews';
 import { parseVersionParam, type ShareTarget } from '../lib/shareLinks';
 import type {
@@ -289,6 +290,9 @@ export function BalancingExplorerPage(): React.JSX.Element {
     if (sourceKey.startsWith('event:')) return eventDetail?.projection ?? null;
     return null;
   }, [sourceKey, sandbox.state?.ruleset, publicDetail, eventDetail, preview]);
+
+  // The source data includes the text, so where the text is not offered there is nothing to export.
+  const canExport = offersTextExport(sourceKey, activeRuleset);
 
   // What is on display, which may be less than what a link asked for.
   const shownScope = useMemo(
@@ -570,7 +574,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
             />
           )}
 
-          <ExportMenu ruleset={activeRuleset} zip={zip} className={ACTION_CLASS} />
+          {canExport && <ExportMenu ruleset={activeRuleset} zip={zip} className={ACTION_CLASS} />}
 
           {reportable && (
             <button type="button" onClick={() => setReportModalOpen(true)} className={ACTION_CLASS}>

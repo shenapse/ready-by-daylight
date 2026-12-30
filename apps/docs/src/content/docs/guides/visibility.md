@@ -13,6 +13,7 @@ visibility:
   show_groups: false
   show_killer_overrides: true
   show_notes_in_crafter: true
+  allow_text_export: true
   allow_data_download: false
 ```
 
@@ -26,7 +27,25 @@ visibility:
 | `show_groups` | `true` | Publishes group definitions (`groups`), group rules, group notes, killer `groupSlugs`, and group-targeted exceptions. | Strips **all** traces of groups: group definitions, killer group memberships, group-targeted exceptions, per-killer `overrides`, organizer-layer provenance, and group mentions in notes and changelogs. |
 | `show_killer_overrides` | `true` | Publishes each killer's `overrides` (when `show_groups` is also `true`) and its authored `mapList` structure. | Hides per-killer `overrides` and `mapList`, and strips organizer-layer provenance. Players still see each killer's flattened effective rules and allowed maps. |
 | `show_notes_in_crafter` | `true` | Shows organizer `notes` next to the build in the Build Crafter as well as on the Rules Explorer. | Shows organizer `notes` on the Rules Explorer only, keeping the Build Crafter compact. |
+| `allow_text_export` | `true` | Lets visitors copy or download what the public page shows as Discord Markdown or plain text. | Allows viewing only: the public page offers no text export, and `allow_data_download` cannot be `true`. |
 | `allow_data_download` | `false` | Allows visitors to download the raw YAML source files and compiled IR, and to start their own project from a copy of them, and includes inline YAML comment `reason` strings in public provenance (where provenance is visible). | Disables raw YAML/IR downloads and strips inline YAML comment `reason` strings from public provenance. |
+
+### Export policy
+
+The website offers the two `allow_…` flags as one choice with three levels:
+
+| Level | `allow_text_export` | `allow_data_download` | What anyone can take from the public page |
+| --- | :---: | :---: | --- |
+| **View only** | `false` | `false` | Nothing: no text, Markdown or source data |
+| **Allow copying the displayed content** (default) | `true` | `false` | Discord Markdown and plain text of what the page shows |
+| **Allow using the source data too** | `true` | `true` | Also the original YAML and the compiled JSON, including comments and hidden groups. Others can start their own ruleset from it |
+
+- **No setting prevents copying by hand.** Whoever can read the page can retype, screenshot or rebuild its content, and the page still loads the displayed rules as data. "View only" removes the **Export** menu and makes the public text export answer `403`, for organizers too.
+- Members of the organization can still export every format under **Dump Balancing Data**, and authors in the Studio, with `rbd export` or over MCP. As before, members and the creator of an event can get ZIP and JSON.
+- `allow_text_export: false` together with `allow_data_download: true` is an error, because the source data contains everything the text does.
+- Rulesets and files without `allow_text_export` keep working as before: it counts as `true`.
+- The manifest sets the policy of the **first** publication only. After that, the settings on the website decide: open the project's **Settings** tab, or **Organizers → Visibility & export** to go through all rulesets of the organization. Saving there changes the live ruleset right away, without publishing the draft again.
+- Exports may be cached, so a copy made before you tighten the policy can stay available for up to about five minutes.
 
 > **Important:** Every player always receives each killer's **flattened effective rules** (`allowed`, `banned`, `outOfPool`, allowed maps, effective combo bans, and effective team limits) because players and the Build Crafter need them to verify legal builds.
 
@@ -70,10 +89,10 @@ Three different kinds of text exist in a ruleset, and they follow different visi
 
 | Surface | What players see | Visibility flags that affect it |
 | --- | --- | --- |
-| **Rules Explorer** | Per-killer effective rules, maps, combo bans, team limits, changelog, and optional General / Group tabs | `show_general_rules`, `show_groups`, `show_killer_overrides`, `allow_data_download` (for comment reasons & download button) |
+| **Rules Explorer** | Per-killer effective rules, maps, combo bans, team limits, changelog, and optional General / Group tabs | `show_general_rules`, `show_groups`, `show_killer_overrides`, `allow_text_export` (for the copy and text buttons), `allow_data_download` (for comment reasons & download button) |
 | **Build Crafter** | Live legality validation against a selected killer (or baseline when `show_general_rules: true`), violation explanations, and optional notes | `show_general_rules`, `show_notes_in_crafter`, `allow_data_download` (for comment reasons in violation details) |
 | **PNG Build Sheets** | Rendered loadout card with legal perks, items, add-ons, offerings, and ruleset version tag | Reflects the same effective rules and visibility projection as the Build Crafter |
-| **Rulebook exports** (Discord Markdown and plain text, from the website, `rbd export`, the local Studio or MCP) | The same rules as the Rules Explorer. Organizers can ask for everything with `rbd export --author` or `audience: author`; JSON and ZIP exports for organizers always contain everything | `show_general_rules`, `show_groups`, `show_killer_overrides` |
+| **Rulebook exports** (Discord Markdown and plain text, from the website, `rbd export`, the local Studio or MCP) | The same rules as the Rules Explorer. Organizers can ask for everything with `rbd export --author` or `audience: author`; JSON and ZIP exports for organizers always contain everything | `show_general_rules`, `show_groups`, `show_killer_overrides`; on the public page also `allow_text_export` |
 | **Preview Links (`/preview/<token>`)** | Exact Player View of the project's latest valid snapshot (`good`) | Uses the same `visibility` policy, **except** raw file downloads are always disabled on preview links |
 
 To verify exactly what players will see before publishing, switch to **Player preview** in your project's Preview page (see [Editing Workflows & Publishing](/guides/workflows/#previewing--preview-links)).

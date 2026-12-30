@@ -5,8 +5,10 @@ import { Archive, CalendarClock, ExternalLink, Flame, FolderKanban, Settings2, T
 import { useI18n } from '../i18n';
 import { deleteEphemeralEvent, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
+import { changedVisibility } from '../lib/rulesetSettings';
 import type { EphemeralEventItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { PublicationSettings } from './PublicationSettings';
 import { EventHotfixDialog, HotfixSummary } from './Hotfix';
 import { ShareLinkButton } from './ShareLinkButton';
 import { Badge, Button, buttonClass, inputClass } from './ui';
@@ -185,21 +187,14 @@ function EventSettings({
   const { t } = useI18n();
   const { busy, run } = useAction();
   const initialEnd = toLocalInput(event.endsAt);
-  const initialHide = !event.visibility.showGroups;
   const [endsAt, setEndsAt] = useState(initialEnd);
-  const [hideGroups, setHideGroups] = useState(initialHide);
-  const [showNotes, setShowNotes] = useState(event.visibility.showNotesInCrafter);
-  const [allowDownload, setAllowDownload] = useState(event.allowDataDownload);
+  const [policy, setPolicy] = useState(event.visibility);
 
   // Only what changed is sent: withdrawing something works even without the publishing requirements.
-  const visibility = {
-    ...(hideGroups !== initialHide && { showGroups: !hideGroups }),
-    ...(showNotes !== event.visibility.showNotesInCrafter && { showNotesInCrafter: showNotes }),
-  };
+  const visibility = changedVisibility(event.visibility, policy);
   const patch = {
     ...(endsAt !== initialEnd && { endsAt: new Date(endsAt).getTime() }),
     ...(Object.keys(visibility).length > 0 && { visibility }),
-    ...(allowDownload !== event.allowDataDownload && { allowDataDownload: allowDownload }),
   };
   return (
     <form
@@ -227,18 +222,7 @@ function EventSettings({
           className={`mt-1 block sm:max-w-xs ${inputClass}`}
         />
       </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
-        {t('events.manager.hideGroups')}
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} />
-        {t('organizer.visibility.showNotesInCrafter')}
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
-        {t('organizer.visibility.allowDownload')}
-      </label>
+      <PublicationSettings value={policy} onChange={setPolicy} />
       <Button type="submit" tone="primary" busy={busy !== null} disabled={Object.keys(patch).length === 0}>
         {t('common.save')}
       </Button>

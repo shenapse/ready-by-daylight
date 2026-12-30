@@ -251,9 +251,14 @@ export const manifestSchema = z
         show_groups: z.boolean().optional(),
         show_killer_overrides: z.boolean().optional(),
         show_notes_in_crafter: z.boolean().optional(),
+        allow_text_export: z.boolean().optional(),
         allow_data_download: z.boolean().optional(),
       })
       .strict()
+      .refine((value) => value.allow_text_export !== false || value.allow_data_download !== true, {
+        message: 'The source files contain everything the text does: with "allow_text_export: false", "allow_data_download" cannot be true',
+        path: ['allow_data_download'],
+      })
       .optional(),
   })
   .strict();

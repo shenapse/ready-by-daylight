@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { exportRulesetText, projectPublicRuleset, validateBuild } from '../src/index.js';
+import {
+  compileRuleset,
+  completeVisibility,
+  type CompiledRuleset,
+  diffCompiledRulesets,
+  EXPORT_POLICIES,
+  exportFlags,
+  exportPolicyOf,
+  exportRulesetText,
+  hasSamePublicContent,
+  projectPublicRuleset,
+  validateBuild,
+} from '../src/index.js';
 import { catalog, compile, GROUPS, workspace } from './fixture.js';
 
 const ALL = {
@@ -7,6 +19,7 @@ const ALL = {
   showGroups: true,
   showKillerOverrides: true,
   showNotesInCrafter: true,
+  allowTextExport: true,
   allowDataDownload: true,
 };
 
@@ -138,5 +151,58 @@ describe('projectPublicRuleset', () => {
     ]);
     expect(against(null).map((v) => v.code)).toEqual(['perk_out_of_pool']);
     expect(exportRulesetText(projection, { catalog })).not.toMatch(/group/i);
+  });
+});
+
+describe('the export policy', () => {
+  const manifest = (visibility: string) =>
+    workspace({ ...files, 'manifest.yaml': `${workspace()['manifest.yaml']!.replace(/visibility:[^]*$/, '')}\nvisibility: ${visibility}\n` });
+
+  it('has three levels, which the two flags spell out', () => {
+    for (const policy of EXPORT_POLICIES) expect(exportPolicyOf(exportFlags(policy))).toBe(policy);
+    expect(EXPORT_POLICIES.map(exportFlags)).toEqual([
+      { allowTextExport: false, allowDataDownload: false },
+      { allowTextExport: true, allowDataDownload: false },
+      { allowTextExport: true, allowDataDownload: true },
+    ]);
+  });
+
+  it('keeps what a policy without the text flag allowed', () => {
+    expect(exportPolicyOf({})).toBe('text');
+    expect(exportPolicyOf({ allowDataDownload: false })).toBe('text');
+    expect(exportPolicyOf({ allowDataDownload: true })).toBe('data');
+    expect(compile(manifest('{ allow_data_download: true }')).visibility).toMatchObject(exportFlags('data'));
+  });
+
+  it('lets the restriction win in a stored contradiction, comments included', () => {
+    const contradiction = { ...ALL, allowTextExport: false };
+    expect(exportPolicyOf(contradiction)).toBe('view');
+    expect(completeVisibility(contradiction).allowDataDownload).toBe(false);
+    expect(JSON.stringify(projectPublicRuleset(compiled, contradiction))).not.toContain('Private rationale');
+  });
+
+  it('compiles viewing only, and refuses source data without the text', () => {
+    expect(compile(manifest('{ allow_text_export: false }')).visibility).toMatchObject(exportFlags('view'));
+    const { ok, diagnostics } = compileRuleset(manifest('{ allow_text_export: false, allow_data_download: true }'), { catalog });
+    expect(ok).toBe(false);
+    expect(diagnostics.filter(({ severity }) => severity === 'error')).toMatchObject([
+      { file: 'manifest.yaml', message: expect.stringContaining('allow_text_export') },
+    ]);
+  });
+
+  it('still projects the rules when only viewing is allowed', () => {
+    const projection = projectPublicRuleset(compiled, { ...ALL, ...exportFlags('view') });
+    const text = projectPublicRuleset(compiled, { ...ALL, ...exportFlags('text') });
+    expect({ ...projection, visibility: null }).toEqual({ ...text, visibility: null });
+  });
+
+  it('is no difference to a ruleset compiled before the flag, unless it changes', () => {
+    const { allowTextExport: _, ...stored } = compiled.visibility;
+    const old = { ...compiled, visibility: stored } as CompiledRuleset;
+    expect(diffCompiledRulesets(old, compiled, catalog).hasChanges).toBe(false);
+    expect(hasSamePublicContent(old, compiled, {}, catalog)).toBe(true);
+    expect(projectPublicRuleset(old)).toEqual(projectPublicRuleset(compiled));
+    const closed = { ...compiled, visibility: { ...compiled.visibility, allowTextExport: false } };
+    expect(diffCompiledRulesets(old, closed, catalog).metadata.visibility?.after).toMatchObject(exportFlags('view'));
   });
 });

@@ -27,7 +27,8 @@ visibility:
   show_groups: false             # Groups, their rules and which killers they apply to
   show_killer_overrides: true
   show_notes_in_crafter: true    # Show the notes to players while they make a build
-  allow_data_download: false
+  allow_text_export: true        # Offer the rules above as text to copy. Reading them is always possible
+  allow_data_download: false     # Also share these files, comments and hidden groups included
 `;
 
 /** A workspace without a single rule: only the files that every ruleset must have. Edits add the others. */

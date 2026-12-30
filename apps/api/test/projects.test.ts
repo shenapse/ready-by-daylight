@@ -381,7 +381,7 @@ describe('publishing events from a project', () => {
     const owner = await host();
     const { path, project } = await personalProject(owner);
     const review = await owner.post(`${path}/review`, { target: { kind: 'new_event' } });
-    expect(review).toMatchObject({ snapshotId: project.source.id, diff: null });
+    expect(review).toMatchObject({ snapshotId: project.source.id, diff: null, visibility: { allowTextExport: true, allowDataDownload: false } });
     await owner.post(`${path}/upload`, { files: files(['bond']), expectedRevision: 1 });
     const stale = await owner.post(`${path}/publish`, { snapshotId: review.snapshotId, target: { kind: 'new_event' } }, 409);
     expect(stale.error).toBe('project_changed');

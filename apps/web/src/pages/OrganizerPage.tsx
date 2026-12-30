@@ -6,6 +6,7 @@ import {
   importLegacyBbdJson,
   packBundleZip,
   unpackBundleZip,
+  DEFAULT_VISIBILITY,
   type VisibilityPolicy,
 } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
@@ -47,9 +48,10 @@ import { hotfixBansAnything, HotfixPicker, HotfixResolutionChoice } from '../com
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
+import { PublicationSettings, RulesetModerationNotice } from '../components/PublicationSettings';
 import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
 import { ShareLinkButton } from '../components/ShareLinkButton';
-import { buttonClass, Loading, Panel, SELECTED_TAB } from '../components/ui';
+import { buttonClass, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { ProjectListItem } from './WorkspacePage';
 import { useI18n } from '../i18n';
 import {
@@ -85,6 +87,7 @@ import {
   storeOrganizerReturn,
   takeOrganizerReturn,
 } from '../lib/organizerReturn';
+import { findSettingsRuleset, settingsPatch } from '../lib/rulesetSettings';
 import { useSignOut } from '../lib/signOut';
 import { usePageParams } from '../lib/usePageParams';
 import { useUnsavedInput } from '../lib/useUnsavedInput';
@@ -144,7 +147,8 @@ export function OrganizerPage(): React.JSX.Element {
     view === '__register__' || auth.memberships.some(({ orgSlug }) => orgSlug === view);
   const selectedView = isView(params.view) ? params.view : '__events__';
   const setSelectedView = useCallback(
-    (view: string) => setParams({ view: view === '__events__' ? undefined : view }),
+    // Another organization has other rulesets.
+    (view: string) => setParams({ view: view === '__events__' ? undefined : view, ruleset: undefined }),
     [setParams],
   );
   const [orgDetails, setOrgDetails] = useState<OrgDetailsResponse | null>(null);
@@ -188,14 +192,13 @@ export function OrganizerPage(): React.JSX.Element {
   const [applyingHotfix, setApplyingHotfix] = useState(false);
 
   // Visibility & Dump state
-  const [visRulesetSlug, setVisRulesetSlug] = useState('');
-  const [visPolicy, setVisPolicy] = useState<VisibilityPolicy>({
-    showGeneralRules: true,
-    showGroups: false,
-    showKillerOverrides: true,
-    showNotesInCrafter: true,
-    allowDataDownload: false,
-  });
+  // The address names the ruleset, so that a link or a reload opens it again and saving keeps it open.
+  const { ruleset: visRuleset, isMissing: isVisRulesetMissing } = findSettingsRuleset(
+    orgDetails?.rulesets ?? [],
+    params.ruleset,
+  );
+  const visRulesetSlug = visRuleset?.slug ?? '';
+  const [visPolicy, setVisPolicy] = useState<VisibilityPolicy>(DEFAULT_VISIBILITY);
   const [visListed, setVisListed] = useState(true);
   const [visLifecycleMode, setVisLifecycleMode] = useState<RulesetLifecycleMode>('permanent');
   const [visEndsAtInput, setVisEndsAtInput] = useState('');
@@ -232,12 +235,6 @@ export function OrganizerPage(): React.JSX.Element {
         if (firstRs) {
           setPubRulesetSlug(firstRs.slug);
           setHotfixRulesetSlug(firstRs.slug);
-          setVisRulesetSlug(firstRs.slug);
-          setVisPolicy(firstRs.visibility);
-          setVisListed(firstRs.isListed);
-          setVisLifecycleMode(firstRs.lifecycleMode ?? 'permanent');
-          setVisEndsAtInput(toDateTimeLocalValue(firstRs.endsAt));
-          setVisArchived(Boolean(firstRs.archivedAt));
         }
       } catch (err) {
         showToast(errorMessage(err, t('common.loadFailed')), 'error');
@@ -257,8 +254,9 @@ export function OrganizerPage(): React.JSX.Element {
     // Without a selection the picker takes the newest check, the one just made.
     setReqForm(verified ? { ...kept.form, verificationId: '' } : kept.form);
     setReturned(verified ? { ...kept, guildId: '' } : kept);
-    setSelectedView(kept.view);
-  }, [userId, discordResult, setSelectedView]);
+    // The address still names the ruleset that was open.
+    setParams({ view: kept.view === '__events__' ? undefined : kept.view });
+  }, [userId, discordResult, setParams]);
 
   const isKept = useRef(false);
   const keepInput = (input?: { guildId: string; recheck?: OrganizerReturn['recheck'] }) => {
@@ -322,12 +320,17 @@ export function OrganizerPage(): React.JSX.Element {
       setVisEndsAtInput(toDateTimeLocalValue(rs.endsAt));
       setVisArchived(Boolean(rs.archivedAt));
     }
-    void listRulesetVersions(orgDetails.org.slug, visRulesetSlug)
-      .then((versions) => {
-        setRulesetVersions(versions);
-        setDumpVersion(versions[0]?.versionTag ?? '');
-      })
-      .catch(() => setRulesetVersions([]));
+    // A slow answer must not put the versions of the previous ruleset under this one.
+    let isCurrent = true;
+    const showVersions = (versions: OrgVersionItem[]) => {
+      if (!isCurrent) return;
+      setRulesetVersions(versions);
+      setDumpVersion(versions[0]?.versionTag ?? '');
+    };
+    listRulesetVersions(orgDetails.org.slug, visRulesetSlug).then(showVersions, () => showVersions([]));
+    return () => {
+      isCurrent = false;
+    };
   }, [orgDetails, visRulesetSlug]);
 
   const handleDevLogin = async (
@@ -577,21 +580,22 @@ export function OrganizerPage(): React.JSX.Element {
   };
 
   const handleSaveVisibility = async () => {
-    if (!orgDetails || !visRulesetSlug) return;
+    if (!orgDetails || !visRuleset) return;
     const endsAt = visLifecycleMode === 'event' ? fromDateTimeLocalValue(visEndsAtInput) : null;
     if (visLifecycleMode === 'event' && endsAt === null) {
       showToast(t('organizer.lifecycle.endsAtRequired'), 'error');
       return;
     }
+    // Only what changed is sent: withdrawing something works even without the publishing requirements.
+    const lifecycleChanged =
+      visLifecycleMode !== (visRuleset.lifecycleMode ?? 'permanent') ||
+      (visLifecycleMode === 'event' && visEndsAtInput !== toDateTimeLocalValue(visRuleset.endsAt));
     setSavingVis(true);
     try {
-      await updateRulesetSettings(orgDetails.org.slug, visRulesetSlug, {
-        visibility: visPolicy,
-        allowDataDownload: visPolicy.allowDataDownload,
-        isListed: visListed,
-        lifecycleMode: visLifecycleMode,
-        endsAt,
-        archived: visArchived,
+      await updateRulesetSettings(orgDetails.org.slug, visRuleset.slug, {
+        ...settingsPatch(visRuleset, { visibility: visPolicy, isListed: visListed }),
+        ...(lifecycleChanged && { lifecycleMode: visLifecycleMode, endsAt }),
+        ...(visArchived !== Boolean(visRuleset.archivedAt) && { archived: visArchived }),
       });
       showToast(t('organizer.visibility.saved'), 'success');
       await loadOrg(orgDetails.org.slug);
@@ -1370,7 +1374,7 @@ export function OrganizerPage(): React.JSX.Element {
                       </div>
                       <select
                         value={visRulesetSlug}
-                        onChange={(e) => setVisRulesetSlug(e.target.value)}
+                        onChange={(e) => setParams({ ruleset: e.target.value })}
                         className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-100"
                       >
                         {orgDetails.rulesets.map((rs) => (
@@ -1381,68 +1385,22 @@ export function OrganizerPage(): React.JSX.Element {
                       </select>
                     </div>
 
-                    <div className="space-y-2.5 text-sm">
-                      {(() => {
-                        const activeRs = orgDetails.rulesets.find(
-                          (r) => r.slug === visRulesetSlug,
-                        );
-                        if (!activeRs || !activeRs.moderationStatus || activeRs.moderationStatus === 'active') {
-                          return null;
-                        }
-                        return (
-                          <div
-                            role="alert"
-                            className={`rounded-xl border p-3 text-xs ${
-                              activeRs.moderationStatus === 'hidden'
-                                ? 'border-rose-500/45 bg-rose-950/30 text-rose-200'
-                                : 'border-amber-500/45 bg-amber-950/25 text-amber-200'
-                            }`}
-                          >
-                            <p className="font-semibold">
-                              {activeRs.moderationStatus === 'hidden'
-                                ? t('organizer.moderation.rulesetHidden')
-                                : t('organizer.moderation.rulesetUnlisted')}
-                            </p>
-                            {activeRs.moderationReason && (
-                              <p className="mt-0.5">{activeRs.moderationReason}</p>
-                            )}
-                          </div>
-                        );
-                      })()}
-                      {(
-                        [
-                          ['showGeneralRules', t('organizer.visibility.showGeneral')],
-                          ['showGroups', t('organizer.visibility.showGroups')],
-                          ['showKillerOverrides', t('organizer.visibility.showKillerOverrides')],
-                          ['showNotesInCrafter', t('organizer.visibility.showNotesInCrafter')],
-                          ['allowDataDownload', t('organizer.visibility.allowDownload')],
-                        ] as const
-                      ).map(([field, label]) => (
-                        <label
-                          key={field}
-                          className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-800 bg-[#0b0f19] px-3.5 py-2.5 text-xs text-slate-200 hover:border-slate-700"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={visPolicy[field]}
-                            onChange={(e) =>
-                              setVisPolicy((prev) => ({ ...prev, [field]: e.target.checked }))
-                            }
-                            className="h-4 w-4 rounded"
-                          />
-                          <span>{label}</span>
-                        </label>
-                      ))}
+                    {isVisRulesetMissing && visRuleset && (
+                      <Notice tone="warning">
+                        {t('organizer.visibility.rulesetMissing', {
+                          name: resolveLocalizedText(visRuleset.name, gameLocale) || visRuleset.slug,
+                        })}
+                      </Notice>
+                    )}
 
-                      <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-800 bg-[#0b0f19] px-3.5 py-2.5 text-xs text-slate-200 hover:border-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={visListed}
-                          onChange={(e) => setVisListed(e.target.checked)}
-                          className="h-4 w-4 rounded"
-                        />
-                        <span>{t('organizer.visibility.isListed')}</span>
-                      </label>
+                    <div className="space-y-2.5 text-sm">
+                      {visRuleset && <RulesetModerationNotice ruleset={visRuleset} />}
+                      <PublicationSettings
+                        value={visPolicy}
+                        onChange={setVisPolicy}
+                        listed={visListed}
+                        onListedChange={setVisListed}
+                      />
 
                       {/* Lifecycle & Archive settings */}
                       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-3.5 text-xs">
@@ -1553,6 +1511,7 @@ export function OrganizerPage(): React.JSX.Element {
                       <Archive className="h-5 w-5 text-sky-400" />
                       {t('organizer.dump.heading')}
                     </h3>
+                    <p className="text-xs leading-relaxed text-slate-400">{t('organizer.dump.note')}</p>
                     {rulesetVersions.length > 0 && (
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-slate-400">

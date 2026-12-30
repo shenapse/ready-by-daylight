@@ -25,6 +25,7 @@ visibility:
   show_groups: false
   show_killer_overrides: true
   show_notes_in_crafter: true
+  allow_text_export: true
   allow_data_download: false
 ```
 
@@ -60,6 +61,7 @@ Controls how the published ruleset is presented to visitors and players. These d
 | `show_groups` | `boolean` | Hides group definitions and assignments so players see flattened per-killer rules only. Group names and slugs are also blanked out (word-matched) in public notes and changelogs. |
 | `show_killer_overrides` | `boolean` | Hides the per-killer override breakdown view. |
 | `show_notes_in_crafter` | `boolean` | Displays organizer `notes` only on the rules page, not inside the Build Crafter. |
+| `allow_text_export` | `boolean` | Allows viewing only: visitors cannot copy or download the displayed rules as Markdown or text. Default `true`. Cannot be `false` while `allow_data_download` is `true`. |
 | `allow_data_download` | `boolean` | Prevents visitors from downloading raw YAML (including inline `# comments`) and compiled IR. When `false`, inline YAML comment reasons are also omitted from public output. |
 
 :::caution[Word-matching when `show_groups: false`]

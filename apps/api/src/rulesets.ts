@@ -25,7 +25,7 @@ import {
 } from '@rbd/core';
 import { z } from 'zod';
 import { decodeBase64, sha256Hex } from './crypto.js';
-import { auditStatement, isUniqueViolation, versionChangelog, versionJson } from './db.js';
+import { auditStatement, effectiveVisibility, isUniqueViolation, versionChangelog, versionJson } from './db.js';
 import { ApiError, notFound, parseWith, readJson } from './http.js';
 import type {
   AppContext,
@@ -242,7 +242,7 @@ export async function requireSourceAccess(
   { org, ruleset }: { org: OrgRow; ruleset: RulesetRow },
   userId: string | null,
 ): Promise<void> {
-  if (ruleset.allow_data_download === 1) return;
+  if (effectiveVisibility(ruleset).allowDataDownload) return;
   if (userId === null || (await membershipRole(c.env.DB, org.id, userId)) === null) {
     throw new ApiError(403, 'download_disabled', 'This organization does not share raw data');
   }

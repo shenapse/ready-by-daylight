@@ -1,7 +1,8 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import type { LocalizedText } from '@rbd/catalog';
-import { DEFAULT_VISIBILITY, type VisibilityPolicy } from '@rbd/core';
+import { completeVisibility, type VisibilityPolicy } from '@rbd/core';
 import { representativeJson } from './eligibility.js';
+import { ApiError } from './http.js';
 import type {
   AbuseReportRow,
   EphemeralRulesetRow,
@@ -238,12 +239,39 @@ export const inviteJson = (invite: InviteRow) => ({
 /** The stored policy. `allow_data_download` has its own column, which is authoritative. */
 export const effectiveVisibility = (
   ruleset: Pick<RulesetRow, 'visibility_config_json' | 'allow_data_download'>,
-): VisibilityPolicy => ({
-  // Policies stored before a flag existed take its default.
-  ...DEFAULT_VISIBILITY,
-  ...(JSON.parse(ruleset.visibility_config_json) as Partial<VisibilityPolicy>),
-  allowDataDownload: ruleset.allow_data_download === 1,
-});
+): VisibilityPolicy =>
+  completeVisibility({
+    ...(JSON.parse(ruleset.visibility_config_json) as Partial<VisibilityPolicy>),
+    allowDataDownload: ruleset.allow_data_download === 1,
+  });
+
+/**
+ * A policy after a change of some flags. Clients that do not know `allowTextExport` leave it out, so it
+ * keeps its value, and allowing the source data must not lift that restriction unnoticed.
+ */
+export function changeVisibility(
+  current: VisibilityPolicy,
+  patch: Partial<VisibilityPolicy> = {},
+  /** Also accepted beside the policy, where it wins. */
+  allowDataDownload = patch.allowDataDownload,
+): VisibilityPolicy {
+  const next = { ...current, ...patch };
+  if (allowDataDownload && !next.allowTextExport) {
+    throw new ApiError(
+      400,
+      'export_policy_conflict',
+      'Raw data cannot be shared while text export is off; set allowTextExport to true as well',
+    );
+  }
+  return completeVisibility({ ...next, allowDataDownload: allowDataDownload ?? next.allowDataDownload });
+}
+
+/** Text of what everyone can read is still not offered when the publisher allows viewing only, to nobody. */
+export function requireTextExport(visibility: VisibilityPolicy): void {
+  if (!visibility.allowTextExport) {
+    throw new ApiError(403, 'text_export_disabled', 'The publisher allows viewing only, without text export');
+  }
+}
 
 export const rulesetEffectiveStatus = (
   ruleset: Pick<RulesetRow, 'lifecycle_mode' | 'ends_at' | 'archived_at'>,
@@ -262,7 +290,7 @@ export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => ({
   name: JSON.parse(ruleset.name_json) as LocalizedText,
   description: JSON.parse(ruleset.description_json) as LocalizedText,
   isListed: ruleset.is_listed === 1,
-  allowDataDownload: ruleset.allow_data_download === 1,
+  allowDataDownload: effectiveVisibility(ruleset).allowDataDownload,
   visibility: effectiveVisibility(ruleset),
   lifecycleMode: ruleset.lifecycle_mode,
   endsAt: ruleset.ends_at,
@@ -319,7 +347,7 @@ export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now())
   hotfixAt: event.hotfix_at,
   contentHash: event.content_hash,
   visibility: effectiveVisibility(event),
-  allowDataDownload: event.allow_data_download === 1,
+  allowDataDownload: effectiveVisibility(event).allowDataDownload,
   endsAt: event.ends_at,
   purgeAt: event.purge_at,
   archivedAt: event.archived_at,

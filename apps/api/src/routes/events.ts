@@ -7,7 +7,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64 } from '../crypto.js';
-import { auditStatement, ephemeralEventAdminJson } from '../db.js';
+import { auditStatement, changeVisibility, ephemeralEventAdminJson } from '../db.js';
 import {
   createEvent,
   DAY_MS,
@@ -35,6 +35,7 @@ export const visibilityPatchSchema = z
     showGroups: z.boolean(),
     showKillerOverrides: z.boolean(),
     showNotesInCrafter: z.boolean(),
+    allowTextExport: z.boolean(),
     allowDataDownload: z.boolean(),
   })
   .partial()
@@ -207,10 +208,7 @@ export const eventRoutes = new Hono<AppEnv>()
     // Archiving and withdrawing downloads stay available to fix problems; anything else is a
     // protected write.
     if (!isRemediationOnly(input)) await requireEligible(c, user, 'temporary_event');
-    const visibility = { ...effectiveEphemeralVisibility(existing), ...input.visibility };
-    if (input.allowDataDownload !== undefined) {
-      visibility.allowDataDownload = input.allowDataDownload;
-    }
+    const visibility = changeVisibility(effectiveEphemeralVisibility(existing), input.visibility, input.allowDataDownload);
 
     const nextEndsAt =
       input.endsAt !== undefined

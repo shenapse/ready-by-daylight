@@ -18,6 +18,41 @@ import { comboKey, compareStrings } from './util.js';
 
 const REDACTED = '[hidden]';
 
+/** Applied when `manifest.yaml` omits a flag: hide groups and raw data unless opted in. */
+export const DEFAULT_VISIBILITY: VisibilityPolicy = {
+  showGeneralRules: true,
+  showGroups: false,
+  showKillerOverrides: true,
+  showNotesInCrafter: true,
+  allowTextExport: true,
+  allowDataDownload: false,
+};
+
+/**
+ * A policy with every flag. One stored before a flag existed takes its default. When it allows the source
+ * data but not the text, the restriction wins.
+ */
+export function completeVisibility(policy: Partial<VisibilityPolicy>): VisibilityPolicy {
+  const complete = { ...DEFAULT_VISIBILITY, ...policy };
+  return { ...complete, allowDataDownload: complete.allowDataDownload && complete.allowTextExport };
+}
+
+/** What visitors may take with them, each level including the one before: nothing, the text, the source data. */
+export const EXPORT_POLICIES = ['view', 'text', 'data'] as const;
+export type ExportPolicy = (typeof EXPORT_POLICIES)[number];
+
+type ExportFlags = Pick<VisibilityPolicy, 'allowTextExport' | 'allowDataDownload'>;
+
+export function exportPolicyOf(policy: Partial<ExportFlags>): ExportPolicy {
+  const { allowTextExport, allowDataDownload } = completeVisibility(policy);
+  return allowDataDownload ? 'data' : allowTextExport ? 'text' : 'view';
+}
+
+export const exportFlags = (policy: ExportPolicy): ExportFlags => ({
+  allowTextExport: policy !== 'view',
+  allowDataDownload: policy === 'data',
+});
+
 /**
  * Builds the only ruleset payload that may leave the server for public visitors.
  *
@@ -29,7 +64,7 @@ export function projectPublicRuleset(
   compiled: CompiledRuleset,
   policyOverride: Partial<VisibilityPolicy> = {},
 ): PublicRulesetProjection {
-  const visibility: VisibilityPolicy = { ...compiled.visibility, ...policyOverride };
+  const visibility = completeVisibility({ ...compiled.visibility, ...policyOverride });
   const { showGroups } = visibility;
   const showAllLayers =
     showGroups && visibility.showGeneralRules && visibility.showKillerOverrides;
