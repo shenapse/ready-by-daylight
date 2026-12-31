@@ -8,6 +8,6 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["build-commit.ts", "deploy-worker.ts", "release/**/*.ts"],
+  "include": ["build-commit.ts", "icon-version.ts", "deploy-worker.ts", "release/**/*.ts"],
   "exclude": ["**/*.test.ts"]
 }

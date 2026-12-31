@@ -1,10 +1,13 @@
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { commitDefine } from '../../scripts/build-commit';
+import { versionIcons } from '../../scripts/icon-version';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // Not `publicDir`: the build of the npm package turns that off.
+  plugins: [react(), tailwindcss(), versionIcons(path.join(import.meta.dirname, 'public'))],
   define: commitDefine(import.meta.dirname),
   build: {
     rollupOptions: {

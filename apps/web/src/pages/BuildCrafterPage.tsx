@@ -957,26 +957,31 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
 
       {/* What the builds of this visit are made for. The ruleset comes first: it outlives every build. */}
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 max-sm:flex-1">
           {t('crafter.balancing.label')}
         </span>
-        {rulesLink && (
-          <button
-            type="button"
-            onClick={rulesLink}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>{t('crafter.balancing.viewRules')}</span>
-          </button>
-        )}
-        {shareTarget && (
-          <ShareLinkButton
-            target={shareTarget}
-            destination="craft"
-            disabled={loadingRuleset}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white disabled:opacity-50"
-          />
+        {/* On phones, a row of their own below the label and the import. */}
+        {(rulesLink || shareTarget) && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 max-sm:order-last max-sm:w-full sm:contents">
+            {rulesLink && (
+              <button
+                type="button"
+                onClick={rulesLink}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>{t('crafter.balancing.viewRules')}</span>
+              </button>
+            )}
+            {shareTarget && (
+              <ShareLinkButton
+                target={shareTarget}
+                destination="craft"
+                disabled={loadingRuleset}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white disabled:opacity-50"
+              />
+            )}
+          </div>
         )}
         {/* Opening a sheet replaces the ruleset and the killer as well, so it belongs up here. */}
         <input
