@@ -23,6 +23,7 @@ import {
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
+import { DocsLink } from './DocsLink';
 import { PublicationReviewDialog } from './PublicationReview';
 import { newEventVisibility } from '../lib/rulesetSettings';
 import { shareUrl } from '../lib/shareLinks';
@@ -32,8 +33,14 @@ import { PublicationSettings } from './PublicationSettings';
 import { TemporaryEventCard } from './TemporaryEventCard';
 import { Button, buttonClass, ZipButton } from './ui';
 
+/** The headings, and so the addresses, of the documentation are translated. */
+const LOCAL_MCP_PAGE: Record<string, string> = {
+  en: 'guides/llm-authoring/#local-mcp-rbd-mcp-and-rbd-serve',
+  ja: 'guides/llm-authoring/#ローカル-mcprbd-mcp-と-rbd-serve',
+};
+
 export function TemporaryEventsPanel(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { gameLocale, auth, showToast } = useApp();
   const errorMessage = useErrorMessage();
 
@@ -327,10 +334,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         )}
 
         <p className="text-xs text-slate-400">
-          {t('events.manager.sandboxTip')}{' '}
-          <Link to="/sandbox" className="font-semibold text-sky-300 underline decoration-dotted">
-            {t('nav.sandbox')}
-          </Link>
+          {t('events.manager.mcpTip')} <DocsLink page={LOCAL_MCP_PAGE[locale] ?? LOCAL_MCP_PAGE.en!} label={t('events.manager.mcpDocs')} />
         </p>
       </form>
 

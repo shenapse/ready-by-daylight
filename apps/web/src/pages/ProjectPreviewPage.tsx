@@ -361,6 +361,8 @@ export interface LoadedPreviewProps {
   editBar?: React.ReactNode;
   /** In the Web Editor: what can be done with the files as a whole. */
   headerActions?: React.ReactNode;
+  /** In the Web Editor: its guide, and the button for it in the rail. */
+  guide?: { button: React.ReactNode; panel: React.ReactNode };
   /** In the Web Editor: the browser keeps the draft. */
   stored?: boolean;
   loading: boolean;
@@ -382,7 +384,7 @@ const EDITOR_CLASS =
   'scroll-mt-24 space-y-4 [--editor-bottom:4.75rem] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
 
 /** The page once everything it shows has arrived. */
-export function LoadedPreview({ input, compareBases, editBar, headerActions, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
+export function LoadedPreview({ input, compareBases, editBar, headerActions, guide, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
@@ -402,7 +404,8 @@ export function LoadedPreview({ input, compareBases, editBar, headerActions, sto
       <ViewMemoryContext.Provider value={memory}>
       <div ref={root} className={EDITOR_CLASS} style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
         <PreviewHeader loading={loading} onRefresh={onRefresh} actions={headerActions} stored={stored} />
-        <EditorRail />
+        <EditorRail>{guide?.button}</EditorRail>
+        {guide?.panel}
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
         {search.mode === 'player' ? (

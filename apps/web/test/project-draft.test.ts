@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import {
@@ -26,6 +26,8 @@ import {
   RULE_CATEGORIES,
 } from '@rbd/core';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
+import { ChangesDialog } from '../src/components/preview/edit/DraftChanges.js';
+import { ReviewLink } from '../src/components/preview/edit/DraftNotice.js';
 import { EditBar } from '../src/components/preview/edit/EditBar.js';
 import { closesForms, createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
@@ -1345,35 +1347,34 @@ describe('the preview in Edit Mode', () => {
 });
 
 describe('the draft toolbar', () => {
-  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean; errors?: number; changes?: DraftChange[] } = {}) => {
-    const draft = edit(createDraft(base, 7), banPerk(first));
-    const controller: DraftController = {
-      draft,
-      dirty: true,
-      kept: true,
-      restoredAt: null,
-      dismissRestored: nothing,
-      loadError: null,
-      busy: null,
-      conflict: false,
-      failed: [],
-      dismissFailed: nothing,
-      notice: null,
-      dismissNotice: nothing,
-      apply: () => true,
-      undo: nothing,
-      redo: nothing,
-      takeBack: async () => undefined,
-      discard: nothing,
-      save: async () => undefined,
-      rebase: async () => undefined,
-      retry: nothing,
-      ...changes,
-    };
-    return renderToStaticMarkup(
-      createElement(I18nProvider, null, createElement(EditBar, { controller, fileName: 'my-cup', editing: true, editable: true, onEdit: nothing, ...props })),
+  const controllerOf = (changes: Partial<DraftController>): DraftController => ({
+    draft: edit(createDraft(base, 7), banPerk(first)),
+    dirty: true,
+    kept: true,
+    restoredAt: null,
+    dismissRestored: nothing,
+    loadError: null,
+    busy: null,
+    conflict: false,
+    failed: [],
+    dismissFailed: nothing,
+    notice: null,
+    remark: nothing,
+    dismissNotice: nothing,
+    apply: () => true,
+    undo: nothing,
+    redo: nothing,
+    takeBack: async () => undefined,
+    discard: nothing,
+    save: async () => undefined,
+    rebase: async () => undefined,
+    retry: nothing,
+    ...changes,
+  });
+  const bar = (changes: Partial<DraftController>, props: { editing?: boolean; editable?: boolean; errors?: number; changes?: DraftChange[] } = {}) =>
+    renderToStaticMarkup(
+      createElement(I18nProvider, null, createElement(EditBar, { controller: controllerOf(changes), fileName: 'my-cup', editing: true, editable: true, onEdit: nothing, ...props })),
     );
-  };
   /** The opening tag of the save button, which has its full name also where only a short one shows. */
   const saveButton = (html: string) => html.match(/<button[^>]*>/g)!.find((tag) => tag.includes(`aria-label="${text('studio.edit.review')}…"`))!;
 
@@ -1437,5 +1438,86 @@ describe('the draft toolbar', () => {
     const refused = bar({}, { editing: false, editable: false });
     expect(refused).toContain(text('studio.edit.download'));
     expect(refused).not.toContain(text('studio.edit.review'));
+  });
+
+  /** Every element that the bar itself puts on the page, whether or not it is a component. */
+  const elementsIn = (node: ReactNode): ReactElement<{ children?: ReactNode }>[] =>
+    Children.toArray(node).flatMap((child) => (isValidElement<{ children?: ReactNode }>(child) ? [child, ...elementsIn(child.props.children)] : []));
+
+  /** Whether the list of changes is open, as the same bar goes from one draft to the next. */
+  function reviewed(moments: readonly { draft: ProjectDraft | null; does?: 'open' | 'close' }[]): boolean[] {
+    const seen: boolean[] = [];
+    function Page() {
+      const [{ at, done }, setMoment] = useState({ at: 0, done: false });
+      const { draft, does } = moments[at]!;
+      // Called rather than rendered: its state is that of this component, and its handlers are within reach.
+      const elements = elementsIn(EditBar({ controller: controllerOf({ draft, dirty: isDirty(draft) }), fileName: 'my-cup', editing: true, editable: true, onEdit: nothing }));
+      const dialog = elements.find((element): element is ReactElement<Parameters<typeof ChangesDialog>[0]> => element.type === ChangesDialog);
+      const link = elements.find((element): element is ReactElement<Parameters<typeof ReviewLink>[0]> => element.type === ReviewLink);
+      seen[at] = dialog !== undefined;
+      if (does && !done) {
+        if (does === 'open') link!.props.onClick();
+        else dialog!.props.onClose();
+        setMoment({ at, done: true });
+      } else if (at < moments.length - 1) setMoment({ at: at + 1, done: false });
+      return null;
+    }
+    renderToStaticMarkup(createElement(I18nProvider, null, createElement(Page)));
+    return seen;
+  }
+
+  /** The page after the list of changes was opened and the draft then became `next`. */
+  function afterwards(next: Partial<DraftController>, editing = true): string {
+    function Page() {
+      const [step, setStep] = useState(0);
+      const controller = step < 2 ? controllerOf({ draft: one }) : controllerOf(next);
+      const node = EditBar({ controller, fileName: 'my-cup', editing, editable: true, onEdit: nothing });
+      if (step === 0) elementsIn(node).find((element): element is ReactElement<Parameters<typeof ReviewLink>[0]> => element.type === ReviewLink)!.props.onClick();
+      if (step < 2) setStep(step + 1);
+      return node;
+    }
+    return renderToStaticMarkup(createElement(I18nProvider, null, createElement(Page)));
+  }
+  /** The opening tag of the bar, which takes the focus of a control that is gone. */
+  const focusable = `<section tabindex="-1" aria-label="${text('studio.edit.bar')}"`;
+
+  const clean = createDraft(base, 7);
+  const one = edit(clean, banPerk(first));
+  const other = edit(clean, banPerk(second));
+
+  it.each([
+    ['the last edit was undone', undoEdit(one)],
+    ['everything was discarded, saved or dropped by an update', clean],
+    ['another tab saved or discarded the draft', null],
+  ])('does not open the list of changes by itself after %s', (_, emptied) => {
+    expect(reviewed([{ draft: one, does: 'open' }, { draft: emptied }, { draft: other }])).toEqual([true, false, false]);
+    // It still opens when asked to.
+    expect(reviewed([{ draft: one, does: 'open' }, { draft: emptied }, { draft: other, does: 'open' }])).toEqual([true, false, true]);
+  });
+
+  it('does not open the list of changes when the undone edit is made again', () => {
+    expect(reviewed([{ draft: one, does: 'open' }, { draft: undoEdit(one) }, { draft: redoEdit(undoEdit(one)) }])).toEqual([true, false, false]);
+  });
+
+  it('keeps the list of changes open while any are left, until it is closed', () => {
+    const two = edit(one, banPerk(second));
+    expect(reviewed([{ draft: two, does: 'open' }, { draft: undoEdit(two) }, { draft: undoEdit(two), does: 'close' }, { draft: two }])).toEqual([true, true, false, false]);
+  });
+
+  const notice = { id: 1, label: null, undone: true, remark: text('editor.reviewEmptied') };
+
+  it.each([
+    ['here', undoEdit(one)],
+    ['in another tab, while the files load again', null],
+  ])('keeps a named bar for the focus and the reason once the last edit is gone %s', (_, draft) => {
+    for (const editing of [true, false]) {
+      const html = afterwards({ draft, dirty: false, notice }, editing);
+      expect(html).toContain(focusable);
+      expect(html).toContain(notice.remark);
+    }
+  });
+
+  it('leaves outside Edit Mode as before when a save closed the list', () => {
+    expect(afterwards({ draft: clean, dirty: false, busy: 'save' }, false)).toBe('');
   });
 });

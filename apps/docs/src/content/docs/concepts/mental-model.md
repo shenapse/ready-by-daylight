@@ -159,6 +159,7 @@ Use the Studio's **Rules & Exceptions** tab, `rbd explain`, or the MCP `explain_
 
 ## Next steps
 
+- See the [Author Tutorial](/guides/author-tutorial/) to try these rules hands-on in the Web Editor.
 - See [Adjustment Matrix & Scope Map](/concepts/adjustment-matrix/) for which file controls each setting.
 - See [Files, Slugs & Common Syntax](/schema/overview/) to start authoring YAML.
 - See [Errors & Warnings Reference](/reference/diagnostics/) for every validation diagnostic mentioned above.

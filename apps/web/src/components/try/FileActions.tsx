@@ -1,7 +1,7 @@
 import React from 'react';
 import { BookOpen, CircleHelp, FilePlus2, FolderOpen, Upload } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { docsUrl } from '../../lib/site';
+import { docsUrl, TUTORIAL_PAGE } from '../../lib/site';
 import { ActionMenu } from '../ActionMenu';
 import { DocsLink } from '../DocsLink';
 import { Button, useZipPicker, ZipButton } from '../ui';
@@ -11,8 +11,6 @@ export interface FileActionsProps {
   onSample: () => void;
   onOpen: (file: File) => void;
 }
-
-const GUIDE_PAGE = 'guides/workflows/';
 
 /** What the Web Editor can be turned to. Keeping the files is up to the bar at the bottom. */
 export function FileActions({ onNew, onSample, onOpen }: FileActionsProps): React.JSX.Element {
@@ -29,7 +27,7 @@ export function FileActions({ onNew, onSample, onOpen }: FileActionsProps): Reac
           {t('editor.sample')}
         </Button>
         <ZipButton tone="plain" icon={Upload} label={t('editor.open')} onFile={onOpen} />
-        <DocsLink page={GUIDE_PAGE} label={t('editor.guide')} className="ml-1" />
+        <DocsLink page={TUTORIAL_PAGE} label={t('editor.tutorial')} className="ml-1" />
       </div>
       <div className="relative lg:hidden">
         <ActionMenu
@@ -42,7 +40,7 @@ export function FileActions({ onNew, onSample, onOpen }: FileActionsProps): Reac
             { key: 'new', label: t('editor.new'), icon: FilePlus2, onSelect: onNew },
             { key: 'sample', label: t('editor.sample'), icon: BookOpen, onSelect: onSample },
             { key: 'open', label: t('editor.open'), icon: Upload, onSelect: pick },
-            { key: 'guide', label: t('editor.guide'), icon: CircleHelp, href: docsUrl(GUIDE_PAGE, locale), external: true, divided: true },
+            { key: 'tutorial', label: t('editor.tutorial'), icon: CircleHelp, href: docsUrl(TUTORIAL_PAGE, locale), external: true, divided: true },
           ]}
         />
         {input}

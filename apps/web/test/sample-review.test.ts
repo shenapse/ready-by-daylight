@@ -1,13 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { MUTATIONS } from '../../../packages/mcp/src/mutations.js';
-import { DEMO_EXAMPLE, demoSandboxState, loadDemoFiles } from '../src/lib/demoSandbox.js';
+import { SAMPLE_EDIT, sampleFiles as files, sampleSandboxState } from './sample-review.js';
 
-const files = await loadDemoFiles();
-const state = demoSandboxState(files);
+const state = sampleSandboxState();
 
-afterEach(() => vi.unstubAllGlobals());
-
-describe('review demo', () => {
+describe('the sample league', () => {
   it('compiles the edited sample league without errors or warnings', () => {
     expect(state.ok).toBe(true);
     expect(state.diagnostics.filter(({ severity }) => severity !== 'info')).toEqual([]);
@@ -26,8 +23,8 @@ describe('review demo', () => {
     expect(killers.the_nurse!.teamConstraints.maxPerkRepetition).toBe(1);
   });
 
-  it('shows exactly what the MCP tools produce for the example instruction', () => {
-    const { allowedPerk, allowedAgainst, allowedGroup, bannedPerk } = DEMO_EXAMPLE;
+  it('changes in the editor as it does through the MCP tools', () => {
+    const { allowedPerk, allowedAgainst, allowedGroup, bannedPerk } = SAMPLE_EDIT;
     const category = 'survivor_perks';
     const call = (type: 'rule_exception' | 'entity_rule', from: Record<string, string>, input: unknown) =>
       MUTATIONS[type].apply(from, MUTATIONS[type].schema.parse(input) as never);
@@ -42,7 +39,7 @@ describe('review demo', () => {
   });
 
   it('reviews the example edit against the original sample, with provenance', () => {
-    const { allowedPerk, allowedAgainst, bannedPerk } = DEMO_EXAMPLE;
+    const { allowedPerk, allowedAgainst, bannedPerk } = SAMPLE_EDIT;
     expect(state.diff?.hasChanges).toBe(true);
     expect(state.review?.newlyAllowed).toMatchObject([
       { slug: allowedPerk, from: 'banned', to: 'allowed', killers: [allowedAgainst], baseline: false },
@@ -53,15 +50,5 @@ describe('review demo', () => {
       { outcome: 'exempt', file: 'groups/tier-5.yaml', exception: { killer: allowedAgainst } },
     ]);
     expect(rules.provenance?.[bannedPerk]).toMatchObject({ status: 'banned', file: 'general.yaml' });
-  });
-
-  it('ignores edits that the former editable demo left in localStorage', async () => {
-    const getItem = vi.fn(() => JSON.stringify({ overrides: { 'general.yaml': 'broken: [' } }));
-    const stub = { getItem, setItem: vi.fn(), removeItem: vi.fn() };
-    vi.stubGlobal('localStorage', stub);
-    vi.stubGlobal('window', { localStorage: stub });
-    const loaded = demoSandboxState(await loadDemoFiles());
-    expect(loaded.rawFiles).toEqual(files.after);
-    for (const method of Object.values(stub)) expect(method).not.toHaveBeenCalled();
   });
 });

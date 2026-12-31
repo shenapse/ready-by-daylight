@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ChevronRight, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import type { EditImpact } from '../../../lib/changeImpact';
@@ -8,10 +8,13 @@ import { Button } from '../../ui';
 export interface DraftNoticeState {
   /** Tells two notices with the same text apart. */
   id: number;
-  label: string;
+  /** The edit; `null` when something else changed the draft, and there is only a `remark`. */
+  label: string | null;
   undone: boolean;
   /** Of this step alone, not of everything changed so far. */
   impact?: EditImpact;
+  /** What else came of it. */
+  remark?: string;
 }
 
 /** Long enough to read a sentence and to reach for Undo. */
@@ -20,6 +23,8 @@ const SHOWN_MS = 8000;
 export function useDraftNotice(): {
   notice: DraftNoticeState | null;
   announce: (label: string, undone?: boolean, impact?: EditImpact) => void;
+  /** Adds a sentence to what is being announced, or announces it alone. */
+  remark: (text: string) => void;
   dismiss: () => void;
 } {
   const [notice, setNotice] = useState<DraftNoticeState | null>(null);
@@ -27,8 +32,20 @@ export function useDraftNotice(): {
     (label: string, undone = false, impact?: EditImpact) => setNotice((last) => ({ id: (last?.id ?? 0) + 1, label, undone, impact })),
     [],
   );
+  const remark = useCallback((text: string) => setNotice((last) => (last ? { ...last, remark: text } : { id: 1, label: null, undone: true, remark: text })), []);
   const dismiss = useCallback(() => setNotice(null), []);
-  return { notice, announce, dismiss };
+  return { notice, announce, remark, dismiss };
+}
+
+/** Says why the list of edits closed by itself, which would puzzle whoever was reading it. `emptied` is from `useReview`. */
+export function useEmptiedRemark(emptied: number, remark: (text: string) => void): void {
+  const { t } = useI18n();
+  const told = useRef(0);
+  useEffect(() => {
+    if (told.current === emptied) return;
+    told.current = emptied;
+    remark(t('editor.reviewEmptied'));
+  }, [emptied, remark, t]);
 }
 
 function impactText(t: ReturnType<typeof useI18n>['t'], impact: EditImpact): string {
@@ -59,8 +76,9 @@ export function DraftNotice({ notice, onUndo, onDismiss }: { notice: DraftNotice
         >
           {notice.undone ? <Undo2 className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />}
           <span className="wrap-anywhere min-w-0">
-            {t(notice.undone ? 'studio.edit.notice.undone' : 'studio.edit.notice.done', { label: notice.label })}
+            {notice.label !== null && t(notice.undone ? 'studio.edit.notice.undone' : 'studio.edit.notice.done', { label: notice.label })}
             {notice.impact && <span className="block font-normal">{impactText(t, notice.impact)}</span>}
+            {notice.remark && <span className="block font-normal">{notice.remark}</span>}
           </span>
           {!notice.undone && (
             <Button icon={Undo2} onClick={onUndo}>

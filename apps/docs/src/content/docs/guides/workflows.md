@@ -5,6 +5,8 @@ description: "Compare the four ways to author a ruleset, understand project snap
 
 Ready by Daylight separates **authoring** from **publishing**. You edit and preview inside a **Project** (or locally), review every effective change—starting with newly allowed content—and then publish to players.
 
+New to this? We recommend [Remote MCP](/guides/llm-authoring/) first, where you tell an AI assistant what to change. To work by hand in the browser instead, start with the [Author Tutorial](/guides/author-tutorial/).
+
 ## Choosing an Authoring Path
 
 | Path | Best for | Requires account? | Edits raw YAML? | Can publish? |

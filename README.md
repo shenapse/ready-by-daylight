@@ -2,13 +2,13 @@
 
 Ready by Daylight helps *Dead by Daylight* players check Killer or Survivor builds against tournament rules and gives organizers a place to write, review, and publish those rules.
 
-**[Open Build Crafter](https://ready-by-daylight.shena47.workers.dev/)** · [Try the Review Demo](https://ready-by-daylight.shena47.workers.dev/sandbox) · [Japanese guide](https://ready-by-daylight.shena47.workers.dev/docs/ja/)
+**[Open Build Crafter](https://ready-by-daylight.shena47.workers.dev/)** · [Author Tutorial](https://ready-by-daylight.shena47.workers.dev/docs/guides/author-tutorial/) · [Japanese guide](https://ready-by-daylight.shena47.workers.dev/docs/ja/)
 
 ## Play and organize
 
 - **Build and check a loadout.** Use Build Crafter without signing in. Build for a Killer or for one to four Survivors, and see which choices violate the selected ruleset. Export a Build Sheet as a PNG and drop it back into the app to resume editing.
 - **Track builds as rules change.** Build Watch rechecks saved builds after ruleset updates and can send Discord notifications when a build breaks. Sign in with Discord to set up a watchlist. [Build Watch](https://ready-by-daylight.shena47.workers.dev/watch)
-- **Write and publish tournament rules.** Try editing and validating a ruleset in the browser without an account. Use Projects to compare changes, share previews, and publish rules for players. The Review Demo shows the effect of an example change to a sample league's rules. [Web Editor](https://ready-by-daylight.shena47.workers.dev/editor) · [Organizer Guide](https://ready-by-daylight.shena47.workers.dev/organizer)
+- **Write and publish tournament rules.** Try editing and validating a ruleset in the browser without an account. Use Projects to compare changes, share previews, and publish rules for players. The Author Tutorial walks through a first change on a sample league in 10 to 15 minutes. [Web Editor](https://ready-by-daylight.shena47.workers.dev/editor) · [Organizer Guide](https://ready-by-daylight.shena47.workers.dev/organizer)
 - **Work with GitHub or an AI assistant.** Sync rules from a GitHub repository, or use Remote MCP to give an assistant access to a project draft. Publishing from an MCP-edited draft goes through review on the website. [GitHub App Sync](docs/github-app-sync.md) · [Remote MCP](docs/remote-mcp.md)
 
 ## Develop locally

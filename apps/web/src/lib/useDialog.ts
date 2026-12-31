@@ -23,7 +23,7 @@ let unlockPage: (() => void) | null = null;
 
 /**
  * Behavior of a modal dialog: Escape and the browser's Back button close it, Tab stays inside, the page behind it does not scroll,
- * and the focus returns to where it was once it closes.
+ * and the focus returns to where it was once it closes, or to what is around that if it is gone by then.
  */
 export function useDialog(
   panelRef: RefObject<HTMLElement | null>,
@@ -37,6 +37,7 @@ export function useDialog(
   useEffect(() => {
     if (!isOpen) return;
     const opener = document.activeElement;
+    const around = opener?.parentElement?.closest<HTMLElement>('[tabindex="-1"]');
     const panel = panelRef.current;
     // On touch devices, focusing a field would open the keyboard over the dialog.
     const field =
@@ -45,7 +46,8 @@ export function useDialog(
         : null;
     (field ?? panel)?.focus();
     return () => {
-      if (opener instanceof HTMLElement) opener.focus();
+      if (!opener?.isConnected) around?.focus({ preventScroll: true });
+      else if (opener instanceof HTMLElement) opener.focus();
     };
   }, [panelRef, isOpen, initialFocus]);
 

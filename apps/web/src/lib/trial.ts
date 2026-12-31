@@ -1,6 +1,6 @@
 import { type BalancingFileMap, createStarterWorkspace, mutateManifest, SAFE_SLUG } from '@rbd/core';
 import { decodeDraft, encodeDraft, isRecord, type StoredDraft } from './draftStorage';
-import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, isDirty, type ProjectDraft } from './projectDraft';
+import { compileDraft, createDraft, draftFiles, draftPreview, type DraftProject, type FileMutation, isDirty, type ProjectDraft, sameFiles } from './projectDraft';
 import { slugFromName } from './projects';
 import { sampleStarterFiles } from './starters';
 import type { ProjectDetail, ProjectPreviewResponse } from './types';
@@ -43,6 +43,24 @@ export function blankTrial(name: string): Trial {
 
 /** An untouched sample or starter ruleset can be loaded again at any time; everything else is the person's own. */
 export const isWorthKeeping = ({ origin, draft }: Trial): boolean => origin === 'zip' || draft.steps.length > 0;
+
+// --- Work from before ----------------------------------------------------------------
+
+/** The edits that were there before this tab opened the files. `null`: the files were opened here. */
+export type EarlierEdits = ReadonlySet<FileMutation> | null;
+
+/** For files that the browser had kept: from an earlier visit, from before the login, or from another tab. */
+export const earlierEdits = ({ draft }: Trial): EarlierEdits => new Set(draft.steps.map(({ mutate }) => mutate));
+
+/** Whether earlier work is open. Of a sample, only its edits are: without them, it is like one just opened. */
+export const holdsEarlierWork = ({ origin, draft }: Trial, earlier: EarlierEdits): boolean =>
+  earlier !== null && (origin !== 'sample' || draft.steps.some(({ mutate }) => earlier.has(mutate)));
+
+export const startsFromSameFiles = (a: Trial | null, b: Trial): boolean => a !== null && sameFiles(a.draft.base, b.draft.base);
+
+/** After another tab changed what is kept. Its edits to the files that are open here only go on with the same work. */
+export const earlierEditsAfterSync = (current: Trial | null, earlier: EarlierEdits, next: Trial): EarlierEdits =>
+  current && startsFromSameFiles(current, next) && !holdsEarlierWork(current, earlier) ? null : earlierEdits(next);
 
 /** The draft as the preview shows it, or `null` when even the files it started from no longer compile. */
 export function trialPreview(draft: ProjectDraft, project: DraftProject = TRIAL_PROJECT): ProjectPreviewResponse | null {

@@ -331,12 +331,15 @@ export const leadsNowhere = (search: PreviewSearch, to: PlaceTarget): boolean =>
 export interface EditorSearch extends PreviewSearch {
   /** Set while the person is turning the draft into a project; survives the login. */
   save?: 1;
+  /** The short guide is open. Links from the documentation set it. */
+  guide?: 1;
 }
 
 /** The same places in the Web Editor, which has one version and is always editing. */
 export function parseEditorSearch(search: Record<string, unknown>): EditorSearch {
   const { snapshot: _snapshot, base: _base, edit: _edit, ...places } = parsePreviewSearch(search);
-  return { ...places, save: search.save === 1 || search.save === '1' ? 1 : undefined };
+  const flag = (value: unknown) => (value === 1 || value === '1' ? 1 : undefined);
+  return { ...places, save: flag(search.save), guide: flag(search.guide) };
 }
 
 /** The reference to compare with: the chosen one if there is one, else the version that is live. */

@@ -135,7 +135,6 @@ function AppShell(): React.JSX.Element {
   const inAuthoring = isAuthoringPath(pathname);
   const authoringHome: '/workspace' | '/organizer' = auth.authenticated ? '/workspace' : '/organizer';
 
-  const showSandboxNav = sandbox.active || pathname.startsWith('/sandbox');
   const showAdminNav =
     (!auth.user?.suspendedAt &&
       (auth.user?.platformRole === 'admin' || auth.user?.platformRole === 'reviewer')) ||
@@ -148,6 +147,9 @@ function AppShell(): React.JSX.Element {
     icon: FileText,
   };
 
+  // Only a local `rbd serve` has a workspace to review.
+  const sandboxNavItems: NavItem[] = sandbox.active ? [{ kind: 'route', to: '/sandbox', label: t('nav.sandbox'), icon: Terminal }] : [];
+
   const playerNavItems: NavItem[] = [
     { kind: 'route', to: '/', label: t('nav.crafter'), icon: Wrench },
     { kind: 'route', to: '/rules', label: t('nav.explorer'), icon: BookOpen },
@@ -159,9 +161,7 @@ function AppShell(): React.JSX.Element {
         { kind: 'route', to: '/workspace', label: t('nav.workspace'), icon: FolderKanban },
         { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
         { kind: 'route', to: '/organizer', label: t('nav.organizer'), icon: Building2 },
-        ...(showSandboxNav
-          ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
-          : []),
+        ...sandboxNavItems,
         docsNavItem,
         ...(showAdminNav
           ? [{ kind: 'route' as const, to: '/admin' as const, label: t('nav.admin'), icon: ShieldCheck }]
@@ -170,21 +170,14 @@ function AppShell(): React.JSX.Element {
     : [
         { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
         { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
-        { kind: 'route', to: '/sandbox', label: t('nav.sandbox'), icon: Terminal },
+        ...sandboxNavItems,
         docsNavItem,
       ];
 
   // With an account, phones have no room for the Web Editor here; the projects page links to it.
   const authoringMobileNavItems: NavItem[] = auth.authenticated
     ? authoringDesktopNavItems.filter((item) => item.kind !== 'route' || item.to !== '/editor')
-    : [
-        { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
-        { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
-        ...(showSandboxNav
-          ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
-          : []),
-        docsNavItem,
-      ];
+    : authoringDesktopNavItems;
 
   const desktopNavItems = inAuthoring ? authoringDesktopNavItems : playerNavItems;
   const mobileNavItems = inAuthoring ? authoringMobileNavItems : playerNavItems;
@@ -493,6 +486,7 @@ const explorerPermalinkRoute = createRoute({
   component: BalancingExplorerPage,
 });
 
+/** The studio of a local `rbd serve`. The public site leads on to the Web Editor from here. */
 const sandboxRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sandbox',
