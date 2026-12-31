@@ -10,7 +10,7 @@ import { FileActions } from '../src/components/try/FileActions.js';
 import { type DraftOperation, runOperations } from '../src/lib/draftOperations.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { editedEntry, editedSide, followEdits, playerTarget, rulingByKiller, targetStatus } from '../src/lib/editingTarget.js';
-import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
+import { SAMPLE_EDIT } from './sample-review.js';
 import { applyEdit, compileDraft, draftComparison, draftFiles, type FileMutation, isServerBase, redoEdit, undoEdit, withoutEdits } from '../src/lib/projectDraft.js';
 import { GENERAL_ONLY, parseEditorSearch, pickCompareBase, PREVIEW_TABS, type PreviewSearch } from '../src/lib/projectPreview.js';
 import {
@@ -43,7 +43,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 const ban = (files: BalancingFileMap) =>
-  mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: [DEMO_EXAMPLE.bannedPerk] });
+  mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: [SAMPLE_EDIT.bannedPerk] });
 const addNote = (files: BalancingFileMap): BalancingFileMap => ({ ...files, 'changelog/v9.9.9.md': 'New' });
 const dropNote = ({ 'changelog/v9.9.9.md': _dropped, ...files }: BalancingFileMap): BalancingFileMap => files;
 const edited = (trial: Trial, ...mutations: ((files: BalancingFileMap) => BalancingFileMap)[]): Trial => ({
@@ -66,7 +66,7 @@ describe('a trial', () => {
     expect(ruleset).toMatchObject({ name: 'My League', visibility: { allowDataDownload: false } });
     expect(isWorthKeeping(trial)).toBe(false);
     const after = compileDraft(TRIAL_PROJECT, draftFiles(edited(trial, ban).draft)).ruleset!;
-    const allowed = (rules: typeof after) => Object.values(rules.killers).filter((killer) => killer.rules.survivor_perks.allowed.includes(DEMO_EXAMPLE.bannedPerk)).length;
+    const allowed = (rules: typeof after) => Object.values(rules.killers).filter((killer) => killer.rules.survivor_perks.allowed.includes(SAMPLE_EDIT.bannedPerk)).length;
     expect(allowed(ruleset!)).toBeGreaterThan(0);
     expect(allowed(after)).toBe(0);
   });
@@ -105,7 +105,7 @@ describe('a trial', () => {
   });
 
   it('can take a stored edit back and redo it, but not from under a later one in the same file', async () => {
-    const other: FileMutation = (files) => mutateEntityRule(files, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'survivor_perks', action: 'ban', slugs: [DEMO_EXAMPLE.bannedPerk] });
+    const other: FileMutation = (files) => mutateEntityRule(files, { scope: { kind: 'group', groupSlug: 'tier-1' }, category: 'survivor_perks', action: 'ban', slugs: [SAMPLE_EDIT.bannedPerk] });
     const again: FileMutation = (files) => mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: ['will_to_live'] });
     const trial = await sampleTrial('My League');
     const restored = (...edits: FileMutation[]) => decodeTrial(encodeTrial(edited(trial, ...edits)))!.draft;
@@ -236,7 +236,7 @@ describe('the trial page', () => {
 
   it('offers other files as buttons, and as one menu where there is no room', () => {
     const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(FileActions, { onNew: nothing, onSample: nothing, onOpen: nothing })));
-    for (const key of ['editor.new', 'editor.sample', 'editor.open', 'editor.guide']) expect(html).toContain(`<span>${text(key)}</span>`);
+    for (const key of ['editor.new', 'editor.sample', 'editor.open', 'editor.tutorial']) expect(html).toContain(`<span>${text(key)}</span>`);
     expect(html).toMatch(new RegExp(`aria-expanded="false"[^>]*>.*<span>${text('editor.file')}</span>`));
   });
 
@@ -245,7 +245,7 @@ describe('the trial page', () => {
   });
 
   it('opens the player view on what the author is changing', async () => {
-    const html = await page({ mode: 'player', tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk });
+    const html = await page({ mode: 'player', tab: 'equipment', category: 'survivor_perks', entity: SAMPLE_EDIT.bannedPerk });
     expect(html).toContain(text('studio.player.target'));
     expect(html).toContain('value="Iron Will"');
     expect(await page({ mode: 'player' })).not.toContain(text('studio.player.target'));
@@ -258,12 +258,12 @@ describe('the trial page', () => {
     const target = playerTarget({ tab: 'equipment', category: 'killer_power_addons', entity: slug, killer: 'the_trapper' }, projection, 'en')!;
     expect(target).toMatchObject({ killerSlug: addon.killerSlug, owner: addon.killerSlug });
     expect(targetStatus(projection, target, target.killerSlug)).not.toBeNull();
-    expect(playerTarget({ tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk }, projection, 'en')).toMatchObject({ killerSlug: null });
+    expect(playerTarget({ tab: 'equipment', category: 'survivor_perks', entity: SAMPLE_EDIT.bannedPerk }, projection, 'en')).toMatchObject({ killerSlug: null });
   });
 
   it('counts the killers that ban an entry that the General rules allow, and follows the last edit', async () => {
     const trial = await sampleTrial('My League');
-    const perk = DEMO_EXAMPLE.bannedPerk;
+    const perk = SAMPLE_EDIT.bannedPerk;
     const operations = [{ op: 'entityRule', args: { scope: { kind: 'killer', killerSlug: 'the_nurse' }, category: 'survivor_perks', action: 'ban', slugs: [perk] } }] as const;
     const projection = trialPreview(edited(trial, (files) => runOperations(files, operations)).draft)!.projection;
     const entry = editedEntry(operations);
@@ -318,7 +318,7 @@ describe('the trial page', () => {
     });
 
     it('leaves what only one side can use as it was', async () => {
-      const html = await page({ mode: 'player', tab: 'equipment', category: 'survivor_perks', entity: DEMO_EXAMPLE.bannedPerk });
+      const html = await page({ mode: 'player', tab: 'equipment', category: 'survivor_perks', entity: SAMPLE_EDIT.bannedPerk });
       expect(html).toContain(text('studio.player.byKiller', { banned: 16, allowed: 0 }));
       expect(html).not.toContain(`>${text('studio.offerings.side.survivor')}<`);
     });
@@ -367,6 +367,12 @@ describe('the trial page', () => {
     expect(bar()).toContain(text('editor.edits', { count: 1 }));
     expect(bar()).toContain(text('editor.save'));
     expect(bar({ stored: false })).toContain(text('editor.notStored'));
+    // Why the list of edits closed stands beside what closed it, or alone after another tab did, and never over the buttons.
+    const remark = text('editor.reviewEmptied');
+    expect(bar({ notice: { id: 1, label: 'Ban', undone: true, remark } })).toMatch(new RegExp(`${text('studio.edit.notice.undone', { label: 'Ban' })}.*${remark}`));
+    const alone = bar({ notice: { id: 1, label: null, undone: true, remark } });
+    expect(alone).toContain(remark);
+    expect(alone).not.toContain(text('studio.edit.notice.undone', { label: '' }).trim());
     useApp.mockReturnValue({ human: { backendAvailable: false } });
     expect(bar()).not.toContain(text('editor.save'));
     expect(bar()).toContain(text('editor.download'));

@@ -1,4 +1,6 @@
 packages:
+  # The root package carries the version and the changelog of the whole project. See docs/releasing.md.
+  - "."
   - "packages/*"
   - "apps/*"
 

@@ -6,8 +6,9 @@ import {
   compileFor,
   diffCompiledRulesets,
   exportRulesetText,
+  hotfixChangelog,
+  diffHotfix,
   type HotfixOverlay,
-  hotfixOverlaySchema,
   LOCALE_CODE_REGEX,
   MAX_LOCALE_CODE_LENGTH,
   normalizeFileMap,
@@ -22,10 +23,12 @@ import {
   type ValidationDiagnostic,
   type VisibilityPolicy,
   withCurrentPerks,
+  withoutDormantRulings,
 } from '@rbd/core';
 import { z } from 'zod';
 import { decodeBase64, sha256Hex } from './crypto.js';
-import { auditStatement, isUniqueViolation, versionChangelog, versionJson } from './db.js';
+import { auditStatement, effectiveVisibility, isUniqueViolation, versionChangelog, versionJson } from './db.js';
+import { hotfixToJson, parseHotfix } from './hotfixes.js';
 import { ApiError, notFound, parseWith, readJson } from './http.js';
 import type {
   AppContext,
@@ -35,6 +38,7 @@ import type {
   ServiceContext,
   VersionRow,
 } from './types.js';
+import { findOrg, membershipRole } from './middleware.js';
 import { watchTargetChanged } from './watch.js';
 
 // ---------------------------------------------------------------------------
@@ -57,7 +61,6 @@ const changelogTextSchema = z.string().max(50_000);
 const MAX_CHANGELOG_LOCALES = 20;
 /** Keeps the row well below D1's 2 MB limit at 3 bytes a character. */
 const MAX_CHANGELOG_JSON_LENGTH = 300_000;
-const MAX_HOTFIX_JSON_LENGTH = 300_000;
 const MAX_COMPILED_IR_BYTES = 10 * 1024 * 1024;
 
 /** Markdown, or Markdown per locale. Blank languages are dropped. */
@@ -79,18 +82,21 @@ export const changelogSchema = z
 /** Form fields and query parameters can only carry a single text. */
 /** The token of the publication review whose newly allowed list the organizer acknowledged. */
 export const acknowledgementSchema = z.string().max(64);
-/** An overlay that changes something: a reason alone is not a hotfix. */
-export const effectiveHotfixSchema = hotfixOverlaySchema.refine(
-  ({ reason, ...rules }) =>
-    Object.values(rules).some((value) => (Array.isArray(value) ? value.length > 0 : value)),
-  'A hotfix must change at least one rule or note',
-);
 /**
- * What happens to a live hotfix when a new version is published: `discard` drops it, `keep` applies
- * it to the new version too. There is no default: a hotfix is never replaced silently.
+ * From before a live hotfix stayed in force across publications. `keep` is what happens anyway. `discard`
+ * is refused, see `refuseHotfixDiscard`: ignoring it would publish something else than the caller asked for.
  */
 export const hotfixResolutionSchema = z.enum(['discard', 'keep']);
-export type HotfixResolution = z.infer<typeof hotfixResolutionSchema>;
+
+/** A publication never withdraws rulings, about which its caller may not even know. Hotfix requests do. */
+export function refuseHotfixDiscard(resolution: z.infer<typeof hotfixResolutionSchema> | undefined): void {
+  if (resolution !== 'discard') return;
+  throw new ApiError(
+    400,
+    'hotfix_discard_unsupported',
+    'Publishing no longer withdraws a hotfix. Withdraw it with POST …/hotfix, as a "change" with "withdraw" or as "hotfix": null, and publish without hotfixResolution',
+  );
+}
 
 const uploadMetaSchema = z.object({
   versionTag: versionTagSchema.optional(),
@@ -116,7 +122,6 @@ export interface BundleUpload {
   versionTag?: string;
   changelogMd?: LocalizedText;
   acknowledgeNewlyAllowed?: string;
-  hotfixResolution?: HotfixResolution;
   expectedRevision?: number;
 }
 
@@ -128,6 +133,12 @@ export interface BundleUpload {
  * - a raw zip body, with `versionTag`, `changelogMd` and `acknowledgeNewlyAllowed` as query parameters
  */
 export async function readBundleUpload(c: AppContext): Promise<BundleUpload> {
+  const { hotfixResolution, ...upload } = await readUploadedFields(c);
+  refuseHotfixDiscard(hotfixResolution);
+  return upload;
+}
+
+async function readUploadedFields(c: AppContext): Promise<BundleUpload & Pick<z.infer<typeof uploadMetaSchema>, 'hotfixResolution'>> {
   const contentType = c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase();
 
   if (contentType === 'application/zip' || contentType === 'application/octet-stream') {
@@ -187,6 +198,19 @@ export const latestVersion = async (
     .bind(ruleset.latest_version_id)
     .first<VersionRow>();
 
+/** The newest version that is not hidden, as the public list and page show it. */
+export async function latestVisibleVersion(db: D1Database, ruleset: RulesetRow): Promise<VersionRow> {
+  const version = await db
+    .prepare(
+      `SELECT * FROM ruleset_versions WHERE ruleset_id = ? AND hidden_at IS NULL
+       ORDER BY version_number DESC LIMIT 1`,
+    )
+    .bind(ruleset.id)
+    .first<VersionRow>();
+  if (!version) throw notFound('Ruleset');
+  return version;
+}
+
 /** The version with the given tag, or the latest one. */
 export async function getVersion(
   db: D1Database,
@@ -202,6 +226,36 @@ export async function getVersion(
           .first<VersionRow>();
   if (!version) throw notFound('Version');
   return version;
+}
+
+/**
+ * A published ruleset that anyone with its link may see. Unlisted rulesets are left out of the list
+ * but can still be opened by direct link.
+ */
+export async function findPublished(c: ServiceContext, orgSlug: string, rulesetSlug: string) {
+  const org = await findOrg(c.env.DB, orgSlug);
+  const ruleset = org && (await findRuleset(c.env.DB, org.id, rulesetSlug));
+  if (
+    !org ||
+    org.suspended_at !== null ||
+    !ruleset?.latest_version_id ||
+    ruleset.moderation_status === 'hidden'
+  ) {
+    throw notFound('Ruleset');
+  }
+  return { org, ruleset };
+}
+
+/** The source files are for everyone when the organization shares them, and otherwise for its members. */
+export async function requireSourceAccess(
+  c: ServiceContext,
+  { org, ruleset }: { org: OrgRow; ruleset: RulesetRow },
+  userId: string | null,
+): Promise<void> {
+  if (effectiveVisibility(ruleset).allowDataDownload) return;
+  if (userId === null || (await membershipRole(c.env.DB, org.id, userId)) === null) {
+    throw new ApiError(403, 'download_disabled', 'This organization does not share raw data');
+  }
 }
 
 async function readObject(storage: R2Bucket, key: string): Promise<R2ObjectBody> {
@@ -231,8 +285,10 @@ export interface PublishRequest extends BundleUpload {
   rulesetSlug: string;
   actorUserId: string;
   via: PublishedVia;
-  /** The overlay of a hotfix publication (`via: 'hotfix'`). */
+  /** The overlay after a hotfix publication (`via: 'hotfix'`); none when everything was withdrawn. */
   hotfix?: HotfixOverlay;
+  /** For a hotfix publication in the older form: the changelog, unless players would notice nothing. */
+  hotfixReason?: string;
   /**
    * The live version that the caller checked (GitHub sync: the one its review and hotfix check saw).
    * Publishing fails with `409 publish_conflict` when another version became live meanwhile. Without
@@ -252,15 +308,6 @@ export interface PublishGuard {
   sql: string;
   params: unknown[];
 }
-
-/** `409` with the live hotfix, until the caller says what becomes of it. */
-export const hotfixOverrideRequired = (hotfixJson: string): ApiError =>
-  new ApiError(
-    409,
-    'hotfix_override_required',
-    'A hotfix is live: choose whether the new version drops it (hotfixResolution "discard") or keeps it ("keep")',
-    { hotfix: JSON.parse(hotfixJson) as HotfixOverlay },
-  );
 
 export const publishConflict = (): ApiError =>
   new ApiError(
@@ -294,7 +341,7 @@ export function requireReviewAcknowledged(
     throw new ApiError(
       409,
       'review_acknowledgement_required',
-      `${review.newlyAllowed.length} entries become allowed, ${review.relaxedCombos.length} combination bans are lifted and ${review.relaxedLimits.length} team limits are loosened. Review them, then publish again with acknowledgeNewlyAllowed set to the review token.`,
+      `${review.newlyAllowed.length} entries become allowed, the files newly allow ${review.relaxedByFiles?.length ?? 0} more under a temporary ruling, ${review.relaxedCombos.length} combination bans are lifted and ${review.relaxedLimits.length} team limits are loosened. Review them, then publish again with acknowledgeNewlyAllowed set to the review token.`,
       { review },
     );
   }
@@ -319,11 +366,9 @@ export async function publishVersion(
   if (request.expectedLiveVersionId !== undefined && request.expectedLiveVersionId !== liveId) {
     throw publishConflict();
   }
-  let { hotfix } = request;
-  if (via !== 'hotfix' && liveRow?.hotfix_json) {
-    if (!request.hotfixResolution) throw hotfixOverrideRequired(liveRow.hotfix_json);
-    if (request.hotfixResolution === 'keep') hotfix = JSON.parse(liveRow.hotfix_json) as HotfixOverlay;
-  }
+  const liveHotfix = parseHotfix(liveRow?.hotfix_json);
+  // Whatever is published, the rulings in force stay until someone withdraws them.
+  const hotfix = via === 'hotfix' ? request.hotfix : (liveHotfix ?? undefined);
   const { ruleset: compiled, diagnostics } = compileFor(rulesetSlug, files, hotfix);
   if (!compiled) {
     throw new ApiError(400, 'invalid_ruleset', 'The ruleset has errors', {
@@ -338,13 +383,6 @@ export async function publishVersion(
     throw new ApiError(400, 'version_tag_required', 'Provide versionTag or add a changelog file');
   }
   parseWith(z.object({ versionTag: versionTagSchema }), { versionTag });
-  const changelogMd =
-    request.changelogMd ?? (newestEntry?.version === versionTag ? newestEntry.body : '');
-  const changelogJson = JSON.stringify(changelogMd);
-  if (changelogJson.length > MAX_CHANGELOG_JSON_LENGTH) {
-    throw new ApiError(400, 'invalid_request', 'changelogMd: The languages are too long in total');
-  }
-
   const versionExists = new ApiError(409, 'version_exists', `${versionTag} is already published`);
   if (existing && (await listVersions(db, existing.id)).some((v) => v.version_tag === versionTag)) {
     throw versionExists;
@@ -352,6 +390,13 @@ export async function publishVersion(
   const live = liveRow && (await loadCompiled(storage, liveRow));
 
   const next: CompiledRuleset = { ...compiled, version: versionTag };
+  const changelogMd =
+    request.changelogMd ??
+    (via === 'hotfix' ? generatedChangelog(live, next, request.hotfixReason) : newestEntry?.version === versionTag ? newestEntry.body : '');
+  const changelogJson = JSON.stringify(changelogMd);
+  if (changelogJson.length > MAX_CHANGELOG_JSON_LENGTH) {
+    throw new ApiError(400, 'invalid_request', 'changelogMd: The languages are too long in total');
+  }
   const review = requireReviewAcknowledged(live, next, diagnostics, request.acknowledgeNewlyAllowed);
   const compiledJson = JSON.stringify(next);
   if (new TextEncoder().encode(compiledJson).byteLength > MAX_COMPILED_IR_BYTES) {
@@ -363,10 +408,8 @@ export async function publishVersion(
   }
   const source = packBundleZip(files) as Uint8Array<ArrayBuffer>;
   const sourceHash = await sha256Hex(source);
-  const hotfixJson = hotfix ? JSON.stringify(hotfix) : null;
-  if (hotfixJson && hotfixJson.length > MAX_HOTFIX_JSON_LENGTH) {
-    throw new ApiError(400, 'invalid_request', 'hotfix: The hotfix data is too large');
-  }
+  const hotfixJson = hotfixToJson(hotfix);
+  const hotfixChanges = diffHotfix(liveHotfix, hotfix);
 
   const rulesetId = existing?.id ?? crypto.randomUUID();
   const versionId = crypto.randomUUID();
@@ -434,10 +477,10 @@ export async function publishVersion(
           // racing each other cannot skip a review.
           `INSERT INTO ruleset_versions (id, ruleset_id, version_tag, version_number, content_hash,
              source_hash, changelog_json, source_bundle_r2_key, compiled_ir_r2_key, hotfix_json,
-             published_by_user_id, published_via, created_at)
+             published_by_user_id, published_via, created_at, hotfix_dormant)
            SELECT ?1, ?2, ?3,
              (SELECT COALESCE(MAX(version_number), 0) + 1 FROM ruleset_versions WHERE ruleset_id = ?2),
-             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+             ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?14
            WHERE COALESCE((SELECT latest_version_id FROM rulesets WHERE id = ?2), '') = ?13${guardSql}
            RETURNING *`,
         )
@@ -455,6 +498,7 @@ export async function publishVersion(
           via,
           now,
           liveId ?? '',
+          Number(hotfixJson !== null && !withoutDormantRulings(compiled).hotfix),
           ...guardParams,
         ),
       db
@@ -470,7 +514,7 @@ export async function publishVersion(
           action: via === 'hotfix' ? 'ruleset.hotfix' : 'ruleset.publish',
           targetType: 'ruleset',
           targetId: rulesetId,
-          metadata: { orgSlug: org.slug, rulesetSlug, versionTag, via, ...request.auditMetadata },
+          metadata: { orgSlug: org.slug, rulesetSlug, versionTag, via, ...(hotfixChanges.length > 0 && { hotfixChanges }), ...request.auditMetadata },
           now,
         },
         { sql: 'SELECT 1 FROM ruleset_versions WHERE id = ?8', params: [versionId] },
@@ -508,20 +552,14 @@ export async function publishVersion(
   };
 }
 
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-/** Adds an overlay to the one already live, so that a second hotfix does not undo the first. */
-export function mergeHotfixes(live: HotfixOverlay, next: HotfixOverlay): HotfixOverlay {
-  const merged: Record<string, unknown> = { ...live };
-  for (const [key, value] of Object.entries(next)) {
-    const previous = merged[key];
-    merged[key] =
-      Array.isArray(previous) && Array.isArray(value)
-        ? [...new Set([...previous, ...value])]
-        : value;
-  }
-  return merged as HotfixOverlay;
+/** What a hotfix changes for players, in the languages of the rulebook. */
+function generatedChangelog(live: CompiledRuleset | null, next: CompiledRuleset, reason: string | undefined): LocalizedText {
+  const [en, ja] = ['en', 'ja'].map((locale) => hotfixChangelog(live, next, locale));
+  if (!en || !ja) return '';
+  return reason ?? { en, ja };
 }
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** `v1.0.0` becomes `v1.0.0-hotfix.1`, then `v1.0.0-hotfix.2`, and so on. */
 export function nextHotfixTag(latestTag: string, existingTags: readonly string[]): string {
@@ -560,6 +598,10 @@ const exportQuerySchema = z.object({
 export const readExportQuery = (c: AppContext): z.infer<typeof exportQuerySchema> =>
   parseWith(exportQuerySchema, c.req.query());
 
+/** Whom the text of a dump is for. It is made for sharing, so hidden rules are in it only on request. */
+export const readDumpAudience = (c: AppContext): 'public' | 'author' =>
+  parseWith(z.enum(['public', 'author']).default('public'), c.req.query('audience'));
+
 export async function exportResponse(
   c: AppContext,
   {
@@ -572,7 +614,7 @@ export async function exportResponse(
     version: VersionRow;
     /** Without extension. */
     filename: string;
-    /** When set, text formats contain only what this policy makes public. */
+    /** Text formats contain only what this policy makes public. Without one, they hold everything. */
     visibility?: VisibilityPolicy;
   },
 ): Promise<Response> {
@@ -587,17 +629,19 @@ export async function exportResponse(
   }
   const compiled = await loadCompiled(c.env.STORAGE, version);
   if (format === 'json') {
-    return send(JSON.stringify(compiled), 'application/json; charset=utf-8', 'json');
+    // Players are not told about rulings that wait for a killer to return.
+    return send(JSON.stringify(visibility ? withoutDormantRulings(compiled) : compiled), 'application/json; charset=utf-8', 'json');
   }
   const ruleset = visibility ? projectVersion(compiled, version, visibility).projection : compiled;
+  const audience = visibility ? 'public' : 'author';
   return format === 'markdown'
     ? send(
-        exportRulesetText(ruleset, { format: 'discord_markdown', locale }),
+        exportRulesetText(ruleset, { audience, format: 'discord_markdown', locale }),
         'text/markdown; charset=utf-8',
         'md',
       )
     : send(
-        exportRulesetText(ruleset, { format: 'plain_text', locale }),
+        exportRulesetText(ruleset, { audience, format: 'plain_text', locale }),
         'text/plain; charset=utf-8',
         'txt',
       );

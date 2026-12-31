@@ -1,5 +1,5 @@
 import { getCatalog } from '@rbd/catalog';
-import { type BalancingFileMap, compileRuleset, createStarterWorkspace, diffCompiledRulesets, normalizeFileMap } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, createStarterWorkspace, diffCompiledRulesets, normalizeFileMap, RBD_VERSION } from '@rbd/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   changedPaths,
@@ -56,6 +56,11 @@ async function rpc(workspace: McpWorkspace, method: string, params: unknown, pro
 }
 
 describe('@rbd/mcp', () => {
+  it('reports the version of the project', async () => {
+    const { result } = await rpc(memoryWorkspace(createStarterWorkspace({ slug: 'memo' })), 'initialize', { protocolVersion: '2025-06-18' });
+    expect(result.serverInfo).toMatchObject({ name: 'rbd-sandbox', version: RBD_VERSION });
+  });
+
   it('edits any workspace implementation with the shared tools', async () => {
     const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
     const { result } = await rpc(workspace, 'tools/call', {
@@ -199,6 +204,17 @@ describe('@rbd/mcp', () => {
     return { workspace, call };
   };
   const general = { kind: 'general' };
+
+  it('lets a whitelist of add-ons allow rarities', async () => {
+    const { workspace, call } = open();
+    const input = { scope: general, category: 'survivor_item_addons', list: 'whitelist', slugs: [] };
+    const run = (rarities: object[]) => call('mutate_batch', { operations: [{ type: 'rule_list', input: { ...input, rarities } }] });
+    expect(await run([{ rarity: 'common' }, { rarity: 'rare', itemType: 'toolbox' }])).toMatchObject({ ok: true });
+    expect(compileRuleset(workspace.files()).ruleset!.general.rules.survivor_item_addons).toMatchObject({
+      whitelistRarities: [{ rarity: 'common' }, { rarity: 'rare', itemType: 'toolbox' }],
+    });
+    expect(await run([{ rarity: 'shiny' }])).toHaveProperty('error');
+  });
 
   describe('reasons of exceptions', () => {
     const target = { killer: 'the_nurse' };
@@ -649,33 +665,29 @@ describe('formatRulesetDiff', () => {
     const nurseRules = await call('explain_killer_rules', { killerSlug: 'the_nurse' });
     expect(nurseRules.requirements).toBeUndefined();
 
-    const check = await call('check_build', {
-      build: {
-        mode: 'full_squad',
-        killer: { killerSlug: 'the_wraith', perks: ['agitation', 'brutal_strength', 'enduring'], addons: [] },
-        survivors: [
-          { perks: ['borrowed_time'], addons: [] },
-          { perks: [], addons: [] },
-          { perks: [], addons: [] },
-          { perks: [], addons: [] },
-        ],
-      },
-    });
-    expect(check.isValid).toBe(false);
-    expect(check.violations.map((v: any) => v.code)).toEqual(
-      expect.arrayContaining(['too_many_perks', 'too_many_survivors', 'survivor_required_missing']),
+    const codes = async (build: object): Promise<string[]> => {
+      const { isValid, violations } = await call('check_build', { build });
+      expect(isValid).toBe(false);
+      return violations.map((v: any) => v.code);
+    };
+    const killer = { killerSlug: 'the_wraith', perks: ['agitation', 'brutal_strength', 'enduring'], addons: [] };
+    expect(await codes({ mode: 'solo_killer', killer })).toContain('too_many_perks');
+    const survivors = [['borrowed_time'], [], [], []].map((perks) => ({ perks, addons: [] }));
+    expect(await codes({ mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors })).toEqual(
+      expect.arrayContaining(['too_many_survivors', 'survivor_required_missing']),
     );
   });
 
-  it('rejects check_build for a team with no survivors', async () => {
+  it('rejects check_build for a team with no survivors, and for both sides in one build', async () => {
     const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
-    for (const build of [
-      { mode: 'survivor_squad', survivors: [] },
-      { mode: 'full_squad', killer: { killerSlug: 'the_nurse', perks: [], addons: [] }, survivors: [] },
-    ]) {
+    const survivors = [{ perks: ['kindred'], addons: [] }];
+    for (const [build, message] of [
+      [{ mode: 'survivor_squad', survivors: [] }, /at least one survivor/i],
+      [{ mode: 'full_squad', killer: { killerSlug: 'the_nurse', perks: [], addons: [] }, survivors }, /mode/],
+    ] as const) {
       const { result } = await rpc(workspace, 'tools/call', { name: 'check_build', arguments: { build } });
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toMatch(/at least one survivor/i);
+      expect(result.content[0].text).toMatch(message);
     }
   });
 });

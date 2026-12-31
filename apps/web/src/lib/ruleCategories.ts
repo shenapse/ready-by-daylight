@@ -6,7 +6,7 @@ import {
   type EntityCategory,
   type ItemType,
 } from '@rbd/catalog';
-import { RULE_CATEGORIES, type ComboRule, type EffectiveScope, type RuleCategory } from '@rbd/core';
+import { RULE_CATEGORIES, type ComboRule, type EffectiveScope, type PoolCategory, type RuleCategory, type RuledCategory } from '@rbd/core';
 import {
   compareRarityDesc,
   groupByItemType,
@@ -89,7 +89,11 @@ export function searchRules(
   category: RuleCategory,
   query: string,
   locale: string,
-  options?: { itemType?: AddonItemTypeFilter },
+  options?: {
+    itemType?: AddonItemTypeFilter;
+    /** Combinations that are banned elsewhere but not in this scope, listed as allowed. */
+    liftedCombos?: readonly ComboGroup[];
+  },
 ): RuleSearchResult {
   const raw = scope.rules[category];
   const itemTypeFilter =
@@ -105,11 +109,12 @@ export function searchRules(
       ? raw.outOfPool
       : filterAddonSlugsByItemType(raw.outOfPool, itemTypeFilter);
   const groups = comboGroups(scope, category);
+  const lifted = options?.liftedCombos ?? [];
   const listed = [
     ...banned,
     ...allowed,
     ...outOfPool,
-    ...groups.flatMap((group) => group.combos.flatMap((combo) => combo.perks)),
+    ...[...groups, ...lifted].flatMap((group) => group.combos.flatMap((combo) => combo.perks)),
   ];
   const matches =
     createSlugFilter(query, RULE_CATEGORY_INFO[category].entityCategory, listed, locale) ??
@@ -117,16 +122,21 @@ export function searchRules(
 
   const bannedSlugs = sortRuleSlugs(category, banned.filter(matches), locale);
   const allowedSlugs = sortRuleSlugs(category, allowed.filter(matches), locale);
-  const combos = groups
-    .map(({ kind, combos }) => ({
-      kind,
-      combos: sortCombos(category, combos.filter((combo) => combo.perks.some(matches)), locale),
-    }))
-    .filter((group) => group.combos.length > 0);
-  const comboCount = combos.reduce((sum, group) => sum + group.combos.length, 0);
+  const matching = (among: readonly ComboGroup[]): ComboGroup[] =>
+    among
+      .map(({ kind, combos }) => ({
+        kind,
+        combos: sortCombos(category, combos.filter((combo) => combo.perks.some(matches)), locale),
+      }))
+      .filter((group) => group.combos.length > 0);
+  const result = (slugs: string[], combos: ComboGroup[]): RuleMatches => ({
+    slugs,
+    combos,
+    count: slugs.length + combos.reduce((sum, group) => sum + group.combos.length, 0),
+  });
   return {
-    banned: { slugs: bannedSlugs, combos, count: bannedSlugs.length + comboCount },
-    allowed: { slugs: allowedSlugs, combos: [], count: allowedSlugs.length },
+    banned: result(bannedSlugs, matching(groups)),
+    allowed: result(allowedSlugs, matching(lifted)),
     outOfPool: sortRuleSlugs(category, outOfPool.filter(matches), locale),
   };
 }
@@ -202,5 +212,24 @@ export function resolveRuleEntity(category: RuleCategory, slug: string) {
     case 'survivor_offerings':
     case 'killer_offerings':
       return catalog.offerings[slug];
+  }
+}
+
+/** The rules a pooled entity falls under; `undefined` for killers. */
+export function pooledRuleCategory(category: PoolCategory, slug: string): RuledCategory | undefined {
+  const catalog = getCatalog();
+  switch (category) {
+    case 'killers':
+      return undefined;
+    case 'maps':
+      return 'maps';
+    case 'items':
+      return 'survivor_items';
+    case 'addons':
+      return Object.hasOwn(catalog.powerAddons, slug) ? 'killer_power_addons' : 'survivor_item_addons';
+    case 'perks':
+      return catalog.perks[slug]?.role === 'killer' ? 'killer_perks' : 'survivor_perks';
+    case 'offerings':
+      return catalog.offerings[slug]?.role === 'killer' ? 'killer_offerings' : 'survivor_offerings';
   }
 }

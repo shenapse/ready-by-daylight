@@ -2,11 +2,9 @@ import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalo
 import type { BuildLoadout, BuildMode, BuildSlotRef, BuildViolation } from '@rbd/core';
 import type { BuildSheetMetadataPayload } from '@rbd/sheet';
 import {
-  type Roster,
   createInitialBuild,
-  matchesSlotRef,
+  getSoleCheck,
   normalizeBuild,
-  switchBuildMode,
 } from './buildState';
 import {
   getPlayer,
@@ -16,6 +14,7 @@ import {
   getSurvivors,
   listLoadoutSlots,
   type PlayerRef,
+  setPlayerLabel,
   type SlotContent,
 } from './loadout';
 import type { SavedSelection } from './crafterStorage';
@@ -38,7 +37,7 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 /** Limits of the API: longer texts are refused. */
 export const WATCH_NAME_MAX = 80;
 export const WATCH_TITLE_MAX = 120;
-const PLAYER_LABEL_MAX = 40;
+export const PLAYER_LABEL_MAX = 40;
 const SLUG = /^[A-Za-z0-9_-]{1,80}$/;
 
 // ---------------------------------------------------------------------------
@@ -147,7 +146,8 @@ export const manageableOrgs = (memberships: readonly OrgMembership[]): OrgMember
 
 /**
  * The requirement the person does not meet yet, or null. `manage` is creating a watchlist and changing
- * its settings, `edit` is changing its builds. The server has the last word.
+ * its settings, `edit` is changing its builds. Whoever edits an organization's list without belonging to
+ * the organization needs what any invited editor needs. The server has the last word.
  */
 export function unmetForWatch(
   auth: Pick<AuthMeResponse, 'eligibility' | 'memberships'>,
@@ -157,12 +157,12 @@ export function unmetForWatch(
   const { eligibility } = auth;
   if (!eligibility) return null;
   let needed: Eligibility | undefined;
+  const role = auth.memberships.find((membership) => membership.orgSlug === orgSlug)?.role;
   if (!orgSlug) {
     needed = action === 'manage' ? eligibility.personalWatchlist : eligibility.watchlistMember;
   } else if (action === 'edit') {
-    needed = eligibility.orgCollaborator;
+    needed = role ? eligibility.orgCollaborator : eligibility.watchlistMember;
   } else {
-    const role = auth.memberships.find((membership) => membership.orgSlug === orgSlug)?.role;
     needed = role === 'owner' ? eligibility.orgOwner : eligibility.orgManager;
   }
   return needed && !needed.eligible ? needed : null;
@@ -194,8 +194,19 @@ export function canonicalBuild(build: BuildLoadout): BuildLoadout {
       return { ...normalized, survivor: labeled(normalized.survivor) };
     case 'survivor_squad':
       return { ...normalized, survivors: normalized.survivors.map(labeled) };
-    case 'full_squad':
-      return { ...normalized, killer: labeled(normalized.killer), survivors: normalized.survivors.map(labeled) };
+  }
+}
+
+/** The build as visitors get it while player names are not shown. */
+export function withoutPlayerNames(build: BuildLoadout): BuildLoadout {
+  const nameless = <T extends { playerLabel?: string }>({ playerLabel: _, ...slot }: T) => slot as T;
+  switch (build.mode) {
+    case 'solo_killer':
+      return { ...build, killer: nameless(build.killer) };
+    case 'solo_survivor':
+      return { ...build, survivor: nameless(build.survivor) };
+    case 'survivor_squad':
+      return { ...build, survivors: build.survivors.map(nameless) };
   }
 }
 
@@ -203,15 +214,18 @@ const buildKey = (build: BuildLoadout): string => JSON.stringify(canonicalBuild(
 
 export const sameBuild = (a: BuildLoadout, b: BuildLoadout): boolean => buildKey(a) === buildKey(b);
 
-/**
- * What the Build Crafter saves. It shows full matches as their Survivors, so the Killer's loadout comes
- * back from the roster.
- */
-export function buildFromCrafter(build: BuildLoadout, roster: Roster, isFullSquad: boolean): BuildLoadout {
-  return canonicalBuild(isFullSquad ? switchBuildMode(build, 'full_squad', roster) : build);
+/** Only a change in the validation scope distinguishes two Survivor modes. */
+export function describeModeChange(t: Translate, before: BuildMode, after: BuildMode) {
+  const checkChanged =
+    (before === 'solo_survivor' && after === 'survivor_squad') ||
+    (before === 'survivor_squad' && after === 'solo_survivor');
+  const label = (mode: BuildMode) => checkChanged
+    ? t(mode === 'solo_survivor' ? 'crafter.survivor.check.personal' : 'watch.fix.wholeTeam')
+    : t(`watch.build.mode.${mode}`);
+  return { checkChanged, before: label(before), after: label(after) };
 }
 
-/** A name for a build without a title, such as "The Nurse" or "4 Survivors · The Nurse". */
+/** A name for a build without a title, such as "The Nurse" or "Survivor · The Nurse". */
 export function suggestBuildTitle(build: BuildLoadout, t: Translate, gameLocale: string): string {
   const slug = getRuleKillerSlug(build);
   const killer = slug && getCatalog().killers[slug];
@@ -221,7 +235,36 @@ export function suggestBuildTitle(build: BuildLoadout, t: Translate, gameLocale:
   return name ? `${mode} · ${name}` : mode;
 }
 
+/** What to call a build where it needs a name, as in a question or for screen readers. Its card shows no stand-in. */
+export const buildName = ({ title, build }: Pick<WatchBuild, 'title' | 'build'>, t: Translate, gameLocale: string): string =>
+  title.trim() || suggestBuildTitle(build, t, gameLocale);
+
 export const cleanTitle = (title: string): string => title.trim().slice(0, WATCH_TITLE_MAX).trim();
+
+/** What a person typed over a build's title and the Survivors' nicknames, by position. The rest is as the build has it. */
+export interface NameChanges {
+  title?: string;
+  labels: Readonly<Record<number, string>>;
+}
+
+/** What to save, without what stays the same. Null if nothing would change. An empty text removes the name. */
+export function renamedBuild(
+  base: Pick<WatchBuild, 'title' | 'build'>,
+  changes: NameChanges,
+): Partial<Pick<WatchBuildInput, 'title' | 'build'>> | null {
+  const title = cleanTitle(changes.title ?? base.title);
+  const survivors = getSurvivors(base.build);
+  let { build } = base;
+  for (const [index, text] of Object.entries(changes.labels)) {
+    const survivorIndex = Number(index);
+    const label = text.trim().slice(0, PLAYER_LABEL_MAX).trim() || undefined;
+    const slot = survivors[survivorIndex];
+    // Only the names change here: everything else goes back as it came.
+    if (slot && label !== (slot.playerLabel?.trim() || undefined)) build = setPlayerLabel(build, { role: 'survivor', survivorIndex }, label);
+  }
+  if (title === base.title && build === base.build) return null;
+  return { ...(title !== base.title && { title }), ...(build !== base.build && { build }) };
+}
 
 /** Everyone in a build, the Killer first. */
 export function listPlayers(build: BuildLoadout): PlayerRef[] {
@@ -231,9 +274,6 @@ export function listPlayers(build: BuildLoadout): PlayerRef[] {
   ];
 }
 
-export const hasViolation = (violations: readonly BuildViolation[], slot: BuildSlotRef): boolean =>
-  violations.some((v) => matchesSlotRef(v.slotRef, slot) || v.relatedSlotRefs?.some((ref) => matchesSlotRef(ref, slot)));
-
 export interface SlotChange {
   slot: BuildSlotRef;
   before: SlotContent | null;
@@ -242,7 +282,7 @@ export interface SlotChange {
 
 export interface BuildDiff {
   mode: { before: BuildMode; after: BuildMode } | null;
-  /** Non-null only when the number of Survivors changed within the same (squad) mode. */
+  /** Non-null only when the number of Survivors changed within the same team mode. */
   teamSize: { before: number; after: number } | null;
   slots: SlotChange[];
   labels: Array<{ player: PlayerRef; before: string; after: string }>;
@@ -281,9 +321,9 @@ export function diffBuilds(before: BuildLoadout, after: BuildLoadout, gameLocale
   return { mode: from.mode === to.mode ? null : { before: from.mode, after: to.mode }, teamSize, slots, labels };
 }
 
-/** How many Survivors a squad build has, or null for modes that have no team. */
+/** How many Survivors a team build has, or null for modes that have no team. */
 function squadSize(build: BuildLoadout): number | null {
-  return build.mode === 'survivor_squad' || build.mode === 'full_squad' ? build.survivors.length : null;
+  return build.mode === 'survivor_squad' ? build.survivors.length : null;
 }
 
 /** An unknown slug keeps its place, unlike in `createInitialBuild`. */
@@ -338,6 +378,15 @@ export function watchFixState(input: {
   if (input.dirty) return input.violationCount > 0 ? 'dirty_broken' : 'dirty_valid';
   if (input.saved) return input.violationCount > 0 ? 'saved_broken' : 'saved';
   return input.violationCount > 0 ? 'broken' : 'valid';
+}
+
+/**
+ * Why a sheet cannot replace the loadout of a watched build, which keeps its mode. Null if it can.
+ * `team_of_one` is the one that the Crafter can turn into the watched, personal build.
+ */
+export function sheetMismatch(sheet: BuildLoadout, watchedMode: BuildMode): 'mode' | 'team_of_one' | null {
+  if (sheet.mode === watchedMode) return null;
+  return watchedMode === 'solo_survivor' && getSoleCheck(sheet) === 'team' ? 'team_of_one' : 'mode';
 }
 
 // ---------------------------------------------------------------------------

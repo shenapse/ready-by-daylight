@@ -1,16 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
+import { type ExportPolicy, exportPolicyOf } from '@rbd/core';
 import { Eye, RefreshCw, Send } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { ApiClientError, hotfixToResolve, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
+import { ApiClientError, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
-import type { HotfixResolution, ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
+import { newEventVisibility } from '../lib/rulesetSettings';
+import { shareUrl } from '../lib/shareLinks';
+import type { ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { useUnsavedInput } from '../lib/useUnsavedInput';
 import { ChangelogEditor } from './ChangelogEditor';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
-import { HotfixResolutionChoice } from './Hotfix';
+import { PublicationSettings } from './PublicationSettings';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
 import { Button, inputClass, Notice, Panel } from './ui';
@@ -56,17 +60,20 @@ export function ProjectPublishPanel({
   const { gameLocale, showToast, refreshPublicRulesets } = useApp();
   const { busy, run } = useAction();
   const [reviewed, setReviewed] = useState<{ data: ProjectReview; target: string } | null>(null);
-  const [resolution, setResolution] = useState<HotfixResolution | null>(null);
   const [versionTag, setVersionTag] = useState('');
   const [changelog, setChangelog] = useState<Record<string, string>>({});
   const [eventName, setEventName] = useState('');
   const [durationDays, setDurationDays] = useState(14);
-  const [hideGroups, setHideGroups] = useState(true);
-  const [allowDownload, setAllowDownload] = useState(false);
+  const [showGroups, setShowGroups] = useState(false);
+  const [exportPolicy, setExportPolicy] = useState<ExportPolicy | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  const hasInput = [versionTag, eventName, ...Object.values(changelog)].some((text) => text.trim() !== '');
+  useUnsavedInput({ label: hasInput ? t('workspace.publish.heading') : null, parts: ['tab'] });
 
   const targetKey = target.kind === 'event' ? `event:${target.eventId}` : target.kind;
   const data = reviewed?.target === targetKey ? reviewed.data : null;
+  const visibility = newEventVisibility(data?.visibility, { showGroups, exportPolicy });
   const outdated = data !== null && data.snapshotId !== project.source?.id;
   const { acknowledged, setAcknowledged, acknowledgement, ready } = useReviewAcknowledgement(data?.review);
   const blocker = publishBlocker(project);
@@ -80,12 +87,11 @@ export function ProjectPublishPanel({
     return () => window.clearInterval(timer);
   }, [waiting]);
 
-  const review = (hotfixResolution: HotfixResolution | null = null) => {
-    setResolution(hotfixResolution);
-    return run(
+  const review = () =>
+    run(
       'review',
       async () => {
-        const next = await reviewProject(project.id, { target, ...(hotfixResolution && { hotfixResolution }) });
+        const next = await reviewProject(project.id, { target });
         setNow(Date.now());
         setReviewed({ data: next, target: targetKey });
         if (next.snapshotId !== project.source?.id) await onReload();
@@ -97,7 +103,6 @@ export function ProjectPublishPanel({
         },
       },
     );
-  };
 
   const publish = () => {
     if (!data) return;
@@ -108,7 +113,6 @@ export function ProjectPublishPanel({
         const result = await publishProject(project.id, {
           snapshotId: data.snapshotId,
           ...(acknowledgement && { acknowledgeNewlyAllowed: acknowledgement }),
-          ...(data.hotfix && resolution && { hotfixResolution: resolution }),
           target:
             target.kind === 'ruleset'
               ? {
@@ -122,20 +126,21 @@ export function ProjectPublishPanel({
                 : {
                     kind: 'new_event',
                     durationDays,
-                    visibility: { showGroups: !hideGroups },
-                    allowDataDownload: allowDownload,
+                    visibility,
                     ...(eventName.trim() && { name: eventName.trim() }),
                   },
         });
         setReviewed(null);
-        setResolution(null);
         setVersionTag('');
         setChangelog({});
         setEventName('');
+        // The next event starts from its own files again.
+        setShowGroups(false);
+        setExportPolicy(null);
         onProject(result.project);
         if (result.event) {
           onTarget({ kind: 'event', eventId: result.event.id });
-          const url = `${window.location.origin}/e/${encodeURIComponent(result.event.id)}`;
+          const url = shareUrl(window.location.origin, { kind: 'event', eventId: result.event.id }, 'rules');
           if (target.kind === 'new_event') void navigator.clipboard?.writeText(url).catch(() => undefined);
           showToast(t(target.kind === 'new_event' ? 'events.manager.created' : 'events.manager.updated', { rev: result.event.revision }), 'success');
         } else if (result.version) {
@@ -145,7 +150,7 @@ export function ProjectPublishPanel({
       },
       {
         onError: (error) => {
-          if (reviewToAcknowledge(error) || hotfixToResolve(error)) {
+          if (reviewToAcknowledge(error)) {
             // The destination differs from what was reviewed: show it again instead of overwriting it.
             showToast(t('workspace.publish.changed'), 'error');
             void review();
@@ -213,15 +218,7 @@ export function ProjectPublishPanel({
         <div className="space-y-4 border-t border-slate-800 pt-4">
           <p className="text-xs text-slate-300">{t('workspace.publish.pinned', { revision: data.revision })}</p>
           {outdated && <Notice tone="warning">{t('workspace.publish.outdated')}</Notice>}
-          {data.hotfix && (
-            <HotfixResolutionChoice
-              hotfix={data.hotfix}
-              value={resolution}
-              disabled={busy !== null}
-              onChange={(next) => void review(next)}
-            />
-          )}
-          <Diagnostics items={data.diagnostics} />
+          <Diagnostics items={data.diagnostics} locale={gameLocale} />
           <PublicationReviewPanel
             review={data.review}
             locale={gameLocale}
@@ -267,14 +264,14 @@ export function ProjectPublishPanel({
                   className="mt-1 block w-full sm:max-w-md"
                 />
               </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
-                {t('events.manager.hideGroups')}
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
-                {t('organizer.visibility.allowDownload')}
-              </label>
+              <PublicationSettings
+                value={visibility}
+                onChange={(next) => {
+                  setShowGroups(next.showGroups);
+                  // Only a choice made here counts as one: another file may start with another policy.
+                  if (exportPolicyOf(next) !== exportPolicyOf(visibility)) setExportPolicy(exportPolicyOf(next));
+                }}
+              />
             </div>
           )}
 
@@ -287,9 +284,7 @@ export function ProjectPublishPanel({
             tone="primary"
             icon={Send}
             busy={busy === 'publish'}
-            disabled={
-              busy !== null || !canPublish || outdated || !ready || waiting || (data.hotfix !== null && resolution === null)
-            }
+            disabled={busy !== null || !canPublish || outdated || !ready || waiting}
             onClick={publish}
           >
             {t(target.kind === 'event' ? 'workspace.publish.update' : 'workspace.publish.publish')}

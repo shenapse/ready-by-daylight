@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bot, Copy, KeyRound, Link as LinkIcon, Loader2, Trash2 } from 'lucide-react';
+import { Bot, KeyRound, Link as LinkIcon, Loader2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { CreatedMcpToken, McpAccess, McpTokenListResponse, ProjectDetail } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { CodeBlock } from './CodeBlock';
 import { DocsLink } from './DocsLink';
 import { Notice } from './ui';
 
@@ -32,40 +33,17 @@ export function remoteMcpSetup(endpoint: string, token: string, serverName: stri
   };
 }
 
-/** Text to copy elsewhere, such as a command or a secret. */
-export function CodeBlock({ title, code }: { title: string; code: string }): React.JSX.Element {
-  const { t } = useI18n();
-  const { showToast } = useApp();
-  return (
-    <div className="rounded-xl border border-slate-800 bg-[#0b0f19]">
-      <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
-        <span className="text-xs font-semibold text-slate-400">{title}</span>
-        <button
-          type="button"
-          onClick={() =>
-            void navigator.clipboard.writeText(code).then(() => showToast(t('common.copied'), 'success'))
-          }
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs text-slate-300 hover:bg-slate-800"
-        >
-          <Copy className="h-3 w-3" />
-          {t('organizer.mcp.copy')}
-        </button>
-      </div>
-      <pre className="overflow-x-auto whitespace-pre p-3 font-mono text-xs leading-relaxed text-slate-200">{code}</pre>
-    </div>
-  );
-}
-
 /**
  * Project → Remote MCP: connects LLM agents to this one project. They edit its files (or only read
- * them while GitHub manages it) and never publish.
+ * them while GitHub manages it, or while the owner of a shared personal project is suspended) and never publish.
  */
-export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail; canAuthor: boolean }): React.JSX.Element {
+export function ProjectMcpPanel({ project, canConnect }: { project: ProjectDetail; canConnect: boolean }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { showToast } = useApp();
   const errorMessage = useErrorMessage();
   const { busy, run } = useAction();
-  const readOnly = project.management === 'github';
+  const isGitHub = project.management === 'github';
+  const readOnly = isGitHub || (project.owner.kind === 'personal' && project.owner.suspended === true);
   const [tokens, setTokens] = useState<McpTokenListResponse | null>(null);
   const [chosenAccess, setAccess] = useState<McpAccess>('edit');
   const access = readOnly ? 'read' : chosenAccess;
@@ -105,7 +83,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
         </div>
       </div>
 
-      {readOnly && <Notice>{t('organizer.mcp.readOnlyNote')}</Notice>}
+      {readOnly && <Notice>{t(isGitHub ? 'organizer.mcp.readOnlyNote' : 'organizer.mcp.ownerSuspendedNote')}</Notice>}
 
       {/* OAuth: the standard way */}
       {oauthSetup && (
@@ -173,7 +151,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
         </div>
         <button
           type="button"
-          disabled={busy !== null || !canAuthor || !name.trim()}
+          disabled={busy !== null || !canConnect || !name.trim()}
           onClick={() =>
             void run('create', async () => {
               setCreated(await createMcpToken(project.id, { access, name: name.trim(), expiresInDays }));

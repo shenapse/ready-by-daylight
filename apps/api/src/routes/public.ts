@@ -5,6 +5,7 @@ import {
   effectiveVisibility,
   ephemeralEventJson,
   orgJson,
+  requirePublicExport,
   rulesetEffectiveStatus,
   rulesetJson,
   versionSummaryJson,
@@ -15,30 +16,31 @@ import {
   findEphemeralEvent,
   loadEphemeralCompiled,
   projectEphemeral,
+  readCurrentEvent,
 } from '../ephemeral.js';
+import { findPublicGallery, galleryPath } from '../gallery.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   clientIp,
   currentUser,
-  findOrg,
   humanAccess,
   isDevelopment,
   issueCookie,
-  membershipRole,
   rateLimit,
   requireHumanSession,
   TEST_SITE_KEY,
 } from '../middleware.js';
 import {
   exportResponse,
-  findRuleset,
+  findPublished,
   getVersion,
   listVersions,
   loadCompiled,
   projectVersion,
   readExportQuery,
+  requireSourceAccess,
 } from '../rulesets.js';
-import type { AppContext, AppEnv, RulesetRow } from '../types.js';
+import type { AppContext, AppEnv, EphemeralRulesetRow, RulesetRow } from '../types.js';
 
 /**
  * Cache lifetimes for reads that are the same for every visitor. Set them only once a response is
@@ -46,23 +48,8 @@ import type { AppContext, AppEnv, RulesetRow } from '../types.js';
  */
 const CACHE_LIVE = 'public, max-age=30, s-maxage=60';
 const CACHE_VERSION = 'public, max-age=60, s-maxage=300';
-/** For downloads that only members or the owner may have. */
+/** For raw data that only members or the owner may have, while everyone may have the text. */
 const CACHE_PRIVATE = 'private, no-store';
-
-/** Unlisted rulesets are left out of the list but can still be opened by direct link. */
-async function findPublished(c: AppContext, orgSlug: string, rulesetSlug: string) {
-  const org = await findOrg(c.env.DB, orgSlug);
-  const ruleset = org && (await findRuleset(c.env.DB, org.id, rulesetSlug));
-  if (
-    !org ||
-    org.suspended_at !== null ||
-    !ruleset?.latest_version_id ||
-    ruleset.moderation_status === 'hidden'
-  ) {
-    throw notFound('Ruleset');
-  }
-  return { org, ruleset };
-}
 
 async function rulesetResponse(
   c: AppContext,
@@ -106,6 +93,20 @@ async function rulesetResponse(
   return c.json(body);
 }
 
+/** An event that anyone with its link may see now. */
+async function requirePublicEvent(c: AppContext, eventId: string): Promise<EphemeralRulesetRow> {
+  const event = await findEphemeralEvent(c.env.DB, eventId);
+  if (!event || event.moderation_status === 'hidden') throw notFound('Event');
+  if (c.var.deps.now() >= event.purge_at) {
+    throw new ApiError(
+      410,
+      'event_expired',
+      'This temporary event has expired and is no longer available',
+    );
+  }
+  return event;
+}
+
 export const publicRoutes = new Hono<AppEnv>()
   .get('/human-status', async (c) => {
     const access = await humanAccess(c);
@@ -135,7 +136,7 @@ export const publicRoutes = new Hono<AppEnv>()
     const now = c.var.deps.now();
     const { results } = await c.env.DB.prepare(
       `SELECT r.*, o.slug AS org_slug, o.name AS org_name, o.avatar_url AS org_avatar_url,
-              v.version_tag
+              v.version_tag, v.hotfix_json IS NOT NULL AND v.hotfix_dormant = 0 AS has_hotfix
        FROM rulesets r
        JOIN organizations o ON o.id = r.org_id
        JOIN ruleset_versions v ON v.id = (
@@ -151,6 +152,7 @@ export const publicRoutes = new Hono<AppEnv>()
         org_name: string;
         org_avatar_url: string | null;
         version_tag: string;
+        has_hotfix: number;
       }
     >();
 
@@ -168,6 +170,7 @@ export const publicRoutes = new Hono<AppEnv>()
       ReturnType<typeof rulesetJson> & {
         org: { slug: string; name: string; avatarUrl: string | null };
         latestVersionTag: string;
+        hasHotfix: boolean;
       }
     > = [];
 
@@ -194,6 +197,7 @@ export const publicRoutes = new Hono<AppEnv>()
         ...rulesetJson(row, now),
         org: { slug: row.org_slug, name: row.org_name, avatarUrl: row.org_avatar_url },
         latestVersionTag: row.version_tag,
+        hasHotfix: row.has_hotfix === 1,
       });
     }
 
@@ -222,15 +226,12 @@ export const publicRoutes = new Hono<AppEnv>()
     const { orgSlug, rulesetSlug, versionTag } = c.req.param();
     const query = readExportQuery(c);
     const { org, ruleset } = await findPublished(c, orgSlug, rulesetSlug);
+    const visibility = effectiveVisibility(ruleset);
     const isRaw = query.format === 'json' || query.format === 'zip';
+    requirePublicExport(visibility, isRaw);
     if (isRaw) {
-      const user = ruleset.allow_data_download === 1 ? null : await currentUser(c);
-      const allowed =
-        ruleset.allow_data_download === 1 ||
-        (user !== null && (await membershipRole(c.env.DB, org.id, user.id)) !== null);
-      if (!allowed) {
-        throw new ApiError(403, 'download_disabled', 'This organization does not share raw data');
-      }
+      const user = visibility.allowDataDownload ? null : await currentUser(c);
+      await requireSourceAccess(c, { org, ruleset }, user?.id ?? null);
     }
     const version = await getVersion(c.env.DB, ruleset, versionTag);
     if (version.hidden_at !== null) throw notFound('Version');
@@ -238,70 +239,66 @@ export const publicRoutes = new Hono<AppEnv>()
       ...query,
       version,
       filename: `${org.slug}-${ruleset.slug}-${version.version_tag}`,
-      visibility: effectiveVisibility(ruleset),
+      visibility,
     });
-    const isPublic = !isRaw || ruleset.allow_data_download === 1;
+    const isPublic = !isRaw || visibility.allowDataDownload;
     response.headers.set('Cache-Control', isPublic ? CACHE_VERSION : CACHE_PRIVATE);
     return response;
   })
 
   .get('/events/:eventId', async (c) => {
-    const eventId = c.req.param('eventId');
-    const now = c.var.deps.now();
-    const event = await findEphemeralEvent(c.env.DB, eventId);
-    if (!event || event.moderation_status === 'hidden') {
-      throw notFound('Event');
-    }
-    if (now >= event.purge_at) {
-      throw new ApiError(
-        410,
-        'event_expired',
-        'This temporary event has expired and is no longer available',
-      );
-    }
-    const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
-    const visibility = effectiveEphemeralVisibility(event);
-    const body = {
-      event: ephemeralEventJson(event, now),
-      projection: projectEphemeral(compiled, visibility),
-    };
+    const body = await readCurrentEvent(
+      () => requirePublicEvent(c, c.req.param('eventId')),
+      async (event) => {
+        const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
+        const projection = projectEphemeral(compiled, effectiveEphemeralVisibility(event));
+        return {
+          // Players are not told about a hotfix that only waits for a killer to return.
+          event: { ...ephemeralEventJson(event, c.var.deps.now()), hotfixAt: projection.hotfix ? event.hotfix_at : null },
+          projection,
+        };
+      },
+    );
     c.header('Cache-Control', CACHE_LIVE);
     return c.json(body);
   })
 
   .get('/events/:eventId/export', async (c) => {
-    const eventId = c.req.param('eventId');
-    const now = c.var.deps.now();
     const query = readExportQuery(c);
-    const event = await findEphemeralEvent(c.env.DB, eventId);
-    if (!event || event.moderation_status === 'hidden') {
-      throw notFound('Event');
-    }
-    if (now >= event.purge_at) {
-      throw new ApiError(
-        410,
-        'event_expired',
-        'This temporary event has expired and is no longer available',
-      );
-    }
     const isRaw = query.format === 'json' || query.format === 'zip';
-    if (isRaw) {
-      const user = event.allow_data_download === 1 ? null : await currentUser(c);
-      const allowed = event.allow_data_download === 1 || user?.id === event.owner_user_id;
-      if (!allowed) {
-        throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
-      }
-    }
-    const response = await exportEphemeralResponse(c, {
-      ...query,
-      event,
-      filename: `event-${event.id}-rev-${event.revision}`,
-      visibility: effectiveEphemeralVisibility(event),
-    });
-    const isPublic = !isRaw || event.allow_data_download === 1;
-    // Event export URLs do not include a revision, so keep the shorter live cache lifetime.
-    response.headers.set('Cache-Control', isPublic ? CACHE_LIVE : CACHE_PRIVATE);
-    return response;
+    // The policy is checked for the very revision that is exported.
+    return readCurrentEvent(
+      () => requirePublicEvent(c, c.req.param('eventId')),
+      async (event) => {
+        const visibility = effectiveEphemeralVisibility(event);
+        requirePublicExport(visibility, isRaw);
+        if (isRaw) {
+          const user = visibility.allowDataDownload ? null : await currentUser(c);
+          const allowed = visibility.allowDataDownload || user?.id === event.owner_user_id;
+          if (!allowed) {
+            throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
+          }
+        }
+        const response = await exportEphemeralResponse(c, {
+          ...query,
+          event,
+          filename: `event-${event.id}-rev-${event.revision}`,
+          visibility,
+        });
+        const isPublic = !isRaw || visibility.allowDataDownload;
+        // Event export URLs do not include a revision, so keep the shorter live cache lifetime.
+        response.headers.set('Cache-Control', isPublic ? CACHE_LIVE : CACHE_PRIVATE);
+        return response;
+      },
+    );
+  })
+
+  // Also for embeds on other sites, so it neither needs nor reads a session. Never cached: a withdrawal
+  // counts at once. Like every public read, it writes nothing: Cloudflare's edge limits floods.
+  .get('/galleries/:galleryId', async (c) => {
+    const gallery = await findPublicGallery(c, c.req.param('galleryId'));
+    if (!gallery) throw notFound('Gallery');
+    return c.json(gallery);
   })
 
   // The only anonymous write here, so the only route that needs the human check.
@@ -309,7 +306,7 @@ export const publicRoutes = new Hono<AppEnv>()
     const input = await readJson(
       c,
       z.object({
-        targetType: z.enum(['ephemeral_ruleset', 'ruleset']),
+        targetType: z.enum(['ephemeral_ruleset', 'ruleset', 'build_gallery']),
         targetId: z.string().trim().min(1).max(128),
         reasonCategory: z.enum(['spam', 'impersonation', 'inappropriate', 'other']),
         details: z.string().trim().max(2000).default(''),
@@ -324,6 +321,9 @@ export const publicRoutes = new Hono<AppEnv>()
       const ev = await findEphemeralEvent(c.env.DB, input.targetId);
       if (!ev || now >= ev.purge_at) throw notFound('Event');
       targetLabel = `/e/${ev.id}`;
+    } else if (input.targetType === 'build_gallery') {
+      if (!(await findPublicGallery(c, input.targetId))) throw notFound('Gallery');
+      targetLabel = galleryPath(input.targetId);
     } else {
       const rs = await c.env.DB.prepare(
         `SELECT r.slug AS ruleset_slug, o.slug AS org_slug

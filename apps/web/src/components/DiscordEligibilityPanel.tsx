@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { devGuildVerify, discordAuthUrl } from '../lib/api';
 import { useApp } from '../lib/context';
 import { describeUnmetReason, formatDate, useErrorMessage } from '../lib/eligibility';
+import { loginReturnTo } from '../lib/returnTo';
 import type { Eligibility, EligibilitySummary, EligibilityUnmetCode, EligibilityUnmetReason, GuildVerificationItem } from '../lib/types';
 
 const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
@@ -17,7 +18,7 @@ const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
   'orgCollaboratorPublishing',
 ];
 
-/** Shows the result of a Discord redirect (`/organizer?discord=...`) once. */
+/** Shows the result of a Discord redirect (`?discord=...`) once. For every page with a `ReconfirmButton`, which returns to it, and those that a login by an invite leads to. */
 export function useDiscordRedirectNotice(): void {
   const { t } = useI18n();
   const { showToast, refreshAuth } = useApp();
@@ -26,7 +27,7 @@ export function useDiscordRedirectNotice(): void {
     const url = new URL(window.location.href);
     const result = url.searchParams.get('discord');
     if (!result) return;
-    const ok = result === 'reconfirmed' || result === 'guild_verified';
+    const ok = ['reconfirmed', 'guild_verified', 'joined', 'already_joined'].includes(result);
     showToast(t(`eligibility.redirect.${result}`), ok ? 'success' : 'error');
     url.searchParams.delete('discord');
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
@@ -56,11 +57,13 @@ export function EligibilityReasons({ eligibility }: { eligibility: Eligibility }
   );
 }
 
-export function ReconfirmButton(): React.JSX.Element {
+/** Returns to this page. `onLeave` runs before the page goes to Discord, to keep what was typed. */
+export function ReconfirmButton({ onLeave }: { onLeave?: () => void }): React.JSX.Element {
   const { t } = useI18n();
   return (
     <a
-      href={discordAuthUrl('reconfirm')}
+      href={discordAuthUrl('reconfirm', undefined, loginReturnTo(window.location))}
+      onClick={onLeave}
       className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500"
     >
       <RefreshCw className="h-3.5 w-3.5" />
@@ -75,8 +78,10 @@ export function ReconfirmButton(): React.JSX.Element {
  */
 export function DiscordEligibilityPanel({
   capabilities = CAPABILITY_ORDER,
+  onLeave,
 }: {
   capabilities?: Array<keyof EligibilitySummary>;
+  onLeave?: () => void;
 }): React.JSX.Element | null {
   const { t, locale } = useI18n();
   const { auth } = useApp();
@@ -116,7 +121,7 @@ export function DiscordEligibilityPanel({
             ? t('eligibility.someUnmet', { count: blocked.length, total: capabilities.length })
             : t('eligibility.heading')}
         </h2>
-        {!isDevAccount && <ReconfirmButton />}
+        {!isDevAccount && <ReconfirmButton onLeave={onLeave} />}
       </div>
 
       {(needsReconfirm || discord.reconfirmSoon) && (
@@ -175,16 +180,21 @@ export function GuildVerificationPicker({
   selectedId,
   onSelect,
   preferGuildId = null,
+  initialGuildId = '',
+  onLeave,
 }: {
   selectedId: string;
   onSelect: (id: string) => void;
   /** Pre-select a check of this server (the organization's approved one) when there is one. */
   preferGuildId?: string | null;
+  initialGuildId?: string;
+  /** Runs before the page goes to Discord, to keep what was typed. */
+  onLeave: (guildId: string) => void;
 }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { auth, refreshAuth, showToast } = useApp();
   const errorMessage = useErrorMessage();
-  const [guildId, setGuildId] = useState('');
+  const [guildId, setGuildId] = useState(initialGuildId);
   const [busy, setBusy] = useState(false);
   const verifications: GuildVerificationItem[] = useMemo(
     () => auth.guildVerifications ?? [],
@@ -203,6 +213,7 @@ export function GuildVerificationPicker({
   const verify = async () => {
     if (!validId) return;
     if (!isDevAccount) {
+      onLeave(guildId);
       window.location.href = discordAuthUrl('guild', guildId);
       return;
     }

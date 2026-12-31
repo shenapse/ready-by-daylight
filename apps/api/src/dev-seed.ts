@@ -343,6 +343,7 @@ export async function seedDevData(c: AppContext): Promise<boolean> {
   const addedWatchlists = await seedWatchlists(c, {
     player: applicant,
     teammate: collaborator,
+    guest: secondApplicant,
     org: league,
     rulesetId: ruleset.id,
     activeEventId,

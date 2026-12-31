@@ -6,6 +6,7 @@ import {
   type PublicRulesetProjection,
   type RulesetDiff,
   unpackBundleZip,
+  RBD_VERSION,
 } from '@rbd/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -17,10 +18,11 @@ import {
   snowflakeTimestamp,
 } from '../src/eligibility.js';
 import { purgeExpiredEphemeralRulesets } from '../src/ephemeral.js';
-import { mergeHotfixes, nextHotfixTag } from '../src/rulesets.js';
+import { mergeHotfixes } from '../src/hotfixes.js';
+import { nextHotfixTag } from '../src/rulesets.js';
 import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { AppDeps, Env } from '../src/types.js';
-import { createD1, createR2 } from './mocks.js';
+import { asFreshPage, createD1, createR2 } from './mocks.js';
 
 const SECRET = 'test-session-secret-of-32-characters-or-more';
 const MINUTE = 60_000;
@@ -81,7 +83,7 @@ class Client {
           }),
           ...headers,
         },
-        ...(body !== undefined && { body: isBinary ? (body as Uint8Array | FormData) : JSON.stringify(body) }),
+        ...(body !== undefined && { body: isBinary ? (body as Uint8Array | FormData) : JSON.stringify(asFreshPage(sqlite, method, path, body)) }),
       }),
       env,
     );
@@ -231,6 +233,12 @@ describe('crawler exclusion', () => {
       expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(response.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     }
+  });
+
+  it('says which version answers', async () => {
+    const response = await new Client().raw('GET', '/api/version');
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({ version: RBD_VERSION, commit: null, catalogVersion: expect.any(String), rulesetSchemaVersion: 3 });
   });
 
   it('hands other paths to the static assets', async () => {
@@ -424,6 +432,11 @@ describe('authentication', () => {
       memberships: [],
       pendingRequests: [],
     });
+
+    const again = await client.raw('GET', `/api/auth/discord?returnTo=${encodeURIComponent('/rules?scope=all')}`);
+    const nextState = new URL(again.headers.get('Location')!).searchParams.get('state');
+    const returned = await client.raw('GET', `/api/auth/discord/callback?code=the-code&state=${nextState}`);
+    expect(returned.headers.get('Location')).toBe('/rules?scope=all');
 
     clock += 7 * 24 * HOUR;
     expect((await client.get('/api/auth/me')).authenticated).toBe(false);
@@ -676,6 +689,171 @@ describe('caching of public reads', () => {
   });
 });
 
+describe('the export policy', () => {
+  const FORMATS = ['markdown', 'text', 'json', 'zip'] as const;
+  const statuses = async (client: Client, path: string) =>
+    Promise.all(FORMATS.map(async (format) => (await client.raw('GET', `${path}${path.includes('?') ? '&' : '?'}format=${format}`)).status));
+  const VIEW = { allowTextExport: false, allowDataDownload: false };
+  const EXPORT = `${PUBLIC_MAIN}/versions/v1.0.0/export`;
+  const manifest = (visibility: string) =>
+    bundle({ 'manifest.yaml': `${bundle()['manifest.yaml']!.replace(/^visibility:[^]*$/m, '')}\nvisibility: ${visibility}\n` });
+
+  it('limits the public exports of a ruleset, for its organizers too, and leaves the dump alone', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    const set = (body: Json, status = 200) => owner.call('PATCH', `${MAIN}/settings`, { body, status });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+
+    const { ruleset } = await set({ visibility: { allowTextExport: false } });
+    expect(ruleset).toMatchObject({ allowDataDownload: false, visibility: VIEW });
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+    // Members too: they export from the management side instead.
+    expect(await statuses(owner, EXPORT)).toEqual([403, 403, 403, 403]);
+    const raw = await owner.raw('GET', `${EXPORT}?format=zip`);
+    expect(raw.headers.get('Cache-Control')).toBe('no-store');
+    expect(((await raw.json()) as Json).error).toBe('download_disabled');
+    const refused = await anyone.raw('GET', `${EXPORT}?format=markdown`);
+    expect(refused.headers.get('Cache-Control')).toBe('no-store');
+    expect(((await refused.json()) as Json).error).toBe('text_export_disabled');
+    // The page itself stays readable, and says what it may offer.
+    const page = await anyone.get(PUBLIC_MAIN);
+    expect(page.projection.visibility).toMatchObject(VIEW);
+    expect(page.projection.killers.the_nurse).toBeDefined();
+    expect(await statuses(owner, `${MAIN}/dump`)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(owner, `${MAIN}/dump?audience=author`)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(await login('organizer'), `${MAIN}/dump`)).toEqual([403, 403, 403, 403]);
+
+    // A new version does not open it again.
+    await owner.post(`${MAIN}/publish`, { files: bundle(), versionTag: 'v2' });
+    expect((await anyone.raw('GET', `${PUBLIC_MAIN}/versions/v2/export?format=text`)).status).toBe(403);
+
+    // With the text allowed, members get the source data from the public export as well.
+    await set({ visibility: { allowTextExport: true } });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+    expect(await statuses(owner, EXPORT)).toEqual([200, 200, 200, 200]);
+
+    await set({ visibility: { allowTextExport: true, allowDataDownload: true } });
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 200, 200]);
+    // Withdrawing the text takes the source data with it.
+    expect((await set({ visibility: { allowTextExport: false } })).ruleset.visibility).toMatchObject(VIEW);
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+  });
+
+  it('is not widened by clients that do not know it', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { visibility: { allowTextExport: false } } });
+    const old = { showGeneralRules: true, showGroups: false, showKillerOverrides: true, showNotesInCrafter: true };
+    const saved = await owner.call('PATCH', `${MAIN}/settings`, {
+      body: { visibility: { ...old, allowDataDownload: false }, allowDataDownload: false, isListed: true },
+    });
+    expect(saved.ruleset.visibility).toMatchObject(VIEW);
+    for (const body of [
+      { allowDataDownload: true },
+      { visibility: { ...old, allowDataDownload: true }, allowDataDownload: true },
+      { visibility: { allowTextExport: false, allowDataDownload: true } },
+    ]) {
+      expect((await owner.call('PATCH', `${MAIN}/settings`, { body, status: 400 })).error).toBe('export_policy_conflict');
+    }
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+  });
+
+  it('reads settings stored before the flag as before, and a stored contradiction as view only', async () => {
+    const owner = await createPublishedRuleset();
+    const anyone = new Client();
+    const store = (config: Json, download: number) =>
+      sqlite.prepare('UPDATE rulesets SET visibility_config_json = ?, allow_data_download = ?').run(JSON.stringify(config), download);
+    store({ showGroups: false }, 0);
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 403, 403]);
+    store({ showGroups: false }, 1);
+    expect(await statuses(anyone, EXPORT)).toEqual([200, 200, 200, 200]);
+    store({ showGroups: false, allowTextExport: false }, 1);
+    expect(await statuses(anyone, EXPORT)).toEqual([403, 403, 403, 403]);
+    expect((await owner.get('/api/orgs/night-league')).rulesets[0]).toMatchObject({ allowDataDownload: false, visibility: VIEW });
+  });
+
+  it('takes the first policy of a ruleset from its manifest', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: manifest('{ allow_text_export: false }') });
+    expect(await statuses(new Client(), EXPORT)).toEqual([403, 403, 403, 403]);
+    const conflict = manifest('{ allow_text_export: false, allow_data_download: true }');
+    expect((await owner.post(`${MAIN}/preview`, { files: conflict })).ok).toBe(false);
+  });
+
+  it('applies to temporary events, for their creator too', async () => {
+    const creator = await login('applicant');
+    const anyone = new Client();
+    const { event } = await creator.post('/api/events', { files: bundle(), visibility: VIEW }, 201);
+    const path = `/api/public/events/${event.id}/export`;
+    expect(await statuses(anyone, path)).toEqual([403, 403, 403, 403]);
+    expect(await statuses(creator, path)).toEqual([403, 403, 403, 403]);
+    expect((await anyone.get(`/api/public/events/${event.id}`)).projection.visibility).toMatchObject(VIEW);
+
+    const settings = `/api/events/${event.id}/settings`;
+    expect((await creator.call('PATCH', settings, { body: { allowDataDownload: true }, status: 400 })).error).toBe('export_policy_conflict');
+    await creator.call('PATCH', settings, { body: { visibility: { allowTextExport: true } } });
+    expect(await statuses(anyone, path)).toEqual([200, 200, 403, 403]);
+    expect(await statuses(creator, path)).toEqual([200, 200, 200, 200]);
+    await creator.call('PATCH', settings, { body: { visibility: { allowDataDownload: true } } });
+    expect(await statuses(anyone, path)).toEqual([200, 200, 200, 200]);
+    await (await login('organizer')).call('PATCH', settings, { body: { visibility: VIEW }, status: 404 });
+
+    // Files that allow viewing only stay closed for a client that does not send the flag.
+    const files = manifest('{ allow_text_export: false }');
+    const closed = await creator.post('/api/events', { files, visibility: { showGroups: false }, allowDataDownload: false }, 201);
+    expect(closed.event.visibility).toMatchObject(VIEW);
+    await creator.post('/api/events', { files, allowDataDownload: true }, 400);
+  });
+
+  it('leaves the export of an event to its creator, whatever the policy is', async () => {
+    const creator = await login('applicant');
+    const { event } = await creator.post('/api/events', { files: bundle(), visibility: VIEW }, 201);
+    const dump = `/api/events/${event.id}/dump`;
+    expect(await statuses(creator, dump)).toEqual([200, 200, 200, 200]);
+    expect(await statuses(new Client(), dump)).toEqual([401, 401, 401, 401]);
+    expect(await statuses(await login('organizer'), dump)).toEqual([404, 404, 404, 404]);
+    expect((await creator.raw('GET', `${dump}?audience=everyone`)).status).toBe(400);
+
+    // The rulebook is for players, unless the author's version is asked for.
+    const text = await creator.raw('GET', `${dump}?format=text`);
+    expect(text.headers.get('Cache-Control')).toBe('no-store');
+    expect(await text.text()).not.toMatch(GROUP_LEAK);
+    expect(await (await creator.raw('GET', `${dump}?format=text&audience=author`)).text()).toMatch(/Titan Bracket/);
+
+    // Ending the event does not matter, but a moderator's decision and the deletion do.
+    await creator.call('PATCH', `/api/events/${event.id}/settings`, { body: { archived: true } });
+    expect((await creator.raw('GET', dump)).status).toBe(200);
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'hidden'").run();
+    expect((await creator.get(dump, 403)).error).toBe('event_hidden');
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'active', purge_at = ?").run(clock);
+    await creator.get(dump, 404);
+  });
+
+  it('does not stop members from starting a project from a view-only ruleset', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { visibility: VIEW } });
+    const base = { orgSlug: 'night-league', rulesetSlug: 'main' };
+    await owner.post('/api/projects', { name: 'Copy', base }, 201);
+    expect((await (await login('organizer')).post('/api/projects', { name: 'Copy', base }, 403)).error).toBe('download_disabled');
+  });
+
+  it('can always be tightened, but loosened only with the publishing requirements', async () => {
+    const owner = await createPublishedRuleset();
+    const { event } = await owner.post('/api/events', { files: bundle() }, 201);
+    const OPEN = { allowTextExport: true, allowDataDownload: true };
+    const paths = [`${MAIN}/settings`, `/api/events/${event.id}/settings`];
+    for (const path of paths) await owner.call('PATCH', path, { body: { visibility: OPEN } });
+    clock = Date.UTC(2026, 6, 3);
+    sqlite.prepare('UPDATE ephemeral_rulesets SET ends_at = ?, purge_at = ?').run(clock + 24 * HOUR, clock + 48 * HOUR);
+    const stale = await login('applicant', undefined, undefined, { verifiedDaysAgo: 181 });
+    for (const path of paths) {
+      await stale.call('PATCH', path, { body: { visibility: { allowDataDownload: false } } });
+      await stale.call('PATCH', path, { body: { visibility: VIEW } });
+      await stale.call('PATCH', path, { body: { visibility: { allowTextExport: true } }, status: 403 });
+    }
+  });
+});
+
 describe('publishing', () => {
   it('previews, publishes and enforces visibility and download settings', async () => {
     const owner = await createOrg();
@@ -844,7 +1022,12 @@ describe('publishing', () => {
     await player.get(`${PUBLIC_MAIN}/versions/v9`, 404);
 
     const dump = async (query: string) => (await owner.raw('GET', `${MAIN}/dump?${query}`)).text();
-    expect(await dump('format=markdown')).toMatch(/Titan Bracket/);
+    // The rulebook is for players, unless the author's version is asked for.
+    for (const format of ['markdown', 'text']) {
+      expect(await dump(`format=${format}`)).not.toMatch(GROUP_LEAK);
+      expect(await dump(`format=${format}&audience=author`)).toMatch(/Titan Bracket/);
+    }
+    expect((await owner.raw('GET', `${MAIN}/dump?audience=everyone`)).status).toBe(400);
     expect(await dump('format=text')).toMatch(/Dead Hard/);
     expect(await dump('format=text&version=v1.0.0')).not.toMatch(/Dead Hard/);
     expect((await owner.raw('GET', `${MAIN}/dump?format=zip`)).status).toBe(200);
@@ -882,28 +1065,31 @@ describe('publication review', () => {
     expect((await owner.get(`${MAIN}/versions`)).versions).toHaveLength(2);
     await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v3', acknowledgeNewlyAllowed: token });
 
-    // A hotfix only adds bans; uploading files without it withdraws them, which needs a new review.
+    // A hotfix stays in force on what is published next. A publication cannot withdraw it: every form of upload says so.
     await owner.post(`${MAIN}/hotfix`, { hotfix: { bannedSurvivorPerks: ['bond'], reason: 'Bug' } });
-    const withdrawn = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v4' });
-    expect(withdrawn.review).toMatchObject({
-      previous: { version: 'v3-hotfix.1', hotfixActive: true },
-      withdrawnHotfixBans: ['bannedSurvivorPerks: bond'],
-      newlyAllowed: [{ slug: 'bond', causes: ['Emergency hotfix ban withdrawn'] }],
-    });
-    expect(withdrawn.review.acknowledgement.token).not.toBe(token);
-    await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v4', acknowledgeNewlyAllowed: token }, 409);
-    const v4 = {
-      files: lifted,
-      versionTag: 'v4',
-      acknowledgeNewlyAllowed: withdrawn.review.acknowledgement.token,
-    };
-    // Even then the hotfix never goes silently.
-    expect((await owner.post(`${MAIN}/publish`, v4, 409)).error).toBe('hotfix_override_required');
-    const keeping = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v4', hotfixResolution: 'keep' });
+    const zip = packBundleZip(lifted);
+    const form = new FormData();
+    form.set('file', new File([zip], 'rules.zip'));
+    form.set('hotfixResolution', 'discard');
+    for (const route of ['preview', 'publish']) {
+      expect((await owner.post(`${MAIN}/${route}`, { files: lifted, versionTag: 'v4', hotfixResolution: 'discard' }, 400)).error).toBe('hotfix_discard_unsupported');
+      const raw = await owner.raw('POST', `${MAIN}/${route}?versionTag=v4&hotfixResolution=discard`, { body: zip, headers: { 'Content-Type': 'application/zip' } });
+      expect([raw.status, ((await raw.json()) as Json).error]).toEqual([400, 'hotfix_discard_unsupported']);
+      const multipart = await owner.raw('POST', `${MAIN}/${route}`, { body: form });
+      expect([multipart.status, ((await multipart.json()) as Json).error]).toEqual([400, 'hotfix_discard_unsupported']);
+    }
+    await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v4', hotfixResolution: 'keep' });
+    const keeping = await owner.post(`${MAIN}/preview`, { files: lifted, versionTag: 'v4' });
     expect(keeping.review.newlyAllowed).toEqual([]);
-    const kept = await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v4', hotfixResolution: 'keep' });
+    const kept = await owner.post(`${MAIN}/publish`, { files: lifted, versionTag: 'v4' });
     expect(kept.version.hotfix).toMatchObject({ bannedSurvivorPerks: ['bond'] });
-    const done = await owner.post(`${MAIN}/publish`, { ...v4, versionTag: 'v5', hotfixResolution: 'discard' });
+    const withdrawn = await owner.post(`${MAIN}/hotfix`, { hotfix: null, acknowledgeNewlyAllowed: token }, 409);
+    expect(withdrawn.review).toMatchObject({
+      previous: { version: 'v4', hotfixActive: true },
+      withdrawnHotfixBans: ['bannedSurvivorPerks: bond'],
+      newlyAllowed: [{ slug: 'bond', causes: ['Emergency hotfix ban withdrawn'], origin: 'hotfix' }],
+    });
+    const done = await owner.post(`${MAIN}/hotfix`, { hotfix: null, acknowledgeNewlyAllowed: withdrawn.review.acknowledgement.token });
     expect(done.version.hotfix).toBeNull();
   });
 
@@ -1075,6 +1261,241 @@ describe('hotfixes', () => {
         { bannedItems: ['b', 'c'], bannedMaps: ['m'] },
       ),
     ).toEqual({ bannedItems: ['a', 'b', 'c'], bannedMaps: ['m'], reason: 'old' });
+    // The reason of new notes says nothing about a killer that was disabled without one.
+    expect(mergeHotfixes({ disabledKillers: ['the_oni'] }, { globalNotesOverride: 'Ask an admin', reason: 'Outage' })).toEqual({
+      disabledKillers: ['the_oni'],
+      disabledKillerReasons: {},
+      globalNotesOverride: 'Ask an admin',
+      reason: 'Outage',
+    });
+  });
+});
+
+describe('temporary rulings', () => {
+  const HOTFIX = `${MAIN}/hotfix`;
+  const lithe = { category: 'survivor_perks', slug: 'lithe' } as const;
+  const strict = () => bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n' });
+  /** The live status of Lithe as players see it. */
+  const lithes = async (player: Client, killer = 'the_nurse') => {
+    const { allowed } = (await player.get(PUBLIC_MAIN)).projection.killers[killer].rules.survivor_perks;
+    return allowed.includes('lithe') ? 'allowed' : 'banned';
+  };
+  /** Applies a change after acknowledging what it newly allows, as the dialog does. */
+  async function acknowledged(client: Client, body: Json) {
+    const refused = await client.post(HOTFIX, body, 409);
+    expect(refused.error).toBe('review_acknowledgement_required');
+    return client.post(HOTFIX, { ...body, acknowledgeNewlyAllowed: refused.review.acknowledgement.token });
+  }
+
+  it('allow, replace and withdraw per killer, with a history of who did what', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: strict() });
+    const editor = await joinAs(owner, 'editor', 'eddie');
+    const player = await visitor();
+
+    await acknowledged(owner, { change: { apply: [{ ...lithe, verdict: 'allowed' }] } });
+    expect(await lithes(player)).toBe('allowed');
+    clock += MINUTE;
+    await editor.post(HOTFIX, { change: { apply: [{ ...lithe, verdict: 'banned', killers: ['the_nurse', 'the_oni'], reason: 'Bug' }] } });
+    expect([await lithes(player), await lithes(player, 'the_oni'), await lithes(player, 'the_trapper')]).toEqual(['banned', 'banned', 'allowed']);
+
+    clock += MINUTE;
+    await owner.post(HOTFIX, { change: { reasons: [{ ...lithe, reason: 'Community vote' }] } });
+    const detail = await owner.get(HOTFIX);
+    expect(detail.rulings).toMatchObject([
+      {
+        ...lithe,
+        verdict: 'allowed',
+        reason: 'Community vote',
+        normal: 'differs',
+        overriddenFor: ['the_nurse', 'the_oni'],
+        applied: { at: clock - 2 * MINUTE },
+        reasonEdited: { at: clock },
+      },
+      { killer: 'the_nurse', verdict: 'banned', applied: { at: clock - MINUTE, by: { username: 'eddie' } }, reasonEdited: null },
+      { killer: 'the_oni', verdict: 'banned' },
+    ]);
+    expect(detail.history.map(({ changes }: Json) => changes.map(({ change }: Json) => change))).toEqual([['reason'], ['applied', 'applied'], ['applied']]);
+
+    // One target at a time, back to what is below it.
+    await acknowledged(owner, { change: { withdraw: [{ ...lithe, killer: 'the_nurse' }] } });
+    expect([await lithes(player), await lithes(player, 'the_oni')]).toEqual(['allowed', 'banned']);
+    // For everyone: the ruling for The Oni goes unless it is kept. Without a new reason, the one there is stays.
+    expect((await owner.post(HOTFIX, { change: { apply: [{ ...lithe, verdict: 'allowed', keepKillers: ['the_oni'] }] } }, 409)).error).toBe('hotfix_unchanged');
+    expect(await lithes(player, 'the_oni')).toBe('banned');
+    await acknowledged(owner, { change: { apply: [{ ...lithe, verdict: 'allowed' }] } });
+    expect(await lithes(player, 'the_oni')).toBe('allowed');
+    expect((await owner.get(HOTFIX)).rulings).toMatchObject([{ ...lithe, reason: 'Community vote' }]);
+    await owner.post(HOTFIX, { change: { withdraw: [lithe] } });
+    expect(await lithes(player)).toBe('banned');
+    expect((await owner.get(HOTFIX)).rulings).toEqual([]);
+    expect((await player.get(PUBLIC_MAIN)).projection).not.toHaveProperty('hotfix');
+  });
+
+  it('refuse edits of something that is gone, without effect, or for another version', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: strict() });
+    const { versionId } = await owner.get(HOTFIX);
+    const ban = { change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned' }] }, expectedVersionId: versionId };
+    await owner.post(HOTFIX, ban);
+    expect((await owner.post(HOTFIX, ban, 409)).error).toBe('publish_conflict');
+    expect((await owner.post(HOTFIX, { change: ban.change }, 409)).error).toBe('hotfix_unchanged');
+    expect((await owner.post(HOTFIX, { change: { withdraw: [lithe] } }, 409)).error).toBe('hotfix_changed');
+    await owner.post(HOTFIX, {}, 400);
+    await owner.post(HOTFIX, { ...ban, hotfix: null }, 400);
+    await acknowledged(owner, { hotfix: null });
+    expect((await owner.post(HOTFIX, { hotfix: null }, 409)).error).toBe('no_hotfix');
+  });
+
+  it('withdraw the notes alone, and keep reasons through the older request', async () => {
+    const owner = await createPublishedRuleset();
+    const player = await visitor();
+    await owner.post(HOTFIX, { change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned', reason: 'Bug' }], disableKillers: [{ killer: 'the_oni' }] } });
+    await owner.post(HOTFIX, { hotfix: { globalNotesOverride: 'Ask an admin', reason: 'Outage' } });
+    const noted = await owner.get(HOTFIX);
+    expect(noted.notes).toMatchObject({ text: 'Ask an admin', reason: 'Outage', applied: { at: clock } });
+    expect(noted.disabledKillers[0]).not.toHaveProperty('reason');
+    expect(noted.rulings).toMatchObject([{ slug: 'bond', reason: 'Bug' }]);
+    // The older request again, without a reason.
+    await owner.post(HOTFIX, { hotfix: { bannedSurvivorPerks: ['bond', 'kindred'] } });
+    expect((await owner.get(HOTFIX)).rulings).toMatchObject([{ slug: 'bond', reason: 'Bug' }, { slug: 'kindred' }]);
+    await owner.post(HOTFIX, { change: { notesReason: 'Fixed soon' } });
+    expect((await owner.get(HOTFIX)).notes).toMatchObject({ text: 'Ask an admin', reason: 'Fixed soon' });
+    await owner.post(HOTFIX, { change: { withdrawNotes: true } });
+    const left = await owner.get(HOTFIX);
+    expect([left.notes, left.rulings.length, left.disabledKillers.length]).toEqual([null, 2, 1]);
+    expect(JSON.stringify(await player.get(PUBLIC_MAIN))).not.toMatch(/Ask an admin|Fixed soon/);
+    expect((await owner.post(HOTFIX, { change: { withdrawNotes: true } }, 409)).missing).toEqual([{ notes: true }]);
+  });
+
+  it('are managed by members only', async () => {
+    const owner = await createPublishedRuleset();
+    const change = { change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned' }] } };
+    const stranger = await login('collaborator', 'mallory');
+    for (const [client, status] of [[stranger, 404], [new Client(), 401]] as const) {
+      expect([status, 403, 404]).toContain((await client.raw('GET', HOTFIX)).status);
+      expect([status, 403, 404]).toContain((await client.raw('POST', HOTFIX, { body: change })).status);
+    }
+    expect((await owner.get(HOTFIX)).rulings).toEqual([]);
+  });
+
+  it('stay in force across publications, and sleep unseen while their killer is away', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: strict() });
+    const player = await visitor();
+    await acknowledged(owner, { change: { apply: [{ ...lithe, verdict: 'allowed', killers: ['the_oni'], reason: 'Quiet trial' }] } });
+    const listed = async () => (await player.get('/api/public/rulesets')).rulesets[0].hasHotfix;
+    expect(await listed()).toBe(true);
+    // The changelog names the ruling. Its reason is on the ruling only, because the changelog would outlive it.
+    const [trial] = (await owner.get(`${MAIN}/versions`)).versions;
+    expect(trial).toMatchObject({ changelogMd: { en: expect.stringContaining('Lithe'), ja: expect.any(String) }, publishedVia: 'hotfix' });
+    expect(JSON.stringify(trial.changelogMd)).not.toContain('Quiet trial');
+
+    const away = { ...strict(), 'pool.yaml': 'disabled_killers: [the_oni]\n' };
+    const { review } = await owner.post(`${MAIN}/preview`, { files: away, versionTag: 'v2' });
+    expect(review.hotfixRulings).toMatchObject([{ slug: 'lithe', dormant: true, transition: 'dormant' }]);
+    await owner.post(`${MAIN}/publish`, { files: away, versionTag: 'v2' });
+    expect((await owner.get(HOTFIX)).rulings).toMatchObject([{ killer: 'the_oni', dormant: true, applied: { by: {} } }]);
+    expect(JSON.stringify(await player.get(PUBLIC_MAIN))).not.toContain('Quiet trial');
+    expect(await listed()).toBe(false);
+    // What happens to a dormant ruling is not told either.
+    await owner.post(HOTFIX, { change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned', killers: ['the_oni'] }] } });
+    expect((await owner.get(`${MAIN}/versions`)).versions[0]).toMatchObject({ versionTag: 'v2-hotfix.1', changelogMd: '' });
+    await owner.post(HOTFIX, { change: { withdraw: [{ category: 'survivor_perks', slug: 'bond', killer: 'the_oni' }] } });
+    await owner.call('PATCH', `${MAIN}/settings`, { body: { visibility: { allowDataDownload: true, allowTextExport: true } } });
+    for (const format of ['json', 'markdown', 'text']) {
+      const response = await player.raw('GET', `${PUBLIC_MAIN}/versions/v2-hotfix.2/export?format=${format}`);
+      expect(response.status, format).toBe(200);
+      expect(await response.text()).not.toContain('Quiet trial');
+    }
+
+    const back = await owner.post(`${MAIN}/preview`, { files: strict(), versionTag: 'v3' });
+    expect(back.review.hotfixRulings).toMatchObject([{ transition: 'resumed' }]);
+    await owner.post(`${MAIN}/publish`, { files: strict(), versionTag: 'v3', acknowledgeNewlyAllowed: back.review.acknowledgement.token });
+    expect(await lithes(player, 'the_oni')).toBe('allowed');
+    expect(await listed()).toBe(true);
+  });
+
+  it('take over hotfix bans of the older form on the first edit', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.post(HOTFIX, { hotfix: { bannedSurvivorPerks: ['bond', 'alert'], reason: 'Bug' } });
+    expect(await owner.get(HOTFIX)).toMatchObject({ legacy: true, rulings: [{ slug: 'alert', reason: 'Bug' }, { slug: 'bond' }] });
+    await acknowledged(owner, { change: { withdraw: [{ category: 'survivor_perks', slug: 'bond' }] } });
+    expect(await owner.get(HOTFIX)).toMatchObject({ legacy: false, rulings: [{ slug: 'alert', reason: 'Bug' }] });
+    // The older request still adds to what is there.
+    await owner.post(HOTFIX, { hotfix: { bannedSurvivorPerks: ['bond'] } });
+    expect((await owner.get(HOTFIX)).rulings).toHaveLength(2);
+    // Its caller hears nothing about rulings for single killers, so they stay.
+    await owner.post(HOTFIX, { change: { apply: [{ ...lithe, verdict: 'banned', killers: ['the_oni'], reason: 'Own' }] } });
+    await owner.post(HOTFIX, { hotfix: { bannedSurvivorPerks: ['lithe'], reason: 'All' } });
+    expect((await owner.get(HOTFIX)).rulings.filter(({ slug }: Json) => slug === 'lithe')).toMatchObject([
+      { verdict: 'banned', reason: 'All' },
+      { killer: 'the_oni', reason: 'Own' },
+    ]);
+  });
+
+  it('give every disabled killer a reason of its own, with a history, and for players', async () => {
+    const owner = await createPublishedRuleset();
+    const player = await visitor();
+    await owner.post(HOTFIX, { hotfix: { disabledKillers: ['the_oni', 'the_trapper'], reason: 'Bug' } });
+    const reasons = async () => Object.fromEntries((await owner.get(HOTFIX)).disabledKillers.map(({ killer, reason }: Json) => [killer, reason]));
+    expect(await reasons()).toEqual({ the_oni: 'Bug', the_trapper: 'Bug' });
+    const edit = { change: { killerReasons: [{ killer: 'the_oni', reason: 'Exploit' }] } };
+    clock += MINUTE;
+    await owner.post(HOTFIX, edit);
+    expect(await reasons()).toEqual({ the_oni: 'Exploit', the_trapper: 'Bug' });
+    expect((await owner.post(HOTFIX, edit, 409)).error).toBe('hotfix_unchanged');
+    await owner.post(HOTFIX, { change: { killerReasons: [{ killer: 'the_trapper', reason: null }] } });
+    expect(await owner.get(HOTFIX)).toMatchObject({
+      disabledKillers: [{ killer: 'the_oni', dormant: false, normal: 'differs', reasonEdited: { at: clock } }, { killer: 'the_trapper' }],
+      history: [{ changes: [{ change: 'killer_reason', killer: 'the_trapper', previous: { reason: 'Bug' } }] }, {}, {}],
+    });
+    const { projection } = await player.get(PUBLIC_MAIN);
+    expect(projection.hotfix.killerBans).toEqual([{ killer: 'the_oni', reason: 'Exploit' }, { killer: 'the_trapper' }]);
+    // Whoever publishes the next version is told that they stay disabled.
+    const { review } = await owner.post(`${MAIN}/preview`, { files: bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [bond]\n' }), versionTag: 'v2' });
+    expect(review.hotfixKillers).toMatchObject([{ killer: 'the_oni', reason: 'Exploit' }, { killer: 'the_trapper' }]);
+    expect((await owner.post(HOTFIX, { change: { killerReasons: [{ killer: 'the_nurse', reason: 'x' }] } }, 409)).missing).toEqual([{ killer: 'the_nurse' }]);
+  });
+
+  it('take several edits in one request, which makes one version', async () => {
+    const owner = await createPublishedRuleset();
+    const bond = { category: 'survivor_perks', slug: 'bond' } as const;
+    await owner.post(HOTFIX, { change: { apply: [{ ...bond, verdict: 'banned' }, { ...lithe, verdict: 'banned' }], disableKillers: [{ killer: 'the_oni', reason: 'Bug' }] } });
+    await acknowledged(owner, {
+      change: {
+        withdraw: [bond],
+        reasons: [{ ...lithe, reason: 'Vote' }],
+        apply: [{ category: 'survivor_perks', slug: 'alert', verdict: 'banned' }],
+        disableKillers: [{ killer: 'the_trapper' }],
+        restoreKillers: ['the_oni'],
+      },
+    });
+    const { rulings, disabledKillers, history, versionTag } = await owner.get(HOTFIX);
+    expect(versionTag).toBe('v1.0.0-hotfix.2');
+    expect(rulings).toMatchObject([{ slug: 'alert' }, { slug: 'lithe', reason: 'Vote' }]);
+    expect(disabledKillers).toMatchObject([{ killer: 'the_trapper' }]);
+    expect(history[0].changes).toHaveLength(5);
+  });
+
+  it('keep a stored ban of a perk that was renamed since', async () => {
+    const owner = await createPublishedRuleset();
+    await owner.post(HOTFIX, { hotfix: { bannedSurvivorPerks: ['babysitter'] } });
+    sqlite.prepare(`UPDATE ruleset_versions SET hotfix_json = '{"bannedSurvivorPerks":["guardian"]}' WHERE published_via = 'hotfix'`).run();
+    expect((await owner.get(HOTFIX)).rulings).toMatchObject([{ slug: 'babysitter', verdict: 'banned' }]);
+    await owner.post(HOTFIX, { change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned' }] } });
+    expect((await owner.get(HOTFIX)).rulings.map(({ slug }: Json) => slug)).toEqual(['babysitter', 'bond']);
+  });
+
+  it('do not hide that the files allow more: that is approved when they are published', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: strict() });
+    await acknowledged(owner, { change: { apply: [{ ...lithe, verdict: 'allowed' }] } });
+    const relaxed = { files: bundle(), versionTag: 'v2' };
+    const refused = await owner.post(`${MAIN}/publish`, relaxed, 409);
+    expect(refused).toMatchObject({ error: 'review_acknowledgement_required', review: { newlyAllowed: [], relaxedByFiles: [{ slug: 'lithe', origin: 'files' }] } });
+    await owner.post(`${MAIN}/publish`, { ...relaxed, acknowledgeNewlyAllowed: refused.review.acknowledgement.token });
+    await owner.post(HOTFIX, { change: { withdraw: [lithe] } });
   });
 });
 
@@ -1428,6 +1849,8 @@ describe('ephemeral temporary events', () => {
     // An update that allows more than the current revision needs the review acknowledged.
     const lifted = bundle({ 'pool.yaml': 'include_perks: []\n', 'general.yaml': 'survivor:\n  perks:\n    blacklist: []\n' });
     const banning = bundle({ 'general.yaml': 'survivor:\n  perks:\n    blacklist: [lithe]\n' });
+    const discard = await creator.call('PUT', `/api/events/${eventId}`, { body: { files: banning, hotfixResolution: 'discard' }, status: 400 });
+    expect(discard.error).toBe('hotfix_discard_unsupported');
     const soon = await creator.call('PUT', `/api/events/${eventId}`, { body: { files: banning }, status: 429 });
     expect(soon).toMatchObject({ error: 'update_too_soon', nextUpdateAt: clock + 5 * 60_000 });
     clock += 5 * 60_000;
@@ -1792,9 +2215,15 @@ describe('dev seed', () => {
       ['Fog Squad', 'active', 3, 1],
       ['Friday updates', 'active', 0, 0],
       ['Last week', 'target_unavailable', 1, 0],
+      ['Starter builds', 'active', 3, 1],
     ]);
-    expect(await watched(organizer)).toEqual([['Recommended builds', 'active', 2, 0]]);
-    expect((await watched(await login('collaborator'))).map(([name]: Json) => name)).toEqual(['Fog Squad', 'Recommended builds']);
+    expect(await watched(organizer)).toEqual([
+      ['Recommended builds', 'active', 2, 0],
+      ['Gallery showcase', 'active', 12, 2],
+    ]);
+    expect((await watched(await login('collaborator'))).map(([name]: Json) => name)).toEqual([
+      'Fog Squad', 'Recommended builds', 'Gallery showcase',
+    ]);
     const team = await player.get('/api/watch/lists/dev-watch-team');
     expect(team).toMatchObject({ members: [{}, {}], invites: [{}], tokens: [{}] });
     // A check must never call the made-up address of its webhook.
@@ -1803,6 +2232,20 @@ describe('dev seed', () => {
     expect(team.builds.flatMap((b: Json) => b.violations.map((v: Json) => v.code)).sort()).toEqual([
       'item_type_cap_exceeded', 'perk_repetition_exceeded',
     ]);
+
+    // Published before the rules for people changed.
+    expect(team.gallery).toMatchObject({ publisherType: 'unverified', withheld: ['introduction', 'websiteUrl'] });
+
+    // The galleries have fixed addresses, and only content that exists.
+    for (const [id, sheets] of [['dev-showcase', 11], ['dev-anonymous', 3]] as const) {
+      const gallery = await client.get(`/api/public/galleries/${id}`);
+      expect(gallery.sheets).toHaveLength(sheets);
+      expect(gallery.gallery.publisherType).toBe(id === 'dev-showcase' ? 'organization' : 'anonymous');
+      const codes = gallery.sheets.flatMap((s: Json) => s.violations.map((v: Json) => v.code));
+      expect([...new Set(codes)].sort()).toEqual(
+        id === 'dev-showcase' ? ['item_type_cap_exceeded', 'perk_repetition_exceeded'] : ['item_type_cap_exceeded'],
+      );
+    }
 
     // Seeding again brings back only what is gone.
     const cup = personal.projects.find((p: Json) => p.slug === 'weekend-cup');
@@ -1922,6 +2365,85 @@ describe('Discord eligibility policy', () => {
     await oauth(bot);
     expect((await bot.get('/api/auth/me')).eligibility.temporaryEvent.unmet).toContainEqual({
       code: 'bot_or_system_account',
+    });
+  });
+
+  describe('the page that a re-confirmation returns to', () => {
+    const profile = { id: snowflakeAt(Date.UTC(2020, 0, 1)), username: 'guest', verified: true, mfa_enabled: true };
+    const INVITE = '/watch/invite/abc_DEF-1';
+    const reconfirm = (returnTo: string) => `?purpose=reconfirm&returnTo=${encodeURIComponent(returnTo)}`;
+    let client: Client;
+
+    beforeEach(async () => {
+      Object.assign(env, { DISCORD_CLIENT_ID: 'id', DISCORD_CLIENT_SECRET: 'secret' });
+      app = makeApp({ fetch: discordApi(profile) });
+      client = new Client();
+      await oauth(client);
+    });
+
+    /** Leaves for Discord, and returns the address that Discord answers to. */
+    async function leave(query: string) {
+      const start = await client.raw('GET', `/api/auth/discord${query}`);
+      expect(start.status).toBe(302);
+      return `/api/auth/discord/callback?state=${new URL(start.headers.get('Location')!).searchParams.get('state')}`;
+    }
+    const arrive = async (address: string) => (await client.raw('GET', address)).headers.get('Location');
+
+    it('is the one it was started from, with its search', async () => {
+      expect(await oauth(client, reconfirm(INVITE))).toEqual({ scope: 'identify email', location: `${INVITE}?discord=reconfirmed` });
+      const { location } = await oauth(client, reconfirm('/organizer?invite=abc&view=night%26league&discord=cancelled'));
+      const url = new URL(location!, 'http://localhost');
+      expect(url.pathname).toBe('/organizer');
+      expect(Object.fromEntries(url.searchParams)).toEqual({ invite: 'abc', view: 'night&league', discord: 'reconfirmed' });
+      expect(url.searchParams.getAll('discord')).toHaveLength(1);
+    });
+
+    it('is the organizer page for any other address, and without one', async () => {
+      const bad = ['', 'https://evil.example/', '//evil.example/', '/\\evil.example', '/unknown', '/api/auth/logout', '/embed/gallery/abc', '/watch/invite/a/b', `${INVITE}#x`, `${INVITE}\n`, `/?x=${'a'.repeat(3000)}`];
+      for (const page of bad) expect((await oauth(client, reconfirm(page))).location, page).toBe('/organizer?discord=reconfirmed');
+      expect((await oauth(client, '?purpose=reconfirm')).location).toBe('/organizer?discord=reconfirmed');
+    });
+
+    it('keeps the longest address in a cookie that browsers accept', async () => {
+      const longest = `/?x=${'a'.repeat(2800 - 4)}`;
+      const callback = await leave(reconfirm(longest));
+      expect('rbd_oauth_state'.length + client.cookies.get('rbd_oauth_state')!.length).toBeLessThanOrEqual(4096);
+      expect(await arrive(`${callback}&code=c`)).toBe(`${longest}&discord=reconfirmed`);
+      expect((await oauth(client, reconfirm(`${longest}a`))).location).toBe('/organizer?discord=reconfirmed');
+    });
+
+    it('is the same after a cancelled or refused one, which changes nothing', async () => {
+      const facts = () => sqlite.prepare('SELECT * FROM users WHERE discord_id = ?').get(profile.id);
+      const before = facts();
+      clock += HOUR;
+      expect(await arrive(`${await leave(reconfirm(INVITE))}&error=access_denied`)).toBe(`${INVITE}?discord=cancelled`);
+
+      app = makeApp({ fetch: discordApi({ ...profile, id: snowflakeAt(Date.UTC(2021, 0, 1)) }) });
+      expect((await oauth(client, reconfirm(INVITE))).location).toBe(`${INVITE}?discord=account_mismatch`);
+
+      app = makeApp({ fetch: discordApi(profile) });
+      const callback = await leave(reconfirm(INVITE));
+      client.cookies.delete('rbd_session');
+      expect(await arrive(`${callback}&code=c`)).toBe(`${INVITE}?discord=session_mismatch`);
+      expect(facts()).toEqual(before);
+    });
+
+    it('needs the login to start, and the state to return', async () => {
+      await new Client().get(`/api/auth/discord${reconfirm(INVITE)}`, 401);
+      await leave(reconfirm(INVITE));
+      for (const answer of ['code=c', 'error=access_denied']) {
+        const cookie = client.cookies.get('rbd_oauth_state')!;
+        const response = await client.raw('GET', `/api/auth/discord/callback?state=forged&${answer}`);
+        expect([response.status, response.headers.get('Location')]).toEqual([400, null]);
+        client.cookies.set('rbd_oauth_state', cookie);
+      }
+    });
+
+    it('does not apply to a server check or a cancelled login', async () => {
+      const guild = `?purpose=guild&guildId=${GUILD_ID}&returnTo=${encodeURIComponent(INVITE)}`;
+      expect((await oauth(client, guild)).location).toBe('/organizer?discord=guild_not_found');
+      const login = await leave(`?returnTo=${encodeURIComponent(INVITE)}`);
+      expect(await arrive(`${login}&error=access_denied`)).toBe('/organizer?discord=cancelled');
     });
   });
 

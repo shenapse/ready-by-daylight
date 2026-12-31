@@ -1,11 +1,12 @@
 import type { LocalizedText } from '@rbd/catalog';
 import type {
   BalancingFileMap,
-  HotfixOverlay,
+  HotfixChange,
   PublicationReview,
   ValidationDiagnostic,
   VisibilityPolicy,
 } from '@rbd/core';
+import { isEmbedPage } from './embed';
 import type {
   AbuseReportReasonCategory,
   AbuseReportStatus,
@@ -25,6 +26,9 @@ import type {
   EphemeralModerationStatus,
   HumanStatusResponse,
   MyEphemeralEventsResponse,
+  GalleryContent,
+  GalleryModerationStatus,
+  GitHubAccess,
   GitHubLink,
   GitHubSyncRun,
   GitHubSyncRunDetail,
@@ -34,10 +38,13 @@ import type {
   GitHubSourceConfirmation,
   GitHubSyncMode,
   CompareBase,
-  HotfixResolution,
+  HotfixManagement,
   ProjectComparison,
   ProjectDetail,
+  ProjectInvite,
+  ProjectInvitePreview,
   ProjectListResponse,
+  ProjectMembersResponse,
   ProjectPreviewResponse,
   ProjectReview,
   PublishTarget,
@@ -55,6 +62,7 @@ import type {
   PlatformRole,
   PreviewBundleResponse,
   PublicEphemeralEventDetailResponse,
+  PublicGallery,
   PublicOrgSummary,
   PublicRulesetDetailResponse,
   PublicRulesetListResponse,
@@ -98,8 +106,6 @@ export class ApiClientError extends Error {
       representative?: OrgRepresentativeStatus;
       /** With `review_acknowledgement_required`: the review to acknowledge. */
       review?: PublicationReview;
-      /** With `hotfix_override_required`: the live hotfix to keep or drop. */
-      hotfix?: HotfixOverlay;
       /** With `update_too_soon`: when the event can be updated again. */
       nextUpdateAt?: number;
       /** With `source_invalid`: why the repository could not be read. */
@@ -108,6 +114,7 @@ export class ApiClientError extends Error {
       build?: WatchBuild;
       /** With `already_member` of a watchlist invite. */
       watchlistId?: string;
+      projectId?: string;
     },
   ) {
     super(message);
@@ -121,21 +128,19 @@ export function reviewToAcknowledge(error: unknown): PublicationReview | null {
     : null;
 }
 
+/** The settings are no longer those on display: read them again before anything else is saved. */
+export const isStaleSettings = (error: unknown): boolean =>
+  error instanceof ApiClientError && (error.code === 'settings_changed' || error.code === 'export_policy_conflict');
+
 /** The build as somebody else saved it meanwhile, if that is why the server refused. */
 export function buildToReconcile(error: unknown): WatchBuild | null {
   return error instanceof ApiClientError && error.code === 'build_changed' ? (error.details?.build ?? null) : null;
 }
 
-/** The live hotfix the server wants a decision about, if that is why it refused. */
-export function hotfixToResolve(error: unknown): HotfixOverlay | null {
-  return error instanceof ApiClientError && error.code === 'hotfix_override_required'
-    ? (error.details?.hotfix ?? {})
-    : null;
-}
-
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
-    credentials: 'same-origin',
+    // A gallery on somebody else's page never acts for the person who is logged in here.
+    credentials: isEmbedPage() ? 'omit' : 'same-origin',
     ...init,
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
@@ -180,7 +185,6 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
           : undefined,
       review:
         body.review && typeof body.review === 'object' ? (body.review as PublicationReview) : undefined,
-      hotfix: body.hotfix && typeof body.hotfix === 'object' ? (body.hotfix as HotfixOverlay) : undefined,
       nextUpdateAt: typeof body.nextUpdateAt === 'number' ? body.nextUpdateAt : undefined,
       sourceErrorCode: typeof body.sourceErrorCode === 'string' ? body.sourceErrorCode : undefined,
       build: body.build && typeof body.build === 'object' ? (body.build as WatchBuild) : undefined,
@@ -264,8 +268,18 @@ export function publicEventExportUrl(
   return `/api/public/events/${encodeURIComponent(eventId)}/export?${params.toString()}`;
 }
 
+/** For the event's creator only. */
+export function eventDumpUrl(
+  eventId: string,
+  format: 'markdown' | 'text' | 'json' | 'zip',
+  locale = 'en',
+): string {
+  const params = new URLSearchParams({ format, locale });
+  return `/api/events/${encodeURIComponent(eventId)}/dump?${params.toString()}`;
+}
+
 export function submitAbuseReport(payload: {
-  targetType: 'ephemeral_ruleset' | 'ruleset';
+  targetType: 'ephemeral_ruleset' | 'ruleset' | 'build_gallery';
   targetId: string;
   reasonCategory: AbuseReportReasonCategory;
   details: string;
@@ -308,7 +322,6 @@ export function updateEphemeralEventBundle(
     zipBase64?: string;
     acknowledgeNewlyAllowed?: string;
     expectedRevision?: number;
-    hotfixResolution?: HotfixResolution;
   },
 ): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson(`/api/events/${encodeURIComponent(eventId)}`, {
@@ -317,10 +330,14 @@ export function updateEphemeralEventBundle(
   });
 }
 
-/** An emergency overlay on the published files; `null` removes it. */
+/** The temporary rulings of an event, for its creator. */
+export const getEventHotfix = (eventId: string): Promise<HotfixManagement> =>
+  requestJson(`/api/events/${encodeURIComponent(eventId)}/hotfix`);
+
+/** Edits the temporary rulings on the published files; `hotfix: null` withdraws everything. */
 export function hotfixEphemeralEvent(
   eventId: string,
-  payload: { hotfix: HotfixOverlay | null; expectedRevision?: number; acknowledgeNewlyAllowed?: string },
+  payload: { change?: HotfixChange; hotfix?: null; expectedRevision?: number; acknowledgeNewlyAllowed?: string },
 ): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson(`/api/events/${encodeURIComponent(eventId)}/hotfix`, {
     method: 'POST',
@@ -331,9 +348,11 @@ export function hotfixEphemeralEvent(
 export function updateEphemeralEventSettings(
   eventId: string,
   payload: {
+    /** The version of the settings on display. The server refuses to build on any other. */
+    expectedSettingsVersion: string | undefined;
     visibility?: Partial<VisibilityPolicy>;
     allowDataDownload?: boolean;
-    endsAt?: number;
+    endsAt?: number | null;
     archived?: boolean;
     name?: LocalizedText;
     description?: LocalizedText;
@@ -380,13 +399,16 @@ export function devLogin(login: DevLogin): Promise<{ user: AuthUser }> {
 export function discordAuthUrl(
   purpose: 'login' | 'reconfirm' | 'guild' = 'login',
   guildId?: string,
-  /** For `login`: the same-site page to return to, such as the OAuth consent page. */
+  /** For `login` and `reconfirm`: the same-site page to return to, such as the OAuth consent page. */
   returnTo?: string,
+  /** `returnTo` is the page of an invite: join by it as soon as the login is done. */
+  join = false,
 ): string {
   const params = new URLSearchParams();
   if (purpose !== 'login') params.set('purpose', purpose);
   if (guildId) params.set('guildId', guildId.trim());
   if (returnTo) params.set('returnTo', returnTo);
+  if (returnTo && join) params.set('join', '1');
   const query = params.toString();
   return `/api/auth/discord${query ? `?${query}` : ''}`;
 }
@@ -539,12 +561,26 @@ const projectOf = async (response: Promise<{ project: ProjectDetail }>): Promise
 
 export const listProjects = (): Promise<ProjectListResponse> => requestJson('/api/projects');
 
+export interface GitHubSourcePayload {
+  installationId: number;
+  repositoryId: number;
+  branch: string;
+  directory: string;
+}
+
+/** No rules, the live version of the ruleset with the project's slug, or another published ruleset. */
+export type ProjectBase = 'empty' | 'live' | { orgSlug: string; rulesetSlug: string };
+
 export const createProject = (payload: {
   /** Leave out for a personal project. */
   orgSlug?: string;
   name: string;
   slug?: string;
+  /** At most one of these. Without any: the live version if there is one, otherwise no rules. */
   files?: BalancingFileMap;
+  base?: ProjectBase;
+  /** GitHub manages the files from the start: pushes are synced, and a person publishes. */
+  github?: GitHubSourcePayload;
 }): Promise<ProjectDetail> => projectOf(send('/api/projects', 'POST', payload));
 
 export const getProject = (projectId: string): Promise<ProjectDetail> =>
@@ -554,6 +590,28 @@ export const renameProject = (projectId: string, name: string): Promise<ProjectD
   projectOf(send(projectBase(projectId), 'PATCH', { name }));
 
 export const deleteProject = (projectId: string): Promise<{ ok: true }> => send(projectBase(projectId), 'DELETE');
+
+export const getProjectMembers = (projectId: string): Promise<ProjectMembersResponse> =>
+  requestJson(`${projectBase(projectId)}/members`);
+
+/** The owner or a manager removes an invited editor, or an editor leaves. */
+export const removeProjectMember = (projectId: string, userId: string): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/members/${encodeURIComponent(userId)}`, 'DELETE');
+
+export const createProjectInvite = (
+  projectId: string,
+  payload: { maxUses: number; expiresInHours?: number },
+): Promise<{ inviteToken: string; invite: ProjectInvite }> => send(`${projectBase(projectId)}/invites`, 'POST', payload);
+
+export const revokeProjectInvite = (projectId: string, inviteId: string): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/invites/${encodeURIComponent(inviteId)}`, 'DELETE');
+
+/** What an invite is to. Refused like `acceptProjectInvite` when it cannot be used. */
+export const getProjectInvite = (token: string): Promise<ProjectInvitePreview> =>
+  requestJson(`/api/project-invites/${encodeURIComponent(token)}`);
+
+export const acceptProjectInvite = (token: string): Promise<{ project: { id: string; name: string } }> =>
+  send(`/api/project-invites/${encodeURIComponent(token)}/accept`, 'POST');
 
 export const reactivateProject = (projectId: string): Promise<ProjectDetail> =>
   projectOf(send(`${projectBase(projectId)}/reactivate`, 'POST'));
@@ -606,13 +664,12 @@ export const clearProjectBaseline = (projectId: string): Promise<ProjectDetail> 
 
 export const reviewProject = (
   projectId: string,
-  payload: { target: PublishTarget; hotfixResolution?: HotfixResolution },
+  payload: { target: PublishTarget },
 ): Promise<ProjectReview> => send(`${projectBase(projectId)}/review`, 'POST', payload);
 
 export interface ProjectPublishPayload {
   snapshotId: string;
   acknowledgeNewlyAllowed?: string;
-  hotfixResolution?: HotfixResolution;
   target:
     | { kind: 'ruleset'; expectedVersionId: string | null; versionTag?: string; changelogMd?: LocalizedText }
     | {
@@ -660,12 +717,19 @@ const githubBase = (projectId: string) => `${projectBase(projectId)}/github`;
 export const githubConnectUrl = (projectId: string, install = false): string =>
   `/api/github/connect?${new URLSearchParams({ project: projectId, ...(install && { install: '1' }) })}`;
 
+/** The same for creating projects from GitHub: personal ones, or those of an organization. */
+export const githubCreateConnectUrl = (orgSlug: string | undefined, install = false): string =>
+  `/api/github/connect?${new URLSearchParams({ new: '1', ...(orgSlug !== undefined && { org: orgSlug }), ...(install && { install: '1' }) })}`;
+
+export const getGitHubCreationAccess = (orgSlug: string | undefined): Promise<GitHubAccess> =>
+  requestJson(`/api/github/grant${orgSlug === undefined ? '' : `?${new URLSearchParams({ org: orgSlug })}`}`);
+
 export const getGitHubSync = (projectId: string): Promise<GitHubSyncStatus> => requestJson(githubBase(projectId));
 
 /** Reads and checks a branch. The project changes only with `confirmGitHubSource`. */
 export const prepareGitHubSource = (
   projectId: string,
-  payload: { installationId: number; repositoryId: number; branch: string; directory: string },
+  payload: GitHubSourcePayload,
 ): Promise<GitHubCandidateResponse> => send(`${githubBase(projectId)}/prepare`, 'POST', payload);
 
 export const confirmGitHubSource = (
@@ -676,7 +740,9 @@ export const confirmGitHubSource = (
 
 export const updateGitHubLink = (
   projectId: string,
-  payload: { syncMode?: GitHubSyncMode; publishMode?: GitHubPublishMode; enabled?: boolean },
+  payload:
+    | { enabled: false }
+    | { syncMode?: GitHubSyncMode; publishMode?: GitHubPublishMode; enabled?: boolean; expectedSettingsVersion: string },
 ): Promise<{ link: GitHubLink }> => send(githubBase(projectId), 'PATCH', payload);
 
 export const deleteGitHubLink = (projectId: string): Promise<{ ok: true }> => send(githubBase(projectId), 'DELETE');
@@ -701,7 +767,7 @@ export async function getGitHubRun(projectId: string, runId: string): Promise<Gi
 export const approveGitHubRun = (
   projectId: string,
   runId: string,
-  payload: { acknowledgeNewlyAllowed?: string; overrideHotfix?: boolean },
+  payload: { acknowledgeNewlyAllowed?: string },
 ): Promise<PublishBundleResponse & { run: GitHubSyncRun }> =>
   send(`${githubBase(projectId)}/runs/${encodeURIComponent(runId)}/approve`, 'POST', payload);
 
@@ -715,8 +781,6 @@ export interface BundleUploadPayload {
   changelogMd?: LocalizedText;
   /** Token of the publication review whose newly allowed list was acknowledged. */
   acknowledgeNewlyAllowed?: string;
-  /** What becomes of a live hotfix; required while there is one. */
-  hotfixResolution?: HotfixResolution;
 }
 
 export function previewBundle(
@@ -747,10 +811,21 @@ export function publishBundle(
   );
 }
 
+/** The temporary rulings of the live version, for the organization's members. */
+export const getRulesetHotfix = (orgSlug: string, rulesetSlug: string): Promise<HotfixManagement> =>
+  requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/hotfix`);
+
+/** Edits the temporary rulings of the live version; `hotfix: null` withdraws everything. */
 export function applyHotfix(
   orgSlug: string,
   rulesetSlug: string,
-  payload: { versionTag?: string; hotfix: HotfixOverlay; changelogMd?: LocalizedText },
+  payload: {
+    versionTag?: string;
+    change?: HotfixChange;
+    hotfix?: null;
+    expectedVersionId?: string;
+    acknowledgeNewlyAllowed?: string;
+  },
 ): Promise<PublishBundleResponse> {
   return requestJson(
     `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/hotfix`,
@@ -765,6 +840,8 @@ export function updateRulesetSettings(
   orgSlug: string,
   rulesetSlug: string,
   payload: {
+    /** The version of the settings on display. The server refuses to build on any other. */
+    expectedSettingsVersion: string | undefined;
     visibility?: Partial<VisibilityPolicy>;
     allowDataDownload?: boolean;
     isListed?: boolean;
@@ -895,6 +972,17 @@ export async function getAdminReports(status?: AbuseReportStatus): Promise<Admin
   const data = await requestJson<{ reports: AdminAbuseReportItem[] }>(`/api/admin/reports${qs}`);
   return data.reports;
 }
+
+/** Takes a gallery off the web, or gives it back to its owner. Hiding needs a reason, which the owner sees. */
+export const moderateAdminGallery = (
+  galleryId: string,
+  status: GalleryModerationStatus,
+  reason: string,
+): Promise<{ galleryId: string; moderationStatus: GalleryModerationStatus }> =>
+  requestJson(`/api/admin/galleries/${encodeURIComponent(galleryId)}/moderation`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, reason }),
+  });
 
 export function updateAdminReport(
   reportId: string,
@@ -1207,3 +1295,29 @@ export const createWatchToken = (
 
 export const revokeWatchToken = (listId: string, tokenId: string): Promise<{ ok: true }> =>
   send(`${watchBase(listId)}/tokens/${encodeURIComponent(tokenId)}`, 'DELETE');
+
+// ---------------------------------------------------------------------------
+// Build Gallery
+// ---------------------------------------------------------------------------
+
+/** What anyone with the link sees, so it is asked for without the session. */
+export const getPublicGallery = (galleryId: string): Promise<PublicGallery> =>
+  requestJson(`/api/public/galleries/${encodeURIComponent(galleryId)}`, { credentials: 'omit' });
+
+/** The watchlist of a gallery that the signed-in person may manage, else null. */
+export const getGalleryWatchlistId = async (galleryId: string): Promise<string | null> =>
+  (await requestJson<{ watchlistId: string | null }>(`/api/watch/galleries/${encodeURIComponent(galleryId)}`)).watchlistId;
+
+/** Exactly what visitors would see after publishing. Stores nothing. */
+export const previewWatchGallery = (
+  listId: string,
+  content: GalleryContent,
+): Promise<{ preview: PublicGallery; hiddenSheets: number }> => send(`${watchBase(listId)}/gallery/preview`, 'POST', content);
+
+/** Refused with `409 gallery_changed` when the gallery or a chosen build is no longer the one that was reviewed. */
+export const publishWatchGallery = (
+  listId: string,
+  content: GalleryContent & { expectedRevision: number },
+): Promise<WatchlistDetails> => send(`${watchBase(listId)}/gallery`, 'PUT', content);
+
+export const withdrawWatchGallery = (listId: string): Promise<WatchlistDetails> => send(`${watchBase(listId)}/gallery`, 'DELETE');

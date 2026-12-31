@@ -49,6 +49,7 @@ export function WatchStateBadge({ list }: { list: Parameters<typeof watchState>[
   }
 }
 
+/** Whether a build passes, and if not, how many violations it has. */
 export function BuildStateText({ status, count }: { status: WatchBuildStatus; count: number }): React.JSX.Element {
   const { t } = useI18n();
   if (status === 'invalid') {

@@ -22,7 +22,10 @@ export {
 
 export {
   SHEET_WIDTH,
+  SLOT_SIZE_RATIOS,
+  SLOT_GAP_RATIOS,
   SERVICE_NAME,
+  SERVICE_HOST,
   SHEET_DISPLAY_RANGES,
   DEFAULT_SHEET_DISPLAY,
   normalizeSheetDisplay,
@@ -50,6 +53,8 @@ export {
 
 export {
   renderBuildSheetToContext,
+  ROLE_COLORS,
+  type BrandImages,
   type CanvasGradientLike,
   type CanvasStyleLike,
   type CanvasImageSourceLike,
@@ -66,3 +71,5 @@ export {
   type RenderBuildSheetOptions,
   type RenderBuildSheetResult,
 } from './browser.js';
+
+export { BRAND_COLORS, BRAND_WORDMARK } from './brand.js';

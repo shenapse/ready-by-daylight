@@ -1,5 +1,5 @@
 import type { GameCatalog } from '@rbd/catalog';
-import type { BuildLoadout, BuildValidationResult } from '@rbd/core';
+import type { BuildLoadout, BuildValidationResult, RuntimeEnvironment } from '@rbd/core';
 import {
   type BuildSheetDisplayOptions,
   type BuildSheetLayout,
@@ -15,6 +15,7 @@ import {
   extractBuildMetadataFromPng,
 } from './png-codec.js';
 import {
+  type BrandImages,
   type Canvas2DContextLike,
   type CanvasImageSourceLike,
   renderBuildSheetToContext,
@@ -36,6 +37,8 @@ export interface RenderBuildSheetOptions {
   balancing?: BuildSheetBalancingContext | null;
   validation?: BuildValidationResult | null;
   compliance?: BuildSheetComplianceSummary;
+  /** What judged the build. Leave it out when the result came from elsewhere, such as the server. */
+  environment?: RuntimeEnvironment;
   catalog?: GameCatalog;
   pixelRatio?: number;
   /** Omitted settings use `DEFAULT_SHEET_DISPLAY`. */
@@ -45,6 +48,8 @@ export interface RenderBuildSheetOptions {
    * portrait is requested too, and without it the sheet has no portrait column.
    */
   loadIcon?: (iconKey: string) => Promise<CanvasImageSourceLike | undefined>;
+  /** Loads the brand's marks. The sheet leaves out what is missing. */
+  loadBrandImages?: () => Promise<BrandImages>;
   /** Optional canvas factory for custom environments (`OffscreenCanvas`, tests, etc.). */
   createCanvas?: (width: number, height: number) => CanvasLike;
 }
@@ -67,7 +72,7 @@ function deriveCompliance(
     return {
       status: 'violations',
       violationCount: violations.length,
-      summaryMessages: violations.slice(0, 4).map((v) => v.message),
+      summaryMessages: violations.map((v) => v.message),
     };
   }
   if (options.balancing) {
@@ -85,7 +90,7 @@ function deriveCompliance(
 export function createBuildSheetMetadataPayload(
   options: Pick<
     RenderBuildSheetOptions,
-    'build' | 'title' | 'locale' | 'createdAt' | 'balancing' | 'validation' | 'compliance'
+    'build' | 'title' | 'locale' | 'createdAt' | 'balancing' | 'validation' | 'compliance' | 'environment'
   >,
 ): BuildSheetMetadataPayload {
   const payload: BuildSheetMetadataPayload = {
@@ -99,6 +104,7 @@ export function createBuildSheetMetadataPayload(
   if (options.title && options.title.trim().length > 0) {
     payload.title = options.title.trim();
   }
+  if (options.environment && payload.compliance.status !== 'unrestricted') payload.environment = options.environment;
   return payload;
 }
 
@@ -126,14 +132,10 @@ export function suggestBuildSheetFilename(metadata: BuildSheetMetadataPayload): 
       parts.push('killer');
     } else if (metadata.build.mode === 'solo_survivor') {
       parts.push('survivor');
-    } else if (metadata.build.mode === 'survivor_squad') {
+    } else {
       const opponent = sanitizeFilenameSegment(metadata.build.againstKillerSlug ?? '');
       parts.push('survivor-squad');
       if (opponent) parts.push('vs', opponent);
-    } else {
-      const killer = sanitizeFilenameSegment(metadata.build.killer.killerSlug);
-      parts.push('squad');
-      if (killer) parts.push(killer);
     }
   }
 
@@ -230,7 +232,10 @@ export async function renderBuildSheetPng(
   const loreKey = getSheetLoreIconKey(metadata.build, options.catalog);
   // Which icons a sheet needs does not depend on the portrait, but its size does.
   const plainLayout = computeBuildSheetLayout(metadata, { ...layoutOptions, measurer: ctx });
-  const icons = options.loadIcon && (await loadSheetIcons(plainLayout, options.loadIcon, loreKey));
+  const [icons, brandImages] = await Promise.all([
+    options.loadIcon && loadSheetIcons(plainLayout, options.loadIcon, loreKey),
+    options.loadBrandImages?.(),
+  ]);
   const layout = computeBuildSheetLayout(metadata, {
     ...layoutOptions,
     measurer: ctx,
@@ -239,7 +244,7 @@ export async function renderBuildSheetPng(
   canvas.width = layout.physicalWidth;
   canvas.height = layout.physicalHeight;
 
-  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons });
+  renderBuildSheetToContext(ctx, metadata, { ...layoutOptions, icons, brandImages });
 
   const rawPngBytes = await canvasToPngBytes(canvas);
   const bytes = embedBuildMetadataInPng(rawPngBytes, metadata);

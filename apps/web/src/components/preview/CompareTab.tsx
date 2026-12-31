@@ -366,6 +366,7 @@ export function DifferenceList({
     differenceSources(difference)
       .map(({ kind, where, reason }) => {
         const rule = reason ? `${where} — ${reason}` : where;
+        if (kind === 'hotfix') return reason ? t('studio.compare.byHotfixReason', { reason }) : t('studio.compare.byHotfix');
         return kind === 'exception' ? t('studio.compare.byException', { rule }) : kind === 'base' ? t('studio.compare.onlyInBase', { base: nameOf(base), rule }) : rule;
       })
       .join('\n');

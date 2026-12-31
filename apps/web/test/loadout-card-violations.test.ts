@@ -88,3 +88,33 @@ describe('LoadoutCard requirement-shortage violations', () => {
     expect(html).not.toContain(`id="${match![1]}"`);
   });
 });
+
+describe('LoadoutCard slot frames', () => {
+  it('have one color for every filled slot, whatever the rarity', () => {
+    const killer = { killerSlug: 'the_nurse', perks: ['lethal_pursuer'], addons: ['plaid_flannel', 'wooden_horse'], offering: null };
+    for (const view of ['detailed', 'icons'] as const) {
+      const html = render([], { view, build: { mode: 'solo_killer', killer } });
+      expect(html.match(/border-slate-700\/80 bg-\[#141a2b\]/g)).toHaveLength(4);
+    }
+  });
+});
+
+describe('LoadoutCard Killer slot', () => {
+  it('opens the picker in both views', () => {
+    for (const view of ['detailed', 'icons'] as const) {
+      const html = render([], { view });
+      expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*class="loadout-slot [^>]*>(?:(?!<\/button>).)*Select Killer/);
+    }
+  });
+});
+
+describe('LoadoutCard heading', () => {
+  it('names the player for screen readers only', () => {
+    expect(render([])).toContain('<h3 class="sr-only">Killer</h3>');
+    const survivor = render([], {
+      build: createInitialBuild('solo_survivor'),
+      player: { role: 'survivor', survivorIndex: 0 },
+    });
+    expect(survivor).toContain('<h3 class="sr-only">Survivor 1</h3>');
+  });
+});

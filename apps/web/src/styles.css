@@ -15,6 +15,13 @@
     min-height: 100%;
     background-color: #090b10;
   }
+
+  /* What takes the focus or is scrolled to stays above the site's navigation on phones and tablets. */
+  @media (width < 64rem) {
+    html:has(.bottom-nav) {
+      scroll-padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+    }
+  }
 }
 
 /* Custom tactical scrollbars */
@@ -188,11 +195,6 @@
     }
   }
 
-  .loadout-opponent {
-    margin-inline: auto;
-    max-width: calc(23rem * var(--loadout-scale, 1) + 2rem);
-  }
-
   .loadout-killer-slot {
     display: grid;
     max-width: calc(19rem * var(--loadout-scale, 1) - 0.25rem);
@@ -262,6 +264,271 @@
     line-height: 1.35;
   }
 
+  /*
+   * Builds to read, in Build Watch and Build Gallery. A second column appears only where a row still has
+   * icons of full size in it, and never a third. No card is wider than a row that is spread as on the
+   * Build Sheet, so that no band runs on empty. `SheetGrid` sets the ratios, the gaps and the colors.
+   */
+  .gallery-sheets {
+    /* The box of a perk in a row that fills its card without room to spare, and in a spread row. */
+    --perk-size: 4.5rem;
+    --icon-growth: calc(82 / 72);
+    /* Widths of a row in perks: four of them, two add-ons and the offering. Survivors have an item too. */
+    --killer-units: calc(4 + 2 * var(--power-addon-ratio) + var(--offering-ratio));
+    --survivor-units: calc(4 + var(--item-ratio) + 2 * var(--addon-ratio) + var(--offering-ratio));
+    /* The colored edge of a player's band, and its padding at the sides. */
+    --band-edge: 0.25rem;
+    --band-padding: 0.5rem;
+    /* Padding and border of the card, the padding of the overview in it, and the band. */
+    --sheet-frame: calc(1.5rem + 2px + var(--band-edge) + 2 * var(--band-padding));
+    /* The gap between icons that just reached their full size, in perks too. */
+    --close-gap: calc(1 / 18);
+    /* All gaps of a spread row, in its perks: three between the perks, a line with two sides twice, and the add-ons. */
+    --killer-gaps: calc(3 * var(--gap-perk) + 4 * var(--gap-group) + var(--gap-power-addon));
+    --survivor-gaps: calc(3 * var(--gap-perk) + 4 * var(--gap-group) + var(--gap-item-addon) + var(--gap-addon));
+    /* An item is always this much farther from its add-ons than they are from each other. */
+    --item-gap-ratio: calc(var(--gap-item-addon) / var(--gap-addon));
+    /* Close gaps in a row: three and one within the lists, four at each line. The item's gap counts by its factor. */
+    --killer-close-gaps: 12;
+    --survivor-close-gaps: calc(12 + var(--item-gap-ratio));
+    /* From the first slot to the last, with both lines: close together, then spread. See .build-slots. */
+    --killer-row: calc(var(--perk-size) * (var(--killer-units) + var(--killer-close-gaps) * var(--close-gap)) + 2px);
+    --survivor-row: calc(var(--perk-size) * (var(--survivor-units) + var(--survivor-close-gaps) * var(--close-gap)) + 2px);
+    --killer-card-max: calc(
+      var(--perk-size) * var(--icon-growth) * (var(--killer-units) + var(--killer-gaps)) + 2px + var(--sheet-frame)
+    );
+    --survivor-card-max: calc(
+      var(--perk-size) * var(--icon-growth) * (var(--survivor-units) + var(--survivor-gaps)) + 2px + var(--sheet-frame)
+    );
+    --sheet-width: calc(var(--killer-row) + var(--sheet-frame));
+    --card-max: var(--killer-card-max);
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--sheet-width), (100% - 0.75rem) / 2)), 1fr));
+    /* Two of the widest cards stand next to each other, with the rest of the page at their right. */
+    max-width: calc(2 * var(--card-max) + 0.75rem);
+
+    article {
+      max-width: var(--card-max);
+    }
+
+    /* Also among wider cards, where builds of both sides share a grid. */
+    article:has(.build-player-killer:only-child) {
+      max-width: var(--killer-card-max);
+    }
+  }
+
+  /* Builds with another number of players are not alike, and not as high: they start a new row. */
+  .gallery-sheets
+    > :is(
+      [data-players='1'] + :not([data-players='1']),
+      [data-players='2'] + :not([data-players='2']),
+      [data-players='3'] + :not([data-players='3']),
+      [data-players='4'] + :not([data-players='4']),
+      [data-players='5'] + :not([data-players='5'])
+    ) {
+    grid-column-start: 1;
+  }
+
+  /* Whatever takes the focus scrolls clear of the site header and the sticky name of the Killer. */
+  .gallery-sheets :is(a, button, summary, input, textarea, article) {
+    scroll-margin-top: 9.5rem;
+  }
+
+  .gallery-sheets-survivor,
+  .gallery-sheets-alone {
+    --sheet-width: calc(var(--survivor-row) + var(--sheet-frame));
+    --card-max: var(--survivor-card-max);
+  }
+
+  /* Builds that are the only one for their Killer, each of its own height. */
+  .gallery-sheets-alone {
+    align-items: start;
+  }
+
+  .gallery-violations {
+    grid-column: 1 / -1;
+  }
+
+  .build-overview {
+    container-type: inline-size;
+    min-width: 0;
+  }
+
+  .build-overview-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    /* Room for the mark of a violation on the face, and for the focus. */
+    padding: 0.125rem;
+  }
+
+  .build-face {
+    width: clamp(2.75rem, 15cqi, 3.5rem);
+    height: clamp(2.75rem, 15cqi, 3.5rem);
+  }
+
+  .build-players {
+    display: grid;
+    flex: 1;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+
+  /* A band as on the Build Sheet: the side's color at the left edge, falling off into the panel. */
+  .build-player {
+    --role-color: var(--survivor-color);
+    position: relative;
+    display: grid;
+    align-content: center;
+    gap: 0.25rem;
+    min-width: 0;
+    border-radius: 0.5rem;
+    background:
+      linear-gradient(to right, var(--role-color) var(--band-edge), transparent var(--band-edge)),
+      linear-gradient(to right, color-mix(in srgb, var(--role-color) 16%, transparent), transparent 13rem),
+      linear-gradient(#151a24, #0e1119);
+    box-shadow: inset 0 0 0 1px rgb(148 163 184 / 0.15);
+    padding: 0.375rem var(--band-padding) 0.375rem calc(var(--band-edge) + var(--band-padding));
+  }
+
+  .build-player-killer {
+    --role-color: var(--killer-color);
+  }
+
+  /* The slots measure this: the inside of the band. */
+  .build-row {
+    container-type: inline-size;
+    min-width: 0;
+  }
+
+  .build-slots,
+  .build-slots > ul {
+    display: flex;
+    align-items: center;
+  }
+
+  /*
+   * Names stand above the slots, so that no name takes room from them and the perks of a team form
+   * columns. Always one row of three groups with a line between them: the perks, the item or power
+   * with its add-ons, and the offering. The slots grow until they fill the row, and shrink together on
+   * phones. Further room goes to the gaps and to all icons alike, until the row is that of the Build
+   * Sheet. Not all gaps grow alike: an item's add-ons stay close to each other and a little less to the item.
+   */
+  .build-slots {
+    --row: var(--survivor-row);
+    --row-units: var(--survivor-units);
+    --row-gaps: var(--survivor-gaps);
+    --gap-pair: var(--gap-addon);
+    --build-gaps: var(--survivor-close-gaps);
+    --build-gap: clamp(0.125rem, 1cqi, calc(var(--perk-size) * var(--close-gap)));
+    --build-slot: min(var(--perk-size), calc((100cqi - var(--build-gaps) * var(--build-gap) - 2px) / var(--row-units)));
+    /* Nothing in a close row, a perk's box in a spread one. Gaps and icons take their share of the free room by it. */
+    --spread: clamp(
+      0px,
+      calc(
+        (100cqi - var(--row)) /
+          (
+            var(--row-units) * (var(--icon-growth) - 1) + var(--row-gaps) * var(--icon-growth) - var(--build-gaps) *
+              var(--close-gap)
+          )
+      ),
+      var(--perk-size)
+    );
+    --slot-growth: calc(var(--spread) * (var(--icon-growth) - 1));
+    --between-perks: calc(var(--build-gap) + var(--spread) * (var(--gap-perk) * var(--icon-growth) - var(--close-gap)));
+    --between-addons: calc(var(--build-gap) + var(--spread) * (var(--gap-pair) * var(--icon-growth) - var(--close-gap)));
+    --beside-line: calc(2 * var(--build-gap) + var(--spread) * (var(--gap-group) * var(--icon-growth) - 2 * var(--close-gap)));
+
+    > ul:first-child {
+      gap: var(--between-perks);
+    }
+
+    > ul + ul {
+      align-self: stretch;
+      margin-left: var(--beside-line);
+      border-left: 1px solid var(--color-slate-700);
+      padding-left: var(--beside-line);
+      gap: var(--between-addons);
+    }
+
+    /* The item leads, its two add-ons follow. */
+    > ul > .build-item-lead {
+      margin-right: calc((var(--item-gap-ratio) - 1) * var(--between-addons));
+    }
+  }
+
+  /* The add-ons of a power are peers, about as far apart as perks. */
+  .build-slots-killer {
+    --row: var(--killer-row);
+    --row-units: var(--killer-units);
+    --row-gaps: var(--killer-gaps);
+    --gap-pair: var(--gap-power-addon);
+    --build-gaps: var(--killer-close-gaps);
+  }
+
+  .build-slots-detailed {
+    --build-slot: 3rem;
+    display: grid;
+    gap: 0.5rem;
+
+    > ul {
+      display: grid;
+      gap: 0.375rem 0.75rem;
+    }
+  }
+
+  .build-slot {
+    --slot-size: calc((var(--build-slot) + var(--slot-growth, 0px)) * var(--slot-ratio, 1));
+    width: var(--slot-size);
+    height: var(--slot-size);
+  }
+
+  .build-slot-item {
+    --slot-ratio: var(--item-ratio);
+  }
+
+  .build-slot-addon {
+    --slot-ratio: var(--addon-ratio);
+  }
+
+  .build-slot-power {
+    --slot-ratio: var(--power-addon-ratio);
+  }
+
+  .build-slot-offering {
+    --slot-ratio: var(--offering-ratio);
+  }
+
+  /* Names start at the same place, however large the icon is. */
+  .build-slots-detailed .build-slot {
+    margin-inline: calc((var(--build-slot) - var(--slot-size)) / 2);
+  }
+
+  /* Smaller on small icons, so that it does not hide them. */
+  .build-badge {
+    width: clamp(0.75rem, 45%, 1.25rem);
+    aspect-ratio: 1;
+  }
+
+  /* These two measure the row, which is narrower than the overview by its padding and the band's. */
+  @container (width >= 20.75rem) {
+    .build-slots-detailed > ul {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* Empty slots are left out between names, but the others keep their column. */
+  @container (width >= 30.5rem) {
+    .build-slots-detailed > ul {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+
+      > li {
+        grid-column: var(--slot-column);
+      }
+    }
+  }
+
   /* Entity picker. --picker-scale (1 = 100%) sizes the listed options, never the window. */
   .picker-panel {
     max-width: min(100%, 54rem);
@@ -311,6 +578,12 @@
   /* Solid outside for this player and dashed inside for teammates, so both can show at once. */
   .picker-equipped {
     box-shadow: 0 0 0 3px var(--color-sky-400);
+  }
+
+  /* What Enter picks. Outside the frame of equipped ones, and like it no change of size. */
+  .picker-cursor {
+    outline: 3px solid #fff;
+    scroll-margin: 0.75rem;
   }
 
   .picker-teammate {

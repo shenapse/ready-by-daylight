@@ -93,8 +93,12 @@ export function AddDialog({
     (a, b) => Number(!!hint?.(a)) - Number(!!hint?.(b)) || compareNames(nameIn(a), nameIn(b), gameLocale),
   );
   const iconCategory = (slug: string) => (categoryOf?.(slug) ?? category) as Exclude<RuledCategory, 'maps'>;
-  // Back would close the dialog, and with it the choice.
-  usePendingInput(editing?.pending, chosen.length > 0 ? reached(label) : null);
+  const changed = chosen.length !== initial.length || chosen.some((slug) => !initial.includes(slug));
+  // Leaving the place would close the dialog, and with it the choice.
+  usePendingInput(editing?.pending, changed ? reached(label) : null);
+  const close = async () => {
+    if (!changed || !editing || (await editing.pending.confirmLoss(reached(label)))) onClose();
+  };
   const add = (picked: readonly string[]) => {
     onClose();
     onAdd([...picked]);
@@ -107,9 +111,9 @@ export function AddDialog({
     <Dialog
       wide
       title={reached(label)}
-      onClose={onClose}
+      onClose={() => void close()}
       initialFocus="[role=searchbox]"
-      keepOpen={chosen.length > 0}
+      keepOpen={changed}
       footer={
         <>
           {!single && (
@@ -117,7 +121,7 @@ export function AddDialog({
               {t(chosen.length >= max ? 'studio.edit.add.full' : 'studio.edit.add.chosen', { count: chosen.length })}
             </span>
           )}
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button onClick={() => void close()}>{t('common.cancel')}</Button>
           {!single && (
             <Button tone={tone === 'danger' ? 'danger' : 'primary'} disabled={chosen.length === 0} onClick={() => add(chosen)}>
               {chosen.length === 0 ? t('studio.edit.add.nothing') : reached(confirm ? confirm(chosen.length) : t('studio.edit.add.confirm', { count: chosen.length }))}

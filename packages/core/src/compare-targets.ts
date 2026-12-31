@@ -277,15 +277,26 @@ const limitPatterns = (scopes: readonly ComparedScope[]): TargetComparison['patt
 
 /** Explanations the compiler writes when a rule has no comment. */
 const GENERATED_REASON =
-  /^(Listed in |Required by |Set by (team_constraints\.|killer\.|killer_max_perks|max_power_addons)|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|Allowed: no restriction)/;
+  /^(Listed in |Required by |Set by (team_constraints\.|killer\.|killer_max_perks|max_power_addons)|Not on the .+ whitelist$|Not listed in maps(\.whitelist)?$|Rarity .+ is listed in |Emergency hotfix \(|Killer is disabled$|No item of its type is allowed$|Allowed: no restriction)/;
 
 /** The organizer's own explanation, if there is one: a generated one only repeats where the rule is. */
 export const authoredReason = (reason: string | undefined): string | undefined =>
   reason === undefined || GENERATED_REASON.test(reason) ? undefined : reason;
 
+/**
+ * Whether a temporary ruling decides. It replaces the result of the files, which `normal` holds, or only
+ * `normalStatus` where players may not see it. A ban of the older lists is one check among those of the files.
+ */
+const isRuling = ({ layer, status, normal, normalStatus }: RuleProvenance): boolean =>
+  layer === 'hotfix' && (normal !== undefined || normalStatus !== undefined || status === 'allowed');
+
 /** The rules that decide a ruling, e.g. `general.yaml survivor.perks.blacklist`, with the organizer's comments. */
 export function rulingSources(provenance: RuleProvenance | undefined): { where: string; reason?: string }[] {
   if (!provenance) return [];
+  if (isRuling(provenance)) {
+    const reason = authoredReason(provenance.reason);
+    return [{ where: describeCheck({ kind: 'hotfix', outcome: provenance.status === 'allowed' ? 'listed' : 'banned', layer: 'hotfix', file: provenance.file }), ...(reason && { reason }) }];
+  }
   const outcome = provenance.status === 'allowed' ? 'exempt' : 'banned';
   const checks = (provenance.checks ?? []).filter((check) => check.outcome === outcome);
   if (checks.length === 0) {
@@ -300,8 +311,11 @@ export function rulingSources(provenance: RuleProvenance | undefined): { where: 
 }
 
 export interface DifferenceSource {
-  /** `exception`: it admits the entity. `base`: only the base has this ban, and the target does not. */
-  kind: 'rule' | 'exception' | 'base';
+  /**
+   * `exception`: it admits the entity. `hotfix`: a temporary ruling for the target decides. `base`: only the
+   * base has this ban, and the target does not.
+   */
+  kind: 'rule' | 'exception' | 'hotfix' | 'base';
   where: string;
   reason?: string;
 }
@@ -309,6 +323,7 @@ export interface DifferenceSource {
 /** Why the target's ruling differs. What is allowed is explained by its exception, or by the ban only the base has. */
 export function differenceSources({ from, to }: Pick<EntityDifference, 'from' | 'to'>): DifferenceSource[] {
   const as = (kind: DifferenceSource['kind'], ruling: Ruling) => rulingSources(ruling.provenance).map((source) => ({ kind, ...source }));
+  if (to.provenance && isRuling(to.provenance)) return as('hotfix', to);
   if (to.status !== 'allowed') return as('rule', to);
   const admitted = as('exception', to);
   return admitted.length > 0 ? admitted : as('base', from);
@@ -369,6 +384,7 @@ interface CompareLabels {
   statuses: Record<Ruling['status'], string>;
   becomes: Record<Ruling['status'], string>;
   exception: string;
+  ruling: string;
   comboBanned: string;
   comboLifted: string;
   noLimit: string;
@@ -386,6 +402,7 @@ const EN_LABELS: CompareLabels = {
   statuses: { allowed: 'allowed', banned: 'banned', out_of_pool: 'out of pool', absent: 'unknown' },
   becomes: { allowed: 'Allowed', banned: 'Banned', out_of_pool: 'Out of pool', absent: 'Unknown' },
   exception: 'exception on',
+  ruling: 'temporary ruling (hotfix)',
   comboBanned: 'Combination banned',
   comboLifted: 'Combination not banned',
   noLimit: 'no limit',
@@ -403,6 +420,7 @@ const JA_LABELS: CompareLabels = {
   statuses: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
   becomes: { allowed: '許可', banned: '禁止', out_of_pool: 'プール外', absent: '不明' },
   exception: '例外',
+  ruling: '一時的な裁定（ホットフィックス）',
   comboBanned: 'コンボ禁止',
   comboLifted: 'コンボ禁止なし',
   noLimit: '制限なし',
@@ -474,7 +492,7 @@ export function formatTargetComparison(
   const explainEntity = (difference: EntityDifference) =>
     quote(
       differenceSources(difference).map(({ kind, where, reason }) => ({
-        where: kind === 'exception' ? `${labels.exception} ${where}` : kind === 'base' ? `${nameOf(base)}${rulebook.colon}${where}` : where,
+        where: kind === 'hotfix' ? labels.ruling : kind === 'exception' ? `${labels.exception} ${where}` : kind === 'base' ? `${nameOf(base)}${rulebook.colon}${where}` : where,
         ...(reason && { reason }),
       })),
     );

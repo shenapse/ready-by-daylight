@@ -63,8 +63,10 @@ export function OAuthConsentPage(): React.JSX.Element {
   }, [request, auth.authenticated, t, errorMessage]);
 
   const project = details?.projects.find((item) => item.id === projectId);
-  // GitHub-managed projects can only be read over MCP.
-  const canEdit = details !== null && details.scopes.includes('edit') && project?.management !== 'github';
+  // GitHub-managed projects can only be read over MCP, and so can those of a suspended owner.
+  const readOnlyKey =
+    project?.management === 'github' ? 'oauth.githubReadOnly' : project?.owner.suspended ? 'oauth.ownerSuspendedReadOnly' : null;
+  const canEdit = details !== null && details.scopes.includes('edit') && readOnlyKey === null;
   const access: McpAccess = canEdit ? chosenAccess : 'read';
 
   const finish = async (kind: 'approve' | 'deny') => {
@@ -167,7 +169,7 @@ export function OAuthConsentPage(): React.JSX.Element {
             >
               {details.projects.map((item) => (
                 <option key={item.id} value={item.id} disabled={!usable(item)}>
-                  {item.owner.kind === 'org' ? item.owner.orgName : t('workspace.personal')} — {item.name} ({item.slug})
+                  {item.owner.kind === 'org' ? item.owner.orgName : t(item.isGuest ? 'workspace.shared' : 'workspace.personal')} — {item.name} ({item.slug})
                   {usable(item) ? '' : ` — ${t('oauth.suspendedOrg')}`}
                 </option>
               ))}
@@ -192,7 +194,7 @@ export function OAuthConsentPage(): React.JSX.Element {
                   {value === 'edit' && !canEdit && (
                     <span className="text-slate-400">
                       {' '}
-                      — {t(project?.management === 'github' ? 'oauth.githubReadOnly' : 'oauth.notRequested')}
+                      — {t(readOnlyKey ?? 'oauth.notRequested')}
                     </span>
                   )}
                 </span>

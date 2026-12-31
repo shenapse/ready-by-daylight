@@ -311,18 +311,22 @@ const SINGLE_MUTATIONS = {
   }),
   rule_list: define({
     description:
-      'Replace the list one scope uses for a category: a blacklist (bans exactly these) or a whitelist (bans everything else), or null to remove it. Exceptions recorded on entries that stay are kept.',
+      'Replace the list one scope uses for a category: a blacklist (bans exactly these) or a whitelist (bans everything else), or null to remove it. A whitelist of add-ons can also let whole rarities through. Exceptions recorded on entries that stay are kept.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),
       list: z.enum(['blacklist', 'whitelist']).nullable(),
       slugs: slugs.optional().describe('The complete list. Ignored when list is null.'),
+      rarities: z
+        .array(z.strictObject({ rarity: z.enum(RARITIES), itemType: z.enum(ITEM_TYPES).optional().describe('Only for survivor_item_addons.') }))
+        .optional()
+        .describe('For a whitelist of add-ons: every rarity it lets through, next to slugs. Omitted: a whitelist keeps the rarities it has. [] removes them.'),
     }),
     apply: (files, mutation, catalog) => mutateRuleList(files, mutation, catalog),
   }),
   rule_exception: define({
     description:
-      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General and group restrictions take killer or group targets; a group restriction cannot exempt its own group. Emergency hotfix bans cannot be lifted.',
+      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General and group restrictions take killer or group targets; a group restriction cannot exempt its own group.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),

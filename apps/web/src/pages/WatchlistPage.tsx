@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { ArrowLeft, BellRing, KeyRound, LayoutList, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BellRing, KeyRound, LayoutGrid, LayoutList, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
 import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Dialog } from '../components/Dialog';
+import { useDiscordRedirectNotice } from '../components/DiscordEligibilityPanel';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { WatchApiTab } from '../components/watch/WatchApiTab';
 import { WatchBuildsTab } from '../components/watch/WatchBuildsTab';
+import { WatchGalleryTab } from '../components/watch/WatchGalleryTab';
 import { WatchNotificationsTab } from '../components/watch/WatchNotificationsTab';
 import { RelativeTime, TargetName, WatchEligibilityNotice, WatchStateBadge } from '../components/watch/WatchStatus';
 import { WatchTeamTab } from '../components/watch/WatchTeamTab';
@@ -23,17 +25,22 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { pendingChanges } from '../lib/gallery';
 import type { WatchlistDetails } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { useReturnClick, useReturnTo } from '../lib/useReturn';
 import { isWebhookPaused, parseTargetPath, saveLastWatchlist, unmetForWatch, WATCH_NAME_MAX, watchState } from '../lib/watch';
 
 const TABS = [
   { id: 'builds', icon: LayoutList },
+  { id: 'gallery', icon: LayoutGrid },
   { id: 'team', icon: Users },
   { id: 'notifications', icon: BellRing },
   { id: 'api', icon: KeyRound },
 ] as const;
 type WatchTab = (typeof TABS)[number]['id'];
+/** How an organization is notified and which services sync its list is not shown to its guests. */
+const GUEST_TABS: readonly WatchTab[] = ['builds', 'gallery', 'team'];
 
 export interface WatchlistSearch {
   tab?: WatchTab;
@@ -48,6 +55,7 @@ export const parseWatchlistSearch = (search: Record<string, unknown>): Watchlist
 
 export function WatchlistPage(): React.JSX.Element {
   const { t } = useI18n();
+  useDiscordRedirectNotice();
   const { listId } = useParams({ strict: false });
   const { auth } = useApp();
   if (auth.loading) return <Loading label={t('common.loading')} />;
@@ -64,9 +72,11 @@ export function WatchlistPage(): React.JSX.Element {
 function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   const { t } = useI18n();
   const { auth, setCraftTarget, showToast } = useApp();
-  const { tab = 'builds', filter }: WatchlistSearch = useSearch({ strict: false });
+  const { tab: wantedTab = 'builds', filter }: WatchlistSearch = useSearch({ strict: false });
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
+  const returnTo = useReturnTo();
+  const onReturn = useReturnClick();
   const confirm = useConfirm();
   const { busy, run } = useAction();
   const [details, setDetails] = useState<WatchlistDetails | null>(null);
@@ -120,14 +130,21 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   }
 
   const { watchlist, target, webhooks, builds, members } = details;
-  const { org } = watchlist;
+  const { org, isGuest } = watchlist;
+  const tab = isGuest && !GUEST_TABS.includes(wantedTab) ? 'builds' : wantedTab;
   const isOwner = watchlist.role === 'owner';
-  const suspended = org !== null && Boolean(auth.memberships.find(({ orgSlug }) => orgSlug === org.slug)?.suspendedAt);
+  const suspended = org?.isSuspended ?? false;
   const unmet = unmetForWatch(auth, watchlist.canManage ? 'manage' : 'edit', org?.slug);
   // An owner whose requirements lapse may still meet the lower ones for editing builds.
   const canEdit = !suspended && unmetForWatch(auth, 'edit', org?.slug) === null;
   const canManage = watchlist.canManage && !suspended && unmet === null;
   const paused = webhooks.filter(isWebhookPaused);
+  const unpublished = pendingChanges(details);
+  const ended = details.gallery?.isPublished ? details.gallery.endedSheets : 0;
+  const galleryNews = [
+    ...(unpublished > 0 ? [t('watch.gallery.pending', { count: unpublished })] : []),
+    ...(ended > 0 ? [t('watch.gallery.ended', { count: ended })] : []),
+  ].join(' / ');
 
   /** The Crafter opens with the rules that this watchlist checks against. */
   const openCrafter = () => {
@@ -147,20 +164,20 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
     if (!confirmed) return;
     await run('leave', async () => {
       await removeWatchMember(listId, auth.user!.id);
-      await navigate({ to: '/watch' });
+      returnTo({ to: '/watch' });
     });
   };
   const remove = async () => {
     const confirmed = await confirm({
       title: t('watch.deleteConfirm', { name: watchlist.name }),
-      body: t('watch.deleteNote'),
+      body: [t('watch.deleteNote'), ...(details.gallery ? [t('watch.deleteGalleryNote')] : [])].join(' '),
       confirm: t('watch.delete'),
       danger: true,
     });
     if (!confirmed) return;
     await run('delete', async () => {
       await deleteWatchlist(listId);
-      await navigate({ to: '/watch' });
+      returnTo({ to: '/watch' });
     });
   };
   const menu: ActionMenuItem[] = [
@@ -176,7 +193,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
           { key: 'rename', label: t('watch.rename'), icon: Pencil, disabled: !canManage, onSelect: () => setRenaming(true) },
           { key: 'delete', label: t('watch.delete'), icon: Trash2, danger: true, onSelect: () => void remove() },
         ]
-      : org
+      : org && !isGuest
         ? []
         : [{ key: 'leave', label: t('watch.team.leave'), icon: LogOut, danger: true, onSelect: () => void leave() }]),
   ];
@@ -190,7 +207,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
   return (
     <div className="space-y-4">
       <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-        <Link to="/watch" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+        <Link to="/watch" onClick={onReturn} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
           <ArrowLeft className="h-3.5 w-3.5" />
           {t('watch.back')}
         </Link>
@@ -209,7 +226,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
             </p>
             <div className="flex flex-wrap gap-1.5">
               <WatchStateBadge list={watchlist} />
-              {!org && !isOwner && <Badge>{t('watch.shared')}</Badge>}
+              {(isGuest || (!org && !isOwner)) && <Badge>{t('watch.shared')}</Badge>}
               {watchState(watchlist) !== 'pings_only' && (
                 <Badge>
                   <BellRing className="h-3 w-3" aria-hidden="true" />
@@ -264,7 +281,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
             </div>
           </Notice>
         )
-      ) : webhooks.length === 0 && target.available ? (
+      ) : webhooks.length === 0 && target.available && !isGuest ? (
         tab !== 'notifications' && (
           <Notice>
             <p>{t('watch.nudge.noWebhook')}</p>
@@ -285,7 +302,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
       )}
 
       <div role="tablist" aria-label={watchlist.name} className="flex gap-1 overflow-x-auto pb-1 sm:gap-1.5">
-        {TABS.map(({ id, icon: Icon }) => (
+        {TABS.filter(({ id }) => !isGuest || GUEST_TABS.includes(id)).map(({ id, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -305,6 +322,9 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
           >
             <Icon className="h-3.5 w-3.5" />
             {tabLabel(id)}
+            {id === 'gallery' && galleryNews && (
+              <span role="img" aria-label={galleryNews} className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            )}
             {id === 'notifications' && paused.length > 0 && (
               <span role="img" aria-label={t('watch.hooks.paused')} className="h-1.5 w-1.5 rounded-full bg-amber-400" />
             )}
@@ -321,6 +341,7 @@ function WatchlistView({ listId }: { listId: string }): React.JSX.Element {
           onReload={load}
         />
       )}
+      {tab === 'gallery' && <WatchGalleryTab details={details} canManage={canManage} onDetails={update} onReload={load} />}
       {tab === 'team' && <WatchTeamTab details={details} canManage={canManage} onLeave={() => void leave()} onReload={load} />}
       {tab === 'notifications' && <WatchNotificationsTab details={details} canManage={canManage} onDetails={update} onReload={load} />}
       {tab === 'api' && <WatchApiTab details={details} canManage={canManage} onReload={load} />}

@@ -21,15 +21,18 @@ import {
   Settings2,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
 import { DocsLink } from '../components/DocsLink';
-import { EligibilityReasons, ReconfirmButton } from '../components/DiscordEligibilityPanel';
-import { HotfixSummary } from '../components/Hotfix';
+import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '../components/DiscordEligibilityPanel';
+import { HotfixSummary } from '../components/HotfixRulings';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
+import { ProjectMembersPanel } from '../components/ProjectMembersPanel';
 import { ProjectMcpPanel } from '../components/ProjectMcpPanel';
 import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../components/ProjectPublishPanel';
+import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary, useLiveSettings } from '../components/ProjectVisibility';
 import { PublicationReviewPanel } from '../components/PublicationReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { TemporaryEventCard } from '../components/TemporaryEventCard';
@@ -55,11 +58,14 @@ import {
 import { useApp } from '../lib/context';
 import { loadProjectDraft, storeProjectDraft } from '../lib/draftStorage';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
+import { clearProjectFormDrafts, loadSettingsDraft, settingsTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
 import { editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { usePageParams } from '../lib/usePageParams';
+import { useReturnClick, useReturnTo } from '../lib/useReturn';
 
-type ProjectTab = 'files' | 'publish' | 'events' | 'mcp' | 'github' | 'settings';
+type ProjectTab = 'files' | 'publish' | 'events' | 'mcp' | 'github' | 'members' | 'settings';
 
 const TABS = [
   { id: 'files', icon: FileStack },
@@ -67,8 +73,11 @@ const TABS = [
   { id: 'events', icon: CalendarClock },
   { id: 'mcp', icon: Bot },
   { id: 'github', icon: GitBranch },
+  { id: 'members', icon: Users },
   { id: 'settings', icon: Settings2 },
 ] as const satisfies ReadonlyArray<{ id: ProjectTab; icon: unknown }>;
+/** Invited editors work on the files. The rest is for the project's own people, and the server refuses it. */
+const GUEST_TABS: readonly ProjectTab[] = ['files', 'mcp', 'members'];
 
 interface PanelProps {
   project: ProjectDetail;
@@ -82,6 +91,7 @@ export function ProjectPage(): React.JSX.Element {
   const { t } = useI18n();
   const { projectId } = useParams({ strict: false });
   const { auth } = useApp();
+  useDiscordRedirectNotice();
   if (auth.loading) return <Loading label={t('common.loading')} />;
   if (!auth.authenticated) {
     return (
@@ -90,7 +100,7 @@ export function ProjectPage(): React.JSX.Element {
       </Panel>
     );
   }
-  return <ProjectView key={projectId} projectId={projectId ?? ''} />;
+  return <ProjectView key={`${auth.user?.id}:${projectId}`} projectId={projectId ?? ''} />;
 }
 
 function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
@@ -100,13 +110,16 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const { busy, run } = useAction();
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [tab, setTab] = useState<ProjectTab>(() =>
-    new URLSearchParams(window.location.search).has('github') ? 'github' : 'files',
-  );
+  const [params, setParams] = usePageParams();
+  const [firstTab] = useState<ProjectTab>(() => (new URLSearchParams(window.location.search).has('github') ? 'github' : 'files'));
+  const setTab = (id: ProjectTab) => setParams({ tab: id });
+  const onReturn = useReturnClick();
   const [target, setTarget] = useState<PublishTarget | null>(null);
   useGitHubRedirectNotice();
   const userId = auth.user?.id ?? '';
   const unsaved = useMemo(() => loadProjectDraft(userId, projectId), [userId, projectId]);
+
+  const live = useLiveSettings(project);
 
   // Only the newest answer counts, so that a slow reload never hides a later change.
   const sequence = useRef(0);
@@ -157,20 +170,24 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
 
   const inactive = project.inactivity?.inactive ?? false;
   const unmet = unmetForProject(project, auth);
-  const suspended = project.owner.kind === 'org' && project.owner.suspended;
+  const suspended = project.owner.suspended ?? false;
   const canAuthor = !inactive && !unmet && !suspended;
   const blocker = editBlocker(project, auth);
   const props: PanelProps = { project, canAuthor, onProject: update, onReload: load };
-  const tabs = TABS.filter(({ id }) => id !== 'events' || project.owner.kind === 'personal');
-  const unpublished =
+  const tabs = TABS.filter(({ id }) =>
+    project.isGuest ? GUEST_TABS.includes(id) : id !== 'events' || project.owner.kind === 'personal',
+  );
+  const tab = (tabs.find(({ id }) => id === params.tab) ?? tabs.find(({ id }) => id === firstTab))?.id ?? 'files';
+  const targets =
     project.owner.kind === 'org'
-      ? (project.published?.hasUnpublishedChanges ?? true)
-      : project.events.some((event) => event.effectiveStatus === 'active' && event.hasUnpublishedChanges);
+      ? [project.published ?? { hasUnpublishedChanges: true, onlyFilesChanged: false }]
+      : project.events.filter((event) => event.effectiveStatus === 'active');
+  const changed = targets.filter((target) => target.hasUnpublishedChanges);
 
   return (
     <div className="space-y-4">
       <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-        <Link to="/workspace" className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+        <Link to="/workspace" onClick={onReturn} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
           <ArrowLeft className="h-3.5 w-3.5" />
           {t('workspace.back')}
         </Link>
@@ -178,7 +195,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           <div className="min-w-0 space-y-1.5">
             <h1 className="break-words text-lg font-bold text-slate-100">{project.name}</h1>
             <p className="text-xs text-slate-400">
-              {project.owner.kind === 'org' ? project.owner.orgName : t('workspace.personal')} ·{' '}
+              {project.owner.kind === 'org' ? project.owner.orgName : t(project.isGuest ? 'workspace.shared' : 'workspace.personal')} ·{' '}
               <span className="font-mono">{project.slug}</span> · {t('workspace.revision', { revision: project.revision })}
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -186,7 +203,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
                 {t(`workspace.management.${project.management}`)}
               </Badge>
               {publishBlocker(project) && <Badge tone="bad">{t('workspace.state.invalid')}</Badge>}
-              {unpublished && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
+              {changed.length > 0 && <UnpublishedBadge onlyFiles={changed.every((target) => target.onlyFilesChanged)} />}
               {project.owner.kind === 'org' && (
                 <Badge tone={project.published ? 'good' : 'neutral'}>
                   {project.published ? project.published.version.versionTag : t('workspace.unpublished')}
@@ -212,7 +229,9 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
             </Button>
           </div>
         </div>
-        {blocker && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
+        <ProjectVisibilitySummary project={project} live={live} />
+        {/* The badge above says that GitHub manages the files. */}
+        {blocker && blocker !== 'github' && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
         {unsaved && project.good && (
           <Notice tone="warning" title={t('workspace.keptDraft')}>
             <p>{t('workspace.keptDraftNote', { count: unsaved.draft.steps.length })}</p>
@@ -230,7 +249,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           <Button
             tone="primary"
             busy={busy === 'reactivate'}
-            disabled={busy !== null || unmet !== null}
+            disabled={busy !== null || unmet !== null || project.isGuest}
             onClick={() =>
               void run('reactivate', async () => update(await reactivateProject(project.id)), {
                 success: t('workspace.inactive.done'),
@@ -246,7 +265,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           <EligibilityReasons eligibility={unmet} />
         </Notice>
       )}
-      {suspended && <Notice tone="error">{t('organizer.moderation.suspendedBody')}</Notice>}
+      {suspended && <Notice tone="error">{t(project.owner.kind === 'org' ? 'organizer.moderation.suspendedBody' : 'workspace.ownerSuspended')}</Notice>}
       {project.sourceErrorCode && (
         <Notice tone="error" title={t('workspace.sourceUnreadable')}>
           <p>
@@ -299,11 +318,12 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           }}
         />
       )}
-      {tab === 'mcp' && <ProjectMcpPanel project={project} canAuthor={canAuthor} />}
+      {tab === 'mcp' && <ProjectMcpPanel project={project} canConnect={canAuthor || (project.owner.kind === 'personal' && suspended && !inactive && !unmet)} />}
       {tab === 'github' && (
         <ProjectGitHubPanel project={project} canAuthor={canAuthor} onProject={update} onReload={load} />
       )}
-      {tab === 'settings' && <SettingsTab {...props} />}
+      {tab === 'members' && <ProjectMembersPanel project={project} canAuthor={canAuthor} />}
+      {tab === 'settings' && <SettingsTab {...props} live={live} />}
     </div>
   );
 }
@@ -450,7 +470,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                   {formatDateTime(project.published.version.createdAt, locale)}
                 </p>
                 {project.published.version.hotfix && (
-                  <div className="text-rose-200">
+                  <div className="text-amber-100">
                     <p className="font-semibold">{t('hotfix.live')}</p>
                     <HotfixSummary hotfix={project.published.version.hotfix} />
                   </div>
@@ -480,10 +500,10 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
             </li>
           )}
         </ul>
-        {project.source && <Diagnostics items={project.source.diagnostics} />}
+        {project.source && <Diagnostics items={project.source.diagnostics} locale={gameLocale} />}
       </Panel>
 
-      <Panel title={t('workspace.compare.heading')} icon={GitCompare} description={t('workspace.compare.description')}>
+      <Panel title={t('workspace.compare.heading')} icon={GitCompare}>
         {bases.length === 0 || !project.good ? (
           <p className="text-xs text-slate-400">{t('workspace.compare.none')}</p>
         ) : (
@@ -514,7 +534,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
         )}
       </Panel>
 
-      <SharePanel project={project} canAuthor={canAuthor} onReload={onReload} />
+      {!project.isGuest && <SharePanel project={project} canAuthor={canAuthor} onReload={onReload} />}
     </div>
   );
 }
@@ -526,10 +546,11 @@ const formatDateTime = (timestamp: number, locale: string): string =>
 function SnapshotLine({ snapshot }: { snapshot: ProjectSnapshot }): React.JSX.Element {
   const { t, locale } = useI18n();
   const webEdit = snapshot.via === 'upload' && snapshot.label === 'web_edit';
+  const via = webEdit ? 'web_edit' : snapshot.via === 'copy' && snapshot.label ? 'copy_published' : snapshot.via;
   const label = webEdit ? null : snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
   return (
     <p className="text-slate-400">
-      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${webEdit ? 'web_edit' : snapshot.via}`)}
+      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${via}`)}
       {label && <span className="font-mono"> {label}</span>} · {formatDateTime(snapshot.createdAt, locale)} ·{' '}
       <span className={snapshot.valid ? 'text-emerald-300' : 'text-rose-300'}>
         {t('workspace.diagnostics', { errors: snapshot.errorCount, warnings: snapshot.warningCount })}
@@ -695,7 +716,7 @@ function EventsTab({
                 {t('workspace.events.from', { revision: event.projectRevision })}
               </span>
             )}
-            {active && event.hasUnpublishedChanges && <Badge tone="warning">{t('workspace.unpublishedChanges')}</Badge>}
+            {active && event.hasUnpublishedChanges && <UnpublishedBadge onlyFiles={event.onlyFilesChanged} />}
             {active && waiting && (
               <span className="text-xs text-slate-400">
                 {t('workspace.publish.wait', { time: new Date(event.nextUpdateAt!).toLocaleTimeString(locale) })}
@@ -712,27 +733,55 @@ function EventsTab({
 // Settings
 // ---------------------------------------------------------------------------
 
-function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.Element {
+function SettingsTab({ project, canAuthor, onProject, live }: PanelProps & { live: LiveSettings }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { auth } = useApp();
   const navigate = useNavigate();
+  const returnTo = useReturnTo();
   const { busy, run } = useAction();
-  const [name, setName] = useState(project.name);
+  const userId = auth.user?.id ?? '';
+  const [restored] = useState(() => loadSettingsDraft(userId, project.id));
+  // Only what was typed is kept, so that a name saved elsewhere shows up.
+  const [typedName, setName] = useState(restored?.name ?? null);
+  const name = typedName ?? project.name;
+  const isRenaming = name !== project.name;
   const canDelete = project.owner.kind === 'personal' || project.owner.role !== 'editor';
   const copyTargets = auth.memberships.filter((org) => !org.suspendedAt);
-  const [copyOrg, setCopyOrg] = useState(copyTargets[0]?.orgSlug ?? '');
-  const [copySlug, setCopySlug] = useState('');
+  const [chosenOrg, setCopyOrg] = useState(restored?.copyOrg ?? '');
+  const copyOrg = (copyTargets.find((org) => org.orgSlug === chosenOrg) ?? copyTargets[0])?.orgSlug ?? '';
+  const [copySlug, setCopySlug] = useState(restored?.copySlug ?? '');
+  const hasInput = isRenaming || chosenOrg !== '' || copySlug !== '';
+  useKeptInput(userId, settingsTarget(project.id), hasInput ? { name: isRenaming ? name : null, copyOrg: chosenOrg, copySlug } : null);
+  const discard = () => {
+    setName(null);
+    setCopyOrg('');
+    setCopySlug('');
+  };
 
   return (
     <div className="space-y-4">
+      {restored && hasInput && (
+        <Notice>
+          <p>{t('common.unsaved.restored')}</p>
+          <Button disabled={busy !== null} onClick={discard}>
+            {t('common.unsaved.discard')}
+          </Button>
+        </Notice>
+      )}
       <Panel title={t('workspace.name')} icon={Pencil}>
         <form
           className="flex flex-wrap gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void run('rename', async () => onProject(await renameProject(project.id, name.trim())), {
-              success: t('workspace.renamed'),
-            });
+            void run(
+              'rename',
+              async () => {
+                onProject(await renameProject(project.id, name.trim()));
+                // Whatever was typed meanwhile stays.
+                setName((typed) => (typed === name ? null : typed));
+              },
+              { success: t('workspace.renamed') },
+            );
           }}
         >
           <input
@@ -762,6 +811,8 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
         )}
       </Panel>
 
+      <ProjectVisibilityPanel project={project} live={live} />
+
       {project.owner.kind === 'personal' && (
         <Panel title={t('workspace.copy.heading')} icon={Copy} description={t('workspace.copy.description')}>
           {copyTargets.length === 0 ? (
@@ -775,6 +826,7 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
                   'copy',
                   async () => {
                     const copy = await copyProject(project.id, { orgSlug: copyOrg, slug: copySlug });
+                    storeFormDraft(userId, settingsTarget(project.id), isRenaming ? { name, copyOrg: '', copySlug: '' } : null);
                     await navigate({ to: '/workspace/$projectId', params: { projectId: copy.id } });
                   },
                   { success: t('workspace.copy.done') },
@@ -834,8 +886,9 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
               'delete',
               async () => {
                 await deleteProject(project.id);
-                storeProjectDraft(auth.user?.id ?? '', project.id, null);
-                await navigate({ to: '/workspace' });
+                storeProjectDraft(userId, project.id, null);
+                clearProjectFormDrafts(userId, project.id);
+                returnTo({ to: '/workspace' });
               },
               { success: t('workspace.delete.done') },
             );
@@ -845,5 +898,15 @@ function SettingsTab({ project, canAuthor, onProject }: PanelProps): React.JSX.E
         </Button>
       </Panel>
     </div>
+  );
+}
+
+/** `onlyFiles`: the files differ from the published ones, but publishing them would change nothing. */
+function UnpublishedBadge({ onlyFiles }: { onlyFiles: boolean }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <Badge tone={onlyFiles ? 'neutral' : 'warning'}>
+      {t(onlyFiles ? 'workspace.onlyFilesChanged' : 'workspace.unpublishedChanges')}
+    </Badge>
   );
 }

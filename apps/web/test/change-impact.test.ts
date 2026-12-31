@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { type BalancingFileMap, diffCompiledRulesets, mutateEntityRule, mutatePoolEntries, mutateReason } from '@rbd/core';
 import { editImpact, summarizeImpact } from '../src/lib/changeImpact.js';
-import { DEMO_EXAMPLE } from '../src/lib/demoSandbox.js';
+import { SAMPLE_EDIT } from './sample-review.js';
 import { compileDraft } from '../src/lib/projectDraft.js';
 import { sampleTrial, TRIAL_PROJECT } from '../src/lib/trial.js';
 
 const base = (await sampleTrial('My League')).draft.base;
 const ban = (files: BalancingFileMap) =>
-  mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: [DEMO_EXAMPLE.bannedPerk] });
+  mutateEntityRule(files, { scope: { kind: 'general' }, category: 'survivor_perks', action: 'ban', slugs: [SAMPLE_EDIT.bannedPerk] });
 const playableIn = (files: BalancingFileMap) =>
   Object.entries(rules(files).killers).flatMap(([slug, killer]) => (killer.status === 'allowed' ? [slug] : []));
 const rules = (files: BalancingFileMap) => compileDraft(TRIAL_PROJECT, files).ruleset!;
@@ -29,7 +29,7 @@ describe('impact of an edit', () => {
     const banned = ban(base);
     const reasoned = mutateReason(banned, {
       scope: { kind: 'general' },
-      entry: { kind: 'entry', category: 'survivor_perks', slug: DEMO_EXAMPLE.bannedPerk },
+      entry: { kind: 'entry', category: 'survivor_perks', slug: SAMPLE_EDIT.bannedPerk },
       reason: 'Too strong',
     });
     expect(editImpact(TRIAL_PROJECT, banned, reasoned)).toEqual({ kind: 'explanation' });

@@ -17,6 +17,7 @@ import {
   type VisibilityPolicy,
 } from './types.js';
 import { comboKey, compareStrings, lookup } from './util.js';
+import { completeVisibility } from './visibility.js';
 
 export interface ValueChange<T> {
   before: T | undefined;
@@ -141,7 +142,8 @@ export function diffCompiledRulesets(
       name: changed(before.name, after.name),
       description: changed(before.description, after.description),
       version: changed(before.version, after.version),
-      visibility: changed(before.visibility, after.visibility),
+      // A ruleset compiled before a flag existed has its default, which is no change.
+      visibility: changed(completeVisibility(before.visibility), completeVisibility(after.visibility)),
     }),
     pool: diffPool(before, after),
     general: {

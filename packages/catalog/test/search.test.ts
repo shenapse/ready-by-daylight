@@ -8,6 +8,7 @@ import {
   type LocaleAliases,
   type LocaleReadings,
   OFFERING_CATEGORIES,
+  resolveLegacyBbdSlug,
   searchCatalog,
 } from '../src/index.js';
 
@@ -62,6 +63,52 @@ describe('searching by what players write', () => {
     const added = freshCatalog();
     expect(first('xyzzy', { catalog: added, locale: 'ru-RU' })?.slug).toBe('the_hag');
     expect(first('xyzzy', { catalog: added, locale: 'th' })?.slug).toBe('the_nurse');
+  });
+});
+
+// Every alias in Balanced by Daylight's `public/Perks/dbdperks.json`, with the perk it names there.
+describe('perk aliases of Balanced by Daylight', () => {
+  it.each([
+    ['BL', 'balanced_landing', 'survivor'],
+    ['CoH', 'boon_circle_of_healing', 'survivor'],
+    ['BT', 'borrowed_time', 'survivor'],
+    ['DH', 'dead_hard', 'survivor'],
+    ['Decisive Strike', 'will_to_live', 'survivor'],
+    ['DS', 'will_to_live', 'survivor'],
+    ['Pebble', 'diversion', 'survivor'],
+    ['FTP', 'for_the_people', 'survivor'],
+    ['Guardian', 'babysitter', 'survivor'],
+    ['Inner Healing', 'inner_strength', 'survivor'],
+    ['Kinship', 'camaraderie', 'survivor'],
+    ['MFT', 'made_for_this', 'survivor'],
+    ['Object of Obsession', 'bound_by_obsession', 'survivor'],
+    ['OOO', 'bound_by_obsession', 'survivor'],
+    ['OTR', 'off_the_record', 'survivor'],
+    ['Renewal', 'second_wind', 'survivor'],
+    ['Self Aware', 'fixated', 'survivor'],
+    ['Situational Awareness', 'better_together', 'survivor'],
+    ['Sole Survivor', 'down_to_the_last', 'survivor'],
+    ['SB', 'sprint_burst', 'survivor'],
+    ['UB', 'unbreakable', 'survivor'],
+    ['Run to Yellow', 'windows_of_opportunity', 'survivor'],
+    ['Claustrophobia', 'cruel_limits', 'killer'],
+    ['DMS', 'dead_man_s_switch', 'killer'],
+    ['Deadlock', 'no_holds_barred', 'killer'],
+    ['Dying Light', 'cull_the_weak', 'killer'],
+    ['Mindbreaker', 'mindbreaker', 'killer'],
+    ['NOED', 'hex_no_one_escapes_death', 'killer'],
+    ['Hex: Plaything', 'hex_fortune_s_fool', 'killer'],
+    ['Jolt', 'surge', 'killer'],
+    ['KO', 'knock_out', 'killer'],
+    ['NWtH', 'nowhere_to_hide', 'killer'],
+    ['Play With Your Food', 'see_how_they_run', 'killer'],
+    ['PWYF', 'see_how_they_run', 'killer'],
+    ['Save The Best For Last', 'keep_them_waiting', 'killer'],
+    ['STBFL', 'keep_them_waiting', 'killer'],
+    ['Scourge Hook: Gift of Pain', 'scourge_hook_weeping_wounds', 'killer'],
+  ] as const)('%s finds %s first and imports as it', (alias, slug, role) => {
+    expect(first(alias, { category: 'perk', role })?.slug).toBe(slug);
+    expect(resolveLegacyBbdSlug('perk', alias, { role })).toBe(slug);
   });
 });
 

@@ -79,7 +79,8 @@ visibility:
   show_groups: false             # If false, players only see flattened per-killer effective rules
   show_killer_overrides: true
   show_notes_in_crafter: true    # If false, notes appear only on the rules page, not in the Build Crafter
-  allow_data_download: false     # Whether visitors can download the raw YAML (with its comments) and IR
+  allow_text_export: true        # Whether visitors can copy the displayed rules as Markdown or text (default true)
+  allow_data_download: false     # Needs allow_text_export. Whether visitors can download the raw YAML (with its comments) and IR
 ```
 
 - `schema_version` must be `3`. Keys of older formats (v2: `tiers/`, `tier`, `tiers`, `show_tiers`, `show_tier_assignments`; v1: `mode`, `ban`, `allow`, `replace_combo_bans`) are rejected with a hint to the current key.
@@ -191,6 +192,19 @@ power_addons:
           killer: the_trapper    # ...or only against one killer
 ```
 
+```yaml
+item_addons:
+  whitelist:
+    - rarity: common              # Every common add-on
+    - rarity: uncommon            # Every uncommon add-on for Med-Kits
+      item_type: med_kit
+    - gel_dressings               # And one by name
+```
+
+In add-on blocks only, a whitelist may name rarities next to slugs. `item_type` narrows a rarity to the add-ons for one type of item, in `item_addons` only. An add-on passes when any entry covers it. A rarity takes no `except` entries: bans of other scopes and `ban_rarities` still apply, and allowing a rarity that the same block bans without exceptions is a `conflicting_rule` error.
+
+Like `ban_rarities`, such an entry follows the rarities of the current game data. `catalog_version` locks which add-ons exist, not their rarity. When a game update moves an add-on into or out of an allowed rarity, the next publication review lists it, and newly allowed ones need an acknowledgement.
+
 | Rule | Listed content | Unlisted content |
 | --- | --- | --- |
 | `blacklist` | Banned here | Passes this check |
@@ -202,7 +216,8 @@ power_addons:
 - **Exception targets** depend on the file: a restriction in `general.yaml` may name a `killer` or a `group`; a restriction in a group file may name a `killer` or **another** `group`, which spares the killers both groups share (its own group is an `invalid_exception` error, and an exception that no member of the group can use is reported as `unused_exception`); restrictions in killer files take no exceptions (edit the killer's own rule instead). A rarity exception names the exempt `slug`, optionally with a target.
 - A `group` exception covers every member of the group, whatever other groups the killer is in.
 - When lists of several files together ban every entry of a category for a killer, although none does alone, a `category_fully_banned` warning names them.
-- A whitelist entry that another scope bans, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
+- A whitelist entry that other rules ban for every killer the list applies to, an exception that leaves another ban in force, and an exception that matches no killer are reported as warnings (`whitelist_entry_banned`, `ineffective_exception`, `unused_exception`). A warning never grants permission.
+- A list that names an entry twice is reported as a `duplicate_entry` warning. Normal situations are only noted (severity `info`): a whitelist that other rules narrow for some killers (`whitelist_narrowed`), a list that allows add-ons of which no item is allowed (`addon_item_banned`), a ban that a broader file already makes (`redundant_ban`) and a perk under a former name (`former_name`).
 
 **Equipment requirements (`require`)** may be included in any restriction block alongside `blacklist`, `whitelist` and `ban_rarities`, and accumulate across applicable scopes:
 
@@ -399,7 +414,7 @@ survivor:                        # Restrictions for survivors facing this killer
 
 - A block with both lists is a `conflicting_rule` error. There is no `except`, as in the rest of the file.
 - A map outside the pool stays `out_of_pool`, whichever list names it. Naming one gives an `out_of_pool_reference` warning.
-- A hotfix that bans a map (`bannedMaps`) applies on top of either list.
+- A temporary ruling (hotfix) on a map replaces the result of either list.
 
 ---
 
@@ -439,12 +454,14 @@ For every killer $K$ (with groups $G_1 … G_n$, if any) and every category:
 2. **Pool.** Entities outside the pool are `out_of_pool`. No restriction, exception or whitelist entry can change that; referencing one is an `out_of_pool_reference` warning.
 3. **Restrictions.** The entity must pass every applicable check, in any order:
    - each list (`blacklist` or `whitelist`) and each `ban_rarities` entry in `general.yaml`, in `groups/<G>.yaml` for every group $G$ of the killer, and in `killers/<K>.yaml`;
-   - the emergency hotfix, if one is active. Exceptions never lift a hotfix ban.
+   - an `item_type_caps` limit of `0` in any of these files, which bans every item of the type;
+   - for item add-ons, that the matchup allows at least one item of their `itemType`. No exception on the add-on lifts this check.
 
    A check is skipped when an exception recorded on it covers the matchup (`killer: K`, or `group: G` for any group of the killer). A scope without a rule for the category adds no check, and a missing rule never clears an earlier ban.
 4. **Combination bans** accumulate from every applicable scope, minus those whose exceptions cover the matchup.
 5. **Team constraints** can only tighten. Each scope first resolves its own per-perk caps: its `perk_repetition_overrides` entry for the perk, otherwise its own `max_perk_repetition`. Across General, every Group and Killer, the **strictest** value of every key then holds: `max_perk_repetition`, each per-perk cap and each `item_type_caps` entry. A scope that leaves a key out adds no limit for it. So an override can loosen its own scope's maximum (General `max_perk_repetition: 1` with `borrowed_time: 2`), but never a stricter limit set by another scope: a group with `max_perk_repetition: 1` and no override caps Borrowed Time at 1 for its killers. A value looser than a broader scope's (General for groups; General and groups for a killer) has no effect and is reported as `overruled_team_limit`. Groups are not compared with each other.
 6. **Survivor equipment** is judged by the killer the survivors face; **killer equipment** by the killer being played. Builds without a chosen opponent use the General rules only.
+7. **Temporary rulings** of a [hotfix](projects.md#temporary-rulings-hotfix) are not part of the files. They come last and replace the status of the entities they name, `out_of_pool` included; steps 4 and 5 and the requirements still hold for those entities.
 
 ### Provenance
 
@@ -456,9 +473,10 @@ Inline YAML comments become the `reason` of a restriction, an exception or a tea
 
 Before a version goes live, the server compares it with the live version **including its hotfix** (`reviewPublication` in `@rbd/core`) and lists, newly allowed content first:
 
-- content that becomes allowed, per matchup, with the exceptions, pool inclusions or withdrawn hotfix bans that allow it;
+- content that becomes allowed, per matchup, with the exceptions, pool inclusions or temporary rulings (or withdrawn temporary bans) that allow it;
 - **restrictions relaxed**, listed apart from individual unlocks: combination bans no longer in force for some matchups (individual survivor, survivor team and killer combinations are kept apart; a combination still banned by an identical entry in another scope is not listed), and team limits that become looser (`max_perk_repetition`, per-perk caps, item and tag caps). A lifted combination ban relaxes only that restriction: each perk still follows its own rules;
+- what the files newly allow while a temporary ruling decides, so that it stays allowed once the ruling is withdrawn. It is apart from the content that becomes allowed now;
 - content that becomes prohibited, combination bans newly in force, exceptions added and removed, pool inclusions, group changes and catalog changes;
 - warnings that call for review.
 
-A first publication lists only what exceptions and pool inclusions allow, combination bans that exceptions lift, and per-perk caps set above the maximum. Whenever something becomes newly allowed or a restriction is relaxed, publishing requires **one acknowledgement of both lists**: every publishing path (web upload, hotfix, temporary events) refuses with `409 review_acknowledgement_required`, and GitHub sync holds the change as *awaiting approval*, and the review until the request carries `acknowledgeNewlyAllowed` set to the review's token. The token identifies the reviewed lists, so any change to them requires a new acknowledgement. `rbd review <liveDir> <dir>` prints the same review locally.
+A first publication lists only what exceptions and pool inclusions allow, combination bans that exceptions lift, and per-perk caps set above the maximum. Whenever something becomes newly allowed or a restriction is relaxed, publishing requires **one acknowledgement of all these lists**: every publishing path (web upload, hotfix, temporary events) refuses with `409 review_acknowledgement_required`, and GitHub sync holds the change as *awaiting approval*, and the review until the request carries `acknowledgeNewlyAllowed` set to the review's token. The token identifies the reviewed lists, so any change to them requires a new acknowledgement. `rbd review <liveDir> <dir>` prints the same review locally.

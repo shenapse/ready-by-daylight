@@ -1,192 +1,273 @@
-import React, { useMemo, useState } from 'react';
-import { getCatalog } from '@rbd/catalog';
-import { type BuildMode, type BuildSlotRef, validateBuild } from '@rbd/core';
+import React, { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { Link } from '@tanstack/react-router';
-import { Download, ExternalLink, History, Link2, MoreHorizontal, Skull, Trash2, User, Users, Wrench, type LucideIcon } from 'lucide-react';
+import { Download, ExternalLink, History, Link2, MoreHorizontal, Pencil, Trash2, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { createInitialBuild, describeViolationSource, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
-import { getPlayer, getRuleKillerSlug, getSlotContent, getSlotKey, listLoadoutSlots, setRuleKillerSlug, type SlotContent } from '../../lib/loadout';
-import type { WatchBuild } from '../../lib/types';
-import type { WatchRules } from '../../lib/useWatchRules';
-import { actorName, hasViolation, listPlayers } from '../../lib/watch';
+import { playerCount, type SheetState } from '../../lib/gallery';
+import { getPlayer, type PlayerRef } from '../../lib/loadout';
+import { relativeTime } from '../../lib/relativeTime';
+import type { WatchBuild, WatchlistDetails } from '../../lib/types';
+import { useBuildNames } from '../../lib/useBuildNames';
+import { explainViolations, rulesOfCheck, type WatchRules } from '../../lib/useWatchRules';
+import { actorName, buildName, PLAYER_LABEL_MAX, WATCH_TITLE_MAX } from '../../lib/watch';
 import { ActionMenu } from '../ActionMenu';
-import { EntityIcon } from '../EntityIcon';
-import { Badge, buttonClass } from '../ui';
+import { BuildOverview } from '../BuildOverview';
+import { Badge, Button, buttonClass, inputClass, Notice } from '../ui';
+import { ViolationList } from '../ViolationList';
 import { playerName } from './WatchBuildDiff';
 import { BuildStateText, RelativeTime } from './WatchStatus';
 
-const MODE_ICONS: Record<BuildMode, LucideIcon> = {
-  solo_killer: Skull,
-  solo_survivor: User,
-  survivor_squad: Users,
-  full_squad: Users,
-};
-const VIOLATIONS_SHOWN = 3;
-const CHARACTER: BuildSlotRef = { role: 'killer', slotType: 'character' };
+/** Safari on iPhones zooms in on inputs with smaller text. */
+const nameInputClass = `${inputClass} min-w-0 py-1.5 max-sm:text-base`;
 
 export function WatchBuildCard({
   listId,
   build: watched,
-  rules,
+  target,
+  rules: loadedRules,
   canEdit,
+  busy = false,
+  underKiller = false,
+  sheet = 'unpublished',
+  heading: Heading = 'h2',
+  onReload,
   onHistory,
   onDownload,
   onDelete,
 }: {
   listId: string;
   build: WatchBuild;
+  target: WatchlistDetails['target'];
   rules: WatchRules | null;
   canEdit: boolean;
+  /** Another action is running. */
+  busy?: boolean;
+  /** Headings above name the Killer and the side. Otherwise the card does. */
+  underKiller?: boolean;
+  /** Whether the public gallery has the build, and as it is now. */
+  sheet?: SheetState;
+  heading?: React.ElementType;
+  onReload: () => Promise<void>;
   onHistory: () => void;
   onDownload: () => void;
   onDelete: () => void;
 }): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { gameLocale } = useApp();
-  const [showAll, setShowAll] = useState(false);
-  const { build } = watched;
-  const broken = watched.status === 'invalid';
+  const formId = useId();
+  const names = useBuildNames(listId, sheet === 'unpublished' ? '' : t('watch.names.savedPublished'), onReload);
+  const { editing } = names;
+  // While names are edited, the card stays with the build that they are typed over.
+  const shown = editing?.base ?? watched;
+  const { build } = shown;
+  const broken = shown.status === 'invalid';
   const synced = watched.externalId !== null;
-  const ModeIcon = MODE_ICONS[build.mode];
+  // A sync would overwrite the names, so those builds are edited at their source.
+  const canRename = canEdit && !synced;
+  const name = buildName(shown, t, gameLocale);
+  const rules = rulesOfCheck(loadedRules, target, shown.checkedVersionKey);
+  const violations = useMemo(() => explainViolations(shown, rules, gameLocale), [shown, rules, gameLocale]);
 
-  const violations = useMemo(() => {
-    if (!broken) return [];
-    const live = rules ? validateBuild(build, rules.ruleset, getCatalog(), { locale: gameLocale }).violations : [];
-    // The rules may have moved on since the check: then what the check found still explains its result.
-    return live.length > 0 ? live : watched.violations;
-  }, [broken, rules, build, gameLocale, watched.violations]);
-  const shown = showAll ? violations : violations.slice(0, VIOLATIONS_SHOWN);
-
-  const killerSlug = getRuleKillerSlug(build);
-  const opponent = killerSlug
-    ? getSlotContent(setRuleKillerSlug(createInitialBuild('solo_killer'), killerSlug), CHARACTER, gameLocale)
-    : null;
-  const icon = (slot: BuildSlotRef, content: SlotContent) => (
-    <span
-      key={getSlotKey(slot)}
-      title={content.name}
-      className={`shrink-0 rounded-md ${hasViolation(violations, slot) ? 'ring-2 ring-rose-500/60' : ''}`}
-    >
-      <EntityIcon category={content.category} slug={content.slug} role={content.role} rarity={content.rarity} label={content.name} className="h-7 w-7 rounded-md" />
-    </span>
-  );
-  const divider = <span aria-hidden="true" className="h-5 w-px shrink-0 bg-slate-800" />;
-  const players = listPlayers(build);
-
-  const actionClass = (tone: 'primary' | 'plain') => `${buttonClass(tone)} justify-center max-sm:flex-1 max-sm:py-2`;
-  // At the top right, and on phones at the end of the card.
-  const actions = (
-    <>
-      {synced ? (
-        watched.externalUrl && (
-          <a href={watched.externalUrl} target="_blank" rel="noopener noreferrer" className={actionClass('plain')}>
-            {t('watch.build.openSource')}
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
-        )
-      ) : (
-        <Link to="/" search={{ watch: listId, build: watched.id }} className={actionClass(broken ? 'primary' : 'plain')}>
-          <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-          {t(broken ? 'watch.fix.action' : 'watch.build.open')}
-        </Link>
-      )}
-      <ActionMenu
-        label={t('watch.more')}
-        icon={MoreHorizontal}
-        items={[
-          { key: 'history', label: t('watch.history.action'), icon: History, onSelect: onHistory },
-          { key: 'png', label: t('watch.build.downloadPng'), icon: Download, onSelect: onDownload },
-          {
-            key: 'delete',
-            label: t('watch.build.delete'),
-            icon: Trash2,
-            danger: true,
-            disabled: synced || !canEdit,
-            hint: synced ? t('watch.build.managedByApi') : undefined,
-            onSelect: onDelete,
-          },
-        ]}
+  const startEditing = useRef(names.start);
+  startEditing.current = names.start;
+  const editName = useCallback((player: PlayerRef) => startEditing.current(watched, player.survivorIndex ?? 0), [watched]);
+  // The input that had the focus is gone afterwards.
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  const isEditing = editing !== null;
+  useEffect(() => {
+    if (wasEditing.current && !isEditing) editButton.current?.focus({ preventScroll: true });
+    wasEditing.current = isEditing;
+  }, [isEditing]);
+  /** What the other version calls whatever the person typed something else for. */
+  const theirs = !editing?.isNewer
+    ? []
+    : [
+        ...(editing.changes.title !== undefined && editing.changes.title !== shown.title
+          ? [`${t('watch.build.title')}: ${shown.title || t('common.none')}`]
+          : []),
+        ...Object.entries(editing.changes.labels).flatMap(([index, label]) => {
+          const player: PlayerRef = { role: 'survivor', survivorIndex: Number(index) };
+          const current = getPlayer(build, player)?.playerLabel ?? '';
+          return label === current ? [] : [`${playerName(t, player)}: ${current || t('common.none')}`];
+        }),
+      ];
+  const onInputKeyDown = (e: React.KeyboardEvent) => {
+    // An input method takes Escape for itself.
+    if (e.key !== 'Escape' || e.nativeEvent.isComposing || names.busy) return;
+    e.preventDefault();
+    names.cancel();
+  };
+  const nameField = (index: number) => {
+    const player = playerName(t, { role: 'survivor', survivorIndex: index });
+    return (
+      <input
+        form={formId}
+        maxLength={PLAYER_LABEL_MAX}
+        autoComplete="off"
+        autoFocus={editing?.focus === index}
+        value={editing?.changes.labels[index] ?? getPlayer(build, { role: 'survivor', survivorIndex: index })?.playerLabel ?? ''}
+        disabled={names.busy}
+        aria-label={`${player}: ${t('crafter.survivor.playerLabelPlaceholder')}`}
+        placeholder={t('crafter.survivor.playerLabelPlaceholder')}
+        onChange={(e) => names.setLabel(index, e.target.value)}
+        onKeyDown={onInputKeyDown}
+        className={nameInputClass}
       />
-    </>
-  );
+    );
+  };
+
+  const isFix = broken && canEdit;
 
   return (
-    <li className={`flex flex-col gap-2.5 rounded-xl border bg-[#0b0f19] p-3 sm:p-4 ${broken ? 'border-rose-500/40' : 'border-slate-800'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="flex min-w-0 items-center gap-2 text-sm font-bold text-slate-100">
-            <ModeIcon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-            <span className="truncate">{watched.title}</span>
-          </h3>
-          <BuildStateText status={watched.status} count={watched.violationCount} />
-          {synced && (
-            <Badge>
-              <Link2 className="h-3 w-3" aria-hidden="true" />
-              {t('watch.build.synced')} <span className="wrap-anywhere font-mono font-normal">{watched.externalId}</span>
-            </Badge>
-          )}
-        </div>
-        <div className="relative flex min-w-56 items-center justify-end gap-2 max-sm:hidden">{actions}</div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-0.5">
-        {opponent && !getPlayer(build, { role: 'killer' }) && (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-slate-400">vs {icon(CHARACTER, opponent)}</span>
-        )}
-        {players.map((player) => {
-          const filled = listLoadoutSlots(player).flatMap((slot) => {
-            const content = getSlotContent(build, slot, gameLocale);
-            return content ? [{ slot, content }] : [];
-          });
-          const perks = filled.filter(({ slot }) => slot.slotType === 'perk');
-          const equipment = filled.filter(({ slot }) => slot.slotType !== 'perk');
-          return (
-            <span key={`${player.role}-${player.survivorIndex ?? 0}`} className="flex shrink-0 items-center gap-1">
-              {players.length > 1 && (
-                <span className="text-xs text-slate-400">{getPlayer(build, player)?.playerLabel || playerName(t, player)}</span>
-              )}
-              {player.role === 'killer' && opponent && icon(CHARACTER, opponent)}
-              {perks.map(({ slot, content }) => icon(slot, content))}
-              {equipment.length > 0 && divider}
-              {equipment.map(({ slot, content }) => icon(slot, content))}
+    // "Show more" moves the focus here.
+    <article
+      tabIndex={-1}
+      data-players={playerCount(build)}
+      className={`flex min-w-0 flex-col gap-2 rounded-xl border bg-[#0b0f19] p-2.5 ${broken ? 'border-rose-500/40' : 'border-slate-800'}`}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Heading className={shown.title && !editing ? 'wrap-anywhere min-w-0 text-sm font-bold text-slate-100' : 'sr-only'}>
+          {canRename && !editing ? (
+            // A shortcut for the button beside it, which the keyboard reaches.
+            <span className="cursor-text hover:text-sky-200" onClick={() => names.start(watched, 'title')}>
+              {name}
             </span>
-          );
-        })}
+          ) : (
+            name
+          )}
+        </Heading>
+        {editing && (
+          <form
+            id={formId}
+            className="flex min-w-0 basis-full flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void names.save();
+            }}
+          >
+            <span className="min-w-0 flex-[1_1_12rem]">
+              <input
+                maxLength={WATCH_TITLE_MAX}
+                autoComplete="off"
+                autoFocus={editing.focus === 'title'}
+                value={editing.changes.title ?? shown.title}
+                disabled={names.busy}
+                aria-label={t('watch.build.title')}
+                placeholder={t('watch.build.title')}
+                onChange={(e) => names.setTitle(e.target.value)}
+                onKeyDown={onInputKeyDown}
+                className={nameInputClass}
+              />
+            </span>
+            <Button type="submit" tone="primary" busy={names.busy}>
+              {t('common.save')}
+            </Button>
+            <Button disabled={names.busy} onClick={names.cancel}>
+              {t('common.cancel')}
+            </Button>
+          </form>
+        )}
+        <BuildStateText status={shown.status} count={shown.violationCount} />
+        {synced && (
+          <Badge>
+            <Link2 className="h-3 w-3" aria-hidden="true" />
+            {t('watch.build.synced')}
+          </Badge>
+        )}
+        {sheet === 'changed' && (
+          <Link to="/watch/$listId" params={{ listId }} search={{ tab: 'gallery' }} title={t('watch.names.changedNote')}>
+            <Badge tone="warning">{t('watch.gallery.sheet.changed')}</Badge>
+          </Link>
+        )}
+        {canRename && !editing && (
+          <button
+            ref={editButton}
+            type="button"
+            aria-label={`${t('watch.names.edit')}: ${name}`}
+            title={t('watch.names.edit')}
+            onClick={() => names.start(watched, 'title')}
+            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
-      {shown.length > 0 && (
-        <ul className="space-y-1.5">
-          {shown.map((violation, index) => {
-            const source = describeViolationSource(t, violation, rules?.ruleset ?? null, killerSlug, gameLocale);
-            return (
-              <li
-                key={`${violation.code}-${index}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/20 bg-[#140d14] px-3 py-2 text-xs text-rose-100"
-              >
-                <span>{localizeViolation(t, violation)}</span>
-                {source && (
-                  <span className="wrap-anywhere min-w-0 rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-xs text-slate-300">
-                    {t('crafter.violationSource.label', { source })}
-                  </span>
-                )}
-              </li>
-            );
+      {editing?.isNewer && (
+        <Notice
+          tone="warning"
+          title={t('watch.conflict.title', {
+            name: actorName(shown.updatedBy) ?? t('watch.actor.deleted'),
+            time: relativeTime(shown.updatedAt, locale),
           })}
-        </ul>
-      )}
-      {violations.length > shown.length && (
-        <button type="button" onClick={() => setShowAll(true)} className="text-xs font-semibold text-sky-300 underline">
-          {t('watch.build.showMore', { count: violations.length - shown.length })}
-        </button>
+        >
+          <p>{t('watch.names.conflict')}</p>
+          {theirs.length > 0 && <p className="wrap-anywhere">{t('watch.names.theirs', { names: theirs.join(' / ') })}</p>}
+        </Notice>
       )}
 
-      <p className="text-xs text-slate-400">
-        {t('watch.build.updatedBy', { name: actorName(watched.updatedBy) ?? t('watch.actor.deleted') })} ·{' '}
-        <RelativeTime at={watched.updatedAt} /> · {t('watch.build.revision', { revision: watched.revision })}
-      </p>
+      <BuildOverview
+        title={name}
+        build={build}
+        violations={violations}
+        view="icons"
+        gameLocale={gameLocale}
+        underKiller={underKiller}
+        nameField={editing ? nameField : undefined}
+        onEditName={canRename && !editing ? editName : undefined}
+      />
 
-      <div className="relative flex items-center gap-2 sm:hidden">{actions}</div>
-    </li>
+      {violations.length > 0 && <ViolationList build={build} violations={violations} rules={rules} gameLocale={gameLocale} />}
+
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
+        <details className="text-xs text-slate-400 open:basis-full">
+          <summary className="w-fit cursor-pointer py-1 hover:text-slate-200">{t('watch.build.details')}</summary>
+          <p className="wrap-anywhere pt-1">
+            {t('watch.build.updatedBy', { name: actorName(watched.updatedBy) ?? t('watch.actor.deleted') })} ·{' '}
+            <RelativeTime at={watched.updatedAt} /> · {t('watch.build.revision', { revision: watched.revision })}
+            {synced && (
+              <>
+                {' · '}
+                {t('watch.build.externalId')} <span className="font-mono">{watched.externalId}</span>
+              </>
+            )}
+          </p>
+        </details>
+        {/* As wide as the list of further actions needs. */}
+        <div className="relative ml-auto flex min-w-56 items-center justify-end gap-2">
+          {!synced ? (
+            <Link to="/" search={{ watch: listId, build: watched.id }} className={buttonClass(isFix ? 'primary' : 'plain')}>
+              <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+              {t(isFix ? 'watch.fix.action' : 'watch.build.open')}
+            </Link>
+          ) : watched.externalUrl ? (
+            <a href={watched.externalUrl} target="_blank" rel="noopener noreferrer" className={buttonClass('plain')}>
+              {t('watch.build.openSource')}
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          ) : (
+            <span className="text-xs text-slate-400">{t('watch.build.managedByApi')}</span>
+          )}
+          <ActionMenu
+            label={t('watch.more')}
+            icon={MoreHorizontal}
+            items={[
+              { key: 'history', label: t('watch.history.action'), icon: History, onSelect: onHistory },
+              { key: 'png', label: t('watch.build.downloadPng'), icon: Download, onSelect: onDownload },
+              {
+                key: 'delete',
+                label: t('watch.build.delete'),
+                icon: Trash2,
+                danger: true,
+                disabled: synced || !canEdit || busy || names.busy,
+                hint: synced ? t('watch.build.managedByApi') : undefined,
+                onSelect: onDelete,
+              },
+            ]}
+          />
+        </div>
+      </div>
+    </article>
   );
 }

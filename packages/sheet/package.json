@@ -1,12 +1,15 @@
 {
   "name": "@rbd/sheet",
-  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./brand": {
+      "types": "./src/brand.ts",
+      "default": "./src/brand.ts"
     }
   },
   "scripts": {
@@ -16,6 +19,7 @@
   "dependencies": {
     "@rbd/catalog": "workspace:*",
     "@rbd/core": "workspace:*",
+    "budoux": "^0.11.0",
     "fflate": "^0.8.2"
   }
 }

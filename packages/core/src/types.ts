@@ -10,7 +10,8 @@ export type BalancingFileMap = Record<string, string>;
 // Diagnostics
 // ---------------------------------------------------------------------------
 
-export type DiagnosticSeverity = 'error' | 'warning';
+/** `info` states a fact about valid rules that may well be intended, such as an entry without effect. */
+export type DiagnosticSeverity = 'error' | 'warning' | 'info';
 
 export type DiagnosticCode =
   | 'invalid_path'
@@ -31,6 +32,11 @@ export type DiagnosticCode =
   | 'invalid_exception'
   | 'empty_whitelist'
   | 'whitelist_entry_banned'
+  | 'whitelist_narrowed'
+  | 'addon_item_banned'
+  | 'redundant_ban'
+  | 'duplicate_entry'
+  | 'former_name'
   | 'ineffective_exception'
   | 'unused_exception'
   | 'category_fully_banned'
@@ -83,6 +89,10 @@ export type RestrictionKind =
   | 'blacklist'
   | 'whitelist'
   | 'rarity'
+  /** `item_type_caps` sets the limit of the item's type to 0. */
+  | 'item_type_cap'
+  /** No item of the add-on's type is allowed. The check points at a rule that bans such items. */
+  | 'no_item'
   | 'require'
   | 'perk_repetition'
   | 'combo'
@@ -123,7 +133,7 @@ export interface RestrictionCheck {
   path?: (string | number)[];
   /** The organizer's inline YAML comment when there is one, otherwise a generated explanation. */
   reason?: string;
-  /** For rarity bans. */
+  /** For rarity bans, and for whitelists that let the entity through by its rarity. */
   rarity?: string;
   /** Set when `outcome` is `exempt`. */
   exception?: AppliedException;
@@ -138,6 +148,13 @@ export interface RuleProvenance {
   reason?: string;
   /** Every rule that covers the entity in this matchup, in evaluation order. Absent when none does. */
   checks?: RestrictionCheck[];
+  /** Only where a {@link HotfixRuling} decides: the ruling of the files, which returns once it is withdrawn. */
+  normal?: RuleProvenance;
+  /**
+   * Only in a public projection, where `normal` would name a hidden rule: the result of the files alone.
+   * Players could read it from the effective rules before the ruling, so it reveals nothing more.
+   */
+  normalStatus?: RuleStatus;
 }
 
 export type ConstraintProvenance = Omit<RuleProvenance, 'status'>;
@@ -153,6 +170,9 @@ export interface VisibilityPolicy {
   showKillerOverrides: boolean;
   /** Organizer notes appear next to the build in the Build Crafter, not only on the rules page. */
   showNotesInCrafter: boolean;
+  /** Visitors can copy or download what they see as text. Rulesets compiled before the flag lack it. */
+  allowTextExport: boolean;
+  /** Visitors can have the source files and the compiled rules. Has no effect without `allowTextExport`. */
   allowDataDownload: boolean;
 }
 
@@ -196,6 +216,19 @@ export interface RarityBan {
   except: RuleException[];
 }
 
+/** A whitelist entry that lets every add-on of a rarity through, or only those for one type of item. */
+export interface RarityAllowance {
+  rarity: Rarity;
+  /** Only for item add-ons. */
+  itemType?: ItemType;
+}
+
+/** A rarity as an authored whitelist has it, which may mix rarities with slugs. */
+export interface ListedRarity extends RarityAllowance {
+  /** Its position in the whole list of the file. */
+  index: number;
+}
+
 export interface BlacklistEntry {
   slug: string;
   /** Targets only. */
@@ -217,8 +250,10 @@ export interface RuleBlock {
   list?: RuleListKind;
   /** Blacklist entries with their exceptions; empty for whitelists. */
   blacklist: BlacklistEntry[];
-  /** Whitelisted slugs; empty for blacklists. */
+  /** Slugs the whitelist names; empty for blacklists. {@link whitelistRarities} may let more through. */
   whitelist: string[];
+  /** Rarities the whitelist lets through. Absent when it names none. */
+  whitelistRarities?: ListedRarity[];
   /** Whitelist exceptions: unlisted entities permitted for a killer or group. */
   whitelistExceptions: RuleException[];
   banRarities: RarityBan[];
@@ -388,9 +423,43 @@ export interface ChangelogEntry {
   file: string;
 }
 
-/** Emergency overlay applied on top of a published version by the Production UI. */
+/** What a {@link HotfixRuling} can rule on. A shared offering is ruled on separately for either side. */
+export type HotfixCategory = RuleCategory | 'maps';
+
+/** One entity, against every killer or against one. At most one ruling exists per target. */
+export interface HotfixTarget {
+  category: HotfixCategory;
+  slug: string;
+  /** Absent: every killer, and builds that face no particular one. */
+  killer?: string;
+}
+
+/**
+ * A temporary ruling that replaces whatever the files say about the use of one entity, pool included.
+ * It changes nothing else: limits, combination bans, requirements and the rules of the game still hold.
+ */
+export interface HotfixRuling extends HotfixTarget {
+  verdict: 'allowed' | 'banned';
+  /** Shown to players. */
+  reason?: string;
+}
+
+/** A killer that a hotfix disables. */
+export interface DisabledKiller {
+  killer: string;
+  reason?: string;
+}
+
+/**
+ * Temporary overlay on a published version, managed on the website. It outlives new versions until it is
+ * withdrawn. `rulings` apply after the files are evaluated, and one for a killer goes before one for every
+ * killer. The `banned…` lists are the older form: bans for everyone, evaluated with the rules of the files.
+ */
 export interface HotfixOverlay {
+  rulings?: HotfixRuling[];
   disabledKillers?: string[];
+  /** By killer. Overlays from before it existed have one `reason` for everything: see `disabledKillerEntries`. */
+  disabledKillerReasons?: Record<string, string>;
   bannedSurvivorPerks?: string[];
   bannedKillerPerks?: string[];
   bannedItems?: string[];
@@ -440,6 +509,39 @@ export interface CompileResult {
 // Public projection
 // ---------------------------------------------------------------------------
 
+/** `null` means no limit. */
+export interface LimitChange {
+  /** YAML path, as in the provenance of limits: `max_perk_repetition`, `item_type_caps.med_kit`, `killer.max_perks`. */
+  key: string;
+  before: number | null;
+  after: number | null;
+}
+
+/** Counts of an equipment requirement; 0 where it is not in force. */
+export interface RequirementDelta {
+  slugs: string[];
+  before: number;
+  after: number;
+}
+
+/** How one effective scope differs from another. Categories and kinds without a difference are left out. */
+export interface ScopeDelta {
+  /** Entities that became banned, and banned ones that became allowed. */
+  rules: Partial<Record<RuleCategory, { banned: string[]; allowed: string[] }>>;
+  requirements: Partial<Record<RuleCategory, RequirementDelta[]>>;
+  /** Perks of the combination bans that came into force, and of those that were lifted. */
+  combos: Partial<Record<'survivorCombos' | 'survivorTeamCombos' | 'killerCombos', { added: string[][]; lifted: string[][] }>>;
+  limits: LimitChange[];
+}
+
+/** One group as its killers face it, before rules of their own or of other groups. */
+export interface GroupEffect {
+  /** General + the group + hotfix, without provenance. Power add-ons are those of the group's killers. */
+  scope: EffectiveScope;
+  /** Compared with General + hotfix. */
+  delta: ScopeDelta;
+}
+
 export interface PublicRulesetProjection
   extends Omit<CompiledRuleset, 'kind' | 'general' | 'baseline' | 'groups' | 'exclusiveGroups' | 'hotfix'> {
   kind: 'public';
@@ -449,7 +551,13 @@ export interface PublicRulesetProjection
   baseline?: EffectiveScope;
   /** Present only when `showGroups` is on. */
   groups?: CompiledGroup[];
-  hotfix?: { reason?: string; notes?: LocalizedText };
+  /**
+   * What each group amounts to on top of the General rules, by group slug. Present only when both
+   * `showGeneralRules` and `showGroups` are on. Older projections lack it.
+   */
+  groupEffects?: Record<string, GroupEffect>;
+  /** `rulings` and `killerBans` leave out what is dormant because its killer is not playable anyway. */
+  hotfix?: { reason?: string; notes?: LocalizedText; rulings?: HotfixRuling[]; killerBans?: DisabledKiller[] };
 }
 
 export type AnyRuleset = CompiledRuleset | PublicRulesetProjection;
@@ -490,14 +598,7 @@ export interface SoloSurvivorBuild {
   survivor: SurvivorBuildSlot;
 }
 
-export interface FullSquadBuild {
-  mode: 'full_squad';
-  killer: KillerBuildSlot;
-  /** Up to 4. */
-  survivors: SurvivorBuildSlot[];
-}
-
-/** A team of Survivors without a Killer loadout. */
+/** A team of Survivors. */
 export interface SurvivorSquadBuild {
   mode: 'survivor_squad';
   /** Decides which rules apply, as in SoloSurvivorBuild. */
@@ -506,7 +607,7 @@ export interface SurvivorSquadBuild {
   survivors: SurvivorBuildSlot[];
 }
 
-export type BuildLoadout = SoloKillerBuild | SoloSurvivorBuild | FullSquadBuild | SurvivorSquadBuild;
+export type BuildLoadout = SoloKillerBuild | SoloSurvivorBuild | SurvivorSquadBuild;
 export type BuildMode = BuildLoadout['mode'];
 
 export interface BuildSlotRef {

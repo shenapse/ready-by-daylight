@@ -19,7 +19,7 @@ import { changelogFrontmatterSchema, isRealDate, TEXT_LIMITS } from './schema.js
 import { splitFrontmatter } from './frontmatter.js';
 import { lockCatalog } from './catalog-lock.js';
 import type { RuledCategory } from './compare-targets.js';
-import { checkEntity, type EntityKind, entityLabel, suggestEntitySlugs } from './entities.js';
+import { admittingRarity, checkEntity, type EntityKind, entityLabel, suggestEntitySlugs } from './entities.js';
 import {
   ASSIGNMENT_PATH,
   changelogPath,
@@ -37,7 +37,7 @@ import { type AuthoredMapList, killerMapList, poolMapList } from './map-list.js'
 import { canonicalPerk, plainPerkEntry, writtenPerk } from './perk-refs.js';
 import { COMBO_KINDS, type ComboKind, SHARED_COMBO_PATHS } from './scope.js';
 import { commentOf } from './source.js';
-import { type BalancingFileMap, type ExceptionTarget, type MapList, type RarityCategory, RULE_CATEGORIES, type RuleCategory, type RuleListKind } from './types.js';
+import { type BalancingFileMap, type ExceptionTarget, type MapList, RARITY_CATEGORIES, type RarityAllowance, type RarityCategory, RULE_CATEGORIES, type RuleCategory, type RuleListKind } from './types.js';
 import { comboKey, didYouMean, suggestSlugs } from './util.js';
 
 /*
@@ -621,11 +621,43 @@ export function mutateEntityRule(
     const block = editor.mapAt(rulePath(editor, scope, category), action === 'ban');
     if (!block) return check(slugs);
     const key = isWhitelist(block) ? 'whitelist' : 'blacklist';
+    const rarities = key === 'whitelist' ? allowancesIn(editor, block) : [];
+    const byRarity = (slug: string) => admittingRarity(catalog, category, slug, rarities) >= 0;
     if ((action === 'ban') === (key === 'blacklist')) {
       check(slugs);
-      editor.addValues(block, key, slugs);
-    } else removeListed(editor, block, key, slugs, check);
+      editor.addValues(block, key, slugs.filter((slug) => !byRarity(slug)));
+      return;
+    }
+    const kept = key === 'whitelist' ? slugs.find(byRarity) : undefined;
+    if (kept !== undefined) {
+      const { rarity, itemType } = rarities[admittingRarity(catalog, category, kept, rarities)]!;
+      throw new MutationError(
+        'invalid_argument',
+        `The ${RULE_PATHS[category].join('.')} whitelist of this scope allows "${kept}" by its rarity (${rarity}${itemType ? ` for ${itemType}` : ''}). Replace the list without that rarity to ban it.`,
+      );
+    }
+    removeListed(editor, block, key, slugs, check);
   });
+}
+
+const allowanceKey = ({ rarity, itemType }: RarityAllowance): string => (itemType === undefined ? rarity : `${rarity}|${itemType}`);
+
+/** The rarities a block's whitelist lets through, as written. */
+const allowancesIn = (editor: YamlEditor, block: YAMLMap): RarityAllowance[] =>
+  editor.seqIn(block, 'whitelist').flatMap((item) => {
+    if (!isMap(item) || item.get('rarity') == null) return [];
+    const itemType = item.get('item_type');
+    return [{ rarity: item.get('rarity') as Rarity, ...(itemType != null && { itemType: itemType as ItemType }) }];
+  });
+
+function requireAllowances(category: RuleCategory, list: RuleListKind | null, rarities: readonly RarityAllowance[]): void {
+  if (rarities.length === 0) return;
+  if (list !== 'whitelist' || !(RARITY_CATEGORIES as readonly RuleCategory[]).includes(category)) {
+    throw new MutationError('invalid_argument', 'Only a whitelist of add-ons can let rarities through. Ban rarities with ban_rarities.');
+  }
+  if (category !== 'survivor_item_addons' && rarities.some(({ itemType }) => itemType !== undefined)) {
+    throw new MutationError('invalid_argument', 'An item type applies to item add-ons only.');
+  }
 }
 
 export interface RarityBanMutation {
@@ -662,10 +694,15 @@ export interface RuleListMutation {
   /** The complete list. Ignored when `list` is `null`. */
   slugs?: string[];
   /**
+   * For a whitelist of add-ons: every rarity it lets through. Without it, a list that stays a whitelist
+   * keeps the ones it has.
+   */
+  rarities?: readonly RarityAllowance[];
+  /**
    * The list the caller means to replace. When the file holds another one by now, the edit is refused,
    * so that entries somebody else added meanwhile are not dropped unseen.
    */
-  replaces?: { list: RuleListKind | null; slugs: readonly string[] };
+  replaces?: { list: RuleListKind | null; slugs: readonly string[]; rarities?: readonly RarityAllowance[] };
 }
 
 /**
@@ -674,10 +711,11 @@ export interface RuleListMutation {
  */
 export function mutateRuleList(
   files: BalancingFileMap,
-  { scope, category, list, slugs: given = [], replaces }: RuleListMutation,
+  { scope, category, list, slugs: given = [], rarities: givenRarities, replaces }: RuleListMutation,
   catalog: GameCatalog = getCatalog(),
 ): BalancingFileMap {
   requireRuleScope(scope, category);
+  requireAllowances(category, list, givenRarities ?? []);
   const canonical = canonicalFor(catalog, category);
   const slugs = given.map(canonical);
   return editScope(files, scope, catalog, (editor) => {
@@ -685,12 +723,14 @@ export function mutateRuleList(
     const block = editor.mapAt(rulePath(editor, scope, category), list !== null);
     if (!block) return;
     const current = block.get('whitelist') != null ? 'whitelist' : block.get('blacklist') != null ? 'blacklist' : undefined;
+    const present = current === 'whitelist' ? allowancesIn(editor, block) : [];
+    const rarities = list === 'whitelist' ? (givenRarities ?? present) : [];
     if (replaces) {
       const written = current ? editor.seqIn(block, current).map((item) => entryKey(item, editor.perks)) : [];
-      const holds = (kind: RuleListKind | null, entries: readonly string[]) =>
-        (current ?? null) === kind && (kind === null || comboKey(written) === comboKey(entries));
-      if (holds(list, slugs)) return;
-      if (!holds(replaces.list, replaces.slugs.map(canonical))) {
+      const holds = (kind: RuleListKind | null, entries: readonly string[], allowances: readonly RarityAllowance[]) =>
+        (current ?? null) === kind && (kind === null || comboKey(written) === comboKey([...entries, ...allowances.map(allowanceKey)]));
+      if (holds(list, slugs, rarities)) return;
+      if (!holds(replaces.list, replaces.slugs.map(canonical), replaces.rarities ?? [])) {
         throw new MutationError(
           'invalid_argument',
           `The list in ${RULE_PATHS[category].join('.')} of this scope is not the one this edit was made for; review the current list and change it again.`,
@@ -719,13 +759,19 @@ export function mutateRuleList(
       editor.set(block, current ?? 'blacklist', null);
       editor.set(block, 'except', null);
     }
-    editor.syncList(block, list, slugs, (added) => requireEntities(catalog, category, added, owner));
+    const wanted = new Set(rarities.map(allowanceKey));
+    const keptRarities = present.map(allowanceKey).filter((key) => current === list && wanted.has(key));
+    editor.syncList(block, list, [...slugs, ...keptRarities], (added) => requireEntities(catalog, category, added, owner));
+    for (const allowance of rarities) {
+      if (keptRarities.includes(allowanceKey(allowance))) continue;
+      editor.addAllowance(block, allowance);
+    }
     if (current === list) return;
     const listed = new Set(slugs);
     for (const { slug, target } of carried) {
       if (list === 'blacklist' && listed.has(slug)) {
         editor.addException(editor.entry(block, 'blacklist', slug, 'slug')!, { ...target });
-      } else if (list === 'whitelist' && !listed.has(slug)) {
+      } else if (list === 'whitelist' && !listed.has(slug) && admittingRarity(catalog, category, slug, rarities) < 0) {
         editor.addValues(block, 'except', [{ slug, ...target }]);
       }
     }
@@ -1462,6 +1508,7 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
   const collect = (seq: YAMLSeq | undefined, keyName: string, entryOf: (item: Node) => ReasonedEntry, perks?: GameCatalog) => {
     for (const item of seq?.items ?? []) {
       if (!isNode(item) || isAlias(item)) continue;
+      if (keyName === 'slug' && isMap(item) && item.has('rarity')) continue;
       // `- Hex: Ruin` is a map as well.
       const prefixed = perks && isMap(item) && writtenPerk(perks, item) !== undefined;
       const named = !isMap(item) ? undefined : prefixed ? item.items[0]!.value : item.get(keyName, true);
@@ -1497,6 +1544,7 @@ function entriesIn(editor: YamlEditor, scope: ReasonScope, catalog: GameCatalog)
     const perks = isPerkCategory(category) ? catalog : undefined;
     const block = lenient(() => editor.mapAt(rulePath(editor, scope, category), false));
     if (!block) continue;
+    // Rarities on a whitelist name no entry.
     for (const list of ['blacklist', 'whitelist']) collectSlugs(block, list, (slug) => ({ kind: 'entry', category, slug }), perks);
     collect(lenient(() => editor.seq(block, 'ban_rarities', false)), 'rarity', (item) => ({ kind: 'rarity', category, rarity: entryKey(item) as Rarity }));
     for (const item of lenient(() => editor.seq(block, 'blacklist', false))?.items ?? []) {
@@ -1968,7 +2016,8 @@ function entryKey(node: unknown, perks?: GameCatalog): string {
     if (isSeq(anyOf)) return entryKey(anyOf, perks);
     const slug = node.get('slug');
     if (slug != null) return perks ? canonicalPerk(perks, String(slug)) : String(slug);
-    return String(node.get('rarity') ?? '');
+    const itemType = node.get('item_type');
+    return `${String(node.get('rarity') ?? '')}${itemType == null ? '' : `|${String(itemType)}`}`;
   }
   return String(node);
 }
@@ -2107,6 +2156,16 @@ class YamlEditor {
       if (seq.items.some((item) => keyOfItem(item, this.perks) === wanted)) continue;
       this.append(seq, isException(value) ? this.#plain(value) : value);
     }
+  }
+
+  /** Adds a rarity to a whitelist, which holds it already or not. */
+  addAllowance(block: YAMLMap, { rarity, itemType }: RarityAllowance): void {
+    const seq = this.seq(block, 'whitelist', true)!;
+    const wanted = allowanceKey({ rarity, itemType });
+    if (seq.items.some((item) => isMap(item) && entryKey(item) === wanted)) return;
+    const entry = this.doc.createNode({ rarity, ...(itemType !== undefined && { item_type: itemType }) }) as YAMLMap;
+    entry.flow = true;
+    this.append(seq, entry);
   }
 
   removeValues(parent: YAMLMap, key: string, values: readonly ListValue[]): void {

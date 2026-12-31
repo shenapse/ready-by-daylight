@@ -6,7 +6,7 @@ import type { WatchlistDetails, WatchWebhook, WatchWebhookKind } from '../../lib
 import { useAction } from '../../lib/useAction';
 import { isWebhookPaused, WATCH_NAME_MAX } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
-import { CodeBlock } from '../ProjectMcpPanel';
+import { CodeBlock } from '../CodeBlock';
 import { Badge, Button, inputClass, Notice, Panel, SELECTED_SEGMENT, StateText } from '../ui';
 import { NotifyModeCards, RelativeTime } from './WatchStatus';
 
@@ -125,6 +125,7 @@ export function WatchNotificationsTab({
           disabled={!canManage || busy === 'mode'}
           onChange={(notifyMode) => save('mode', { notifyMode })}
         />
+        {details.gallery && <p className="text-xs text-slate-400">{t('watch.mode.galleryNote')}</p>}
         <label className="flex cursor-pointer items-start gap-2 text-xs">
           <input
             type="checkbox"

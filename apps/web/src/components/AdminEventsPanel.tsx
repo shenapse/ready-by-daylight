@@ -152,6 +152,7 @@ export function AdminEventsPanel(): React.JSX.Element {
                   <Link
                     to="/e/$eventId"
                     params={{ eventId: ev.id }}
+                    target="_blank"
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
                   >
                     <span>{t('events.manager.open')}</span>

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import type { CompiledKiller, MutationScope, RuleBlock, RuleCategory, RuledCategory, RuleListKind } from '@rbd/core';
+import { RARITIES, type Rarity } from '@rbd/catalog';
+import { type CompiledKiller, type MutationScope, RARITY_CATEGORIES, type RarityAllowance, type RuleBlock, type RuleCategory, type RuledCategory, type RuleListKind } from '@rbd/core';
 import { ListChecks } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import {
   convertRuleList,
   isFarReaching,
+  letThroughByRarity,
   killerMapListEdit,
   listableMaps,
   listableSlugs,
@@ -18,13 +20,14 @@ import {
   type RuleListState,
   sameRuleList,
 } from '../../../lib/ruleEditing';
+import { allowanceKey, useAllowanceLabel } from '../../allowances';
 import { type ConfirmEffect, EffectList, useConfirm } from '../../ConfirmDialog';
 import { Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { categoryLabel, EntityChip, Segmented } from '../parts';
 import { useNameList } from './confirmed';
 import { AddPicker } from './AddPicker';
-import { RemoveButton, useScopeLabel } from './fields';
+import { RemoveButton, ToggleChip, useScopeLabel } from './fields';
 import { usePendingInput } from './pending';
 
 type Mode = RuleListKind | 'none';
@@ -84,6 +87,7 @@ export function RuleListForm({
       universe={listableSlugs(ruleset, editing.catalog, scope, category)}
       about={(mode) => t(`studio.edit.list.about.${mode}`)}
       scopeName={scopeLabel(scope)}
+      rarities={(RARITY_CATEGORIES as readonly RuleCategory[]).includes(category) ? RARITIES.filter((rarity) => !block?.banRarities.some((ban) => ban.rarity === rarity)) : []}
       emptyWhitelist={t('studio.edit.list.emptyWhitelist')}
       others={t('studio.edit.list.others')}
       initial={initial}
@@ -166,6 +170,7 @@ function ListForm({
   current,
   block,
   universe,
+  rarities = [],
   about,
   emptyWhitelist,
   others,
@@ -181,6 +186,8 @@ function ListForm({
   block?: RuleBlock;
   /** Everything the list can decide on. */
   universe: readonly string[];
+  /** What a whitelist can let through as a whole. */
+  rarities?: readonly Rarity[];
   about: (mode: Mode) => string;
   emptyWhitelist: string;
   /** What else still applies. */
@@ -194,6 +201,9 @@ function ListForm({
   const confirm = useConfirm();
   const listed = useNameList();
   const [next, setNext] = useState<RuleListState>(initial ?? current);
+  const allowanceLabel = useAllowanceLabel();
+  const allowed = next.rarities ?? [];
+  const setAllowed = (entries: RarityAllowance[]) => setNext({ list: next.list, slugs: next.slugs, ...(entries.length > 0 && { rarities: entries }) });
   const { banned, lifted, keptExceptions, endedExceptions } = previewRuleList(block, next, universe, current);
   const changed = !sameRuleList(current, next);
   const input = listInputLabel(t, category, scopeName);
@@ -231,14 +241,40 @@ function ListForm({
           <div className="flex flex-wrap gap-1.5">
             <Button onClick={() => setNext(convertRuleList(current, next.list, universe))}>{t('studio.edit.list.sameEffect')}</Button>
             {/* Entries outside the pool stay listed: this form does not decide on them. */}
-            <Button onClick={() => setNext({ ...next, slugs: [...new Set([...next.slugs, ...universe])] })}>{t('studio.edit.list.all')}</Button>
-            <Button onClick={() => setNext({ ...next, slugs: [] })}>{t('studio.edit.list.empty')}</Button>
+            <Button onClick={() => setNext({ ...next, slugs: [...new Set([...next.slugs, ...universe.filter((slug) => !letThroughByRarity(next, slug))])] })}>{t('studio.edit.list.all')}</Button>
+            <Button onClick={() => setNext({ list: next.list, slugs: [] })}>{t('studio.edit.list.empty')}</Button>
           </div>
+          {next.list === 'whitelist' && (rarities.length > 0 || next.rarities) && (
+            <div role="group" aria-label={t('studio.edit.list.rarities')} className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 font-semibold text-slate-300">{t('studio.edit.list.rarities')}</span>
+              {rarities.map((rarity) => {
+                const pressed = allowed.some((entry) => entry.rarity === rarity && !entry.itemType);
+                return (
+                  <ToggleChip
+                    key={rarity}
+                    pressed={pressed}
+                    onClick={() => setAllowed(pressed ? allowed.filter((entry) => entry.rarity !== rarity || entry.itemType) : [...allowed, { rarity }])}
+                  >
+                    {t(`studio.rarity.${rarity}`)}
+                  </ToggleChip>
+                );
+              })}
+              {/* Those for one type of item are written in the file. Here they can only be taken off. */}
+              {allowed
+                .filter(({ itemType }) => itemType)
+                .map((entry) => (
+                  <span key={allowanceKey(entry)} className="inline-flex items-center gap-1 text-slate-200">
+                    {allowanceLabel(entry)}
+                    <RemoveButton label={t('studio.edit.list.removeEntry', { name: allowanceLabel(entry) })} onClick={() => setAllowed(allowed.filter((other) => other !== entry))} />
+                  </span>
+                ))}
+            </div>
+          )}
           <AddPicker
             label={t('studio.edit.list.add')}
             reach={scopeName}
             category={category}
-            slugs={universe.filter((slug) => !next.slugs.includes(slug))}
+            slugs={universe.filter((slug) => !next.slugs.includes(slug) && !letThroughByRarity(next, slug))}
             note={t('studio.edit.list.trial')}
             onAdd={(slugs) => setNext({ ...next, slugs: [...next.slugs, ...slugs] })}
           />
@@ -258,7 +294,7 @@ function ListForm({
           )}
         </>
       )}
-      {next.list === 'whitelist' && next.slugs.length === 0 && <Notice tone="warning">{emptyWhitelist}</Notice>}
+      {next.list === 'whitelist' && next.slugs.length === 0 && allowed.length === 0 && <Notice tone="warning">{emptyWhitelist}</Notice>}
       {changed && (
         <Notice title={t('studio.edit.list.preview')}>
           {banned.length + lifted.length === 0 && <p>{t('studio.edit.list.noEffect')}</p>}

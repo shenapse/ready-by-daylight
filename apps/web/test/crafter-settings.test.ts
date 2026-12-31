@@ -21,11 +21,12 @@ describe('remembered ruleset', () => {
     expect(toSavedSelection({ ...published, versionTag: 'v2', isOutdated: false })).toEqual({
       kind: 'public', orgSlug: 'org', rulesetSlug: 'main',
     });
-    expect(toSavedSelection({ kind: 'unrestricted' })).toBeNull();
+    expect(toSavedSelection({ kind: 'unrestricted' })).toEqual({ kind: 'unrestricted' });
   });
 
   it('reads back what it saved and ignores anything else', () => {
     for (const saved of [
+      { kind: 'unrestricted' },
       { kind: 'demo' },
       { kind: 'event', eventId: 'e1' },
       { kind: 'public', orgSlug: 'org', rulesetSlug: 'main', versionTag: 'v1' },

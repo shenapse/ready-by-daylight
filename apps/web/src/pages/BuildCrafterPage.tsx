@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type BuildLoadout, type BuildMode, validateBuild } from '@rbd/core';
+import { type AnyRuleset, type BuildLoadout, runtimeEnvironment, validateBuild } from '@rbd/core';
 import {
   readBuildSheetFromBlob,
   type BuildSheetComplianceSummary,
@@ -18,24 +18,27 @@ import {
   Shield,
   Skull,
   Upload,
-  User,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 import { ContextBar } from '../components/ContextBar';
+import { ContextChip } from '../components/ContextChip';
 import { useConfirm } from '../components/ConfirmDialog';
 import { DisplaySizeSlider } from '../components/DisplaySizeSlider';
 import { DropOverlay } from '../components/DropOverlay';
 import { EntityViewSwitch } from '../components/EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../components/ExportSheetDialog';
-import { EntityIcon } from '../components/EntityIcon';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { LoadoutCard } from '../components/LoadoutCard';
+import { OpponentPicker } from '../components/OpponentPicker';
 import { OrganizerNotes } from '../components/OrganizerNotes';
 import { OrganizerPromo } from '../components/OrganizerPromo';
 import { RulesetPicker } from '../components/RulesetPicker';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { SlotPickerModal } from '../components/SlotPickerModal';
-import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
+import { SurvivorSizeControl, TeamOfOneNotice } from '../components/SurvivorTeamControls';
+import { UndoRedoButtons } from '../components/UndoRedoButtons';
+import { useSlotPicker } from '../components/useSlotPicker';
 import { useSlotSwap } from '../components/useSlotSwap';
 import {
   WatchConflictDialog,
@@ -45,46 +48,58 @@ import {
 } from '../components/watch/WatchFixBar';
 import { type SavedToWatchlist, WatchLoginDialog, WatchSaveDialog } from '../components/watch/WatchSaveDialog';
 import { useI18n } from '../i18n';
-import { ApiClientError, getPublicEphemeralEvent, getPublicRuleset } from '../lib/api';
+import { ApiClientError, getPublicEphemeralEvent, getPublicGallery, getPublicRuleset } from '../lib/api';
+import { type EditedBuild, slotAfterStep, useBuildHistory } from '../lib/buildHistory';
 import {
+  type BuildSide,
   buildBalancingContext,
   createInitialBuild,
   DEFAULT_KILLER_SLUG,
   defaultKillerSlug,
   describeViolationSource,
+  getBuildSide,
   getDemoRuleset,
   getSlotViolations,
+  getSoleCheck,
   loadDraftFromStorage,
-  effectiveMaxSurvivors,
   localizeViolation,
   MAX_SURVIVORS,
-  MIN_SURVIVORS,
   normalizeBuild,
   normalizeRoster,
-  openBuild,
   replaceDefaultKiller,
+  type Roster,
   saveDraftToStorage,
-  setSurvivorCount,
   switchBuildMode,
-  updateRoster,
+  switchBuildSide,
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import {
+  chooseSelection,
+  forgetSelection,
   loadHideBanned,
   loadSelection,
+  sameSelection,
   type SavedSelection,
   saveHideBanned,
-  saveSelection,
   toSavedSelection,
+  visitSelection,
 } from '../lib/crafterStorage';
 import { useErrorMessage } from '../lib/eligibility';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { useEditKeys } from '../lib/editKeys';
 import { useEntityView } from '../lib/entityView';
 import {
   clearPlayer,
+  emptySlot,
   getRuleKillerSlug,
+  getSlotKey,
+  getSurvivors,
+  isPlayerEmpty,
+  KILLER_CHARACTER_SLOT,
+  parseSlotKey,
   setPlayerLabel,
   setRuleKillerSlug,
+  unequipSlot,
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
@@ -105,16 +120,32 @@ import type {
   PublicEphemeralEventDetailResponse,
   PublicRulesetDetailResponse,
 } from '../lib/types';
+import { parseVersionParam, shareTargetOf } from '../lib/shareLinks';
 import { useFileDrop } from '../lib/useFileDrop';
+import { useReturnTo } from '../lib/useReturn';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
-import { buildFromCrafter, cleanTitle, parseTargetPath, sameBuild, watchFixState } from '../lib/watch';
+import { useSignOutGuard } from '../lib/signOut';
+import { buildName, canonicalBuild, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
 import { Button, buttonClass, Notice, SELECTED_SEGMENT, SELECTED_TAB } from '../components/ui';
 
-const MODE_TABS: { mode: BuildMode; icon: LucideIcon }[] = [
-  { mode: 'solo_killer', icon: Skull },
-  { mode: 'solo_survivor', icon: User },
-  { mode: 'survivor_squad', icon: Users },
+const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
+  { side: 'killer', icon: Skull },
+  { side: 'survivor', icon: Users },
 ];
+
+interface LoadOptions {
+  silentErrorToast?: boolean;
+  /** Picked on this page: it is remembered, and the address follows. */
+  choose?: boolean;
+  /** Named by the address or the last visit: a failure must not pass for "no rules". */
+  reopen?: boolean;
+}
+
+/** What to return to. Without rules, there is nothing to load. */
+function loadPending(): SavedSelection | null {
+  const saved = loadSelection();
+  return saved?.kind === 'unrestricted' ? null : saved;
+}
 
 /** A parameter of the Crafter's address. */
 const useCrafterParam = (name: string): string | null =>
@@ -181,31 +212,43 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       return {
         kind: 'public' as const,
         ...parsed,
-        versionTag: params.get('v')?.trim() || undefined,
+        versionTag: parseVersionParam(params.get('v')),
       };
     },
   });
 
-  const initialDraft = useMemo(() => loadDraftFromStorage(), []);
-  const [build, setBuild] = useState<BuildLoadout>(initialDraft.build);
-  const [title, setTitle] = useState<string>(initialDraft.title);
-  // Players hidden by the current mode, so that switching back restores them.
-  const [roster, setRoster] = useState(initialDraft.roster);
+  // The roster has the players hidden by the current mode, so that switching back restores them.
+  const history = useBuildHistory(loadDraftFromStorage);
+  const { build, title, roster, edit: editBuild, adjust: adjustBuild, restart: restartHistory } = history;
+  const setBuild = useCallback((next: BuildLoadout) => editBuild(() => ({ build: next })), [editBuild]);
 
   // Balancing selection
   const [selection, setSelectionState] = useState<BalancingSelection>({ kind: 'unrestricted' });
   // The ruleset of the last visit, until it is loaded or another one is chosen.
   const [pending, setPending] = useState<SavedSelection | null>(() =>
-    urlTarget || craftTarget || fixing ? null : loadSelection(),
+    urlTarget || craftTarget || fixing ? null : loadPending(),
   );
+  /** The one that could not be loaded. It stays pending, but is not asked for again and again. */
+  const failedRef = useRef<SavedSelection | null>(null);
+  const [rulesetGone, setRulesetGone] = useState(false);
+  /** What is selected on this page, or `null` until something is. */
+  const shownRef = useRef<SavedSelection | null>(null);
   // Counts choices, so that a slow answer never replaces a later one.
   const choiceRef = useRef(0);
-  const setSelection = useCallback((next: BalancingSelection) => {
+  // An answer that arrives after the person left must not change what the next page has selected.
+  useEffect(() => () => void (choiceRef.current += 1), []);
+  /** `choose` is the person's own choice, `visit` came with a link or a sheet, `show` is not remembered at all. */
+  const setSelection = useCallback((next: BalancingSelection, how: 'choose' | 'visit' | 'show' = 'visit') => {
     choiceRef.current += 1;
     setSelectionState(next);
     setPending(null);
+    const saved = toSavedSelection(next);
+    shownRef.current = saved;
+    if (how === 'choose') setRulesetGone(false);
     // The rules of a watched build are not the person's own choice.
-    if (!fixing) saveSelection(toSavedSelection(next));
+    if (fixing || how === 'show') return;
+    if (how === 'choose') chooseSelection(saved);
+    else visitSelection(saved);
   }, [fixing]);
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
@@ -227,6 +270,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const violationsRef = useRef<HTMLElement | null>(null);
+  const sizeRef = useRef<HTMLDivElement | null>(null);
   const rulesetFieldId = useId();
 
   // Persist draft in localStorage
@@ -234,13 +278,19 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (!fixing) saveDraftToStorage({ title, build, roster });
   }, [fixing, title, build, roster]);
 
-  /** The ruleset of the last visit is gone for good, so don't ask for it again. */
-  const forgetPending = useCallback(() => {
-    setPending((current) => {
-      if (current) saveSelection(null);
-      return null;
-    });
-  }, []);
+  /** After a failure, what the player view has selected stays, unless it is gone for good. */
+  const afterFailure = useCallback(
+    (target: SavedSelection, isGone: boolean, isReopened: boolean) => {
+      if (fixing) return;
+      if (isGone) forgetSelection(target);
+      if (!isReopened) return;
+      if (isGone) setRulesetGone(true);
+      if (shownRef.current) return;
+      if (!isGone) failedRef.current = target;
+      setPending(isGone ? loadPending() : target);
+    },
+    [fixing],
+  );
 
   // Helper to load a published org ruleset + optional pinned version
   const loadPublicRuleset = useCallback(
@@ -248,7 +298,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       orgSlug: string,
       rulesetSlug: string,
       versionTag?: string,
-      options?: { silentErrorToast?: boolean },
+      options?: LoadOptions,
     ): Promise<boolean> => {
       const choice = ++choiceRef.current;
       setLoadingRuleset(true);
@@ -266,7 +316,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           versionTag: detail.versionTag,
           latestVersionTag: detail.latestVersionTag,
           isOutdated: detail.isOutdated,
-        });
+        }, options?.choose ? 'choose' : 'visit');
+        // A reload opens what the address names, so that has to be the choice as well.
+        if (options?.choose) {
+          void navigate({
+            to: '/',
+            search: { ruleset: `${detail.org.slug}/${detail.ruleset.slug}`, ...(detail.isOutdated && { v: detail.versionTag }) },
+            replace: true,
+          });
+        }
         setRecentRulesets(
           recordRecentRuleset({
             orgSlug: detail.org.slug,
@@ -280,10 +338,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         return true;
       } catch (err) {
         if (choice !== choiceRef.current) return true;
-        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
-          setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
-          forgetPending();
-        }
+        const isGone = err instanceof ApiClientError && (err.status === 404 || err.status === 410);
+        if (isGone) setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
+        afterFailure({ kind: 'public', orgSlug, rulesetSlug, ...(versionTag && { versionTag }) }, isGone, Boolean(options?.reopen));
         if (!options?.silentErrorToast) {
           showToast(
             errorMessage(err, t('crafter.balancing.loadFailed')),
@@ -295,11 +352,11 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         setLoadingRuleset(false);
       }
     },
-    [showToast, errorMessage, t],
+    [showToast, errorMessage, t, setSelection, afterFailure, navigate],
   );
 
   const loadEventRuleset = useCallback(
-    async (eventId: string, options?: { silentErrorToast?: boolean }): Promise<boolean> => {
+    async (eventId: string, options?: LoadOptions): Promise<boolean> => {
       const choice = ++choiceRef.current;
       setLoadingRuleset(true);
       try {
@@ -315,7 +372,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           endsAt: detail.event.endsAt,
           purgeAt: detail.event.purgeAt,
           effectiveStatus: detail.event.effectiveStatus,
-        });
+        }, options?.choose ? 'choose' : 'visit');
+        if (options?.choose) void navigate({ to: '/e/$eventId/craft', params: { eventId: detail.event.id }, replace: true });
         setRecentEvents(
           recordRecentEvent({
             eventId: detail.event.id,
@@ -328,10 +386,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         return true;
       } catch (err) {
         if (choice !== choiceRef.current) return true;
-        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
-          setRecentEvents(removeRecentEvent(eventId));
-          forgetPending();
-        }
+        const isGone = err instanceof ApiClientError && (err.status === 404 || err.status === 410);
+        if (isGone) setRecentEvents(removeRecentEvent(eventId));
+        afterFailure({ kind: 'event', eventId }, isGone, Boolean(options?.reopen));
         if (!options?.silentErrorToast) {
           showToast(
             errorMessage(err, t('crafter.balancing.loadFailed')),
@@ -343,7 +400,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         setLoadingRuleset(false);
       }
     },
-    [showToast, errorMessage, t],
+    [showToast, errorMessage, t, setSelection, afterFailure, navigate],
   );
 
   // Load ruleset or event specified via URL
@@ -354,11 +411,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   const urlEventId = urlTarget?.kind === 'event' ? urlTarget.eventId : undefined;
   useEffect(() => {
     if (urlKind === 'event' && urlEventId) {
-      void loadEventRuleset(urlEventId);
+      // The address may only be following what was chosen on this page.
+      if (sameSelection(shownRef.current, { kind: 'event', eventId: urlEventId })) return;
+      void loadEventRuleset(urlEventId, { reopen: true });
       return;
     }
     if (urlKind === 'public' && urlOrgSlug && urlRulesetSlug) {
-      void loadPublicRuleset(urlOrgSlug, urlRulesetSlug, urlVersionTag);
+      const named: SavedSelection = { kind: 'public', orgSlug: urlOrgSlug, rulesetSlug: urlRulesetSlug, versionTag: urlVersionTag };
+      if (sameSelection(shownRef.current, named)) return;
+      void loadPublicRuleset(urlOrgSlug, urlRulesetSlug, urlVersionTag, { reopen: true });
     }
   }, [
     urlKind,
@@ -372,15 +433,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
 
   // Return to the ruleset of the last visit
   useEffect(() => {
-    if (!pending) return;
-    if (pending.kind === 'demo') {
-      setSelection({ kind: 'demo' });
+    if (!pending || sameSelection(pending, failedRef.current)) return;
+    if (pending.kind === 'demo' || pending.kind === 'unrestricted') {
+      setSelection({ kind: pending.kind });
     } else if (pending.kind === 'sandbox') {
       if (sandbox.state?.ruleset) setSelection({ kind: 'sandbox' });
     } else if (pending.kind === 'event') {
-      void loadEventRuleset(pending.eventId);
+      void loadEventRuleset(pending.eventId, { reopen: true });
     } else {
-      void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag);
+      void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag, { reopen: true });
     }
   }, [pending, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
 
@@ -408,10 +469,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (killerSlug) {
       // Chosen on the rules page, so the ruleset's own opening killer does not replace it.
       defaultKillerRef.current = null;
-      setBuild((current) => setRuleKillerSlug(current, killerSlug));
+      editBuild((current) => ({ build: setRuleKillerSlug(current.build, killerSlug) }));
     }
     clearCraftTarget();
-  }, [craftTarget, fixing, clearCraftTarget, loadEventRuleset, loadPublicRuleset]);
+  }, [craftTarget, fixing, clearCraftTarget, loadEventRuleset, loadPublicRuleset, editBuild]);
 
   // Active compiled/projected ruleset
   const activeRuleset: AnyRuleset | null = useMemo(() => {
@@ -429,20 +490,13 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (!activeRuleset) return;
     const chosen = defaultKillerRef.current;
     defaultKillerRef.current = defaultKillerSlug(activeRuleset);
-    if (chosen) setBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
-  }, [activeRuleset]);
-
-  // A watched full match opens as its Survivors, but is checked and saved as a whole.
-  const [isFullSquad, setIsFullSquad] = useState(false);
-  const wholeBuild = useMemo(
-    () => (isFullSquad ? buildFromCrafter(build, roster, true) : build),
-    [build, roster, isFullSquad],
-  );
+    if (chosen) adjustBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
+  }, [activeRuleset, adjustBuild]);
 
   // Real-time <1ms validation
   const validation = useMemo(
-    () => validateBuild(wholeBuild, activeRuleset, catalog, { locale: gameLocale }),
-    [wholeBuild, activeRuleset, catalog, gameLocale],
+    () => validateBuild(build, activeRuleset, catalog, { locale: gameLocale }),
+    [build, activeRuleset, catalog, gameLocale],
   );
 
   // Select value string for the ruleset dropdown
@@ -455,74 +509,94 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     return `public:${selection.orgSlug}/${selection.rulesetSlug}`;
   }, [selection, pending]);
 
+  // A setting of this page, like the killer: Back leads to the page before, not to the same one.
   const handleRulesetChange = (value: string) => {
     if (value === 'unrestricted') {
-      setSelection({ kind: 'unrestricted' });
+      setSelection({ kind: 'unrestricted' }, 'choose');
       setPublicDetail(null);
       setEventDetail(null);
-      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {} });
+      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value === 'sandbox') {
-      setSelection({ kind: 'sandbox' });
+      setSelection({ kind: 'sandbox' }, 'choose');
       setPublicDetail(null);
       setEventDetail(null);
-      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {} });
+      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value === 'demo') {
-      setSelection({ kind: 'demo' });
+      setSelection({ kind: 'demo' }, 'choose');
       setPublicDetail(null);
       setEventDetail(null);
-      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {} });
+      if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value.startsWith('event:')) {
       const eventId = value.slice('event:'.length);
-      if (eventId) {
-        void navigate({ to: '/e/$eventId/craft', params: { eventId } });
-        void loadEventRuleset(eventId);
-      }
+      if (eventId) void loadEventRuleset(eventId, { choose: true });
     } else if (value.startsWith('public:')) {
       const [orgSlug, rulesetSlug] = value.slice('public:'.length).split('/');
-      if (orgSlug && rulesetSlug) {
-        void navigate({
-          to: '/',
-          search: { ruleset: `${orgSlug}/${rulesetSlug}` },
-        });
-        void loadPublicRuleset(orgSlug, rulesetSlug);
-      }
+      if (orgSlug && rulesetSlug) void loadPublicRuleset(orgSlug, rulesetSlug, undefined, { choose: true });
     }
   };
 
   // What the picker offers for the active slot
-  const { config: pickerConfig, setActiveSlot, close: closePicker } = useSlotPicker({
+  const { config: pickerConfig, activeSlot, setActiveSlot, close: closePicker } = useSlotPicker({
     build,
     onBuild: setBuild,
+    onUndo: history.undo,
     violations: validation.violations,
     gameLocale,
+    ruleset: activeRuleset,
   });
 
-  const { swap, step, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
+  const { swap, step: swapStep, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
     build,
     onBuild: setBuild,
     gameLocale,
   });
 
-  // A watched build
+  // An open picker goes to the slot that changes, or closes when it is gone.
+  const step = (target: EditedBuild | null, go: () => void) =>
+    target &&
+    (() => {
+      if (activeSlot) setActiveSlot(slotAfterStep(build, target.build, activeSlot));
+      go();
+    });
+  const undo = step(history.previous, history.undo);
+  const redo = step(history.next, history.redo);
+  useEditKeys({
+    isPaused: dragging,
+    onUndo: () => undo?.(),
+    onRedo: () => redo?.(),
+    onDelete: (slotKey) => {
+      const slot =
+        slotKey === null
+          ? activeSlot
+          : slotKey === getSlotKey(KILLER_CHARACTER_SLOT)
+            ? KILLER_CHARACTER_SLOT
+            : parseSlotKey(build, slotKey);
+      const emptied = slot && emptySlot(build, slot);
+      if (!emptied) return false;
+      if (activeSlot) setActiveSlot(unequipSlot(build, activeSlot, slot).activeSlot);
+      setBuild(emptied);
+      return true;
+    },
+  });
+
+  // A watched build, or one from elsewhere that takes the place of the draft in one step
   const openLoadout = useCallback(
-    (next: BuildLoadout) => {
-      // Don't mix the previous team into the opened one.
-      const opened = openBuild(normalizeBuild(next), normalizeRoster(null));
+    (next: { build: BuildLoadout; title?: string }, how: 'edit' | 'restart') => {
       // Its killer is part of it, whatever the ruleset says.
       defaultKillerRef.current = null;
-      setBuild(opened.build);
-      setRoster(opened.roster);
+      // Don't mix the previous team into the opened one.
+      const opened = { build: normalizeBuild(next.build), roster: normalizeRoster(null) };
+      if (how === 'restart') restartHistory({ ...opened, title: next.title ?? '' });
+      else editBuild((current) => ({ ...opened, title: next.title ?? current.title }));
       setActiveSlot(null);
       setIsExportOpen(false);
     },
-    [setActiveSlot],
+    [setActiveSlot, editBuild, restartHistory],
   );
   // Without its rules, nobody could tell whether a watched build is fixed.
   const [rulesFailed, setRulesFailed] = useState(false);
   const fix = useWatchFix(auth.authenticated ? fixing : null, (watched, details) => {
-    openLoadout(watched.build);
-    setIsFullSquad(watched.build.mode === 'full_squad');
-    setTitle(watched.title);
+    openLoadout(watched, 'restart');
     const target = parseTargetPath(details.target.path);
     if (!target) return;
     setRulesFailed(false);
@@ -534,7 +608,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   });
   const mine = fix.base && {
     title: cleanTitle(title) || fix.base.title,
-    build: buildFromCrafter(build, roster, isFullSquad),
+    build: canonicalBuild(build),
   };
   const isDirty =
     fix.base !== null && mine !== null && (mine.title !== fix.base.title || !sameBuild(mine.build, fix.base.build));
@@ -552,6 +626,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   };
   // Every way out asks first: Exit, links, the header and the browser's Back button.
   const unsaved = isDirty && !fix.isGone;
+  useSignOutGuard(() => (unsaved ? [buildName(mine!, t, gameLocale)] : null));
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
       const [from, to] = [current.search as Record<string, unknown>, next.search as Record<string, unknown>];
@@ -565,7 +640,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     },
     enableBeforeUnload: () => unsaved,
   });
-  const exitFix = () => void navigate({ to: '/', search: {} });
+  const returnTo = useReturnTo();
+  // To the watchlist, which most people come from. The person's own build has a link in the bar.
+  const exitFix = () => fixing && returnTo({ to: '/watch/$listId', params: { listId: fixing.listId }, search: {} });
 
   // Saving the build to a watchlist. Visitors log in first and return to the same address.
   const wantsWatch = useCrafterParam('watchSave') === '1' && !fixing;
@@ -594,19 +671,20 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         ? {
             status: 'violations',
             violationCount: validation.violations.length,
-            summaryMessages: validation.violations.slice(0, 4).map((v) => localizeViolation(t, v)),
+            summaryMessages: validation.violations.map((v) => localizeViolation(t, v)),
           }
         : { status: activeRuleset ? 'compliant' : 'unrestricted', violationCount: 0 };
     return {
-      build: wholeBuild,
+      build,
       title: title.trim() || undefined,
       locale: gameLocale,
       balancing: buildBalancingContext(selection, activeRuleset, gameLocale, t),
       validation,
+      environment: runtimeEnvironment(),
       compliance,
       catalog,
     };
-  }, [isExportOpen, wholeBuild, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
+  }, [isExportOpen, build, title, gameLocale, selection, activeRuleset, validation, catalog, t]);
 
   // PNG Import
   const handleImportPngFile = useCallback(
@@ -619,23 +697,28 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         }
         // A watched build keeps its mode.
         const watchedMode = fix.base?.build.mode;
-        if (fixing && watchedMode && metadata.build.mode !== watchedMode) {
-          const text = t('watch.fix.wrongMode', {
-            actual: t(`watch.build.mode.${metadata.build.mode}`),
-            expected: t(`watch.build.mode.${watchedMode}`),
+        const mismatch = fixing && watchedMode ? sheetMismatch(metadata.build, watchedMode) : null;
+        if (mismatch && watchedMode) {
+          const change = describeModeChange(t, metadata.build.mode, watchedMode);
+          const text = t(change.checkChanged ? 'watch.fix.wrongCheck' : 'watch.fix.wrongMode', {
+            actual: change.before,
+            expected: change.after,
           });
-          setImportBanner({ tone: 'error', text });
+          setImportBanner({
+            tone: 'error',
+            text: mismatch === 'team_of_one' ? `${text} ${t('watch.fix.teamOfOneHint', { action: t('crafter.survivor.teamOfOneToPersonal') })}` : text,
+          });
           showToast(text, 'error');
           return;
         }
-        openLoadout(metadata.build);
+        // For a watched build only the loadout: the watchlist decides the rules, and the build keeps its name.
+        openLoadout({ build: metadata.build, ...(!fixing && { title: metadata.title ?? '' }) }, 'edit');
+        // The sheet brings its own rules, so a reload must not return to those of the address.
+        if (!fixing && urlOrgSlug) void navigate({ to: '/', search: {}, replace: true });
         if (fixing) {
-          // Only the loadout: the watchlist decides the rules, and the build keeps its name.
-          setIsFullSquad(metadata.build.mode === 'full_squad');
           setImportBanner({ tone: 'success', text: t('crafter.import.success') });
           return;
         }
-        setTitle(metadata.title ?? '');
         setImportBanner({ tone: 'success', text: t('crafter.import.success') });
 
         if (!metadata.balancing) {
@@ -647,7 +730,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             silentErrorToast: true,
           });
           if (!loaded) {
-            setSelection({ kind: 'unrestricted' });
+            setSelection({ kind: 'unrestricted' }, 'show');
             setPublicDetail(null);
             setEventDetail(null);
             setImportBanner({
@@ -673,7 +756,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             { silentErrorToast: true },
           );
           if (!loaded) {
-            setSelection({ kind: 'unrestricted' });
+            setSelection({ kind: 'unrestricted' }, 'show');
             setPublicDetail(null);
             setEventDetail(null);
             setImportBanner({
@@ -691,8 +774,56 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         });
       }
     },
-    [t, fixing, fix.base, showToast, openLoadout, sandbox.state?.ruleset, loadPublicRuleset],
+    [t, fixing, fix.base, showToast, openLoadout, sandbox.state?.ruleset, loadPublicRuleset, loadEventRuleset, setSelection, urlOrgSlug, navigate],
   );
+
+  // A copy of a published sheet
+  const galleryId = useCrafterParam('gallery');
+  const sheetId = useCrafterParam('sheet');
+  // The effect may run twice, but the person is asked once.
+  const openedSheet = useRef<string | null>(null);
+  useEffect(() => {
+    const wanted = galleryId && sheetId && !fixing ? `${galleryId}/${sheetId}` : null;
+    if (!wanted || openedSheet.current === wanted) return;
+    openedSheet.current = wanted;
+    // Both sides, because opening a build also replaces the one that is not in view.
+    const hasDraft = (['solo_killer', 'survivor_squad'] as const).some((mode) => {
+      const side = switchBuildMode(build, mode, roster);
+      return listPlayers(side).some((player) => !isPlayerEmpty(side, player));
+    });
+    const open = async () => {
+      const { sheets, ruleset } = await getPublicGallery(galleryId!);
+      const sheet = sheets.find(({ id }) => id === sheetId);
+      if (!sheet) {
+        setImportBanner({ tone: 'error', text: t('crafter.gallery.gone') });
+        return;
+      }
+      if (
+        hasDraft &&
+        !(await confirm({
+          title: t('crafter.gallery.replaceConfirm', { name: buildName(sheet, t, gameLocale) }),
+          body: t('crafter.gallery.replaceNote'),
+          confirm: t('crafter.gallery.replace'),
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      openLoadout(sheet, 'edit');
+      setImportBanner({ tone: 'success', text: t('crafter.gallery.opened') });
+      const target = parseTargetPath(ruleset.path);
+      if (target?.type === 'ruleset') await loadPublicRuleset(target.orgSlug, target.rulesetSlug);
+    };
+    void open()
+      .catch((err: unknown) =>
+        setImportBanner({
+          tone: 'error',
+          text: err instanceof ApiClientError && err.status === 404 ? t('crafter.gallery.gone') : errorMessage(err, t('crafter.gallery.failed')),
+        }),
+      )
+      // Reloading the page must not replace what the person has changed since.
+      .finally(() => void navigate({ to: '/', search: {}, replace: true }));
+  }, [galleryId, sheetId, fixing, build, roster, confirm, openLoadout, loadPublicRuleset, errorMessage, navigate, t]);
 
   // A Build Sheet dropped anywhere
   const isDraggingFile = useFileDrop(([file]) => void handleImportPngFile(file!), !fixing || fix.base !== null);
@@ -733,11 +864,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       violations={validation.violations}
       gameLocale={gameLocale}
       view={entityView}
-      onChangePlayerLabel={(label) => setBuild((prev) => setPlayerLabel(prev, player, label))}
-      onClear={() => setBuild((prev) => clearPlayer(prev, player))}
+      onChangePlayerLabel={(label) =>
+        editBuild(
+          (current) => ({ build: setPlayerLabel(current.build, player, label) }),
+          `label:${player.role}:${player.survivorIndex ?? 0}`,
+        )
+      }
+      onClear={() => setBuild(clearPlayer(build, player))}
       onPickSlot={setActiveSlot}
       swap={swap}
-      killerReadOnly
     />
   );
 
@@ -763,7 +898,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
 
   const sandboxLabel =
     sandbox.state?.ruleset &&
-    `⚡ ${t(sandbox.mode === 'demo' ? 'crafter.balancing.demoSandbox' : 'crafter.balancing.sandbox')} — ${
+    `⚡ ${t('crafter.balancing.sandbox')} — ${
       resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug
     }`;
   const demoLabel = `✨ ${t('crafter.balancing.demo')}`;
@@ -802,7 +937,12 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             })
         : null;
 
+  const shareTarget = shareTargetOf(selection);
+
   const facesKiller = build.mode === 'solo_survivor' || build.mode === 'survivor_squad';
+  // A watched build keeps its mode, and with it how it is checked.
+  const lockedMode = fixing ? (fix.base?.build.mode ?? build.mode) : null;
+  const changeTeam = (next: { build: BuildLoadout; roster: Roster }) => editBuild(() => next);
   const killerLabel = t(facesKiller ? 'crafter.context.opponent' : 'crafter.killer.heading');
   const killerName = opponent?.name ?? t('crafter.context.anyKiller');
   const killerViolations = getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT);
@@ -817,18 +957,31 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
 
       {/* What the builds of this visit are made for. The ruleset comes first: it outlives every build. */}
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 max-sm:flex-1">
           {t('crafter.balancing.label')}
         </span>
-        {rulesLink && (
-          <button
-            type="button"
-            onClick={rulesLink}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>{t('crafter.balancing.viewRules')}</span>
-          </button>
+        {/* On phones, a row of their own below the label and the import. */}
+        {(rulesLink || shareTarget) && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 max-sm:order-last max-sm:w-full sm:contents">
+            {rulesLink && (
+              <button
+                type="button"
+                onClick={rulesLink}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>{t('crafter.balancing.viewRules')}</span>
+              </button>
+            )}
+            {shareTarget && (
+              <ShareLinkButton
+                target={shareTarget}
+                destination="craft"
+                disabled={loadingRuleset}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:border-slate-600 hover:text-white disabled:opacity-50"
+              />
+            )}
+          </div>
         )}
         {/* Opening a sheet replaces the ruleset and the killer as well, so it belongs up here. */}
         <input
@@ -858,7 +1011,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           id={rulesetFieldId}
           value={selectValue}
           label={selectionLabel}
-          leading={[
+          others={[
             ...(pending ? [{ value: 'pending', label: t('crafter.balancing.pending') }] : []),
             { value: 'unrestricted', label: t('crafter.balancing.unrestricted') },
             ...(sandboxLabel ? [{ value: 'sandbox', label: sandboxLabel }] : []),
@@ -882,6 +1035,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 selection.orgSlug,
                 selection.rulesetSlug,
                 e.target.value,
+                { choose: true },
               )
             }
             className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-60 sm:w-28 sm:px-2.5"
@@ -894,37 +1048,16 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           </select>
         )}
 
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
-          aria-label={`${killerLabel}: ${killerName}`}
+        <ContextChip
+          subject={opponent ? { kind: 'killer', slug: opponent.slug } : { kind: 'none' }}
+          name={killerName}
+          label={`${killerLabel}: ${killerName}`}
           title={`${killerLabel}: ${killerName}`}
-          className={`inline-flex shrink-0 items-center gap-2 rounded-xl border p-1 text-sm transition sm:max-w-60 sm:pr-3 ${
-            killerViolations.length > 0
-              ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50'
-              : 'border-slate-700/90 bg-[#0b0f19] hover:border-slate-500'
-          }`}
-        >
-          {opponent ? (
-            <EntityIcon
-              category="killer"
-              slug={opponent.slug}
-              role="killer"
-              label={opponent.name}
-              alt=""
-              className="h-7 w-7 rounded-md"
-            />
-          ) : (
-            <Skull className="h-7 w-7 p-1 text-slate-500" aria-hidden="true" />
-          )}
-          <span
-            className={`hidden truncate font-semibold sm:block ${opponent ? 'text-slate-100' : 'text-slate-400'}`}
-          >
-            {facesKiller && opponent && <span className="font-medium text-slate-400">vs </span>}
-            {killerName}
-          </span>
-        </button>
+          prefix={facesKiller && opponent ? 'vs' : undefined}
+          tone={killerViolations.length > 0 ? 'violation' : 'plain'}
+          constrained
+          onClick={() => setActiveSlot(KILLER_CHARACTER_SLOT)}
+        />
 
         {React.createElement(
           hasViolations ? 'button' : 'div',
@@ -967,7 +1100,6 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             newer={fix.newer}
             state={fixState}
             violationCount={validation.violations.length}
-            isFullSquad={isFullSquad}
             busy={fix.busy}
             onSave={saveWatched}
             onExit={exitFix}
@@ -1016,6 +1148,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 selection.orgSlug,
                 selection.rulesetSlug,
                 selection.latestVersionTag,
+                { choose: true },
               )
             }
             className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
@@ -1023,6 +1156,13 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             {t('crafter.balancing.switchLatest', { latest: selection.latestVersionTag })}
           </button>
         </div>
+      )}
+
+      {rulesetGone && (
+        <Notice tone="error" title={t('crafter.balancing.goneTitle')}>
+          <p>{t('crafter.balancing.goneNote')}</p>
+          <Button onClick={() => setRulesetGone(false)}>{t('common.close')}</Button>
+        </Notice>
       )}
 
       {/* Import PNG feedback banner */}
@@ -1062,77 +1202,44 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {/* Which side the build is for: it shapes the cards, not the rules */}
-            <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full sm:mr-auto sm:inline-flex">
-              {MODE_TABS.map(({ mode, icon: Icon }) => {
-                const active = build.mode === mode;
+            <div className="grid grid-cols-2 rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full sm:mr-auto sm:inline-flex">
+              {SIDE_TABS.map(({ side, icon: Icon }) => {
+                const active = getBuildSide(build) === side;
                 return (
                   <button
-                    key={mode}
+                    key={side}
                     type="button"
                     aria-pressed={active}
-                    // A watched build stays what it is; of a full match, either side can be shown.
-                    disabled={fixing !== null && !active && !(isFullSquad && mode !== 'solo_survivor')}
-                    onClick={() => {
-                      setBuild(switchBuildMode(build, mode, roster, defaultKillerSlug(activeRuleset)));
-                      setRoster(updateRoster(roster, build));
-                    }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 max-sm:flex-col max-sm:gap-1 sm:px-3 ${
+                    // A watched build stays what it is.
+                    disabled={fixing !== null && !active}
+                    title={fixing && !active ? t('watch.fix.lockedMode') : undefined}
+                    onClick={() => changeTeam(switchBuildSide(build, roster, side, defaultKillerSlug(activeRuleset)))}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1 py-1.5 text-center text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 ${
                       active
                         ? SELECTED_SEGMENT
                         : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{t(`crafter.mode.${mode}`)}</span>
+                    <span>{t(`crafter.role.${side}`)}</span>
                   </button>
                 );
               })}
             </div>
-            {build.mode === 'survivor_squad' &&
-              (() => {
-                const maxTeam = effectiveMaxSurvivors(activeRuleset, opponentSlug);
-                return (
-                  <div className="inline-flex shrink-0 items-center gap-1.5">
-                    <span className="text-xs font-semibold text-slate-400">{t('crafter.survivor.teamSize')}</span>
-                    <div
-                      role="group"
-                      aria-label={t('crafter.survivor.teamSize')}
-                      className="inline-flex items-center rounded-xl border border-slate-800 bg-[#090d16] p-0.5 text-xs"
-                    >
-                      {Array.from({ length: MAX_SURVIVORS - MIN_SURVIVORS + 1 }, (_, i) => {
-                        const count = MIN_SURVIVORS + i;
-                        const active = build.survivors.length === count;
-                        // Past the ruleset's limit the team is in violation, but the choice stays open and the size is never changed for you.
-                        const overLimit = count > maxTeam;
-                        return (
-                          <button
-                            key={count}
-                            type="button"
-                            aria-pressed={active}
-                            title={overLimit ? t('crafter.survivor.overLimit', { limit: maxTeam }) : undefined}
-                            onClick={() => {
-                              const next = setSurvivorCount(build, roster, count);
-                              setBuild(next.build);
-                              setRoster(next.roster);
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition ${
-                              active ? SELECTED_SEGMENT : overLimit ? 'text-amber-300 hover:text-amber-200' : 'text-slate-400 hover:text-slate-100'
-                            }`}
-                          >
-                            {t('crafter.survivor.teamSizeCount', { count })}
-                            {overLimit && <AlertTriangle className="h-3 w-3" aria-label={t('crafter.survivor.overLimit', { limit: maxTeam })} />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
+            <SurvivorSizeControl
+              ref={sizeRef}
+              build={build}
+              roster={roster}
+              onChange={changeTeam}
+              lockedMode={lockedMode}
+              ruleset={activeRuleset}
+            />
             {swap.active && (
               <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
-                {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
+                {t(swapStep === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
               </p>
             )}
+            <UndoRedoButtons onUndo={undo} onRedo={redo} />
             <button
               type="button"
               aria-pressed={swap.active}
@@ -1158,6 +1265,18 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             />
           </div>
 
+          {!fixing && (
+            <TeamOfOneNotice
+              build={build}
+              onChange={(next) => {
+                setBuild(next);
+                showToast(t('crafter.survivor.teamOfOneDone'), 'success');
+                // The button is about to go: keep the keyboard next to it.
+                sizeRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+              }}
+            />
+          )}
+
           {build.mode === 'solo_killer' && (
             <div
               className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}
@@ -1170,13 +1289,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
               {renderCard({ role: 'killer' })}
             </div>
           )}
-          {build.mode === 'solo_survivor' && (
-            <div className={entityView === 'icons' ? 'loadout-solo-icons' : 'loadout-solo'}>
-              {renderCard({ role: 'survivor', survivorIndex: 0 })}
-            </div>
-          )}
-
-          {build.mode === 'survivor_squad' && (
+          {build.mode !== 'solo_killer' && (
             <div
               className={
                 entityView === 'icons'
@@ -1184,7 +1297,14 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                   : 'loadout-solo space-y-3 sm:space-y-4'
               }
             >
-              {build.survivors.map((_, survivorIndex) => (
+              <OpponentPicker
+                build={build}
+                violations={validation.violations}
+                gameLocale={gameLocale}
+                view={entityView}
+                onPickSlot={setActiveSlot}
+              />
+              {getSurvivors(build).map((_, survivorIndex) => (
                 <React.Fragment key={survivorIndex}>
                   {renderCard({ role: 'survivor', survivorIndex })}
                 </React.Fragment>
@@ -1239,14 +1359,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                   // The killer and team size are part of what the build is made for, so they stay.
                   const count = 'survivors' in build ? build.survivors.length : MAX_SURVIVORS;
                   const empty = createInitialBuild(
-                    build.mode,
+                    // A new build of one Survivor is a personal one, also after an opened team of one.
+                    getSoleCheck(build) ? 'solo_survivor' : build.mode,
                     opponentSlug ?? defaultKillerSlug(activeRuleset),
                     count,
                   );
-                  setBuild(
-                    'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
-                  );
-                  setTitle('');
+                  editBuild(() => ({
+                    build: 'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
+                    title: '',
+                  }));
                 }}
                 className="mr-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/50 hover:text-rose-200 sm:text-sm"
               >
@@ -1337,7 +1458,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       {exportSheet && (
         <ExportSheetDialog
           sheet={exportSheet}
-          title={{ value: title, onChange: setTitle }}
+          title={{ value: title, onChange: (next) => editBuild(() => ({ title: next }), 'title') }}
           onClose={closeExport}
         />
       )}

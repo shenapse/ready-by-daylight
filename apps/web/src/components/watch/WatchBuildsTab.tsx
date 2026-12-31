@@ -1,22 +1,27 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { getCatalog } from '@rbd/catalog';
-import { validateBuild } from '@rbd/core';
+import { runtimeEnvironment, validateBuild } from '@rbd/core';
 import { readBuildSheetFromBlob } from '@rbd/sheet';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CheckCircle2, FileImage, Upload, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { addWatchBuilds, buildToReconcile, deleteWatchBuild } from '../../lib/api';
+import { countSheets, galleryCandidates, galleryDeletionNotes, groupSheets, headingBlocks, type SheetState, takeGroups } from '../../lib/gallery';
 import { buildBalancingContext, localizeViolation } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
 import { useFileDrop } from '../../lib/useFileDrop';
-import { useWatchRules } from '../../lib/useWatchRules';
-import { readSheets, type SheetImport, suggestBuildTitle, targetName } from '../../lib/watch';
+import { FIRST_ENTRIES, useGradual } from '../../lib/useGradual';
+import { useWatchRules, type WatchRules } from '../../lib/useWatchRules';
+import { buildName, readSheets, type SheetImport, suggestBuildTitle, targetName } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
 import { DropOverlay } from '../DropOverlay';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
-import { Button, buttonClass, Loading, Notice, SELECTED_SEGMENT, StateText } from '../ui';
+import { type CardPlace, KillerGroups } from '../KillerGroup';
+import { Button, buttonClass, Loading, Notice, StateText } from '../ui';
+import { BuildFilter } from './BuildFilter';
 import { WatchBuildCard } from './WatchBuildCard';
 import { WatchHistoryDialog } from './WatchHistoryDialog';
 
@@ -43,7 +48,6 @@ export function WatchBuildsTab({
   const { watchlist, target, builds, limits } = details;
   const rules = useWatchRules(builds.length > 0 ? target.path : null, target.versionKey);
   const input = useRef<HTMLInputElement>(null);
-  const [limit, setLimit] = useState(PAGE_SIZE);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [imported, setImported] = useState<(Omit<SheetImport, 'builds'> & { added: number }) | null>(null);
   const [history, setHistory] = useState<WatchBuild | null>(null);
@@ -79,8 +83,11 @@ export function WatchBuildsTab({
 
   const remove = async (build: WatchBuild) => {
     const confirmed = await confirm({
-      title: t('watch.build.deleteConfirm', { name: build.title }),
-      body: t('watch.build.deleteNote'),
+      title: t('watch.build.deleteConfirm', { name: buildName(build, t, gameLocale) }),
+      body: [
+        t('watch.build.deleteNote'),
+        ...galleryDeletionNotes(details, build.id).map((key) => t(key)),
+      ].join(' '),
       confirm: t('watch.build.delete'),
       danger: true,
     });
@@ -110,23 +117,24 @@ export function WatchBuildsTab({
       locale: gameLocale,
       balancing: rules && buildBalancingContext(rules.selection, ruleset, gameLocale, t),
       validation,
+      environment: runtimeEnvironment(),
       compliance:
         violations.length > 0
           ? {
               status: 'violations',
               violationCount: violations.length,
-              summaryMessages: violations.slice(0, 4).map((violation) => localizeViolation(t, violation)),
+              summaryMessages: violations.map((violation) => localizeViolation(t, violation)),
             }
           : { status: ruleset ? 'compliant' : 'unrestricted', violationCount: 0 },
       catalog: getCatalog(),
     });
   };
 
-  const shown = violationsOnly ? builds.filter(({ status }) => status === 'invalid') : builds;
-  const filters = [
-    { only: false, label: t('watch.builds.all', { count: builds.length }) },
-    { only: true, label: t('watch.builds.violations', { count: watchlist.invalidBuilds }) },
-  ];
+  const shown = useMemo(() => (violationsOnly ? builds.filter(({ status }) => status === 'invalid') : builds), [builds, violationsOnly]);
+  const sheets = useMemo(
+    () => new Map(galleryCandidates(details).flatMap(({ build, state, isLive }) => (isLive ? [[build.id, state] as const] : []))),
+    [details],
+  );
   const importButton = (
     <Button tone="info" icon={Upload} busy={busy === 'import'} disabled={!canAdd} onClick={() => input.current?.click()}>
       {t(builds.length === 0 ? 'watch.import.choose' : 'watch.import.action')}
@@ -152,28 +160,21 @@ export function WatchBuildsTab({
 
       {builds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label={t('watch.builds.filter')} className="grid grid-cols-2 rounded-xl border border-slate-800 bg-[#090d16] p-1 max-sm:w-full sm:inline-flex">
-            {filters.map(({ only, label }) => (
-              <button
-                key={String(only)}
-                type="button"
-                aria-pressed={violationsOnly === only}
-                onClick={() =>
-                  void navigate({
-                    to: '/watch/$listId',
-                    params: { listId: watchlist.id },
-                    search: only ? { filter: 'violations' } : {},
-                    replace: true,
-                  })
-                }
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  violationsOnly === only ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <BuildFilter
+            value={violationsOnly ? 'violations' : 'all'}
+            options={[
+              { value: 'all', label: t('watch.builds.all', { count: builds.length }) },
+              { value: 'violations', label: t('watch.builds.violations', { count: watchlist.invalidBuilds }) },
+            ]}
+            onChange={(filter) =>
+              void navigate({
+                to: '/watch/$listId',
+                params: { listId: watchlist.id },
+                search: filter === 'violations' ? { filter } : {},
+                replace: true,
+              })
+            }
+          />
           {target.available && importButton}
         </div>
       )}
@@ -221,25 +222,115 @@ export function WatchBuildsTab({
         </StateText>
       )}
       {shown.length > 0 && (
-        <ul className="space-y-2">
-          {shown.slice(0, limit).map((build) => (
-            <WatchBuildCard
-              key={build.id}
-              listId={watchlist.id}
-              build={build}
-              rules={rules}
-              canEdit={canEdit && busy === null}
-              onHistory={() => setHistory(build)}
-              onDownload={() => download(build)}
-              onDelete={() => void remove(build)}
-            />
-          ))}
-        </ul>
+        <BuildList
+          // Another filter starts anew at the first page.
+          key={String(violationsOnly)}
+          listId={watchlist.id}
+          builds={builds}
+          shown={shown}
+          target={target}
+          rules={rules}
+          canEdit={canEdit}
+          busy={busy !== null}
+          sheets={sheets}
+          onReload={onReload}
+          onHistory={setHistory}
+          onDownload={download}
+          onDelete={(build) => void remove(build)}
+        />
       )}
-      {shown.length > limit && <Button onClick={() => setLimit(limit + PAGE_SIZE)}>{t('watch.build.showMore', { count: shown.length - limit })}</Button>}
 
       {history && <WatchHistoryDialog listId={watchlist.id} build={history} onClose={() => setHistory(null)} />}
       {sheet && <ExportSheetDialog sheet={sheet} onClose={() => setSheet(null)} />}
+    </div>
+  );
+}
+
+/** Builds for the same Killer stand together. */
+function BuildList({
+  listId,
+  builds,
+  shown,
+  target,
+  rules,
+  canEdit,
+  busy,
+  sheets,
+  onReload,
+  onHistory,
+  onDownload,
+  onDelete,
+}: {
+  listId: string;
+  /** All of the watchlist. They decide who gets a heading, so that a filter does not rearrange the page. */
+  builds: readonly WatchBuild[];
+  shown: readonly WatchBuild[];
+  target: WatchlistDetails['target'];
+  rules: WatchRules | null;
+  canEdit: boolean;
+  busy: boolean;
+  /** The builds in the public gallery, and whether visitors see them as they are now. */
+  sheets: ReadonlyMap<string, SheetState>;
+  onReload: () => Promise<void>;
+  onHistory: (build: WatchBuild) => void;
+  onDownload: (build: WatchBuild) => void;
+  onDelete: (build: WatchBuild) => void;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const { gameLocale } = useApp();
+  const [minimum, setMinimum] = useState(PAGE_SIZE);
+  const list = useRef<HTMLDivElement>(null);
+  const groups = useMemo(() => groupSheets(shown, gameLocale), [shown, gameLocale]);
+  const page = takeGroups(groups, minimum);
+  const pageSize = page.reduce((sum, { sections }) => sum + countSheets(sections), 0);
+
+  // The page added last starts with enough to focus and to fill the screen.
+  const count = Math.max(useGradual(pageSize, ''), minimum - PAGE_SIZE + FIRST_ENTRIES);
+  const rendered = new Set(page.flatMap(({ sections }) => sections.flatMap(({ sheets }) => sheets)).slice(0, count));
+
+  const showMore = () => {
+    flushSync(() => setMinimum(pageSize + PAGE_SIZE));
+    list.current?.querySelectorAll('article')[pageSize]?.focus();
+  };
+  const renderCard = (build: WatchBuild, place: CardPlace) => (
+    <WatchBuildCard
+      key={build.id}
+      listId={listId}
+      build={build}
+      target={target}
+      rules={rules}
+      canEdit={canEdit}
+      busy={busy}
+      sheet={sheets.get(build.id)}
+      onReload={onReload}
+      {...place}
+      onHistory={() => onHistory(build)}
+      onDownload={() => onDownload(build)}
+      onDelete={() => onDelete(build)}
+    />
+  );
+
+  return (
+    <div ref={list} className="space-y-4">
+      <KillerGroups
+        blocks={headingBlocks(page, builds)}
+        gameLocale={gameLocale}
+        surface="page"
+        headings={['h2', 'h3', 'h4']}
+        note={(members) => {
+          const broken = members.filter(({ status }) => status === 'invalid').length;
+          // Nothing new where every build listed is broken, as in the list of violations.
+          return (
+            broken > 0 &&
+            broken < members.length && (
+              <span className="ml-auto shrink-0 text-xs font-semibold text-rose-300">{t('gallery.count.folded', { count: broken })}</span>
+            )
+          );
+        }}
+      >
+        {({ sheets }, place) => sheets.filter((build) => rendered.has(build)).map((build) => renderCard(build, place))}
+      </KillerGroups>
+      {shown.length > pageSize && <Button onClick={showMore}>{t('watch.build.showMore', { count: shown.length - pageSize })}</Button>}
     </div>
   );
 }

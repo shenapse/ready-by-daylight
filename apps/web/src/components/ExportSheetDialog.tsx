@@ -9,6 +9,7 @@ import {
 } from '@rbd/sheet';
 import { Download, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { loadBrandImages } from '../lib/brandImages';
 import { downloadBlob } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import { loadGameIcon } from '../lib/gameIcons';
@@ -21,7 +22,7 @@ const RENDER_DELAY_MS = 80;
 
 export interface ExportSheetDialogProps {
   /** Must keep its identity while nothing changes: every new object generates a new image. */
-  sheet: Omit<RenderBuildSheetOptions, 'display' | 'loadIcon'>;
+  sheet: Omit<RenderBuildSheetOptions, 'display' | 'loadIcon' | 'loadBrandImages'>;
   /** Lets the title be written here, where it shows. The page still puts it in `sheet`. */
   title?: { value: string; onChange: (value: string) => void };
   onClose: () => void;
@@ -62,6 +63,7 @@ export function ExportSheetDialog({ sheet, title, onClose }: ExportSheetDialogPr
           ...sheet,
           display,
           loadIcon: loadGameIcon,
+          loadBrandImages,
         });
         if (cancelled) return;
         setPreview({ url: URL.createObjectURL(blob), blob, filename, sheet, display });

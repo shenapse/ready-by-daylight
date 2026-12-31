@@ -95,6 +95,7 @@ export type Capability =
   | 'org_owner'
   | 'org_manager'
   | 'org_collaborator'
+  | 'project_collaborator'
   | 'personal_watchlist'
   | 'watchlist_member';
 
@@ -112,6 +113,8 @@ export const POLICY: Record<Capability, CapabilityPolicy> = {
   org_manager: { minAccountAgeDays: 90, mfa: 'required' },
   /** MFA becomes required when the collaborator publishes directly. */
   org_collaborator: { minAccountAgeDays: 7, mfa: 'optional' },
+  /** Joining one project by invite, and editing its files. */
+  project_collaborator: { minAccountAgeDays: 7, mfa: 'optional' },
   /** Build Watch is for players, not only organizers: owning a personal watchlist, and joining one. */
   personal_watchlist: { minAccountAgeDays: 30, mfa: 'optional' },
   watchlist_member: { minAccountAgeDays: 7, mfa: 'optional' },
@@ -226,17 +229,17 @@ export const ownsSuspendedOrg = async (db: D1Database, userId: string): Promise<
     .bind(userId)
     .first<number>('hit')) === 1;
 
-/** Evaluates with live sanction data. */
+/** Evaluates with live sanction data. `ownsSuspendedOrg` is looked up unless the caller just did. */
 export async function checkEligibility(
   c: ServiceContext,
   user: UserRow,
   capability: Capability,
-  options: Omit<EvaluateOptions, 'now' | 'ownsSuspendedOrg'> = {},
+  options: Omit<EvaluateOptions, 'now'> = {},
 ): Promise<Eligibility> {
   return evaluateEligibility(user, capability, {
     ...options,
     now: c.var.deps.now(),
-    ownsSuspendedOrg: await ownsSuspendedOrg(c.env.DB, user.id),
+    ownsSuspendedOrg: options.ownsSuspendedOrg ?? (await ownsSuspendedOrg(c.env.DB, user.id)),
   });
 }
 
@@ -255,7 +258,7 @@ export async function requireEligible(
   c: ServiceContext,
   user: UserRow,
   capability: Capability,
-  options: Omit<EvaluateOptions, 'now' | 'ownsSuspendedOrg'> = {},
+  options: Omit<EvaluateOptions, 'now'> = {},
 ): Promise<Eligibility> {
   const eligibility = await checkEligibility(c, user, capability, options);
   if (!eligibility.eligible) throw eligibilityError(eligibility);
@@ -277,6 +280,7 @@ export async function eligibilitySummary(c: ServiceContext, user: UserRow) {
     orgManager: evaluate('org_manager'),
     orgCollaborator: evaluate('org_collaborator'),
     orgCollaboratorPublishing: evaluate('org_collaborator', { requireMfa: true }),
+    projectCollaborator: evaluate('project_collaborator'),
     personalWatchlist: evaluate('personal_watchlist'),
     watchlistMember: evaluate('watchlist_member'),
   };
@@ -373,6 +377,8 @@ export interface OrgWriteOptions {
   publishes?: boolean;
   /** Skip the organization representative check (ownership transfer, representative re-check). */
   skipRepresentative?: boolean;
+  /** Already looked up for this user in this request, for checks of many organizations. */
+  ownsSuspendedOrg?: boolean;
 }
 
 /** The standard guard for an organization member's protected write. */
@@ -383,6 +389,7 @@ export async function requireOrgWriteEligible(
 ): Promise<void> {
   await requireEligible(c, access.user, capabilityForRole(access.role), {
     requireMfa: options.publishes === true,
+    ownsSuspendedOrg: options.ownsSuspendedOrg,
   });
   if (!options.skipRepresentative) requireOrgRepresentative(access.org, c.var.deps.now());
 }

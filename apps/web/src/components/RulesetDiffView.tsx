@@ -2,17 +2,28 @@ import React, { useMemo, useState } from 'react';
 import { getCatalog, type LocalizedText, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
 import {
   groupChangeLabel,
+  type ListChange,
+  type PoolCategory,
   type RequirementChange,
   type RuleCategory,
+  type RuledCategory,
   type RulesetDiff,
   type ScopeDiff,
   type StatusChange,
 } from '@rbd/core';
-import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CircleOff, MinusCircle, PlusCircle, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { searchDiff } from '../lib/diffSearch';
 import { sortByKiller, sortKillerSlugs } from '../lib/entityOrder';
+import { groupKillerDiffs } from '../lib/killerDiffGroups';
+import { pooledRuleCategory } from '../lib/ruleCategories';
+import { AfcLabel } from './AfcLabel';
+import { EntityTag, EntityTags, KillerTags } from './EntityTag';
+import { MoreList } from './MoreList';
 import { SearchInput } from './SearchInput';
+
+/** Entries that stay in view of a long list. */
+const ENTRIES = 24;
 
 export interface RulesetDiffViewProps {
   diff: RulesetDiff | null | undefined;
@@ -37,45 +48,27 @@ function resolveSlugLabel(slug: string, locale: string): string {
 
 function StatusChangeBadges({
   label,
+  category,
   change,
   locale,
 }: {
   label: string;
+  category: RuledCategory;
   change: StatusChange;
   locale: string;
 }): React.JSX.Element {
   const { t } = useI18n();
+  const entries = [
+    ...change.nowAllowed.map((slug) => ({ slug, status: 'allowed' as const, icon: PlusCircle })),
+    ...change.nowBanned.map((slug) => ({ slug, status: 'banned' as const, icon: MinusCircle })),
+    ...change.nowOutOfPool.map((slug) => ({ slug, status: 'out_of_pool' as const, icon: CircleOff })),
+  ];
   return (
     <div className="rounded-lg border border-slate-800/80 bg-[#0c101a] p-2.5 text-xs">
       <div className="mb-1.5 font-semibold text-slate-300">{label}</div>
-      <div className="flex flex-wrap gap-1.5">
-        {change.nowAllowed.map((slug) => (
-          <span
-            key={`allow-${slug}`}
-            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-950/40 px-2 py-0.5 text-emerald-300"
-          >
-            <PlusCircle className="h-3 w-3" />
-            {resolveSlugLabel(slug, locale)}
-          </span>
-        ))}
-        {change.nowBanned.map((slug) => (
-          <span
-            key={`ban-${slug}`}
-            className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-950/40 px-2 py-0.5 text-rose-300"
-          >
-            <MinusCircle className="h-3 w-3" />
-            {resolveSlugLabel(slug, locale)}
-          </span>
-        ))}
-        {change.nowOutOfPool.map((slug) => (
-          <span
-            key={`oop-${slug}`}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 bg-slate-800/70 px-2 py-0.5 text-slate-300"
-          >
-            {t('diff.outOfPool', { name: resolveSlugLabel(slug, locale) })}
-          </span>
-        ))}
-      </div>
+      <MoreList items={entries} limit={ENTRIES} keyOf={({ slug, status }) => `${status}-${slug}`} label={label}>
+        {({ slug, status, icon }) => <EntityTag category={category} slug={slug} locale={locale} tone={status} icon={icon} mark={t(`review.status.${status}`)} />}
+      </MoreList>
     </div>
   );
 }
@@ -119,6 +112,7 @@ function ScopeDiffSection({
         <StatusChangeBadges
           key={cat}
           label={t(`explorer.category.${cat}`)}
+          category={cat}
           change={change}
           locale={locale}
         />
@@ -134,7 +128,7 @@ function ScopeDiffSection({
                   <span className="text-slate-400">{t(`explorer.category.${cat}`)}:</span>
                   <span className="font-medium text-slate-200">
                     {req.slugs.length > 1 && <span className="mr-1 text-sky-200">{t('review.anyOf')}</span>}
-                    {req.slugs.map((s) => resolveSlugLabel(s, locale)).join(' / ')}
+                    <EntityTags category={cat} slugs={req.slugs} joint="/" locale={locale} />
                   </span>
                   <span className="text-slate-400">
                     {req.before === null
@@ -171,17 +165,18 @@ function ScopeDiffSection({
       )}
 
       {scope.survivorCombos && (
-        <ComboChangeBlock title={t('review.comboKind.survivor')} change={scope.survivorCombos} locale={locale} />
+        <ComboChangeBlock title={t('review.comboKind.survivor')} category="survivor_perks" change={scope.survivorCombos} locale={locale} />
       )}
       {scope.survivorTeamCombos && (
         <ComboChangeBlock
           title={t('review.comboKind.survivor_team')}
+          category="survivor_perks"
           change={scope.survivorTeamCombos}
           locale={locale}
         />
       )}
       {scope.killerCombos && (
-        <ComboChangeBlock title={t('review.comboKind.killer')} change={scope.killerCombos} locale={locale} />
+        <ComboChangeBlock title={t('review.comboKind.killer')} category="killer_perks" change={scope.killerCombos} locale={locale} />
       )}
     </div>
   );
@@ -189,10 +184,12 @@ function ScopeDiffSection({
 
 function ComboChangeBlock({
   title,
+  category,
   change,
   locale,
 }: {
   title: string;
+  category: RuleCategory;
   change: { added: string[][]; removed: string[][] };
   locale: string;
 }): React.JSX.Element {
@@ -202,13 +199,13 @@ function ComboChangeBlock({
       <div className="mb-1.5 font-semibold text-slate-300">{title}</div>
       <div className="space-y-1">
         {change.added.map((combo, i) => (
-          <div key={`add-${i}`} className="text-rose-300">
-            + {t('review.comboBanned')}: {combo.map((s) => resolveSlugLabel(s, locale)).join(' + ')}
+          <div key={`add-${i}`} className="flex flex-wrap items-center gap-1.5 text-rose-300">
+            + {t('review.comboBanned')}: <EntityTags category={category} slugs={combo} joint="+" locale={locale} />
           </div>
         ))}
         {change.removed.map((combo, i) => (
-          <div key={`rem-${i}`} className="text-emerald-300">
-            − {t('review.comboLifted')}: {combo.map((s) => resolveSlugLabel(s, locale)).join(' + ')}
+          <div key={`rem-${i}`} className="flex flex-wrap items-center gap-1.5 text-emerald-300">
+            − {t('review.comboLifted')}: <EntityTags category={category} slugs={combo} joint="+" locale={locale} />
           </div>
         ))}
       </div>
@@ -291,7 +288,6 @@ export function RulesetDiffView({
     );
   }
 
-  const permitted = (value: unknown) => t(value ? 'explorer.killer.permitted' : 'explorer.killer.disabled');
   const inOrder = (category: string, slugs: readonly string[] = []) =>
     category === 'killers' ? sortKillerSlugs(slugs, locale) : slugs;
   const chapterLabel = (slug: string | undefined) => (slug ? resolveSlugLabel(slug, locale) : t('common.none'));
@@ -362,19 +358,29 @@ export function RulesetDiffView({
                 ))}
               </div>
             )}
-            {Object.entries(diff.pool.outOfPool).map(([cat, change]) => (
+            {(Object.entries(diff.pool.outOfPool) as [PoolCategory, ListChange][]).map(([cat, change]) => (
               <div key={cat} className="flex flex-wrap items-center gap-1.5">
                 <span className="text-slate-400">{t(`manage.poolCategory.${cat}`)}:</span>
-                {inOrder(cat, change?.added).map((s) => (
-                  <span key={`oop-a-${s}`} className="rounded bg-rose-950/50 px-1.5 py-0.5 text-rose-300">
-                    {t('studio.pool.removed')} {resolveSlugLabel(s, locale)}
-                  </span>
-                ))}
-                {inOrder(cat, change?.removed).map((s) => (
-                  <span key={`oop-r-${s}`} className="rounded bg-emerald-950/50 px-1.5 py-0.5 text-emerald-300">
-                    {t('studio.pool.added')} {resolveSlugLabel(s, locale)}
-                  </span>
-                ))}
+                <MoreList
+                  items={[
+                    ...inOrder(cat, change.added).map((slug) => ({ slug, left: true })),
+                    ...inOrder(cat, change.removed).map((slug) => ({ slug, left: false })),
+                  ]}
+                  limit={ENTRIES}
+                  keyOf={({ slug }) => slug}
+                  label={t(`manage.poolCategory.${cat}`)}
+                >
+                  {({ slug, left }) => (
+                    <EntityTag
+                      category={pooledRuleCategory(cat, slug) ?? 'killers'}
+                      slug={slug}
+                      locale={locale}
+                      tone={left ? 'banned' : 'allowed'}
+                      icon={left ? MinusCircle : PlusCircle}
+                      mark={t(left ? 'studio.pool.removed' : 'studio.pool.added')}
+                    />
+                  )}
+                </MoreList>
               </div>
             ))}
           </div>
@@ -395,9 +401,7 @@ export function RulesetDiffView({
                 key={`group-${tc.killerSlug}`}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0c101a] px-3 py-2 text-xs"
               >
-                <span className="font-medium text-slate-200">
-                  {resolveSlugLabel(tc.killerSlug, locale)}
-                </span>
+                <EntityTag category="killers" slug={tc.killerSlug} locale={locale} named />
                 <span className="flex flex-wrap items-center justify-end gap-1.5 font-mono">
                   {tc.removed.map((slug) => (
                     <span key={`left-${slug}`} className="text-slate-400">
@@ -417,9 +421,7 @@ export function RulesetDiffView({
                 key={`avail-${ac.killerSlug}`}
                 className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0c101a] px-3 py-2 text-xs"
               >
-                <span className="font-medium text-slate-200">
-                  {resolveSlugLabel(ac.killerSlug, locale)}
-                </span>
+                <EntityTag category="killers" slug={ac.killerSlug} locale={locale} named />
                 <span className="flex items-center gap-1.5 font-mono">
                   <span className="text-slate-400">{t(`review.status.${ac.from}`)}</span>
                   <ArrowRight className="h-3 w-3 text-slate-400" />
@@ -456,15 +458,16 @@ export function RulesetDiffView({
             {t('studio.changes.killers')} ({diff.killers.length})
           </h4>
           <div className="space-y-3">
-            {sortByKiller(diff.killers, locale).map((k) => (
+            {groupKillerDiffs(sortByKiller(diff.killers, locale), unavailable).map(({ killers, diff: k }) => (
               <div
                 key={k.killerSlug}
                 className="rounded-xl border border-slate-800/90 bg-[#0d1220] p-3"
               >
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-slate-100">
-                    {resolveSlugLabel(k.killerSlug, locale)}
-                  </span>
+                  <div className="min-w-0 flex-1 basis-56 space-y-1.5">
+                    {killers.length > 1 && <p className="text-xs font-semibold text-slate-300">{t('studio.changes.sameFor', { count: killers.length })}</p>}
+                    <KillerTags slugs={killers} locale={locale} named={killers.length === 1} />
+                  </div>
                   <div className="flex flex-wrap gap-1.5 text-xs">
                     {unavailable?.includes(k.killerSlug) && (
                       <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">{t('studio.changes.notPlayable')}</span>
@@ -481,14 +484,15 @@ export function RulesetDiffView({
                       </span>
                     )}
                     {k.antiFacecampPermitted && (
-                      <span className="rounded bg-sky-950/60 px-2 py-0.5 text-sky-300">
-                        {t('explorer.killer.antiFacecamp')}: {permitted(k.antiFacecampPermitted.before)} →{' '}
-                        {permitted(k.antiFacecampPermitted.after)}
-                      </span>
+                      <AfcLabel
+                        permitted={Boolean(k.antiFacecampPermitted.after)}
+                        before={Boolean(k.antiFacecampPermitted.before)}
+                        className="rounded bg-sky-950/60 px-2 py-0.5 text-sky-300"
+                      />
                     )}
                   </div>
                 </div>
-                {k.maps && <StatusChangeBadges label={t('manage.poolCategory.maps')} change={k.maps} locale={locale} />}
+                {k.maps && <StatusChangeBadges label={t('manage.poolCategory.maps')} category="maps" change={k.maps} locale={locale} />}
                 <ScopeDiffSection scope={k} locale={locale} />
               </div>
             ))}

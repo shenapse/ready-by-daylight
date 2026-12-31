@@ -1,3 +1,4 @@
+import { isDerived } from './compiler.js';
 import { classifyPath } from './paths.js';
 import {
   type CompiledRuleset,
@@ -25,11 +26,11 @@ export type HealthNoticeCode =
 export type HealthSeverity = 'error' | 'warning' | 'notice';
 
 export interface HealthItem {
-  /** Where it is recorded; absent for notices, which no single line causes. */
+  /** Where it is recorded; absent for the notices found here, which no single line causes. */
   file?: string;
   line?: number;
   column?: number;
-  /** The compiler's English message; absent for notices. */
+  /** The compiler's English message; absent for the notices found here. */
   message?: string;
   suggestions?: string[];
   /** Whose rules the file holds. */
@@ -73,7 +74,9 @@ export function buildHealthReport(
     entry.items.push(item);
     entries.set(key, entry);
   };
-  for (const diagnostic of diagnostics) add(diagnostic.severity, diagnostic.code, diagnosticItem(ruleset, diagnostic));
+  for (const diagnostic of diagnostics) {
+    add(diagnostic.severity === 'info' ? 'notice' : diagnostic.severity, diagnostic.code, diagnosticItem(ruleset, diagnostic));
+  }
   if (ruleset) for (const { code, ...item } of notices(ruleset, diagnostics)) add('notice', code, item);
 
   const list = [...entries.values()].map((entry) => ({
@@ -150,8 +153,13 @@ function* notices(
 
   for (const category of RULE_CATEGORIES) {
     const empty = playable.filter(({ killerSlug, rules }) => {
-      const { allowed, banned, outOfPool } = rules[category];
-      return allowed.length === 0 && banned.length + outOfPool.length > 0 && !reported.has(`${killerSlug}|${category}`);
+      const { allowed, banned, outOfPool, provenance } = rules[category];
+      // Team limits of 0 are deliberate, and add-ons without an item are no news.
+      const derived = banned.some((slug) => {
+        const bans = (provenance?.[slug]?.checks ?? []).filter(({ outcome }) => outcome === 'banned');
+        return bans.length > 0 && bans.every(isDerived);
+      });
+      return !derived && allowed.length === 0 && banned.length + outOfPool.length > 0 && !reported.has(`${killerSlug}|${category}`);
     });
     if (empty.length === 0) continue;
     yield { code: 'category_empty', category, killers: empty.map(({ killerSlug }) => killerSlug), ...none };

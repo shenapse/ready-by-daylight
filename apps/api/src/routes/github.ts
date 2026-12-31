@@ -1,9 +1,27 @@
-import { BundleError, diffCompiledRulesets, reviewPublication, unpackBundleZip } from '@rbd/core';
+import { diffCompiledRulesets, reviewPublication, unpackBundleZip } from '@rbd/core';
 import { Hono } from 'hono';
 import { deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
-import { randomToken, verifyHmacSha256 } from '../crypto.js';
+import { randomToken, type TokenClaims, verifyHmacSha256 } from '../crypto.js';
 import { auditStatement, isUniqueViolation } from '../db.js';
+import {
+  freshGrant,
+  grantColumns,
+  grantJson,
+  type GrantScope,
+  insertLink,
+  linkAudit,
+  newProjectBlocker,
+  newProjectOwner,
+  newProjectScope,
+  type NewLink,
+  ofScope,
+  readRepositoryVersion,
+  repositorySourceSchema,
+  requireDirectory,
+  requireGrantedRepository,
+  stillOwner,
+} from '../github/access.js';
 import {
   authorizeUrl,
   exchangeUserCode,
@@ -18,21 +36,14 @@ import {
 import {
   approveRun,
   createRun,
-  directoryTree,
   getLink,
   getRun,
   GRANT_TTL_MS,
   handleWebhookEvent,
-  isValidBranch,
   linkJson,
   MANUAL_SYNC_COOLDOWN_MS,
-  normalizeDirectory,
-  openRepository,
-  readBalancingFiles,
   rejectRun,
-  resolveRef,
   runJson,
-  SyncError,
 } from '../github/sync.js';
 import { ApiError, notFound, rateLimited, readJson } from '../http.js';
 import {
@@ -44,15 +55,13 @@ import {
   readCookie,
 } from '../middleware.js';
 import {
-  compileProject,
   compileSnapshot,
   findSnapshot,
   loadStoredZip,
-  maxProjectBytes,
-  packProjectFiles,
   type ProjectAccess,
   projectConflict,
   requireAuthoring,
+  requireNoGuest,
   requireProject,
   revokeProjectAccessStatements,
   stillAccessible,
@@ -60,16 +69,24 @@ import {
   touchProject,
   writeSource,
 } from '../projects.js';
+import {
+  expectedSettings,
+  linkSettingsVersion,
+  requireSameSettings,
+  requireSettingsVersion,
+  untilWritten,
+  writeIfUnchanged,
+} from '../settings.js';
 import type {
   AppContext,
   AppEnv,
   GitHubGrantRepository,
-  GitHubGrantRow,
   GitHubLinkCandidateRow,
   GitHubLinkRow,
   GitHubRunRow,
   OrgRow,
   ProjectRow,
+  UserRow,
 } from '../types.js';
 import { projectDetailJson } from './projects.js';
 
@@ -99,28 +116,73 @@ async function requireGitHubAuthoring(c: AppContext, projectId: string): Promise
   return access;
 }
 
+interface GrantTarget {
+  user: UserRow;
+  scope: GrantScope;
+  /** The person may still use the grant when it is stored. */
+  allowed: { sql: string; params: unknown[] };
+  audit: { targetType: string; targetId: string };
+}
+
+async function requireProjectGrantTarget(c: AppContext, projectId: string): Promise<GrantTarget> {
+  const { project, user } = await requireGitHubAuthoring(c, projectId);
+  return {
+    user,
+    scope: { kind: 'project', projectId: project.id },
+    allowed: stillAccessible({ project, user }),
+    audit: { targetType: 'project', targetId: project.id },
+  };
+}
+
+/** For creating projects from GitHub, by the same people who may connect a repository to one. */
+async function requireNewProjectGrantTarget(c: AppContext, orgSlug: string | undefined) {
+  const owner = await newProjectOwner(c, orgSlug);
+  const blocker = await newProjectBlocker(c, owner);
+  if (blocker) throw blocker;
+  const { user, org } = owner;
+  const target: GrantTarget = {
+    user,
+    scope: newProjectScope(org),
+    allowed: stillOwner(owner),
+    audit: org
+      ? { targetType: 'organization', targetId: org.id }
+      : { targetType: 'user', targetId: user.id },
+  };
+  return { ...target, org };
+}
+
 // ---------------------------------------------------------------------------
 // Browser redirects and the webhook (mounted at /api/github)
 // ---------------------------------------------------------------------------
 
 export const githubRoutes = new Hono<AppEnv>()
   /**
-   * Starts GitHub user authorization (or the App installation with `install=1`). The state is bound
-   * to this session and project in a signed, short-lived cookie.
+   * Starts GitHub user authorization (or the App installation with `install=1`), for one project
+   * (`project`) or for creating projects (`new=1`, with `org` for an organization's). The state is
+   * bound to this session and that scope in a signed, short-lived cookie.
    */
   .get('/connect', async (c) => {
-    const projectId = c.req.query('project') ?? '';
+    const creates = c.req.query('new') === '1';
+    const projectId = creates ? undefined : (c.req.query('project') ?? '');
     const config = githubConfig(c.env);
     if (!config) return projectRedirect(c, 'not_configured', projectId);
     let userId: string;
+    let bound: Pick<TokenClaims, 'project' | 'scope' | 'orgId' | 'orgSlug'>;
     try {
-      ({ user: { id: userId } } = await requireGitHubAuthoring(c, projectId));
+      if (projectId === undefined) {
+        const { user, org } = await requireNewProjectGrantTarget(c, c.req.query('org'));
+        userId = user.id;
+        bound = org ? { scope: 'org', orgId: org.id, orgSlug: org.slug } : { scope: 'personal' };
+      } else {
+        ({ user: { id: userId } } = await requireGitHubAuthoring(c, projectId));
+        bound = { project: projectId };
+      }
     } catch (error) {
       if (error instanceof ApiError) return projectRedirect(c, error.code, projectId);
       throw error;
     }
     const nonce = randomToken();
-    await issueCookie(c, 'github', userId, { nonce, project: projectId });
+    await issueCookie(c, 'github', userId, { nonce, ...bound });
     const install = c.req.query('install') === '1' ? installUrl(config, nonce) : null;
     return c.redirect(install ?? authorizeUrl(config, redirectUri(c), nonce));
   })
@@ -128,7 +190,7 @@ export const githubRoutes = new Hono<AppEnv>()
   /**
    * GitHub returns here after authorization (and after installation, when the App requests user
    * authorization during installation). Lists what this user can access through the App, stores it
-   * as a 30-minute grant for the project, then forgets the user's token.
+   * as a 30-minute grant for the project, or for creating projects, then forgets the user's token.
    */
   .get('/callback', async (c) => {
     const claims = await readCookie(c, 'github');
@@ -138,15 +200,21 @@ export const githubRoutes = new Hono<AppEnv>()
     if (!config) return projectRedirect(c, 'not_configured', projectId);
     const { code, state, error } = c.req.query();
     if (error || !code) return projectRedirect(c, 'cancelled', projectId);
-    if (!claims?.nonce || !projectId || claims.nonce !== state) {
+    if (!claims?.nonce || (!projectId && !claims.scope) || claims.nonce !== state) {
       return projectRedirect(c, 'state_mismatch', projectId);
     }
     const user = await currentUser(c);
     if (!user || user.id !== claims.sub) return projectRedirect(c, 'session_mismatch', projectId);
 
-    let project: ProjectRow;
+    let target: GrantTarget;
     try {
-      ({ project } = await requireGitHubAuthoring(c, projectId));
+      if (projectId) {
+        target = await requireProjectGrantTarget(c, projectId);
+      } else {
+        const created = await requireNewProjectGrantTarget(c, claims.scope === 'org' ? (claims.orgSlug ?? '') : undefined);
+        if (claims.scope === 'org' && created.org?.id !== claims.orgId) return projectRedirect(c, 'state_mismatch');
+        target = created;
+      }
     } catch (err) {
       if (err instanceof ApiError) return projectRedirect(c, err.code, projectId);
       throw err;
@@ -201,7 +269,9 @@ export const githubRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const now = deps.now();
     const grantId = crypto.randomUUID();
-    const accessible = stillAccessible({ project, user });
+    const { scope, allowed, audit } = target;
+    const { projectId: grantProjectId, orgId } = grantColumns(scope);
+    const previous = ofScope(user.id, scope);
     await db.batch([
       ...installations.map((installation) =>
         db
@@ -222,30 +292,30 @@ export const githubRoutes = new Hono<AppEnv>()
             now,
           ),
       ),
-      db.prepare('DELETE FROM github_access_grants WHERE user_id = ? AND project_id = ?').bind(user.id, project.id),
+      db.prepare(`DELETE FROM github_access_grants WHERE ${previous.sql}`).bind(...previous.params),
       db
         .prepare(
-          `INSERT INTO github_access_grants (id, user_id, project_id, github_user_id, github_login,
-             repositories_json, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${accessible.sql}`,
+          `INSERT INTO github_access_grants (id, user_id, project_id, org_id, github_user_id, github_login,
+             repositories_json, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${allowed.sql}`,
         )
         .bind(
           grantId,
           user.id,
-          project.id,
+          grantProjectId,
+          orgId,
           githubUser!.id,
           githubUser!.login,
           JSON.stringify(repositories),
           now,
           now + GRANT_TTL_MS,
-          ...accessible.params,
+          ...allowed.params,
         ),
       auditStatement(
         db,
         {
           actorUserId: user.id,
           action: 'github.grant',
-          targetType: 'project',
-          targetId: project.id,
+          ...audit,
           metadata: {
             githubLogin: githubUser!.login,
             installations: installations.length,
@@ -256,7 +326,24 @@ export const githubRoutes = new Hono<AppEnv>()
         { sql: 'SELECT 1 FROM github_access_grants WHERE id = ?8', params: [grantId] },
       ),
     ]);
-    return projectRedirect(c, 'authorized', project.id);
+    return projectRedirect(c, 'authorized', projectId);
+  })
+
+  /**
+   * The caller's current repository grant for creating projects, personal ones or those of `org`, in
+   * the shape of a project's GitHub status. Whoever may not create them sees that and no grant.
+   */
+  .get('/grant', async (c) => {
+    const owner = await newProjectOwner(c, c.req.query('org'));
+    const config = githubConfig(c.env);
+    const canManage = (await newProjectBlocker(c, owner)) === null;
+    const grant = canManage ? await freshGrant(c, owner.user.id, newProjectScope(owner.org)) : null;
+    return c.json({
+      configured: config !== null,
+      canInstall: config?.appSlug != null,
+      canManage,
+      grant: grantJson(grant),
+    });
   })
 
   /** GitHub webhooks: verified with `X-Hub-Signature-256` before anything is parsed. */
@@ -288,15 +375,6 @@ export const githubRoutes = new Hono<AppEnv>()
 // Project routes (mounted at /api/projects)
 // ---------------------------------------------------------------------------
 
-const branchSchema = z.string().trim().refine(isValidBranch, 'Not a valid branch name');
-
-const prepareSchema = z.object({
-  installationId: z.number().int().positive(),
-  repositoryId: z.number().int().positive(),
-  branch: branchSchema,
-  directory: z.string().max(200).default(''),
-});
-
 const modeFields = {
   syncMode: z.enum(['push', 'manual']),
   publishMode: z.enum(['manual', 'push', 'release']),
@@ -321,13 +399,14 @@ const confirmSchema = z.object({
     .optional(),
 });
 
-const linkUpdateSchema = z.object({ ...modeFields, enabled: z.boolean() }).partial().strict();
+const linkUpdateSchema = z.object({ ...expectedSettings, ...modeFields, enabled: z.boolean() }).partial().strict();
 /** A sync only ever updates the draft. Publishing a release is `publish-release`, with a confirmation. */
 const syncSchema = z.object({ target: z.literal('draft').default('draft') });
 const publishReleaseSchema = z.object({ confirm: z.literal(true) });
 
 const approveSchema = z.object({
   acknowledgeNewlyAllowed: z.string().max(64).optional(),
+  /** From before a hotfix stayed in force across publications. Accepted, without effect. */
   overrideHotfix: z.boolean().optional(),
 });
 const rejectSchema = z.object({ reason: z.string().trim().max(500).optional() });
@@ -340,15 +419,6 @@ function requireValidModes(project: ProjectRow, syncMode: string, publishMode: s
   if (publishMode === 'push' && syncMode !== 'push') {
     throw new ApiError(400, 'invalid_request', 'publishMode: Publishing pushes needs syncMode "push"');
   }
-}
-
-async function freshGrant(c: AppContext, userId: string, projectId: string): Promise<GitHubGrantRow | null> {
-  return c.env.DB.prepare(
-    `SELECT * FROM github_access_grants WHERE user_id = ? AND project_id = ? AND expires_at > ?
-     ORDER BY created_at DESC LIMIT 1`,
-  )
-    .bind(userId, projectId, c.var.deps.now())
-    .first<GitHubGrantRow>();
 }
 
 const activeLink = (c: AppContext, projectId: string): Promise<GitHubLinkRow | null> =>
@@ -458,52 +528,6 @@ async function requireRun(c: AppContext, project: ProjectRow, runId: string) {
   return { run, link };
 }
 
-/** Checks that the repository is in the caller's fresh grant and that its installation is usable. */
-async function requireGrantedRepository(
-  c: AppContext,
-  userId: string,
-  project: ProjectRow,
-  installationId: number,
-  repositoryId: number,
-): Promise<{ repository: GitHubGrantRepository; grant: GitHubGrantRow }> {
-  const grant = await freshGrant(c, userId, project.id);
-  const repository = grant
-    ? (JSON.parse(grant.repositories_json) as GitHubGrantRepository[]).find(
-        (r) => r.repositoryId === repositoryId && r.installationId === installationId,
-      )
-    : undefined;
-  if (!grant || !repository) {
-    throw new ApiError(
-      403,
-      'github_access_unproven',
-      'Authorize with GitHub again: your access to this repository through the App is not confirmed',
-    );
-  }
-  const installation = await c.env.DB.prepare(
-    'SELECT suspended_at, deleted_at FROM github_installations WHERE installation_id = ?',
-  )
-    .bind(installationId)
-    .first<{ suspended_at: number | null; deleted_at: number | null }>();
-  if (!installation || installation.deleted_at !== null || installation.suspended_at !== null) {
-    throw new ApiError(409, 'installation_unavailable', 'The GitHub App installation is suspended or removed');
-  }
-  return { repository, grant };
-}
-
-/** Repository problems found while a person waits, as answers rather than server errors. */
-async function readingRepository<T>(action: () => Promise<T>): Promise<T> {
-  try {
-    return await action();
-  } catch (error) {
-    if (error instanceof SyncError) throw new ApiError(422, error.code, error.message);
-    if (error instanceof BundleError) throw new ApiError(422, error.code, error.message);
-    if (error instanceof GitHubError) {
-      throw new ApiError(502, 'github_unavailable', 'GitHub could not be read; try again', { reason: error.code });
-    }
-    throw error;
-  }
-}
-
 const requireOrgAccess = (access: ProjectAccess): OrgRow => {
   if (!access.org) throw notFound('Sync run');
   return access.org;
@@ -512,7 +536,9 @@ const requireOrgAccess = (access: ProjectAccess): OrgRow => {
 export const githubProjectRoutes = new Hono<AppEnv>()
   /** The link, its latest run and, for whoever may change it, the caller's current repository grant. */
   .get('/:projectId/github', async (c) => {
-    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
+    const { project, user, role } = access;
     const db = c.env.DB;
     const config = githubConfig(c.env);
     const link = await activeLink(c, project.id);
@@ -535,7 +561,7 @@ export const githubProjectRoutes = new Hono<AppEnv>()
         : null,
     ]);
     const canManage = role === null || ORG_MANAGERS.includes(role);
-    const grant = canManage ? await freshGrant(c, user.id, project.id) : null;
+    const grant = canManage ? await freshGrant(c, user.id, { kind: 'project', projectId: project.id }) : null;
     return c.json({
       configured: config !== null,
       canInstall: config?.appSlug != null,
@@ -544,11 +570,7 @@ export const githubProjectRoutes = new Hono<AppEnv>()
       link:
         link &&
         linkJson(link, { responsibleUsername: responsible, latestRun, pendingApprovals: pendingApprovals ?? 0 }),
-      grant: grant && {
-        githubLogin: grant.github_login,
-        expiresAt: grant.expires_at,
-        repositories: JSON.parse(grant.repositories_json) as GitHubGrantRepository[],
-      },
+      grant: grantJson(grant),
     });
   })
 
@@ -562,36 +584,20 @@ export const githubProjectRoutes = new Hono<AppEnv>()
     const { project, user } = access;
     const config = githubConfig(c.env);
     if (!config) throw new ApiError(503, 'not_configured', 'GitHub sync is not configured');
-    const input = await readJson(c, prepareSchema);
-    const directory = normalizeDirectory(input.directory);
-    if (directory === null) {
-      throw new ApiError(400, 'invalid_request', 'directory: Use a relative folder path such as "balancing"');
-    }
+    const input = await readJson(c, repositorySourceSchema);
+    const directory = requireDirectory(input.directory);
     const { repository, grant } = await requireGrantedRepository(
       c,
       user.id,
-      project,
+      { kind: 'project', projectId: project.id },
       input.installationId,
       input.repositoryId,
     );
     await accountRateLimit(c, 'github-prepare', user.id, 20);
-    const { sha, treeSha, files } = await readingRepository(async () => {
-      const reader = await openRepository(c, config, {
-        installation_id: input.installationId,
-        repository_id: input.repositoryId,
-      });
-      const sha = await resolveRef(c, reader, `heads/${input.branch}`);
-      const { treeSha } = await directoryTree(c, reader, sha, directory);
-      return { sha, treeSha, files: await readBalancingFiles(c, reader, treeSha, maxProjectBytes(project)) };
+    const { sha, treeSha, files, zip, ruleset, diagnostics } = await readRepositoryVersion(c, config, project, {
+      ...input,
+      directory,
     });
-    const zip = await readingRepository(async () => packProjectFiles(project, files));
-    const { ruleset, diagnostics } = compileProject(project, files);
-    if (!ruleset) {
-      throw new ApiError(422, 'invalid_ruleset', 'The repository version has errors; the project was not changed', {
-        commitSha: sha,
-        diagnostics: diagnostics.filter((d) => d.severity === 'error').slice(0, 50),
-      });
-    }
     const good = await findSnapshot(c, project, project.good_snapshot_id);
     const current = good && (await compileSnapshot(c, project, good)).ruleset;
     const db = c.env.DB;
@@ -673,14 +679,29 @@ export const githubProjectRoutes = new Hono<AppEnv>()
     if (!candidate) {
       throw new ApiError(409, 'candidate_expired', 'Read the repository again: the checked version has expired');
     }
-    await requireGrantedRepository(c, user.id, project, candidate.installation_id, candidate.repository_id);
+    await requireGrantedRepository(c, user.id, { kind: 'project', projectId: project.id }, candidate.installation_id, candidate.repository_id);
     if (candidate.project_revision !== project.revision || candidate.management_epoch !== project.management_epoch) {
       throw projectConflict();
     }
     const files = unpackBundleZip(await loadStoredZip(c, candidate.source_r2_key));
     const epoch = project.management_epoch + 1;
     const endsAccess = await changesSource(c, project, candidate);
-    const linkId = crypto.randomUUID();
+    const link: NewLink = {
+      id: crypto.randomUUID(),
+      installationId: candidate.installation_id,
+      repositoryId: candidate.repository_id,
+      repositoryFullName: candidate.repository_full_name,
+      branch: candidate.branch,
+      directory: candidate.directory,
+      syncMode: input.syncMode,
+      publishMode,
+      sha: candidate.commit_sha,
+      treeSha: candidate.tree_sha,
+      githubLogin: candidate.github_login,
+      userId: user.id,
+      now,
+      lastCheckedAt: now,
+    };
     const updated = await writeSource(c, project, files, {
       via: 'github',
       label: candidate.commit_sha,
@@ -712,34 +733,7 @@ export const githubProjectRoutes = new Hono<AppEnv>()
              WHERE project_id = ?2 AND deleted_at IS NULL AND EXISTS (${committed.sql(3)})`,
           )
           .bind(now, project.id, ...committed.params),
-        db
-          .prepare(
-            `INSERT INTO github_project_links (id, project_id, installation_id, repository_id, repository_full_name,
-               branch, directory, sync_mode, publish_mode, responsible_user_id, linked_github_login, last_synced_sha,
-               last_synced_tree_sha, last_synced_at, last_release_published_at, last_checked_at, created_by_user_id,
-               created_at, updated_at)
-             SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?14, ?10, ?14, ?14 FROM projects
-             WHERE id = ?2 AND EXISTS (${committed.sql(16)})`,
-          )
-          .bind(
-            linkId,
-            project.id,
-            candidate.installation_id,
-            candidate.repository_id,
-            candidate.repository_full_name,
-            candidate.branch,
-            candidate.directory,
-            input.syncMode,
-            publishMode,
-            user.id,
-            candidate.github_login,
-            candidate.commit_sha,
-            candidate.tree_sha,
-            now,
-            // Releases from before are not published when release publishing starts.
-            publishMode === 'release' ? now : null,
-            ...committed.params,
-          ),
+        insertLink(db, project.id, link, committed),
         db
           .prepare(`DELETE FROM github_link_candidates WHERE project_id = ?1 AND EXISTS (${committed.sql(2)})`)
           .bind(project.id, ...committed.params),
@@ -753,17 +747,9 @@ export const githubProjectRoutes = new Hono<AppEnv>()
             metadata: {
               slug: project.slug,
               epoch,
-              linkId,
-              repositoryId: candidate.repository_id,
-              repository: candidate.repository_full_name,
-              branch: candidate.branch,
-              directory: candidate.directory,
-              commitSha: candidate.commit_sha,
-              syncMode: input.syncMode,
-              publishMode,
+              ...linkAudit(link),
               ...(input.autoPublish && { autoPublish: input.autoPublish }),
               endsAccess,
-              githubLogin: candidate.github_login,
             },
             now,
           },
@@ -785,66 +771,83 @@ export const githubProjectRoutes = new Hono<AppEnv>()
     if (role && !ORG_MANAGERS.includes(role)) {
       throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
     }
-    const link = await requireLink(c, project);
-    const input = await readJson(c, linkUpdateSchema);
+    const { installation_id, repository_id } = await requireLink(c, project);
+    const { expectedSettingsVersion, ...input } = await readJson(c, linkUpdateSchema);
     const pauseOnly = Object.keys(input).length === 1 && input.enabled === false;
     if (!pauseOnly) await requireAuthoring(c, access, { publishes: true, github: true });
-    const syncMode = input.syncMode ?? link.sync_mode;
-    const publishMode = input.publishMode ?? link.publish_mode;
-    requireValidModes(project, syncMode, publishMode);
-    const accessGrant = pauseOnly
-      ? null
-      : await requireGrantedRepository(c, user.id, project, link.installation_id, link.repository_id);
     const db = c.env.DB;
     const now = c.var.deps.now();
-    const enabled = input.enabled ?? link.enabled === 1;
-    const startsReleases = publishMode === 'release' && link.publish_mode !== 'release';
-    const [updated] = await db.batch<GitHubLinkRow>([
-      db
-        .prepare(
-          `UPDATE github_project_links SET sync_mode = ?1, publish_mode = ?2, enabled = ?3,
-             paused_reason = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(?4, paused_reason) END,
-             paused_at = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(paused_at, ?5) END,
-             responsible_user_id = CASE WHEN ?6 = 1 THEN responsible_user_id ELSE ?7 END,
-             linked_github_login = COALESCE(?8, linked_github_login),
-             last_release_published_at = CASE WHEN ?9 = 1 THEN MAX(COALESCE(last_release_published_at, 0), ?5)
-               ELSE last_release_published_at END,
-             publish_pending = CASE WHEN ?2 = 'push' AND publish_mode = 'push' THEN publish_pending ELSE 0 END,
-             last_checked_at = CASE WHEN ?6 = 1 THEN last_checked_at ELSE NULL END,
-             updated_at = ?5
-           WHERE id = ?10 AND deleted_at IS NULL RETURNING *`,
-        )
-        .bind(
-          syncMode,
-          publishMode,
-          Number(enabled),
-          enabled ? null : 'paused_by_manager',
+    // Somebody else may have turned automatic publication off, or paused the syncs, since the caller looked.
+    const readLink = async () => {
+      const link = await requireLink(c, project);
+      if (!pauseOnly) requireSameSettings(linkSettingsVersion(link), expectedSettingsVersion);
+      const syncMode = input.syncMode ?? link.sync_mode;
+      const publishMode = input.publishMode ?? link.publish_mode;
+      requireValidModes(project, syncMode, publishMode);
+      if (!pauseOnly) requireSettingsVersion(expectedSettingsVersion);
+      return { link, syncMode, publishMode, enabled: input.enabled ?? link.enabled === 1 };
+    };
+    await readLink();
+    const accessGrant = pauseOnly
+      ? null
+      : await requireGrantedRepository(c, user.id, { kind: 'project', projectId: project.id }, installation_id, repository_id);
+
+    const updated = await untilWritten(async () => {
+      const { link, syncMode, publishMode, enabled } = await readLink();
+      const startsReleases = publishMode === 'release' && link.publish_mode !== 'release';
+      return writeIfUnchanged(
+        db,
+        'github_project_links',
+        link,
+        ['sync_mode', 'publish_mode', 'enabled', 'deleted_at'],
+        {
+          actorUserId: user.id,
+          action: pauseOnly ? 'github.link.pause' : input.enabled === true && link.enabled !== 1 ? 'github.link.resume' : 'github.link.update',
+          targetType: 'github_link',
+          targetId: link.id,
+          metadata: { projectId: project.id, changes: input },
           now,
-          Number(pauseOnly),
-          user.id,
-          accessGrant?.grant.github_login ?? null,
-          Number(startsReleases),
-          link.id,
-        ),
-      // A run or approval of a publication mode that was just turned off must not publish any more.
-      db
-        .prepare(
-          `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed', updated_at = ?1, finished_at = ?1
-           WHERE link_id = ?2 AND ?3 = 1 AND status IN ('queued', 'running', 'awaiting_approval')`,
-        )
-        .bind(now, link.id, Number(publishMode !== link.publish_mode)),
-      auditStatement(db, {
-        actorUserId: user.id,
-        action: pauseOnly ? 'github.link.pause' : input.enabled === true && link.enabled !== 1 ? 'github.link.resume' : 'github.link.update',
-        targetType: 'github_link',
-        targetId: link.id,
-        metadata: { projectId: project.id, changes: input },
-        now,
-      }),
-    ]);
-    const row = updated!.results[0];
-    if (!row) throw notFound('GitHub link');
-    return c.json({ link: linkJson(row, { responsibleUsername: pauseOnly ? null : user.discord_username }) });
+        },
+        (onlyIf) => [
+          db
+            .prepare(
+              `UPDATE github_project_links SET sync_mode = ?1, publish_mode = ?2, enabled = ?3,
+                 paused_reason = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(?4, paused_reason) END,
+                 paused_at = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(paused_at, ?5) END,
+                 responsible_user_id = CASE WHEN ?6 = 1 THEN responsible_user_id ELSE ?7 END,
+                 linked_github_login = COALESCE(?8, linked_github_login),
+                 last_release_published_at = CASE WHEN ?9 = 1 THEN MAX(COALESCE(last_release_published_at, 0), ?5)
+                   ELSE last_release_published_at END,
+                 publish_pending = CASE WHEN ?2 = 'push' AND publish_mode = 'push' THEN publish_pending ELSE 0 END,
+                 last_checked_at = CASE WHEN ?6 = 1 THEN last_checked_at ELSE NULL END,
+                 updated_at = ?5
+               WHERE id = ?10 AND EXISTS (${onlyIf.sql(11)}) RETURNING *`,
+            )
+            .bind(
+              syncMode,
+              publishMode,
+              Number(enabled),
+              enabled ? null : 'paused_by_manager',
+              now,
+              Number(pauseOnly),
+              user.id,
+              accessGrant?.grant.github_login ?? null,
+              Number(startsReleases),
+              link.id,
+              ...onlyIf.params,
+            ),
+          // A run or approval of a publication mode that was just turned off must not publish any more.
+          db
+            .prepare(
+              `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed', updated_at = ?1, finished_at = ?1
+               WHERE link_id = ?2 AND ?3 = 1 AND status IN ('queued', 'running', 'awaiting_approval')
+                 AND EXISTS (${onlyIf.sql(4)})`,
+            )
+            .bind(now, link.id, Number(publishMode !== link.publish_mode), ...onlyIf.params),
+        ],
+      );
+    });
+    return c.json({ link: linkJson(updated, { responsibleUsername: pauseOnly ? null : user.discord_username }) });
   })
 
   /**
@@ -897,7 +900,7 @@ export const githubProjectRoutes = new Hono<AppEnv>()
 
   /**
    * Publishes the repository's latest release, for links that publish releases. This is a publication,
-   * so it is confirmed explicitly; relaxations and a live hotfix still wait for an approval.
+   * so it is confirmed explicitly; relaxations still wait for an approval.
    */
   .post('/:projectId/github/publish-release', async (c) => {
     const access = await requireGitHubAuthoring(c, c.req.param('projectId'));
@@ -913,7 +916,9 @@ export const githubProjectRoutes = new Hono<AppEnv>()
   })
 
   .get('/:projectId/github/runs', async (c) => {
-    const { project } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
+    const { project } = access;
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 20, 1), 100);
     const { results } = await c.env.DB.prepare(
       `SELECT r.* FROM github_sync_runs r JOIN github_project_links l ON l.id = r.link_id
@@ -925,7 +930,9 @@ export const githubProjectRoutes = new Hono<AppEnv>()
   })
 
   .get('/:projectId/github/runs/:runId', async (c) => {
-    const { project } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
+    const { project } = access;
     const { run } = await requireRun(c, project, c.req.param('runId'));
     return c.json({ run: runJson(run, true) });
   })
@@ -944,7 +951,6 @@ export const githubProjectRoutes = new Hono<AppEnv>()
       org,
       user,
       acknowledgement: input.acknowledgeNewlyAllowed,
-      overrideHotfix: input.overrideHotfix,
     });
     return c.json({ ...result, run: runJson((await getRun(c, run.id))!) });
   })

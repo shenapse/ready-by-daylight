@@ -101,6 +101,16 @@ const eventModerationSchema = z
     message: 'Provide a reason when hiding a temporary event',
   });
 
+const moderateGallerySchema = z
+  .object({
+    status: z.enum(['active', 'hidden']),
+    reason: z.string().trim().max(2000).default(''),
+  })
+  .refine(({ status, reason }) => status === 'active' || reason !== '', {
+    path: ['reason'],
+    message: 'Provide a reason when hiding a gallery',
+  });
+
 const suspendUserSchema = z.object({
   reason: z.string().trim().min(1).max(2000),
   deleteEphemeralEvents: z.boolean().default(false),
@@ -625,6 +635,30 @@ export const adminRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
+  /** Hides a Build Gallery from everyone but its watchlist, or shows it again. */
+  .patch('/galleries/:galleryId/moderation', async (c) => {
+    const admin = await requirePlatformRole(c, 'admin');
+    const { status, reason } = await readJson(c, moderateGallerySchema);
+    const galleryId = c.req.param('galleryId');
+    const now = c.var.deps.now();
+    const updated = await c.env.DB.prepare(
+      `UPDATE watch_galleries SET moderation_status = ?2, moderation_reason = ?3, moderated_by_user_id = ?4,
+         moderated_at = ?5 WHERE public_id = ?1 RETURNING watchlist_id`,
+    )
+      .bind(galleryId, status, status === 'hidden' ? reason : null, admin.id, now)
+      .first<{ watchlist_id: string }>();
+    if (!updated) throw notFound('Gallery');
+    await auditStatement(c.env.DB, {
+      actorUserId: admin.id,
+      action: 'watchlist.gallery.moderate',
+      targetType: 'watchlist',
+      targetId: updated.watchlist_id,
+      metadata: { galleryId, status, reason },
+      now,
+    }).run();
+    return c.json({ galleryId, moderationStatus: status });
+  })
+
   .get('/reports', async (c) => {
     await requirePlatformRole(c, 'reviewer', 'admin');
     const { status } = parseWith(
@@ -633,10 +667,16 @@ export const adminRoutes = new Hono<AppEnv>()
     );
     const { results } = await c.env.DB.prepare(
       `SELECT r.*, rep.discord_username AS reporter_username,
-              res.discord_username AS resolver_username
+              res.discord_username AS resolver_username,
+              g.moderation_status AS gallery_status, go.slug AS gallery_org_slug,
+              gu.id AS gallery_user_id, gu.discord_username AS gallery_username
        FROM abuse_reports r
        LEFT JOIN users rep ON rep.id = r.reporter_user_id
        LEFT JOIN users res ON res.id = r.resolver_user_id
+       LEFT JOIN watch_galleries g ON r.target_type = 'build_gallery' AND g.public_id = r.target_id
+       LEFT JOIN watchlists gw ON gw.id = g.watchlist_id
+       LEFT JOIN users gu ON gu.id = gw.owner_user_id
+       LEFT JOIN organizations go ON go.id = gw.org_id
        WHERE ?1 IS NULL OR r.status = ?1
        ORDER BY r.created_at DESC
        LIMIT 200`,
@@ -646,6 +686,10 @@ export const adminRoutes = new Hono<AppEnv>()
         AbuseReportRow & {
           reporter_username: string | null;
           resolver_username: string | null;
+          gallery_status: 'active' | 'hidden' | null;
+          gallery_org_slug: string | null;
+          gallery_user_id: string | null;
+          gallery_username: string | null;
         }
       >();
     return c.json({
@@ -653,6 +697,14 @@ export const adminRoutes = new Hono<AppEnv>()
         ...abuseReportJson(row),
         reporterUsername: row.reporter_username,
         resolverUsername: row.resolver_username,
+        // Null for other targets, and once the gallery is gone.
+        gallery: row.gallery_status && {
+          moderationStatus: row.gallery_status,
+          owner:
+            row.gallery_org_slug === null
+              ? { kind: 'user' as const, id: row.gallery_user_id, name: row.gallery_username }
+              : { kind: 'org' as const, slug: row.gallery_org_slug },
+        },
       })),
     });
   })
@@ -788,6 +840,13 @@ export const adminRoutes = new Hono<AppEnv>()
            WHERE org_id = ?2 AND revoked_at IS NULL
              AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)
            RETURNING id`,
+        )
+        .bind(now, orgId),
+      db
+        .prepare(
+          `UPDATE project_invites SET revoked_at = ?1
+           WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?2) AND revoked_at IS NULL
+             AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)`,
         )
         .bind(now, orgId),
     ]);

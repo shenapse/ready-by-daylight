@@ -13,11 +13,15 @@ let dismissCurrent: (() => void) | null = null;
 export interface IconButtonProps
   extends Pick<
     React.ButtonHTMLAttributes<HTMLButtonElement>,
-    'className' | 'children' | 'aria-pressed' | 'aria-haspopup' | 'aria-disabled'
+    'className' | 'children' | 'tabIndex' | 'aria-pressed' | 'aria-haspopup' | 'aria-disabled'
   > {
   'data-slot'?: string;
-  /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers. */
+  'data-picker-option'?: string;
+  'data-stop'?: string;
+  /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers without a `label`. */
   tooltip: React.ReactNode;
+  /** For screen readers in place of the tooltip, and with more than it where the place of an icon says something. */
+  label?: string;
   /** Without an action, a tap shows the tooltip too. */
   onClick?: () => void;
 }
@@ -25,6 +29,7 @@ export interface IconButtonProps
 /** A button that shows only an icon, with its name in a tooltip that also works on touchscreens. */
 export function IconButton({
   tooltip,
+  label,
   onClick,
   className = '',
   children,
@@ -43,6 +48,7 @@ export function IconButton({
       ref={buttonRef}
       type="button"
       {...aria}
+      aria-label={label}
       className={`icon-button relative shrink-0 ${className}`}
       onPointerEnter={(e) => {
         if (e.pointerType !== 'touch') setIsOpen(true);
@@ -89,7 +95,7 @@ export function IconButton({
       }}
     >
       {children}
-      <span className="sr-only">{tooltip}</span>
+      {label === undefined && <span className="sr-only">{tooltip}</span>}
       {isOpen && (
         <Tooltip anchorRef={buttonRef} onDismiss={dismiss}>
           {tooltip}
@@ -105,6 +111,12 @@ interface TooltipProps {
   children: React.ReactNode;
 }
 
+/** Whether a tooltip would point at something in view, and not at a bar or dialog in front of it. */
+function isInView(anchor: Element, { left, top, width, height }: DOMRect): boolean {
+  const front = document.elementFromPoint(left + width / 2, top + height / 2);
+  return front !== null && (anchor.contains(front) || front.contains(anchor));
+}
+
 /** Rendered into the body, so that scrolling containers don't cut it off. */
 function Tooltip({ anchorRef, onDismiss, children }: TooltipProps): React.JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -112,9 +124,11 @@ function Tooltip({ anchorRef, onDismiss, children }: TooltipProps): React.JSX.El
   // After every render, because the content may have changed its size.
   useLayoutEffect(() => {
     const place = () => {
-      const anchor = anchorRef.current?.getBoundingClientRect();
+      const button = anchorRef.current;
       const tooltip = ref.current;
-      if (!anchor || !tooltip) return;
+      if (!button || !tooltip) return;
+      const anchor = button.getBoundingClientRect();
+      tooltip.style.visibility = isInView(button, anchor) ? '' : 'hidden';
       const { offsetWidth: width, offsetHeight: height } = tooltip;
       const maxLeft = document.documentElement.clientWidth - width - VIEWPORT_MARGIN_PX;
       const left = anchor.left + anchor.width / 2 - width / 2;
@@ -145,7 +159,10 @@ function Tooltip({ anchorRef, onDismiss, children }: TooltipProps): React.JSX.El
       if (!anchorRef.current?.contains(e.target as Node)) onDismiss();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss();
+      if (e.key !== 'Escape') return;
+      // The dialog around the icon stays open: Escape has answered here.
+      if (document.activeElement === anchorRef.current) e.preventDefault();
+      onDismiss();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);

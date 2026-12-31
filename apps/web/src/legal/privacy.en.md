@@ -1,4 +1,4 @@
-Last updated: 28 December 2026
+Last updated: 31 December 2026
 
 This Privacy Policy ("Policy") explains how {{operator}} ("the Operator") collects, uses, stores, and deletes information about users of **Ready by Daylight** ("the Service").
 
@@ -10,7 +10,7 @@ In particular, the Service's servers **do not store**:
 - Your Discord e-mail address itself (only the boolean flag indicating whether it is verified is used)
 - Discord or GitHub OAuth access tokens
 - Raw IP addresses (only keyed hashes are stored temporarily for rate limiting and duplicate-report prevention)
-- Builds you craft or validate in your browser (they are never sent to the server)
+- Builds you only craft or validate in your browser (they are not sent to the server unless you save them to a watchlist)
 
 ## 2. Information We Collect and Why
 
@@ -18,7 +18,7 @@ In particular, the Service's servers **do not store**:
 - **Human verification (Cloudflare Turnstile):** To block automated spam when you submit an abuse report without an account, the Service uses Cloudflare Turnstile. Cloudflare processes your IP address and technical browser information. Once verified, a cookie remembers that check for four hours.
 - **Abuse prevention (rate limiting):** To limit excessive requests, the Service temporarily stores a keyed hash of your IP address along with request counts.
 - **Abuse reports:** When you report content, the Service stores the selected category, your free-text details, a keyed IP hash (to prevent duplicates), and—if you are signed in—your account ID. Reports are used for moderation and record-keeping.
-- **Build Sheet PNGs:** Exported PNGs embed the build configuration as metadata (`iTXt` chunk) so the build can be re-imported. Generation happens entirely in your browser, but anyone you share the image with can read that metadata.
+- **Build Sheet PNGs:** Exported PNGs embed the build configuration as metadata (`iTXt` chunk) so the build can be re-imported. Generation happens entirely in your browser, but anyone you share the image with can read that metadata. The same applies to images saved from a Build Gallery: withdrawing the gallery cannot erase images that people have already saved.
 
 ### 2.2 Discord Login and Eligibility Checks
 - **Profile data:** The Service stores your Discord ID, username, display name, and avatar reference (hash) to identify your account and display you in collaborative spaces such as organization member lists.
@@ -27,6 +27,13 @@ In particular, the Service's servers **do not store**:
 
 ### 2.3 Creating and Publishing Content & Organizations
 - The Service stores projects, rulesets, temporary events, organization profiles, organization registration applications (including submitted evidence), and hashed invite links in order to provide, review, and publish the Service. Published content is visible to all visitors.
+- **Build Watch:** The Service stores the builds you save to a watchlist (including titles, loadouts, opponents, player names you enter, notes, and external IDs and URLs), their change history and who made each change, members, notification webhook URLs (encrypted) and delivery results, and hashes of API tokens. These are used to check builds automatically when rules change and to notify you, and are visible only to the watchlist's members (or the organization's members). If you set up a webhook, build titles, violations and sheets that leave the gallery are sent to that destination.
+- **Build Gallery:** When a watchlist's owner or an organization's manager publishes a gallery, the Service stores and publishes copies of the selected builds together with an optional publisher name. Galleries of organizations can also include an introduction, a website, a Discord invite link, and public descriptions. Anyone who has the link can view it without signing in:
+  - Player names and dates are published only if you choose to show them. Change history, who made changes, members, notes, and external IDs and URLs are never published.
+  - The publisher name, build titles, and an organization's texts are published exactly as written, so please do not include personal information in them.
+  - Items that galleries can no longer show (such as logos, and descriptions or links in personal galleries) are not published. Any that you entered earlier remain stored until you publish the gallery again or delete the watchlist.
+  - If the gallery uses an unlisted ruleset, visitors also see that ruleset's name and URL.
+  - A gallery embedded in another website does not use your signed-in session. That website's own handling of data is governed by its policies.
 
 ### 2.4 GitHub App Sync
 - When you link a repository, the Service stores your GitHub username, installation ID, repository ID and name, branch/directory settings, synced files, commit SHAs and commit messages, and sync history.
@@ -40,7 +47,7 @@ In particular, the Service's servers **do not store**:
 ### 2.6 Audit Logs
 - Important actions—such as publishing, membership changes, GitHub link changes, moderation actions, and account deletion—are logged with the acting account and action details for security investigation, troubleshooting, and accountability.
 
-## 3. Cookies and Browser Storage (`localStorage`)
+## 3. Cookies and Browser Storage (`localStorage` and `sessionStorage`)
 
 The Service uses only strictly necessary cookies. No tracking, advertising, or analytics cookies are used.
 
@@ -52,6 +59,8 @@ The Service uses only strictly necessary cookies. No tracking, advertising, or a
 | `rbd_github_state` | CSRF protection for GitHub linking | 10 minutes |
 
 For convenience, your UI language, display preferences, in-progress build draft, and recently opened rulesets are stored in your browser's `localStorage`. This data is never sent to our servers and can be cleared anytime via your browser settings. The ruleset files you edit in the trial editor without an account are kept there too, and are sent to our servers only when you choose to save them as a project.
+
+When you leave the Organizer page for a check with Discord, what you typed into the organization registration or representative check forms (including the server ID), the open tab, and your internal account ID are kept temporarily in your browser's `sessionStorage`, so that you can continue when you return. This data is used only within the same browser tab and is erased once the page has loaded it again or the tab is closed. What you typed is sent to our servers only when you run a check or submit a form, and only as far as that action needs it.
 
 ## 4. Service Providers, Third Parties, and International Transfers
 
@@ -75,6 +84,8 @@ Except for these providers and where disclosure is required by law, we do not sh
 | Temporary events | Automatically deleted after end date + grace period (default 14 days; shown on the event page) |
 | Personal projects | Become inactive after 180 days of non-use and are automatically deleted 30 days later |
 | Account profile & eligibility data | Kept until you delete your account |
+| Watchlists (builds, history, webhooks, etc.) | Kept until the watchlist is deleted. Personal watchlists are also deleted with your account (the oldest history and delivery results are deleted beyond a set number) |
+| Build galleries | No longer public as soon as you withdraw them. Copies and settings are kept for republishing until the watchlist is deleted; deleting a source build also deletes its copy |
 | Audit logs & abuse reports | Retained as needed for security and moderation records (unlinked from your Discord account upon account deletion) |
 
 ## 6. Security Measures
@@ -89,7 +100,7 @@ To protect stored data against unauthorized access, loss, or alteration, the Ope
 
 While signed in, you can delete your account at any time from **Organizers** → **Account and data**.
 
-- **Deleted data:** Your profile, Discord server checks, personal projects, temporary events, MCP connections/tokens, and organization memberships are deleted. Associated files in R2 storage are typically purged within a few hours.
+- **Deleted data:** Your profile, Discord server checks, personal projects, temporary events, personal watchlists and build galleries, MCP connections/tokens, and organization memberships are deleted. Associated files in R2 storage are typically purged within a few hours.
 - **Retained data:** Rulesets, projects, and files belonging to an organization remain in that organization's space, unlinked from your account. Audit logs and abuse reports also remain, unlinked from your Discord account (free-text notes written by people remain as written).
 - **Restrictions:** Organization owners must transfer ownership to another member first. Suspended accounts cannot self-delete (to prevent evading suspensions); contact the Operator instead.
 - **Backups:** Copies contained in database backups disappear automatically when those backups expire.

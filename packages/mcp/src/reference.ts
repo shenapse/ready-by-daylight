@@ -9,7 +9,7 @@ import { MAX_BATCH_OPERATIONS } from './mutations.js';
  */
 
 /** Cause and remedy of every diagnostic. A code without an entry does not compile. */
-const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'error or warning'; help: string }> = {
+const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'info' | 'error or warning' | 'error, warning or info'; help: string }> = {
   invalid_path: { severity: 'error', help: 'A path is absolute, contains "..", or is otherwise unsafe. Use plain relative paths.' },
   unknown_file: { severity: 'error or warning', help: 'A YAML file outside the layout is ignored (warning): correct its name. Files under `tiers/` are an error: schema 3 uses `groups/`.' },
   missing_file: { severity: 'error', help: '`manifest.yaml` and `general.yaml` are required.' },
@@ -27,7 +27,12 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'err
   conflicting_rule: { severity: 'error', help: 'One block has both a blacklist and a whitelist, or the pool both includes and disables an entity. Keep one.' },
   invalid_exception: { severity: 'error', help: 'An exception where none is possible: in a killer file, for the own group of a group file, or as a block-level `except` without a whitelist. Record it on the restriction itself, or change the rule.' },
   empty_whitelist: { severity: 'warning', help: 'An empty whitelist bans the whole category. Confirm that this is meant, or remove the list.' },
-  whitelist_entry_banned: { severity: 'warning', help: 'Another scope still bans the entry; a whitelist does not lift bans. Record an exception on that ban, or remove the entry.' },
+  whitelist_entry_banned: { severity: 'warning', help: 'Other scopes ban the entry for every killer this whitelist applies to; a whitelist does not lift bans. For a rarity, it lets nothing through at all. Record an exception on that ban, or remove the entry.' },
+  whitelist_narrowed: { severity: 'info', help: 'Other rules ban these entries of the whitelist for some of its killers, as usual when groups and killers narrow a broader list. Nothing to fix unless an exception was intended.' },
+  addon_item_banned: { severity: 'info', help: 'The list allows add-ons for a type of which no item is allowed, so they cannot be used. Nothing to fix, unless an item of the type should be allowed; `affected.blockedBy` names the rules that ban them.' },
+  redundant_ban: { severity: 'info', help: 'A broader scope already bans the entry for every killer this file applies to. Remove it, or keep it so that the ban outlasts a change of the broader rule.' },
+  duplicate_entry: { severity: 'warning', help: 'A list names the same entry twice, possibly a perk under two names. Only the first counts, with its exceptions: remove the other with mutate_repair_file.' },
+  former_name: { severity: 'info', help: 'A perk is written by a name it no longer has. It still works; the message gives the current name and slug.' },
   ineffective_exception: { severity: 'warning', help: 'The exception lifts one ban while another stays in force; `affected.blockedBy` names it. Record an exception there too, or remove this one.' },
   unused_exception: { severity: 'warning', help: 'The exception matches no matchup: its target is not covered by the rule, or the entity is not restricted by it. Correct the target or remove it.' },
   category_fully_banned: { severity: 'warning', help: 'Several scopes together leave nothing allowed in a category, often through whitelists of overlapping groups. `affected.blockedBy` names the rules.' },
@@ -40,7 +45,7 @@ const DIAGNOSTICS: Record<DiagnosticCode, { severity: 'error' | 'warning' | 'err
   undeclared_group: { severity: 'error', help: 'Every group that is used must be declared in `groups/assignment.yaml`. Correct the slug, or declare it with mutate_group.' },
   exclusive_group_conflict: { severity: 'error', help: 'A killer is in two groups of one `exclusive` set. Take it out of one with mutate_killer_groups.' },
   too_many_groups: { severity: 'error', help: `A killer can be in at most ${MAX_GROUPS_PER_KILLER} groups.` },
-  diagnostics_truncated: { severity: 'error or warning', help: 'There are more problems than are shown. Fix those listed, then validate again.' },
+  diagnostics_truncated: { severity: 'error, warning or info', help: 'There are more problems than are shown. Fix those listed, then validate again.' },
 };
 
 const code = (values: readonly string[]): string => values.map((value) => `\`${value}\``).join(', ');
@@ -78,7 +83,8 @@ visibility:                      # Optional; what the public sees. Not editable 
   show_groups: false
   show_killer_overrides: true
   show_notes_in_crafter: true
-  allow_data_download: false
+  allow_text_export: true        # Visitors can copy the rules as text
+  allow_data_download: false     # Visitors can download these files; needs allow_text_export
 \`\`\`
 
 ### pool.yaml
@@ -144,6 +150,7 @@ killer:                          # max_perks (0-4), max_power_addons (0-2), perk
 \`\`\`
 
 - A block has a \`blacklist\` or a \`whitelist\`, never both.
+- A whitelist of add-ons may also list rarities: \`whitelist: [{ rarity: common }, odd_bulb]\`; in \`item_addons\` also with \`item_type: flashlight\`. A ban of another scope still wins, and rarities follow the current game data, not the locked version.
 - \`power_addons\` is not allowed in \`general.yaml\`.
 - An exception names exactly one \`killer\` or \`group\`. One on a rarity ban may instead, or also, name a \`slug\`.
 - Killer files take no exceptions. A group file cannot name its own group.
@@ -184,7 +191,7 @@ Markdown after optional frontmatter with \`version\`, \`date\` (YYYY-MM-DD) and 
 ## How rules combine
 
 \`\`\`text
-locked catalog -> pool -> general -> every group of the killer -> killer -> hotfix
+locked catalog -> pool -> general -> every group of the killer -> killer
 \`\`\`
 
 1. Only entities of the locked catalog exist, and only those in the pool can be allowed.
@@ -193,7 +200,7 @@ locked catalog -> pool -> general -> every group of the killer -> killer -> hotf
 4. An exception lifts one restriction. When several scopes ban an entity, each needs its own.
 5. Combination bans and equipment requirements (\`require\`) of all scopes accumulate; for identical required candidate sets, the highest \`count\` holds.
 6. Team and killer slot limits only tighten: the strictest value of all scopes holds for each limit. A \`perk_repetition_overrides\` entry (or its targeted \`except\` entries) can exceed \`max_perk_repetition\` of its own scope only.
-7. Hotfix bans take no exceptions. Hotfixes are managed on the website, not here.
+7. A Hot fix is a temporary ruling on a published version, outside of these files. It replaces the result for the entities it names, pool included, and nothing else: limits, combination bans and requirements still hold. It survives new versions until an organizer withdraws it on the website. These tools neither show nor change it.
 8. Survivors are judged by the killer they face. Without a known opponent only the general rules apply.
 
 An entity ends up \`allowed\`, \`banned\` or \`out_of_pool\`. explain_killer_rules lists every restriction behind a result.

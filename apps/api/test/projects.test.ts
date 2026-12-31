@@ -1,9 +1,11 @@
 import { type BalancingFileMap, createStarterWorkspace, packBundleZip } from '@rbd/core';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { deleteEphemeralEvent } from '../src/ephemeral.js';
 import { purgeInactiveProjects } from '../src/projects.js';
+import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { Env } from '../src/types.js';
-import { createD1, createR2 } from './mocks.js';
+import { asFreshPage, beforeStorageReads, createD1, createR2 } from './mocks.js';
 
 // Projects: the working source of personal events and organization rulesets.
 
@@ -16,12 +18,14 @@ let clock: number;
 let env: Env;
 let app: ReturnType<typeof createApp>;
 let sqlite: ReturnType<typeof createD1>['sqlite'];
+let objects: ReturnType<typeof createR2>['objects'];
 
 beforeEach(() => {
   clock = Date.UTC(2026, 0, 1);
   const d1 = createD1();
   const r2 = createR2();
   sqlite = d1.sqlite;
+  objects = r2.objects;
   env = {
     DB: d1.DB,
     STORAGE: r2.STORAGE,
@@ -45,7 +49,7 @@ class Client {
           ...(body !== undefined && { 'Content-Type': 'application/json' }),
           Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
         },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(body !== undefined && { body: JSON.stringify(asFreshPage(sqlite, method, path, body)) }),
       }),
       env,
     );
@@ -381,7 +385,7 @@ describe('publishing events from a project', () => {
     const owner = await host();
     const { path, project } = await personalProject(owner);
     const review = await owner.post(`${path}/review`, { target: { kind: 'new_event' } });
-    expect(review).toMatchObject({ snapshotId: project.source.id, diff: null });
+    expect(review).toMatchObject({ snapshotId: project.source.id, diff: null, visibility: { allowTextExport: true, allowDataDownload: false } });
     await owner.post(`${path}/upload`, { files: files(['bond']), expectedRevision: 1 });
     const stale = await owner.post(`${path}/publish`, { snapshotId: review.snapshotId, target: { kind: 'new_event' } }, 409);
     expect(stale.error).toBe('project_changed');
@@ -404,7 +408,7 @@ describe('publishing events from a project', () => {
     expect(late.error).toBe('event_conflict');
   });
 
-  it('applies hotfixes to the public version only and never drops one silently', async () => {
+  it('applies hotfixes to the public version only and keeps them until they are withdrawn', async () => {
     const owner = await host();
     const { path } = await personalProject(owner);
     const { event } = await publish(owner, path, { kind: 'new_event' });
@@ -421,13 +425,24 @@ describe('publishing events from a project', () => {
 
     await owner.post(`${path}/upload`, { files: files(['lithe', 'dead_hard']), expectedRevision: 1 });
     const target = { kind: 'event', eventId: event.id };
-    expect((await publish(owner, path, target, {}, 409)).error).toBe('hotfix_override_required');
-    const kept = await publish(owner, path, target, { hotfixResolution: 'keep' });
-    expect(kept.event.hotfix).toMatchObject({ disabledKillers: ['the_oni'], bannedSurvivorPerks: ['bond'] });
+    const kept = await publish(owner, path, target);
+    expect(kept.event.hotfix).toMatchObject({ disabledKillers: ['the_oni'] });
+    expect(JSON.stringify(kept.event.hotfix)).toContain('bond');
     expect(await oni()).toBe('banned');
     clock += 5 * MINUTE;
-    const dropped = await publish(owner, path, target, { hotfixResolution: 'discard' });
-    expect(dropped.event.hotfix).toBeNull();
+    // No kind of publication withdraws it.
+    const { snapshotId, expectedRevision } = await owner.post(`${path}/review`, { target });
+    const DISCARD = { hotfixResolution: 'discard' };
+    const refusals = [
+      ...[{ ...target, expectedRevision }, { kind: 'new_event' }].flatMap((each) => [
+        owner.post(`${path}/review`, { target: { ...each, expectedRevision: undefined }, ...DISCARD }, 400),
+        owner.post(`${path}/publish`, { snapshotId, target: each, ...DISCARD }, 400),
+      ]),
+    ];
+    for (const refusal of refusals) expect((await refusal).error).toBe('hotfix_discard_unsupported');
+    expect(await oni()).toBe('banned');
+    const dropped = await owner.post(HOTFIX, { hotfix: null }, 409);
+    await owner.post(HOTFIX, { hotfix: null, acknowledgeNewlyAllowed: dropped.review.acknowledgement.token });
     expect(await oni()).toBe('allowed');
 
     // Also while GitHub manages the project, with a limit of their own.
@@ -436,12 +451,335 @@ describe('publishing events from a project', () => {
     const cleared = await owner.post(HOTFIX, { hotfix: null }, 409);
     expect(cleared.error).toBe('review_acknowledgement_required');
     await owner.post(HOTFIX, { hotfix: null, acknowledgeNewlyAllowed: cleared.review.acknowledgement.token });
-    let limited = 0;
-    for (let i = 0; i < 20; i += 1) {
-      const { status } = await owner.raw('POST', HOTFIX, { hotfix: { globalNotesOverride: `Note ${i}` } });
-      if (status === 429) limited += 1;
+    // Rulings are edited one at a time, and an allowance takes two requests: twenty more edits must go through.
+    const note = (text: string, status = 200) => owner.post(HOTFIX, { hotfix: { globalNotesOverride: text } }, status);
+    for (let i = 0; i < 20; i += 1) await note(`Note ${i}`);
+    sqlite.prepare("UPDATE rate_limits SET request_count = 59 WHERE bucket_key LIKE 'event-hotfix:%'").run();
+    await note('The last one');
+    expect((await note('One more', 429)).error).toBe('rate_limited');
+  });
+
+  it('manages the temporary rulings of an event across its updates', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    const { event } = await publish(owner, path, { kind: 'new_event' });
+    const HOTFIX = `/api/events/${event.id}/hotfix`;
+    const player = new Client();
+    const perks = async (killer: string) => (await player.get(`/api/public/events/${event.id}`)).projection.killers[killer].rules.survivor_perks;
+    const ban = { category: 'survivor_perks', slug: 'bond', verdict: 'banned', killers: ['the_nurse'] };
+
+    const applied = await owner.post(HOTFIX, { change: { apply: [ban] }, expectedRevision: 1 });
+    expect(applied.event.revision).toBe(2);
+    expect((await perks('the_nurse')).banned).toContain('bond');
+    expect((await perks('the_oni')).allowed).toContain('bond');
+    expect((await owner.post(HOTFIX, { change: { apply: [ban] }, expectedRevision: 1 }, 409)).error).toBe('event_conflict');
+    // Only the creator sees who did it.
+    await player.get(HOTFIX, 401);
+    expect(await owner.get(HOTFIX)).toMatchObject({
+      revision: 2,
+      rulings: [{ slug: 'bond', killer: 'the_nurse', applied: { at: clock, by: {} }, reasonEdited: null }],
+      history: [{ versionLabel: 'rev-2', changes: [{ change: 'applied', slug: 'bond' }] }],
+    });
+
+    clock += 5 * MINUTE;
+    const updated = await publish(owner, path, { kind: 'event', eventId: event.id });
+    expect(updated.event.hotfix.rulings).toHaveLength(1);
+    const lift = { change: { withdraw: [{ category: 'survivor_perks', slug: 'bond', killer: 'the_nurse' }] } };
+    const refused = await owner.post(HOTFIX, lift, 409);
+    expect(refused.error).toBe('review_acknowledgement_required');
+    const lifted = await owner.post(HOTFIX, { ...lift, acknowledgeNewlyAllowed: refused.review.acknowledgement.token });
+    expect(lifted.event).toMatchObject({ hotfix: null });
+    expect((await owner.get(HOTFIX)).history).toHaveLength(2);
+  });
+
+  it('shows the current rulings although another save replaces the stored rules during the read', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    const { event } = await publish(owner, path, { kind: 'new_event' });
+    const HOTFIX = `/api/events/${event.id}/hotfix`;
+    const storage = env.STORAGE;
+    let reads = 0;
+    // The event is read, then somebody saves, which deletes the objects that the read is about to ask for.
+    const racing = (saves: number) => ({
+      ...storage,
+      get: async (key: string) => {
+        reads += 1;
+        if (reads <= saves) {
+          env.STORAGE = storage;
+          await owner.post(HOTFIX, { change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned', reason: `Save ${reads}` }] } });
+          env.STORAGE = racing(saves);
+        }
+        return storage.get(key);
+      },
+    }) as unknown as typeof storage;
+    env.STORAGE = racing(1);
+    expect(await owner.get(HOTFIX)).toMatchObject({ revision: 2, rulings: [{ slug: 'bond', reason: 'Save 1', applied: { at: clock } }], history: [{ versionLabel: 'rev-2' }] });
+
+    // Rules that are gone without a newer revision stay an error.
+    env.STORAGE = { ...storage, get: async () => null } as unknown as typeof storage;
+    expect((await owner.get(HOTFIX, 500)).error).toBe('storage_error');
+  });
+});
+
+describe('reads and writes of an event that another request replaces meanwhile', () => {
+  const COMMENT = { 'general.yaml': `# Only a comment\n${files()['general.yaml']}` };
+  let owner: Client;
+  let path: string;
+  let id: string;
+  let EVENT: string;
+  let PUBLIC: string;
+  let HOTFIX: string;
+
+  beforeEach(async () => {
+    owner = await host();
+    ({ path } = await personalProject(owner));
+    id = (await publish(owner, path, { kind: 'new_event' })).event.id;
+    EVENT = `/api/events/${id}`;
+    PUBLIC = `/api/public/events/${id}`;
+    HOTFIX = `${EVENT}/hotfix`;
+  });
+
+  const ban = (slug: string) => ({ change: { apply: [{ category: 'survivor_perks', slug, verdict: 'banned' }] } });
+  /** A save by somebody else: revision 2, whose predecessor's objects are gone. */
+  const save = () => owner.post(HOTFIX, ban('bond'));
+  const settings = (body: Json) => owner.call('PATCH', `${EVENT}/settings`, body);
+  const eventObjects = () => [...objects.keys()].filter((key) => key.startsWith('ephemeral/'));
+  const row = () => sqlite.prepare('SELECT * FROM ephemeral_rulesets WHERE id = ?').get(id) as Json;
+  const audited = (action: string) => sqlite.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE action = ?').get(action)!.n;
+  const hide = async () => sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'hidden'").run();
+  const READS = (): Array<[Client, string]> => [
+    [new Client(), PUBLIC],
+    [new Client(), `${PUBLIC}/export?format=markdown`],
+    [new Client(), `${PUBLIC}/export?format=text`],
+    [owner, `${PUBLIC}/export?format=json`],
+    [owner, `${PUBLIC}/export?format=zip`],
+    [owner, `${EVENT}/dump?format=markdown`],
+    [owner, `${EVENT}/dump?format=zip`],
+  ];
+
+  it('shows the public page of the newer revision, rules and details alike', async () => {
+    const race = beforeStorageReads(env, save);
+    const { event, projection } = await new Client().get(PUBLIC);
+    expect(race.reads).toBe(2);
+    expect(event).toMatchObject({ revision: 2, hotfixAt: clock });
+    expect(projection.killers.the_oni.rules.survivor_perks.banned).toContain('bond');
+  });
+
+  it('exports the newer revision under its own name', async () => {
+    for (const [i, [client, url]] of READS().slice(1).entries()) {
+      const race = beforeStorageReads(env, () => owner.post(HOTFIX, { hotfix: { globalNotesOverride: `Note ${i}` } }));
+      const response = await client.raw('GET', url);
+      race.restore();
+      expect(response.status, url).toBe(200);
+      expect(response.headers.get('Content-Disposition'), url).toContain(`-rev-${i + 2}.`);
+      if (/markdown|text|json/.test(url)) expect(await response.text(), url).toContain(`Note ${i}`);
     }
-    expect(limited).toBeGreaterThan(0);
+  });
+
+  it('checks who may see what again before it answers with the newer revision', async () => {
+    const attempts: Array<[string, () => Promise<unknown>, number, string]> = [
+      [PUBLIC, hide, 404, 'not_found'],
+      [`${PUBLIC}/export?format=markdown`, hide, 404, 'not_found'],
+      [PUBLIC, async () => (clock = row().purge_at), 410, 'event_expired'],
+      [`${PUBLIC}/export?format=markdown`, () => settings({ visibility: { allowTextExport: false } }), 403, 'text_export_disabled'],
+      [PUBLIC, () => owner.delete(EVENT), 404, 'not_found'],
+    ];
+    const before = clock;
+    for (const [url, change, status, code] of attempts) {
+      const race = beforeStorageReads(env, async () => {
+        await save().catch(() => owner.post(HOTFIX, { hotfix: { globalNotesOverride: 'Again' } }));
+        await change();
+      });
+      const refused = await new Client().raw('GET', url);
+      race.restore();
+      expect([refused.status, ((await refused.json()) as Json).error], url).toEqual([status, code]);
+      expect(refused.headers.get('Cache-Control')).toBe('no-store');
+      clock = before;
+      sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'active', hotfix_json = NULL").run();
+    }
+  });
+
+  it('reports data that is lost, after one look, and stops when every read meets a new revision', async () => {
+    const storage = env.STORAGE;
+    for (const [client, url] of READS()) {
+      env.STORAGE = { ...storage, get: async () => null } as unknown as typeof storage;
+      const lost = beforeStorageReads(env, async () => undefined);
+      expect((await client.get(url, 500)).error, url).toBe('storage_error');
+      expect(lost.reads, url).toBe(1);
+    }
+    env.STORAGE = storage;
+    const race = beforeStorageReads(env, (n) => owner.post(HOTFIX, { hotfix: { globalNotesOverride: `Note ${n}` } }), { times: 99 });
+    expect((await new Client().get(PUBLIC, 500)).error).toBe('storage_error');
+    expect(race.reads).toBe(4);
+  });
+
+  it('reviews the draft against one revision, which can then be published', async () => {
+    await owner.post(`${path}/upload`, { files: files(['dead_hard']), expectedRevision: 1 });
+    const race = beforeStorageReads(env, save);
+    const review = await owner.post(`${path}/review`, { target: { kind: 'event', eventId: id } });
+    race.restore();
+    expect(review).toMatchObject({ expectedRevision: 2, hotfix: { rulings: [{ slug: 'bond' }] } });
+    expect(review.review.newlyAllowed).toMatchObject([{ slug: 'lithe' }]);
+    const target = { kind: 'event', eventId: id, expectedRevision: review.expectedRevision };
+    const body = { snapshotId: review.snapshotId, target };
+    expect((await owner.post(`${path}/publish`, body, 409)).error).toBe('review_acknowledgement_required');
+    const { event } = await owner.post(`${path}/publish`, { ...body, acknowledgeNewlyAllowed: review.review.acknowledgement.token });
+    expect(event).toMatchObject({ revision: 3, hotfix: { rulings: [{ slug: 'bond' }] } });
+
+    const hidden = beforeStorageReads(env, async () => {
+      await owner.post(HOTFIX, ban('kindred'));
+      await hide();
+    });
+    expect((await owner.post(`${path}/review`, { target: { kind: 'event', eventId: id } }, 403)).error).toBe('event_hidden');
+    hidden.restore();
+  });
+
+  it.each([
+    ['temporary rulings', 1],
+    ['temporary rulings, at their second read', 2],
+    ['a formal update', 1],
+  ])('never saves %s over a newer revision', async (name, at) => {
+    await owner.post(`${path}/upload`, { files: files(['lithe', 'dead_hard']), expectedRevision: 1 });
+    const { snapshotId } = await owner.post(`${path}/review`, { target: { kind: 'event', eventId: id } });
+    const race = beforeStorageReads(env, async (n) => n === at && save(), { times: at });
+    const refused = name.startsWith('a formal')
+      ? await owner.post(`${path}/publish`, { snapshotId, target: { kind: 'event', eventId: id, expectedRevision: 1 } }, 409)
+      : await owner.post(HOTFIX, ban('kindred'), 409);
+    race.restore();
+    expect(refused).toMatchObject({ error: 'event_conflict', revision: 2 });
+    // Only the other save counts, once, and nothing is left behind.
+    expect(row()).toMatchObject({ revision: 2, last_formal_update_at: null });
+    expect(row().hotfix_json).not.toContain('kindred');
+    expect([audited('ephemeral_event.hotfix'), audited('ephemeral_event.update')]).toEqual([1, 0]);
+    expect(eventObjects().sort()).toEqual([row().compiled_ir_r2_key, row().source_bundle_r2_key].sort());
+  });
+
+  it('tells a save apart from an event that is hidden, deleted or lost', async () => {
+    const attempt = async (change: () => Promise<unknown>, status: number) => {
+      const race = beforeStorageReads(env, change);
+      const { error } = await owner.post(HOTFIX, ban('kindred'), status);
+      race.restore();
+      return error;
+    };
+    const storage = env.STORAGE;
+    env.STORAGE = { ...storage, get: async () => null } as unknown as typeof storage;
+    expect(await attempt(async () => undefined, 500)).toBe('storage_error');
+    env.STORAGE = storage;
+    expect(await attempt(async () => { await save(); await hide(); }, 403)).toBe('event_hidden');
+    sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'active'").run();
+    expect(await attempt(() => owner.delete(EVENT), 404)).toBe('not_found');
+  });
+
+  it('takes the baseline from the revision that it names, and stores it once', async () => {
+    const race = beforeStorageReads(env, save);
+    const { project } = await owner.put(`${path}/baseline`, { from: 'event', eventId: id });
+    race.restore();
+    expect(project.baseline).toMatchObject({ label: `${id} rev-2` });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM project_snapshots WHERE via = 'baseline'").get()).toEqual({ n: 1 });
+  });
+
+  it('compares the project with the revision that it lists', async () => {
+    await owner.post(`${path}/upload`, { files: files(['lithe'], COMMENT), expectedRevision: 1 });
+    const race = beforeStorageReads(env, save);
+    expect((await owner.get(path)).project.events).toMatchObject([{ revision: 2, hasUnpublishedChanges: true, onlyFilesChanged: true }]);
+    race.restore();
+    // The project stays readable while the event's data is lost, and without an event that is gone.
+    const storage = env.STORAGE;
+    env.STORAGE = { ...storage, get: async (key: string) => (key.startsWith('ephemeral/') ? null : storage.get(key)) } as unknown as typeof storage;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await owner.get(path)).project.events).toMatchObject([{ revision: 2, onlyFilesChanged: false }]);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+    env.STORAGE = storage;
+    const deleted = beforeStorageReads(env, () => owner.delete(EVENT));
+    expect((await owner.get(path)).project.events).toEqual([]);
+    deleted.restore();
+  });
+
+  it('is not found while it is being deleted, and leaves nothing behind', async () => {
+    const stale = row();
+    await save();
+    const storage = env.STORAGE;
+    let seen: number | undefined;
+    env.STORAGE = {
+      ...storage,
+      delete: async (keys: string[]) => {
+        await storage.delete(keys);
+        seen = (await new Client().raw('GET', PUBLIC)).status;
+      },
+    } as unknown as typeof storage;
+    // The row was read before the save.
+    await deleteEphemeralEvent(env, stale, owner.userId, clock, 'ephemeral_event.delete');
+    env.STORAGE = storage;
+    expect(seen).toBe(404);
+    expect(eventObjects()).toEqual([]);
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM r2_pending_deletions').get()).toEqual({ n: 0 });
+    await deleteEphemeralEvent(env, stale, owner.userId, clock, 'ephemeral_event.delete');
+    expect(audited('ephemeral_event.delete')).toBe(1);
+  });
+
+  it('leaves the objects of a deleted event to the cron when R2 fails', async () => {
+    const storage = env.STORAGE;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    env.STORAGE = { ...storage, delete: () => Promise.reject(new Error('R2 is down')) } as unknown as typeof storage;
+    await owner.delete(EVENT);
+    env.STORAGE = storage;
+    logged.mockRestore();
+    await new Client().get(PUBLIC, 404);
+    expect(eventObjects()).toHaveLength(2);
+    expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 2, failed: 0 });
+    expect(eventObjects()).toEqual([]);
+  });
+
+  /** Lets `change` happen just before the next write to D1. */
+  const beforeWrite = (change: () => Promise<unknown>) => {
+    const { DB } = env;
+    env.DB = {
+      prepare: (sql: string) => DB.prepare(sql),
+      batch: async (statements: Parameters<typeof DB.batch>[0]) => {
+        env.DB = DB;
+        await change();
+        return DB.batch(statements);
+      },
+    } as unknown as typeof DB;
+  };
+
+  it('keeps the name of an update that is published while settings are saved', async () => {
+    const renamed = files(['lithe'], { 'manifest.yaml': files()['manifest.yaml']!.replaceAll('Friday Cup', 'Sunday Cup') });
+    await owner.post(`${path}/upload`, { files: renamed, expectedRevision: 1 });
+    beforeWrite(() => publish(owner, path, { kind: 'event', eventId: id }));
+    const { event } = await settings({ archived: true });
+    expect(event).toMatchObject({ revision: 2, name: 'Sunday Cup', effectiveStatus: 'archived' });
+    beforeWrite(() => owner.delete(EVENT));
+    expect((await owner.call('PATCH', `${EVENT}/settings`, { archived: true }, 404)).error).toBe('not_found');
+    expect(audited('ephemeral_event.settings')).toBe(1);
+  });
+
+  it('does the same for the settings of a published ruleset', async () => {
+    const organizer = await createOrg('night-league', 'organizer');
+    const org = { orgSlug: 'night-league', slug: 'main', name: 'Main' };
+    const { project } = await organizer.post('/api/projects', { ...org, files: files() }, 201);
+    const draft = `/api/projects/${project.id}`;
+    await publish(organizer, draft, { kind: 'ruleset' });
+    const renamed = files(['lithe'], { 'manifest.yaml': files()['manifest.yaml']!.replaceAll('Friday Cup', 'Sunday Cup') });
+    await organizer.post(`${draft}/upload`, { files: renamed, expectedRevision: 1 });
+    beforeWrite(() => publish(organizer, draft, { kind: 'ruleset', versionTag: 'v2' }));
+    const { ruleset } = await organizer.call('PATCH', '/api/orgs/night-league/rulesets/main/settings', { isListed: false });
+    expect(ruleset).toMatchObject({ name: 'Sunday Cup', isListed: false });
+  });
+
+  it('says that a project was deleted while its files were read, but reports lost files', async () => {
+    const remove = async () => {
+      await owner.delete(path);
+      await drainPendingDeletions(env, Date.now());
+    };
+    const storage = env.STORAGE;
+    env.STORAGE = { ...storage, get: async () => null } as unknown as typeof storage;
+    expect((await owner.get(`${path}/files`, 500)).error).toBe('storage_error');
+    env.STORAGE = storage;
+    const race = beforeStorageReads(env, remove, { prefix: 'projects/' });
+    expect((await owner.get(`${path}/files`, 404)).error).toBe('not_found');
+    race.restore();
   });
 });
 
@@ -461,15 +799,74 @@ describe('organization projects', () => {
     expect(version).toMatchObject({ versionTag: 'v1.0.0' });
     expect(project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
     expect((await owner.get(`${path}/preview`)).availableCompareBases).toContain('published');
+    // A draft is compared with the published files. The hotfix on top is not part of either.
+    await owner.post('/api/orgs/night-league/rulesets/season-0/hotfix', {
+      change: { apply: [{ category: 'survivor_perks', slug: 'bond', verdict: 'banned' }] },
+    });
+    const { diff, review } = await owner.get(`${path}/compare?base=published`);
+    expect(JSON.stringify([diff, review])).not.toContain('bond');
     // A published ruleset frees its slot.
     await owner.post('/api/projects', { ...org, slug: 'extra', name: 'S' }, 201);
     expect((await owner.get('/api/projects')).organizations[0]).toMatchObject({ unpublishedCount: 10, unpublishedLimit: 10 });
 
     // Deleting the project keeps the ruleset, and a new one starts from the live files.
     await owner.delete(path);
-    expect((await owner.get('/api/orgs/night-league/rulesets/season-0/versions')).versions).toHaveLength(1);
+    expect((await owner.get('/api/orgs/night-league/rulesets/season-0/versions')).versions).toHaveLength(2);
     const again = await owner.post('/api/projects', { ...org, slug: 'season-0', name: 'S' }, 201);
     expect(again.project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
+  });
+
+  it('starts from no rules, from the live version or from another published ruleset', async () => {
+    const owner = await createOrg();
+    const org = { orgSlug: 'night-league' };
+    const source = files(['lithe'], { 'manifest.yaml': `${files()['manifest.yaml']}description: "Theirs"\n` });
+    const { project: first } = await owner.post('/api/projects', { ...org, slug: 'main', name: 'Main', files: source }, 201);
+    const { version } = await publish(owner, `/api/projects/${first.id}`, { kind: 'ruleset' });
+    await owner.delete(`/api/projects/${first.id}`);
+    const base = { ...org, rulesetSlug: 'main' };
+    const start = async (client: Client, input: Json) => {
+      const { project } = await client.post('/api/projects', { name: 'New', ...input }, 201);
+      const { files: content } = await client.get(`/api/projects/${project.id}/files`);
+      return { project, content };
+    };
+    const discard = ({ project }: Json) => owner.delete(`/api/projects/${project.id}`);
+
+    // The own slug: the live rules, or a replacement that still knows what is live.
+    const live = await start(owner, { ...org, slug: 'main', base: 'live' });
+    expect(live.project.published).toMatchObject({ hasUnpublishedChanges: false, behindLive: false });
+    await discard(live);
+    const empty = await start(owner, { ...org, slug: 'main', base: 'empty' });
+    expect(Object.keys(empty.content).sort()).toEqual(['general.yaml', 'manifest.yaml']);
+    expect(empty.project).toMatchObject({ source: { via: 'create', valid: true }, published: { hasUnpublishedChanges: true, behindLive: false } });
+    await discard(empty);
+    await owner.post('/api/projects', { ...org, slug: 'other', name: 'S', base: 'live' }, 404);
+    await owner.post('/api/projects', { name: 'S', base: 'empty', files: files() }, 400);
+
+    // Downloads are off: members may copy, others may not.
+    const outsider = await host();
+    expect((await outsider.post('/api/projects', { name: 'S', base }, 403)).error).toBe('download_disabled');
+    const own = await start(owner, { ...org, slug: 'season-2', name: 'Season 2', base });
+    expect(own.project).toMatchObject({ slug: 'season-2', published: null, source: { via: 'copy', valid: true, label: 'night-league/main v1.0.0' } });
+    const audit = sqlite.prepare("SELECT metadata_json FROM audit_logs WHERE action = 'project.create' AND target_id = ?").get(own.project.id) as Json;
+    expect(JSON.parse(audit.metadata_json).basedOn).toEqual({ ...base, versionTag: 'v1.0.0' });
+
+    sqlite.prepare('UPDATE rulesets SET allow_data_download = 1').run();
+    const { project, content } = await start(outsider, { name: 'Mine', base });
+    expect(project.source.valid).toBe(true);
+    expect(content['general.yaml']).toBe(source['general.yaml']);
+    expect(content['manifest.yaml']).toContain('name: "Mine"');
+    expect(content['manifest.yaml']).not.toContain('Theirs');
+    expect(Object.keys(content).some((path) => path.startsWith('changelog/'))).toBe(false);
+
+    // What the public cannot open is no base either.
+    const [listed] = (await owner.get('/api/projects')).organizations[0].rulesets;
+    expect(listed).toMatchObject({ slug: 'main', latestVersionTag: 'v1.0.0', hasHotfix: false, usableAsBase: true });
+    sqlite.prepare('UPDATE ruleset_versions SET hidden_at = 1 WHERE id = ?').run(version.id);
+    await outsider.post('/api/projects', { name: 'S', base }, 404);
+    expect((await owner.get('/api/projects')).organizations[0].rulesets[0]).toMatchObject({ slug: 'main', usableAsBase: false });
+    sqlite.prepare('UPDATE ruleset_versions SET hidden_at = NULL').run();
+    sqlite.prepare("UPDATE rulesets SET moderation_status = 'hidden'").run();
+    await outsider.post('/api/projects', { name: 'S', base }, 404);
   });
 
   it('keeps the seven-day editors, who may draft but need MFA to publish', async () => {

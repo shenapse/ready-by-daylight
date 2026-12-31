@@ -16,6 +16,7 @@ import {
   type RuleStatus,
   type SurvivorBuildSlot,
   groupPath,
+  validateBuild,
 } from '@rbd/core';
 import type { BuildSheetBalancingContext } from '@rbd/sheet';
 import type { BalancingSelection } from './types';
@@ -59,12 +60,7 @@ export function createDefaultKillerSlot(killerSlug = DEFAULT_KILLER_SLUG): Kille
   };
 }
 
-const BUILD_MODES: readonly BuildMode[] = [
-  'solo_killer',
-  'solo_survivor',
-  'survivor_squad',
-  'full_squad',
-];
+const BUILD_MODES: readonly BuildMode[] = ['solo_killer', 'solo_survivor', 'survivor_squad'];
 
 export const MIN_SURVIVORS = 1;
 export const MAX_SURVIVORS = 4;
@@ -98,8 +94,6 @@ export function createInitialBuild(mode: BuildMode = 'solo_killer', killerSlug?:
       return { mode, againstKillerSlug: null, survivor: createEmptySurvivorSlot() };
     case 'survivor_squad':
       return { mode, againstKillerSlug: null, survivors: createSquad([], survivorCount) };
-    case 'full_squad':
-      return { mode, killer: createDefaultKillerSlot(killerSlug), survivors: createSquad([], survivorCount) };
   }
 }
 
@@ -153,12 +147,6 @@ export function normalizeBuild(build: BuildLoadout): BuildLoadout {
         againstKillerSlug: build.againstKillerSlug ?? null,
         survivors: createSquad(build.survivors),
       };
-    case 'full_squad':
-      return {
-        mode: build.mode,
-        killer: normalizeKillerSlot(build.killer),
-        survivors: createSquad(build.survivors),
-      };
   }
 }
 
@@ -169,6 +157,27 @@ export interface Roster {
   survivors: SurvivorBuildSlot[];
   /** Active team size (1..4) when returning to squad modes; defaults to 4. */
   survivorCount?: number;
+  /** The Survivor side last showed a single build of a larger, unseen team. */
+  wasPersonal?: true;
+}
+
+/**
+ * How one Survivor is checked against team rules. `personal` (`solo_survivor`) is one player of a team
+ * whose other seats are unseen and may still meet requirements. `team` (a `survivor_squad` of one) is
+ * the whole team, which has to meet them alone. The Build Crafter only makes personal builds, but keeps
+ * a team of one that was opened as it is.
+ */
+export type SoleCheck = 'personal' | 'team';
+
+/** The two sides a player chooses from. Every build mode belongs to one. */
+export type BuildSide = 'killer' | 'survivor';
+
+export const getBuildSide = (build: BuildLoadout): BuildSide => (build.mode === 'solo_killer' ? 'killer' : 'survivor');
+
+/** Null unless the build is a single Survivor. */
+export function getSoleCheck(build: BuildLoadout): SoleCheck | null {
+  if (build.mode === 'solo_survivor') return 'personal';
+  return build.mode === 'survivor_squad' && build.survivors.length === 1 ? 'team' : null;
 }
 
 export function normalizeRoster(roster: Partial<Roster> | null | undefined): Roster {
@@ -176,6 +185,7 @@ export function normalizeRoster(roster: Partial<Roster> | null | undefined): Ros
     killer: roster?.killer ? normalizeKillerSlot(roster.killer) : null,
     survivors: createFourSurvivors(Array.isArray(roster?.survivors) ? roster.survivors : []),
     ...(roster?.survivorCount !== undefined && { survivorCount: clampSurvivorCount(roster.survivorCount) }),
+    ...(roster?.wasPersonal === true && { wasPersonal: true as const }),
   };
 }
 
@@ -189,18 +199,20 @@ export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
         : build.survivors;
   const survivors = createFourSurvivors(roster.survivors.map((slot, i) => shown[i] ?? slot));
   const survivorCount =
-    build.mode === 'survivor_squad' || build.mode === 'full_squad'
-      ? clampSurvivorCount(build.survivors.length)
-      : roster.survivorCount;
-  const countField = survivorCount !== undefined && survivorCount !== MAX_SURVIVORS ? { survivorCount } : {};
-  if (build.mode === 'solo_killer' || build.mode === 'full_squad') {
-    return { killer: normalizeKillerSlot(build.killer), survivors, ...countField };
+    build.mode === 'survivor_squad' ? clampSurvivorCount(build.survivors.length) : roster.survivorCount;
+  const wasPersonal = build.mode === 'solo_survivor' || (build.mode === 'solo_killer' && roster.wasPersonal);
+  const team = {
+    ...(survivorCount !== undefined && survivorCount !== MAX_SURVIVORS && { survivorCount }),
+    ...(wasPersonal && { wasPersonal: true as const }),
+  };
+  if (build.mode === 'solo_killer') {
+    return { killer: normalizeKillerSlot(build.killer), survivors, ...team };
   }
 
   // The opponent and the Killer are the same choice, and add-ons only fit their own killer.
   const opponent = build.againstKillerSlug;
   const { killer } = roster;
-  if (!opponent || killer?.killerSlug === opponent) return { killer, survivors, ...countField };
+  if (!opponent || killer?.killerSlug === opponent) return { killer, survivors, ...team };
   const { powerAddons } = getCatalog();
   return {
     killer: normalizeKillerSlot({
@@ -209,18 +221,20 @@ export function updateRoster(roster: Roster, build: BuildLoadout): Roster {
       addons: killer?.addons.map((a) => (a && powerAddons[a]?.killerSlug === opponent ? a : null)),
     }),
     survivors,
-    ...countField,
+    ...team,
   };
 }
 
 /**
- * Adjusts the number of configured Survivors (1..4) on a squad build while keeping hidden seats
- * remembered in `roster` so growing the team again restores their loadouts.
+ * Adjusts the number of configured Survivors (1..4) while keeping hidden seats remembered in
+ * `roster`, so that growing the team again restores their loadouts. `soleCheck` is how a team that
+ * shrinks to one Survivor is checked. A build that already has the size stays as it is.
  */
 export function setSurvivorCount(
   build: BuildLoadout,
   roster: Roster,
   nextCount: number,
+  soleCheck: SoleCheck = 'personal',
 ): { build: BuildLoadout; roster: Roster } {
   const count = clampSurvivorCount(nextCount);
   const updated = updateRoster(roster, build);
@@ -229,13 +243,56 @@ export function setSurvivorCount(
     survivors: updated.survivors,
     ...(count !== MAX_SURVIVORS && { survivorCount: count }),
   };
-  if (build.mode !== 'survivor_squad' && build.mode !== 'full_squad') {
-    return { build, roster: nextRoster };
-  }
-  return {
-    build: { ...build, survivors: updated.survivors.slice(0, count) },
-    roster: nextRoster,
+  const survivors = updated.survivors.slice(0, count);
+  if (build.mode === 'solo_killer') return { build, roster: { ...nextRoster, ...(updated.wasPersonal && { wasPersonal: true }) } };
+  if (getSurvivorCount(build) === count) return { build, roster: nextRoster };
+  const team: BuildLoadout = {
+    mode: 'survivor_squad',
+    againstKillerSlug: build.againstKillerSlug ?? null,
+    survivors,
   };
+  return { build: withSoleCheck(team, soleCheck), roster: nextRoster };
+}
+
+/** How many Survivors the build shows. */
+function getSurvivorCount(build: BuildLoadout): number {
+  if (build.mode === 'solo_killer') return 0;
+  return build.mode === 'solo_survivor' ? 1 : build.survivors.length;
+}
+
+/** The same single Survivor under the other check. Other builds stay as they are. */
+export function withSoleCheck(build: BuildLoadout, check: SoleCheck): BuildLoadout {
+  if (build.mode === 'survivor_squad' && build.survivors.length === 1 && check === 'personal') {
+    return { mode: 'solo_survivor', againstKillerSlug: build.againstKillerSlug, survivor: build.survivors[0]! };
+  }
+  if (build.mode === 'solo_survivor' && check === 'team') {
+    return { mode: 'survivor_squad', againstKillerSlug: build.againstKillerSlug, survivors: [build.survivor] };
+  }
+  return build;
+}
+
+/**
+ * Whether the two checks of a single Survivor disagree right now. Being the whole team only ever adds
+ * unmet team requirements to what the personal check finds, so the number of violations tells.
+ */
+export function soleChecksDiffer(build: BuildLoadout, ruleset: AnyRuleset | null): boolean {
+  if (!ruleset || !getSoleCheck(build)) return false;
+  const [personal, team] = (['personal', 'team'] as const).map(
+    (check) => validateBuild(withSoleCheck(build, check), ruleset, getCatalog()).violations.length,
+  );
+  return personal !== team;
+}
+
+/** Shows the other side. Survivors come back at the size, and in the mode, they were left with. */
+export function switchBuildSide(
+  build: BuildLoadout,
+  roster: Roster,
+  side: BuildSide,
+  killerSlug?: string,
+): { build: BuildLoadout; roster: Roster } {
+  if (getBuildSide(build) === side) return { build, roster };
+  const mode = side === 'killer' ? 'solo_killer' : roster.wasPersonal ? 'solo_survivor' : 'survivor_squad';
+  return { build: switchBuildMode(build, mode, roster, killerSlug), roster: updateRoster(roster, build) };
 }
 
 /**
@@ -243,7 +300,7 @@ export function setSurvivorCount(
  * any other killer than `chosen`, is the player's own choice and stays, violation or not.
  */
 export function replaceDefaultKiller(build: BuildLoadout, chosen: string, ruleset: AnyRuleset | null): BuildLoadout {
-  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') return build;
+  if (build.mode !== 'solo_killer') return build;
   const { killer } = build;
   const untouched = killer.killerSlug === chosen && ![...killer.perks, ...killer.addons, killer.offering].some(Boolean);
   if (!untouched || getEntityRuleStatus(ruleset, 'killers', chosen).status === 'allowed') return build;
@@ -263,11 +320,8 @@ export function switchBuildMode(
   if (current.mode === nextMode) return current;
 
   const { killer, survivors, survivorCount } = updateRoster(roster, current);
-  const teamSurvivors = survivors.slice(0, clampSurvivorCount(survivorCount ?? MAX_SURVIVORS));
   const againstKillerSlug =
-    current.mode === 'solo_survivor' || current.mode === 'survivor_squad'
-      ? (current.againstKillerSlug ?? null)
-      : current.killer.killerSlug;
+    current.mode === 'solo_killer' ? current.killer.killerSlug : (current.againstKillerSlug ?? null);
 
   switch (nextMode) {
     case 'solo_killer':
@@ -275,25 +329,12 @@ export function switchBuildMode(
     case 'solo_survivor':
       return { mode: nextMode, againstKillerSlug, survivor: survivors[0]! };
     case 'survivor_squad':
-      return { mode: nextMode, againstKillerSlug, survivors: teamSurvivors };
-    case 'full_squad':
-      return { mode: nextMode, killer: killer ?? createDefaultKillerSlot(killerSlug), survivors: teamSurvivors };
+      return {
+        mode: nextMode,
+        againstKillerSlug,
+        survivors: survivors.slice(0, clampSurvivorCount(survivorCount ?? MAX_SURVIVORS)),
+      };
   }
-}
-
-/**
- * Prepares a saved build for the crafter, which has no full match mode: full matches open as
- * their Survivor team against that killer, and the roster keeps the Killer's loadout.
- */
-export function openBuild(
-  build: BuildLoadout,
-  roster: Roster,
-): { build: BuildLoadout; roster: Roster } {
-  if (build.mode !== 'full_squad') return { build, roster };
-  return {
-    build: switchBuildMode(build, 'survivor_squad', roster),
-    roster: updateRoster(roster, build),
-  };
 }
 
 export function loadDraftFromStorage(): StoredDraft {
@@ -316,7 +357,8 @@ export function loadDraftFromStorage(): StoredDraft {
     ) {
       return {
         title: typeof parsed.title === 'string' ? parsed.title : '',
-        ...openBuild(normalizeBuild(parsed.build), normalizeRoster(parsed.roster)),
+        build: normalizeBuild(parsed.build),
+        roster: normalizeRoster(parsed.roster),
       };
     }
   } catch {
@@ -462,7 +504,13 @@ export function getEntityRuleStatus(
   }
 
   const scope = resolveEffectiveScope(ruleset, killerSlug);
-  if (!scope) return { status: 'allowed' };
+  if (!scope) {
+    // The general rules are hidden, but temporary rulings for every killer are public.
+    const ruling = ruleset.hotfix?.rulings?.find((each) => each.category === category && each.slug === slug && each.killer === undefined);
+    if (!ruling) return { status: 'allowed' };
+    const { verdict: status, reason } = ruling;
+    return { status, provenance: { status, layer: 'hotfix', file: 'hotfix', ...(reason && { reason }) } };
+  }
   const effective: EffectiveRules | undefined = scope.rules[category];
   if (!effective) return { status: 'allowed' };
 
@@ -472,6 +520,15 @@ export function getEntityRuleStatus(
   }
   if (effective.banned.includes(slug)) {
     return { status: 'banned', provenance };
+  }
+  if (category === 'survivor_items') {
+    // A limit of 0 bans the whole item type, whatever the item rules say.
+    const itemType = getCatalog().items[slug]?.itemType;
+    const { itemTypeCaps, provenance: sources } = scope.teamConstraints;
+    if (itemType && itemTypeCaps[itemType] === 0) {
+      const source = sources?.[`item_type_caps.${itemType}`];
+      return { status: 'banned', ...(source && { provenance: { status: 'banned', ...source } }) };
+    }
   }
   return { status: 'allowed', provenance };
 }
@@ -517,25 +574,6 @@ export function buildBalancingContext(
     rulesetName: resolveLocalizedText(ruleset.name, locale) || ruleset.slug,
     versionTag: ruleset.version ?? 'v0.1.0',
   };
-}
-
-export function rarityBorderClass(rarity?: Rarity): string {
-  switch (rarity) {
-    case 'common':
-      return 'border-amber-900/70';
-    case 'uncommon':
-      return 'border-yellow-600/70';
-    case 'rare':
-      return 'border-emerald-600/70';
-    case 'very_rare':
-      return 'border-purple-500/75';
-    case 'ultra_rare':
-      return 'border-rose-500/80';
-    case 'event':
-      return 'border-amber-400/80';
-    default:
-      return 'border-slate-700/80';
-  }
 }
 
 export function rarityBadgeClass(rarity?: Rarity): string {

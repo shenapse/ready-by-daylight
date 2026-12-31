@@ -1,9 +1,10 @@
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { isIP } from 'node:net';
-import { extname, resolve, sep } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BalancingFileMap, compileRuleset, normalizeWorkspacePath, packBundleZip, unpackBundleZip } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, normalizeWorkspacePath, packBundleZip, runtimeEnvironment, unpackBundleZip } from '@rbd/core';
 import { serve } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { type Context, Hono } from 'hono';
@@ -31,6 +32,7 @@ import {
   reviewFromBaseline,
   SandboxError,
 } from '@rbd/mcp';
+import { readIcon } from './assets.js';
 import { renderStatusPage } from './status-page.js';
 import type { SandboxWorkspaceManager, WorkspaceSnapshot } from './workspace.js';
 
@@ -38,8 +40,13 @@ export const SANDBOX_DEFAULT_PORT = 4321;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 export interface SandboxAppOptions {
-  /** Built web app. Defaults to `RBD_WEB_DIST`, then `apps/web/dist`. */
+  /** Built web app. Defaults to `RBD_WEB_DIST`, then the one in this package, then `apps/web/dist`. */
   webDistDir?: string;
+  /**
+   * The only folder game icons come from (see `resolveAssetSource`). Defaults to the web app's own,
+   * which only a source checkout has.
+   */
+  assetsDir?: string;
   /** Host names or non-loopback IP addresses to accept besides local ones. Defaults to the comma-separated `RBD_ALLOWED_HOSTS`. */
   allowedHosts?: string[];
 }
@@ -51,14 +58,23 @@ export interface SandboxApp {
   close: () => void;
 }
 
-// Both `src/` and the bundled `dist/` sit directly below `apps/sandbox`.
-const defaultWebDist = (): string =>
-  process.env.RBD_WEB_DIST || fileURLToPath(new URL('../../web/dist', import.meta.url));
+/**
+ * The npm package has the web app next to this bundle. In the repository, both `src/` and the bundled
+ * `dist/` sit directly below `apps/sandbox`.
+ */
+function defaultWebDist(): string {
+  if (process.env.RBD_WEB_DIST) return process.env.RBD_WEB_DIST;
+  const packaged = fileURLToPath(new URL('./studio', import.meta.url));
+  return existsSync(packaged) ? packaged : fileURLToPath(new URL('../../web/dist', import.meta.url));
+}
+
+const ICON_PREFIX = '/game-icons/';
 
 export function createSandboxApp(
   manager: SandboxWorkspaceManager,
   {
     webDistDir = defaultWebDist(),
+    assetsDir = join(webDistDir, ICON_PREFIX),
     allowedHosts = (process.env.RBD_ALLOWED_HOSTS ?? '').split(',').map((host) => host.trim()).filter(Boolean),
   }: SandboxAppOptions = {},
 ): SandboxApp {
@@ -151,6 +167,7 @@ export function createSandboxApp(
     });
 
   app.get('/api/health', (c) => c.json({ ok: true, mode: 'sandbox' }));
+  app.get('/api/version', (c) => c.json(runtimeEnvironment()));
   app.route('/api/sandbox', api);
   app.all('/api/*', (c) => c.json({ error: 'not_found', message: 'No such endpoint' }, 404));
 
@@ -208,13 +225,23 @@ export function createSandboxApp(
   // --- Web app -------------------------------------------------------------
 
   app.get('*', async (c) => {
+    const path = decodePath(c.req.path);
+    // Before the web app's files, so that a missing icon is never taken from a second place.
+    if (path?.startsWith(ICON_PREFIX)) {
+      const icon = await readIcon(assetsDir, path.slice(ICON_PREFIX.length));
+      if (!icon) return c.notFound();
+      return c.body(icon, 200, {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      });
+    }
     const index = await readStatic(webDistDir, 'index.html');
     if (!index) {
       return c.req.path === '/'
         ? c.html(renderStatusPage(await manager.refresh(), new URL(c.req.url).origin))
         : c.notFound();
     }
-    const path = decodePath(c.req.path);
     const asset = path === null || path === '/' ? null : await readStatic(webDistDir, `.${path}`);
     if (asset) {
       return c.body(asset, 200, {

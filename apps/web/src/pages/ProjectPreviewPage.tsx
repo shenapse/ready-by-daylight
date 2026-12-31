@@ -4,7 +4,7 @@ import { lockCatalog, type RuleCategory } from '@rbd/core';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Eye, FilePenLine, GitCompare, Lock, OctagonAlert, RefreshCw } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
-import { HotfixSummary } from '../components/Hotfix';
+import { HotfixSummary } from '../components/HotfixRulings';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { againstKiller, BuildTester, createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import { BuildTab } from '../components/preview/BuildTab';
@@ -63,6 +63,7 @@ import { compileDraft, draftComparison, draftFiles, draftPreview, isServerBase }
 import { editBlocker } from '../lib/projects';
 import { type EditedEntry, editedEntry, editedSide, followEdits, type PlayerTarget, playerTarget, type RecentEdit, rulingByKiller, targetStatus } from '../lib/editingTarget';
 import { usePlaceScroll } from '../lib/usePlaceScroll';
+import { useReturnClick } from '../lib/useReturn';
 import { useProjectDraft } from '../lib/useProjectDraft';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
 
@@ -311,7 +312,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
           </div>
         </Notice>
         {wantsEdit && <Notice tone="warning">{t('studio.edit.needsValid')}</Notice>}
-        {project.source && <Diagnostics items={project.source.diagnostics} />}
+        {project.source && <Diagnostics items={project.source.diagnostics} locale={gameLocale} />}
       </Panel>
     );
   }
@@ -360,6 +361,8 @@ export interface LoadedPreviewProps {
   editBar?: React.ReactNode;
   /** In the Web Editor: what can be done with the files as a whole. */
   headerActions?: React.ReactNode;
+  /** In the Web Editor: its guide, and the button for it in the rail. */
+  guide?: { button: React.ReactNode; panel: React.ReactNode };
   /** In the Web Editor: the browser keeps the draft. */
   stored?: boolean;
   loading: boolean;
@@ -374,14 +377,14 @@ export interface LoadedPreviewProps {
 
 /**
  * `--editor-top` and `--editor-bottom` are what stays in view above and below the content: the site's header with
- * the rail of the editor, and the bar of the draft with the site's navigation. Without the rail, the page
+ * the rail of the editor, and the bar of the draft. The page itself allows for the site's navigation. Without the rail, the page
  * itself scrolls to right below the site's header.
  */
 const EDITOR_CLASS =
-  'scroll-mt-24 space-y-4 [--editor-bottom:calc(9rem+env(safe-area-inset-bottom))] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
+  'scroll-mt-24 space-y-4 [--editor-bottom:4.75rem] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
 
 /** The page once everything it shows has arrived. */
-export function LoadedPreview({ input, compareBases, editBar, headerActions, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
+export function LoadedPreview({ input, compareBases, editBar, headerActions, guide, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
@@ -401,7 +404,8 @@ export function LoadedPreview({ input, compareBases, editBar, headerActions, sto
       <ViewMemoryContext.Provider value={memory}>
       <div ref={root} className={EDITOR_CLASS} style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
         <PreviewHeader loading={loading} onRefresh={onRefresh} actions={headerActions} stored={stored} />
-        <EditorRail />
+        <EditorRail>{guide?.button}</EditorRail>
+        {guide?.panel}
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
         {search.mode === 'player' ? (
@@ -439,8 +443,9 @@ export function LoadedPreview({ input, compareBases, editBar, headerActions, sto
 
 function BackLink({ projectId }: { projectId: string }): React.JSX.Element {
   const { t } = useI18n();
+  const onReturn = useReturnClick();
   return (
-    <Link to="/workspace/$projectId" params={{ projectId }} className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200">
+    <Link to="/workspace/$projectId" params={{ projectId }} onClick={onReturn} className="inline-flex items-center gap-1 text-xs font-semibold text-sky-300 hover:text-sky-200">
       <ArrowLeft className="h-3.5 w-3.5" />
       {t('preview.back')}
     </Link>
@@ -513,7 +518,7 @@ function PreviewHeader({
             icon={blocker ? Lock : FilePenLine}
             aria-pressed={editing !== null}
             disabled={blocker !== null}
-            title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
+            title={blocker ? t(blocker === 'github' ? 'studio.edit.blockedTooltip.github' : `studio.edit.blocked.${blocker}`) : undefined}
             onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
           >
             {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}
@@ -524,17 +529,15 @@ function PreviewHeader({
   );
 }
 
-/** The preview never includes a live hotfix. Whether players keep facing it is decided when publishing. */
+/** The preview shows what the files say. A live hotfix stays in force on top of it. */
 function LiveHotfixes(): React.JSX.Element | null {
   const { t } = useI18n();
-  const { project, search, base } = usePreview();
+  const { project } = usePreview();
   const hotfixes = liveHotfixes(project);
   if (hotfixes.length === 0) return null;
-  const compared = search.mode !== 'player' && base === 'published';
   return (
     <Notice tone="warning" title={t('studio.hotfix.title')}>
       <p>{t('studio.hotfix.note')}</p>
-      {compared && <p>{t('studio.hotfix.compared')}</p>}
       {hotfixes.map((hotfix, index) => (
         <HotfixSummary key={index} hotfix={hotfix} />
       ))}

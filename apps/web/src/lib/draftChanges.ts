@@ -12,6 +12,7 @@ import {
   reasonKey,
   type ReasonScope,
   RULE_CATEGORIES,
+  type RarityAllowance,
   type RuleBlock,
   type RuleCategory,
   type RuledCategory,
@@ -35,6 +36,8 @@ export type ChangeSubject =
   | { kind: 'list'; category: RuledCategory }
   | { kind: 'entry'; category: RuledCategory; slug: string }
   | { kind: 'rarity'; category: RuledCategory; rarity: Rarity }
+  /** A rarity that a whitelist lets through. */
+  | { kind: 'allowedRarity'; category: RuleCategory; allowance: RarityAllowance }
   | { kind: 'require'; category: RuleCategory; slugs: readonly string[] }
   | { kind: 'combo'; combo: ComboKind; perks: readonly string[] }
   | { kind: 'limit'; limit: TeamLimit }
@@ -107,7 +110,7 @@ function listChanges(
   reason: ReasonOn = () => undefined,
 ): Found[] {
   if ((before.list ?? 'blacklist') !== (after.list ?? 'blacklist')) {
-    const value = ({ list, slugs }: RuleListState): ChangeValue => ({ is: 'list', list, count: slugs.length });
+    const value = ({ list, slugs, rarities = [] }: RuleListState): ChangeValue => ({ is: 'list', list, count: slugs.length + rarities.length });
     return [{ key: `list:${category}`, subject: { kind: 'list', category }, before: value(before), after: value(after) }];
   }
   const [was, now] = [new Set(before.slugs), new Set(after.slugs)];
@@ -134,6 +137,11 @@ function blockChanges(category: RuleCategory, before: RuleBlock | undefined, aft
     const ban = (side === 'before' ? before : after)?.banRarities.find((candidate) => candidate.rarity === rarity);
     return ban ? state('banned', ban.except, reason(side, { kind: 'rarity', category, rarity })) : state('none');
   };
+  const [allowedWas, allowedNow] = [ruleListState(before).rarities ?? [], ruleListState(after).rarities ?? []].map(
+    (list) => new Map(list.map((allowance) => [`${allowance.rarity}:${allowance.itemType ?? ''}`, allowance])),
+  ) as [Map<string, RarityAllowance>, Map<string, RarityAllowance>];
+  // Another kind of list is one change as a whole.
+  const allowances = before?.list === after?.list ? [...new Map([...allowedWas, ...allowedNow])] : [];
   const [reqWas, reqNow] = [before?.require ?? [], after?.require ?? []];
   const reqMap = new Map([...reqWas, ...reqNow].map(({ slugs }) => [comboId(slugs), slugs]));
   const reqValue = (side: Side, id: string): ChangeValue => {
@@ -149,6 +157,12 @@ function blockChanges(category: RuleCategory, before: RuleBlock | undefined, aft
   };
   return [
     ...listChanges(category, ruleListState(before), ruleListState(after), 'banned', (side, slug) => exceptionsOf(side === 'before' ? before : after, slug), excepted, reason),
+    ...allowances.map(([id, allowance]): Found => ({
+      key: `allowedRarity:${category}:${id}`,
+      subject: { kind: 'allowedRarity', category, allowance },
+      before: state(allowedWas.has(id) ? 'listed' : 'unlisted'),
+      after: state(allowedNow.has(id) ? 'listed' : 'unlisted'),
+    })),
     ...RARITIES.map((rarity): Found => ({ key: `rarity:${category}:${rarity}`, subject: { kind: 'rarity', category, rarity }, before: rarityOf('before', rarity), after: rarityOf('after', rarity) })),
     ...[...reqMap].map(([id, slugs]): Found => ({
       key: `require:${category}:${id}`,

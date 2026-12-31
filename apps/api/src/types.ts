@@ -97,7 +97,7 @@ export type RulesetModerationStatus = 'active' | 'unlisted' | 'hidden';
 export type RulesetLifecycleMode = 'permanent' | 'event';
 export type RulesetEffectiveStatus = 'active' | 'archived';
 export type EphemeralModerationStatus = 'active' | 'hidden';
-export type AbuseReportTargetType = 'ephemeral_ruleset' | 'ruleset' | 'organization';
+export type AbuseReportTargetType = 'ephemeral_ruleset' | 'ruleset' | 'organization' | 'build_gallery';
 export type AbuseReportReasonCategory = 'spam' | 'impersonation' | 'inappropriate' | 'other';
 export type AbuseReportStatus = 'open' | 'resolved' | 'dismissed';
 
@@ -327,6 +327,19 @@ export interface ProjectRow {
   updated_at: number;
 }
 
+/** An invite to edit one project. */
+export interface ProjectInviteRow {
+  id: string;
+  project_id: string;
+  token_hash: string;
+  created_by_user_id: string;
+  expires_at: number;
+  max_uses: number;
+  use_count: number;
+  revoked_at: number | null;
+  created_at: number;
+}
+
 export interface SnapshotRow {
   id: string;
   project_id: string;
@@ -368,7 +381,7 @@ export type GitHubRunStatus =
   | 'failed'
   | 'rejected'
   | 'cancelled';
-/** Why a sync waits for a person instead of publishing. */
+/** Why a sync waits for a person instead of publishing. `hotfix_conflict` is only found on older runs. */
 export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
 
 export interface GitHubInstallationRow {
@@ -393,7 +406,9 @@ export interface GitHubGrantRepository {
 export interface GitHubGrantRow {
   id: string;
   user_id: string;
-  project_id: string;
+  /** `null` for a grant to create projects: for the organization in `org_id`, else personal ones. */
+  project_id: string | null;
+  org_id: string | null;
   github_user_id: number;
   github_login: string;
   repositories_json: string;
@@ -478,6 +493,8 @@ export interface GitHubRunRow {
   approval_reasons_json: string | null;
   review_json: string | null;
   diff_json: string | null;
+  /** What an approval is about. `null` on runs from before it was recorded. */
+  review_fingerprint: string | null;
   staging_r2_key: string | null;
   commit_message: string | null;
   requested_by_user_id: string | null;
@@ -503,6 +520,7 @@ export type WatchEventType =
   | 'build_resolved'
   | 'ruleset_updated'
   | 'team_fix'
+  | 'gallery_sheets_removed'
   | 'test';
 
 /** Exactly one of `owner_user_id` and `org_id` is set. */
@@ -619,4 +637,40 @@ export interface WatchlistDeliveryRow {
   http_status: number | null;
   error_message: string | null;
   created_at: number;
+}
+
+export interface WatchGalleryRow {
+  watchlist_id: string;
+  public_id: string;
+  is_published: number;
+  settings_json: string;
+  revision: number;
+  write_id: string;
+  ended_sheets: number;
+  moderation_status: 'active' | 'hidden';
+  moderation_reason: string | null;
+  moderated_by_user_id: string | null;
+  moderated_at: number | null;
+  published_at: number;
+  updated_at: number;
+}
+
+export interface WatchGallerySheetRow {
+  watchlist_id: string;
+  build_id: string;
+  public_id: string;
+  position: number;
+  title: string;
+  description: string | null;
+  build_json: string;
+  source_revision: number;
+  snapshot_id: string;
+  last_status: 'valid' | 'invalid';
+  last_violation_count: number;
+  last_violations_json: string | null;
+  last_violations_hash: string | null;
+  last_checked_version_key: string;
+  last_checked_at: number;
+  published_at: number;
+  updated_at: number;
 }

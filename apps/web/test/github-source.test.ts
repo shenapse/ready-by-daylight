@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutoPublishStep } from '../src/components/ProjectGitHubPanel.js';
 import { formatMessage, I18nProvider, UI_LOCALES } from '../src/i18n/index.js';
 import type { ProjectDetail } from '../src/lib/types.js';
@@ -71,6 +71,9 @@ describe('the separate decision about automatic publication', () => {
 });
 
 describe('the preview link of an organization editor without MFA', () => {
+  beforeEach(() => vi.stubGlobal('window', { location: { pathname: '/workspace/p1', search: '?tab=files' } }));
+  afterEach(() => vi.unstubAllGlobals());
+
   const project = {
     id: 'p1',
     owner: { kind: 'org', orgSlug: 'league', orgName: 'League', role: 'editor', suspended: false },
@@ -95,7 +98,7 @@ describe('the preview link of an organization editor without MFA', () => {
   it('cannot be replaced, says why and what to do, and can still be revoked', () => {
     const html = panel(false);
     expect(html).toContain(text('workspace.share.requirementsHelp'));
-    expect(html).toContain('/api/auth/discord');
+    expect(html).toContain('/api/auth/discord?purpose=reconfirm&amp;returnTo=%2Fworkspace%2Fp1%3Ftab%3Dfiles');
     expect(button(html, text('workspace.share.reissue'))).toContain('disabled=""');
     expect(button(html, text('workspace.share.revoke'))).not.toContain('disabled=""');
     const allowed = panel(true);

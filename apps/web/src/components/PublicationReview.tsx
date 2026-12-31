@@ -1,241 +1,171 @@
 import React, { useRef, useState } from 'react';
-import { getCatalog, resolveEntityName } from '@rbd/catalog';
 import {
   groupChangeLabel,
+  groupRulings,
   type PublicationReview,
   type ReviewCause,
   type ReviewComboRelaxation,
   type ReviewEntry,
   type ReviewLimitRelaxation,
 } from '@rbd/core';
-import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { sortByKiller, sortKillerSlugs } from '../lib/entityOrder';
+import { sortByKiller } from '../lib/entityOrder';
+import { pooledRuleCategory } from '../lib/ruleCategories';
+import { groupCauses } from '../lib/ruleSources';
 import { useDialog } from '../lib/useDialog';
+import { Diagnostics } from './Diagnostics';
+import { EntityTag, EntityTags, entityTagName, KillerTags } from './EntityTag';
+import { COLLAPSED_ENTRIES, FoldedList } from './Folded';
+import { DisabledKillerList, HotfixRulingList } from './HotfixRulings';
+import { MoreList } from './MoreList';
+import { Rich } from './Rich';
+import { RuleSources } from './RuleSources';
+import { Badge } from './ui';
 
-const COLLAPSED_ENTRIES = 12;
+type Matchups = Pick<ReviewEntry, 'killers' | 'baseline' | 'details'>;
 
-function entityLabel(category: ReviewEntry['category'], slug: string, locale: string): string {
-  const catalog = getCatalog();
-  const entity =
-    category === 'killers'
-      ? catalog.killers[slug]
-      : category === 'maps'
-        ? catalog.maps[slug]
-        : category.endsWith('perks')
-          ? catalog.perks[slug]
-          : category === 'survivor_items'
-            ? catalog.items[slug]
-            : category === 'survivor_item_addons'
-              ? catalog.itemAddons[slug]
-              : category === 'killer_power_addons'
-                ? catalog.powerAddons[slug]
-                : catalog.offerings[slug];
-  return entity ? resolveEntityName(entity, locale) : slug;
-}
+const STATUS_TONES = { allowed: 'good', banned: 'bad', out_of_pool: 'neutral', absent: 'neutral' } as const;
 
-const killerLabel = (slug: string, locale: string): string => {
-  const killer = getCatalog().killers[slug];
-  return killer ? resolveEntityName(killer, locale) : slug;
-};
-
-function useCauseText(locale: string) {
-  const { t } = useI18n();
-  return (cause: ReviewCause): string => {
-    switch (cause.kind) {
-      case 'exception': {
-        const target = cause.killer
-          ? killerLabel(cause.killer, locale)
-          : cause.group
-            ? t('review.target.group', { group: cause.group })
-            : t('review.target.everyone');
-        return t('review.cause.exception', { target, where: cause.where });
-      }
-      case 'was_banned':
-      case 'banned':
-      case 'limit_set':
-      case 'was_limited':
-        return t(`review.cause.${cause.kind}`, { where: cause.where });
-      default:
-        return t(`review.cause.${cause.kind}`);
-    }
-  };
-}
-
-function EntryList({
-  entries,
+/** What changes, against whom, and by which rules: the same for every kind of change. */
+function ReviewRow({
+  attention,
+  title,
+  kind,
+  change,
+  matchups: { killers, baseline, details },
   locale,
-  tone,
 }: {
-  entries: ReviewEntry[];
+  /** Something is permitted that was not. */
+  attention: boolean;
+  title: React.ReactNode;
+  kind?: string;
+  change: React.ReactNode;
+  matchups: Matchups;
   locale: string;
-  tone: 'allowed' | 'prohibited';
 }): React.JSX.Element {
   const { t } = useI18n();
-  const causeText = useCauseText(locale);
-  const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? entries : entries.slice(0, COLLAPSED_ENTRIES);
-  const separator = t('common.listSeparator');
   return (
-    <>
-      <ul className="space-y-1.5">
-        {shown.map((entry) => (
-          <li
-            key={`${entry.category}|${entry.slug}|${entry.from}|${entry.to}`}
-            className={`rounded-lg border px-3 py-2 text-xs ${
-              tone === 'allowed'
-                ? 'border-amber-500/35 bg-amber-950/20 text-amber-100'
-                : 'border-slate-700 bg-slate-900/50 text-slate-200'
-            }`}
-          >
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="font-semibold">{entityLabel(entry.category, entry.slug, locale)}</span>
-              <span className="text-xs text-slate-400">
-                {entry.category === 'killers' ? t('review.category.killers') : entry.category === 'maps' ? t('review.category.maps') : t(`explorer.category.${entry.category}`)}
-              </span>
-              <span className="font-mono text-xs text-slate-400">
-                {t(`review.status.${entry.from}`)} → {t(`review.status.${entry.to}`)}
-              </span>
-            </div>
-            {(entry.killers.length > 0 || entry.baseline) && (
-              <div className="mt-0.5 text-xs text-slate-300">
-                {entry.killers.length > 0 &&
-                  t('review.against', {
-                    killers: sortKillerSlugs(entry.killers, locale).map((slug) => killerLabel(slug, locale)).join(separator),
-                  })}
-                {entry.killers.length > 0 && entry.baseline && separator}
-                {entry.baseline && t('review.withoutOpponent')}
-              </div>
-            )}
-            {(entry.details ?? []).length > 0 && (
-              <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
-                {entry.details.map((cause, index) => (
-                  <li key={index} className="font-mono">
-                    {causeText(cause)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </li>
-        ))}
-      </ul>
-      {entries.length > COLLAPSED_ENTRIES && (
-        <button
-          type="button"
-          onClick={() => setExpanded((value) => !value)}
-          className="text-xs font-semibold text-sky-300 hover:text-sky-200"
-        >
-          {expanded ? t('review.showLess') : t('review.showAll', { count: entries.length })}
-        </button>
+    <div className={`space-y-2 rounded-lg border px-3 py-2 text-xs text-slate-200 ${attention ? 'border-amber-500/35 bg-amber-950/15' : 'border-slate-700 bg-slate-900/50'}`}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {title}
+        {kind && <span className="text-slate-400">{kind}</span>}
+        <span className="inline-flex flex-wrap items-center gap-1.5">{change}</span>
+      </div>
+      {killers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-slate-400">
+          <Rich message="review.against" values={{ killers: <KillerTags slugs={killers} locale={locale} /> }} />
+        </div>
       )}
-    </>
+      {baseline && (
+        <span className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-500 px-2 py-0.5 font-semibold text-slate-200">
+          <CircleDashed className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {t('review.withoutOpponent')}
+        </span>
+      )}
+      {(details ?? []).length > 0 && <Causes causes={details} locale={locale} />}
+    </div>
   );
 }
 
-const perkLabel = (slug: string, locale: string): string => {
-  const perk = getCatalog().perks[slug];
-  return perk ? resolveEntityName(perk, locale) : slug;
-};
-
-/** Lifted combination bans: the restriction is relaxed, which does not make every build with these perks legal. */
-function ComboList({
-  combos,
-  locale,
-  tone = 'relaxed',
-}: {
-  combos: ReviewComboRelaxation[];
-  locale: string;
-  tone?: 'relaxed' | 'banned';
-}): React.JSX.Element {
+function Causes({ causes, locale }: { causes: readonly ReviewCause[]; locale: string }): React.JSX.Element {
   const { t } = useI18n();
-  const causeText = useCauseText(locale);
-  const separator = t('common.listSeparator');
+  const target = (cause: ReviewCause) =>
+    cause.kind !== 'exception' ? null : cause.killer ? (
+      <EntityTag category="killers" slug={cause.killer} locale={locale} />
+    ) : (
+      <span className="font-semibold text-slate-200">{cause.group ? t('review.target.group', { group: cause.group }) : t('review.target.everyone')}</span>
+    );
   return (
-    <ul className="space-y-1.5">
-      {combos.map((combo) => (
-        <li
-          key={`${combo.kind}|${combo.perks.join('+')}`}
-          className={`rounded-lg border px-3 py-2 text-xs ${
-            tone === 'relaxed'
-              ? 'border-amber-500/35 bg-amber-950/20 text-amber-100'
-              : 'border-slate-700 bg-slate-900/50 text-slate-200'
-          }`}
-        >
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-semibold">{combo.perks.map((perk) => perkLabel(perk, locale)).join(' + ')}</span>
-            <span className="text-xs text-slate-400">{t(`review.comboKind.${combo.kind}`)}</span>
-            <span className="font-mono text-xs text-slate-400">
-              {tone === 'relaxed' ? t('review.comboLifted') : t('review.comboBanned')}
-            </span>
-          </div>
-          {(combo.killers.length > 0 || combo.baseline) && (
-            <div className="mt-0.5 text-xs text-slate-300">
-              {combo.killers.length > 0 &&
-                t('review.against', { killers: sortKillerSlugs(combo.killers, locale).map((slug) => killerLabel(slug, locale)).join(separator) })}
-              {combo.killers.length > 0 && combo.baseline && separator}
-              {combo.baseline && t('review.withoutOpponent')}
-            </div>
-          )}
-          {combo.details.length > 0 && (
-            <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
-              {combo.details.map((cause, index) => (
-                <li key={index} className="font-mono">
-                  {causeText(cause)}
-                </li>
-              ))}
-            </ul>
-          )}
+    <ul className="space-y-1 text-slate-400">
+      {groupCauses(causes).map(({ cause, sources }, index) => (
+        <li key={index} className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <Rich
+            message={`review.cause.${cause.kind}`}
+            values={{
+              where: <RuleSources sources={sources} locale={locale} />,
+              target: target(cause),
+              rarity: cause.kind === 'rarity_listed' && <span>{t(`studio.rarity.${cause.rarity}`)}</span>,
+            }}
+          />
         </li>
       ))}
     </ul>
+  );
+}
+
+function EntryList({ entries, locale, tone }: { entries: ReviewEntry[]; locale: string; tone: 'allowed' | 'prohibited' }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <FoldedList items={entries} className="space-y-1.5">
+      {(entry) => (
+        <li key={`${entry.category}|${entry.slug}|${entry.from}|${entry.to}|${entry.origin ?? ''}`}>
+          <ReviewRow
+            attention={tone === 'allowed'}
+            title={<EntityTag category={entry.category} slug={entry.slug} locale={locale} named />}
+            kind={entry.category === 'killers' || entry.category === 'maps' ? t(`review.category.${entry.category}`) : t(`explorer.category.${entry.category}`)}
+            change={
+              <>
+                <Badge tone={STATUS_TONES[entry.from]}>{t(`review.status.${entry.from}`)}</Badge>→<Badge tone={STATUS_TONES[entry.to]}>{t(`review.status.${entry.to}`)}</Badge>
+              </>
+            }
+            matchups={entry}
+            locale={locale}
+          />
+        </li>
+      )}
+    </FoldedList>
+  );
+}
+
+/** Lifted combination bans: the restriction is relaxed, which does not make every build with these perks legal. */
+function ComboList({ combos, locale, tone = 'relaxed' }: { combos: ReviewComboRelaxation[]; locale: string; tone?: 'relaxed' | 'banned' }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <FoldedList items={combos} className="space-y-1.5">
+      {(combo) => (
+        <li key={`${combo.kind}|${combo.perks.join('+')}`}>
+          <ReviewRow
+            attention={tone === 'relaxed'}
+            title={<EntityTags category={combo.kind === 'killer' ? 'killer_perks' : 'survivor_perks'} slugs={combo.perks} joint="+" locale={locale} />}
+            kind={t(`review.comboKind.${combo.kind}`)}
+            change={<Badge tone={tone === 'relaxed' ? 'good' : 'bad'}>{tone === 'relaxed' ? t('review.comboLifted') : t('review.comboBanned')}</Badge>}
+            matchups={combo}
+            locale={locale}
+          />
+        </li>
+      )}
+    </FoldedList>
   );
 }
 
 /** Loosened team limits: builds may use more copies or items than before. */
 function LimitList({ limits, locale }: { limits: ReviewLimitRelaxation[]; locale: string }): React.JSX.Element {
   const { t } = useI18n();
-  const causeText = useCauseText(locale);
-  const separator = t('common.listSeparator');
-  const label = ({ limit, key }: ReviewLimitRelaxation): string => {
+  const label = ({ limit, key }: ReviewLimitRelaxation): React.ReactNode => {
     if (key === undefined) return t(`review.limit.${limit}`);
-    const name =
-      limit === 'perk_repetition' ? perkLabel(key, locale) : t(`explorer.itemType.${key}`);
-    return t(`review.limit.${limit}`, { name });
+    const name = limit === 'perk_repetition' ? <EntityTag category="survivor_perks" slug={key} locale={locale} named /> : <span>{t(`explorer.itemType.${key}`)}</span>;
+    return <Rich message={`review.limit.${limit}`} values={{ name }} />;
   };
   const value = (limit: number | null) => (limit === null ? t('review.limit.none') : String(limit));
   return (
-    <ul className="space-y-1.5">
-      {limits.map((limit) => (
-        <li
-          key={`${limit.limit}|${limit.key ?? ''}|${limit.from}|${limit.to}`}
-          className="rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-2 text-xs text-amber-100"
-        >
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-semibold">{label(limit)}</span>
-            <span className="font-mono text-xs text-slate-400">
-              {value(limit.from)} → {value(limit.to)}
-            </span>
-          </div>
-          {(limit.killers.length > 0 || limit.baseline) && (
-            <div className="mt-0.5 text-xs text-slate-300">
-              {limit.killers.length > 0 &&
-                t('review.against', { killers: sortKillerSlugs(limit.killers, locale).map((slug) => killerLabel(slug, locale)).join(separator) })}
-              {limit.killers.length > 0 && limit.baseline && separator}
-              {limit.baseline && t('review.withoutOpponent')}
-            </div>
-          )}
-          {limit.details.length > 0 && (
-            <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
-              {limit.details.map((cause, index) => (
-                <li key={index} className="font-mono">
-                  {causeText(cause)}
-                </li>
-              ))}
-            </ul>
-          )}
+    <FoldedList items={limits} className="space-y-1.5">
+      {(limit) => (
+        <li key={`${limit.limit}|${limit.key ?? ''}|${limit.from}|${limit.to}`}>
+          <ReviewRow
+            attention
+            title={<span className="inline-flex flex-wrap items-center gap-1.5 font-semibold">{label(limit)}</span>}
+            change={
+              <strong>
+                {value(limit.from)} → {value(limit.to)}
+              </strong>
+            }
+            matchups={limit}
+            locale={locale}
+          />
         </li>
-      ))}
-    </ul>
+      )}
+    </FoldedList>
   );
 }
 
@@ -251,54 +181,49 @@ function RequirementList({
   tone?: 'relaxed' | 'required';
 }): React.JSX.Element {
   const { t } = useI18n();
-  const causeText = useCauseText(locale);
-  const separator = t('common.listSeparator');
   const countText = (count: number | null, category: string) =>
     count === null
       ? t('review.requirementNone')
       : t(category.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count });
   return (
-    <ul className="space-y-1.5">
-      {requirements.map((req) => (
-        <li
-          key={`${req.category}|${req.slugs.join('/')}|${req.from}|${req.to}`}
-          className={`rounded-lg border px-3 py-2 text-xs ${
-            tone === 'relaxed'
-              ? 'border-amber-500/35 bg-amber-950/20 text-amber-100'
-              : 'border-slate-700 bg-slate-900/50 text-slate-200'
-          }`}
-        >
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-semibold">
-              {req.slugs.length > 1 && <span className="mr-1 font-normal text-slate-400">{t('review.anyOf')}</span>}
-              {req.slugs.map((slug) => entityLabel(req.category, slug, locale)).join(' / ')}
-            </span>
-            <span className="text-xs text-slate-400">{t(`explorer.category.${req.category}`)}</span>
-            <span className="font-mono text-xs text-slate-400">
-              {countText(req.from, req.category)} → {countText(req.to, req.category)}
-            </span>
-          </div>
-          {(req.killers.length > 0 || req.baseline) && (
-            <div className="mt-0.5 text-xs text-slate-300">
-              {req.killers.length > 0 &&
-                t('review.against', {
-                  killers: sortKillerSlugs(req.killers, locale)
-                    .map((slug) => killerLabel(slug, locale))
-                    .join(separator),
-                })}
-              {req.killers.length > 0 && req.baseline && separator}
-              {req.baseline && t('review.withoutOpponent')}
-            </div>
-          )}
-          {req.details.length > 0 && (
-            <ul className="mt-1 space-y-0.5 text-xs text-slate-400">
-              {req.details.map((cause, index) => (
-                <li key={index} className="font-mono">
-                  {causeText(cause)}
-                </li>
-              ))}
-            </ul>
-          )}
+    <FoldedList items={requirements} className="space-y-1.5">
+      {(req) => (
+        <li key={`${req.category}|${req.slugs.join('/')}|${req.from}|${req.to}`}>
+          <ReviewRow
+            attention={tone === 'relaxed'}
+            title={
+              <>
+                {req.slugs.length > 1 && <span className="text-slate-400">{t('review.anyOf')}</span>}
+                <EntityTags category={req.category} slugs={req.slugs} joint="/" locale={locale} />
+              </>
+            }
+            kind={t(`explorer.category.${req.category}`)}
+            change={
+              <span>
+                {countText(req.from, req.category)} → {countText(req.to, req.category)}
+              </span>
+            }
+            matchups={req}
+            locale={locale}
+          />
+        </li>
+      )}
+    </FoldedList>
+  );
+}
+
+/** Pool changes by category, with each entity once. */
+function PoolTags({ entries, locale }: { entries: PublicationReview['poolInclusions']['added']; locale: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const categories = [...new Set(entries.map(({ category }) => category))];
+  return (
+    <ul className="space-y-1.5 text-xs">
+      {categories.map((category) => (
+        <li key={category} className="flex flex-wrap items-center gap-1.5">
+          <span className="text-slate-400">{t(`manage.poolCategory.${category}`)}</span>
+          <MoreList items={entries.filter((entry) => entry.category === category)} limit={COLLAPSED_ENTRIES} keyOf={({ slug }) => slug} label={t(`manage.poolCategory.${category}`)}>
+            {({ slug }) => <EntityTag category={pooledRuleCategory(category, slug) ?? 'killers'} slug={slug} locale={locale} />}
+          </MoreList>
         </li>
       ))}
     </ul>
@@ -330,23 +255,15 @@ export function PublicationReviewPanel({
 }: PublicationReviewPanelProps): React.JSX.Element {
   const { t } = useI18n();
   const exception = (e: PublicationReview['exceptions']['added'][number]) =>
-    `${e.file} ${e.restriction}${e.killer ? ` → ${killerLabel(e.killer, locale)}` : ''}${e.group ? ` → ${t('review.target.group', { group: e.group })}` : ''}`;
+    `${e.file} ${e.restriction}${e.killer ? ` → ${entityTagName('killers', e.killer, locale)}` : ''}${e.group ? ` → ${t('review.target.group', { group: e.group })}` : ''}`;
   const lists: [string, string[]][] = [
     [t('review.exceptionsAdded', { count: review.exceptions.added.length }), review.exceptions.added.map(exception)],
     [t('review.exceptionsRemoved', { count: review.exceptions.removed.length }), review.exceptions.removed.map(exception)],
     [
-      t('review.poolAdded', { count: review.poolInclusions.added.length }),
-      review.poolInclusions.added.map(({ category, slug }) => `${category}: ${slug}`),
-    ],
-    [
-      t('review.poolRemoved', { count: review.poolInclusions.removed.length }),
-      review.poolInclusions.removed.map(({ category, slug }) => `${category}: ${slug}`),
-    ],
-    [
       t('review.groupChanges'),
       sortByKiller(review.groupChanges, locale).map((move) =>
         t('review.groupChange', {
-          killer: killerLabel(move.killerSlug, locale),
+          killer: entityTagName('killers', move.killerSlug, locale),
           groups: groupChangeLabel(move),
           allowed: move.newlyAllowed,
           prohibited: move.newlyProhibited,
@@ -355,9 +272,18 @@ export function PublicationReviewPanel({
       ),
     ],
     [t('review.hotfixWithdrawn'), review.withdrawnHotfixBans],
-    [t('review.warnings'), review.warnings.map((d) => `${d.file}${d.line ? `:${d.line}` : ''} ${d.message}`)],
   ];
   const { required } = review.acknowledgement;
+  const relaxedByFiles = review.relaxedByFiles ?? [];
+  // One section unless a hotfix takes part: then what the files do and what a ruling does stand apart.
+  const byRuling = review.newlyAllowed.filter(({ origin }) => origin === 'hotfix');
+  const byFiles = review.newlyAllowed.filter(({ origin }) => origin !== 'hotfix');
+  const allowed: { key: string; note?: string; entries: ReviewEntry[] }[] = [
+    { key: byRuling.length > 0 ? 'review.newlyAllowed.files' : 'review.newlyAllowed', entries: byFiles },
+    { key: 'review.newlyAllowed.hotfix', note: 'review.newlyAllowed.hotfixNote', entries: byRuling },
+    { key: 'review.relaxedByFiles', note: 'review.relaxedByFilesNote', entries: relaxedByFiles },
+  ];
+  const isShown = ({ key, entries }: (typeof allowed)[number]) => entries.length > 0 || (key === 'review.newlyAllowed');
 
   return (
     <section aria-label={title ?? t('review.title')} className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
@@ -381,16 +307,17 @@ export function PublicationReviewPanel({
         )}
       </div>
 
-      <div className="space-y-2">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-          {t('review.newlyAllowed', { count: review.newlyAllowed.length })}
-        </h4>
-        {review.newlyAllowed.length > 0 ? (
-          <EntryList entries={review.newlyAllowed} locale={locale} tone="allowed" />
-        ) : (
-          <p className="text-xs text-slate-400">{t('review.newlyAllowedNone')}</p>
-        )}
-      </div>
+      {allowed.filter(isShown).map(({ key, note, entries }) => (
+        <div key={key} className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">{t(key, { count: entries.length })}</h4>
+          {note && <p className="text-xs text-slate-400">{t(note)}</p>}
+          {entries.length > 0 ? (
+            <EntryList entries={entries} locale={locale} tone="allowed" />
+          ) : (
+            <p className="text-xs text-slate-400">{t('review.newlyAllowedNone')}</p>
+          )}
+        </div>
+      ))}
 
       {(review.relaxedCombos ?? []).length > 0 && (
         <div className="space-y-2">
@@ -454,21 +381,58 @@ export function PublicationReviewPanel({
         </details>
       )}
 
+      {(['added', 'removed'] as const).map(
+        (side) =>
+          review.poolInclusions[side].length > 0 && (
+            <div key={side} className="space-y-1.5">
+              <h4 className="text-xs font-bold text-slate-300">
+                {t(side === 'added' ? 'review.poolAdded' : 'review.poolRemoved', { count: review.poolInclusions[side].length })}
+              </h4>
+              <PoolTags entries={review.poolInclusions[side]} locale={locale} />
+            </div>
+          ),
+      )}
+
       {lists
         .filter(([, items]) => items.length > 0)
         .map(([title, items]) => (
           <div key={title} className="space-y-1">
-            <h4 className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
-              {title === t('review.warnings') && <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />}
-              {title}
-            </h4>
-            <ul className="space-y-0.5 font-mono text-xs text-slate-400">
-              {items.map((item, index) => (
-                <li key={index}>{item}</li>
-              ))}
-            </ul>
+            <h4 className="text-xs font-bold text-slate-300">{title}</h4>
+            <MoreList items={items.map((text, index) => ({ text, index }))} limit={COLLAPSED_ENTRIES} keyOf={({ index }) => String(index)} label={title} className="space-y-0.5 font-mono text-xs text-slate-400">
+              {({ text }) => <span className="wrap-anywhere">{text}</span>}
+            </MoreList>
           </div>
         ))}
+
+      {review.warnings.length > 0 && (
+        <div className="space-y-1.5">
+          <h4 className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            {t('review.warnings')} ({review.warnings.length})
+          </h4>
+          <Diagnostics items={review.warnings} locale={locale} />
+        </div>
+      )}
+
+      {(review.hotfixRulings ?? []).length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            {t('review.hotfixRulings', { count: groupRulings(review.hotfixRulings!).length })}
+          </h4>
+          <p className="text-xs text-slate-400">{t('review.hotfixRulingsNote')}</p>
+          <HotfixRulingList rulings={review.hotfixRulings!} />
+        </div>
+      )}
+
+      {(review.hotfixKillers ?? []).length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            {t('review.hotfixKillers', { count: review.hotfixKillers!.length })}
+          </h4>
+          <p className="text-xs text-slate-400">{t('review.hotfixRulingsNote')}</p>
+          <DisabledKillerList killers={review.hotfixKillers!} />
+        </div>
+      )}
 
       {onAcknowledgedChange &&
         (required ? (
@@ -481,7 +445,7 @@ export function PublicationReviewPanel({
             />
             <span>
               {t('review.acknowledge', {
-                count: review.newlyAllowed.length,
+                count: review.newlyAllowed.length + relaxedByFiles.length,
                 relaxed:
                   (review.relaxedCombos ?? []).length +
                   (review.relaxedLimits ?? []).length +

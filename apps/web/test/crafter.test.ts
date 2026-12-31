@@ -8,11 +8,12 @@ import {
   loadDraftFromStorage,
   normalizeRoster,
   normalizeBuild,
-  openBuild,
   saveDraftToStorage,
   setSurvivorCount,
+  switchBuildSide,
   switchBuildMode,
   updateRoster,
+  withSoleCheck,
 } from '../src/lib/buildState.js';
 import {
   canSwapSlots,
@@ -27,7 +28,9 @@ import {
   isPlayerEmpty,
   listLoadoutSlots,
   parseSlotKey,
+  hasOtherEmptySlot,
   pickEntity,
+  revertStep,
   setPlayerLabel,
   setSlot,
   swapSlots,
@@ -51,18 +54,6 @@ function squad(...perks: (string | null)[][]): SurvivorSquadBuild {
 }
 
 describe('build modes', () => {
-  it('carries all Survivors and the killer between the two team modes', () => {
-    const team = squad(['dead_hard'], ['lithe'], [], ['resilience']);
-    team.againstKillerSlug = 'the_nurse';
-    team.survivors[3]!.playerLabel = 'Dee';
-
-    const match = switchBuildMode(team, 'full_squad');
-    if (match.mode !== 'full_squad') throw new Error('expected full_squad');
-    expect(match.killer.killerSlug).toBe('the_nurse');
-    expect(match.survivors).toEqual(team.survivors);
-    expect(switchBuildMode(match, 'survivor_squad')).toEqual(team);
-  });
-
   it('carries the first Survivor and the opponent to and from Solo Survivor', () => {
     const team = squad(['dead_hard'], ['lithe']);
     team.againstKillerSlug = 'the_nurse';
@@ -77,48 +68,29 @@ describe('build modes', () => {
     });
   });
 
-  it('restores the players that a solo mode hides, with the changes made there', () => {
-    const match = switchBuildMode(squad(['dead_hard'], ['lithe'], [], ['bond']), 'full_squad');
-    if (match.mode !== 'full_squad') throw new Error('expected full_squad');
-    match.killer.perks[0] = 'hex_ruin';
-    const addon = Object.values(getCatalog().powerAddons).find(
-      (a) => a.killerSlug === match.killer.killerSlug,
-    )!.slug;
-    match.killer.addons[0] = addon;
-    const roster = updateRoster(normalizeRoster(null), match);
+  it('restores the players that a mode hides, with the changes made meanwhile', () => {
+    const team = { ...squad(['dead_hard'], ['lithe'], [], ['bond']), againstKillerSlug: 'the_trapper' };
+    team.survivors[3]!.playerLabel = 'Dee';
+    const killer = createInitialBuild('solo_killer', 'the_trapper');
+    if (killer.mode !== 'solo_killer') throw new Error('expected solo_killer');
+    killer.killer.perks[0] = 'hex_ruin';
+    killer.killer.addons[0] = Object.values(getCatalog().powerAddons).find((a) => a.killerSlug === 'the_trapper')!.slug;
+    const roster = updateRoster(updateRoster(normalizeRoster(null), killer), team);
+    expect(switchBuildMode(team, 'solo_killer', roster)).toEqual(killer);
+    expect(switchBuildMode(killer, 'survivor_squad', roster)).toEqual(team);
 
-    const solo = switchBuildMode(match, 'solo_survivor', roster);
+    const solo = switchBuildMode(team, 'solo_survivor', roster);
     if (solo.mode !== 'solo_survivor') throw new Error('expected solo_survivor');
-    expect(switchBuildMode(solo, 'full_squad', roster)).toEqual(match);
+    expect(switchBuildMode(solo, 'survivor_squad', roster)).toEqual(team);
 
-    solo.survivor.perks[0] = 'resilience';
+    solo.survivor = { ...solo.survivor, perks: ['resilience', null, null, null] };
     solo.againstKillerSlug = 'the_nurse';
-    const back = switchBuildMode(solo, 'full_squad', roster);
-    expect(back).toMatchObject({
+    const back = switchBuildMode(solo, 'survivor_squad', roster);
+    expect(back).toMatchObject({ againstKillerSlug: 'the_nurse' });
+    expect(getSurvivors(back).map((s) => s.perks[0])).toEqual(['resilience', 'lithe', null, 'bond']);
+    // The opponent is also the Killer to play, whose add-ons have to fit.
+    expect(switchBuildMode(solo, 'solo_killer', roster)).toMatchObject({
       killer: { killerSlug: 'the_nurse', perks: ['hex_ruin', null, null, null], addons: [null, null] },
-    });
-    if (back.mode !== 'full_squad') throw new Error('expected full_squad');
-    expect(back.survivors.map((s) => s.perks[0])).toEqual(['resilience', 'lithe', null, 'bond']);
-
-    const killer = switchBuildMode(match, 'solo_killer', roster);
-    expect(switchBuildMode(killer, 'full_squad', roster)).toEqual(match);
-  });
-
-  it('opens a full match as its Survivor team and keeps the Killer loadout', () => {
-    const match = switchBuildMode(squad(['dead_hard'], ['lithe']), 'full_squad');
-    if (match.mode !== 'full_squad') throw new Error('expected full_squad');
-    match.killer.killerSlug = 'the_nurse';
-    match.killer.perks[0] = 'hex_ruin';
-
-    const { build, roster } = openBuild(match, normalizeRoster(null));
-    expect(build).toEqual({
-      mode: 'survivor_squad',
-      againstKillerSlug: 'the_nurse',
-      survivors: match.survivors,
-    });
-    expect(switchBuildMode(build, 'solo_killer', roster)).toEqual({
-      mode: 'solo_killer',
-      killer: match.killer,
     });
   });
 
@@ -160,6 +132,70 @@ describe('build modes', () => {
     ]);
   });
 
+  describe('one Survivor', () => {
+    const start = () => ({
+      build: { ...squad(['dead_hard'], ['lithe'], ['bond']), againstKillerSlug: 'the_nurse' } as BuildLoadout,
+      roster: normalizeRoster(null),
+    });
+    const resize = ({ build, roster }: ReturnType<typeof start>, count: number) => setSurvivorCount(build, roster, count);
+
+    it('is a personal build whenever the size is chosen', () => {
+      const personal = resize(start(), 1);
+      expect(personal.build).toMatchObject({ mode: 'solo_survivor', survivor: { perks: ['dead_hard', null, null, null] } });
+
+      const grown = resize(personal, 3);
+      expect(grown.build.mode).toBe('survivor_squad');
+      expect(getSurvivors(grown.build).map((s) => s.perks[0])).toEqual(['dead_hard', 'lithe', 'bond']);
+      expect(resize(grown, 1).build).toEqual(personal.build);
+    });
+
+    it('is a team only as long as an opened team of one keeps its size', () => {
+      const opened = { build: withSoleCheck(resize(start(), 1).build, 'team'), roster: normalizeRoster(null) };
+      expect(opened.build).toMatchObject({ mode: 'survivor_squad', survivors: [{ perks: ['dead_hard', null, null, null] }] });
+      expect(resize(opened, 1).build).toEqual(opened.build);
+      expect(resize(resize(opened, 2), 1).build).toEqual(withSoleCheck(opened.build, 'personal'));
+    });
+
+    it('is checked as asked where authors choose, or where the build has to stay a team', () => {
+      const { build, roster } = start();
+      const team = setSurvivorCount(build, roster, 1, 'team');
+      expect(team.build).toMatchObject({ mode: 'survivor_squad', survivors: [{}] });
+      const three = setSurvivorCount(team.build, team.roster, 3, 'team');
+      expect(setSurvivorCount(three.build, three.roster, 1, 'team').build).toEqual(team.build);
+    });
+
+    it.each(['personal', 'team'] as const)('comes back from the Killer side with the same check (%s)', (check) => {
+      const one = resize(start(), 1);
+      const build = withSoleCheck(one.build, check);
+      const killer = switchBuildSide(build, one.roster, 'killer');
+      expect(killer.build.mode).toBe('solo_killer');
+      // As after a reload.
+      const roster = normalizeRoster(JSON.parse(JSON.stringify(killer.roster)));
+      const back = switchBuildSide(killer.build, roster, 'survivor');
+      expect(back.build).toEqual(build);
+      expect(getSurvivors(resize(back, 2).build).map((s) => s.perks[0])).toEqual(['dead_hard', 'lithe']);
+    });
+
+    it('comes back as a team when the team was larger', () => {
+      const three = resize(resize(start(), 1), 3);
+      const killer = switchBuildSide(three.build, three.roster, 'killer');
+      expect(switchBuildSide(killer.build, killer.roster, 'survivor').build).toEqual(three.build);
+    });
+
+    it('keeps the mode of saved builds of either kind', () => {
+      const survivor = createEmptySurvivorSlot('Dee');
+      for (const saved of [
+        { mode: 'solo_survivor', survivor },
+        { mode: 'survivor_squad', survivors: [survivor] },
+      ] as BuildLoadout[]) {
+        const opened = normalizeBuild(saved);
+        expect(opened.mode).toBe(saved.mode);
+        // Choosing the size it already has changes nothing.
+        expect(setSurvivorCount(opened, normalizeRoster(null), 1).build).toEqual(opened);
+      }
+    });
+  });
+
   describe('drafts', () => {
     afterEach(() => vi.unstubAllGlobals());
 
@@ -180,8 +216,15 @@ describe('build modes', () => {
       store.set(DRAFT_STORAGE_KEY, JSON.stringify({ title: 'Scrim', build }));
       expect(loadDraftFromStorage()).toMatchObject({ build, roster: normalizeRoster(null) });
 
-      store.set(DRAFT_STORAGE_KEY, JSON.stringify({ title: 'x', build: { mode: 'duo' } }));
-      expect(loadDraftFromStorage().build.mode).toBe('solo_killer');
+      // A team of one is not turned into a personal build.
+      const teamOfOne = { ...build, survivors: build.survivors.slice(0, 1) };
+      saveDraftToStorage({ title: '', build: teamOfOne, roster });
+      expect(loadDraftFromStorage().build).toEqual(teamOfOne);
+
+      for (const mode of ['duo', 'full_squad']) {
+        store.set(DRAFT_STORAGE_KEY, JSON.stringify({ title: 'x', build: { mode } }));
+        expect(loadDraftFromStorage()).toMatchObject({ title: '', build: { mode: 'solo_killer' } });
+      }
     });
   });
 });
@@ -201,6 +244,14 @@ describe('picking entities', () => {
     state = pickEntity(state.build, state.activeSlot, 'sprint_burst');
     expect(getSlotSlug(state.build, perk(1))).toBe('sprint_burst');
     expect(state.activeSlot).toEqual(perk(1));
+  });
+
+  it('knows when the active slot is the last one of its kind to fill', () => {
+    expect(hasOtherEmptySlot(squad(['dead_hard', 'lithe']), perk(2))).toBe(true);
+    expect(hasOtherEmptySlot(squad(['dead_hard', 'lithe', 'resilience']), perk(3))).toBe(false);
+    // Other kinds of slots don't count.
+    expect(hasOtherEmptySlot(squad([...PERKS]), perk(0))).toBe(false);
+    expect(hasOtherEmptySlot(squad(), survivorSlot(0, 'item'))).toBe(false);
   });
 
   it('unequips an entity the player already has and refills its slot next', () => {
@@ -230,6 +281,45 @@ describe('picking entities', () => {
   it("doesn't leave the active category when another kind of slot is unequipped", () => {
     const build = setSlot(squad([...PERKS]), survivorSlot(0, 'item'), 'toolbox');
     expect(unequipSlot(build, perk(0), survivorSlot(0, 'item')).activeSlot).toEqual(perk(0));
+  });
+
+  describe('taking a pick back', () => {
+    const pick = (build: BuildLoadout, activeSlot: BuildSlotRef, slug: string) => {
+      const before = { build, activeSlot };
+      return { before, after: pickEntity(build, activeSlot, slug) };
+    };
+
+    it('brings back what was replaced, and the slot', () => {
+      const step = pick(squad([...PERKS]), perk(1), 'sprint_burst');
+      const reverted = revertStep(step, step.after)!;
+      expect(getSurvivors(reverted.build)[0]!.perks).toEqual([...PERKS]);
+      expect(reverted.activeSlot).toEqual(perk(1));
+
+      const advanced = pick(squad(['dead_hard']), perk(1), 'lithe');
+      expect(advanced.after.activeSlot).toEqual(perk(2));
+      expect(revertStep(advanced, advanced.after)).toEqual({ build: squad(['dead_hard']), activeSlot: perk(1) });
+    });
+
+    it('brings back the add-ons that went with the item', () => {
+      const item = survivorSlot(0, 'item');
+      const addon = survivorSlot(0, 'addon', 0);
+      const itemAddon = Object.values(getCatalog().itemAddons).find((a) => a.itemType === 'toolbox')!;
+      const build = setSlot(setSlot(squad(), item, 'toolbox'), addon, itemAddon.slug);
+      const other = Object.values(getCatalog().items).find((i) => i.itemType !== 'toolbox')!;
+      const step = pick(build, item, other.slug);
+      expect(getSlotSlug(step.after.build, addon)).toBeNull();
+      const reverted = revertStep(step, step.after)!;
+      expect(getSlotSlug(reverted.build, item)).toBe('toolbox');
+      expect(getSlotSlug(reverted.build, addon)).toBe(itemAddon.slug);
+    });
+
+    it('does not undo a later change with it', () => {
+      const step = pick(squad(), perk(0), 'lithe');
+      const { build, activeSlot } = step.after;
+      expect(revertStep(step, { build: setPlayerLabel(build, { role: 'survivor', survivorIndex: 0 }, 'Meg'), activeSlot })).toBeNull();
+      expect(revertStep(step, { build, activeSlot: perk(3) })).toBeNull();
+      expect(revertStep(step, step.before)).toBeNull();
+    });
   });
 
   it('drops add-ons that do not fit the new item or killer', () => {
@@ -281,8 +371,7 @@ describe('teammate selections', () => {
   });
 
   it('never applies to the Killer', () => {
-    const match = switchBuildMode(squad(['lithe']), 'full_squad');
-    expect(getTeammateSelections(match, { role: 'killer', slotType: 'perk', slotIndex: 0 }).size).toBe(0);
+    expect(getTeammateSelections(createInitialBuild('solo_killer'), { role: 'killer', slotType: 'perk', slotIndex: 0 }).size).toBe(0);
   });
 });
 
@@ -302,7 +391,7 @@ describe('clearing a player', () => {
 
   it('keeps the Killer choice, which alone is nothing to clear', () => {
     const player = { role: 'killer' } as const;
-    const empty = createInitialBuild('full_squad');
+    const empty = createInitialBuild('solo_killer');
     expect(isPlayerEmpty(empty, player)).toBe(true);
     const build = setSlot(empty, { ...player, slotType: 'perk', slotIndex: 2 }, 'corrupt_intervention');
     expect(isPlayerEmpty(build, player)).toBe(false);

@@ -5,7 +5,16 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement, avatarUrl, isUniqueViolation } from '../db.js';
-import { type Capability, capabilityForRole, DAY_MS, requireEligible } from '../eligibility.js';
+import { type Capability, capabilityForRole, DAY_MS, representativeJson, requireEligible, requireOrgRepresentative } from '../eligibility.js';
+import {
+  findGalleryWatchlist,
+  galleryContentSchema,
+  galleryJson,
+  previewGallery,
+  publishGallery,
+  publishGallerySchema,
+  withdrawGallery,
+} from '../gallery.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import {
   accountRateLimit,
@@ -55,13 +64,14 @@ import {
   maskWebhookUrl,
   notify,
   parseWebhookUrl,
+  type EndedSheet,
   type WatchNotification,
 } from '../watch-webhooks.js';
 
 /**
  * Build Watch: private watchlists of builds. People use the session routes; external services keep
  * their builds in sync through `/v1` with a bearer token that is bound to one watchlist. A token can
- * read or replace builds, and nothing else.
+ * read or replace builds, and nothing else. Publishing builds in the gallery takes a person.
  */
 
 const HOUR_MS = 60 * 60_000;
@@ -98,7 +108,8 @@ const updateListSchema = z
   .partial()
   .strict();
 
-const titleSchema = z.string().trim().min(1).max(120);
+const optionalTitleSchema = z.string().trim().max(120);
+const titleSchema = optionalTitleSchema.min(1);
 const noteSchema = z.string().trim().max(1_000).nullable();
 const externalIdSchema = z
   .string()
@@ -128,7 +139,8 @@ const revisionSchema = z.number().int().positive();
 const updateBuildSchema = z
   .object({
     expectedRevision: revisionSchema,
-    title: titleSchema.optional(),
+    /** Empty for a build without a title. A new one needs a title, so that nobody forgets it by accident. */
+    title: optionalTitleSchema.optional(),
     build: buildLoadoutSchema.optional(),
     externalUrl: externalUrlSchema.optional(),
     note: noteSchema.optional(),
@@ -136,10 +148,11 @@ const updateBuildSchema = z
   .strict();
 const deleteBuildSchema = z.object({ expectedRevision: revisionSchema });
 
-const inviteSchema = z.object({
-  expiresInHours: z.number().positive().max(168).default(72),
-  maxUses: z.number().int().min(1).max(WATCH_LIMITS.personal.members - 1).default(1),
-});
+const inviteSchema = (maxEditors: number) =>
+  z.object({
+    expiresInHours: z.number().positive().max(168).default(72),
+    maxUses: z.number().int().min(1).max(maxEditors).default(1),
+  });
 
 const labelSchema = z.string().trim().min(1).max(80);
 const createWebhookSchema = z.object({
@@ -188,8 +201,16 @@ interface WatchAccess {
   list: WatchlistRow;
   role: WatchRole;
   org: OrgRow | null;
+  /** `null` in an organization's watchlist: a guest, invited to this one list from outside. */
   orgRole: OrgRole | null;
 }
+
+/**
+ * Whether somebody edits an organization's watchlist without belonging to the organization. Guests see
+ * the list and its results and change its builds. The organization's members and notification
+ * destinations are not shown to them, and nothing else of the organization opens to them.
+ */
+const isGuest = ({ org, orgRole }: Pick<WatchAccess, 'org' | 'orgRole'>): boolean => org !== null && orgRole === null;
 
 const findList = (db: D1Database, id: string) =>
   db.prepare('SELECT * FROM watchlists WHERE id = ?').bind(id).first<WatchlistRow>();
@@ -197,20 +218,23 @@ const findList = (db: D1Database, id: string) =>
 /** What `user` may do with a watchlist, or `null` when they cannot see it. */
 async function watchAccess(c: AppContext, list: WatchlistRow, user: UserRow): Promise<WatchAccess | null> {
   const db = c.env.DB;
+  let org: OrgRow | null = null;
   if (list.org_id !== null) {
-    const [orgRole, org] = await Promise.all([
+    let orgRole: OrgRole | null;
+    [orgRole, org] = await Promise.all([
       membershipRole(db, list.org_id, user.id),
       db.prepare('SELECT * FROM organizations WHERE id = ?').bind(list.org_id).first<OrgRow>(),
     ]);
-    if (!orgRole || !org) return null;
-    return { user, list, org, orgRole, role: ORG_MANAGERS.includes(orgRole) ? 'manager' : 'editor' };
+    if (!org) return null;
+    if (orgRole) return { user, list, org, orgRole, role: ORG_MANAGERS.includes(orgRole) ? 'manager' : 'editor' };
+  } else if (list.owner_user_id === user.id) {
+    return { user, list, role: 'owner', org: null, orgRole: null };
   }
-  if (list.owner_user_id === user.id) return { user, list, role: 'owner', org: null, orgRole: null };
   const member = await db
     .prepare('SELECT 1 FROM watchlist_members WHERE watchlist_id = ? AND user_id = ?')
     .bind(list.id, user.id)
     .first();
-  return member ? { user, list, role: 'editor', org: null, orgRole: null } : null;
+  return member ? { user, list, role: 'editor', org, orgRole: null } : null;
 }
 
 /** The watchlist named by the route. Others learn nothing about it, not even that it exists. */
@@ -232,8 +256,8 @@ async function requireManager(c: AppContext): Promise<WatchAccess> {
 }
 
 /**
- * Anything that adds or changes settings also needs the account requirements. An organization's
- * representative check is not needed, because a watchlist publishes nothing in its name.
+ * Anything that adds or changes settings also needs the account requirements. Only the publication of
+ * a gallery asks for the organization's representative check as well.
  */
 async function requireManagerWrite(c: AppContext): Promise<WatchAccess> {
   const access = await requireManager(c);
@@ -249,17 +273,23 @@ async function requireManagerEligible(c: AppContext, { user, org, orgRole }: Wat
 async function requireBuildEditor(c: AppContext): Promise<WatchAccess> {
   const access = await requireWatchlist(c);
   if (access.org) requireActiveOrg(access.org);
-  const capability: Capability = access.org ? 'org_collaborator' : 'watchlist_member';
+  const capability: Capability = access.orgRole ? 'org_collaborator' : 'watchlist_member';
   await requireEligible(c, access.user, capability);
   await accountRateLimit(c, 'watch-build', access.user.id, 300);
   return access;
 }
 
-function requirePersonal(list: WatchlistRow): void {
-  if (list.org_id !== null) {
-    throw new ApiError(409, 'org_watchlist', "An organization's watchlist is shared with its members already");
-  }
-}
+/**
+ * SQL: whether an invite `i` can still admit people. An organization's invite also ends with the
+ * rights of the manager who made it, as API tokens do.
+ */
+const inviterCanManage = `EXISTS (SELECT 1 FROM watchlists w WHERE w.id = i.watchlist_id AND (w.org_id IS NULL OR EXISTS (
+  SELECT 1 FROM org_members o JOIN users u ON u.id = o.user_id
+  WHERE o.org_id = w.org_id AND o.user_id = i.created_by_user_id AND o.role IN ('owner', 'admin') AND u.suspended_at IS NULL)))`;
+
+/** SQL: `m` of `watchlist_members` counts. Whoever belongs to the organization has access through it. */
+const isInvitedEditor = `NOT EXISTS (SELECT 1 FROM watchlists w JOIN org_members o ON o.org_id = w.org_id
+  WHERE w.id = m.watchlist_id AND o.user_id = m.user_id)`;
 
 // ---------------------------------------------------------------------------
 // Output
@@ -318,12 +348,14 @@ async function buildsJson(db: D1Database, rows: WatchlistBuildRow[]) {
 const targetName = (list: WatchlistRow): LocalizedText | null =>
   list.status_reason === 'target_hidden' ? null : (JSON.parse(list.target_name_json) as LocalizedText);
 
-const listJson = (list: WatchlistRow, role: WatchRole) => ({
+const listJson = (list: WatchlistRow, role: WatchRole, guest: boolean) => ({
   id: list.id,
   name: list.name,
   kind: list.org_id === null ? ('personal' as const) : ('org' as const),
   role,
   canManage: role !== 'editor',
+  /** Invited to this list of an organization without being one of its members. */
+  isGuest: guest,
   notifyMode: list.notify_mode,
   notifyOnTeamFix: list.notify_on_team_fix === 1,
   status: list.status,
@@ -347,6 +379,8 @@ async function targetJson(c: AppContext, list: WatchlistRow, target: WatchTarget
     versionLabel: target.available ? target.label : null,
     checkedVersionKey: checkedKey,
     checkedVersionLabel: await versionLabel(c.env.DB, list.target_type, checkedKey),
+    /** The site does not list the ruleset: only people with its link know it. */
+    isUnlisted: target.available && target.owner !== null && !target.owner.isListed,
   };
 }
 
@@ -401,38 +435,38 @@ const summaryOf = (rows: WatchlistBuildRow[]) => {
   return { totalBuilds: rows.length, validBuilds: count('valid'), invalidBuilds: count('invalid'), uncheckedBuilds: count('unchecked') };
 };
 
-async function membersOf(db: D1Database, { list }: WatchAccess) {
-  const { results } = await (list.org_id === null
-    ? db
-        .prepare(
-          `SELECT u.*, 'owner' AS member_role, w.created_at AS joined_at FROM watchlists w
-           JOIN users u ON u.id = w.owner_user_id WHERE w.id = ?1
-           UNION ALL
-           SELECT u.*, 'editor', m.joined_at FROM watchlist_members m
-           JOIN users u ON u.id = m.user_id WHERE m.watchlist_id = ?1
-           ORDER BY joined_at`,
-        )
-        .bind(list.id)
-    : db
-        .prepare(
-          `SELECT u.*, CASE m.role WHEN 'editor' THEN 'editor' ELSE 'manager' END AS member_role, m.joined_at
-           FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = ?1 ORDER BY m.joined_at`,
-        )
-        .bind(list.org_id)
-  ).all<UserRow & { member_role: WatchRole; joined_at: number }>();
+/** The owner or the organization's members, and the invited editors. A guest sees only the latter. */
+async function membersOf(db: D1Database, access: WatchAccess) {
+  const { results } = await db
+    .prepare(
+      `SELECT u.*, 'owner' AS member_role, 0 AS is_guest, w.created_at AS joined_at FROM watchlists w
+       JOIN users u ON u.id = w.owner_user_id WHERE w.id = ?1
+       UNION ALL
+       SELECT u.*, CASE o.role WHEN 'editor' THEN 'editor' ELSE 'manager' END, 0, o.joined_at FROM watchlists w
+       JOIN org_members o ON o.org_id = w.org_id JOIN users u ON u.id = o.user_id WHERE w.id = ?1 AND ?2 = 0
+       UNION ALL
+       SELECT u.*, 'editor', w.org_id IS NOT NULL, m.joined_at FROM watchlist_members m
+       JOIN watchlists w ON w.id = m.watchlist_id JOIN users u ON u.id = m.user_id
+       WHERE m.watchlist_id = ?1 AND ${isInvitedEditor}
+       ORDER BY joined_at`,
+    )
+    .bind(access.list.id, Number(isGuest(access)))
+    .all<UserRow & { member_role: WatchRole; is_guest: number; joined_at: number }>();
   return results
     .sort((a, b) => Number(a.member_role === 'editor') - Number(b.member_role === 'editor'))
-    .map((row) => ({ ...personJson(row), role: row.member_role, joinedAt: row.joined_at }));
+    .map((row) => ({ ...personJson(row), role: row.member_role, isGuest: row.is_guest === 1, joinedAt: row.joined_at }));
 }
 
 async function detailsJson(c: AppContext, access: WatchAccess) {
   const db = c.env.DB;
   const now = c.var.deps.now();
   const { role } = access;
+  const guest = isGuest(access);
   // Read again: the request may have changed it.
   const list = (await findList(db, access.list.id)) ?? access.list;
-  const [builds, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
+  const [builds, gallery, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
     listBuilds(db, list.id),
+    galleryJson(db, list),
     findTarget(c, list),
     membersOf(db, access),
     db
@@ -461,16 +495,25 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
   const canManage = role !== 'editor';
   return {
     watchlist: {
-      ...listJson(list, role),
-      org: access.org && { id: access.org.id, slug: access.org.slug, name: access.org.name },
+      ...listJson(list, role, guest),
+      org: access.org && {
+        id: access.org.id,
+        slug: access.org.slug,
+        name: access.org.name,
+        isSuspended: access.org.suspended_at !== null,
+      },
+      /** Without `verified`, the organization cannot publish a gallery. For those who could. */
+      representativeStatus: canManage && access.org ? representativeJson(access.org, now).status : null,
       ...summaryOf(builds),
     },
     target: await targetJson(c, list, target),
     limits: limitsOf(list),
     builds: await buildsJson(db, builds),
+    gallery,
     members,
-    webhooks: webhooks.results.map(webhookJson),
-    deliveries: deliveries.results.map(deliveryJson),
+    // Where an organization sends its notifications is not for people outside of it.
+    webhooks: guest ? [] : webhooks.results.map(webhookJson),
+    deliveries: guest ? [] : deliveries.results.map(deliveryJson),
     // Credentials are the business of those who can revoke them.
     tokens: canManage ? tokens.results.map(tokenJson) : [],
     invites: canManage ? invites.results.map(inviteJson) : [],
@@ -549,7 +592,7 @@ const inputOf = (row: WatchlistBuildRow): BuildInput => ({
 async function notification(
   c: AppContext,
   list: WatchlistRow,
-  type: 'team_fix' | 'test',
+  type: 'team_fix' | 'gallery_sheets_removed' | 'test',
   extra: Partial<WatchNotification> = {},
 ): Promise<WatchNotification> {
   const target = await targetJson(c, list, await findTarget(c, list));
@@ -578,6 +621,19 @@ async function notification(
   };
 }
 
+/**
+ * Tells the webhooks which sheets left the gallery with their builds, whatever the notification setting:
+ * a sync may delete builds without anybody looking. Never fails the request, whose deletions are done.
+ */
+async function notifyEndedSheets(c: AppContext, list: WatchlistRow, removedSheets: EndedSheet[]): Promise<void> {
+  if (removedSheets.length === 0) return;
+  const send = async () => notify(c, await notification(c, list, 'gallery_sheets_removed', { removedSheets }), publicOrigin(c));
+  await inBackground(
+    c,
+    send().catch((error: unknown) => console.error('Build Watch gallery notification failed', list.id, error)),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Watchlists
 // ---------------------------------------------------------------------------
@@ -586,7 +642,7 @@ const listRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
     const user = await requireUser(c);
     const { results } = await c.env.DB.prepare(
-      `SELECT w.*, o.slug AS org_slug, o.name AS org_name, m.role AS org_role,
+      `SELECT w.*, o.slug AS org_slug, o.name AS org_name, o.suspended_at AS org_suspended_at, m.role AS org_role,
               r.slug AS ruleset_slug, ro.slug AS ruleset_org_slug, v.version_tag,
               (SELECT COUNT(*) FROM watchlist_builds b WHERE b.watchlist_id = w.id) AS total,
               (SELECT COUNT(*) FROM watchlist_builds b WHERE b.watchlist_id = w.id AND b.last_status = 'invalid') AS invalid
@@ -605,6 +661,7 @@ const listRoutes = new Hono<AppEnv>()
         WatchlistRow & {
           org_slug: string | null;
           org_name: string | null;
+          org_suspended_at: number | null;
           org_role: OrgRole | null;
           ruleset_slug: string | null;
           ruleset_org_slug: string | null;
@@ -620,8 +677,11 @@ const listRoutes = new Hono<AppEnv>()
             row.owner_user_id === user.id ? 'owner' : row.org_role && ORG_MANAGERS.includes(row.org_role) ? 'manager' : 'editor';
           const available = row.status === 'active';
           return {
-            ...listJson(row, role),
-            org: row.org_id === null ? null : { id: row.org_id, slug: row.org_slug!, name: row.org_name! },
+            ...listJson(row, role, row.org_id !== null && row.org_role === null),
+            org:
+              row.org_id === null
+                ? null
+                : { id: row.org_id, slug: row.org_slug!, name: row.org_name!, isSuspended: row.org_suspended_at !== null },
             target: {
               type: row.target_type,
               id: row.ruleset_id ?? row.ephemeral_ruleset_id,
@@ -817,9 +877,10 @@ const listRoutes = new Hono<AppEnv>()
         : (await readJson(c, deleteBuildSchema)).expectedRevision;
     const row = await requireBuild(c.env.DB, list.id, c.req.param('buildId'));
     await requireRevision(c, row, expectedRevision);
-    const { deleted } = await writeBuilds(c, list, { deletes: [row] }, { userId: user.id });
+    const { deleted, endedSheets } = await writeBuilds(c, list, { deletes: [row] }, { userId: user.id });
     if (deleted === 0) throw await changedMeanwhile(c, row);
-    return c.json({ ok: true });
+    await notifyEndedSheets(c, list, endedSheets);
+    return c.json({ ok: true, endedSheets: endedSheets.length });
   })
 
   /** Also of a deleted build. */
@@ -848,14 +909,39 @@ const listRoutes = new Hono<AppEnv>()
     });
   })
 
+  // --- Gallery -----------------------------------------------------------------
+
+  /** What visitors would get if this were published now. */
+  .post('/:id/gallery/preview', async (c) => {
+    const { list, user } = await requireManager(c);
+    const input = await readJson(c, galleryContentSchema);
+    await accountRateLimit(c, 'watch-gallery-preview', user.id, 240);
+    return c.json(await previewGallery(c, list, input));
+  })
+
+  /** Publishes the reviewed revisions, and withdraws the sheets that are left out. */
+  .put('/:id/gallery', async (c) => {
+    const access = await requireManagerWrite(c);
+    // Visitors see that the organization was reviewed, and its links. Somebody has to answer for that.
+    if (access.org) requireOrgRepresentative(access.org, c.var.deps.now());
+    const input = await readJson(c, publishGallerySchema);
+    await accountRateLimit(c, 'watch-gallery', access.user.id, 60);
+    await publishGallery(c, access.list, input, access.user);
+    return c.json(await detailsJson(c, access));
+  })
+
+  .delete('/:id/gallery', async (c) => {
+    const access = await requireManager(c);
+    await withdrawGallery(c, access.list.id, access.user);
+    return c.json(await detailsJson(c, access));
+  })
+
   // --- Team --------------------------------------------------------------------
 
+  /** Invites editors to this one watchlist. In an organization they do not become members of it. */
   .post('/:id/invites', async (c) => {
-    const access = await requireManager(c);
-    const { list, user } = access;
-    requirePersonal(list);
-    await requireManagerEligible(c, access);
-    const input = await readJson(c, inviteSchema);
+    const { list, user } = await requireManagerWrite(c);
+    const input = await readJson(c, inviteSchema(limitsOf(list).editors));
     await accountRateLimit(c, 'watch-invite', user.id, 30);
     const now = c.var.deps.now();
     const inviteToken = randomToken();
@@ -893,23 +979,30 @@ const listRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
-  /** The owner removes a teammate, or a teammate leaves. */
+  /** The owner or an organization's manager removes an invited editor, or the editor leaves. */
   .delete('/:id/members/:userId', async (c) => {
     const { list, user, role } = await requireWatchlist(c);
-    requirePersonal(list);
     const userId = c.req.param('userId');
-    if (role !== 'owner' && userId !== user.id) {
-      throw new ApiError(403, 'forbidden', 'Only the owner can remove other members');
+    if (role === 'editor' && userId !== user.id) {
+      throw new ApiError(403, 'forbidden', 'Only the owner or an organization manager can remove other members');
+    }
+    if (list.org_id !== null && (await membershipRole(c.env.DB, list.org_id, userId))) {
+      throw new ApiError(409, 'org_watchlist', 'Members of the organization are managed in the organization, not in its watchlists');
     }
     if (userId === list.owner_user_id) {
       throw new ApiError(403, 'cannot_remove_owner', 'The owner cannot leave; delete the watchlist instead');
     }
-    const removed = await c.env.DB.prepare(
-      'DELETE FROM watchlist_members WHERE watchlist_id = ? AND user_id = ? RETURNING user_id',
-    )
-      .bind(list.id, userId)
-      .first();
-    if (!removed) throw notFound('Member');
+    const [, removed] = await c.env.DB.batch([
+      // Whoever an organization removes may still have a link with free seats: end the open ones.
+      c.env.DB.prepare(
+        `UPDATE watchlist_invites SET revoked_at = ?3 WHERE watchlist_id = ?1 AND revoked_at IS NULL AND ?4 = 1
+           AND EXISTS (SELECT 1 FROM watchlist_members WHERE watchlist_id = ?1 AND user_id = ?2)`,
+      ).bind(list.id, userId, c.var.deps.now(), Number(list.org_id !== null && userId !== user.id)),
+      c.env.DB.prepare(
+        'DELETE FROM watchlist_members WHERE watchlist_id = ? AND user_id = ? RETURNING user_id',
+      ).bind(list.id, userId),
+    ]);
+    if (removed!.results.length === 0) throw notFound('Member');
     await audit(c, user, userId === user.id ? 'watchlist.member.leave' : 'watchlist.member.remove', list.id, { userId }).run();
     return c.json({ ok: true });
   })
@@ -1075,41 +1168,27 @@ const listRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   });
 
-const inviteRoutes = new Hono<AppEnv>()
-  // What the invite is to, for the person to decide before logging in. The link is the secret, and
-  // it shows no more than the name of the list and who invited.
-  .get('/:token', rateLimit('watch-invite', 30), async (c) => {
-    const user = await currentUser(c);
-    const db = c.env.DB;
-    const invite = await db
-      .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
-      .bind(await sha256Hex(c.req.param('token')))
-      .first<WatchlistInviteRow>();
-    const list = invite && (await findList(db, invite.watchlist_id));
-    if (!invite || !list) throw notFound('Invite');
-    if (user && (await watchAccess(c, list, user))) {
-      throw new ApiError(409, 'already_member', 'You already have access to this watchlist', { watchlistId: list.id });
-    }
-    if (invite.revoked_at !== null || invite.expires_at <= c.var.deps.now() || invite.use_count >= invite.max_uses) {
-      throw new ApiError(410, 'invite_unavailable', 'This invite is no longer usable');
-    }
-    const inviter = await db
-      .prepare('SELECT id, discord_id, discord_username, discord_display_name, discord_avatar FROM users WHERE id = ?')
-      .bind(invite.created_by_user_id)
-      .first<PersonRow>();
-    return c.json({
-      watchlist: { name: list.name },
-      invitedBy: inviter ? personJson(inviter) : null,
-      expiresAt: invite.expires_at,
-    });
-  })
-  .post('/:token/accept', rateLimit('watch-accept', 30), async (c) => {
+/**
+ * Leads those who manage a gallery from its public page to the watchlist. The public answer never names
+ * the watchlist. Everybody else gets the same `null`, whether or not the gallery exists.
+ */
+const galleryRoutes = new Hono<AppEnv>().get('/:galleryId', async (c) => {
   const user = await requireUser(c);
+  const list = await findGalleryWatchlist(c.env.DB, c.req.param('galleryId'));
+  const access = list && (await watchAccess(c, list, user));
+  return c.json({ watchlistId: access && access.role !== 'editor' ? access.list.id : null });
+});
+
+const inviterStillManages = async (db: D1Database, inviteId: string): Promise<boolean> =>
+  (await db.prepare(`SELECT 1 FROM watchlist_invites i WHERE i.id = ? AND ${inviterCanManage}`).bind(inviteId).first()) !== null;
+
+/** Makes `user` an editor of the invite's watchlist. */
+export async function acceptWatchInvite(c: AppContext, user: UserRow, token: string) {
   const db = c.env.DB;
   const now = c.var.deps.now();
   const invite = await db
     .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
-    .bind(await sha256Hex(c.req.param('token')))
+    .bind(await sha256Hex(token))
     .first<WatchlistInviteRow>();
   const list = invite && (await findList(db, invite.watchlist_id));
   if (!invite || !list) throw notFound('Invite');
@@ -1117,13 +1196,18 @@ const inviteRoutes = new Hono<AppEnv>()
     watchlistId: list.id,
   });
   if (await watchAccess(c, list, user)) throw alreadyMember;
+  if (list.org_id !== null) {
+    const org = await db.prepare('SELECT * FROM organizations WHERE id = ?').bind(list.org_id).first<OrgRow>();
+    if (!org) throw notFound('Invite');
+    requireActiveOrg(org);
+  }
   await requireEligible(c, user, 'watchlist_member');
 
   // The owner is a member too, but has no row. The use is counted only for the row added here, so a
   // single-use invite cannot admit two people, and a full team does not use invites up.
-  const maxEditors = WATCH_LIMITS.personal.members - 1;
-  const editors = '(SELECT COUNT(*) FROM watchlist_members m WHERE m.watchlist_id = i.watchlist_id)';
-  const usable = 'i.id = ?1 AND i.revoked_at IS NULL AND i.expires_at > ?2 AND i.use_count < i.max_uses';
+  const maxEditors = limitsOf(list).editors;
+  const editors = `(SELECT COUNT(*) FROM watchlist_members m WHERE m.watchlist_id = i.watchlist_id AND ${isInvitedEditor})`;
+  const usable = `i.id = ?1 AND i.revoked_at IS NULL AND i.expires_at > ?2 AND i.use_count < i.max_uses AND ${inviterCanManage}`;
   let joined: boolean;
   try {
     const [member] = await db.batch([
@@ -1148,21 +1232,67 @@ const inviteRoutes = new Hono<AppEnv>()
     throw alreadyMember;
   }
   if (!joined) {
+    if (!(await inviterStillManages(db, invite.id))) {
+      throw new ApiError(410, 'invite_unavailable', 'The person who created this invite can no longer manage the watchlist');
+    }
     const current = await db
       .prepare('SELECT * FROM watchlist_invites WHERE id = ?')
       .bind(invite.id)
       .first<WatchlistInviteRow>();
     if (current && current.revoked_at === null && current.expires_at > now && current.use_count < current.max_uses) {
-      throw new ApiError(409, 'member_limit_exceeded', `A watchlist can have at most ${maxEditors + 1} members`, {
-        max: maxEditors + 1,
-      });
+      const max = limitsOf(list).members ?? maxEditors;
+      const who = list.org_id === null ? 'members' : 'invited editors';
+      throw new ApiError(409, 'member_limit_exceeded', `This watchlist can have at most ${max} ${who}`, { max });
     }
     const reason = !current || current.revoked_at !== null ? 'revoked' : current.expires_at <= now ? 'expired' : 'used up';
     throw new ApiError(410, 'invite_unavailable', `This invite is ${reason}`);
   }
   await audit(c, user, 'watchlist.invite.accept', list.id, { inviteId: invite.id }).run();
-  return c.json({ watchlist: listJson(list, 'editor') });
-});
+  return { watchlist: listJson(list, 'editor', list.org_id !== null) };
+}
+
+const inviteRoutes = new Hono<AppEnv>()
+  // What the invite is to, for the person to decide before logging in. The link is the secret, and
+  // it shows no more than the name of the list, whose it is if an organization's, and who invited.
+  .get('/:token', rateLimit('watch-invite', 30), async (c) => {
+    const user = await currentUser(c);
+    const db = c.env.DB;
+    const invite = await db
+      .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
+      .bind(await sha256Hex(c.req.param('token')))
+      .first<WatchlistInviteRow>();
+    const list = invite && (await findList(db, invite.watchlist_id));
+    if (!invite || !list) throw notFound('Invite');
+    if (user && (await watchAccess(c, list, user))) {
+      throw new ApiError(409, 'already_member', 'You already have access to this watchlist', { watchlistId: list.id });
+    }
+    const org =
+      list.org_id === null
+        ? null
+        : await db.prepare('SELECT * FROM organizations WHERE id = ?').bind(list.org_id).first<OrgRow>();
+    if (
+      invite.revoked_at !== null ||
+      invite.expires_at <= c.var.deps.now() ||
+      invite.use_count >= invite.max_uses ||
+      !(await inviterStillManages(db, invite.id))
+    ) {
+      throw new ApiError(410, 'invite_unavailable', 'This invite is no longer usable');
+    }
+    if (org) requireActiveOrg(org);
+    const inviter = await db
+      .prepare('SELECT id, discord_id, discord_username, discord_display_name, discord_avatar FROM users WHERE id = ?')
+      .bind(invite.created_by_user_id)
+      .first<PersonRow>();
+    return c.json({
+      watchlist: { name: list.name },
+      ...(org && { org: { name: org.name } }),
+      invitedBy: inviter ? personJson(inviter) : null,
+      expiresAt: invite.expires_at,
+    });
+  })
+  .post('/:token/accept', rateLimit('watch-accept', 30), async (c) =>
+    c.json(await acceptWatchInvite(c, await requireUser(c), c.req.param('token'))),
+  );
 
 // ---------------------------------------------------------------------------
 // The API for external services
@@ -1246,6 +1376,23 @@ type SyncItem = z.output<typeof syncSchema>['builds'][number];
  * written, so syncing often adds no history and never hides a change from the notifications.
  */
 async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], mode: 'replace' | 'upsert', actor: BuildActor) {
+  const ended: EndedSheet[] = [];
+  try {
+    return await applySync(c, list, items, mode, actor, ended);
+  } finally {
+    // Also if a later attempt fails: what an earlier one deleted stays deleted.
+    await notifyEndedSheets(c, list, ended);
+  }
+}
+
+async function applySync(
+  c: AppContext,
+  list: WatchlistRow,
+  items: SyncItem[],
+  mode: 'replace' | 'upsert',
+  actor: BuildActor,
+  ended: EndedSheet[],
+) {
   const total = { created: 0, updated: 0, deleted: 0 };
   for (let attempt = 1; ; attempt += 1) {
     const rows = (await listBuilds(c.env.DB, list.id)).filter((row) => row.external_id !== null);
@@ -1276,6 +1423,7 @@ async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], 
       total.created += result.created.length;
       total.updated += result.updated.length;
       total.deleted += result.deleted;
+      ended.push(...result.endedSheets);
       if (result.conflicts === 0) break;
     } catch (error) {
       // Another request added the same external ID first: update it instead.
@@ -1302,7 +1450,8 @@ async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], 
       console.error('Build Watch check after a sync failed', list.id, error),
     );
   }
-  return total;
+  /** `endedSheets`: published sheets that left the gallery with the deleted builds. */
+  return { ...total, endedSheets: ended.length };
 }
 
 const apiRoutes = new Hono<AppEnv>()
@@ -1339,8 +1488,11 @@ const apiRoutes = new Hono<AppEnv>()
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       const row = await findExternal(c.env.DB, list.id, externalIdParam(c));
       if (!row) throw notFound('Build');
-      const { deleted } = await writeBuilds(c, list, { deletes: [row] }, { label: token.name });
-      if (deleted > 0) return c.json({ ok: true });
+      const { deleted, endedSheets } = await writeBuilds(c, list, { deletes: [row] }, { label: token.name });
+      if (deleted > 0) {
+        await notifyEndedSheets(c, list, endedSheets);
+        return c.json({ ok: true, endedSheets: endedSheets.length });
+      }
     }
     throw buildChanged();
   });
@@ -1360,5 +1512,6 @@ const findExternal = (db: D1Database, listId: string, externalId: string) =>
 /** Mounted at `/api/watch`. */
 export const watchRoutes = new Hono<AppEnv>()
   .route('/lists', listRoutes)
+  .route('/galleries', galleryRoutes)
   .route('/invites', inviteRoutes)
   .route('/v1', apiRoutes);

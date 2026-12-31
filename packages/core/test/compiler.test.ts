@@ -445,7 +445,8 @@ describe('hotfix overlay', () => {
     });
     expect(nurse.rules.killer_perks.provenance!.eruption).toMatchObject(ban);
     expect(nurse.rules.survivor_items.banned).toEqual(['flashlight']);
-    expect(nurse.rules.survivor_item_addons.banned).toEqual(['bandages']);
+    // With the only flashlight banned, its add-ons are of no use.
+    expect(nurse.rules.survivor_item_addons.banned).toEqual(['bandages', 'battery', 'broken_bulb']);
     expect(nurse.rules.killer_power_addons.banned).toEqual(['plaid_flannel']);
     expect(nurse.rules.survivor_offerings.banned).toEqual(['sacrificial_ward']);
     expect(nurse.rules.killer_offerings.banned).toEqual(['sacrificial_ward']);
@@ -490,6 +491,112 @@ describe('review warnings', () => {
         'killers/the_nurse.yaml': 'survivor:\n  perks:\n    whitelist: [lithe, bond]\n',
       }),
     ).toMatchObject([{ code: 'whitelist_entry_banned', file: 'killers/the_nurse.yaml', message: expect.stringContaining('the_nurse') }]);
+  });
+
+  describe('about lists that narrow each other', () => {
+    const TIERS =
+      'groups: [{ slug: tier-1 }, { slug: tier-2 }]\nassignments:\n  tier-1: [the_nurse]\n  tier-2: [the_wraith]\n';
+    const tiers = (extra: Record<string, string> = {}) => ({
+      'pool.yaml': `disabled_killers: [${Object.keys(catalog.killers).filter((slug) => slug !== 'the_nurse' && slug !== 'the_wraith').join(', ')}]\n`,
+      'groups/assignment.yaml': TIERS,
+      'general.yaml': 'survivor:\n  perks:\n    whitelist: [bond, adrenaline, lithe]\n',
+      'groups/tier-1.yaml': 'survivor:\n  perks:\n    whitelist: [bond, adrenaline]\n',
+      'groups/tier-2.yaml': 'survivor:\n  perks:\n    whitelist: [bond]\n',
+      ...extra,
+    });
+    const found = (files: Record<string, string>, hotfix?: { bannedSurvivorPerks: string[] }) =>
+      compileRuleset(workspace(files), { catalog, hotfix }).diagnostics;
+
+    it('warns only about an entry that is banned for every killer, and sums up the others', () => {
+      expect(found(tiers())).toMatchObject([
+        { severity: 'warning', code: 'whitelist_entry_banned', line: 3, affected: { entities: ['lithe'], killers: ['the_nurse', 'the_wraith'] } },
+        {
+          severity: 'info',
+          code: 'whitelist_narrowed',
+          file: 'general.yaml',
+          line: 3,
+          affected: { entities: ['adrenaline'], killers: ['the_wraith'], blockedBy: ['groups/tier-2.yaml survivor.perks.whitelist'] },
+        },
+      ]);
+    });
+
+    it('gives one note per list, however long it is', () => {
+      const perks = ['bond', 'adrenaline', 'lithe', 'alert', 'kindred', 'streetwise', 'unbreakable'];
+      const notes = found(
+        tiers({
+          'general.yaml': `survivor:\n  perks:\n    whitelist: [${perks.join(', ')}]\n`,
+          'groups/tier-1.yaml': 'notes: Nothing banned\n',
+        }),
+      );
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toMatchObject({ code: 'whitelist_narrowed', message: expect.stringMatching(/6 entries .* and 1 more\.$/) });
+      expect(notes[0]!.affected!.entities).toHaveLength(6);
+    });
+
+    it('does not count killers nobody may play, or a hotfix', () => {
+      const disabled = found(tiers({ 'killers/the_nurse.yaml': 'disabled: true\n' }));
+      expect(disabled.filter(({ code }) => code === 'whitelist_entry_banned').map(({ affected }) => affected!.entities)).toEqual([['adrenaline'], ['lithe']]);
+      expect(found(tiers(), { bannedSurvivorPerks: ['bond', 'adrenaline'] })).toEqual(found(tiers()));
+    });
+
+    it('notes a ban that a broader file already makes', () => {
+      const wraith = (blacklist: string) => ({ 'killers/the_wraith.yaml': `survivor:\n  perks:\n    blacklist: [${blacklist}]\n` });
+      const redundant = (files: Record<string, string>) => found(files).filter(({ code }) => code === 'redundant_ban');
+      expect(redundant(tiers(wraith('bond, adrenaline')))).toMatchObject([
+        {
+          severity: 'info',
+          file: 'killers/the_wraith.yaml',
+          line: 3,
+          column: 23,
+          message: '"adrenaline" is already banned for the_wraith by groups/tier-2.yaml survivor.perks.whitelist. This entry has no effect.',
+        },
+      ]);
+    });
+
+    it('keeps quiet while a ban still decides something', () => {
+      const redundant = (files: Record<string, string>) => found(files).filter(({ code }) => code === 'redundant_ban');
+      const ban = 'survivor:\n  perks:\n    blacklist: [lithe]\n';
+      // The General ban exempts one of the two killers of the group.
+      expect(
+        redundant({
+          'groups/assignment.yaml': 'groups: [{ slug: a }, { slug: b }]\nassignments:\n  a: [the_nurse, the_wraith]\n  b: [the_nurse, the_wraith]\n',
+          'general.yaml': 'survivor:\n  perks:\n    blacklist: [{ slug: lithe, except: [{ killer: the_nurse }] }]\n',
+          'groups/a.yaml': ban,
+        }),
+      ).toEqual([]);
+      // Neither of two groups is broader than the other.
+      expect(
+        redundant({
+          'groups/assignment.yaml': 'groups: [{ slug: a }, { slug: b }]\nassignments:\n  a: [the_nurse]\n  b: [the_nurse]\n',
+          'groups/a.yaml': ban,
+          'groups/b.yaml': ban,
+        }),
+      ).toEqual([]);
+    });
+
+    it('says how many findings it leaves out, without notes crowding out warnings', () => {
+      const killers = ['the_nurse', 'the_wraith'];
+      const perks = Object.values(catalog.perks).filter(({ role }) => role === 'survivor').map(({ slug }) => slug);
+      const padded = {
+        ...catalog,
+        perks: {
+          ...catalog.perks,
+          ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`extra_${i}`, { ...catalog.perks.bond!, slug: `extra_${i}`, names: { en: `Extra ${i}` } }])),
+        },
+      };
+      const extra = Array.from({ length: 120 }, (_, i) => `extra_${i}`).join(', ');
+      const { diagnostics } = compileRuleset(
+        workspace({
+          'general.yaml': `survivor:\n  perks:\n    blacklist: [${extra}]\n`,
+          [`killers/${killers[0]}.yaml`]: `survivor:\n  perks:\n    blacklist: [${extra}]\n`,
+          [`killers/${killers[1]}.yaml`]: `survivor:\n  perks:\n    whitelist: [${perks[0]}, extra_0]\n`,
+        }),
+        { catalog: padded },
+      );
+      expect(diagnostics[0]).toMatchObject({ severity: 'warning', code: 'whitelist_entry_banned' });
+      expect(diagnostics.filter(({ code }) => code === 'redundant_ban')).toHaveLength(100);
+      expect(diagnostics.at(-1)).toMatchObject({ severity: 'info', code: 'diagnostics_truncated', message: expect.stringContaining('20 more notes') });
+    });
   });
 
   it('reports exceptions that never apply', () => {

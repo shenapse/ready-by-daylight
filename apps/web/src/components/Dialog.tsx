@@ -1,5 +1,6 @@
 import React, { useCallback, useId, useRef } from 'react';
 import { useDialog } from '../lib/useDialog';
+import { useKeepFocus } from '../lib/useKeepFocus';
 
 /** A modal dialog whose buttons stay in view while its content scrolls. */
 export function Dialog({
@@ -29,6 +30,7 @@ export function Dialog({
   latest.current = onClose;
   const close = useCallback(() => latest.current(), []);
   useDialog(panel, true, close, initialFocus);
+  useKeepFocus(panel);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs sm:p-4" onClick={keepOpen ? undefined : close}>
       <div

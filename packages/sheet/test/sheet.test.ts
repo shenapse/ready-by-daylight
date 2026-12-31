@@ -1,4 +1,4 @@
-import { validateBuild } from '@rbd/core';
+import { runtimeEnvironment, validateBuild } from '@rbd/core';
 import { zlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,7 +9,10 @@ import {
   PngCodecError,
   SHEET_METADATA_KEYWORD,
   SHEET_DISPLAY_RANGES,
+  SERVICE_HOST,
   SHEET_WIDTH,
+  SLOT_GAP_RATIOS,
+  SLOT_SIZE_RATIOS,
   type SlotVisualLayout,
   buildSlotMonogram,
   computeBuildSheetLayout,
@@ -80,7 +83,7 @@ class MockCanvas2DContext implements Canvas2DContextLike {
   readonly texts: RecordedTextDraw[] = [];
   readonly scales: Array<[number, number]> = [];
   readonly rotations: number[] = [];
-  readonly drawnImages: Array<{ dx: number; dy: number; dw: number; dh: number }> = [];
+  readonly drawnImages: Array<{ image: unknown; dx: number; dy: number; dw: number; dh: number }> = [];
   private readonly stack: Array<{
     fillStyle: string | object;
     strokeStyle: string | object;
@@ -163,8 +166,8 @@ class MockCanvas2DContext implements Canvas2DContextLike {
     return { width };
   }
 
-  drawImage(_image: unknown, dx: number, dy: number, dw: number, dh: number): void {
-    this.drawnImages.push({ dx, dy, dw, dh });
+  drawImage(image: unknown, dx: number, dy: number, dw: number, dh: number): void {
+    this.drawnImages.push({ image, dx, dy, dw, dh });
   }
 
   allTextJoined(): string {
@@ -230,20 +233,14 @@ const SOLO_SURVIVOR_PAYLOAD: BuildSheetMetadataPayload = {
   },
 };
 
-const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
+const SURVIVOR_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
   schemaVersion: 1,
   createdAt: '2026-12-19T16:45:00.000Z',
   locale: 'ja',
-  title: '決勝戦マッチA — トラッパー編成',
+  title: '決勝戦マッチA — トラッパー対策',
   build: {
-    mode: 'full_squad',
-    killer: {
-      killerSlug: 'the_trapper',
-      perks: ['hex_ruin', 'barbecue_and_chili', 'agitation', 'sloppy_butcher'],
-      addons: ['trapper_bag', 'honing_stone'],
-      offering: 'survivor_pudding',
-      playerLabel: '鬼プレイヤー',
-    },
+    mode: 'survivor_squad',
+    againstKillerSlug: 'the_trapper',
     survivors: [
       {
         perks: ['dead_hard', 'unbreakable', 'deliverance', 'resilience'],
@@ -286,14 +283,14 @@ const FULL_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
     status: 'violations',
     violationCount: 2,
     summaryMessages: [
-      'Hex: Ruin is banned in this ruleset.',
+      'Dead Hard is banned in this ruleset.',
       'Med-Kit team cap exceeded (2 / 1).',
     ],
   },
 };
 
-if (FULL_SQUAD_JA_PAYLOAD.build.mode !== 'full_squad') throw new Error('Expected full_squad fixture');
-const SQUAD_SURVIVORS = FULL_SQUAD_JA_PAYLOAD.build.survivors;
+if (SURVIVOR_SQUAD_JA_PAYLOAD.build.mode !== 'survivor_squad') throw new Error('Expected survivor_squad fixture');
+const SQUAD_SURVIVORS = SURVIVOR_SQUAD_JA_PAYLOAD.build.survivors;
 
 const SURVIVOR_SQUAD_PAYLOAD: BuildSheetMetadataPayload = {
   ...SOLO_SURVIVOR_PAYLOAD,
@@ -309,10 +306,10 @@ describe('PNG iTXt metadata codec', () => {
     expect(crc32(createTextBytes('123456789'))).toBe(0xcbf43926);
   });
 
-  it('round-trips solo_killer, solo_survivor, and Japanese full_squad payloads losslessly', () => {
+  it('round-trips solo_killer, solo_survivor, and Japanese survivor_squad payloads losslessly', () => {
     const basePng = createMinimalValidPng();
 
-    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const embedded = embedBuildMetadataInPng(basePng, payload);
 
       // Every chunk in output PNG must pass strict CRC32 verification
@@ -356,6 +353,8 @@ describe('PNG iTXt metadata codec', () => {
       { mode: 'survivor_squad' },
       { mode: 'survivor_squad', againstKillerSlug: 1, survivors },
       { mode: 'survivor_squad', survivors: [{ perks: 'dead_hard', addons: [] }] },
+      // Both sides in one build
+      { mode: 'full_squad', killer: { killerSlug: 'the_trapper', perks: [], addons: [] }, survivors },
     ]) {
       expect(() => extractBuildMetadataFromPng(embed(build))).toThrow(PngCodecError);
     }
@@ -517,19 +516,72 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
         ...slots.map((slot) => slot.monogram),
         '2026-12-19 14:30 UTC',
         'Drop this PNG onto the site to import & edit',
+        SERVICE_HOST,
         'Ready by Daylight',
       ].sort(),
     );
   });
 
+  it('has the sizes and gaps that it gives to Build Watch and Build Gallery', () => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD]) {
+      // The Killer's shield takes room from the row, so the gaps are whole only with the portrait beside it.
+      const [row] = computeBuildSheetLayout(payload, { showLore: true }).rows;
+      const { perkSlots, dividerX, offeringDividerX, itemSlot, addonSlots, offeringSlot } = row!;
+      // A perk's size is the side of its diamond, which is drawn from tip to tip.
+      const perk = perkSlots[0]!.size * Math.SQRT2;
+      const sizes = SLOT_SIZE_RATIOS;
+      const gaps = SLOT_GAP_RATIOS;
+      const left = ({ centerX, size }: { centerX: number; size: number }) => centerX - size / 2;
+      const right = ({ centerX, size }: { centerX: number; size: number }) => centerX + size / 2;
+      expect(perkSlots[1]!.centerX - perkSlots[0]!.centerX).toBeCloseTo(perk * (1 + gaps.perk));
+      expect(dividerX - perkSlots[3]!.centerX).toBeCloseTo(perk * (0.5 + gaps.group));
+      expect(left(itemSlot ?? addonSlots[0]!) - dividerX).toBeCloseTo(perk * gaps.group);
+      if (itemSlot) {
+        expect(itemSlot.size).toBeCloseTo(perk * sizes.item);
+        expect(left(addonSlots[0]!) - right(itemSlot)).toBeCloseTo(perk * gaps.itemAddon);
+      }
+      expect(addonSlots[0]!.size).toBeCloseTo(perk * (itemSlot ? sizes.addon : sizes.powerAddon));
+      expect(left(addonSlots[1]!) - right(addonSlots[0]!)).toBeCloseTo(perk * (itemSlot ? gaps.addon : gaps.powerAddon));
+      expect(offeringDividerX - right(addonSlots[1]!)).toBeCloseTo(perk * gaps.group);
+      expect(left(offeringSlot) - offeringDividerX).toBeCloseTo(perk * gaps.group);
+      expect(offeringSlot.size).toBeCloseTo(perk * sizes.offering);
+      expect(right(offeringSlot)).toBeLessThan(row!.bounds.x + row!.bounds.width);
+    }
+  });
+
+  it('tells by size and by distance what belongs together', () => {
+    const { item, addon, powerAddon } = SLOT_SIZE_RATIOS;
+    const gaps = SLOT_GAP_RATIOS;
+    // An item leads its add-ons. The add-ons of a power are peers, larger than an item and smaller than a perk.
+    expect(addon).toBeLessThan(item);
+    expect(item).toBeLessThan(powerAddon);
+    expect(powerAddon).toBeLessThan(1);
+    expect(gaps.addon).toBeLessThan(gaps.itemAddon);
+    expect(gaps.powerAddon).toBeLessThanOrEqual(gaps.perk);
+    expect(gaps.powerAddon).toBeGreaterThan(gaps.perk * 0.8);
+  });
+
+  it('keeps the icons of a Killer with a shield in the row, and apart at the largest perks', () => {
+    const [row] = computeBuildSheetLayout(SOLO_KILLER_PAYLOAD, {
+      display: { perkIconScale: SHEET_DISPLAY_RANGES.perkIconScale.max },
+    }).rows;
+    const { characterSlot, perkSlots, offeringSlot, bounds } = row!;
+    const diagonal = perkSlots[0]!.size * Math.SQRT2;
+    expect(perkSlots[0]!.centerX - diagonal / 2).toBeGreaterThan(characterSlot!.centerX + characterSlot!.size / 2);
+    expect(perkSlots[1]!.centerX - perkSlots[0]!.centerX).toBeGreaterThan(diagonal);
+    expect(offeringSlot.centerX + offeringSlot.size / 2).toBeLessThan(bounds.x + bounds.width);
+  });
+
   it('shows a portrait for the Killer only, and the nickname of every player', () => {
-    const ctx = new MockCanvas2DContext();
-    const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD);
-    expect(layout.rows.map((row) => row.characterSlot?.slug)).toEqual([
-      'the_trapper', undefined, undefined, undefined, undefined,
-    ]);
-    const texts = ctx.texts.map(({ text }) => text);
-    expect(texts).toEqual(expect.arrayContaining(['鬼プレイヤー', '選手A', '選手B', '選手C', '選手D']));
+    for (const [payload, portraits, nicknames] of [
+      [SOLO_KILLER_PAYLOAD, ['the_trapper'], ['Kuro']],
+      [SURVIVOR_SQUAD_JA_PAYLOAD, [undefined, undefined, undefined, undefined], ['選手A', '選手B', '選手C', '選手D']],
+    ] as const) {
+      const ctx = new MockCanvas2DContext();
+      const layout = renderBuildSheetToContext(ctx, payload);
+      expect(layout.rows.map((row) => row.characterSlot?.slug)).toEqual(portraits);
+      expect(ctx.texts.map(({ text }) => text)).toEqual(expect.arrayContaining([...nicknames]));
+    }
   });
 
   it.each(['en', 'ja'])('draws no placeholder texts for empty slots or a missing balancing (%s)', (locale) => {
@@ -538,8 +590,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       locale,
       build: { mode: 'survivor_squad', againstKillerSlug: 'the_wraith', survivors: [] },
     }, { display: { showPerkNames: true, showEquipmentNames: true } });
-    // The last two are the footer.
-    expect(texts.slice(0, -2)).toEqual(['Ready by Daylight']);
+    // The last three are the footer.
+    expect(texts.slice(0, -3)).toEqual(['Ready by Daylight']);
   });
 
   it('keeps the balancing name at the top right when there are violations', () => {
@@ -556,22 +608,121 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const layout = renderBuildSheetToContext(ctx, payload, { validation });
 
     const { bounds } = layout.header;
-    const balancing = ctx.texts.find(({ x }) => x === bounds.x + bounds.width)!;
+    const balancing = ctx.texts.find(({ x, y }) => x === bounds.x + bounds.width && y < bounds.y + bounds.height)!;
     expect(balancing.text).toBe('DbD Competitive League / Season 12 Main @ v1.4.2');
     expect(layout.rows.map((row) => row.perkSlots.filter((slot) => slot.hasViolation).length)).toEqual([0, 0, 0, 2]);
-    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(2);
+    // One on each perk, and one before the balancing name.
+    expect(ctx.texts.filter(({ text }) => text === '!')).toHaveLength(3);
     expect(ctx.allTextJoined()).toContain('Hope is equipped twice.');
     expect(layout.footer.violationsBox).toBeDefined();
     expect(computeBuildSheetLayout(SURVIVOR_SQUAD_PAYLOAD).footer.violationsBox).toBeUndefined();
   });
 
-  it('shortens a long title and ruleset name so that they do not overlap the centered service name', () => {
+  it('lists every violation once, however many there are', () => {
+    const messages = ['One.', 'Two.', 'Three.', 'Two.', 'Four.', 'Too many Med-Kits.'];
     const ctx = new MockCanvas2DContext();
+    const layout = renderBuildSheetToContext(ctx, {
+      ...SURVIVOR_SQUAD_PAYLOAD,
+      compliance: { status: 'violations', violationCount: messages.length, summaryMessages: messages },
+    });
+    const { violationMessages, violationsBox } = layout.footer;
+    expect(violationMessages).toEqual(['One.', 'Two.', 'Three.', 'Four.', 'Too many Med-Kits.']);
+    const last = ctx.texts.find(({ text }) => text.includes('Too many Med-Kits.'))!;
+    expect(last.y).toBeLessThan(violationsBox!.y + violationsBox!.height);
+  });
+
+  it('draws the logo as outlines where the canvas has curves, and writes the site address', () => {
+    const fills: unknown[] = [];
+    const ctx = new (class extends MockCanvas2DContext {
+      bezierCurveTo(): void {}
+      override fill(): void {
+        fills.push(this.fillStyle);
+      }
+    })();
+    const layout = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD);
+    const texts = ctx.texts.map(({ text }) => text);
+    expect(texts).not.toContain('Ready by Daylight');
+    expect(texts).toContain(SERVICE_HOST);
+    // "by" is held back in gray.
+    expect(fills).toContain('#94a3b8');
+
+    const { bounds, brand } = layout.header;
+    expect(brand.bounds.x + brand.bounds.width / 2).toBe(bounds.x + bounds.width / 2);
+    expect(brand.wordmark.x + brand.wordmark.width).toBeCloseTo(brand.bounds.x + brand.bounds.width);
+    expect(layout.footer.serviceHost).toBe(SERVICE_HOST);
+  });
+
+  it('gives the header a 64px mark beside the name, centered as one', () => {
+    const { header, rows, lore } = computeBuildSheetLayout(SOLO_KILLER_PAYLOAD, { showLore: true });
+    const { bounds, brand } = header;
+    expect(bounds).toMatchObject({ y: 24, height: 64 });
+    expect(brand.markSize).toBe(64);
+    expect(brand.bounds).toMatchObject({ y: 24, height: 64 });
+    expect(brand.wordmark.x - brand.bounds.x).toBeCloseTo(64 + 16);
+    expect(brand.wordmark.width).toBeCloseTo(291.55);
+    expect(brand.wordmark.y + brand.wordmark.height / 2).toBeCloseTo(56);
+    expect(brand.bounds.x + brand.bounds.width / 2).toBeCloseTo(bounds.x + bounds.width / 2);
+    // The portrait starts just below the header.
+    expect(lore!.clip.y).toBe(bounds.y + bounds.height + 4);
+    expect(rows[0]!.bounds.y).toBeGreaterThanOrEqual(104);
+    expect(computeBuildSheetLayout(SOLO_KILLER_PAYLOAD).rows[0]!.bounds.y).toBe(104);
+  });
+
+  describe('brand images', () => {
+    const logo = { width: 512, height: 512, name: 'logo' } as unknown as CanvasImageSourceLike;
+    const favicon = { width: 512, height: 512, name: 'favicon' } as unknown as CanvasImageSourceLike;
+    /** Has curves, so that the name is drawn as outlines, as in browsers. */
+    class CurvesContext extends MockCanvas2DContext {
+      readonly translations: Array<[number, number]> = [];
+      bezierCurveTo(): void {}
+      override translate(x: number, y: number): void {
+        this.translations.push([x, y]);
+      }
+    }
+
+    it('draws the logo in the header, and the favicon right before the site address', () => {
+      const ctx = new CurvesContext();
+      const { header, footer } = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD, {
+        brandImages: { logo, favicon },
+      });
+      expect(ctx.drawnImages).toHaveLength(2);
+      const [mark, small] = ctx.drawnImages;
+      expect(mark).toMatchObject({ image: logo, dy: 24, dw: 64, dh: 64 });
+      expect(mark!.dx).toBeCloseTo(header.brand.bounds.x);
+      expect(ctx.translations.some(([x]) => Math.abs(x - header.brand.wordmark.x) < 1e-6)).toBe(true);
+
+      expect(small).toMatchObject({ image: favicon, dw: 22, dh: 22 });
+      const host = ctx.texts.find(({ text }) => text === SERVICE_HOST)!;
+      ctx.font = host.font;
+      expect(small!.dx + 22 + 8).toBeCloseTo(host.x - ctx.measureText(SERVICE_HOST).width);
+      expect(small!.dy + 11).toBeCloseTo(host.y);
+      expect(small!.dy).toBeCloseTo(footer.bounds.y);
+      // The import hint, right-aligned, ends before the mark.
+      const hint = ctx.texts.find(({ text }) => text === footer.importHint)!;
+      expect(hint.x).toBeCloseTo(small!.dx - 16);
+    });
+
+    it('centers the name alone, and leaves no gap in the footer, without them', () => {
+      const ctx = new CurvesContext();
+      const { header, footer } = renderBuildSheetToContext(ctx, SOLO_SURVIVOR_PAYLOAD);
+      expect(ctx.drawnImages).toEqual([]);
+      const nameX = header.bounds.x + (header.bounds.width - header.brand.wordmark.width) / 2;
+      expect(ctx.translations.some(([x]) => Math.abs(x - nameX) < 1e-6)).toBe(true);
+      const host = ctx.texts.find(({ text }) => text === SERVICE_HOST)!;
+      const hint = ctx.texts.find(({ text }) => text === footer.importHint)!;
+      ctx.font = host.font;
+      expect(hint.x).toBeCloseTo(host.x - ctx.measureText(SERVICE_HOST).width - 16);
+    });
+  });
+
+  it('shortens a long title and ruleset name so that they do not overlap the centered logo', () => {
+    const ctx = new MockCanvas2DContext();
+    const logo = { width: 512, height: 512 } as unknown as CanvasImageSourceLike;
     renderBuildSheetToContext(ctx, {
       ...SOLO_KILLER_PAYLOAD,
       title: 'Long title '.repeat(20),
       balancing: { rulesetSlug: 'long', rulesetName: 'Very Long Ruleset Name '.repeat(20) },
-    });
+    }, { brandImages: { logo } });
     const widthOf = (entry: (typeof ctx.texts)[number]) => {
       ctx.font = entry.font;
       return ctx.measureText(entry.text).width;
@@ -579,9 +730,56 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     const title = ctx.texts.find(({ text }) => text.startsWith('Long title'))!;
     const balancing = ctx.texts.find(({ text }) => text.startsWith('Very Long'))!;
     const service = ctx.texts.find(({ text }) => text === 'Ready by Daylight')!;
-    expect(service.x).toBe(SHEET_WIDTH / 2);
-    expect(title.x + widthOf(title)).toBeLessThan(service.x - widthOf(service) / 2);
-    expect(service.x + widthOf(service) / 2).toBeLessThan(balancing.x - widthOf(balancing));
+    // The mark sits left of the name, and both are centered together.
+    const brandRight = service.x + widthOf(service);
+    const brandLeft = SHEET_WIDTH - brandRight;
+    expect(service.x - brandLeft).toBeCloseTo(64 + 16);
+    expect(ctx.drawnImages[0]!.dx).toBeCloseTo(brandLeft);
+    expect(title.x + widthOf(title)).toBeLessThan(brandLeft);
+    expect(brandRight).toBeLessThan(balancing.x - widthOf(balancing));
+  });
+
+  it("draws the brand's marks in the header and the footer of every sheet", () => {
+    const image = { width: 512, height: 512 } as unknown as CanvasImageSourceLike;
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
+      const ctx = new MockCanvas2DContext();
+      renderBuildSheetToContext(ctx, payload, { brandImages: { logo: image, favicon: image } });
+      expect(ctx.drawnImages.map(({ dw, dh }) => [dw, dh])).toEqual([[64, 64], [22, 22]]);
+    }
+  });
+
+  it('shows the address of the site on every sheet, and shortens the import hint before it', () => {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
+      const ctx = new MockCanvas2DContext();
+      const layout = renderBuildSheetToContext(ctx, payload);
+      const widthOf = (entry: (typeof ctx.texts)[number]) => {
+        ctx.font = entry.font;
+        return ctx.measureText(entry.text).width;
+      };
+      const host = ctx.texts.find(({ text }) => text === SERVICE_HOST)!;
+      const hint = ctx.texts.find(({ text }) => /Drop this PNG|このPNG/.test(text))!;
+      const { bounds } = layout.footer;
+      expect(host.x).toBe(bounds.x + bounds.width);
+      expect(hint.x).toBeLessThan(host.x - widthOf(host));
+      expect(drawnTexts(payload, { display: { showImportHint: false } })).toContain(SERVICE_HOST);
+    }
+  });
+
+  it('tells a single build of a larger team from a whole team of one', () => {
+    if (SOLO_SURVIVOR_PAYLOAD.build.mode !== 'solo_survivor') throw new Error('Expected solo_survivor fixture');
+    const { survivor } = SOLO_SURVIVOR_PAYLOAD.build;
+    // Without an opponent there is no portrait either.
+    const personal: BuildSheetMetadataPayload = { ...SOLO_SURVIVOR_PAYLOAD, build: { mode: 'solo_survivor', survivor } };
+    const team: BuildSheetMetadataPayload = { ...SOLO_SURVIVOR_PAYLOAD, build: { mode: 'survivor_squad', survivors: [survivor] } };
+    for (const locale of ['en', 'ja']) {
+      const { personalCheck, teamOfOne } = getSheetStrings(locale);
+      expect(drawnTexts({ ...personal, locale })).toContain(personalCheck);
+      expect(drawnTexts({ ...team, locale })).toContain(teamOfOne);
+      expect(drawnTexts({ ...team, locale })).not.toContain(personalCheck);
+    }
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
+      expect(computeBuildSheetLayout(payload).header.checkLabel).toBe('');
+    }
   });
 
   it('shows perk names and equipment names independently', () => {
@@ -593,8 +791,8 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     expect(equipmentOnly).not.toContain('Dead Hard');
     expect(`${perkOnly} ${equipmentOnly}`).not.toMatch(/Dwight|Wraith/);
 
-    const japanese = drawnTexts(FULL_SQUAD_JA_PAYLOAD, { display: { showPerkNames: true } });
-    expect(japanese).toContain('呪術：破滅');
+    const japanese = drawnTexts(SURVIVOR_SQUAD_JA_PAYLOAD, { display: { showPerkNames: true } });
+    expect(japanese).toContain('デッド・ハード');
   });
 
   it.each([
@@ -602,7 +800,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
     [true, false],
     [false, true],
   ])('centers icons without names in their row (perk names: %s, equipment names: %s)', (showPerkNames, showEquipmentNames) => {
-    for (const payload of [SOLO_KILLER_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const { rows } = computeBuildSheetLayout(payload, {
         display: { showPerkNames, showEquipmentNames, showNicknames: false },
       });
@@ -628,11 +826,11 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it('hides the nicknames and the import hint independently, but never the service name', () => {
-    for (const payload of [SOLO_KILLER_PAYLOAD, FULL_SQUAD_JA_PAYLOAD]) {
+    for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const all = drawnTexts(payload);
-      const nicknames = all.filter((text) => /^(Kuro|鬼プレイヤー|選手.)$/.test(text));
+      const nicknames = all.filter((text) => /^(Kuro|選手.)$/.test(text));
       const hints = all.filter((text) => /Drop this PNG|このPNG/.test(text));
-      expect(nicknames).toHaveLength(payload === SOLO_KILLER_PAYLOAD ? 1 : 5);
+      expect(nicknames).toHaveLength(payload === SOLO_KILLER_PAYLOAD ? 1 : 4);
       expect(hints).toHaveLength(1);
       expect(all).toContain('Ready by Daylight');
       const without = (hidden: string[]) => all.filter((text) => !hidden.includes(text)).sort();
@@ -642,9 +840,12 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   });
 
   it('applies the nickname size to the Killer and the Survivors', () => {
-    const ctx = new MockCanvas2DContext();
-    renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, { display: { nicknameFontSize: 20 } });
-    for (const nickname of ['鬼プレイヤー', '選手A']) {
+    for (const [payload, nickname] of [
+      [SOLO_KILLER_PAYLOAD, 'Kuro'],
+      [SURVIVOR_SQUAD_JA_PAYLOAD, '選手A'],
+    ] as const) {
+      const ctx = new MockCanvas2DContext();
+      renderBuildSheetToContext(ctx, payload, { display: { nicknameFontSize: 20 } });
       expect(ctx.texts.find(({ text }) => text === nickname)?.font).toContain(' 20px ');
     }
   });
@@ -662,7 +863,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       })),
     ),
   );
-  it.each([SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, FULL_SQUAD_JA_PAYLOAD])(
+  it.each([SOLO_KILLER_PAYLOAD, SOLO_SURVIVOR_PAYLOAD, SURVIVOR_SQUAD_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD])(
     'keeps everything inside its card without overlaps ($build.mode)',
     (payload) => {
       for (const display of displays) {
@@ -747,11 +948,10 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       return { ctx, layout };
     };
 
-    it('picks the played or faced Killer, and none for full squads or unknown Killers', () => {
+    it('picks the played or faced Killer, and none without one or for unknown Killers', () => {
       expect(getSheetLoreIconKey(SOLO_KILLER_PAYLOAD.build)).toBe('killers/portrait/the_trapper.webp');
       expect(getSheetLoreIconKey(SOLO_SURVIVOR_PAYLOAD.build)).toBe('killers/portrait/the_wraith.webp');
       expect(getSheetLoreIconKey(SURVIVOR_SQUAD_PAYLOAD.build)).toBe('killers/portrait/the_wraith.webp');
-      expect(getSheetLoreIconKey(FULL_SQUAD_JA_PAYLOAD.build)).toBeNull();
       expect(
         getSheetLoreIconKey({ mode: 'solo_survivor', againstKillerSlug: null, survivor: SQUAD_SURVIVORS[0]! }),
       ).toBeNull();
@@ -773,7 +973,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
 
       expect(layout.lore).toMatchObject({ relation: 'player', tag: 'PLAYING AS', killerSlug: 'the_trapper' });
       expect(row.characterSlot).toBeUndefined();
-      expect(layout.height).toBeGreaterThan(plain.height + 100);
+      expect(layout.height).toBeGreaterThan(plain.height + 80);
       expect(layout.width).toBeGreaterThan(SHEET_WIDTH);
       // The rows keep their size, right of the portrait.
       expect(row.perkSlots[0]!.size).toBe(plain.rows[0]!.perkSlots[0]!.size);
@@ -810,15 +1010,6 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
       expect(drawn.dh).toBeCloseTo((image.width * 571) / 484);
       expect(drawn.dy).toBe(image.y);
       expect(drawn.dy + drawn.dh).toBeLessThan(clip.y + clip.height);
-    });
-
-    it('has no portrait on full squad sheets', () => {
-      const ctx = new MockCanvas2DContext();
-      const layout = renderBuildSheetToContext(ctx, FULL_SQUAD_JA_PAYLOAD, {
-        icons: { 'killers/portrait/the_trapper.webp': portrait },
-      });
-      expect(layout.lore).toBeUndefined();
-      expect(layout.rows[0]!.characterSlot?.slug).toBe('the_trapper');
     });
 
     it('renders 1 to 3 survivor rows when fewer than 4 survivors are configured and marks excess survivor rows', () => {
@@ -885,6 +1076,7 @@ describe('Browser PNG export and import helpers', () => {
       },
     });
 
+    const brandImage = { width: 512, height: 512 } as unknown as CanvasImageSourceLike;
     const requestedIcons: string[] = [];
     const result = await renderBuildSheetPng({
       build: SOLO_KILLER_PAYLOAD.build,
@@ -894,20 +1086,24 @@ describe('Browser PNG export and import helpers', () => {
           ? ({ width: 64, height: 64 } as unknown as CanvasImageSourceLike)
           : undefined;
       },
+      loadBrandImages: async () => ({ logo: brandImage, favicon: brandImage }),
       title: SOLO_KILLER_PAYLOAD.title,
       locale: 'en',
       createdAt: SOLO_KILLER_PAYLOAD.createdAt,
       balancing: SOLO_KILLER_PAYLOAD.balancing,
+      environment: runtimeEnvironment(),
       createCanvas,
     });
 
     expect(requestedIcons).toContain('killers/the_trapper.webp');
     expect(requestedIcons).toContain('killers/portrait/the_trapper.webp');
-    expect(mockCtx.drawnImages.length).toBe(
+    expect(mockCtx.drawnImages.filter(({ image }) => image === brandImage).map(({ dw }) => dw)).toEqual([64, 22]);
+    expect(mockCtx.drawnImages.filter(({ image }) => image !== brandImage).length).toBe(
       requestedIcons.filter((iconKey) => iconKey.startsWith('perks/')).length,
     );
     expect(result.filename).toBe('rbd-trapper-finals-set-1-20261219.png');
     expect(result.metadata.compliance).toEqual({ status: 'compliant', violationCount: 0 });
+    expect(result.metadata.environment).toEqual(runtimeEnvironment());
     expect(result.blob.type).toBe('image/png');
     expect(result.bytes.length).toBeGreaterThan(fakePng.length);
 

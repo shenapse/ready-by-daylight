@@ -8,7 +8,7 @@ import { REPOSITORY_URL } from '../../lib/site';
 import type { CreatedWatchToken, WatchlistDetails, WatchTokenAccess } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
 import { checkBuildsCommand, parseTargetPath, watchCurl, WATCH_NAME_MAX } from '../../lib/watch';
-import { CodeBlock } from '../ProjectMcpPanel';
+import { CodeBlock } from '../CodeBlock';
 import { Button, inputClass, Notice } from '../ui';
 
 /** Watchlist → API: for services that keep their builds elsewhere. */
@@ -102,7 +102,12 @@ export function WatchApiTab({
                 <p className="text-xs font-semibold text-amber-100">{t('watch.tokens.shownOnce')}</p>
                 <CodeBlock title={t('watch.tokens.token')} code={created.token} />
                 <CodeBlock title="curl" code={watchCurl(created.endpoint, created.token, created.apiToken.access)} />
-                {created.apiToken.access === 'sync' && <p className="text-xs text-slate-300">{t('watch.tokens.replaceNote')}</p>}
+                {created.apiToken.access === 'sync' && (
+                  <p className="text-xs text-slate-300">
+                    {t('watch.tokens.replaceNote')}
+                    {details.gallery && <> {t('watch.tokens.galleryNote')}</>}
+                  </p>
+                )}
                 <button type="button" onClick={() => setCreated(null)} className="text-xs text-slate-400 underline hover:text-slate-200">
                   {t('watch.copied')}
                 </button>

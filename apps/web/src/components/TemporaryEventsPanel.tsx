@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   type BalancingFileMap,
   compileRuleset,
+  type ExportPolicy,
+  exportPolicyOf,
   type PublicationReview,
   reviewPublication,
   unpackBundleZip,
-  type HotfixOverlay,
 } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
 import { FolderKanban, Loader2, Plus, RefreshCw, Upload } from 'lucide-react';
@@ -13,7 +14,6 @@ import { useI18n } from '../i18n';
 import {
   ApiClientError,
   createEphemeralEvent,
-  hotfixToResolve,
   listMyEphemeralEvents,
   reviewToAcknowledge,
   updateEphemeralEventBundle,
@@ -21,14 +21,23 @@ import {
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
+import { DocsLink } from './DocsLink';
 import { PublicationReviewDialog } from './PublicationReview';
-import type { EphemeralEventItem, EphemeralEventLimits, HotfixResolution } from '../lib/types';
-import { HotfixResolutionChoice } from './Hotfix';
+import { newEventVisibility } from '../lib/rulesetSettings';
+import { shareUrl } from '../lib/shareLinks';
+import type { EphemeralEventItem, EphemeralEventLimits } from '../lib/types';
+import { PublicationSettings } from './PublicationSettings';
 import { TemporaryEventCard } from './TemporaryEventCard';
-import { Button, buttonClass, ZipButton } from './ui';
+import { Button, ZipButton } from './ui';
+
+/** The headings, and so the addresses, of the documentation are translated. */
+const LOCAL_MCP_PAGE: Record<string, string> = {
+  en: 'guides/llm-authoring/#local-mcp-rbd-mcp-and-rbd-serve',
+  ja: 'guides/llm-authoring/#ローカル-mcprbd-mcp-と-rbd-serve',
+};
 
 export function TemporaryEventsPanel(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { gameLocale, auth, showToast } = useApp();
   const errorMessage = useErrorMessage();
 
@@ -48,19 +57,17 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   const [stagedFileName, setStagedFileName] = useState('');
   const [unpackError, setUnpackError] = useState<string | null>(null);
   const [durationDays, setDurationDays] = useState(14);
-  const [hideGroups, setHideGroups] = useState(true);
-  const [allowDownload, setAllowDownload] = useState(false);
+  const [showGroups, setShowGroups] = useState(false);
+  const [exportPolicy, setExportPolicy] = useState<ExportPolicy | null>(null);
+  const manifestVisibility = useMemo(
+    () => (stagedFiles ? compileRuleset(stagedFiles).ruleset?.visibility : undefined),
+    [stagedFiles],
+  );
+  const visibility = newEventVisibility(manifestVisibility, { showGroups, exportPolicy });
   const [creating, setCreating] = useState(false);
 
   // Per-event action busy states
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
-  // An update of an event with a live hotfix waits for a decision about it.
-  const [pendingHotfix, setPendingHotfix] = useState<{
-    event: EphemeralEventItem;
-    files: BalancingFileMap;
-    hotfix: HotfixOverlay;
-    resolution: HotfixResolution | null;
-  } | null>(null);
   // A publication waiting for the acknowledgement of what it newly allows.
   const [pendingReview, setPendingReview] = useState<{
     review: PublicationReview;
@@ -85,16 +92,23 @@ export function TemporaryEventsPanel(): React.JSX.Element {
     void loadEvents();
   }, [loadEvents]);
 
+  /** The settings chosen for one file do not carry over to the next, but those chosen before the first one stay. */
+  const stage = (files: BalancingFileMap | null, fileName = '', reset = stagedFiles !== null) => {
+    setStagedFiles(files);
+    setStagedFileName(fileName);
+    if (!reset) return;
+    setShowGroups(false);
+    setExportPolicy(null);
+  };
+
   const handleSelectZip = async (file: File) => {
     setUnpackError(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const files = unpackBundleZip(bytes);
-      setStagedFiles(files);
-      setStagedFileName(file.name);
+      stage(files, file.name);
     } catch (err) {
-      setStagedFiles(null);
-      setStagedFileName('');
+      stage(null);
       setUnpackError(errorMessage(err, t('organizer.publish.invalidZip')));
     }
   };
@@ -105,18 +119,16 @@ export function TemporaryEventsPanel(): React.JSX.Element {
       const res = await createEphemeralEvent({
         files,
         durationDays,
-        visibility: { showGroups: !hideGroups },
-        allowDataDownload: allowDownload,
+        visibility,
         ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
       });
       setPendingReview(null);
       showToast(t('events.manager.created'), 'success');
-      setStagedFiles(null);
-      setStagedFileName('');
+      stage(null, '', true);
       await loadEvents();
       if (typeof window !== 'undefined') {
-        const shareUrl = `${window.location.origin}/e/${encodeURIComponent(res.event.id)}`;
-        void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+        const url = shareUrl(window.location.origin, { kind: 'event', eventId: res.event.id }, 'rules');
+        void navigator.clipboard.writeText(url).catch(() => undefined);
       }
     } catch (err) {
       const review = reviewToAcknowledge(err);
@@ -147,35 +159,30 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   const updateBundle = async (
     event: EphemeralEventItem,
     files: BalancingFileMap,
-    options: { acknowledgeNewlyAllowed?: string; hotfixResolution?: HotfixResolution } = {},
+    acknowledgeNewlyAllowed?: string,
   ) => {
     setBusyEventId(event.id);
     try {
       const res = await updateEphemeralEventBundle(event.id, {
         files,
         expectedRevision: event.revision,
-        ...options,
+        ...(acknowledgeNewlyAllowed && { acknowledgeNewlyAllowed }),
       });
       setPendingReview(null);
-      setPendingHotfix(null);
       showToast(t('events.manager.updated', { rev: res.event.revision }), 'success');
       await loadEvents();
     } catch (err) {
-      const hotfix = hotfixToResolve(err);
       // The server compares with the event's current revision.
       const review = reviewToAcknowledge(err);
-      if (hotfix) {
-        setPendingHotfix({ event, files, hotfix, resolution: null });
-      } else if (review) {
+      if (review) {
         setPendingReview({
           review,
-          publish: (token) => updateBundle(event, files, { ...options, acknowledgeNewlyAllowed: token }),
+          publish: (token) => updateBundle(event, files, token),
         });
       } else {
         showToast(errorMessage(err, t('workspace.actionFailed')), 'error');
         if (err instanceof ApiClientError && err.code === 'event_conflict') {
           setPendingReview(null);
-          setPendingHotfix(null);
           await loadEvents();
         }
       }
@@ -222,13 +229,13 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           </p>
         </div>
 
-        <div className="space-y-2 rounded-xl border border-sky-500/35 bg-sky-950/20 p-3 text-xs text-sky-100">
-          <p>{t('events.manager.projectTip')}</p>
-          <Link to="/workspace" className={buttonClass('info')}>
-            <FolderKanban className="h-3.5 w-3.5" />
+        <p className="text-xs leading-relaxed text-slate-400">
+          {t('events.manager.projectTip')}{' '}
+          <Link to="/workspace" className="inline-flex items-center gap-1 font-semibold text-sky-300 hover:text-sky-200">
+            <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
             {t('nav.workspace')}
           </Link>
-        </div>
+        </p>
 
         {isSuspended && (
           <div
@@ -279,25 +286,14 @@ export function TemporaryEventsPanel(): React.JSX.Element {
             />
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-200">
-            <input
-              type="checkbox"
-              checked={hideGroups}
-              onChange={(e) => setHideGroups(e.target.checked)}
-              className="h-4 w-4 rounded"
-            />
-            <span>{t('events.manager.hideGroups')}</span>
-          </label>
-
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-200">
-            <input
-              type="checkbox"
-              checked={allowDownload}
-              onChange={(e) => setAllowDownload(e.target.checked)}
-              className="h-4 w-4 rounded"
-            />
-            <span>{t('organizer.visibility.allowDownload')}</span>
-          </label>
+          <PublicationSettings
+            value={visibility}
+            onChange={(next) => {
+              setShowGroups(next.showGroups);
+              // Only a choice made here counts as one: another file may start with another policy.
+              if (exportPolicyOf(next) !== exportPolicyOf(visibility)) setExportPolicy(exportPolicyOf(next));
+            }}
+          />
         </div>
 
         <button
@@ -323,10 +319,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         )}
 
         <p className="text-xs text-slate-400">
-          {t('events.manager.sandboxTip')}{' '}
-          <Link to="/sandbox" className="font-semibold text-sky-300 underline decoration-dotted">
-            {t('nav.sandbox')}
-          </Link>
+          {t('events.manager.mcpTip')} <DocsLink page={LOCAL_MCP_PAGE[locale] ?? LOCAL_MCP_PAGE.en!} label={t('events.manager.otherWays')} />
         </p>
       </form>
 
@@ -379,31 +372,6 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           </div>
         )}
       </div>
-
-      {pendingHotfix && !pendingReview && (
-        <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-5 lg:col-span-12">
-          <HotfixResolutionChoice
-            hotfix={pendingHotfix.hotfix}
-            value={pendingHotfix.resolution}
-            onChange={(resolution) => setPendingHotfix({ ...pendingHotfix, resolution })}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              tone="primary"
-              busy={busyEventId !== null}
-              disabled={pendingHotfix.resolution === null}
-              onClick={() =>
-                void updateBundle(pendingHotfix.event, pendingHotfix.files, {
-                  hotfixResolution: pendingHotfix.resolution ?? undefined,
-                })
-              }
-            >
-              {t('events.manager.continueUpdate')}
-            </Button>
-            <Button onClick={() => setPendingHotfix(null)}>{t('common.cancel')}</Button>
-          </div>
-        </div>
-      )}
 
       {pendingReview && (
         <PublicationReviewDialog

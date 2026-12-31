@@ -11,6 +11,8 @@ import { applyEdit, type DraftProject, draftFiles, type ProjectDraft, redoEdit, 
 export interface DraftEdits {
   /** What the last action did to the draft, for a moment. */
   notice: DraftNoticeState | null;
+  /** Adds a sentence to the notice. */
+  remark: (text: string) => void;
   dismissNotice: () => void;
   /** Runs one edit; an edit that is not possible is reported and changes nothing. */
   apply: (label: string, operations: readonly DraftOperation[]) => boolean;
@@ -36,7 +38,7 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
   const { t } = useI18n();
   const { showToast } = useApp();
   const confirm = useConfirm();
-  const { notice, announce, dismiss: dismissNotice } = useDraftNotice();
+  const { notice, announce, remark, dismiss: dismissNotice } = useDraftNotice();
   // The page loads the project anew after each save; the functions stay the same.
   const latestProject = useRef(project);
   latestProject.current = project;
@@ -123,5 +125,5 @@ export function useDraftEdits({ project, read, write, isBusy = idle }: DraftStor
     [report, confirm, isBusy, read, write, showToast, t],
   );
 
-  return { notice, dismissNotice, apply, undo, redo, takeBack };
+  return { notice, remark, dismissNotice, apply, undo, redo, takeBack };
 }

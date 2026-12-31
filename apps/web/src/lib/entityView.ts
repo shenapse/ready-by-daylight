@@ -7,6 +7,7 @@ export type EntityView = 'detailed' | 'icons';
 export const ENTITY_VIEW_STORAGE_KEYS = {
   explorer: 'rbd:explorer:entityView',
   crafter: 'rbd:crafter:entityView',
+  gallery: 'rbd:gallery:entityView',
 } as const;
 export type EntityViewArea = keyof typeof ENTITY_VIEW_STORAGE_KEYS;
 
@@ -14,6 +15,8 @@ export type EntityViewArea = keyof typeof ENTITY_VIEW_STORAGE_KEYS;
 const NARROW_SCREEN = '(max-width: 639px)';
 
 function defaultView(area: EntityViewArea): EntityView {
+  // Visitors compare whole loadouts, whose names would not fit next to each other.
+  if (area === 'gallery') return 'icons';
   return area === 'explorer' && globalThis.window?.matchMedia?.(NARROW_SCREEN).matches ? 'icons' : 'detailed';
 }
 

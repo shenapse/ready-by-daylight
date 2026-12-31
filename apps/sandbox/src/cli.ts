@@ -9,10 +9,16 @@ import {
   compileRuleset,
   createStarterWorkspace,
   diffCompiledRulesets,
+  exportEffectiveCsv,
+  exportEffectiveRules,
   exportRulesetText,
+  type ExportTextOptions,
+  hasRulesBeyondCsv,
   importLegacyBbdJson,
   packBundleZip,
+  RBD_VERSION,
   reviewPublication,
+  runtimeEnvironment,
   SAFE_SLUG,
   type ValidationDiagnostic,
 } from '@rbd/core';
@@ -29,6 +35,17 @@ import {
   SandboxError,
 } from '@rbd/mcp';
 import {
+  type AssetSource,
+  type IconCoverage,
+  importAssets,
+  type ImportResult,
+  managedAssetsDir,
+  measureCoverage,
+  readAssetsRecord,
+  removeImportedAssets,
+  resolveAssetSource,
+} from './assets.js';
+import {
   type CheckBuildsFormat,
   type CheckBuildsTarget,
   checkBuilds,
@@ -37,6 +54,7 @@ import {
   DEFAULT_API_URL,
   formatCheckBuildsReport,
 } from './check-builds.js';
+import { IMPORT_FORMATS, type ImportFormat } from './icon-pack.js';
 import { runMcpStdioServer } from './mcp.js';
 import { SANDBOX_DEFAULT_PORT, startSandboxServer } from './server.js';
 import { readWorkspaceFromDisk, SandboxWorkspaceManager, writeWorkspaceToDisk } from './workspace.js';
@@ -51,12 +69,13 @@ Author
 
 Inspect
   rbd validate [dir] [--json]                    Exits with 1 if there are errors
-  rbd explain [dir] --killer <killerSlug> [--entity <slug>]... [--locale <locale>]
+  rbd explain [dir] --killer <killerSlug> [--entity <slug>]... [--locale <locale>] [--json]
+      --json lists every entity with its status and the rules that decided it.
   rbd diff <dirA> <dirB> [--locale <locale>] [--json]
   rbd review [<liveDir>] [dir] [--locale <locale>] [--json]
       What publishing <dir> over <liveDir> changes, newly allowed content first. Without <liveDir>,
-      reviews a first publication. The live version on the server, hotfix included, is what a
-      publication (Web upload or GitHub sync) compares with.
+      reviews a first publication. A publication (Web upload or GitHub sync) compares with
+      the live version on the server, and adds its temporary rulings (hotfix) to both sides.
 
 Check
   rbd check-builds <inputs...> <target> [--format text|json|markdown] [--locale <locale>]
@@ -74,8 +93,13 @@ Check
       2 on usage, input or fetch errors.
 
 Share
-  rbd export [dir] [--format zip|json|markdown|text] [--out <file>] [--locale <locale>]
-      zip is the default and is written to <slug>.zip; other formats go to standard output.
+  rbd export [dir] [--format <format>] [--out <file>] [--locale <locale>] [--author]
+      zip (default)    The YAML files, written to <slug>.zip; other formats go to standard output
+      markdown, text   A rulebook for players. It leaves out what "visibility" in manifest.yaml
+                       hides, such as groups; --author includes everything
+      effective-json   What is allowed for each playable killer, and the limits, as slugs
+      effective-csv    The same as a table: one row per entry, one column per killer
+      json             The complete compiled ruleset with the origin of every rule (large)
 
 Publish
   The CLI does not publish. Upload the exported zip on the Organizer page, or link a GitHub
@@ -83,9 +107,31 @@ Publish
   GitHub App. Publications that newly allow content always wait for a person's approval.
 
 Run
-  rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1]   Review-only web Studio, with MCP editing at /mcp
+  rbd serve [dir] [--port ${SANDBOX_DEFAULT_PORT}] [--host 127.0.0.1] [--assets-dir <iconDir>]
+      Review-only web Studio, with MCP editing at /mcp.
       Set RBD_ALLOWED_HOSTS to allow non-loopback IPs or external host names.
+      Game icons come from one folder: --assets-dir, then $RBD_ASSETS_DIR, then the imported ones.
+      Icons it lacks are shown as emblems with an abbreviation of the name.
   rbd mcp [dir]                                  MCP server over stdio
+
+Game icons (optional, not included, never downloaded)
+  rbd assets import <folder|image> [--format <format>] [--replace] [--dry-run] [--json]
+      Copies them from an icon pack you have as files: PNG or WebP, one or many, without metadata.
+      Icons imported before stay unless the pack has them too. --replace drops all of them.
+      --dry-run shows what would be added, overwritten and left out, and changes nothing.
+      Different pictures for the same icon stop the import before it changes anything.
+        auto (default)   All of the following, by what is in the folder
+        game             The game's file names in any folders, such as iconPerks_DeadHard.png,
+                         iconAddon_, iconItems_, iconFavors_ and K22_charSelect_portrait.png
+        rbd              Category and slug, such as perks/dead_hard.png or killers/trapper.png
+        dbd-assets       A checkout of shenapse/dbd-assets
+  rbd assets status [--assets-dir <iconDir>] [--json]
+      The folder in use, how many icons it has, and which are missing.
+  rbd assets remove                              Deletes the imported copies, and nothing else
+
+Version
+  rbd --version                                  The version number alone
+  rbd version [--json]                           Also the build, the catalog and the ruleset format
 `;
 
 export interface CliIo {
@@ -109,6 +155,10 @@ export async function runCli(argv: string[], io: CliIo = processIo): Promise<num
     (command === undefined ? io.stderr : io.stdout)(HELP);
     return command === undefined ? 2 : 0;
   }
+  if (command === '--version' || command === '-v') {
+    io.stdout(`${RBD_VERSION}\n`);
+    return 0;
+  }
   try {
     if (!Object.hasOwn(COMMANDS, command)) throw new UsageError(`Unknown command: ${command}`);
     return await COMMANDS[command]!(args, io);
@@ -124,6 +174,20 @@ export async function runCli(argv: string[], io: CliIo = processIo): Promise<num
     return 1;
   }
 }
+
+const rulebook =
+  (format: ExportTextOptions['format']) =>
+  (ruleset: CompiledRuleset, options: ExportTextOptions): string =>
+    exportRulesetText(ruleset, { ...options, format });
+
+/** The formats of `rbd export` that can go to standard output. */
+const TEXT_EXPORTS: Record<string, (ruleset: CompiledRuleset, options: ExportTextOptions) => string> = {
+  json: (ruleset) => JSON.stringify(ruleset, null, 2),
+  markdown: rulebook('discord_markdown'),
+  text: rulebook('plain_text'),
+  'effective-json': (ruleset) => JSON.stringify(exportEffectiveRules(ruleset), null, 2),
+  'effective-csv': (ruleset, { locale }) => exportEffectiveCsv(ruleset, { locale }),
+};
 
 type Command = (args: string[], io: CliIo) => Promise<number>;
 
@@ -160,24 +224,25 @@ const COMMANDS: Record<string, Command> = {
     const result = compileRuleset(await readWorkspaceFromDisk(workspaceDir(positionals)));
     const summary = diagnosticsSummary(result);
     if (values.json) {
-      io.stdout(`${JSON.stringify(summary, null, 2)}\n`);
+      io.stdout(`${JSON.stringify({ ...summary, environment: runtimeEnvironment() }, null, 2)}\n`);
     } else {
       for (const diagnostic of result.diagnostics) io.stdout(`${formatDiagnostic(diagnostic)}\n`);
-      io.stdout(`${summary.errorCount} errors, ${summary.warningCount} warnings\n`);
+      io.stdout(`${summary.errorCount} errors, ${summary.warningCount} warnings${summary.infoCount > 0 ? `, ${summary.infoCount} info` : ''}\n`);
     }
     return summary.errorCount > 0 ? 1 : 0;
   },
 
   explain: async (args, io) => {
-    const { values, positionals } = parse(args, ['killer', 'entity*', 'locale'], 1);
+    const { values, positionals } = parse(args, ['killer', 'entity*', 'locale', 'json!'], 1);
     const killerSlug = required(values.killer, '--killer <killerSlug>');
     const manager = await SandboxWorkspaceManager.open(workspaceDir(positionals));
-    const explanation = explainKiller(manager.snapshot, {
-      killerSlug,
-      entitySlugs: values.entity,
-      locale: values.locale ?? 'en',
-    });
-    io.stdout(formatExplanation(explanation));
+    const explanation = explainKiller(
+      manager.snapshot,
+      { killerSlug, entitySlugs: values.entity, locale: values.locale ?? 'en' },
+      // One shape for scripts, whichever options are given.
+      values.json ? 'entities' : 'groups',
+    );
+    io.stdout(values.json ? `${JSON.stringify(explanation, null, 2)}\n` : formatExplanation(explanation));
     return explanation.unmatchedEntities.length > 0 ? 1 : 0;
   },
 
@@ -204,11 +269,11 @@ const COMMANDS: Record<string, Command> = {
   },
 
   export: async (args, io) => {
-    const { values, positionals } = parse(args, ['format', 'out', 'locale'], 1);
+    const { values, positionals } = parse(args, ['format', 'out', 'locale', 'author!'], 1);
     const { format = 'zip', locale } = values;
-    if (!['zip', 'json', 'markdown', 'text'].includes(format)) {
-      throw new UsageError(`Unknown format: ${format}`);
-    }
+    if (!['zip', ...Object.keys(TEXT_EXPORTS)].includes(format)) throw new UsageError(`Unknown format: ${format}`);
+    const isRulebook = format === 'markdown' || format === 'text';
+    if (values.author && !isRulebook) throw new UsageError('--author only applies to the formats markdown and text');
     const dir = workspaceDir(positionals);
     const files = await readWorkspaceFromDisk(dir);
     const ruleset = compileFiles(files, dir);
@@ -218,13 +283,18 @@ const COMMANDS: Record<string, Command> = {
       io.stderr(`Wrote ${out}\n`);
       return 0;
     }
-    const text =
-      format === 'json'
-        ? JSON.stringify(ruleset, null, 2)
-        : exportRulesetText(ruleset, {
-            format: format === 'markdown' ? 'discord_markdown' : 'plain_text',
-            locale,
-          });
+    const text = TEXT_EXPORTS[format]!(ruleset, { locale, audience: values.author ? 'author' : 'public' });
+    const { showGeneralRules, showGroups, showKillerOverrides } = ruleset.visibility;
+    if (isRulebook && !(showGeneralRules && showGroups && showKillerOverrides)) {
+      io.stderr(
+        values.author
+          ? 'Note: this rulebook includes rules that "visibility" in manifest.yaml hides from players.\n'
+          : 'Note: "visibility" in manifest.yaml hides some rules, so they are left out. Use --author to include them.\n',
+      );
+    }
+    if (format === 'effective-csv' && hasRulesBeyondCsv(ruleset)) {
+      io.stderr('Note: the table has no room for banned combinations and required equipment. Use effective-json for them.\n');
+    }
     const output = text.endsWith('\n') ? text : `${text}\n`;
     if (values.out === undefined) {
       io.stdout(output);
@@ -281,6 +351,17 @@ const COMMANDS: Record<string, Command> = {
     }
   },
 
+  version: async (args, io) => {
+    const { values } = parse(args, ['json!'], 0);
+    const environment = runtimeEnvironment();
+    io.stdout(
+      values.json
+        ? `${JSON.stringify(environment, null, 2)}\n`
+        : `rbd ${environment.version}\nCommit: ${environment.commit ?? 'unknown (run from source)'}\nCatalog: ${environment.catalogVersion}\nRuleset schema: ${environment.rulesetSchemaVersion}\n`,
+    );
+    return 0;
+  },
+
   publish: async (_args, io) => {
     io.stderr(
       'rbd publish was removed together with machine API keys.\n' +
@@ -298,23 +379,190 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  assets: async ([action, ...args], io) => {
+    if (action === undefined || !Object.hasOwn(ASSET_COMMANDS, action)) {
+      throw new UsageError(`${action === undefined ? 'Missing action' : `Unknown action: ${action}`}. Use import, status or remove`);
+    }
+    return ASSET_COMMANDS[action]!(args, io);
+  },
+
   serve: async (args, io) => {
-    const { values, positionals } = parse(args, ['port', 'host'], 1);
+    const { values, positionals } = parse(args, ['port', 'host', 'assets-dir'], 1);
     const port = Number(values.port ?? (process.env.PORT || SANDBOX_DEFAULT_PORT));
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new UsageError(`Invalid port: ${values.port ?? process.env.PORT}`);
     }
+    const assets = await resolveAssetSource(values['assets-dir'], process.env, (message) => io.stderr(`warning: ${message}\n`));
+    const icons = assets
+      ? `${formatCount(await measureCoverage(assets.dir))} from ${formatSource(assets)}`
+      : 'none imported (rbd assets import <folder>)';
     const manager = await SandboxWorkspaceManager.open(workspaceDir(positionals));
-    const server = await startSandboxServer(manager, { port, host: values.host });
+    const server = await startSandboxServer(manager, { port, host: values.host, assetsDir: assets?.dir });
     const { errorCount, warningCount } = diagnosticsSummary(manager.snapshot.compileResult);
     io.stdout(
-      `Sandbox: ${server.url}\nMCP:     ${server.url}/mcp\nFiles:   ${manager.snapshot.dirPath} (${errorCount} errors, ${warningCount} warnings)\n`,
+      `Sandbox: ${server.url}\nReview:  ${server.url}/sandbox\nMCP:     ${server.url}/mcp\nFiles:   ${manager.snapshot.dirPath} (${errorCount} errors, ${warningCount} warnings)\nIcons:   ${icons}\n`,
     );
     await new Promise<void>((stop) => {
       process.once('SIGINT', () => stop());
       process.once('SIGTERM', () => stop());
     });
     await server.close();
+    return 0;
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Game icons
+// ---------------------------------------------------------------------------
+
+/** As many missing icons as `status` lists. `--json` has them all. */
+const MAX_LISTED = 20;
+
+const SOURCE_NAMES: Record<AssetSource['kind'], string> = {
+  flag: '--assets-dir',
+  env: 'RBD_ASSETS_DIR',
+  managed: 'imported',
+};
+const formatSource = ({ kind, dir }: AssetSource): string => `${dir} (${SOURCE_NAMES[kind]})`;
+const formatCount = ({ found, total }: IconCoverage): string => `${found}/${total}`;
+
+const listSome = (lines: string[]): string =>
+  [
+    ...lines.slice(0, MAX_LISTED).map((line) => `  ${line}`),
+    ...(lines.length > MAX_LISTED ? [`  and ${lines.length - MAX_LISTED} more`] : []),
+  ]
+    .map((line) => `${line}\n`)
+    .join('');
+
+/** Exits with 1 if the same command without --dry-run would fail. */
+const canImport = (result: ImportResult): boolean =>
+  result.conflicts.length === 0 &&
+  result.added.length + result.overwritten.length + result.unchanged.length + result.kept.length > 0;
+
+function formatImport(result: ImportResult): string {
+  const { dryRun, dir, added, overwritten, unchanged, kept, removed, conflicts, superseded, ambiguous } = result;
+  const count = added.length + overwritten.length + unchanged.length;
+  const lines = [
+    dryRun
+      ? `Would import ${count} icons into ${dir}. Nothing was changed`
+      : `Imported ${count} icons into ${dir}`,
+    `  ${added.length} new, ${overwritten.length} overwritten, ${unchanged.length} unchanged${removed.length > 0 ? `, ${removed.length} of earlier imports removed` : ''}`,
+  ];
+  const section = (title: string, items: string[]): void => {
+    if (items.length > 0) lines.push(`${title}:`, listSome(items).trimEnd());
+  };
+  if (dryRun) {
+    section('New', added);
+    section('Overwritten', overwritten);
+  }
+  section('Removed', dryRun ? removed : []);
+  section('Kept, as the pack only has a portrait for them', kept);
+  section(
+    'CONFLICTS, which stop the import: different pictures for the same icon',
+    conflicts.map(({ path, files }) => `${path}: ${files.join(', ')}`),
+  );
+  section(
+    'Left out, as the pack has a better file for the icon',
+    superseded.map(({ file, usedInstead }) => `${file} (used: ${usedInstead})`),
+  );
+  section(
+    'Left out, as the name can mean several icons',
+    ambiguous.map(({ file, candidates }) => `${file}: ${candidates.join(' or ')}`),
+  );
+  const missing = result.unrecognized.filter(({ reason }) => reason === 'not in the catalog');
+  section('Not recognized: no such entry in the catalog', missing.map(({ file }) => file));
+  const others = result.unrecognized.length - missing.length;
+  if (others > 0) lines.push(`${others} other images are not named like icons of the catalog${dryRun ? ' (--json lists them)' : ''}`);
+  return `${lines.join('\n')}\n`;
+}
+
+const ASSET_COMMANDS: Record<string, Command> = {
+  import: async (args, io) => {
+    const { values, positionals } = parse(args, ['format', 'replace!', 'dry-run!', 'json!'], 1);
+    const source = required(positionals[0], '<folder|image>');
+    const format = values.format ?? 'auto';
+    if (!(IMPORT_FORMATS as readonly string[]).includes(format)) {
+      throw new UsageError(`Unknown format: ${format}. Use ${IMPORT_FORMATS.join(', ')}`);
+    }
+    const result = await importAssets(source, {
+      format: format as ImportFormat,
+      replace: values.replace,
+      dryRun: values['dry-run'],
+    });
+    const exitCode = canImport(result) ? 0 : 1;
+    if (values.json) {
+      io.stdout(`${JSON.stringify(result, null, 2)}\n`);
+      return exitCode;
+    }
+    if (result.rejected.length > 0) {
+      io.stderr(
+        `warning: ${result.rejected.length} files were left out:\n${listSome(result.rejected.map(({ file, reason }) => `${file} ${reason}`))}`,
+      );
+    }
+    io.stdout(formatImport(result));
+    if (result.coverage) {
+      io.stdout(
+        `Coverage: ${formatCount(result.coverage)}${result.coverage.missing.length > 0 ? ' (rbd assets status lists the missing ones)' : ''}\nRestart rbd serve if it is running. The source was not changed.\n`,
+      );
+    }
+    return exitCode;
+  },
+
+  status: async (args, io) => {
+    const { values } = parse(args, ['assets-dir', 'json!'], 0);
+    const source = await resolveAssetSource(values['assets-dir'], process.env, (message) => io.stderr(`warning: ${message}\n`));
+    const coverage = source && (await measureCoverage(source.dir));
+    // Shown even while another folder takes precedence.
+    const managedDir = managedAssetsDir();
+    const record = await readAssetsRecord(managedDir).catch(() => null);
+    const imported = record && {
+      dir: managedDir,
+      files: Object.keys(record.files).length,
+      imports: record.imports.map((origin, index) => ({
+        ...origin,
+        files: Object.values(record.files).filter((file) => file.import === index).length,
+      })),
+    };
+    if (values.json) {
+      io.stdout(`${JSON.stringify({ active: source, coverage, imported }, null, 2)}\n`);
+      return 0;
+    }
+    io.stdout(source ? `In use:   ${formatSource(source)}\n` : 'In use:   none. The Studio shows abbreviations instead of icons\n');
+    io.stdout(
+      imported
+        ? `Imported: ${imported.files} icons in ${imported.dir}\n${imported.imports
+            .map(
+              ({ files, source: from, commit, importedAt }) =>
+                `  ${files} from ${from}${commit ? ` at ${commit.slice(0, 7)}` : ''} on ${importedAt}\n`,
+            )
+            .join('')}`
+        : 'Imported: nothing (rbd assets import <folder>)\n',
+    );
+    if (coverage) {
+      io.stdout(`Icons:    ${formatCount(coverage)}\n`);
+      for (const [category, { found, total }] of Object.entries(coverage.byCategory)) {
+        io.stdout(`  ${category}: ${found}/${total}\n`);
+      }
+      if (coverage.missing.length > 0) {
+        io.stdout(`Missing, shown as abbreviations${coverage.missing.length > MAX_LISTED ? ' (--json lists all)' : ''}:\n`);
+        io.stdout(listSome(coverage.missing.map(({ category, name, path }) => `${category} ${name} - ${path}`)));
+      }
+    }
+    return 0;
+  },
+
+  remove: async (args, io) => {
+    parse(args, [], 0);
+    const dir = managedAssetsDir();
+    const result = await removeImportedAssets(dir);
+    if (!result) {
+      io.stdout('Nothing to remove: no icons were imported\n');
+      return 0;
+    }
+    io.stdout(`Removed ${result.removed} imported icons from ${dir}\n`);
+    if (result.kept.length > 0) {
+      io.stderr(`warning: kept ${result.kept.length} files that rbd did not create:\n${listSome(result.kept)}`);
+    }
     return 0;
   },
 };

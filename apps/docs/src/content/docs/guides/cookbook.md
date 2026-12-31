@@ -166,6 +166,19 @@ Valid rarity values are `common`, `uncommon`, `rare`, `very_rare`, `ultra_rare`,
 
 ---
 
+To allow only certain rarities instead, whitelist them. This saves you from listing every add-on by name:
+
+```yaml
+survivor:
+  item_addons:
+    whitelist:
+      - rarity: common
+      - rarity: uncommon
+        item_type: med_kit
+```
+
+See [Whitelist by rarity](/schema/overview/#whitelist-by-rarity-add-ons-only) for what happens when a game update changes a rarity.
+
 ## Recipe 5: Restrict Maps at Pool Level and Carve Out Per-Killer Rules
 
 Maps are configured in two places only: **`pool.yaml`** (which maps exist in the tournament at all) and **`killers/<slug>.yaml`** (which of those maps a specific killer can play on). General and group files do not restrict maps.
@@ -237,7 +250,7 @@ team_constraints:
 
 ## Recipe 7: Migrate a Legacy *Balanced by Daylight* JSON Preset
 
-If you have an existing *Balanced by Daylight* JSON export, use the `rbd` CLI to convert it into a clean multi-file v3 workspace:
+If you have an existing *Balanced by Daylight* JSON export, use the `rbd` CLI (see [Installing the CLI](/guides/workflows/#installing-the-cli)) to convert it into a clean multi-file v3 workspace:
 
 ```bash
 rbd import-bbd ./legacy-preset.json --out ./my-ruleset
@@ -253,4 +266,4 @@ rbd review ./my-ruleset
 Once `rbd validate` passes with zero errors, you can:
 - Zip and upload it on <a href="/workspace">Projects</a> (`rbd export ./my-ruleset --format zip`),
 - Open it in the browser with the <a href="/editor">Web Editor</a>, or
-- Commit it to a GitHub repository and connect [GitHub App Sync](/guides/workflows/#github-app-sync).
+- Commit it to a GitHub repository and connect [GitHub App Sync](/guides/workflows/#3-github-app-sync).

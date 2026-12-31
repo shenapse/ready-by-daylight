@@ -1,5 +1,5 @@
 import { CATEGORY_SECTIONS, type EntityCategory, type GameCatalog, getEntityTerms, resolveEntityName } from '@rbd/catalog';
-import type { PoolCategory, RuleCategory } from './types.js';
+import type { PoolCategory, RarityAllowance, RuleCategory } from './types.js';
 import {
   lookup,
   type PreparedCandidate,
@@ -64,7 +64,8 @@ export interface EntityScope {
   killerSlug?: string;
 }
 
-const belongsTo = (entity: CatalogEntity, { killerSlug }: EntityScope): boolean => {
+/** Whether an entity is usable by the killer of the scope. Only power add-ons have an owner. */
+export const belongsTo = (entity: CatalogEntity, { killerSlug }: EntityScope): boolean => {
   const owner = (entity as { killerSlug?: string }).killerSlug;
   return !killerSlug || !owner || owner === killerSlug;
 };
@@ -87,6 +88,21 @@ const entitiesIn = (
   Object.values<CatalogEntity>(catalog[CATEGORY_SECTIONS[category]]).filter(
     (entity) => usableBy(entity, KINDS[kind].role) && belongsTo(entity, scope),
   );
+
+/** The first of a whitelist's rarity entries that lets an add-on through, or -1. */
+export function admittingRarity(
+  catalog: GameCatalog,
+  category: EntityKind,
+  slug: string,
+  allowances: readonly RarityAllowance[] | undefined,
+): number {
+  if (!allowances?.length) return -1;
+  const entity = recordsOf(catalog, category).map((record) => lookup(record, slug)).find(Boolean) as
+    | { rarity?: string; itemType?: string }
+    | undefined;
+  if (!entity?.rarity) return -1;
+  return allowances.findIndex(({ rarity, itemType }) => rarity === entity.rarity && (itemType === undefined || itemType === entity.itemType));
+}
 
 export type EntityCheck =
   | { ok: true }

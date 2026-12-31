@@ -167,6 +167,19 @@ killer:
 
 ---
 
+逆に特定のレアリティだけを許可したい場合は、ホワイトリストにレアリティを書きます。アドオンを 1 つずつ列挙する必要はありません。
+
+```yaml
+survivor:
+  item_addons:
+    whitelist:
+      - rarity: common
+      - rarity: uncommon
+        item_type: med_kit
+```
+
+ゲームの更新でレアリティが変わったときの扱いは、[スキーマ](/ja/schema/overview/)の「レアリティ単位のホワイトリスト」を参照してください。
+
 ## レシピ 5：大会全体のマッププールを決め、キラー別に絞り込む
 
 マップを設定できるのは **`pool.yaml`**（大会で採用するマップ全体）と **`killers/<slug>.yaml`**（その中から各キラーで使うマップ）の 2 か所だけです。共通ルールやグループファイルでは設定できません。
@@ -238,7 +251,7 @@ team_constraints:
 
 ## レシピ 7：旧 *Balanced by Daylight* の JSON プリセットから移行する
 
-*Balanced by Daylight* から書き出した JSON プリセットがある場合は、`rbd` CLI でスキーマ v3 の複数 YAML 構成へ一括変換できます。
+*Balanced by Daylight* から書き出した JSON プリセットがある場合は、`rbd` CLI（[CLI の準備](/ja/guides/workflows/#cli-の準備)を参照）でスキーマ v3 の複数 YAML 構成へ一括変換できます。
 
 ```bash
 rbd import-bbd ./legacy-preset.json --out ./my-ruleset

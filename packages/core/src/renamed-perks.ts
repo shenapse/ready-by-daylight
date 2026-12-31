@@ -1,6 +1,6 @@
 import { type GameCatalog, getCatalog } from '@rbd/catalog';
 import { canonicalPerk } from './perk-refs.js';
-import type { CompiledRuleset, EffectiveScope, HotfixOverlay, RuleBlock, RuleException, ScopeRules } from './types.js';
+import type { CompiledRuleset, EffectiveScope, HotfixOverlay, HotfixRuling, HotfixTarget, RuleBlock, RuleException, ScopeRules } from './types.js';
 
 /*
  * A perk's slug follows its name in the game. Files may use any name a perk has had, but a compiled
@@ -101,15 +101,39 @@ function currentEffectiveScope<T extends EffectiveScope>(scope: T): T {
   };
 }
 
-/** A hotfix with the current slugs of the perks it bans. */
+/**
+ * A hotfix with the current slugs of the perks it rules on. Should two names of one perk have rulings for
+ * the same killers, the one under the current name stays: it is the newer one.
+ */
 export function currentHotfix(hotfix: HotfixOverlay, catalog: GameCatalog = getCatalog()): HotfixOverlay {
-  const { bannedSurvivorPerks, bannedKillerPerks } = hotfix;
-  const perks = (slugs: string[]) => slugs.map((slug) => canonicalPerk(catalog, slug));
+  const { bannedSurvivorPerks, bannedKillerPerks, rulings } = hotfix;
+  const perks = (slugs: string[]) => [...new Set(slugs.map((slug) => canonicalPerk(catalog, slug)))];
   return {
     ...hotfix,
+    ...(rulings && {
+      rulings: currentRulings(rulings, catalog),
+    }),
     ...(bannedSurvivorPerks && { bannedSurvivorPerks: perks(bannedSurvivorPerks) }),
     ...(bannedKillerPerks && { bannedKillerPerks: perks(bannedKillerPerks) }),
   };
+}
+
+/** The target with the current slug of its perk. */
+export const currentTarget = <T extends HotfixTarget>(target: T, catalog: GameCatalog = getCatalog()): T =>
+  target.category.endsWith('_perks') ? { ...target, slug: canonicalPerk(catalog, target.slug) } : target;
+
+function currentRulings(rulings: HotfixRuling[], catalog: GameCatalog): HotfixRuling[] {
+  const renamed = rulings.map((ruling) => currentTarget(ruling, catalog));
+  const keyOf = ({ category, slug, killer }: HotfixTarget) => `${category}|${slug}|${killer ?? ''}`;
+  const kept = new Set(renamed.filter((ruling, index) => ruling.slug === rulings[index]!.slug).map(keyOf));
+  // Duplicates under the same name are left for the validation to report.
+  return renamed.filter((ruling, index) => {
+    if (ruling.slug === rulings[index]!.slug) return true;
+    const key = keyOf(ruling);
+    if (kept.has(key)) return false;
+    kept.add(key);
+    return true;
+  });
 }
 
 /** A stored ruleset with the current slugs of perks that were renamed after it was compiled. */

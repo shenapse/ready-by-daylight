@@ -1,5 +1,5 @@
 import React from 'react';
-import { Loader2, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Info, Loader2, type LucideIcon, OctagonAlert } from 'lucide-react';
 
 /*
  * What each color means. A color never stands for two things, so a selected tab can't look like an error.
@@ -20,6 +20,17 @@ export const SELECTED_TAB = 'border-sky-500 bg-sky-600/30 text-sky-50';
 
 /** The selected part of a segmented control, whose parts have no border of their own. */
 export const SELECTED_SEGMENT = 'bg-sky-600/30 text-sky-100 ring-1 ring-sky-500/50';
+
+/** A slot that holds something, and whatever else is chosen like one. */
+export const SLOT_SURFACE = 'border-slate-700/80 bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]';
+
+export const FOCUS_OUTLINE = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400';
+
+/** Fills a bordered tile with a color that is data, faint enough for light text on it. */
+export const tintedTile = (color: string): React.CSSProperties => ({
+  backgroundColor: `color-mix(in srgb, ${color} 25%, transparent)`,
+  borderColor: `color-mix(in srgb, ${color} 60%, transparent)`,
+});
 
 const TONES = {
   primary: 'border-sky-700 bg-sky-700 text-white hover:bg-sky-600',
@@ -59,7 +70,7 @@ export function Panel({
   actions,
   children,
 }: {
-  title: string;
+  title: React.ReactNode;
   icon?: LucideIcon;
   description?: string;
   actions?: React.ReactNode;
@@ -104,6 +115,12 @@ export function Notice({
     </div>
   );
 }
+
+export const SEVERITY_STYLE: Record<'error' | 'warning' | 'notice', { icon: LucideIcon; text: string; border: string }> = {
+  error: { icon: OctagonAlert, text: 'text-rose-300', border: 'border-rose-500/40' },
+  warning: { icon: AlertTriangle, text: 'text-amber-300', border: 'border-amber-500/40' },
+  notice: { icon: Info, text: 'text-sky-300', border: 'border-sky-500/35' },
+};
 
 const BADGE_TONES = {
   neutral: 'border-slate-700 bg-slate-900/60 text-slate-300',

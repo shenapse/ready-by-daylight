@@ -8,7 +8,6 @@ import {
 } from '@rbd/catalog';
 import { Document, isPair, isScalar, isSeq, visit } from 'yaml';
 import { z } from 'zod';
-import { DEFAULT_VISIBILITY } from './compiler.js';
 import { type EntityKind, entitiesOf, entityLabel } from './entities.js';
 import { MAX_GROUPS_PER_KILLER } from './parser.js';
 import {
@@ -21,6 +20,7 @@ import {
 } from './paths.js';
 import type { BalancingFileMap } from './types.js';
 import { comboKey, compareStrings, slugify } from './util.js';
+import { DEFAULT_VISIBILITY } from './visibility.js';
 
 const legacyId = z.union([z.string(), z.number()]);
 const ids = z.array(legacyId).default([]);
@@ -182,6 +182,7 @@ class BbdImporter {
             show_groups: DEFAULT_VISIBILITY.showGroups,
             show_killer_overrides: DEFAULT_VISIBILITY.showKillerOverrides,
             show_notes_in_crafter: DEFAULT_VISIBILITY.showNotesInCrafter,
+            allow_text_export: DEFAULT_VISIBILITY.allowTextExport,
             allow_data_download: DEFAULT_VISIBILITY.allowDataDownload,
           },
         },

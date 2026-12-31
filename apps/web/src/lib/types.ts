@@ -3,7 +3,11 @@ import type {
   BuildLoadout,
   BuildViolation,
   CompiledRuleset,
+  HotfixKillerState,
+  HotfixLogEntry,
   HotfixOverlay,
+  HotfixRulingState,
+  NormalOverview,
   PublicationReview,
   PublicRulesetProjection,
   RulesetDiff,
@@ -104,6 +108,8 @@ export interface EligibilitySummary {
   orgManager: Eligibility;
   orgCollaborator: Eligibility;
   orgCollaboratorPublishing: Eligibility;
+  /** Joining one project by invite, and editing its files. */
+  projectCollaborator: Eligibility;
   /** Owning a personal watchlist. */
   personalWatchlist: Eligibility;
   /** Joining somebody's personal watchlist, and editing its builds. */
@@ -253,6 +259,8 @@ export interface RulesetSummaryItem {
   moderationStatus?: RulesetModerationStatus;
   moderationReason?: string | null;
   moderatedAt?: number | null;
+  /** To quote when saving. Only for those who manage the ruleset. */
+  settingsVersion?: string;
   createdAt: number;
   updatedAt: number;
   latestVersionTag: string | null;
@@ -266,6 +274,7 @@ export interface PublicRulesetListResponse {
 export interface PublicRulesetListItem extends RulesetSummaryItem {
   org: PublicOrgSummary;
   latestVersionTag: string;
+  hasHotfix: boolean;
 }
 
 export interface PublicVersionSummary {
@@ -338,7 +347,7 @@ export interface PreviewBundleResponse {
   diff: RulesetDiff | null;
   /** Compared with the live version, hotfix included. `null` when the bundle does not compile. */
   review: PublicationReview | null;
-  /** The live hotfix, about which the publication has to decide. */
+  /** The live hotfix, which stays in force on the new version. */
   hotfix: HotfixOverlay | null;
 }
 
@@ -394,7 +403,7 @@ export interface AdminEphemeralEventItem extends EphemeralEventItem {
 
 export interface AdminAbuseReportItem {
   id: string;
-  targetType: 'ephemeral_ruleset' | 'ruleset' | 'organization';
+  targetType: 'ephemeral_ruleset' | 'ruleset' | 'organization' | 'build_gallery';
   targetId: string;
   targetLabel: string;
   reasonCategory: AbuseReportReasonCategory;
@@ -405,7 +414,14 @@ export interface AdminAbuseReportItem {
   resolverUsername: string | null;
   createdAt: number;
   resolvedAt: number | null;
+  /** Of a reported gallery that still exists. Visitors never learn who owns it. */
+  gallery: {
+    moderationStatus: GalleryModerationStatus;
+    owner: { kind: 'user'; id: string; name: string } | { kind: 'org'; slug: string };
+  } | null;
 }
+
+export type GalleryModerationStatus = 'active' | 'hidden';
 
 export interface SandboxStateResponse {
   ok: boolean;
@@ -449,8 +465,10 @@ export interface EphemeralEventItem {
   purgeAt: number;
   archivedAt: number | null;
   effectiveStatus: RulesetEffectiveStatus;
-  /** When an emergency hotfix went live on the current revision. */
+  /** When temporary rulings were last changed, while any is in force. */
   hotfixAt: number | null;
+  /** To quote when saving settings. Only for the event's owner and platform admins. */
+  settingsVersion?: string;
   /** The project that publishes the event. Only for the event's owner and platform admins. */
   projectId?: string | null;
   projectRevision?: number | null;
@@ -507,12 +525,41 @@ export type BalancingSelection =
 // ---------------------------------------------------------------------------
 
 export type ProjectManagement = 'rbd' | 'github';
-export type HotfixResolution = 'discard' | 'keep';
+/** Who did something to a temporary ruling, and when. `by` is `null` for a deleted account. */
+export interface HotfixAct {
+  at: number;
+  by: { username: string; displayName: string | null } | null;
+}
+
+export interface HotfixOrigin {
+  /** `null` when it was applied before changes were recorded. */
+  applied: HotfixAct | null;
+  reasonEdited: HotfixAct | null;
+}
+
+/** The temporary rulings of a ruleset or event, for the people who manage it. */
+export interface HotfixManagement {
+  /** For an organization's ruleset: the live version. */
+  versionId?: string;
+  versionTag?: string;
+  /** For an event. */
+  revision?: number;
+  rulings: (HotfixRulingState & HotfixOrigin)[];
+  disabledKillers: (HotfixKillerState & HotfixOrigin)[];
+  /** The replacement notes for the whole ruleset, with their reason. */
+  notes: ({ text: LocalizedText; reason?: string } & HotfixOrigin) | null;
+  /** What the files alone say. What is not listed is allowed everywhere. */
+  normal: NormalOverview;
+  legacy: boolean;
+  /** Newest first. */
+  history: (HotfixAct & { versionLabel: string | null; changes: HotfixLogEntry[] })[];
+}
 export type SnapshotName = 'source' | 'good' | 'previous_good' | 'baseline';
 export type CompareBase = 'previous_good' | 'baseline' | 'published';
 
 export type ProjectOwner =
-  | { kind: 'personal' }
+  /** `suspended` is told to invited editors only: the owner's account is, and the project is read-only for them. */
+  | { kind: 'personal'; suspended?: boolean }
   | { kind: 'org'; orgSlug: string; orgName: string; role: OrgRole; suspended: boolean };
 
 export interface ProjectSummary {
@@ -520,6 +567,8 @@ export interface ProjectSummary {
   slug: string;
   name: string;
   owner: ProjectOwner;
+  /** Invited to edit this one project only: `role` of an organization's project is then `editor`. */
+  isGuest: boolean;
   management: ProjectManagement;
   /** Changes with every switch of the management; sent back to prove what was seen. */
   managementEpoch: number;
@@ -541,7 +590,7 @@ export interface ProjectSnapshot {
   fileCount: number;
   diagnostics: ValidationDiagnostic[];
   via: 'create' | 'upload' | 'mcp' | 'github' | 'restore' | 'copy' | 'baseline' | 'publish';
-  /** The commit, version or event the files came from, if any; `web_edit` for an edit on the website. */
+  /** The commit, version, event or published ruleset the files came from, if any; `web_edit` for an edit on the website. */
   label: string | null;
   createdAt: number;
 }
@@ -549,6 +598,7 @@ export interface ProjectSnapshot {
 export interface ProjectEvent extends EphemeralEventItem {
   nextUpdateAt: number | null;
   hasUnpublishedChanges: boolean;
+  onlyFilesChanged: boolean;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -559,13 +609,72 @@ export interface ProjectDetail extends ProjectSummary {
   /** Why the newest repository state could not be read, while GitHub manages the project. */
   sourceErrorCode: string | null;
   share: { createdAt: number; expiresAt: number } | null;
-  published: { version: OrgVersionItem; hasUnpublishedChanges: boolean; behindLive: boolean } | null;
+  published: {
+    version: OrgVersionItem;
+    hasUnpublishedChanges: boolean;
+    /** The unpublished changes make no difference to the rules or to what players see. */
+    onlyFilesChanged: boolean;
+    behindLive: boolean;
+  } | null;
   events: ProjectEvent[];
 }
 
+export interface ProjectInvite {
+  id: string;
+  expiresAt: number;
+  maxUses: number;
+  useCount: number;
+  createdAt: number;
+}
+
+export interface ProjectMember extends WatchPerson {
+  joinedAt: number;
+}
+
+export interface ProjectMembersResponse {
+  canManage: boolean;
+  /** Invited editors that a project can have. */
+  limit: number;
+  members: ProjectMember[];
+  /** Empty for those who do not manage the project. */
+  invites: ProjectInvite[];
+}
+
+/** What an invite link shows before the person joins. */
+export interface ProjectInvitePreview {
+  project: { name: string };
+  org?: { name: string };
+  invitedBy: WatchPerson | null;
+  expiresAt: number;
+}
+
+export interface OrgBaseRuleset {
+  slug: string;
+  name: LocalizedText;
+  latestVersionTag: string | null;
+  hasHotfix: boolean;
+  /** Whether a new project can start from it. */
+  usableAsBase: boolean;
+}
+
+/** Whether the person may start projects from a GitHub repository for this owner. */
+export interface GitHubCreation {
+  canConnectGitHub: boolean;
+  /** Why not, as the server would refuse it. */
+  gitHubBlocker: {
+    error: string;
+    message: string;
+    eligibility?: Eligibility;
+    representative?: OrgRepresentativeStatus;
+  } | null;
+}
+
 export interface ProjectListResponse {
-  personal: { limit: number; maxBytes: number; projects: ProjectSummary[] };
-  organizations: Array<{
+  github: { configured: boolean; canInstall: boolean };
+  personal: GitHubCreation & { limit: number; maxBytes: number; projects: ProjectSummary[] };
+  /** Projects of others that the person was invited to edit. */
+  shared: ProjectSummary[];
+  organizations: Array<GitHubCreation & {
     slug: string;
     name: string;
     role: OrgRole;
@@ -574,6 +683,8 @@ export interface ProjectListResponse {
     unpublishedCount: number;
     maxBytes: number;
     projects: Array<ProjectSummary & { isPublished: boolean }>;
+    /** Everything published, unlisted rulesets and those without a project included. */
+    rulesets: OrgBaseRuleset[];
   }>;
 }
 
@@ -621,11 +732,13 @@ export interface ProjectReview {
   liveVersionTag?: string | null;
   suggestedVersionTag?: string | null;
   nextUpdateAt?: number | null;
-  /** The live hotfix, about which the publication has to decide. */
+  /** The live hotfix, which stays in force on the new version. */
   hotfix: HotfixOverlay | null;
   diagnostics: ValidationDiagnostic[];
   diff: RulesetDiff | null;
   review: PublicationReview;
+  /** What the files allow, for the settings of a new event. */
+  visibility?: VisibilityPolicy;
 }
 
 // ---------------------------------------------------------------------------
@@ -647,6 +760,7 @@ export type GitHubRunStatus =
   | 'failed'
   | 'rejected'
   | 'cancelled';
+/** `hotfix_conflict` is only found on older runs. */
 export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
 
 export interface GitHubSyncRun {
@@ -691,6 +805,8 @@ export interface GitHubLink {
   syncMode: GitHubSyncMode;
   publishMode: GitHubPublishMode;
   enabled: boolean;
+  /** To quote when saving modes or resuming. */
+  settingsVersion: string;
   pausedReason: string | null;
   pausedAt: number | null;
   responsibleUserId: string | null;
@@ -719,14 +835,18 @@ export interface GitHubGrantRepository {
   private: boolean;
 }
 
-export interface GitHubSyncStatus {
+/** What the person can reach on GitHub, for one project or for creating projects. */
+export interface GitHubAccess {
   configured: boolean;
   canInstall: boolean;
   canManage: boolean;
+  grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
+}
+
+export interface GitHubSyncStatus extends GitHubAccess {
   /** Organizations may publish pushes or releases automatically; personal projects never do. */
   canAutoPublish: boolean;
   link: GitHubLink | null;
-  grant: { githubLogin: string; expiresAt: number; repositories: GitHubGrantRepository[] } | null;
 }
 
 /** A checked repository state. Nothing changes until it is confirmed. */
@@ -811,7 +931,7 @@ export interface OAuthRequestDetails {
   resource: string;
   maxDays: number;
   suspended: boolean;
-  projects: Array<Pick<ProjectSummary, 'id' | 'slug' | 'name' | 'management' | 'owner'>>;
+  projects: Array<Pick<ProjectSummary, 'id' | 'slug' | 'name' | 'management' | 'owner' | 'isGuest'>>;
 }
 
 export interface CreatedMcpToken {
@@ -849,6 +969,8 @@ export interface WatchLimits {
   totalBuilds: number | null;
   webhooks: number;
   members: number | null;
+  /** People who joined by an invite link. An organization's own members need no such seat. */
+  editors: number;
   tokens: number;
 }
 
@@ -858,7 +980,9 @@ interface WatchlistBase {
   kind: 'personal' | 'org';
   role: WatchRole;
   canManage: boolean;
-  org: { id: string; slug: string; name: string } | null;
+  /** Invited as an editor of this one list, without belonging to the organization that owns it. */
+  isGuest: boolean;
+  org: { id: string; slug: string; name: string; isSuspended: boolean } | null;
   notifyMode: WatchNotifyMode;
   notifyOnTeamFix: boolean;
   status: 'active' | 'target_unavailable';
@@ -925,6 +1049,8 @@ export interface WatchBuildInput {
 
 export interface WatchMember extends WatchPerson {
   role: WatchRole;
+  /** An editor of this one list of an organization, from outside of it. */
+  isGuest: boolean;
   joinedAt: number;
 }
 
@@ -949,7 +1075,7 @@ export interface WatchWebhook {
 export interface WatchDelivery {
   id: string;
   webhookId: string | null;
-  eventType: 'build_regression' | 'build_resolved' | 'ruleset_updated' | 'team_fix' | 'test';
+  eventType: 'build_regression' | 'build_resolved' | 'ruleset_updated' | 'team_fix' | 'gallery_sheets_removed' | 'test';
   versionKey: string | null;
   status: 'sent' | 'failed';
   httpStatus: number | null;
@@ -981,13 +1107,20 @@ export interface WatchInvite {
 /** What an invite link shows before the person joins. */
 export interface WatchInvitePreview {
   watchlist: { name: string };
+  /** For an organization's watchlist only. */
+  org?: { name: string };
   /** Null once the account that made the invite is gone. */
   invitedBy: WatchPerson | null;
   expiresAt: number;
 }
 
 export interface WatchlistDetails {
-  watchlist: WatchlistBase & { validBuilds: number; uncheckedBuilds: number };
+  watchlist: WatchlistBase & {
+    validBuilds: number;
+    uncheckedBuilds: number;
+    /** Of the organization that owns the list. Null for personal lists, and for those who only edit. */
+    representativeStatus: OrgRepresentativeStatus['status'] | null;
+  };
   target: {
     type: WatchTargetType;
     id: string | null;
@@ -999,9 +1132,14 @@ export interface WatchlistDetails {
     versionLabel: string | null;
     checkedVersionKey: string | null;
     checkedVersionLabel: string | null;
+    /** The rules are open to people with the link only. */
+    isUnlisted: boolean;
   };
+  /** Null until somebody publishes it. Withdrawing it keeps its address and sheets. */
+  gallery: WatchGallery | null;
   limits: WatchLimits;
   builds: WatchBuild[];
+  /** A guest gets only the invited editors, and neither webhooks nor deliveries. */
   members: WatchMember[];
   webhooks: WatchWebhook[];
   deliveries: WatchDelivery[];
@@ -1025,4 +1163,99 @@ export interface CreatedWatchToken {
   /** Such as `https://example.com/api/watch/v1/lists/<id>`. */
   endpoint: string;
   apiToken: WatchToken;
+}
+
+// ---------------------------------------------------------------------------
+// Build Gallery
+// ---------------------------------------------------------------------------
+
+/** What visitors see of a sheet that breaks the current rules. */
+export type GalleryViolationDisplay = 'warn' | 'collapse' | 'hide';
+
+/** How far the publisher's name can be trusted. An organization has been reviewed, a person has not. */
+export type GalleryPublisherType = 'anonymous' | 'unverified' | 'organization';
+
+/** What the publisher chose to show. Everything about themselves is optional. */
+export interface GallerySettings {
+  /** A person's choice, or the registered name of the organization. */
+  teamName: string | null;
+  /** No longer supported. */
+  logo: null;
+  /** This and the links are for organizations only, as are the descriptions of sheets. */
+  introduction: string | null;
+  websiteUrl: string | null;
+  discordUrl: string | null;
+  showPlayerNames: boolean;
+  showDates: boolean;
+  violationDisplay: GalleryViolationDisplay;
+}
+
+/** The published copy of a watched build. It only changes when somebody publishes again. */
+export interface WatchGallerySheet {
+  buildId: string;
+  title: string;
+  description: string | null;
+  build: BuildLoadout;
+  /** Of the watched build that was copied. */
+  revision: number;
+  status: Exclude<WatchBuildStatus, 'unchecked'>;
+  violationCount: number;
+  violations: BuildViolation[];
+  checkedVersionKey: string;
+  updatedAt: number;
+}
+
+/** The gallery as the people of its watchlist see it. */
+export interface WatchGallery {
+  id: string;
+  path: string;
+  revision: number;
+  isPublished: boolean;
+  /** Sheets that left it since the last publication, because their builds were deleted. */
+  endedSheets: number;
+  isHiddenByModerator: boolean;
+  moderationReason: string | null;
+  settings: GallerySettings;
+  publisherType: GalleryPublisherType;
+  /** Still stored from before it was ruled out, but shown to nobody. The next publication removes it. */
+  withheld: Array<'teamName' | 'logo' | 'introduction' | 'websiteUrl' | 'discordUrl' | 'description'>;
+  publishedAt: number;
+  updatedAt: number;
+  sheets: WatchGallerySheet[];
+}
+
+/** The whole gallery as it should be: sheets that are not named are withdrawn. */
+export interface GalleryContent {
+  settings: GallerySettings;
+  sheets: Array<{ buildId: string; revision: number; description: string | null }>;
+}
+
+export interface PublicGallerySheet {
+  id: string;
+  title: string;
+  description: string | null;
+  build: BuildLoadout;
+  /** `checking` while the result is of an earlier version of the rules. */
+  status: 'valid' | 'invalid' | 'checking';
+  violationCount: number;
+  violations: BuildViolation[];
+  dates: { publishedAt: number; updatedAt: number; checkedAt: number } | null;
+}
+
+/** All that visitors get. */
+export interface PublicGallery {
+  gallery: {
+    /** Null in the preview of a gallery that was never published. */
+    id: string | null;
+    teamName: string | null;
+    publisherType: GalleryPublisherType;
+    logo: null;
+    introduction: string | null;
+    websiteUrl: string | null;
+    discordUrl: string | null;
+    collapseViolations: boolean;
+    updatedAt: number | null;
+  };
+  ruleset: { name: LocalizedText; orgName: string; path: string; versionLabel: string };
+  sheets: PublicGallerySheet[];
 }

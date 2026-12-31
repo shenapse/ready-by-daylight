@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import sharp, { type Sharp } from 'sharp';
+import type { Sharp } from 'sharp';
 import type { IconManifestEntry } from '../manifest.js';
 import type { GameCatalog } from '../types.js';
 
@@ -24,14 +24,14 @@ export function toAssetSlug(name: string): string {
 
 const kebab = (slug: string): string => slug.replace(/_/g, '-');
 
-/** Survivor and map pictures and event-only entities are not used as icons. */
+/** Survivor and map pictures are not used as icons. Of the event-only entities, dbd-assets has the Firecracker. */
 export function needsDbdAsset(entry: IconManifestEntry, catalog: GameCatalog): boolean {
   switch (entry.category) {
     case 'survivor':
     case 'map':
       return false;
     case 'item':
-      return catalog.items[entry.slug]!.rarity !== 'event';
+      return catalog.items[entry.slug]!.rarity !== 'event' || entry.slug === 'chinese_firecracker';
     case 'item_addon':
       return catalog.itemAddons[entry.slug]!.rarity !== 'event';
     case 'power_addon':
@@ -105,8 +105,15 @@ export interface DbdAssetPlan {
 const PNG_BACKGROUND = 0x10;
 const PNG_BACKGROUND_TOLERANCE = 3;
 
+/**
+ * Loaded on first use: it is a native module that the published CLI has only as an optional
+ * dependency, and nothing but this conversion needs it.
+ */
+const loadSharp = async () => (await import('sharp')).default;
+
 /** Makes the background around the icon's frame transparent, starting from the image's edges. */
-async function cutOutPngIcon(source: string): Promise<Sharp> {
+async function cutOutPngIcon(source: Uint8Array): Promise<Sharp> {
+  const sharp = await loadSharp();
   const { data, info } = await sharp(source)
     .ensureAlpha()
     .raw()
@@ -143,7 +150,8 @@ const PORTRAIT_MARGIN_ALPHA = 8;
  * Crops the transparent margins of a portrait. Build Sheets scale portraits to a column's width and
  * draw them from the top, so a figure set low in its picture (such as The Good Guy) would be cut off.
  */
-async function trimPortrait(source: string): Promise<Sharp> {
+async function trimPortrait(source: Uint8Array): Promise<Sharp> {
+  const sharp = await loadSharp();
   const { data, info } = await sharp(source).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = info;
   let top = height;
@@ -167,21 +175,29 @@ async function trimPortrait(source: string): Promise<Sharp> {
 
 /**
  * Catalog icon paths are always WebP, so PNG sources are cut out and converted losslessly.
- * Portraits lose their transparent margins.
+ * Portraits lose their transparent margins. Other WebP files stay as they are.
  */
+export async function renderDbdAsset(
+  source: Uint8Array,
+  { isPng, category }: { isPng: boolean; category?: IconManifestEntry['category'] },
+): Promise<Uint8Array> {
+  if (category === 'killer_portrait') {
+    return (await trimPortrait(source)).webp({ quality: 90, alphaQuality: 100 }).toBuffer();
+  }
+  return isPng ? (await cutOutPngIcon(source)).webp({ lossless: true }).toBuffer() : source;
+}
+
 export async function copyDbdAsset(
   source: string,
   target: string,
   category?: IconManifestEntry['category'],
 ): Promise<void> {
+  const image = await renderDbdAsset(await fs.readFile(source), {
+    isPng: path.extname(source) === '.png',
+    category,
+  });
   await fs.mkdir(path.dirname(target), { recursive: true });
-  if (category === 'killer_portrait') {
-    await (await trimPortrait(source)).webp({ quality: 90, alphaQuality: 100 }).toFile(target);
-  } else if (path.extname(source) === '.png') {
-    await (await cutOutPngIcon(source)).webp({ lossless: true }).toFile(target);
-  } else {
-    await fs.copyFile(source, target);
-  }
+  await fs.writeFile(target, image);
 }
 
 export async function planDbdAssetCopy(

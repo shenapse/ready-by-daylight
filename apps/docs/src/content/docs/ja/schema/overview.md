@@ -141,6 +141,23 @@ items:
       group: s-tier
 ```
 
+### レアリティ単位のホワイトリスト（アドオンのみ）
+
+`survivor.item_addons`、`killer.power_addons`、キラー別ファイルの `power_addons` では、ホワイトリストにスラッグと並べてレアリティを書けます。
+
+```yaml
+item_addons:
+  whitelist:
+    - rarity: common              # コモンのアドオンすべて
+    - rarity: uncommon            # 医療キット用のアンコモンすべて
+      item_type: med_kit
+    - gel_dressings               # 個別指定も併用可
+```
+
+- `item_type` を付けると、そのレアリティのうち特定の種類のアイテム用（`med_kit`、`toolbox`、`flashlight`、`key`、`map`、`firecracker`）だけに絞れます。キラーのアドオンでは使えません。
+- いずれかの項目に当てはまるアドオンはホワイトリストを通過します。他のファイルの禁止と `ban_rarities` は引き続き適用されます。
+- レアリティは現在のゲームデータを参照します。`catalog_version` が固定するのは存在するアドオンだけで、レアリティは固定**されません**。ゲームの更新でレアリティが変わると、このリストで許可される範囲も変わります。変化は次の公開前レビューに表示され、新たに許可されるものには確認が必要です。範囲を固定したい場合はスラッグで列挙してください。
+
 ### `ban_rarities` を含むアドオンブロック
 
 `survivor.item_addons`、`killer.power_addons`、キラー別ファイルの `power_addons` では `ban_rarities` も使えます。指定できるレアリティは `common`、`uncommon`、`rare`、`very_rare`、`ultra_rare`、`event` の 6 種類です。

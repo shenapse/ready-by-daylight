@@ -141,6 +141,23 @@ items:
       group: s-tier
 ```
 
+### Whitelist by rarity (add-ons only)
+
+In `survivor.item_addons`, `killer.power_addons`, and killer-file `power_addons`, a whitelist can name whole rarities next to slugs:
+
+```yaml
+item_addons:
+  whitelist:
+    - rarity: common              # Every common add-on
+    - rarity: uncommon            # Every uncommon add-on for Med-Kits
+      item_type: med_kit
+    - gel_dressings               # And one by name
+```
+
+- `item_type` limits a rarity to the add-ons for one type of item (`med_kit`, `toolbox`, `flashlight`, `key`, `map`, or `firecracker`). It is not available for power add-ons.
+- An add-on passes the whitelist when any entry covers it. Bans in other files and `ban_rarities` still apply.
+- Rarities come from the current game data. `catalog_version` locks which add-ons exist, but **not** their rarity. If a game update changes an add-on's rarity, what this list allows changes too; the next publication review shows it and asks you to acknowledge anything newly allowed. List add-ons by slug if you need a fixed set.
+
 ### Add-on block with `ban_rarities`
 
 `survivor.item_addons`, `killer.power_addons`, and killer-file `power_addons` also accept `ban_rarities`. Valid rarity values are `common`, `uncommon`, `rare`, `very_rare`, `ultra_rare`, and `event`.

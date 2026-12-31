@@ -40,6 +40,9 @@ import type {
   OrgRole,
   UserRow,
 } from '../types.js';
+import { acceptOrgInvite } from './organizer.js';
+import { acceptProjectInvite } from './project-members.js';
+import { acceptWatchInvite } from './watch.js';
 
 const DISCORD_API = 'https://discord.com/api';
 
@@ -134,15 +137,73 @@ function factsFrom(profile: DiscordUser, now: number): DiscordFacts {
   };
 }
 
-/** Pages a login may return to: the Crafter, Build Watch, OAuth consent (Remote MCP), Organizer, projects and the Web Editor (`/try` is its former address). */
+/** Pages a login or a re-confirmation may return to: every page of the web app, each spelled out (`/try` is the former address of the Web Editor). Keep in step with `RETURN_TO` in `apps/web/src/lib/returnTo.ts`. */
 const RETURN_TO =
-  /^\/(|oauth\/consent|organizer|editor|try|workspace(?:\/[A-Za-z0-9-]{1,64})?|watch(?:\/[A-Za-z0-9_-]{1,128}|\/invite\/[A-Za-z0-9_-]{1,128})?|e\/[A-Za-z0-9_-]{1,64}\/craft)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
+  /^\/(|admin|editor|oauth\/consent|organizer|privacy|sandbox|terms|try|rules(?:\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})?|workspace(?:\/[A-Za-z0-9-]{1,64}(?:\/preview)?|\/invite\/[A-Za-z0-9_-]{1,128})?|preview\/[A-Za-z0-9_-]{1,128}|gallery\/[A-Za-z0-9_-]{1,128}|watch(?:\/[A-Za-z0-9_-]{1,128}|\/invite\/[A-Za-z0-9_-]{1,128})?|e\/[A-Za-z0-9_-]{1,64}(?:\/craft)?)(\?[A-Za-z0-9\-._~%=&+]*)?$/;
 
-const startSchema = z.object({
-  purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),
-  guildId: z.string().optional(),
-  returnTo: z.string().max(3000).regex(RETURN_TO).optional(),
-});
+const MAX_RETURN_TO: Record<'login' | 'reconfirm', number> = {
+  login: 3000,
+  // Together with the user it is bound to, the state must fit in a cookie of 4096 bytes.
+  reconfirm: 2800,
+};
+const isReturnTo = (address: string, purpose: keyof typeof MAX_RETURN_TO): boolean =>
+  address.length <= MAX_RETURN_TO[purpose] && RETURN_TO.test(address);
+
+/** The invite that a page to return to is for, if any. */
+function inviteOf(address: string) {
+  const url = new URL(address, 'http://localhost');
+  const [, page, token] = /^\/(workspace|watch)\/invite\/([A-Za-z0-9_-]+)$/.exec(url.pathname) ?? [];
+  if (token) return { page: page as 'workspace' | 'watch', token };
+  const orgToken = url.pathname === '/organizer' ? url.searchParams.get('invite') : null;
+  return orgToken ? { page: 'organizer' as const, token: orgToken } : null;
+}
+
+const joinedPage = {
+  workspace: (id: string) => `/workspace/${encodeURIComponent(id)}`,
+  watch: (id: string) => `/watch/${encodeURIComponent(id)}`,
+  organizer: (slug: string) => `/organizer?view=${encodeURIComponent(slug)}`,
+};
+
+/**
+ * Completes the invite that a login was started for, and returns the page to show. Where that fails, it is
+ * the invite's own page, which says what is wrong and lets the person try again: they are logged in.
+ */
+async function joinAfterLogin(c: AppContext, user: UserRow, address: string): Promise<string> {
+  const { page, token } = inviteOf(address)!;
+  try {
+    const joined =
+      page === 'workspace'
+        ? (await acceptProjectInvite(c, user, token)).project.id
+        : page === 'watch'
+          ? (await acceptWatchInvite(c, user, token)).watchlist.id
+          : (await acceptOrgInvite(c, user, token)).org.slug;
+    return withResult(joinedPage[page](joined), 'joined');
+  } catch (error) {
+    if (!(error instanceof ApiError)) {
+      console.error('Could not complete an invite after the login', error);
+      return withResult(address, 'join_failed');
+    }
+    const { projectId, watchlistId, orgSlug } = error.details as Record<string, string | undefined>;
+    const existing = error.code === 'already_member' ? (projectId ?? watchlistId ?? orgSlug) : undefined;
+    if (existing) return withResult(joinedPage[page](existing), 'already_joined');
+    const isGone = error.code === 'invite_unavailable' || error.status === 404;
+    return withResult(address, isGone ? 'join_gone' : error.code === 'eligibility_unmet' ? 'join_ineligible' : 'join_failed');
+  }
+}
+
+const startSchema = z
+  .object({
+    purpose: z.enum(['login', 'reconfirm', 'guild']).default('login'),
+    guildId: z.string().optional(),
+    returnTo: z.string().optional(),
+    /** For a login from an invite's page: join by that invite as soon as the login is done. */
+    join: z.literal('1').optional(),
+  })
+  // A login with a bad address is refused. A re-confirmation goes on, and ends at the organizer page.
+  .refine(({ purpose, returnTo }) => purpose !== 'login' || returnTo === undefined || isReturnTo(returnTo, purpose), {
+    path: ['returnTo'],
+    message: 'Not a page to return to',
+  });
 
 const devLoginSchema = z.object({
   persona: z.enum(['admin', 'reviewer', 'organizer', 'collaborator', 'applicant']),
@@ -226,12 +287,23 @@ export const guildVerificationJson = (row: GuildVerificationRow) => ({
   verifiedAt: row.verified_at,
 });
 
-const redirectWith = (c: AppContext, result: string) =>
-  c.redirect(`/organizer?discord=${encodeURIComponent(result)}`);
+/** Reports the result on the page that a re-confirmation, or a login to join, was started from, or else on the organizer page. */
+function redirectWith(c: AppContext, claims: TokenClaims, result: string) {
+  const isKnown =
+    (claims.purpose === 'reconfirm' || claims.join === true) && claims.ret !== undefined && isReturnTo(claims.ret, 'reconfirm');
+  return c.redirect(withResult(isKnown ? claims.ret! : '/organizer', result));
+}
+
+function withResult(address: string, result: string): string {
+  const [path, query] = address.split('?');
+  const params = new URLSearchParams(query);
+  params.set('discord', result);
+  return `${path}?${params}`;
+}
 
 export const authRoutes = new Hono<AppEnv>()
   .get('/discord', async (c) => {
-    const { purpose, guildId, returnTo } = parseWith(startSchema, c.req.query());
+    const { purpose, guildId, returnTo, join } = parseWith(startSchema, c.req.query());
     const { clientId, redirectUri } = discordConfig(c);
     let sub: string | undefined;
     if (purpose !== 'login') {
@@ -241,12 +313,23 @@ export const authRoutes = new Hono<AppEnv>()
         throw new ApiError(400, 'invalid_guild_id', 'Enter the numeric ID of your Discord server');
       }
     }
+    // Joining takes a click on the site's own invite page. A link from elsewhere only logs in, and the
+    // invite's page then asks.
+    const joins =
+      join !== undefined &&
+      purpose === 'login' &&
+      returnTo !== undefined &&
+      isReturnTo(returnTo, 'reconfirm') &&
+      inviteOf(returnTo) !== null &&
+      c.req.header('Sec-Fetch-Site') === 'same-origin';
     const state = randomToken();
     await issueCookie(c, 'oauth', sub, {
       nonce: state,
       purpose,
       ...(purpose === 'guild' && { gid: guildId }),
-      ...(purpose === 'login' && returnTo && { ret: returnTo }),
+      // A server check always ends at the organizer page, which keeps what was typed for it.
+      ...(purpose !== 'guild' && returnTo && isReturnTo(returnTo, purpose) && { ret: returnTo }),
+      ...(joins && { join: true as const }),
     });
     const url = new URL('https://discord.com/oauth2/authorize');
     url.search = new URLSearchParams({
@@ -267,13 +350,19 @@ export const authRoutes = new Hono<AppEnv>()
     if (!claims?.nonce || state !== claims.nonce) {
       throw new ApiError(400, 'invalid_state', 'Login expired; please try again');
     }
-    if (error) return redirectWith(c, 'cancelled');
+    if (error) return redirectWith(c, claims, 'cancelled');
     if (!code) throw new ApiError(400, 'invalid_request', 'Missing authorization code');
     const purpose = claims.purpose ?? 'login';
     const now = c.var.deps.now();
 
     if (purpose === 'login') {
-      const { profile } = await fetchDiscord(c, code);
+      let profile: DiscordUser;
+      try {
+        ({ profile } = await fetchDiscord(c, code));
+      } catch (failure) {
+        if (claims.join && failure instanceof ApiError) return redirectWith(c, claims, 'login_failed');
+        throw failure;
+      }
       const adminIds = (c.env.INITIAL_ADMIN_DISCORD_IDS ?? '').split(',').map((id) => id.trim());
       const user = await upsertUser(
         c.env.DB,
@@ -289,13 +378,14 @@ export const authRoutes = new Hono<AppEnv>()
         now,
       );
       await issueCookie(c, 'session', user.id);
+      if (claims.join && claims.ret) return c.redirect(await joinAfterLogin(c, user, claims.ret));
       return c.redirect(claims.ret && RETURN_TO.test(claims.ret) ? claims.ret : '/organizer');
     }
 
     // Re-confirmation: the session must still be the user who started it, and Discord must answer
     // for the same account. Another Discord account never replaces the stored facts.
     const user = await currentUser(c);
-    if (!user || user.id !== claims.sub) return redirectWith(c, 'session_mismatch');
+    if (!user || user.id !== claims.sub) return redirectWith(c, claims, 'session_mismatch');
     const { profile, guild } = await fetchDiscord(c, code, claims.gid);
     if (profile.id !== user.discord_id) {
       await auditStatement(c.env.DB, {
@@ -306,7 +396,7 @@ export const authRoutes = new Hono<AppEnv>()
         metadata: { purpose },
         now,
       }).run();
-      return redirectWith(c, 'account_mismatch');
+      return redirectWith(c, claims, 'account_mismatch');
     }
     const updated = (await updateUserFacts(
       c.env.DB,
@@ -319,7 +409,7 @@ export const authRoutes = new Hono<AppEnv>()
       },
       now,
     ))!;
-    if (purpose === 'reconfirm') return redirectWith(c, 'reconfirmed');
+    if (purpose === 'reconfirm') return redirectWith(c, claims, 'reconfirmed');
 
     const basis = guild && guildPermissionBasis(guild);
     if (!guild || !basis) {
@@ -331,7 +421,7 @@ export const authRoutes = new Hono<AppEnv>()
         metadata: { guildId: claims.gid, member: guild !== null },
         now,
       }).run();
-      return redirectWith(c, guild ? 'guild_not_permitted' : 'guild_not_found');
+      return redirectWith(c, claims, guild ? 'guild_not_permitted' : 'guild_not_found');
     }
     const verification = (await insertGuildVerification(c, updated, guild, basis, now))!;
     await auditStatement(c.env.DB, {
@@ -342,7 +432,7 @@ export const authRoutes = new Hono<AppEnv>()
       metadata: { verificationId: verification.id, basis },
       now,
     }).run();
-    return redirectWith(c, 'guild_verified');
+    return redirectWith(c, claims, 'guild_verified');
   })
 
   .post('/dev-login', async (c) => {

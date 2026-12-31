@@ -1,37 +1,33 @@
-import { createElement } from 'react';
+import { createElement, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { getCatalog, resolveEntityName } from '@rbd/catalog';
 import { diffCompiledRulesets } from '@rbd/core';
 import { RuleReview } from '../src/components/RuleReview.js';
 import { RulesetDiffView } from '../src/components/RulesetDiffView.js';
 import { ComboSection, PoolSection } from '../src/components/RuleReviewSections.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { comboEntries } from '../src/lib/comboRules.js';
-import { DEMO_EXAMPLE, demoSandboxState, loadDemoFiles } from '../src/lib/demoSandbox.js';
 import { SandboxStudioPage } from '../src/pages/SandboxStudioPage.js';
+import { sampleSandboxState } from './sample-review.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
 vi.mock('../src/lib/context', () => ({ useApp }));
-vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => () => undefined }));
+vi.mock('@tanstack/react-router', () => ({ Link: () => null, Navigate: ({ to, search }: { to: string; search: object }) => `${to} ${JSON.stringify(search)}`, useNavigate: () => () => undefined, useSearch: () => ({}) }));
 
-const state = demoSandboxState(await loadDemoFiles());
+const state = sampleSandboxState();
 const ruleset = state.ruleset!;
 const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(I18nProvider, null, element));
 const escape = (text: string) => text.replaceAll('&', '&amp;');
 const en = (key: string, params?: Record<string, string>) => escape(formatMessage('en', key, params));
 
 describe('Studio page', () => {
-  const page = (mode: 'live' | 'demo', gameLocale = 'en') => {
-    useApp.mockReturnValue({
-      gameLocale,
-      sandbox: { active: mode === 'live', mode, loading: false, wsConnected: mode === 'live', state },
-    });
+  const page = (status: { active?: boolean; loading?: boolean } = {}) => {
+    useApp.mockReset().mockReturnValue({ gameLocale: 'en', sandbox: { active: true, loading: false, wsConnected: true, state, ...status } });
     return render(createElement(SandboxStudioPage));
   };
 
-  it.each(['live', 'demo'] as const)('offers the same review without editing or publishing (%s)', (mode) => {
-    const html = page(mode);
+  it('reviews the folder of a local server without editing or publishing it, and points to MCP', () => {
+    const html = page();
     for (const key of [
       'sandbox.tab.diagnostics',
       'sandbox.tab.rules',
@@ -40,38 +36,35 @@ describe('Studio page', () => {
       'sandbox.tab.mcp',
       'sandbox.exportMarkdown',
       'explorer.export.craftWithThis',
+      'sandbox.review.title',
+      'sandbox.review.body',
+      'sandbox.liveConnected',
+      'common.refresh',
     ]) {
       expect(html, key).toContain(en(key));
     }
     expect(html).not.toMatch(/<textarea|\.zip|Publish Temporary|Validate &amp; Apply|Rule Manager/);
   });
 
-  it('points local organizers to MCP and keeps the live status', () => {
-    const html = page('live');
-    for (const key of ['sandbox.review.title', 'sandbox.review.body', 'sandbox.liveConnected', 'common.refresh']) {
-      expect(html, key).toContain(en(key));
-    }
-    expect(html).not.toContain(en('sandbox.demo.exampleHeading'));
+  it('stays when the local server stops answering, rather than leading away from the review', () => {
+    const live = { active: true, loading: false, wsConnected: true, state };
+    const gone = { active: false, loading: false, wsConnected: false, state: null };
+    // The page asks once while the server is there, and again after it has gone.
+    useApp.mockImplementation(() => {
+      const [asked, setAsked] = useState(false);
+      if (!asked) setAsked(true);
+      return { gameLocale: 'en', sandbox: asked ? gone : live };
+    });
+    const html = render(createElement(SandboxStudioPage));
+    expect(html).not.toContain('/editor');
+    expect(html).toContain(en('sandbox.liveDisconnected'));
   });
 
-  it('opens the demo with the example instruction and its precomputed review', () => {
-    const catalog = getCatalog();
-    for (const locale of ['en', 'ja']) {
-      const html = page('demo', locale);
-      const perk = (slug: string) => resolveEntityName(catalog.perks[slug]!, locale);
-      expect(html).toContain(
-        en('sandbox.demo.exampleInstruction', {
-          allowed: perk(DEMO_EXAMPLE.allowedPerk),
-          killer: resolveEntityName(catalog.killers[DEMO_EXAMPLE.allowedAgainst]!, locale),
-          banned: perk(DEMO_EXAMPLE.bannedPerk),
-        }),
-      );
-      expect(html).toContain(en('sandbox.demo.exampleNote'));
-      expect(html).toContain(en('sandbox.demo.reviewTitle'));
-      expect(html).toContain(en('review.newlyAllowed', { count: '1' }));
-      expect(html).toContain(en('review.newlyProhibited', { count: '1' }));
-      expect(html).not.toContain(en('sandbox.resetBaseline'));
-    }
+  it('leads old links on the public site to the Web Editor with its guide, once it is known that there is no server', () => {
+    const none = { active: false, state: null };
+    expect(page({ ...none, loading: true })).toContain(en('common.loading'));
+    expect(page({ ...none, loading: true })).not.toContain('/editor');
+    expect(page(none)).toBe('/editor {&quot;guide&quot;:1}');
   });
 });
 

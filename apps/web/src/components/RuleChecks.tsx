@@ -38,7 +38,7 @@ export function RuleChecks({
   const { t } = useI18n();
   const checks = provenance?.checks ?? [];
   const checkText = (check: RestrictionCheck) => {
-    const where = check.kind === 'hotfix' ? t('manage.hotfix') : describeCheck(check);
+    const where = check.layer === 'hotfix' ? t('manage.hotfix') : describeCheck(check);
     const rarity = check.rarity ? ` [${check.rarity}]` : '';
     if (check.outcome !== 'exempt' || !check.exception) return `${where}${rarity}`;
     const { killer, group } = check.exception;
@@ -63,9 +63,22 @@ export function RuleChecks({
           </span>
           <span className="wrap-anywhere font-mono text-xs text-slate-300">{checkText(check)}</span>
           {check.reason && check.kind !== 'pool' && <span className="text-xs text-slate-400">— {check.reason}</span>}
-          {check.kind === 'hotfix' && <span className="text-xs text-fuchsia-300">{t('manage.hotfixFixed')}</span>}
+          {check.kind === 'hotfix' && check.outcome === 'banned' && <span className="text-xs text-fuchsia-300">{t('manage.hotfixFixed')}</span>}
         </li>
       ))}
+      {provenance?.normalStatus && (
+        <li className="flex flex-wrap items-center gap-1.5 border-l-2 border-slate-700 pl-2 text-xs text-slate-400">
+          {t('hotfix.normally')} <StatusBadge status={provenance.normalStatus} />
+        </li>
+      )}
+      {provenance?.normal && (
+        <li className="space-y-1 border-l-2 border-slate-700 pl-2">
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+            {t('hotfix.normally')} <StatusBadge status={provenance.normal.status} />
+          </p>
+          <RuleChecks status={provenance.normal.status} provenance={provenance.normal} killerName={killerName} groupName={groupName} />
+        </li>
+      )}
     </ul>
   );
 }

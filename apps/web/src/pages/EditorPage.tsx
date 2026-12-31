@@ -7,7 +7,9 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { Diagnostics } from '../components/Diagnostics';
 import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import { type PreviewEditing, type PreviewNavigation, previewNavigation } from '../components/preview/context';
+import { useEmptiedRemark } from '../components/preview/edit/DraftNotice';
 import { useLeaveGuard, usePendingInputs } from '../components/preview/edit/pending';
+import { EditorGuide, GuideButton } from '../components/try/EditorGuide';
 import { FileActions } from '../components/try/FileActions';
 import { SaveTrialDialog } from '../components/try/SaveTrialDialog';
 import { TrialBar } from '../components/try/TrialBar';
@@ -15,20 +17,27 @@ import { Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
 import { DEFAULT_KILLER_SLUG, replaceDefaultKiller } from '../lib/buildState';
 import { useApp } from '../lib/context';
+import { isExplanationOnly } from '../lib/changeImpact';
 import { downloadZip } from '../lib/download';
 import { draftChanges, reasonsIn } from '../lib/draftChanges';
 import { runOperations } from '../lib/draftOperations';
+import { type GuideStep, useGuideProgress, useReview } from '../lib/editorGuide';
 import { compileDraft, createDraft, draftComparison, draftFiles, type ProjectDraft } from '../lib/projectDraft';
-import { compareFromTarget, type CompareSelection, GENERAL_ONLY, parseEditorSearch } from '../lib/projectPreview';
+import { compareFromTarget, type CompareSelection, GENERAL_ONLY, parseEditorSearch, type PreviewTab } from '../lib/projectPreview';
 import { slugFromName } from '../lib/projects';
 import { useDraftEdits } from '../lib/useDraftEdits';
 import {
   blankTrial,
   createTrial,
+  type EarlierEdits,
+  earlierEdits,
+  earlierEditsAfterSync,
   hasTrialEdits,
+  holdsEarlierWork,
   isWorthKeeping,
   loadTrial,
   sampleTrial,
+  startsFromSameFiles,
   storeTrial,
   type Trial,
   TRIAL_PROJECT,
@@ -36,6 +45,16 @@ import {
   trialPreview,
 } from '../lib/trial';
 import { LoadedPreview } from './ProjectPreviewPage';
+
+/** The keyboard goes on from the heading of the place that a step of the guide leads to. */
+function focusPlace(): void {
+  const heading = document.querySelector<HTMLElement>('.editor-content h2');
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  // On a phone the guide itself may fill the screen.
+  if (heading.getBoundingClientRect().top > window.innerHeight / 2) heading.scrollIntoView({ block: 'start' });
+}
 
 /** The Web Editor: the sample league, a new ruleset or a person's own `.zip`, without an account and in the browser only. */
 export function EditorPage(): React.JSX.Element {
@@ -53,6 +72,7 @@ export function EditorPage(): React.JSX.Element {
   const [rejected, setRejected] = useState<{ name: string; diagnostics: ValidationDiagnostic[] } | null>(null);
   const [selection, setSelection] = useState<CompareSelection>({ base: GENERAL_ONLY, targets: [] });
   const [build, setBuild] = useState<TestBuild>(createTestBuild);
+  const [earlier, setEarlier] = useState<EarlierEdits>(null);
 
   // Two clicks may come before the next render, so the newest draft is kept here too.
   const latest = useRef<Trial | null>(null);
@@ -74,6 +94,7 @@ export function EditorPage(): React.JSX.Element {
     setLoadFailed(false);
     try {
       change(await sampleTrial(defaultName));
+      setEarlier(null);
       setRound((current) => current + 1);
       setRejected(null);
     } catch {
@@ -89,6 +110,7 @@ export function EditorPage(): React.JSX.Element {
     const kept = loadTrial();
     if (kept) {
       show(kept);
+      setEarlier(earlierEdits(kept));
       // Files that no longer compile get a page of their own, which says so.
       if (compileDraft(TRIAL_PROJECT, kept.draft.base).ruleset) showToast(t('editor.restored'));
     } else {
@@ -101,8 +123,11 @@ export function EditorPage(): React.JSX.Element {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== TRIAL_STORAGE_KEY) return;
       const next = loadTrial();
-      if (next) show(next);
-      else void startSample();
+      if (!next) return void startSample();
+      const current = latest.current;
+      setEarlier((last) => earlierEditsAfterSync(current, last, next));
+      if (!startsFromSameFiles(current, next)) setRound((last) => last + 1);
+      show(next);
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -124,7 +149,7 @@ export function EditorPage(): React.JSX.Element {
   const pending = usePendingInputs();
   const read = useCallback(() => latest.current?.draft ?? null, []);
   const write = useCallback((next: ProjectDraft) => latest.current && change({ ...latest.current, draft: next }), [change]);
-  const { notice, dismissNotice, apply, undo, redo, takeBack } = useDraftEdits({ project: TRIAL_PROJECT, read, write });
+  const { notice, remark, dismissNotice, apply, undo, redo, takeBack } = useDraftEdits({ project: TRIAL_PROJECT, read, write });
   const changes = useMemo(
     () =>
       preview && startRuleset && draft
@@ -167,6 +192,64 @@ export function EditorPage(): React.JSX.Element {
     [navigate],
   );
   const closeSaving = useCallback(() => setSaving(false), [setSaving]);
+  // --- The guide -----------------------------------------------------------------------
+
+  const guideOpen = search.guide === 1;
+  const review = useReview(dirty && preview !== null && startRuleset !== null);
+  const progress = useGuideProgress(
+    {
+      edited: dirty && changes.some((item) => !isExplanationOnly(item)),
+      impactShown: search.tab === 'changes' && search.mode !== 'player',
+      diffShown: review.shown,
+    },
+    round,
+  );
+  useEmptiedRemark(review.emptied, remark);
+  const guidePanel = useRef<HTMLElement>(null);
+  const guideButton = useRef<HTMLButtonElement>(null);
+  /** The person asked for the guide here, unlike somebody who followed a link to it. */
+  const guideWanted = useRef(false);
+  const showGuide = useCallback(() => {
+    guidePanel.current?.focus({ preventScroll: true });
+    guidePanel.current?.scrollIntoView({ block: 'start' });
+  }, []);
+  useEffect(() => {
+    if (guideOpen && guideWanted.current) showGuide();
+    guideWanted.current = false;
+  }, [guideOpen, showGuide]);
+  const setGuide = (open: boolean) =>
+    void navigate({
+      to: '/editor',
+      search: (previous: Record<string, unknown>) => parseEditorSearch({ ...previous, guide: open ? 1 : undefined }),
+      replace: true,
+      resetScroll: false,
+    });
+  const closeGuide = () => {
+    guideButton.current?.focus({ preventScroll: true });
+    setGuide(false);
+  };
+  /** The place that a step leads to, until it is on display. */
+  const placeWanted = useRef<PreviewTab | null>(null);
+  useEffect(() => {
+    const wanted = placeWanted.current;
+    placeWanted.current = null;
+    if (wanted !== null && wanted === search.tab && search.mode !== 'player') focusPlace();
+  }, [search]);
+  const goToPlace = (place: PreviewTab) => {
+    if (search.tab === place && search.mode !== 'player') return focusPlace();
+    placeWanted.current = place;
+    go.tab(place);
+  };
+  const goToStep = (step: GuideStep) => {
+    if (step === 'edit') goToPlace('equipment');
+    else if (step === 'impact') goToPlace('changes');
+    else {
+      // The step is done with this, and its button gone. The dialog gives the focus back to the guide.
+      guidePanel.current?.focus({ preventScroll: true });
+      review.setShown(true);
+    }
+  };
+
   // The browser keeps the draft, so leaving is safe unless it refused to.
   const atRisk = trial !== null && isWorthKeeping(trial) && !stored;
   const created = useRef(false);
@@ -197,10 +280,12 @@ export function EditorPage(): React.JSX.Element {
     dismissNotice();
     setRejected(null);
     change(next);
+    setEarlier(null);
+    review.setShown(false);
     setRound((current) => current + 1);
     window.scrollTo({ top: 0 });
     // The place on display may not exist in the new files.
-    void navigate({ to: '/editor', search: {}, replace: true, resetScroll: false });
+    void navigate({ to: '/editor', search: { guide: search.guide }, replace: true, resetScroll: false });
     showToast(message, 'success');
   };
   const openNew = async () => {
@@ -262,6 +347,8 @@ export function EditorPage(): React.JSX.Element {
       onRedo={redo}
       changes={preview && startRuleset ? changes : undefined}
       pending={pending}
+      reviewing={review.shown}
+      onReviewing={review.setShown}
       onReset={async () => {
         const { origin, draft: current } = latest.current!;
         const confirmed = await confirm({
@@ -299,7 +386,7 @@ export function EditorPage(): React.JSX.Element {
               </Button>
             </div>
           </Notice>
-          <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} />
+          <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} locale={gameLocale} />
         </Panel>
         {bar}
       </div>
@@ -311,7 +398,7 @@ export function EditorPage(): React.JSX.Element {
       {rejected && (
         <Notice tone="error" title={t('editor.rejected', { name: rejected.name })}>
           <p>{t('editor.rejectedNote')}</p>
-          <Diagnostics items={rejected.diagnostics} />
+          <Diagnostics items={rejected.diagnostics} locale={gameLocale} />
           <Button onClick={() => setRejected(null)}>{t('common.close')}</Button>
         </Notice>
       )}
@@ -331,6 +418,29 @@ export function EditorPage(): React.JSX.Element {
         compareBases={['start']}
         editBar={bar}
         headerActions={<FileActions onNew={() => void openNew()} onSample={() => void openSample()} onOpen={(file) => void openZip(file)} />}
+        guide={{
+          button: (
+            <GuideButton
+              ref={guideButton}
+              open={guideOpen}
+              progress={progress}
+              onClick={() => {
+                if (guideOpen) return closeGuide();
+                guideWanted.current = true;
+                setGuide(true);
+              }}
+            />
+          ),
+          panel: guideOpen && (
+            <EditorGuide
+              ref={guidePanel}
+              progress={progress}
+              resumed={holdsEarlierWork(trial, earlier)}
+              onStep={goToStep}
+              onClose={closeGuide}
+            />
+          ),
+        }}
         stored={stored}
         loading={false}
         onRefresh={() => undefined}

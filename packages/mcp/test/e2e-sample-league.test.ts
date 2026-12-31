@@ -27,6 +27,9 @@ const league: BalancingFileMap = Object.freeze(
   ),
 );
 
+/** Diagnostics that call for a change. The league itself repeats one ban, which is only noted. */
+const problems = (diagnostics: readonly { severity: string }[]) => diagnostics.filter(({ severity }) => severity !== 'info');
+
 /** A host in memory that, like the sandbox, keeps the last ruleset that compiled. */
 function open(initial: BalancingFileMap = league) {
   let files = normalizeFileMap(initial);
@@ -71,7 +74,7 @@ function open(initial: BalancingFileMap = league) {
   /** An edit that must leave the workspace without errors or warnings. */
   const edit = async (type: string, input: unknown): Promise<any> => {
     const result = await call(`mutate_${type}`, input);
-    expect(result, type).toMatchObject({ ok: true, diagnostics: [] });
+    expect({ ...result, diagnostics: problems(result.diagnostics) }, type).toMatchObject({ ok: true, diagnostics: [] });
     return result;
   };
   const read = async (uri: string): Promise<string> => (await rpc('resources/read', { uri })).contents[0].text;
@@ -200,7 +203,7 @@ describe('authoring examples/sample-league from a starter workspace', () => {
     });
 
     const rebuilt = compileRuleset(files());
-    expect(rebuilt.diagnostics).toEqual([]);
+    expect(problems(rebuilt.diagnostics)).toEqual([]);
     // Visibility is the organizer's decision on the website, so MCP leaves it as the starter has it.
     const { visibility } = source;
     expect(rebuilt.ruleset!.visibility).not.toEqual(visibility);
@@ -228,7 +231,13 @@ describe('getting to know the league', () => {
       expect(reference).toContain(key);
     }
     expect(await read('rbd://workspace/manifest')).toBe(league['manifest.yaml']);
-    expect(JSON.parse(await read('rbd://workspace/diagnostics'))).toEqual({ ok: true, errorCount: 0, warningCount: 0, diagnostics: [] });
+    expect(JSON.parse(await read('rbd://workspace/diagnostics'))).toMatchObject({
+      ok: true,
+      errorCount: 0,
+      warningCount: 0,
+      infoCount: 1,
+      diagnostics: [{ severity: 'info', code: 'redundant_ban' }],
+    });
 
     const status = await call('workspace_status');
     expect(status).toMatchObject({
@@ -326,7 +335,13 @@ describe('getting to know the league', () => {
     expect(verdict('survivor_perks', 'kindred')).toMatchObject({ status: 'banned', provenance: { file: 'general.yaml' } });
     expect(verdict('survivor_perks', 'saboteur')).toMatchObject({ status: 'allowed' });
     expect(verdict('killer_power_addons', 'vorpal_sword')).toMatchObject({ status: 'banned', provenance: { file: 'killers/the_lich.yaml' } });
-    expect(verdict('survivor_items', 'ranger_med_kit').provenance.reason).toEqual(text('Purple Med-Kit'));
+    expect(verdict('survivor_items', 'ranger_med_kit')).toMatchObject({
+      status: 'banned',
+      provenance: {
+        file: 'groups/tier-4.yaml',
+        checks: [{ kind: 'whitelist', outcome: 'listed', reason: text('Purple Med-Kit') }, { kind: 'item_type_cap', outcome: 'banned' }],
+      },
+    });
   });
 });
 
@@ -415,6 +430,7 @@ describe('updating the league for a new season', () => {
   let season: Promise<Session> | undefined;
   const nextSeason = () => (season ??= buildNextSeason());
 
+  // The first test also waits for all the edits, which take up to five seconds on a busy CI runner.
   it('moves killers between tiers and keeps the rest of every file', async () => {
     const { call, files } = await nextSeason();
     const { ruleset } = await call('workspace_status');
@@ -436,7 +452,7 @@ describe('updating the league for a new season', () => {
     expect(files()['groups/assignment.yaml']).toContain('- [tier-1, tier-2, tier-3, tier-4, tier-5, tier-6]');
     // Neither the slug nor the visibility ever changes over MCP.
     expect(compileRuleset(files()).ruleset).toMatchObject({ slug: 'sample-league', visibility: compileRuleset(league).ruleset!.visibility });
-  });
+  }, 20_000);
 
   it('explains the new rules with the reasons behind them', async () => {
     const { call } = await nextSeason();
@@ -510,12 +526,14 @@ describe('updating the league for a new season', () => {
     expect(await violations(team(['lithe'], ['lithe']))).toEqual(['perk_repetition_exceeded: lithe']);
     expect(await violations(team(['adrenaline'], ['hope']))).toEqual([expect.stringMatching(/combo\w*: adrenaline\+hope$/)]);
 
-    // A whole match
+    // Both sides of a match, each checked on its own
     const survivors = [{ perks: ['lithe'], item: 'camping_aid_kit' }, { perks: ['dead_hard'] }, { perks: ['hope'] }, { perks: ['vigil'] }];
-    expect(await violations({ mode: 'full_squad', killer: { killerSlug: 'the_slasher', perks: ['surge'] }, survivors })).toEqual([]);
+    expect(await violations({ mode: 'solo_killer', killer: { killerSlug: 'the_slasher', perks: ['surge'] } })).toEqual([]);
+    expect(await violations({ mode: 'survivor_squad', againstKillerSlug: 'the_slasher', survivors })).toEqual([]);
     const twoMedKits = [survivors[0], { ...survivors[1], item: 'camping_aid_kit' }];
-    expect(await violations({ mode: 'full_squad', killer: { killerSlug: 'the_slasher', perks: ['agitation'] }, survivors: twoMedKits })).toEqual(
-      expect.arrayContaining(['perk_banned: agitation', expect.stringMatching(/^item_type_cap_exceeded/)]),
+    expect(await violations({ mode: 'solo_killer', killer: { killerSlug: 'the_slasher', perks: ['agitation'] } })).toEqual(['perk_banned: agitation']);
+    expect(await violations({ mode: 'survivor_squad', againstKillerSlug: 'the_slasher', survivors: twoMedKits })).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^item_type_cap_exceeded/)]),
     );
   });
 
@@ -596,7 +614,7 @@ describe('recovering from mistakes', () => {
 
   it('warns about edits that do less than they say', async () => {
     const { call } = open();
-    const codes = async (type: string, input: object) => (await call(`mutate_${type}`, input)).diagnostics.map(({ code }: { code: string }) => code);
+    const codes = async (type: string, input: object) => problems((await call(`mutate_${type}`, input)).diagnostics).map((diagnostic) => (diagnostic as unknown as { code: string }).code);
     expect(await codes('team_constraints', { scope: killer('the_lich'), itemTypeCaps: { med_kit: 1 } })).toEqual(['overruled_team_limit']);
     expect(await codes('team_constraints', { scope: killer('the_lich'), itemTypeCaps: { med_kit: null } })).toEqual([]);
     // Eruption is part of a combination ban of Tier 1.
@@ -730,7 +748,9 @@ describe('answers an agent can act on', () => {
       expect(grouped.sort(), category).toEqual(listed.sort());
     }
     // A comment of its own keeps an entry apart.
-    expect(rules.survivor_items.groups).toContainEqual(expect.objectContaining({ reason: text('Purple Med-Kit'), slugs: ['ranger_med_kit'] }));
+    expect(rules.survivor_items.groups).toContainEqual(
+      expect.objectContaining({ checks: expect.arrayContaining([expect.objectContaining({ reason: text('Purple Med-Kit') })]), slugs: ['ranger_med_kit'] }),
+    );
   });
 
   it('gives reasons to team limits and shows them where they decide', async () => {
@@ -771,6 +791,10 @@ describe('answers an agent can act on', () => {
     const review = reviewPublication(compileRuleset(league).ruleset!, compileRuleset(files()).ruleset!);
     expect(formatPublicationReview(review)).toMatch(/^Compared with the live version v1\.0\.0\.\n/);
     expect(formatPublicationReview(review)).toContain(acknowledgement.token);
+    const ruling = { category: 'maps', slug: 'coal_tower_1', verdict: 'banned', dormant: false } as const;
+    const told = formatPublicationReview({ ...review, hotfixRulings: [{ ...ruling, normal: 'none' }, { ...ruling, killer: 'the_newcomer', dormant: true, normal: 'matches' }] });
+    expect(told).toContain('(in force; no killer meets it now)');
+    expect(told).toContain('(dormant: the killer is not playable; the files say the same)');
   });
 
   it('edits rules beside an unknown key, which only a repair takes out', async () => {

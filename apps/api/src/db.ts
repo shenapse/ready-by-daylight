@@ -1,7 +1,10 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import type { LocalizedText } from '@rbd/catalog';
-import { DEFAULT_VISIBILITY, type VisibilityPolicy } from '@rbd/core';
+import { completeVisibility, type VisibilityPolicy } from '@rbd/core';
 import { representativeJson } from './eligibility.js';
+import { parseHotfix } from './hotfixes.js';
+import { ApiError } from './http.js';
+import { eventSettingsVersion, rulesetSettingsVersion } from './settings.js';
 import type {
   AbuseReportRow,
   EphemeralRulesetRow,
@@ -238,12 +241,40 @@ export const inviteJson = (invite: InviteRow) => ({
 /** The stored policy. `allow_data_download` has its own column, which is authoritative. */
 export const effectiveVisibility = (
   ruleset: Pick<RulesetRow, 'visibility_config_json' | 'allow_data_download'>,
-): VisibilityPolicy => ({
-  // Policies stored before a flag existed take its default.
-  ...DEFAULT_VISIBILITY,
-  ...(JSON.parse(ruleset.visibility_config_json) as Partial<VisibilityPolicy>),
-  allowDataDownload: ruleset.allow_data_download === 1,
-});
+): VisibilityPolicy =>
+  completeVisibility({
+    ...(JSON.parse(ruleset.visibility_config_json) as Partial<VisibilityPolicy>),
+    allowDataDownload: ruleset.allow_data_download === 1,
+  });
+
+/**
+ * A policy after a change of some flags. Clients that do not know `allowTextExport` leave it out, so it
+ * keeps its value, and allowing the source data must not lift that restriction unnoticed.
+ */
+export function changeVisibility(
+  current: VisibilityPolicy,
+  patch: Partial<VisibilityPolicy> = {},
+  /** Also accepted beside the policy, where it wins. */
+  allowDataDownload = patch.allowDataDownload,
+): VisibilityPolicy {
+  const next = { ...current, ...patch };
+  if (allowDataDownload && !next.allowTextExport) {
+    throw new ApiError(
+      400,
+      'export_policy_conflict',
+      'Raw data cannot be shared while text export is off; set allowTextExport to true as well',
+    );
+  }
+  return completeVisibility({ ...next, allowDataDownload: allowDataDownload ?? next.allowDataDownload });
+}
+
+/** View only closes every public export to everyone, organizers included: they have their own dump. */
+export function requirePublicExport(visibility: VisibilityPolicy, isRaw: boolean): void {
+  if (visibility.allowTextExport) return;
+  throw isRaw
+    ? new ApiError(403, 'download_disabled', 'The publisher allows viewing only, without raw data')
+    : new ApiError(403, 'text_export_disabled', 'The publisher allows viewing only, without text export');
+}
 
 export const rulesetEffectiveStatus = (
   ruleset: Pick<RulesetRow, 'lifecycle_mode' | 'ends_at' | 'archived_at'>,
@@ -256,25 +287,29 @@ export const rulesetEffectiveStatus = (
   return 'active';
 };
 
-export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => ({
-  id: ruleset.id,
-  slug: ruleset.slug,
-  name: JSON.parse(ruleset.name_json) as LocalizedText,
-  description: JSON.parse(ruleset.description_json) as LocalizedText,
-  isListed: ruleset.is_listed === 1,
-  allowDataDownload: ruleset.allow_data_download === 1,
-  visibility: effectiveVisibility(ruleset),
-  lifecycleMode: ruleset.lifecycle_mode,
-  endsAt: ruleset.ends_at,
-  archivedAt: ruleset.archived_at,
-  effectiveStatus: rulesetEffectiveStatus(ruleset, now),
-  createdAt: ruleset.created_at,
-  updatedAt: ruleset.updated_at,
-});
+export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => {
+  const visibility = effectiveVisibility(ruleset);
+  return {
+    id: ruleset.id,
+    slug: ruleset.slug,
+    name: JSON.parse(ruleset.name_json) as LocalizedText,
+    description: JSON.parse(ruleset.description_json) as LocalizedText,
+    isListed: ruleset.is_listed === 1,
+    allowDataDownload: visibility.allowDataDownload,
+    visibility,
+    lifecycleMode: ruleset.lifecycle_mode,
+    endsAt: ruleset.ends_at,
+    archivedAt: ruleset.archived_at,
+    effectiveStatus: rulesetEffectiveStatus(ruleset, now),
+    createdAt: ruleset.created_at,
+    updatedAt: ruleset.updated_at,
+  };
+};
 
 /** For organization members and platform admins: includes moderation state and reason. */
 export const rulesetModerationJson = (ruleset: RulesetRow, now = Date.now()) => ({
   ...rulesetJson(ruleset, now),
+  settingsVersion: rulesetSettingsVersion(ruleset),
   moderationStatus: ruleset.moderation_status,
   moderationReason: ruleset.moderation_reason,
   moderatedAt: ruleset.moderated_at,
@@ -297,7 +332,7 @@ export const versionJson = (version: VersionRow) => ({
   ...versionSummaryJson(version),
   contentHash: version.content_hash,
   changelogMd: versionChangelog(version),
-  hotfix: version.hotfix_json === null ? null : (JSON.parse(version.hotfix_json) as unknown),
+  hotfix: parseHotfix(version.hotfix_json),
   hiddenAt: version.hidden_at,
   hiddenReason: version.hidden_reason,
 });
@@ -310,32 +345,36 @@ export const ephemeralEffectiveStatus = (
   return 'active';
 };
 
-export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
-  id: event.id,
-  name: JSON.parse(event.name_json) as LocalizedText,
-  description: JSON.parse(event.description_json) as LocalizedText,
-  revision: event.revision,
-  /** When an emergency overlay is in force; its public notes are in the projection. */
-  hotfixAt: event.hotfix_at,
-  contentHash: event.content_hash,
-  visibility: effectiveVisibility(event),
-  allowDataDownload: event.allow_data_download === 1,
-  endsAt: event.ends_at,
-  purgeAt: event.purge_at,
-  archivedAt: event.archived_at,
-  effectiveStatus: ephemeralEffectiveStatus(event, now),
-  isTemporary: true as const,
-  isVerified: false as const,
-  createdAt: event.created_at,
-  updatedAt: event.updated_at,
-});
+export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now()) => {
+  const visibility = effectiveVisibility(event);
+  return {
+    id: event.id,
+    name: JSON.parse(event.name_json) as LocalizedText,
+    description: JSON.parse(event.description_json) as LocalizedText,
+    revision: event.revision,
+    /** When an emergency overlay is in force; its public notes are in the projection. */
+    hotfixAt: event.hotfix_at,
+    contentHash: event.content_hash,
+    visibility,
+    allowDataDownload: visibility.allowDataDownload,
+    endsAt: event.ends_at,
+    purgeAt: event.purge_at,
+    archivedAt: event.archived_at,
+    effectiveStatus: ephemeralEffectiveStatus(event, now),
+    isTemporary: true as const,
+    isVerified: false as const,
+    createdAt: event.created_at,
+    updatedAt: event.updated_at,
+  };
+};
 
 /** For the event creator and platform admins: includes moderation details. */
 export const ephemeralEventAdminJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
   ...ephemeralEventJson(event, now),
+  settingsVersion: eventSettingsVersion(event),
   projectId: event.project_id,
   projectRevision: event.project_revision,
-  hotfix: event.hotfix_json === null ? null : (JSON.parse(event.hotfix_json) as unknown),
+  hotfix: parseHotfix(event.hotfix_json),
   lastFormalUpdateAt: event.last_formal_update_at,
   moderationStatus: event.moderation_status,
   moderationReason: event.moderation_reason,

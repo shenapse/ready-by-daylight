@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { unpackBundleZip } from '@rbd/core';
+import { getCatalog } from '@rbd/catalog';
+import { RBD_VERSION, runtimeEnvironment, unpackBundleZip } from '@rbd/core';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import {
@@ -99,7 +100,7 @@ describe('SandboxWorkspaceManager', () => {
 
   it('loads the bundled example league without problems', async () => {
     const { snapshot } = await openManager(EXAMPLE);
-    expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [] });
+    expect(snapshot.compileResult).toMatchObject({ ok: true, diagnostics: [{ severity: 'info', code: 'redundant_ban' }] });
     expect(snapshot.lastGoodRuleset).toMatchObject({ slug: 'sample-league', catalogVersion: '2026.9.30' });
   });
 
@@ -366,7 +367,7 @@ describe('MCP', () => {
 
   it('bans a perk on disk, keeps every comment, and shows it in the diff and build check', async () => {
     const build = { mode: 'solo_survivor', againstKillerSlug: 'the_wraith', survivor: { perks: ['kindred'] } };
-    expect(await call('check_build', { build })).toMatchObject({ isValid: true, violations: [] });
+    expect(await call('check_build', { build })).toMatchObject({ isValid: true, violations: [], environment: runtimeEnvironment() });
     expect(await call('diff_workspace')).toMatchObject({ hasChanges: false });
 
     const before = await onDisk('general.yaml');
@@ -596,6 +597,7 @@ describe('HTTP server', () => {
   it('reports health and state', async () => {
     const { app } = await openApp();
     expect(await (await app.request('/api/health')).json()).toEqual({ ok: true, mode: 'sandbox' });
+    expect(await (await app.request('/api/version')).json()).toEqual(runtimeEnvironment());
     const state = async () => (await (await app.request('/api/sandbox/state')).json()) as any;
     expect(await state()).toMatchObject({
       mode: 'sandbox',
@@ -871,7 +873,20 @@ describe('rbd CLI', () => {
     expect(text.stdout).toMatch(/^general\.yaml:\d+:\d+: error: .*adrenaline/);
     const json = await rbd('validate', dir, '--json');
     expect(json.code).toBe(1);
-    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, errorCount: 1 });
+    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, errorCount: 1, environment: runtimeEnvironment() });
+  });
+
+  it('shows its version alone or with what it consists of', async () => {
+    for (const flag of ['--version', '-v']) expect(await rbd(flag)).toMatchObject({ code: 0, stdout: `${RBD_VERSION}\n` });
+    const text = await rbd('version');
+    expect(text.stdout.split('\n')[0]).toBe(`rbd ${RBD_VERSION}`);
+    expect(JSON.parse((await rbd('version', '--json')).stdout)).toEqual({
+      version: RBD_VERSION,
+      commit: null,
+      catalogVersion: getCatalog().version,
+      rulesetSchemaVersion: 3,
+    });
+    expect((await rbd('version', 'extra')).code).toBe(2);
   });
 
   it('explain shows the deciding file', async () => {
@@ -881,6 +896,18 @@ describe('rbd CLI', () => {
     expect(stdout).toContain('allowed - Unbreakable [unbreakable] - general.yaml');
     expect(stdout).toContain('exempt: general.yaml survivor.perks.blacklist (exception for group s-tier: Counterplay to slugging');
     expect(await rbd('explain', dir, '--killer', 'nurse')).toMatchObject({ code: 1, stderr: expect.stringContaining('the_nurse') });
+  });
+
+  it('explain --json lists entities in one shape, whatever is asked for', async () => {
+    const all = await rbd('explain', dir, '--killer', 'the_nurse', '--json');
+    expect(all.code).toBe(0);
+    const some = JSON.parse((await rbd('explain', dir, '--killer', 'the_nurse', '--entity', 'unbreakable', '--json')).stdout);
+    expect(some).toMatchObject({ killerSlug: 'the_nurse', status: 'allowed', unmatchedEntities: [] });
+    expect(some.rules.survivor_perks.entities).toMatchObject([{ slug: 'unbreakable', status: 'allowed', provenance: { file: 'general.yaml' } }]);
+    expect(JSON.parse(all.stdout).rules.survivor_perks.entities).toContainEqual(some.rules.survivor_perks.entities[0]);
+    const unknown = await rbd('explain', dir, '--killer', 'the_nurse', '--entity', 'nope', '--json');
+    expect(unknown.code).toBe(1);
+    expect(JSON.parse(unknown.stdout).unmatchedEntities).toMatchObject([{ slug: 'nope' }]);
   });
 
   it('diff compares two folders', async () => {
@@ -971,6 +998,38 @@ describe('rbd CLI', () => {
     expect((await rbd('export', dir, '--format', 'pdf')).code).toBe(2);
     await breakGeneral();
     expect(await rbd('export', dir, '--out', out)).toMatchObject({ code: 1, stderr: expect.stringContaining('general.yaml:') });
+  });
+
+  it('export leaves hidden groups out of the rulebook unless --author is given', async () => {
+    const manifest = join(dir, 'manifest.yaml');
+    await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('show_groups: true', 'show_groups: false'));
+    for (const format of ['markdown', 'text']) {
+      const shared = await rbd('export', dir, '--format', format);
+      expect(shared.stdout).not.toMatch(/S Tier|High Mobility/);
+      expect(shared.stderr).toMatch(/manifest\.yaml hides some rules.*--author/);
+      const full = await rbd('export', dir, '--format', format, '--author');
+      expect(full.stdout).toContain('S Tier');
+      expect(full.stderr).toMatch(/hides from players/);
+    }
+    expect(await rbd('export', dir, '--format', 'json', '--author')).toMatchObject({ code: 2, stderr: expect.stringContaining('--author') });
+    const manager = await openManager();
+    const book = async (args: object) => {
+      const response = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'export_rulebook', arguments: args } }, manager);
+      return JSON.stringify(response);
+    };
+    expect(await book({})).not.toContain('S Tier');
+    expect(await book({ audience: 'author' })).toContain('S Tier');
+  });
+
+  it('export writes the effective rules of all killers', async () => {
+    const json = await rbd('export', dir, '--format', 'effective-json');
+    const { slug, killers } = JSON.parse(json.stdout);
+    expect(slug).toBe('sample-league');
+    expect(killers.the_nurse.survivor_perks).toContain('unbreakable');
+    expect(json.stdout.length).toBeLessThan(3_000_000);
+    const csv = await rbd('export', dir, '--format', 'effective-csv', '--locale', 'ja');
+    expect(csv.stdout).toMatch(/^category,slug,name,/);
+    expect(csv.stdout).toMatch(/^survivor_perks,unbreakable,不滅,/m);
   });
 
   it('import-bbd converts a legacy preset', async () => {

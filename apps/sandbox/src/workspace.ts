@@ -20,7 +20,7 @@ const isWorkspaceFile = (path: string): boolean => /\.(?:ya?ml|md)$/i.test(path)
 const isIgnoredName = (name: string): boolean => name.startsWith('.') || name === 'node_modules';
 
 /** The path of `target` relative to `root`, or `null` when it lies outside. */
-function relativeInside(root: string, target: string): string | null {
+export function relativeInside(root: string, target: string): string | null {
   const path = relative(root, target);
   return path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ? null : path;
 }

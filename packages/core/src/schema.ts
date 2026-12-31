@@ -1,6 +1,8 @@
-import { RARITIES } from '@rbd/catalog';
+import { ITEM_TYPES, RARITIES } from '@rbd/catalog';
 import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
+import { RULESET_SCHEMA_VERSION } from './version.js';
+import { RULE_CATEGORIES } from './types.js';
 
 // The site's Content-Security-Policy and Cloudflare Workers forbid `new Function`, which Zod would
 // otherwise try first; the browser reports every such attempt.
@@ -172,7 +174,16 @@ const rarityBan = z.union([
   rarity,
   z.object({ rarity, except: z.array(rarityException).optional() }).strict(),
 ]);
-const addonRuleBlock = ruleBlock.extend({ ban_rarities: z.array(rarityBan).optional() }).strict();
+const addonRuleBlock = <T extends z.ZodType>(allowance: T) =>
+  ruleBlock
+    .extend({
+      /** Entries by slug, or every add-on of a rarity. */
+      whitelist: z.array(z.union([slug, allowance])).optional(),
+      ban_rarities: z.array(rarityBan).optional(),
+    })
+    .strict();
+const powerAddonRuleBlock = addonRuleBlock(z.object({ rarity }).strict());
+const itemAddonRuleBlock = addonRuleBlock(z.object({ rarity, item_type: z.enum(ITEM_TYPES).optional() }).strict());
 
 const perkRepetitionLimit = z.number().int().min(0).max(4);
 const perkRepetitionException = z
@@ -210,7 +221,7 @@ const survivorRules = z
     combo_perks_ban: comboList.optional(),
     team_combo_perks_ban: comboList.optional(),
     items: ruleBlock.optional(),
-    item_addons: addonRuleBlock.optional(),
+    item_addons: itemAddonRuleBlock.optional(),
     offerings: ruleBlock.optional(),
   })
   .strict();
@@ -221,14 +232,14 @@ const killerRules = z
     max_power_addons: z.number().int().min(0).max(2).optional(),
     perks: ruleBlock.optional(),
     combo_perks_ban: comboList.optional(),
-    power_addons: addonRuleBlock.optional(),
+    power_addons: powerAddonRuleBlock.optional(),
     offerings: ruleBlock.optional(),
   })
   .strict();
 
 export const manifestSchema = z
   .object({
-    schema_version: z.literal(3, {
+    schema_version: z.literal(RULESET_SCHEMA_VERSION, {
       error: 'Expected 3; see docs/balancing-schema.md for the current format',
     }),
     slug: fileSlug,
@@ -242,9 +253,14 @@ export const manifestSchema = z
         show_groups: z.boolean().optional(),
         show_killer_overrides: z.boolean().optional(),
         show_notes_in_crafter: z.boolean().optional(),
+        allow_text_export: z.boolean().optional(),
         allow_data_download: z.boolean().optional(),
       })
       .strict()
+      .refine((value) => value.allow_text_export !== false || value.allow_data_download !== true, {
+        message: 'The source files contain everything the text does: with "allow_text_export: false", "allow_data_download" cannot be true',
+        path: ['allow_data_download'],
+      })
       .optional(),
   })
   .strict();
@@ -347,7 +363,7 @@ export const killerSchema = z
     // Shorthands for the matching `killer.*` keys, usable while `killer` is a plain slug.
     killer_max_perks: z.number().int().min(0).max(4).optional(),
     max_power_addons: z.number().int().min(0).max(2).optional(),
-    power_addons: addonRuleBlock.optional(),
+    power_addons: powerAddonRuleBlock.optional(),
     killer_perks: ruleBlock.optional(),
     killer_combo_perks_ban: comboList.optional(),
     killer_offerings: ruleBlock.optional(),
@@ -363,9 +379,49 @@ export const changelogFrontmatterSchema = z
   })
   .passthrough();
 
+/** Entities, each for every killer or for one. */
+export const MAX_HOTFIX_RULINGS = 1_000;
+/** More than the game has. Bounds the killers of one application before they are multiplied by its entities. */
+const MAX_HOTFIX_KILLERS = 200;
+
+const hotfixTarget = { category: z.enum([...RULE_CATEGORIES, 'maps']), slug, killer: slug.optional() };
+const hotfixVerdict = z.enum(['allowed', 'banned']);
+const hotfixReason = z.string().max(TEXT_LIMITS.hotfixReason);
+const hotfixList = <T extends z.ZodType>(entry: T) => z.array(entry).max(MAX_HOTFIX_RULINGS);
+
+/** An edit of the rulings in force: see `changeHotfix`. */
+export const hotfixChangeSchema = z
+  .object({
+    withdraw: hotfixList(z.object(hotfixTarget).strict()),
+    reasons: hotfixList(z.object({ ...hotfixTarget, reason: hotfixReason.nullable() }).strict()),
+    apply: hotfixList(
+      z
+        .object({
+          category: hotfixTarget.category,
+          slug,
+          verdict: hotfixVerdict,
+          killers: z.array(slug).min(1).max(MAX_HOTFIX_KILLERS).optional(),
+          reason: hotfixReason.optional(),
+          keepKillers: z.array(slug).max(MAX_HOTFIX_KILLERS).optional(),
+        })
+        .strict(),
+    ).refine((entries) => entries.reduce((sum, { killers }) => sum + (killers?.length ?? 1), 0) <= MAX_HOTFIX_RULINGS, {
+      message: `At most ${MAX_HOTFIX_RULINGS} rulings at once, counting each killer of an entry`,
+    }),
+    disableKillers: hotfixList(z.object({ killer: slug, reason: hotfixReason.optional() }).strict()),
+    restoreKillers: hotfixList(slug),
+    killerReasons: hotfixList(z.object({ killer: slug, reason: hotfixReason.nullable() }).strict()),
+    withdrawNotes: z.literal(true),
+    notesReason: hotfixReason.nullable(),
+  })
+  .partial()
+  .strict();
+
 export const hotfixOverlaySchema = z
   .object({
+    rulings: hotfixList(z.object({ ...hotfixTarget, verdict: hotfixVerdict, reason: hotfixReason.optional() }).strict()).optional(),
     disabledKillers: slugList.optional(),
+    disabledKillerReasons: z.record(slug, hotfixReason).optional(),
     bannedSurvivorPerks: slugList.optional(),
     bannedKillerPerks: slugList.optional(),
     bannedItems: slugList.optional(),
@@ -386,7 +442,7 @@ export type KillerDoc = z.infer<typeof killerSchema>;
 export type TeamConstraintsDoc = z.infer<typeof teamConstraints>;
 export type SurvivorRulesDoc = z.infer<typeof survivorRules>;
 export type KillerRulesDoc = z.infer<typeof killerRules>;
-export type RuleBlockDoc = z.infer<typeof addonRuleBlock>;
+export type RuleBlockDoc = z.infer<typeof itemAddonRuleBlock>;
 export type RequireEntryDoc = z.infer<typeof requireEntry>;
 export type PerkRepetitionOverrideDoc = z.infer<typeof perkRepetitionOverride>;
 export type MapListDoc = z.infer<typeof mapListBlock>;

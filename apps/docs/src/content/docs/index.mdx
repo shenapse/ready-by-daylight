@@ -1,61 +1,71 @@
 ---
 title: Overview
-description: How to write, validate, and publish Dead by Daylight tournament balancing rulesets in Ready by Daylight (YAML Schema v3).
+description: "Reference documentation for Ready by Daylight: how builds are checked, how balancing rules are evaluated and written in YAML, how rulesets are published, and how other tools connect."
 ---
 
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
-
-Ready by Daylight balancing rulesets define what perks, items, add-ons, offerings, maps, combinations, and team setups are legal in a Dead by Daylight tournament or league. Every ruleset is a small, Git-friendly folder of YAML files (plus optional Markdown changelogs) that compiles into effective per-killer rulings for players, referees, and the Build Crafter.
+Ready by Daylight checks Dead by Daylight builds against tournament rules. Look up how checks work, what changes when rules are published and how to connect other tools.
 
 ## Start here
 
-<CardGrid>
-  <LinkCard
-    title="Rule Evaluation & Mental Model"
-    description="How the locked catalog, pool, general rules, groups, per-killer rules, exceptions, and hotfixes combine."
-    href="/concepts/mental-model/"
-  />
-  <LinkCard
-    title="Adjustment Matrix & Scope Map"
-    description="Which file controls which setting, and how interacting keys behave across scopes."
-    href="/concepts/adjustment-matrix/"
-  />
-  <LinkCard
-    title="Files, Slugs & Common Syntax"
-    description="Schema v3 directory layout, minimal 2-file setup, perk names, restriction blocks, and size limits."
-    href="/schema/overview/"
-  />
-  <LinkCard
-    title="Recipes & Patterns"
-    description="Copy-pasteable YAML patterns for common tournament balancing decisions."
-    href="/guides/cookbook/"
-  />
-</CardGrid>
+**New to writing tournament rules?** If you can use an AI assistant, we recommend [editing through MCP](/guides/llm-authoring/) first: you describe the rules in plain words.
 
-## Schema v3 reference
+**Prefer to do it by hand in the browser?** The [Author Tutorial](/guides/author-tutorial/) takes 10 to 15 minutes in the Web Editor and needs no account: change a sample ruleset, see the effect on each killer, then save and share.
 
-| File | Required | Purpose |
-| --- | --- | --- |
-| [`manifest.yaml`](/schema/manifest/) | Yes | Ruleset identity, locked `catalog_version`, and public `visibility` defaults. |
-| [`pool.yaml`](/schema/pool/) | No | Adopted content cutoffs, exclusions, pool exceptions (`include_*`), and pool map list. |
-| [`general.yaml`](/schema/general/) | Yes | Tournament-wide restrictions, combination bans, and team limits. |
-| [`groups/assignment.yaml` & `groups/<group>.yaml`](/schema/groups/) | No | Killer groups, exclusive sets, memberships, and per-group restrictions. |
-| [`killers/<killer>.yaml`](/schema/killers/) | No | Per-killer maps, power add-ons, notes, flags, and matchup restrictions. |
-| [`changelog/<version>[.<locale>].md`](/schema/changelog/) | No | Versioned, optionally multilingual Markdown patch notes. |
+## Builds
 
-## Authoring & publishing workflows
+How a build is checked against a ruleset, and what happens to saved builds when the rules change.
 
-- **Edit in the browser:** Open the <a href="/editor">Web Editor</a> to edit and validate a ruleset with no account, or browse the <a href="/sandbox">Review Demo</a> to inspect a complete multi-tier example.
-- **Publish for an event:** Manage projects and GitHub sync from <a href="/workspace">Projects</a>, or read the <a href="/organizer">Organizer Guide</a>, [Editing Workflows & Publishing](/guides/workflows/), and [Visibility Policy & Public Output](/guides/visibility/).
-- **Troubleshoot validation:** Look up every error and warning code in the [Errors & Warnings Reference](/reference/diagnostics/).
-- **Author with an AI assistant:** See [Authoring with LLMs & MCP](/guides/llm-authoring/) to connect Claude, ChatGPT, Codex, Gemini, or another MCP client directly to your ruleset.
+- [What a Build Check Covers](/concepts/build-validation/): how team size, the opposing Killer and the ruleset version affect the result.
+- [Build Watch](/guides/build-watch/): watchlists, editing with teammates, rechecks after a ruleset update, and notifications.
+- [Build Gallery](/guides/build-gallery/): publishing selected builds as a public page or an embed, and keeping the published copies current.
+
+In the app: <a href="/">Build Crafter</a>, <a href="/watch">Build Watch</a>.
+
+## Balancing rules
+
+How a ruleset turns into the rules that apply against one Killer.
+
+- [Rule Evaluation & Mental Model](/concepts/mental-model/): how the locked catalog, the pool, general rules, groups, per-killer rules, exceptions and hotfixes combine.
+- [Adjustment Matrix & Scope Map](/concepts/adjustment-matrix/): which file controls which setting, and how related keys behave across scopes.
+- [Recipes & Patterns](/guides/cookbook/): YAML for common balancing decisions, ready to copy.
+
+In the app: <a href="/rules">Balancing Rules</a>.
+
+## Projects and publishing
+
+How a ruleset gets from a draft to the version players see.
+
+- [Editing Workflows & Publishing](/guides/workflows/): the ways to edit (Web Editor, remote MCP, GitHub sync, local CLI), project snapshots, preview links, publication review and temporary rulings (hotfixes).
+- [Visibility Policy & Public Output](/guides/visibility/): what players can see of a published ruleset, and how hidden layers stay out of public output.
+
+In the app: <a href="/organizer">Organizers</a>, <a href="/workspace">Projects</a>, <a href="/editor">Web Editor</a> (no account needed).
+
+## Integrations
+
+How AI assistants and other services read and change data in RBD.
+
+- [GitHub App sync](/guides/workflows/#3-github-app-sync) covers source selection, automatic publishing and approval conditions.
+- [Authoring with LLMs & MCP](/guides/llm-authoring/): connecting Claude, ChatGPT, Codex, Gemini or another MCP client to a ruleset, and the tools it can call.
+- [Build Watch API and Webhooks](/reference/watch-api/): syncing builds that another service keeps, and the webhooks RBD sends.
+- [Machine-readable files](#machine-readable-documentation--json-schemas): `llms.txt`, a Markdown copy of every page, and JSON Schemas.
+
+## YAML schema (v3)
+
+A ruleset is a folder of YAML files, with optional Markdown changelogs. Start with [Files, Slugs & Common Syntax](/schema/overview/) for the directory layout, the smallest valid ruleset, names, restriction blocks and size limits.
+
+- Required files are [manifest.yaml](/schema/manifest/) for ruleset identity and catalog version and [general.yaml](/schema/general/) for tournament-wide restrictions.
+- Optional files define the [pool](/schema/pool/), [groups](/schema/groups/), [Killer rules](/schema/killers/) and [changelog](/schema/changelog/).
+
+## Reference
+
+- [Errors & Warnings Reference](/reference/diagnostics/): every validation code, what causes it and how to fix it.
 
 ## Machine-readable documentation & JSON Schemas
 
-If you are using an LLM agent, IDE YAML extension, or automated tooling, fetch these generated assets directly:
+For an LLM agent, a YAML extension in an editor or other tooling. These files are generated with the site.
 
-- <a href="/docs/llms.txt">llms.txt</a> — Index of all documentation pages, Markdown links, and JSON Schemas.
-- <a href="/docs/llms-full.txt">llms-full.txt</a> — Complete documentation concatenated into a single Markdown file.
+- <a href="/docs/llms.txt">llms.txt</a>: index of all documentation pages, their Markdown copies, and the JSON Schemas.
+- <a href="/docs/llms-full.txt">llms-full.txt</a>: the whole documentation in a single Markdown file.
 - **JSON Schemas (Draft 7):**
   - <a href="/docs/schemas/manifest.schema.json">manifest.schema.json</a> (`manifest.yaml`)
   - <a href="/docs/schemas/pool.schema.json">pool.schema.json</a> (`pool.yaml`)

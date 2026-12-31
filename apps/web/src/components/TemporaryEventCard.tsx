@@ -1,25 +1,26 @@
 import React, { useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
-import { Archive, CalendarClock, Check, ExternalLink, Flame, FolderKanban, Link2, Settings2, Trash2, Wrench } from 'lucide-react';
+import { Archive, CalendarClock, Download, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { deleteEphemeralEvent, updateEphemeralEventSettings } from '../lib/api';
+import { deleteEphemeralEvent, eventDumpUrl, isStaleSettings, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
+import { fromLocalInput, toLocalInput } from '../lib/rulesetSettings';
 import type { EphemeralEventItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
-import { EventHotfixDialog, HotfixSummary } from './Hotfix';
+import { useSettingsEdit } from '../lib/useSettingsEdit';
+import { DumpLinks } from './DumpLinks';
+import { PublicationSettings } from './PublicationSettings';
+import { EventHotfixDialog } from './Hotfix';
+import { HotfixSummary } from './HotfixRulings';
+import { SettingsChangedNotice } from './SettingsChangedNotice';
+import { ShareLinkButton } from './ShareLinkButton';
 import { Badge, Button, buttonClass, inputClass } from './ui';
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** `YYYY-MM-DDTHH:mm` in the local time zone, for `datetime-local` fields. */
-export function toLocalInput(timestamp: number): string {
-  const d = new Date(timestamp);
-  return new Date(timestamp - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 /**
- * One published temporary event: links, settings, hotfix, ending and deletion. `children` holds what
+ * One published temporary event: links, settings, export, hotfix, ending and deletion. `children` holds what
  * updates its files, which differs between direct uploads and projects.
  */
 export function TemporaryEventCard({
@@ -38,29 +39,17 @@ export function TemporaryEventCard({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const { t, locale } = useI18n();
-  const { gameLocale, showToast } = useApp();
+  const { gameLocale } = useApp();
   const { busy, run } = useAction();
-  const [copied, setCopied] = useState<string | null>(null);
   const [hotfixOpen, setHotfixOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const title = resolveLocalizedText(event.name, gameLocale) || event.id;
   const archived = event.effectiveStatus === 'archived';
   const hidden = event.moderationStatus === 'hidden';
   const ended = Date.now() >= event.endsAt;
-  const path = `/e/${encodeURIComponent(event.id)}`;
+  const shareTarget = { kind: 'event', eventId: event.id } as const;
   const date = (at: number) => new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-
-  const copy = async (key: string, target: string) => {
-    const url = `${window.location.origin}${target}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(key);
-      showToast(t('explorer.share.copied'), 'success');
-      window.setTimeout(() => setCopied(null), 1800);
-    } catch {
-      showToast(url, 'info');
-    }
-  };
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
@@ -74,7 +63,7 @@ export function TemporaryEventCard({
             <span className="text-xs text-slate-400">{t('events.revision', { revision: event.revision })}</span>
             {hidden && <Badge tone="bad">{t('events.manager.hidden')}</Badge>}
             {event.hotfix && (
-              <Badge tone="bad">
+              <Badge tone="warning">
                 <Flame className="h-3 w-3" />
                 {t('hotfix.live')}
               </Badge>
@@ -89,12 +78,8 @@ export function TemporaryEventCard({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button icon={copied === 'rules' ? Check : Link2} onClick={() => void copy('rules', path)}>
-            {t('events.manager.copyRulesLink')}
-          </Button>
-          <Button icon={copied === 'craft' ? Check : Wrench} onClick={() => void copy('craft', `${path}/craft`)}>
-            {t('events.manager.copyCrafterLink')}
-          </Button>
+          <ShareLinkButton target={shareTarget} destination="rules" />
+          <ShareLinkButton target={shareTarget} destination="craft" />
           <Link to="/e/$eventId" params={{ eventId: event.id }} className={buttonClass('info')}>
             <ExternalLink className="h-3.5 w-3.5" />
             {t('events.manager.open')}
@@ -127,6 +112,11 @@ export function TemporaryEventCard({
             {t('events.manager.settings')}
           </Button>
         )}
+        {!hidden && (
+          <Button icon={Download} aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}>
+            {t('events.manager.export')}
+          </Button>
+        )}
         {!hidden && !ended && (
           <Button
             icon={Archive}
@@ -136,11 +126,17 @@ export function TemporaryEventCard({
               void run(
                 'archive',
                 async () => {
-                  await updateEphemeralEventSettings(event.id, { archived: event.archivedAt === null });
+                  await updateEphemeralEventSettings(event.id, {
+                    archived: event.archivedAt === null,
+                    expectedSettingsVersion: event.settingsVersion,
+                  });
                   await onChanged();
                 },
                 {
                   success: t(event.archivedAt === null ? 'events.manager.archivedDone' : 'events.manager.unarchivedDone'),
+                  onError: (error) => {
+                    if (isStaleSettings(error)) void onChanged();
+                  },
                 },
               )
             }
@@ -173,14 +169,20 @@ export function TemporaryEventCard({
 
       {settingsOpen && !hidden && (
         <EventSettings
-          key={event.updatedAt}
           event={event}
           maxEndsAt={event.createdAt + maxDurationDays * DAY_MS}
           onSaved={async () => {
             setSettingsOpen(false);
             await onChanged();
           }}
+          onConflict={onChanged}
         />
+      )}
+      {exportOpen && !hidden && (
+        <div className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3">
+          <p className="text-xs text-slate-400">{t('events.manager.exportNote')}</p>
+          <DumpLinks href={(format) => eventDumpUrl(event.id, format, gameLocale)} />
+        </div>
       )}
       {hotfixOpen && (
         <EventHotfixDialog event={event} onDone={onChanged} onClose={() => setHotfixOpen(false)} />
@@ -193,30 +195,18 @@ function EventSettings({
   event,
   maxEndsAt,
   onSaved,
+  onConflict,
 }: {
   event: EphemeralEventItem;
   maxEndsAt: number;
   onSaved: () => Promise<void>;
+  /** The event was changed elsewhere: reads it again. */
+  onConflict: () => Promise<void> | void;
 }): React.JSX.Element {
   const { t } = useI18n();
   const { busy, run } = useAction();
-  const initialEnd = toLocalInput(event.endsAt);
-  const initialHide = !event.visibility.showGroups;
-  const [endsAt, setEndsAt] = useState(initialEnd);
-  const [hideGroups, setHideGroups] = useState(initialHide);
-  const [showNotes, setShowNotes] = useState(event.visibility.showNotesInCrafter);
-  const [allowDownload, setAllowDownload] = useState(event.allowDataDownload);
-
   // Only what changed is sent: withdrawing something works even without the publishing requirements.
-  const visibility = {
-    ...(hideGroups !== initialHide && { showGroups: !hideGroups }),
-    ...(showNotes !== event.visibility.showNotesInCrafter && { showNotesInCrafter: showNotes }),
-  };
-  const patch = {
-    ...(endsAt !== initialEnd && { endsAt: new Date(endsAt).getTime() }),
-    ...(Object.keys(visibility).length > 0 && { visibility }),
-    ...(allowDownload !== event.allowDataDownload && { allowDataDownload: allowDownload }),
-  };
+  const { shown, patch, isChanged, seen, change, discard } = useSettingsEdit(event);
   return (
     <form
       onSubmit={(e) => {
@@ -224,38 +214,35 @@ function EventSettings({
         void run(
           'save',
           async () => {
-            await updateEphemeralEventSettings(event.id, patch);
+            await updateEphemeralEventSettings(event.id, { ...patch, expectedSettingsVersion: event.settingsVersion });
             await onSaved();
           },
-          { success: t('events.manager.settingsSaved') },
+          {
+            success: t('events.manager.settingsSaved'),
+            onError: (error) => {
+              if (isStaleSettings(error)) void onConflict();
+            },
+          },
         );
       }}
       className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3 text-xs text-slate-200"
     >
-      <label className="block font-semibold text-slate-400">
-        {t('events.manager.endLabel')}
-        <input
-          type="datetime-local"
-          required
-          value={endsAt}
-          max={toLocalInput(maxEndsAt)}
-          onChange={(e) => setEndsAt(e.target.value)}
-          className={`mt-1 block sm:max-w-xs ${inputClass}`}
-        />
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={hideGroups} onChange={(e) => setHideGroups(e.target.checked)} />
-        {t('events.manager.hideGroups')}
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} />
-        {t('organizer.visibility.showNotesInCrafter')}
-      </label>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
-        {t('organizer.visibility.allowDownload')}
-      </label>
-      <Button type="submit" tone="primary" busy={busy !== null} disabled={Object.keys(patch).length === 0}>
+      <fieldset disabled={busy !== null} className="min-w-0 space-y-2.5 disabled:opacity-60">
+        <label className="block font-semibold text-slate-400">
+          {t('events.manager.endLabel')}
+          <input
+            type="datetime-local"
+            required
+            value={toLocalInput(shown!.endsAt)}
+            max={toLocalInput(maxEndsAt)}
+            onChange={(e) => change({ endsAt: fromLocalInput(e.target.value, event.endsAt) })}
+            className={`mt-1 block sm:max-w-xs ${inputClass}`}
+          />
+        </label>
+        <PublicationSettings value={shown!.visibility} onChange={(visibility) => change({ visibility })} />
+      </fieldset>
+      <SettingsChangedNotice seen={seen} live={event} shown={shown} onDiscard={discard} />
+      <Button type="submit" tone="primary" busy={busy !== null} disabled={!isChanged}>
         {t('common.save')}
       </Button>
     </form>

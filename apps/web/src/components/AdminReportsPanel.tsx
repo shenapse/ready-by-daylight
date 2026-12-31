@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { CheckCircle2, ExternalLink, Flag, Loader2, XCircle } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getAdminReports, updateAdminReport } from '../lib/api';
+import { getAdminReports, moderateAdminGallery, updateAdminReport } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { AbuseReportStatus, AdminAbuseReportItem } from '../lib/types';
-import { SELECTED_TAB } from './ui';
+import { Button, SELECTED_TAB } from './ui';
 
 export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.Element {
   const { t } = useI18n();
@@ -39,6 +39,19 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
     try {
       await updateAdminReport(reportId, nextStatus, (noteById[reportId] ?? '').trim());
       showToast(t('admin.reports.updated'), 'success');
+      await load();
+    } catch (err) {
+      showToast(errorMessage(err, t('common.actionFailed')), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const moderateGallery = async (report: AdminAbuseReportItem, status: 'active' | 'hidden') => {
+    setBusyId(report.id);
+    try {
+      await moderateAdminGallery(report.targetId, status, (noteById[report.id] ?? '').trim());
+      showToast(t(status === 'hidden' ? 'admin.reports.galleryHidden' : 'admin.reports.galleryRestored'), 'success');
       await load();
     } catch (err) {
       showToast(errorMessage(err, t('common.actionFailed')), 'error');
@@ -116,6 +129,19 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                     to="/rules/$orgSlug/$rulesetSlug"
                     params={{ orgSlug: rep.targetLabel.split('/')[0]!, rulesetSlug: rep.targetLabel.split('/')[1]! }}
                     search={{}}
+                    target="_blank"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
+                  >
+                    <span>{t('events.manager.open')}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                )}
+                {rep.gallery?.moderationStatus === 'active' && (
+                  <Link
+                    to="/gallery/$galleryId"
+                    params={{ galleryId: rep.targetId }}
+                    search={{}}
+                    target="_blank"
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
                   >
                     <span>{t('events.manager.open')}</span>
@@ -126,6 +152,7 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                   <Link
                     to="/e/$eventId"
                     params={{ eventId: rep.targetId }}
+                    target="_blank"
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-sky-300 hover:border-sky-500"
                   >
                     <span>{t('events.manager.open')}</span>
@@ -133,6 +160,17 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                   </Link>
                 )}
               </div>
+
+              {rep.targetType === 'build_gallery' && (
+                <p className="wrap-anywhere text-xs text-slate-300">
+                  {rep.gallery
+                    ? t('admin.reports.galleryOwner', {
+                        owner: rep.gallery.owner.kind === 'user' ? `${rep.gallery.owner.name} (${rep.gallery.owner.id})` : rep.gallery.owner.slug,
+                        status: t(`admin.reports.galleryStatus.${rep.gallery.moderationStatus}`),
+                      })
+                    : t('admin.reports.galleryGone')}
+                </p>
+              )}
 
               {rep.details && (
                 <p className="rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs text-slate-200">
@@ -146,6 +184,12 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                 </p>
               )}
 
+              {isAdmin && rep.gallery?.moderationStatus === 'hidden' && (
+                <Button disabled={busyId === rep.id} onClick={() => void moderateGallery(rep, 'active')}>
+                  {t('admin.reports.galleryRestore')}
+                </Button>
+              )}
+
               {isAdmin && rep.status === 'open' && (
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
@@ -155,7 +199,17 @@ export function AdminReportsPanel({ isAdmin }: { isAdmin: boolean }): React.JSX.
                     placeholder={t('admin.reports.notePlaceholder')}
                     className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none"
                   />
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {rep.gallery?.moderationStatus === 'active' && (
+                      <Button
+                        tone="danger"
+                        disabled={busyId === rep.id || !noteById[rep.id]?.trim()}
+                        title={t('admin.reports.galleryHideNote')}
+                        onClick={() => void moderateGallery(rep, 'hidden')}
+                      >
+                        {t('admin.reports.galleryHide')}
+                      </Button>
+                    )}
                     <button
                       type="button"
                       disabled={busyId === rep.id}

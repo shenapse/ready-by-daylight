@@ -10,20 +10,21 @@ import {
   listWatchlists,
   updateWatchBuild,
 } from '../src/lib/api.js';
-import { normalizeRoster, openBuild } from '../src/lib/buildState.js';
 import { relativeTime } from '../src/lib/relativeTime.js';
 import type { WatchBuild, WatchHistoryEntry, WatchlistSummary } from '../src/lib/types.js';
 import {
-  buildFromCrafter,
   canonicalBuild,
   checkBuildsCommand,
   describeHistory,
+  describeModeChange,
   diffBuilds,
   groupByTarget,
   parseTargetPath,
   preferredWatchlist,
   readSheets,
+  renamedBuild,
   sameBuild,
+  sheetMismatch,
   sortWatchlists,
   suggestBuildTitle,
   targetOfPickerValue,
@@ -32,7 +33,7 @@ import {
   watchFixState,
   watchState,
 } from '../src/lib/watch.js';
-import { inviteOutcome } from '../src/pages/WatchInvitePage.js';
+import { inviteOutcome } from '../src/lib/invites.js';
 import { parseWatchlistSearch } from '../src/pages/WatchlistPage.js';
 
 const nurse = (perks: string[] = [], playerLabel?: string): BuildLoadout =>
@@ -46,12 +47,6 @@ const emptySquad = (count: number): BuildLoadout =>
     againstKillerSlug: null,
     survivors: Array.from({ length: count }, () => ({ perks: [], addons: [] })),
   }) as unknown as BuildLoadout;
-const fullSquad = {
-  mode: 'full_squad',
-  killer: { killerSlug: 'the_nurse', perks: ['corrupt_intervention'], addons: [], playerLabel: 'Ana' },
-  survivors: ['adrenaline', 'sprint_burst', 'lithe', 'kindred'].map(survivor),
-} as unknown as BuildLoadout;
-
 const list = (id: string, over: Partial<WatchlistSummary> = {}): WatchlistSummary =>
   ({
     id,
@@ -174,16 +169,34 @@ describe('build changes', () => {
     expect(describeHistory([entry('updated', 'B', nurse())], 'en')[0]!.changes).toBeNull();
   });
 
-  it('keeps both sides of a full match through the Crafter', () => {
-    const { build, roster } = openBuild(fullSquad, normalizeRoster(null));
-    expect(build.mode).toBe('survivor_squad');
-    expect(sameBuild(buildFromCrafter(build, roster, true), fullSquad)).toBe(true);
-  });
-
   it('has a title for every kind of build', () => {
     const t = (key: string) => UI_LOCALES[0]!.messages[key] ?? key;
     expect(suggestBuildTitle(nurse(), t, 'en')).toContain('Nurse');
-    expect(suggestBuildTitle(fullSquad, t, 'en')).toMatch(/^Full match · .*Nurse/);
+    expect(suggestBuildTitle({ ...emptySquad(4), againstKillerSlug: 'the_nurse' } as BuildLoadout, t, 'en')).toMatch(/^Survivor · .*Nurse/);
+  });
+
+  it('uses one Survivor label but explains different checks on incompatible sheets', () => {
+    const one = { mode: 'solo_survivor', survivor: survivor('lithe') } as unknown as BuildLoadout;
+    for (const locale of UI_LOCALES) {
+      const t = (key: string) => locale.messages[key] ?? key;
+      for (const build of [one, emptySquad(1), emptySquad(4)]) {
+        expect(suggestBuildTitle(build, t, 'en')).toBe(t('crafter.role.survivor'));
+      }
+      const change = describeModeChange(t, 'solo_survivor', 'survivor_squad');
+      expect(change.checkChanged).toBe(true);
+      expect(change.before).not.toBe(change.after);
+      expect(describeModeChange(t, 'solo_killer', 'solo_survivor').checkChanged).toBe(false);
+    }
+  });
+
+  it('refuses sheets of another mode, and knows which one can be converted', () => {
+    const personal = { mode: 'solo_survivor', survivor: survivor('lithe') } as unknown as BuildLoadout;
+    expect(sheetMismatch(personal, 'solo_survivor')).toBeNull();
+    expect(sheetMismatch(emptySquad(1), 'survivor_squad')).toBeNull();
+    expect(sheetMismatch(emptySquad(1), 'solo_survivor')).toBe('team_of_one');
+    expect(sheetMismatch(emptySquad(2), 'solo_survivor')).toBe('mode');
+    expect(sheetMismatch(personal, 'survivor_squad')).toBe('mode');
+    expect(sheetMismatch(emptySquad(1), 'solo_killer')).toBe('mode');
   });
 
   it('says where a fix stands', () => {
@@ -201,6 +214,37 @@ describe('build changes', () => {
     expect(state({ outdated: true, dirty: true })).toBe('outdated');
     expect(state({ synced: true })).toBe('synced');
     expect(state({ targetAvailable: false })).toBe('ended');
+  });
+});
+
+describe('renamedBuild', () => {
+  const slot = (playerLabel?: string) => ({ perks: ['bond', null, null, null], item: null, addons: [null, null], offering: null, playerLabel });
+  const base = (title = 'T', labels: Array<string | undefined> = ['Ada', undefined]): { title: string; build: BuildLoadout } => ({
+    title,
+    build: { mode: 'survivor_squad', againstKillerSlug: null, survivors: labels.map(slot) },
+  });
+  const labels = (build?: BuildLoadout) => (build?.mode === 'survivor_squad' ? build.survivors.map(({ playerLabel }) => playerLabel) : null);
+
+  it('sends only what changed', () => {
+    expect(renamedBuild(base(), { labels: {} })).toBeNull();
+    expect(renamedBuild(base(), { title: ' T ', labels: { 0: 'Ada ', 1: ' ' } })).toBeNull();
+    expect(renamedBuild(base(), { title: 'New', labels: {} })).toEqual({ title: 'New' });
+    const named = renamedBuild(base(), { labels: { 1: ' Bo ' } });
+    expect(named).not.toHaveProperty('title');
+    expect(labels(named?.build)).toEqual(['Ada', 'Bo']);
+  });
+
+  it('removes a name whose text is empty', () => {
+    const cleared = renamedBuild(base(), { title: '', labels: { 0: '' } });
+    expect(cleared?.title).toBe('');
+    expect(JSON.stringify(cleared?.build)).not.toContain('playerLabel');
+  });
+
+  it('keeps what somebody else changed meanwhile, also where a player is gone', () => {
+    const theirs = base('Theirs', ['Cy']);
+    const merged = renamedBuild(theirs, { labels: { 0: 'Ada 2', 1: 'Bo' } });
+    expect(merged).not.toHaveProperty('title');
+    expect(labels(merged?.build)).toEqual(['Ada 2']);
   });
 });
 
@@ -292,10 +336,10 @@ describe('the watch API client', () => {
   });
 
   it('tells apart why an invite was refused', async () => {
-    expect(inviteOutcome(new ApiClientError(409, 'already_member', '', { watchlistId: 'l' }))).toEqual({ kind: 'member', listId: 'l' });
-    expect(inviteOutcome(new ApiClientError(409, 'member_limit_exceeded', ''))).toEqual({ kind: 'full' });
-    expect(inviteOutcome(new ApiClientError(404, 'not_found', ''))).toEqual({ kind: 'gone' });
-    expect(inviteOutcome(new ApiClientError(500, 'internal', ''))).toBeNull();
+    expect(inviteOutcome(new ApiClientError(409, 'already_member', '', { watchlistId: 'l' }), 'watchlistId')).toEqual({ kind: 'member', id: 'l' });
+    expect(inviteOutcome(new ApiClientError(409, 'member_limit_exceeded', ''), 'watchlistId')).toEqual({ kind: 'full' });
+    expect(inviteOutcome(new ApiClientError(404, 'not_found', ''), 'watchlistId')).toEqual({ kind: 'gone' });
+    expect(inviteOutcome(new ApiClientError(500, 'internal', ''), 'watchlistId')).toBeNull();
   });
 });
 

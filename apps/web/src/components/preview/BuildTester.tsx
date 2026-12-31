@@ -1,32 +1,33 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type BuildLoadout, type BuildMode, type CompiledRuleset, validateBuild } from '@rbd/core';
-import { AlertTriangle, CheckCircle2, Download, RotateCcw, Skull, User, Users } from 'lucide-react';
+import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
+import { type AnyRuleset, type BuildLoadout, type CompiledRuleset, runtimeEnvironment, validateBuild } from '@rbd/core';
+import { AlertTriangle, CheckCircle2, Download, RotateCcw, Skull, Users } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { compareBuildValidity } from '../../lib/buildCheck';
 import {
+  type BuildSide,
   createInitialBuild,
   describeViolationSource,
-  effectiveMaxSurvivors,
-  getSlotViolations,
+  getBuildSide,
   localizeViolation,
   MAX_SURVIVORS,
-  MIN_SURVIVORS,
   normalizeRoster,
   type Roster,
-  setSurvivorCount,
-  switchBuildMode,
-  updateRoster,
+  type SoleCheck,
+  switchBuildSide,
+  withSoleCheck,
 } from '../../lib/buildState';
 import { useApp } from '../../lib/context';
 import { useEntityView } from '../../lib/entityView';
-import { clearPlayer, getRuleKillerSlug, type PlayerRef, setPlayerLabel } from '../../lib/loadout';
+import { clearPlayer, getRuleKillerSlug, getSurvivors, type PlayerRef, setPlayerLabel } from '../../lib/loadout';
 import { EntityViewSwitch } from '../EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
-import { LoadoutCard, SlotButton } from '../LoadoutCard';
+import { LoadoutCard } from '../LoadoutCard';
+import { OpponentPicker } from '../OpponentPicker';
 import { SlotPickerModal } from '../SlotPickerModal';
+import { SoleCheckControl, SurvivorSizeControl } from '../SurvivorTeamControls';
 import { Button, Notice } from '../ui';
-import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../useSlotPicker';
+import { useSlotPicker } from '../useSlotPicker';
 import { Segmented } from './parts';
 
 /** A build on trial. Kept by the page, so that it survives a look at another tab. */
@@ -34,26 +35,28 @@ export interface TestBuild {
   build: BuildLoadout;
   /** Players the current mode does not show. */
   roster: Roster;
+  /** How a single Survivor is checked, once chosen. */
+  soleCheck?: SoleCheck;
 }
 
 export const createTestBuild = (): TestBuild => ({ build: createInitialBuild('solo_killer'), roster: normalizeRoster(null) });
 
 /** The same build against another killer. Power add-ons of the previous killer are dropped. */
-export function againstKiller({ build, roster }: TestBuild, killerSlug: string): TestBuild {
-  if (getRuleKillerSlug(build) === killerSlug) return { build, roster };
-  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') {
-    return { build: { ...build, againstKillerSlug: killerSlug }, roster };
+export function againstKiller(value: TestBuild, killerSlug: string): TestBuild {
+  const { build } = value;
+  if (getRuleKillerSlug(build) === killerSlug) return value;
+  if (build.mode !== 'solo_killer') {
+    return { ...value, build: { ...build, againstKillerSlug: killerSlug } };
   }
   const { powerAddons } = getCatalog();
   const addons = build.killer.addons.map((addon) => (addon && powerAddons[addon]?.killerSlug === killerSlug ? addon : null));
-  return { build: { ...build, killer: { ...build.killer, killerSlug, addons } }, roster };
+  return { ...value, build: { ...build, killer: { ...build.killer, killerSlug, addons } } };
 }
 
-const MODES = [
-  ['solo_killer', Skull],
-  ['solo_survivor', User],
-  ['survivor_squad', Users],
-] as const satisfies readonly (readonly [BuildMode, unknown])[];
+const SIDES = [
+  ['killer', Skull],
+  ['survivor', Users],
+] as const satisfies readonly (readonly [BuildSide, unknown])[];
 
 export interface BuildTesterProps {
   ruleset: AnyRuleset;
@@ -84,11 +87,11 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
 
   const onBuild = useCallback(
     (next: BuildLoadout) => {
-      onChange({ build: next, roster });
+      onChange({ ...value, build: next });
       const killer = getRuleKillerSlug(next);
       if (killer !== getRuleKillerSlug(build)) onKiller?.(killer);
     },
-    [onChange, onKiller, roster, build],
+    [onChange, onKiller, value, build],
   );
   const picker = useSlotPicker({ build, onBuild, violations, gameLocale, opponentRequired: killerRequired });
   const closeExport = useCallback(() => setExporting(false), []);
@@ -105,10 +108,11 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
         versionTag: t('preview.badge'),
       },
       validation,
+      environment: runtimeEnvironment(),
       compliance: {
         status: violations.length > 0 ? 'violations' : 'compliant',
         violationCount: violations.length,
-        summaryMessages: violations.slice(0, 4).map((violation) => localizeViolation(t, violation)),
+        summaryMessages: violations.map((violation) => localizeViolation(t, violation)),
       },
       catalog,
     };
@@ -128,57 +132,38 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
     />
   );
   const opponent = getRuleKillerSlug(build);
-  const opponentEntity = opponent ? catalog.killers[opponent] : undefined;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           label={t('studio.build.mode')}
-          value={build.mode}
-          onChange={(mode) => onChange({ build: switchBuildMode(build, mode, roster), roster: updateRoster(roster, build) })}
-          options={MODES.map(([mode, Icon]) => ({
-            value: mode as BuildMode,
+          value={getBuildSide(build)}
+          onChange={(side) => onChange({ ...value, ...switchBuildSide(build, roster, side) })}
+          options={SIDES.map(([side, Icon]) => ({
+            value: side as BuildSide,
             label: (
               <span className="inline-flex items-center gap-1.5">
                 <Icon className="h-3.5 w-3.5" />
-                {t(`crafter.mode.${mode}`)}
+                {t(`crafter.role.${side}`)}
               </span>
             ),
           }))}
         />
-        {'survivors' in build && (
-          <span className="inline-flex items-center gap-1.5">
-            <span className="text-xs font-semibold text-slate-400">{t('crafter.survivor.teamSize')}</span>
-            <Segmented
-              label={t('crafter.survivor.teamSize')}
-              value={String(build.survivors.length)}
-              onChange={(next) => onChange(setSurvivorCount(build, roster, Number(next)))}
-              options={Array.from({ length: MAX_SURVIVORS - MIN_SURVIVORS + 1 }, (_, i) => {
-                const count = MIN_SURVIVORS + i;
-                // Over the ruleset limit stays selectable and is flagged; the size is never changed automatically.
-                const overLimit = count > effectiveMaxSurvivors(ruleset, opponent);
-                return {
-                  value: String(count),
-                  label: (
-                    <span className="inline-flex items-center gap-1">
-                      {t('crafter.survivor.teamSizeCount', { count })}
-                      {overLimit && (
-                        <AlertTriangle className="h-3 w-3 text-amber-400" aria-label={t('crafter.survivor.overLimit', { limit: effectiveMaxSurvivors(ruleset, opponent) })} />
-                      )}
-                    </span>
-                  ),
-                };
-              })}
-            />
-          </span>
-        )}
+        <SurvivorSizeControl
+          build={build}
+          roster={roster}
+          onChange={(next) => onChange({ ...value, ...next })}
+          ruleset={ruleset}
+          soleCheck={value.soleCheck}
+        />
         <EntityViewSwitch view={view} onChange={setView} />
         <Button
           icon={RotateCcw}
           onClick={() => {
             const count = 'survivors' in build ? build.survivors.length : MAX_SURVIVORS;
-            const empty = {
+            const empty: TestBuild = {
+              ...value,
               build: createInitialBuild(build.mode, undefined, count),
               roster: normalizeRoster(count !== MAX_SURVIVORS ? { survivorCount: count } : null),
             };
@@ -193,6 +178,12 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
           </Button>
         )}
       </div>
+
+      <SoleCheckControl
+        build={build}
+        onChange={(soleCheck) => onChange({ ...value, build: withSoleCheck(build, soleCheck), soleCheck })}
+        ruleset={ruleset}
+      />
 
       {regression?.newlyInvalid && before && (
         <Notice tone="error" title={t('studio.build.newlyInvalid', { base: before.label })}>
@@ -243,26 +234,18 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
       </section>
 
       <div className="space-y-3">
-        {build.mode === 'solo_killer' || build.mode === 'full_squad' ? (
+        {build.mode === 'solo_killer' ? (
           card({ role: 'killer' })
         ) : (
-          <div className="loadout-opponent grid rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <SlotButton
-              kind="character"
-              label={t('crafter.survivor.againstKiller')}
-              emptyLabel={t('crafter.survivor.anyKiller')}
-              content={
-                opponent
-                  ? { category: 'killer', slug: opponent, role: 'killer', name: opponentEntity ? resolveEntityName(opponentEntity, gameLocale) : opponent }
-                  : null
-              }
-              violations={getSlotViolations(violations, KILLER_CHARACTER_SLOT)}
-              onClick={() => picker.setActiveSlot(KILLER_CHARACTER_SLOT)}
-            />
-          </div>
+          <OpponentPicker
+            build={build}
+            violations={violations}
+            gameLocale={gameLocale}
+            view={view}
+            onPickSlot={picker.setActiveSlot}
+          />
         )}
-        {build.mode === 'solo_survivor' && card({ role: 'survivor', survivorIndex: 0 })}
-        {'survivors' in build && build.survivors.map((_, survivorIndex) => card({ role: 'survivor', survivorIndex }))}
+        {getSurvivors(build).map((_, survivorIndex) => card({ role: 'survivor', survivorIndex }))}
       </div>
 
       <SlotPickerModal

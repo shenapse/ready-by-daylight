@@ -29,12 +29,13 @@ import {
 import { sortRuleSlugs } from '../../lib/ruleCategories';
 import { authoredVerdict, mapListState } from '../../lib/ruleEditing';
 import { type RuleView, ruleViewOf, VIEW_CATEGORIES } from '../../lib/ruleViews';
+import { AfcLabel } from '../AfcLabel';
 import { CollapsibleNotes } from '../CollapsibleNotes';
 import { EntityIcon } from '../EntityIcon';
 import { RuleChecks, StatusBadge } from '../RuleChecks';
 import { ComboSection } from '../RuleReviewSections';
 import { SearchInput } from '../SearchInput';
-import { Badge, Button, Notice, Panel } from '../ui';
+import { Badge, Button, Notice, Panel, SEVERITY_STYLE } from '../ui';
 import { AuthoredBlock } from './AuthoredRules';
 import { DifferenceList } from './CompareTab';
 import { usePreview } from './context';
@@ -46,7 +47,7 @@ import { NotesEditor } from './edit/NotesEditor';
 import { isRuleView, SideRulesEditor, useRuleEdits } from './edit/RuleEditor';
 import { HealthCard } from './HealthTab';
 import { KeptDetails, useKept } from './memory';
-import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, selectClass, SEVERITY_STYLE, useLimitLabel, useOfferingUser } from './parts';
+import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, selectClass, useLimitLabel, useOfferingUser } from './parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from './RuleCard';
 import { SectionNav } from './SectionNav';
 
@@ -108,7 +109,7 @@ export function KillersTab(): React.JSX.Element {
               </div>
             )}
             <p className="text-xs text-slate-300">
-              {t('explorer.killer.antiFacecamp')}: {t(killer.antiFacecampPermitted ? 'explorer.killer.permitted' : 'explorer.killer.disabled')}
+              <AfcLabel permitted={killer.antiFacecampPermitted} />
             </p>
             {killer.notes && <CollapsibleNotes key={slug} text={resolveLocalizedText(killer.notes, gameLocale)} />}
           </>

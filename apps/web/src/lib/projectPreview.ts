@@ -72,6 +72,7 @@ export function sectionOfChange({ scope, subject, before, after }: DraftChange, 
     case 'entry':
     case 'list':
     case 'rarity':
+    case 'allowedRarity':
     case 'require':
       return subject.category === 'maps' ? 'maps' : ruleViewOf(subject.category);
     default:
@@ -96,7 +97,7 @@ export const GENERAL_SECTIONS = ['basics', ...RULE_VIEWS, 'limits'] as const;
 export type GeneralSection = (typeof GENERAL_SECTIONS)[number];
 export const KILLER_SECTIONS = ['basics', ...RULE_VIEWS, 'maps', 'limits'] as const;
 export type KillerSection = (typeof KILLER_SECTIONS)[number];
-export const GROUP_SECTIONS = ['basics', ...RULE_VIEWS, 'limits', 'exceptions'] as const;
+export const GROUP_SECTIONS = ['basics', ...RULE_VIEWS, 'limits', 'exceptions', 'result'] as const;
 export type GroupSection = (typeof GROUP_SECTIONS)[number];
 export const POOL_SECTIONS: readonly PoolCategory[] = ['killers', 'perks', 'items', 'addons', 'offerings', 'maps'];
 
@@ -261,6 +262,7 @@ export function changeTarget({ scope, subject, after }: DraftChange, ruleset: Co
     case 'entry':
     case 'list':
     case 'rarity':
+    case 'allowedRarity':
     case 'require':
       return to(sectionOfCategory(subject.category), ruleCardId(scope, subject.category));
     case 'combo': {
@@ -329,12 +331,15 @@ export const leadsNowhere = (search: PreviewSearch, to: PlaceTarget): boolean =>
 export interface EditorSearch extends PreviewSearch {
   /** Set while the person is turning the draft into a project; survives the login. */
   save?: 1;
+  /** The short guide is open. Links from the documentation set it. */
+  guide?: 1;
 }
 
 /** The same places in the Web Editor, which has one version and is always editing. */
 export function parseEditorSearch(search: Record<string, unknown>): EditorSearch {
   const { snapshot: _snapshot, base: _base, edit: _edit, ...places } = parsePreviewSearch(search);
-  return { ...places, save: search.save === 1 || search.save === '1' ? 1 : undefined };
+  const flag = (value: unknown) => (value === 1 || value === '1' ? 1 : undefined);
+  return { ...places, save: flag(search.save), guide: flag(search.guide) };
 }
 
 /** The reference to compare with: the chosen one if there is one, else the version that is live. */

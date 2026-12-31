@@ -27,6 +27,8 @@ import {
   type EffectiveRules,
   type ExportTextOptions,
   exportRulesetText,
+  isDerived,
+  projectPublicRuleset,
   GENERAL_PATH,
   groupPath,
   knownCatalogVersions,
@@ -41,6 +43,8 @@ import {
   type RuleProvenance,
   type RulesetDiff,
   type RuleStatus,
+  type RuntimeEnvironment,
+  runtimeEnvironment,
   SHARED_COMBO_PATHS,
   validateBuild,
   type ValidationDiagnostic,
@@ -103,18 +107,13 @@ export const checkBuildSchema = z.strictObject({
       againstKillerSlug,
       survivor: survivorSlot,
     }),
-    z.strictObject({
-      mode: z.literal('full_squad'),
-      killer: killerSlot,
-      survivors: survivorSlots,
-    }),
     z
       .strictObject({
         mode: z.literal('survivor_squad'),
         againstKillerSlug,
         survivors: survivorSlots,
       })
-      .describe('A team of survivors without a killer loadout.'),
+      .describe('A team of survivors.'),
   ]) satisfies z.ZodType<BuildLoadout>,
   locale: localeSchema,
 });
@@ -145,10 +144,12 @@ export function diagnosticsSummary({ ok, diagnostics }: CompileResult): {
   ok: boolean;
   errorCount: number;
   warningCount: number;
+  /** Notes on valid rules, which need no action. */
+  infoCount: number;
   diagnostics: ValidationDiagnostic[];
 } {
-  const errorCount = diagnostics.filter(({ severity }) => severity === 'error').length;
-  return { ok, errorCount, warningCount: diagnostics.length - errorCount, diagnostics };
+  const count = (wanted: ValidationDiagnostic['severity']) => diagnostics.filter(({ severity }) => severity === wanted).length;
+  return { ok, errorCount: count('error'), warningCount: count('warning'), infoCount: count('info'), diagnostics };
 }
 
 export const formatDiagnostic = ({ severity, file, line, column, message }: ValidationDiagnostic): string =>
@@ -156,7 +157,7 @@ export const formatDiagnostic = ({ severity, file, line, column, message }: Vali
 
 export function workspaceStatus(snapshot: WorkspaceSnapshot) {
   const { dirPath, files, revision, updatedAt, compileResult, lastGoodRuleset } = snapshot;
-  const { ok, errorCount, warningCount } = diagnosticsSummary(compileResult);
+  const { ok, errorCount, warningCount, infoCount } = diagnosticsSummary(compileResult);
   const ruleset = compileResult.ruleset ?? lastGoodRuleset;
   const killers = Object.values(ruleset?.killers ?? {});
   const withStatus = (status: RuleStatus): string[] =>
@@ -168,6 +169,7 @@ export function workspaceStatus(snapshot: WorkspaceSnapshot) {
     ok,
     errorCount,
     warningCount,
+    infoCount,
     usingLastGood: isUsingLastGood(snapshot),
     files: Object.keys(files),
     /** What the files are locked to, or the newest one while they name none that is known. */
@@ -217,7 +219,8 @@ export interface ExplainedEntity {
 
 /**
  * Entities that share a verdict for the same reason. The paths of its checks name the lists that
- * decided it, without the position of each entry in them.
+ * decided it, without the position of each entry in them. Bans of a whole item type are left out
+ * where a rule bans the entry itself: with them, every type would need groups of its own.
  */
 export interface ExplainedGroup extends RuleProvenance {
   slugs: string[];
@@ -454,11 +457,14 @@ function listEntities(
   return [...list(allowed, 'allowed'), ...list(banned, 'banned'), ...list(outOfPool, 'out_of_pool')];
 }
 
-/** The provenance without positions in lists, which differ between entries that one rule decides alike. */
+/** The provenance without positions in lists and item types with a limit, which differ between entries that one rule decides alike. */
 function withoutPositions(provenance: RuleProvenance): RuleProvenance {
   if (!provenance.checks) return provenance;
-  const named = <T extends { path?: (string | number)[] }>(value: T): T =>
-    value.path ? { ...value, path: value.path.filter((segment) => typeof segment === 'string') } : value;
+  const named = <T extends { path?: (string | number)[] }>(value: T): T => {
+    if (!value.path) return value;
+    const path = value.path.filter((segment) => typeof segment === 'string');
+    return { ...value, path: path[1] === 'item_type_caps' ? path.slice(0, 2) : path };
+  };
   return {
     ...provenance,
     checks: provenance.checks.map((check) => named(check.exception ? { ...check, exception: named(check.exception) } : check)),
@@ -469,7 +475,9 @@ function groupByProvenance(entities: ExplainedEntity[]): ExplainedGroup[] {
   const groups = new Map<string, ExplainedGroup>();
   for (const { slug, provenance: own } of entities) {
     if (!own) continue;
-    const provenance = withoutPositions(own);
+    const { checks, ...rest } = withoutPositions(own);
+    const direct = checks?.filter((check) => !isDerived(check));
+    const provenance = checks ? { ...rest, checks: direct!.some(({ outcome }) => outcome === 'banned') ? direct! : checks } : rest;
     const key = JSON.stringify(provenance);
     const group = groups.get(key);
     if (group) group.slugs.push(slug);
@@ -485,10 +493,11 @@ function groupByProvenance(entities: ExplainedEntity[]): ExplainedGroup[] {
 export function checkBuild(
   snapshot: WorkspaceSnapshot,
   { build, locale }: z.output<typeof checkBuildSchema>,
-): BuildValidationResult & { usingLastGood: boolean } {
+): BuildValidationResult & { usingLastGood: boolean; environment: RuntimeEnvironment } {
   return {
     ...validateBuild(build, effectiveRuleset(snapshot), getCatalog(), { locale }),
     usingLastGood: isUsingLastGood(snapshot),
+    environment: runtimeEnvironment(),
   };
 }
 
@@ -529,6 +538,12 @@ export function diffWorkspace(
   };
 }
 
-export const exportRulebook = (snapshot: WorkspaceSnapshot, options: ExportTextOptions): string =>
-  exportRulesetText(requireCompiled(snapshot.compileResult), options);
+/** For players unless `audience` is `author`: then hidden groups and rules are in it as well. */
+export function exportRulebook(snapshot: WorkspaceSnapshot, options: ExportTextOptions): string {
+  const ruleset = requireCompiled(snapshot.compileResult);
+  return exportRulesetText(
+    options.audience === 'author' ? ruleset : projectPublicRuleset(ruleset, snapshot.visibility),
+    options,
+  );
+}
 

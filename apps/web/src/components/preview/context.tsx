@@ -56,7 +56,8 @@ export function previewNavigation(
   const open = (next: Partial<PreviewSearch>, card?: string) =>
     update(next, { replace: false, resetScroll: false, ...(card !== undefined && { state: askReveal(card, next) }) });
   return {
-    tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab }),
+    // Only the author view has places.
+    tab: (tab) => open({ tab: tab === 'overview' ? undefined : tab, mode: undefined }),
     killer: (killer) => open({ tab: 'killers', killer }),
     group: (group) => open({ tab: 'groups', group }),
     entity: (category, entity) => open(entityPlace(category, entity)),

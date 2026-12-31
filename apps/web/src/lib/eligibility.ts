@@ -30,7 +30,7 @@ export function describeUnmetReason(
   return t(`eligibility.reason.${reason.code}`);
 }
 
-export function describeRepresentative(rep: OrgRepresentativeStatus, t: Translate): string {
+export function describeRepresentative(rep: Pick<OrgRepresentativeStatus, 'status'>, t: Translate): string {
   return t(`eligibility.representative.status.${rep.status}`);
 }
 
@@ -45,12 +45,15 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'source_invalid',
   'baseline_invalid',
   'event_conflict',
+  'settings_changed',
+  'settings_version_required',
   'event_managed_by_project',
   'event_archived',
   'event_hidden',
   'event_quota_exceeded',
   'update_too_soon',
-  'hotfix_override_required',
+  'hotfix_changed',
+  'hotfix_unchanged',
   'publish_conflict',
   'version_exists',
   'version_tag_required',
@@ -60,6 +63,13 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'release_publishing_off',
   'link_paused',
   'github_unavailable',
+  'github_access_unproven',
+  'installation_unavailable',
+  'repository_access_lost',
+  'ref_not_found',
+  'directory_not_found',
+  'missing_manifest',
+  'project_not_created',
   'cross_owner_publication',
   'too_many_tokens',
   'rate_limited',
@@ -82,9 +92,15 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'webhook_limit_exceeded',
   'member_limit_exceeded',
   'invite_unavailable',
+  'project_editor_only',
+  'project_owner_suspended',
   'invalid_webhook_url',
   'target_unavailable',
   'build_changed',
+  'gallery_changed',
+  'gallery_unsupported',
+  'gallery_hidden',
+  'gallery_field_not_allowed',
   'evaluation_conflict',
   'internal_error',
 ]);
@@ -109,6 +125,9 @@ export function useErrorMessage(): (error: unknown, fallback: string) => string 
         }
         if (error.code === 'guild_verification_required') {
           return t('eligibility.guild.required');
+        }
+        if (error.code === 'export_policy_conflict') {
+          return t('publication.export.conflict');
         }
         if (error.code === 'representative_review_stale') {
           return t('admin.rechecks.stale');

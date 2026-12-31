@@ -38,7 +38,7 @@ export function WatchOwnerSelect({ value, onChange }: { value: string; onChange:
   );
 }
 
-export function WatchCreateDialog({ orgSlug = '', onClose }: { orgSlug?: string; onClose: () => void }): React.JSX.Element {
+export function WatchCreateDialog({ orgSlug = '', onClose: onClosed }: { orgSlug?: string; onClose: () => void }): React.JSX.Element {
   const { t } = useI18n();
   const { auth, gameLocale, publicRulesets } = useApp();
   const navigate = useNavigate();
@@ -52,6 +52,10 @@ export function WatchCreateDialog({ orgSlug = '', onClose }: { orgSlug?: string;
   const [target, setTarget] = useState(() => targetOfSelection(loadSelection()));
   const [notifyMode, setNotifyMode] = useState<WatchNotifyMode>('regression');
   const unmet = unmetForWatch(auth, 'manage', owner || null);
+  // The new watchlist opens by itself, which nobody expects after closing the dialog.
+  const onClose = () => {
+    if (busy === null) onClosed();
+  };
 
   const label = (() => {
     if (!target) return t('watch.create.chooseTarget');
@@ -98,7 +102,7 @@ export function WatchCreateDialog({ orgSlug = '', onClose }: { orgSlug?: string;
       initialFocus="input"
       footer={
         <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button disabled={busy !== null} onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" form={formId} tone="primary" busy={busy !== null} disabled={!isReady}>
             {t('watch.create.confirm')}
           </Button>

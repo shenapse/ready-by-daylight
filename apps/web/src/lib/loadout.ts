@@ -19,6 +19,9 @@ import { matchesSlotRef } from './buildState';
 export type PlayerRef = Pick<BuildSlotRef, 'role' | 'survivorIndex'>;
 export type SlotType = BuildSlotRef['slotType'];
 
+/** The Killer choice of a build: for Survivors, the opponent. */
+export const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
+
 export function getPlayerRef(slotRef: BuildSlotRef): PlayerRef {
   return slotRef.role === 'killer'
     ? { role: 'killer' }
@@ -26,7 +29,7 @@ export function getPlayerRef(slotRef: BuildSlotRef): PlayerRef {
 }
 
 export function getKiller(build: BuildLoadout): KillerBuildSlot | null {
-  return build.mode === 'solo_killer' || build.mode === 'full_squad' ? build.killer : null;
+  return build.mode === 'solo_killer' ? build.killer : null;
 }
 
 export function getSurvivors(build: BuildLoadout): SurvivorBuildSlot[] {
@@ -36,7 +39,7 @@ export function getSurvivors(build: BuildLoadout): SurvivorBuildSlot[] {
 
 /** The killer whose rules apply, if one is chosen. */
 export function getRuleKillerSlug(build: BuildLoadout): string | null {
-  return build.mode === 'solo_killer' || build.mode === 'full_squad'
+  return build.mode === 'solo_killer'
     ? build.killer.killerSlug
     : (build.againstKillerSlug ?? null);
 }
@@ -44,7 +47,7 @@ export function getRuleKillerSlug(build: BuildLoadout): string | null {
 /** The same build under the rules of another killer. Power add-ons of the previous killer are dropped. */
 export function setRuleKillerSlug(build: BuildLoadout, killerSlug: string): BuildLoadout {
   if (getRuleKillerSlug(build) === killerSlug) return build;
-  if (build.mode !== 'solo_killer' && build.mode !== 'full_squad') {
+  if (build.mode !== 'solo_killer') {
     return { ...build, againstKillerSlug: killerSlug };
   }
   const { powerAddons } = getCatalog();
@@ -73,7 +76,7 @@ function updatePlayer(
   },
 ): BuildLoadout {
   if (player.role === 'killer') {
-    return build.mode === 'solo_killer' || build.mode === 'full_squad'
+    return build.mode === 'solo_killer'
       ? { ...build, killer: update.killer(build.killer) }
       : build;
   }
@@ -91,7 +94,7 @@ function updatePlayer(
 export function setPlayerLabel(
   build: BuildLoadout,
   player: PlayerRef,
-  playerLabel: string,
+  playerLabel: string | undefined,
 ): BuildLoadout {
   return updatePlayer(build, player, {
     killer: (slot) => ({ ...slot, playerLabel }),
@@ -189,6 +192,13 @@ export function getEquippedSlugs(build: BuildLoadout, slotRef: BuildSlotRef): Se
   return new Set(listSiblingSlots(slotRef).flatMap((slot) => getSlotSlug(build, slot) ?? []));
 }
 
+/** Whether a slot of this kind other than this one is still to be filled. */
+export function hasOtherEmptySlot(build: BuildLoadout, slotRef: BuildSlotRef): boolean {
+  return listSiblingSlots(slotRef).some(
+    (slot) => !matchesSlotRef(slot, slotRef) && !getSlotSlug(build, slot),
+  );
+}
+
 export interface PickResult {
   build: BuildLoadout;
   /** The slot that the next pick fills. */
@@ -223,6 +233,22 @@ export function pickEntity(
   };
 }
 
+/** A change to a build and to the slot that the next pick fills, as whole states to go back to. */
+export interface PickStep {
+  before: PickResult;
+  after: PickResult;
+}
+
+/**
+ * What to go back to, or null once anything else has changed the build or activated a slot. Compares by
+ * identity: going back must not undo a later change along with the step.
+ */
+export function revertStep(step: PickStep, current: PickResult): PickResult | null {
+  return step.after.build === current.build && step.after.activeSlot === current.activeSlot
+    ? step.before
+    : null;
+}
+
 /** Empties a slot. The next pick goes there, unless the active slot is empty or of another kind. */
 export function unequipSlot(
   build: BuildLoadout,
@@ -232,6 +258,15 @@ export function unequipSlot(
   const next = setSlot(build, slot, null);
   const takeOver = slot.slotType === activeSlot.slotType && getSlotSlug(next, activeSlot) !== null;
   return { build: next, activeSlot: takeOver ? slot : activeSlot };
+}
+
+/**
+ * Empties the one slot that was asked for, with the add-ons that go with it. Null when there is nothing to
+ * empty: a Killer build always has its Killer, while Survivors can do without a particular opponent.
+ */
+export function emptySlot(build: BuildLoadout, slot: BuildSlotRef): BuildLoadout | null {
+  if (slot.slotType !== 'character') return getSlotSlug(build, slot) ? setSlot(build, slot, null) : null;
+  return build.mode !== 'solo_killer' && build.againstKillerSlug ? { ...build, againstKillerSlug: null } : null;
 }
 
 /** For each entity of this kind, the indices of the other Survivors on the team who have it. */
@@ -257,7 +292,7 @@ export function getSlotKey({ role, survivorIndex = 0, slotType, slotIndex = 0 }:
   return [role, survivorIndex, slotType, slotIndex].join(':');
 }
 
-/** Null when the build has no such slot. */
+/** Null when the build has no such loadout slot. */
 export function parseSlotKey(build: BuildLoadout, key: string): BuildSlotRef | null {
   const players: PlayerRef[] = [
     { role: 'killer' },

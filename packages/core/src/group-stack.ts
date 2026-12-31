@@ -1,6 +1,7 @@
 import { type GameCatalog, getCatalog } from '@rbd/catalog';
 import { lockCatalog } from './catalog-lock.js';
 import { Compiler } from './compiler.js';
+import { applyGlobalRulings, normalProvenance } from './hotfix.js';
 import type { ParsedWorkspace } from './parser.js';
 import { GENERAL_PATH, groupPath, POOL_PATH } from './paths.js';
 import type { ResolvedPool } from './pool.js';
@@ -52,7 +53,7 @@ export function composeGroupStack(
     cached = { catalog, ...createComposer(ruleset, catalog) };
     composers.set(ruleset, cached);
   }
-  return cached.compiler.groupStack(cached.general, declared);
+  return applyGlobalRulings(cached.compiler.groupStack(cached.general, declared), ruleset, catalog);
 }
 
 /** For every exclusive set of which more than one group is given, the groups that conflict. */
@@ -94,9 +95,14 @@ function createComposer(ruleset: CompiledRuleset, catalog: GameCatalog): Compose
 function authoredScope(
   layer: 'general' | 'group',
   file: string,
-  rules: ScopeRules,
+  compiled: ScopeRules,
   comments: ReadonlyMap<string, string>,
 ): AuthoredScope {
+  // Rulesets compiled before equipment requirements existed have none recorded.
+  const rules: ScopeRules = {
+    ...compiled,
+    rules: Object.fromEntries(Object.entries(compiled.rules).map(([category, block]) => [category, { ...block, require: block.require ?? [] }])),
+  };
   const own = new Map(comments);
   // Compiled combination bans carry no path, so find the entry each comment belongs to.
   for (const kind of COMBO_KINDS) {
@@ -106,7 +112,7 @@ function authoredScope(
     });
   }
   for (const category of RULE_CATEGORIES) {
-    (rules.rules[category]?.require ?? []).forEach((req, index) => {
+    rules.rules[category]?.require.forEach((req, index) => {
       const comment = comments.get(requireCommentKey(file, category, req.slugs));
       if (comment !== undefined) {
         own.set(commentKey(file, [...SHARED_BLOCK_PATHS[category], 'require', index]), comment);
@@ -160,7 +166,7 @@ function recordedComments(ruleset: CompiledRuleset): Map<string, string> {
   ]);
   for (const scope of [ruleset.baseline, ...Object.values(ruleset.killers)]) {
     for (const category of RULE_CATEGORIES) {
-      for (const { checks = [] } of Object.values(scope.rules[category].provenance ?? {})) {
+      for (const { checks = [] } of Object.values(scope.rules[category].provenance ?? {}).map((entry) => normalProvenance(entry)!)) {
         for (const check of checks) {
           if (check.path) record(commentKey(check.file, check.path), check.reason);
           if (check.exception) record(commentKey(check.file, check.exception.path), check.exception.reason);
@@ -208,7 +214,7 @@ function resolvedPool(ruleset: CompiledRuleset): ResolvedPool {
     removed: Object.fromEntries(
       POOL_CATEGORIES.map((category) => [
         category,
-        new Map(ruleset.pool.outOfPool[category].map((slug) => [slug, sources[category](slug) ?? unexplained])),
+        new Map(ruleset.pool.outOfPool[category].map((slug) => [slug, normalProvenance(sources[category](slug)) ?? unexplained])),
       ]),
     ) as ResolvedPool['removed'],
   };

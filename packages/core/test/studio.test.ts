@@ -97,7 +97,7 @@ describe('exclusiveGroups', () => {
     expect(ruleset.exclusiveGroups).toEqual([['strong', 'weak']]);
     expect(compile(workspace())).not.toHaveProperty('exclusiveGroups');
     for (const show of [true, false]) {
-      const open = { ...ruleset, visibility: { showGeneralRules: show, showGroups: show, showKillerOverrides: show, showNotesInCrafter: show, allowDataDownload: show } };
+      const open = { ...ruleset, visibility: { showGeneralRules: show, showGroups: show, showKillerOverrides: show, showNotesInCrafter: show, allowTextExport: show, allowDataDownload: show } };
       expect(projectPublicRuleset(open)).not.toHaveProperty('exclusiveGroups');
     }
   });
@@ -195,7 +195,7 @@ describe('compareTargets', () => {
     const deadlock = pairs.map(({ entities }) => entities.find(({ slug }) => slug === 'deadlock')?.sharedWith);
     expect(deadlock).toEqual([[1], [0], undefined]);
     expect(pairs[0]!.entities.find(({ slug }) => slug === 'hex_ruin')!.sharedWith).toEqual([]);
-    expect(slugs(pairs[1]!)).toEqual(['deadlock', 'flashlight']);
+    expect(slugs(pairs[1]!)).toEqual(['deadlock', 'flashlight', 'battery', 'broken_bulb']);
   });
 
   it('groups entities by who allows them', () => {
@@ -240,7 +240,7 @@ describe('compareTargets', () => {
     expect(common.entities.map(({ slug, sides }) => [slug, sides.map(({ to }) => to.provenance?.file)])).toEqual([
       ['deadlock', ['groups/strong.yaml', 'groups/mobile.yaml']],
     ]);
-    expect(own.flatMap(({ entities }) => entities.map(({ slug }) => slug))).toEqual(['hex_ruin', 'flashlight']);
+    expect(own.flatMap(({ entities }) => entities.map(({ slug }) => slug))).toEqual(['hex_ruin', 'flashlight', 'battery', 'broken_bulb']);
     expect(formatTargetComparison(ruleset, comparison, { catalog })).toContain(
       '- Banned: Deadlock [General rules + Strong → groups/strong.yaml killer.perks.blacklist / General rules + Mobile → groups/mobile.yaml killer.perks.blacklist]',
     );

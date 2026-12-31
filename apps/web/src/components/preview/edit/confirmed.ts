@@ -4,7 +4,7 @@ import type { DraftOperation } from '../../../lib/draftOperations';
 import { exclusiveWithOf, poolShifts } from '../../../lib/ruleEditing';
 import { type ConfirmEffect, type ConfirmRequest, useConfirm } from '../../ConfirmDialog';
 import { usePreview } from '../context';
-import { pooledRuleCategory } from '../parts';
+import { pooledRuleCategory } from '../../../lib/ruleCategories';
 
 /** Names shown of a longer list of changes. */
 const NAMED = 8;

@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { getCatalog } from '@rbd/catalog';
-import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
+import type { AnyRuleset, BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
 import { useI18n } from '../i18n';
+import { killerGroupBadges } from '../lib/killerGroups';
 import {
   getAddonAvailability,
   getEquippedSlugs,
@@ -13,32 +14,47 @@ import {
   getSlotSlug,
   getSurvivors,
   getTeammateSelections,
+  hasOtherEmptySlot,
+  KILLER_CHARACTER_SLOT,
   pickEntity,
   type PickResult,
+  type PickStep,
   type PlayerRef,
+  revertStep,
   setSlot,
   unequipSlot,
 } from '../lib/loadout';
 import { getSlotLabel, LoadoutTray } from './LoadoutTray';
 import type { SlotPickerConfig, TeammateSelection } from './SlotPickerModal';
 
-/** The Killer choice of a build: for Survivors, the opponent. */
-export const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
-
 export interface UseSlotPickerOptions {
   build: BuildLoadout;
   onBuild: (build: BuildLoadout) => void;
+  /** Undoes the last `onBuild`, for a build with a history. Otherwise taking a pick back is one more change. */
+  onUndo?: () => void;
   violations: BuildViolation[];
   gameLocale: string;
   /** Survivors always face a particular killer: "any killer" is not offered. */
   opponentRequired?: boolean;
+  /** Set to show the groups of each killer in the killer picker. */
+  ruleset?: AnyRuleset | null;
 }
 
 /** Fills the slots of a build with `SlotPickerModal`: which slot is open, and what it offers. */
-export function useSlotPicker({ build, onBuild, violations, gameLocale, opponentRequired = false }: UseSlotPickerOptions) {
+export function useSlotPicker({
+  build,
+  onBuild,
+  onUndo,
+  violations,
+  gameLocale,
+  opponentRequired = false,
+  ruleset = null,
+}: UseSlotPickerOptions) {
   const { t } = useI18n();
   const catalog = getCatalog();
   const [activeSlot, setActiveSlot] = useState<BuildSlotRef | null>(null);
+  /** The last pick from the list. */
+  const [lastPick, setLastPick] = useState<PickStep | null>(null);
 
   const playerHeading = useCallback(
     (player: PlayerRef): string =>
@@ -52,6 +68,7 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale, opponent
 
   const config: SlotPickerConfig | null = useMemo(() => {
     if (!activeSlot) return null;
+    const getBadges = killerGroupBadges(ruleset, gameLocale);
 
     if (
       activeSlot.role === 'killer' &&
@@ -65,6 +82,7 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale, opponent
         selectedSlug: build.againstKillerSlug ?? null,
         clearLabel: t('crafter.survivor.anyKiller'),
         allowClear: !opponentRequired,
+        getBadges,
         onSelect: (slug) => onBuild({ ...build, againstKillerSlug: slug }),
       };
     }
@@ -106,12 +124,13 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale, opponent
         survivors.length > 1 && { getTeammates: describeTeammates }),
       onSelect: (slug) => onBuild(setSlot(build, activeSlot, slug)),
     };
-    if (activeSlot.slotType === 'character') return base;
+    if (activeSlot.slotType === 'character') return { ...base, getBadges };
 
     const apply = (result: PickResult) => {
       onBuild(result.build);
       setActiveSlot(result.activeSlot);
     };
+    const beforePick = lastPick && revertStep(lastPick, { build, activeSlot });
     const content = getSlotContent(build, activeSlot, gameLocale);
     const itemSlot: BuildSlotRef = { ...getPlayerRef(activeSlot), slotType: 'item' };
     const itemSlug = getSlotSlug(build, itemSlot);
@@ -122,8 +141,10 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale, opponent
       killerSlug: getRuleKillerSlug(build),
       itemType: itemSlug ? catalog.items[itemSlug]?.itemType : undefined,
       equippedSlugs: getEquippedSlugs(build, activeSlot),
-      tray: (
+      fillsLastSlot: !hasOtherEmptySlot(build, activeSlot),
+      tray: (isCompact) => (
         <LoadoutTray
+          isCompact={isCompact}
           build={build}
           activeSlot={activeSlot}
           violations={violations}
@@ -143,10 +164,21 @@ export function useSlotPicker({ build, onBuild, violations, gameLocale, opponent
           },
         }),
       onSelect: (slug) => {
-        if (slug) apply(pickEntity(build, activeSlot, slug));
+        if (!slug) return;
+        const after = pickEntity(build, activeSlot, slug);
+        apply(after);
+        setLastPick({ before: { build, activeSlot }, after });
       },
+      ...(beforePick && {
+        onRevertPick: () => {
+          if (onUndo) onUndo();
+          else onBuild(beforePick.build);
+          setActiveSlot(beforePick.activeSlot);
+          setLastPick(null);
+        },
+      }),
     };
-  }, [activeSlot, build, onBuild, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired]);
+  }, [activeSlot, lastPick, build, onBuild, onUndo, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired, ruleset]);
 
   return { config, activeSlot, setActiveSlot, close };
 }

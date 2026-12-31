@@ -1,10 +1,10 @@
-import { type BalancingFileMap, createStarterWorkspace } from '@rbd/core';
+import { type BalancingFileMap, createStarterWorkspace, RBD_VERSION } from '@rbd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { findProject, projectAccess, ProjectWorkspace } from '../src/projects.js';
 import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { Env, OrgRow, ServiceContext, UserRow } from '../src/types.js';
-import { createD1, createR2 } from './mocks.js';
+import { beforeStorageReads, createD1, createR2 } from './mocks.js';
 
 // Remote MCP: project-only bearer tokens and the `/api/mcp` endpoint on the Worker.
 
@@ -191,7 +191,7 @@ describe('Remote MCP endpoint', () => {
     const init = await mcp.rpc('initialize', { protocolVersion: '2025-06-18' });
     expect(init.result).toMatchObject({
       protocolVersion: '2025-06-18',
-      serverInfo: { name: 'rbd-remote' },
+      serverInfo: { name: 'rbd-remote', version: RBD_VERSION },
     });
     expect(init.result.instructions).toMatch(/draft of ruleset "main" of organization "night-league"/);
     expect(init.result.instructions).toMatch(/Publishing is intentionally not exposed/);
@@ -244,6 +244,19 @@ describe('Remote MCP endpoint', () => {
       version: { versionTag: 'v1.1.0' },
       project: { published: { hasUnpublishedChanges: false, behindLive: false } },
     });
+  });
+
+  it('exports the rulebook under the settings of the published ruleset, not the manifest', async () => {
+    const owner = await createOrg();
+    const files = bundle();
+    await owner.post(`${MAIN}/publish`, { files });
+    const mcp = agent((await createToken(owner, 'edit')).token);
+    await mcp.tool('mutate_group', { action: 'create', groupSlug: 'titan', name: 'Titan Bracket', addKillers: ['the_wraith'] });
+    const book = async (args = {}) => (await mcp.tool('export_rulebook', args)).value;
+    expect((await book()).organizerText).not.toContain('Titan');
+    expect(await book({ audience: 'author' })).toMatchObject({ audience: 'author', organizerText: expect.stringContaining('Titan Bracket') });
+    sqlite.exec(`UPDATE rulesets SET visibility_config_json = json_set(visibility_config_json, '$.showGroups', json('true'))`);
+    expect((await book()).organizerText).toContain('Titan Bracket');
   });
 
   it('stores no version for a deletion that is not confirmed', async () => {
@@ -443,6 +456,24 @@ describe('Remote MCP endpoint', () => {
     expect((await agent(edit.token).tool('mutate_entity_rule', banDeadHard)).error.message).toMatch(/read-only/);
     await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'edit', name: 'x' }, 409);
     await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'read', name: 'x' }, 201);
+  });
+
+  it('compares with the current revision of an event that is replaced meanwhile, and edits only once', async () => {
+    const host = await login('applicant', 'host');
+    const { project } = await host.post('/api/projects', { name: 'Cup', files: bundle() }, 201);
+    const path = `/api/projects/${project.id}`;
+    const { event } = await host.post(`${path}/publish`, { snapshotId: project.source.id, target: { kind: 'new_event' } });
+    const { token } = await host.post(`${path}/mcp-tokens`, { access: 'edit', name: 'Agent' }, 201);
+    const mcp = agent(token);
+    const save = (n: number) => host.post(`/api/events/${event.id}/hotfix`, { hotfix: { globalNotesOverride: `Note ${n}` } });
+    const race = beforeStorageReads(env, save);
+    expect(await mcp.tool('diff_workspace')).toMatchObject({ isError: false });
+    race.restore();
+    // The edit is stored before the comparison: a failure there would make the agent repeat it.
+    const second = beforeStorageReads(env, (n) => save(n + 1));
+    expect(await mcp.tool('mutate_entity_rule', banDeadHard)).toMatchObject({ isError: false });
+    second.restore();
+    expect((await host.get(path)).project).toMatchObject({ revision: 2, events: [{ revision: 3 }] });
   });
 });
 
@@ -913,6 +944,13 @@ describe('Remote MCP OAuth', () => {
       expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent(`${editor}?tab=equipment&save=1`)}`)).status).toBe(302);
       expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent(`${editor}/evil`)}`)).status).toBe(400);
       expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent(`${editor}evil`)}`)).status).toBe(400);
+    }
+    const statusFor = async (page: string) => (await send(`/api/auth/discord?returnTo=${encodeURIComponent(page)}`)).status;
+    for (const page of ['/rules', '/rules/night-league/season-1?v=1.0.0', '/e/abc_DEF-1', '/e/abc/craft', '/terms', '/privacy', '/admin', '/sandbox', '/preview/abc_DEF-1', '/workspace/0a1b-2c3d/preview?edit=1']) {
+      expect(await statusFor(page), page).toBe(302);
+    }
+    for (const page of ['/unknown', '/rules/night-league', '/rules//evil.example', '/rules/../api/x', '/terms/evil', '/admin@evil.example', '/api/auth/logout', '/\\evil.example', '/terms#x', '/terms\n']) {
+      expect(await statusFor(page), page).toBe(400);
     }
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('/workspace//evil.example')}`)).status).toBe(400);
     expect((await send(`/api/auth/discord?returnTo=${encodeURIComponent('//evil.example/')}`)).status).toBe(400);

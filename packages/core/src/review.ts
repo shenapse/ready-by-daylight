@@ -2,7 +2,18 @@ import { type GameCatalog, getCatalog, resolveEntityName } from '@rbd/catalog';
 import { describeCheck } from './compiler.js';
 import { type GroupChange, type ValueChange, diffCompiledRulesets } from './diff.js';
 import { type AuthoredRestriction, listExceptions } from './authored.js';
+import {
+  hotfixKey,
+  type HotfixKillerState,
+  hotfixKillerStates,
+  hotfixRulings,
+  hotfixStates,
+  type HotfixRulingState,
+  LEGACY_LISTS,
+  normalRules,
+} from './hotfix.js';
 import { groupPath } from './paths.js';
+import { currentHotfix } from './renamed-perks.js';
 import {
   type ComboBan,
   type ComboRule,
@@ -14,6 +25,7 @@ import {
   type EffectiveTeamConstraints,
   type EffectiveRules,
   type HotfixOverlay,
+  type HotfixTarget,
   POOL_CATEGORIES,
   type PoolCategory,
   type RequiredEntry,
@@ -50,17 +62,27 @@ export interface ReviewEntry {
   causes: string[];
   /** The same causes, structured for localized display. */
   details: ReviewCause[];
+  /**
+   * What makes the difference: the files, or a temporary ruling that is applied, withdrawn, falls dormant
+   * or applies again. Reviews from before the distinction lack it.
+   */
+  origin?: 'files' | 'hotfix';
 }
 
 /** One cause of a ruling change. `where` is the rule's file and dotted path, e.g. `general.yaml survivor.perks.blacklist`. */
 export type ReviewCause =
   | { kind: 'exception'; where: string; killer?: string; group?: string; slug?: string }
   | { kind: 'pool_inclusion' }
+  /** A whitelist lets everything of the entity's rarity through. */
+  | { kind: 'rarity_listed'; where: string; rarity: string }
   | { kind: 'was_banned'; where: string }
   | { kind: 'hotfix_withdrawn' }
   | { kind: 'was_out_of_pool' }
   | { kind: 'banned'; where: string }
   | { kind: 'hotfix' }
+  /** A temporary ruling allows it, or did until now. */
+  | { kind: 'hotfix_allowed' }
+  | { kind: 'hotfix_allowance_ended' }
   | { kind: 'out_of_pool' }
   | { kind: 'limit_set'; where: string }
   | { kind: 'was_limited'; where: string };
@@ -155,6 +177,12 @@ export interface PublicationReview {
   newlyAllowed: ReviewEntry[];
   newlyProhibited: ReviewEntry[];
   /**
+   * What the files newly allow where a temporary ruling decides, so that nothing changes for players yet, or
+   * not because of the files. `from` and `to` are the results of the files alone. It would be allowed without
+   * another review once the ruling ends, so the same acknowledgement covers it.
+   */
+  relaxedByFiles?: ReviewEntry[];
+  /**
    * Combination bans lifted for some matchups. On a first publication, only those an exception
    * lifts. Covered by the same acknowledgement as `newlyAllowed`.
    */
@@ -178,12 +206,19 @@ export interface PublicationReview {
   exceptions: { added: ReviewException[]; removed: ReviewException[] };
   poolInclusions: { added: { category: PoolCategory; slug: string }[]; removed: { category: PoolCategory; slug: string }[] };
   groupChanges: ReviewGroupChange[];
+  /**
+   * The temporary rulings of the proposed version, with what they change now. For information: they stay
+   * in force until someone withdraws them, whatever is published.
+   */
+  hotfixRulings?: HotfixRulingState[];
+  /** The killers that the hotfix disables in the proposed version. For information, like the rulings. */
+  hotfixKillers?: HotfixKillerState[];
   /** Hotfix bans the proposed version no longer carries. */
   withdrawnHotfixBans: string[];
   /** Warnings that call for review: ineffective exceptions, overruled whitelists, and so on. */
   warnings: ValidationDiagnostic[];
   /**
-   * One acknowledgement covers the whole newly allowed list and the relaxed combinations. The token
+   * One acknowledgement covers everything newly allowed, also by the files alone, and the relaxed restrictions. The token
    * changes whenever either does, so an acknowledgement given for one review never carries over to
    * a different one.
    */
@@ -231,6 +266,7 @@ export function reviewPublication(
   };
 
   const allowed = new Grouper(name);
+  const byFiles = new Grouper(name);
   const limits = new LimitGrouper(!live, (killer) => count(killer, 'combos'));
   const relaxed = new ComboGrouper(live, next, (slug) => name('survivor_perks', slug), (killer) => count(killer, 'combos'));
   const tightened = new ComboGrouper(live, next, (slug) => name('survivor_perks', slug), () => {}, 'banned');
@@ -248,14 +284,41 @@ export function reviewPublication(
     const pool = poolCategoryOf(category);
     return pool !== undefined && (next.pool.included?.[pool] ?? []).includes(slug);
   };
+  const endedAllowance = (before: RuleProvenance | undefined, after: RuleProvenance | undefined): Cause[] =>
+    before?.layer === 'hotfix' && before.status === 'allowed' && after?.layer !== 'hotfix'
+      ? [{ text: 'Temporary permission of the hotfix ended', detail: { kind: 'hotfix_allowance_ended' } }]
+      : [];
   const compare = (
     category: ReviewCategory,
     before: EffectiveRules | undefined,
     after: EffectiveRules,
     killer: string | undefined,
+    /** `false` for a killer that only the hotfix disables: players do not meet its rules, but the files do change. */
+    isMet = true,
   ) => {
     const was = statusIndex(before);
     const now = statusIndex(after);
+    const [filesBefore, filesAfter] = [before && normalRules(before), normalRules(after)];
+    const [filesWere, filesAre] = [statusIndex(filesBefore), statusIndex(filesAfter)];
+    // A change is that of the files when they alone would bring it, and no ruling decides the result.
+    const originOf = (slug: string, isAllowed: boolean): 'files' | 'hotfix' =>
+      after.provenance?.[slug]?.layer !== 'hotfix' &&
+      (filesWere.get(slug) === 'allowed') !== isAllowed &&
+      (filesAre.get(slug) === 'allowed') === isAllowed
+        ? 'files'
+        : 'hotfix';
+    if (live) {
+      for (const [slug, to] of filesAre) {
+        const from = filesWere.get(slug) ?? 'absent';
+        if (to !== 'allowed' || from === 'allowed') continue;
+        if (isMet && now.get(slug) === 'allowed' && was.get(slug) !== 'allowed' && originOf(slug, true) === 'files') continue;
+        byFiles.add(category, slug, from, to, killer, [
+          ...allowedCauses(filesAfter.provenance?.[slug], included(category, slug)),
+          ...previousCauses(filesBefore?.provenance?.[slug]),
+        ]);
+      }
+    }
+    if (!isMet) return;
     for (const [slug, to] of now) {
       const from = was.get(slug) ?? 'absent';
       if (from === to) continue;
@@ -270,12 +333,21 @@ export function reviewPublication(
           ...allowedCauses(after.provenance?.[slug], included(category, slug)),
           ...previousCauses(before?.provenance?.[slug]),
         ];
-        allowed.add(category, slug, from, to, killer, causes);
+        allowed.add(category, slug, from, to, killer, causes, originOf(slug, true));
         if (killer) count(killer, 'allowed');
       } else if (from === 'allowed') {
-        prohibited.add(category, slug, from, to, killer, bannedCauses(after.provenance?.[slug]));
+        const causes = [...endedAllowance(before?.provenance?.[slug], after.provenance?.[slug]), ...bannedCauses(after.provenance?.[slug])];
+        prohibited.add(category, slug, from, to, killer, causes, originOf(slug, false));
         if (killer) count(killer, 'prohibited');
       }
+    }
+    // A temporary permission can cover content that the locked catalog does not have, and which goes with it.
+    for (const slug of before?.allowed ?? []) {
+      if (now.has(slug)) continue;
+      const causes = endedAllowance(before?.provenance?.[slug], undefined);
+      if (causes.length === 0) continue;
+      prohibited.add(category, slug, 'allowed', 'out_of_pool', killer, causes, 'hotfix');
+      if (killer) count(killer, 'prohibited');
     }
   };
 
@@ -285,9 +357,11 @@ export function reviewPublication(
     if (!after) continue;
     const before = live?.killers[slug];
     compare('killers', killerRules(slug, before), killerRules(slug, after)!, undefined);
-    if (after.status !== 'allowed') continue;
-    for (const category of RULE_CATEGORIES) compare(category, before?.rules[category], after.rules[category], slug);
-    compare('maps', before?.maps, after.maps, slug);
+    // A killer that only the hotfix disables comes back without another review of its rules.
+    if (normalRules(killerRules(slug, after)!).allowed.length === 0) continue;
+    const isMet = after.status === 'allowed';
+    for (const category of RULE_CATEGORIES) compare(category, before?.rules[category], after.rules[category], slug, isMet);
+    compare('maps', before?.maps, after.maps, slug, isMet);
     relaxed.compare(before, after, slug, after.groupSlugs);
     tightened.compare(before, after, slug, after.groupSlugs);
     relaxedReqs.compare(before, after, slug, after.groupSlugs);
@@ -302,6 +376,9 @@ export function reviewPublication(
   relaxedReqs.compare(live?.baseline, next.baseline, undefined);
   tightenedReqs.compare(live?.baseline, next.baseline, undefined);
   limits.compare(live?.baseline.teamConstraints, next.baseline.teamConstraints, undefined, live?.baseline.killerConstraints, next.baseline.killerConstraints);
+  const rulingStates = hotfixStates(next, live, catalog);
+  const killerStates = hotfixKillerStates(next);
+  const relaxedByFiles = byFiles.entries();
   const relaxedCombos = relaxed.entries();
   const relaxedLimits = limits.entries();
   const relaxedRequirements = relaxedReqs.entries();
@@ -331,6 +408,7 @@ export function reviewPublication(
     }),
     newlyAllowed,
     newlyProhibited: prohibited.entries(),
+    ...(relaxedByFiles.length > 0 && { relaxedByFiles }),
     relaxedCombos,
     newlyBannedCombos: tightened.entries(),
     relaxedLimits,
@@ -350,15 +428,18 @@ export function reviewPublication(
       newlyProhibited: perKiller.get(move.killerSlug)?.prohibited ?? 0,
       relaxedRestrictions: perKiller.get(move.killerSlug)?.combos ?? 0,
     })),
-    withdrawnHotfixBans: withdrawnHotfixBans(live?.hotfix, next.hotfix),
+    ...(rulingStates.length > 0 && { hotfixRulings: rulingStates }),
+    ...(killerStates.length > 0 && { hotfixKillers: killerStates }),
+    withdrawnHotfixBans: withdrawnHotfixBans(live?.hotfix, next.hotfix, catalog),
     warnings: diagnostics.filter((d) => d.severity === 'warning' && REVIEW_WARNING_CODES.has(d.code)),
     acknowledgement: {
       required:
         newlyAllowed.length > 0 ||
+        relaxedByFiles.length > 0 ||
         relaxedCombos.length > 0 ||
         relaxedLimits.length > 0 ||
         relaxedRequirements.length > 0,
-      token: acknowledgementToken(!live, newlyAllowed, relaxedCombos, relaxedLimits, relaxedRequirements),
+      token: acknowledgementToken(!live, newlyAllowed, relaxedCombos, relaxedLimits, relaxedRequirements, relaxedByFiles),
     },
   };
 }
@@ -370,17 +451,21 @@ export function acknowledgementToken(
   combos: readonly ReviewComboRelaxation[] = [],
   limits: readonly ReviewLimitRelaxation[] = [],
   requirements: readonly ReviewRequirementRelaxation[] = [],
+  byFiles: readonly ReviewEntry[] = [],
 ): string {
+  const entryParts = ({ category, slug, from, to, killers, baseline }: ReviewEntry) => [category, slug, from, to, killers, baseline];
   const canonical = JSON.stringify([
     firstPublication,
-    entries.map((entry) => [entry.category, entry.slug, entry.from, entry.to, entry.killers, entry.baseline]),
+    // Tokens of reviews without a hotfix stay what they were before the origin was told apart.
+    entries.map((entry) => [...entryParts(entry), ...(entry.origin === 'hotfix' ? ['hotfix'] : [])]),
     combos.map((combo) => [combo.kind, combo.perks, combo.killers, combo.baseline]),
     limits.map((limit) => [limit.limit, limit.key ?? null, limit.from, limit.to, limit.killers, limit.baseline]),
     ...(requirements.length > 0
       ? [requirements.map((req) => [req.category, req.slugs, req.from, req.to, req.killers, req.baseline])]
       : []),
+    ...(byFiles.length > 0 ? [{ byFiles: byFiles.map(entryParts) }] : []),
   ]);
-  return `ack-${entries.length + combos.length + limits.length + requirements.length}-${fnv1a64(canonical)}`;
+  return `ack-${entries.length + combos.length + limits.length + requirements.length + byFiles.length}-${fnv1a64(canonical)}`;
 }
 
 const LIMIT_MAPS = [
@@ -858,11 +943,12 @@ class Grouper {
     to: RuleStatus,
     killer: string | undefined,
     causes: Cause[],
+    origin: 'files' | 'hotfix' = 'files',
   ): void {
-    const key = `${category}|${slug}|${from}|${to}`;
+    const key = `${category}|${slug}|${from}|${to}|${origin}`;
     let entry = this.#groups.get(key);
     if (!entry) {
-      entry = { category, slug, name: this.name(category, slug), from, to, killers: [], baseline: false, causes: [], details: [] };
+      entry = { category, slug, name: this.name(category, slug), from, to, killers: [], baseline: false, causes: [], details: [], origin };
       this.#groups.set(key, entry);
     }
     if (killer) entry.killers.push(killer);
@@ -877,7 +963,7 @@ class Grouper {
   entries(): ReviewEntry[] {
     return [...this.#groups.values()].sort(
       (a, b) =>
-        compareStrings(a.category, b.category) || compareStrings(a.name, b.name) || compareStrings(a.from, b.from),
+        compareStrings(a.category, b.category) || compareStrings(a.name, b.name) || compareStrings(a.from, b.from) || compareStrings(a.origin ?? '', b.origin ?? ''),
     );
   }
 }
@@ -904,6 +990,9 @@ const target = ({ killer, group }: { killer?: string; group?: string }): string 
   killer ?? (group ? `group ${group}` : 'every matchup');
 
 function allowedCauses(provenance: RuleProvenance | undefined, includedInPool: boolean): Cause[] {
+  if (provenance?.layer === 'hotfix') {
+    return [{ text: 'Allowed by the emergency hotfix', detail: { kind: 'hotfix_allowed' } }];
+  }
   const causes: Cause[] = (provenance?.checks ?? [])
     .filter((check) => check.outcome === 'exempt')
     .map((check) => {
@@ -914,6 +1003,11 @@ function allowedCauses(provenance: RuleProvenance | undefined, includedInPool: b
         detail: { kind: 'exception', where, ...(killer && { killer }), ...(group && { group }), ...(slug && { slug }) },
       };
     });
+  for (const check of provenance?.checks ?? []) {
+    if (check.outcome !== 'listed' || check.rarity === undefined) continue;
+    const where = describeCheck(check);
+    causes.push({ text: `Rarity ${check.rarity} is allowed by ${where}`, detail: { kind: 'rarity_listed', where, rarity: check.rarity } });
+  }
   if (includedInPool) causes.push({ text: 'Included in the pool (pool exception)', detail: { kind: 'pool_inclusion' } });
   return causes;
 }
@@ -926,7 +1020,7 @@ function previousCauses(provenance: RuleProvenance | undefined): Cause[] {
   return (provenance.checks ?? [])
     .filter((check) => check.outcome === 'banned')
     .map((check): Cause =>
-      check.kind === 'hotfix'
+      check.layer === 'hotfix'
         ? { text: 'Emergency hotfix ban withdrawn', detail: { kind: 'hotfix_withdrawn' } }
         : { text: `Was banned by ${describeCheck(check)}`, detail: { kind: 'was_banned', where: describeCheck(check) } },
     );
@@ -940,7 +1034,7 @@ function bannedCauses(provenance: RuleProvenance | undefined): Cause[] {
   return (provenance.checks ?? [])
     .filter((check) => check.outcome === 'banned')
     .map((check): Cause =>
-      check.kind === 'hotfix'
+      check.layer === 'hotfix'
         ? { text: 'Banned by the emergency hotfix', detail: { kind: 'hotfix' } }
         : { text: `Banned by ${describeCheck(check)}`, detail: { kind: 'banned', where: describeCheck(check) } },
     );
@@ -974,19 +1068,41 @@ function restrictionText(restriction: AuthoredRestriction): string {
   }
 }
 
-function withdrawnHotfixBans(before: HotfixOverlay | undefined, after: HotfixOverlay | undefined): string[] {
+/**
+ * The bans of the previous hotfix that the next one does not hold any more: withdrawn, or turned into a
+ * permission. A ban that takes another form, or is covered by one for every killer, is still there. A shared
+ * offering is banned for either side separately, so that half of an older ban can go.
+ */
+export function withdrawnHotfixBans(before: HotfixOverlay | undefined, after: HotfixOverlay | undefined, catalog: GameCatalog): string[] {
   if (!before) return [];
+  const next = new Map(hotfixRulings(after, catalog).map((ruling) => [hotfixKey(ruling), ruling.verdict]));
+  const isKept = ({ category, slug, killer }: HotfixTarget) =>
+    (next.get(hotfixKey({ category, slug, killer })) ?? next.get(hotfixKey({ category, slug }))) === 'banned';
+  const legacy = new Set<string>();
   const result: string[] = [];
-  for (const [key, value] of Object.entries(before)) {
-    if (!Array.isArray(value)) continue;
-    const kept = new Set((after?.[key as keyof HotfixOverlay] as string[] | undefined) ?? []);
-    for (const slug of value) if (!kept.has(slug)) result.push(`${key}: ${slug}`);
+  const current = currentHotfix(before, catalog);
+  const disabled = new Set(after?.disabledKillers);
+  for (const slug of current.disabledKillers ?? []) if (!disabled.has(slug)) result.push(`disabledKillers: ${slug}`);
+  const bans = hotfixRulings(before, catalog).filter(({ verdict }) => verdict === 'banned');
+  for (const [field, categories] of LEGACY_LISTS) {
+    for (const slug of current[field] ?? []) {
+      const held = bans.filter((ban) => ban.slug === slug && ban.killer === undefined && categories.some((category) => category === ban.category));
+      for (const ban of held) legacy.add(hotfixKey(ban));
+      const gone = held.filter((ban) => !isKept(ban));
+      if (gone.length === 0) continue;
+      if (gone.length === held.length) result.push(`${field}: ${slug}`);
+      else result.push(...gone.map(({ category }) => `${category}: ${slug}`));
+    }
+  }
+  for (const ban of bans) {
+    if (legacy.has(hotfixKey(ban)) || isKept(ban)) continue;
+    result.push(`${ban.category}: ${ban.slug}${ban.killer ? ` (${ban.killer})` : ''}`);
   }
   return result;
 }
 
 /** 64-bit FNV-1a as hex; deterministic everywhere, no crypto API needed. */
-function fnv1a64(text: string): string {
+export function fnv1a64(text: string): string {
   let hash = 0xcbf29ce484222325n;
   const prime = 0x100000001b3n;
   const bytes = new TextEncoder().encode(text);

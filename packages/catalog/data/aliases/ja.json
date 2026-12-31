@@ -60,6 +60,9 @@
     "sprint_burst": ["スプバ"],
     "we_ll_make_it": ["ウィルメ", "ウィルメイク"]
   },
+  "item": {
+    "chinese_firecracker": ["中国製爆竹"]
+  },
   "item_addon": {
     "anti_hemorrhagic_syringe": ["止血用注射器", "注射器"],
     "brand_new_part": ["新パーツ"]

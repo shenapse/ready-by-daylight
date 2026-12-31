@@ -10,6 +10,8 @@ import {
   type BuildViolation,
   compileRuleset,
   projectPublicRuleset,
+  type RuntimeEnvironment,
+  runtimeEnvironment,
   SAFE_SLUG,
   validateBuild,
   type ValidationDiagnostic,
@@ -50,6 +52,8 @@ export interface CheckedRuleset {
   slug: string;
   name: string;
   version: string;
+  /** The catalog the rules are locked to, which may be older than the one of `environment`. */
+  catalogVersion: string;
 }
 
 export interface CheckedViolation {
@@ -76,6 +80,8 @@ export interface CheckBuildsReport {
   errors: { source: string; message: string }[];
   /** Skipped files and limits of the check; none of them fails the run. */
   warnings: string[];
+  /** What judged the builds: this command, not the server the rules came from. */
+  environment: RuntimeEnvironment;
 }
 
 /** The run could not be carried out (bad target or inputs); exit code 2. */
@@ -163,11 +169,12 @@ export async function checkBuilds(options: CheckBuildsOptions): Promise<CheckBui
     builds,
     errors,
     warnings,
+    environment: runtimeEnvironment(),
   };
 }
 
 const hasKiller = (build: BuildLoadout): boolean =>
-  build.mode === 'solo_killer' || build.mode === 'full_squad' || Boolean(build.againstKillerSlug);
+  build.mode === 'solo_killer' || Boolean(build.againstKillerSlug);
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -313,11 +320,6 @@ const buildSchema = z.discriminatedUnion('mode', [
     survivor: survivorSlot,
   }),
   z.strictObject({
-    mode: z.literal('full_squad'),
-    killer: killerSlot,
-    survivors: survivorSlots,
-  }),
-  z.strictObject({
     mode: z.literal('survivor_squad'),
     againstKillerSlug: slug.optional(),
     survivors: survivorSlots,
@@ -426,6 +428,7 @@ const loadedRuleset = (ruleset: AnyRuleset, source: string, tag?: string): Loade
     slug: ruleset.slug,
     name: localized(ruleset.name),
     version: tag ?? ruleset.version ?? 'unversioned',
+    catalogVersion: ruleset.catalogVersion,
   },
 });
 

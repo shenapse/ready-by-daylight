@@ -1,21 +1,50 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { classifyPath, type DiagnosticCode, type HealthEntry, type HealthItem, type HealthReport, type HealthSeverity } from '@rbd/core';
-import { LocateFixed } from 'lucide-react';
+import { EyeOff, LocateFixed } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { healthTarget, isNotice, leadsNowhere, noticeKillerTarget } from '../../lib/projectPreview';
 import { DiagnosticCodeLink } from '../Diagnostics';
-import { buttonClass, Notice } from '../ui';
+import { MoreList } from '../MoreList';
+import { FindingBody, FindingOutcome } from '../RuleSources';
+import { Button, buttonClass, Notice, SEVERITY_STYLE } from '../ui';
 import { usePreview } from './context';
-import { useKept } from './memory';
+import { ToggleChip } from './edit/fields';
+import { KeptDetails, useKept } from './memory';
 import { SourceError } from './OverviewTab';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip, Segmented, SEVERITY_STYLE } from './parts';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip } from './parts';
+
+const SEVERITIES = ['error', 'warning', 'notice'] as const satisfies readonly HealthSeverity[];
+
+type HealthCode = HealthEntry['code'];
+
+const countItems = (entries: readonly HealthEntry[]): number => entries.reduce((sum, { items }) => sum + items.length, 0);
+const toggled = <T,>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((other) => other !== value) : [...list, value]);
 
 /** Every problem by its cause, with what it affects. */
 export function HealthTab(): React.JSX.Element {
   const { t } = useI18n();
   const { health, sourceHealth, project } = usePreview();
-  const [filter, setFilter] = useKept<HealthSeverity | 'all'>('health', 'all');
-  const shown = health.entries.filter(({ severity }) => filter === 'all' || severity === filter);
+  // Only what is listed: the counts, the badges and whether the rules can be published cover everything.
+  const [hidden, setHidden] = useKept<readonly HealthSeverity[]>('health:hidden', []);
+  const counts: Record<HealthSeverity, number> = { error: health.errors, warning: health.warnings, notice: health.notices };
+  const [hiddenCodes, setHiddenCodes] = useKept<readonly HealthCode[]>('health:hiddenCodes', []);
+  const ofSeverity = health.entries.filter(({ severity }) => !hidden.includes(severity));
+  const shown = ofSeverity.filter(({ code }) => !hiddenCodes.includes(code));
+  const hiddenCount = countItems(health.entries) - countItems(shown);
+  // A kind can come in more than one severity; it is chosen as one.
+  const codes = [...new Set(ofSeverity.map(({ code }) => code))];
+  // Some buttons are gone once they were used: the keyboard goes on from the filter, not from the top of the page.
+  const filter = useRef<HTMLDivElement>(null);
+  const toFilter = () => filter.current?.focus({ preventScroll: true });
+  const showAll = () => {
+    setHidden([]);
+    setHiddenCodes([]);
+    toFilter();
+  };
+  const hideCodes = (more: readonly HealthCode[]) => {
+    setHiddenCodes([...new Set([...hiddenCodes, ...more])]);
+    toFilter();
+  };
   return (
     <div className="space-y-4">
       {(sourceHealth || project.sourceErrorCode) && (
@@ -29,18 +58,37 @@ export function HealthTab(): React.JSX.Element {
         <Notice>{t('studio.health.clean')}</Notice>
       ) : (
         <>
-          <Segmented
-            label={t('manage.show')}
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: t('common.all') },
-              { value: 'error', label: `${t('studio.severity.error')} (${health.errors})`, disabled: health.errors === 0 },
-              { value: 'warning', label: `${t('studio.severity.warning')} (${health.warnings})`, disabled: health.warnings === 0 },
-              { value: 'notice', label: `${t('studio.severity.notice')} (${health.notices})`, disabled: health.notices === 0 },
-            ]}
-          />
-          <HealthEntries report={{ ...health, entries: shown }} />
+          <div ref={filter} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+            <div role="group" aria-label={t('manage.show')} className="flex flex-wrap gap-1.5">
+              {SEVERITIES.map((severity) => (
+                <ToggleChip key={severity} pressed={!hidden.includes(severity)} onClick={() => setHidden(toggled(hidden, severity))}>
+                  {`${t(`studio.severity.${severity}`)} (${counts[severity]})`}
+                </ToggleChip>
+              ))}
+            </div>
+            <p role="status" className="text-slate-400">
+              {hiddenCount > 0 && t('studio.health.hidden', { count: hiddenCount })}
+            </p>
+            {hidden.length + hiddenCodes.length > 0 && <Button onClick={showAll}>{t('studio.health.showAll')}</Button>}
+          </div>
+          {codes.length > 0 && (
+            <KeptDetails id="health:kinds" open className="text-xs">
+              <summary className="cursor-pointer font-semibold text-slate-300 hover:text-slate-100">{t('studio.health.kinds')}</summary>
+              <div role="group" aria-label={t('studio.health.kinds')} className="flex flex-wrap items-center gap-1.5 pt-2">
+                {codes.map((code) => (
+                  <ToggleChip key={code} pressed={!hiddenCodes.includes(code)} onClick={() => setHiddenCodes(toggled(hiddenCodes, code))}>
+                    {`${t(`studio.code.${code}`)} (${countItems(ofSeverity.filter((entry) => entry.code === code))})`}
+                  </ToggleChip>
+                ))}
+                {/* From here, a click or two leaves only the kinds that matter now. */}
+                {codes.length > 1 && codes.some((code) => !hiddenCodes.includes(code)) && (
+                  <Button onClick={() => hideCodes(codes)}>{t('studio.health.clearKinds')}</Button>
+                )}
+              </div>
+            </KeptDetails>
+          )}
+          {shown.length === 0 && <Notice>{t('studio.health.allHidden')}</Notice>}
+          <HealthEntries report={{ ...health, entries: shown }} onHide={(code) => hideCodes([code])} />
         </>
       )}
     </div>
@@ -48,17 +96,43 @@ export function HealthTab(): React.JSX.Element {
 }
 
 /** Without `locate`, the findings are about files that are not on display: they are named by file and line. */
-function HealthEntries({ report, locate }: { report: HealthReport; locate?: boolean }): React.JSX.Element {
+function HealthEntries({ report, locate, onHide }: { report: HealthReport; locate?: boolean; onHide?: (code: HealthCode) => void }): React.JSX.Element {
   return (
     <div className="space-y-3">
       {report.entries.map((entry) => (
-        <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} locate={locate} />
+        <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} locate={locate} onHide={onHide} />
       ))}
     </div>
   );
 }
 
-export function HealthCard({ entry, killers = true, locate = true }: { entry: HealthEntry; killers?: boolean; locate?: boolean }): React.JSX.Element {
+/** Findings of one kind that stay in view, and entries of one finding. */
+const ROWS = 6;
+const ENTITIES = 8;
+
+/** Names findings by what they are about, not by their line: a check after an edit then finds what was unfolded. */
+function withIds(code: HealthEntry['code'], items: readonly HealthItem[]): { id: string; item: HealthItem }[] {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const about = [code, item.file, item.category, item.entities.length === 1 ? item.entities[0] : ''].join('|');
+    const nth = seen.get(about) ?? 0;
+    seen.set(about, nth + 1);
+    return { id: `health:${about}|${nth}`, item };
+  });
+}
+
+export function HealthCard({
+  entry,
+  killers = true,
+  locate = true,
+  onHide,
+}: {
+  entry: HealthEntry;
+  killers?: boolean;
+  locate?: boolean;
+  /** Leaves findings of this kind out of the list. */
+  onHide?: (code: HealthCode) => void;
+}): React.JSX.Element {
   const { t } = useI18n();
   const { severity, code, items } = entry;
   const { icon: Icon, text, border } = SEVERITY_STYLE[severity];
@@ -70,30 +144,44 @@ export function HealthCard({ entry, killers = true, locate = true }: { entry: He
           {t(`studio.code.${code}`)}
           {items.length > 1 && <span className={`text-xs ${text}`}>×{items.length}</span>}
         </span>
-        {severity !== 'notice' && (
-          <DiagnosticCodeLink code={code as DiagnosticCode} className="font-normal text-slate-300" />
-        )}
+        <span className="flex flex-wrap items-center gap-2">
+          {!isNotice(code) && <DiagnosticCodeLink code={code as DiagnosticCode} className="font-normal text-slate-300" />}
+          {onHide && (
+            <Button icon={EyeOff} aria-label={t('studio.health.hideKindNamed', { kind: t(`studio.code.${code}`) })} onClick={() => onHide(code)}>
+              {t('studio.health.hideKind')}
+            </Button>
+          )}
+        </span>
       </h3>
-      <ul className="divide-y divide-slate-800/70">
-        {items.map((item, index) => (
-          <HealthRow key={index} code={code} item={item} killers={killers} locate={locate} />
-        ))}
-      </ul>
+      <MoreList
+        items={withIds(code, items)}
+        limit={ROWS}
+        keyOf={({ id }) => id}
+        id={`health:${severity}:${code}:${locate}`}
+        label={t(`studio.code.${code}`)}
+        className="divide-y divide-slate-800/70"
+        itemClassName="py-2.5 first:pt-0 last:pb-0"
+      >
+        {({ id, item }) => <HealthRow id={id} code={code} item={item} killers={killers} locate={locate} />}
+      </MoreList>
     </section>
   );
 }
 
 interface HealthRowProps {
+  id: string;
   code: HealthEntry['code'];
   item: HealthItem;
   killers: boolean;
   locate: boolean;
 }
 
-function HealthRow({ code, item, killers, locate }: HealthRowProps): React.JSX.Element {
+function HealthRow({ id, code, item, killers, locate }: HealthRowProps): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, go, editing } = usePreview();
-  const { message, suggestions, category, blockedBy } = item;
+  const { ruleset, go, editing, gameLocale } = usePreview();
+  const { category } = item;
+  // A finding in the file of the only killer it concerns has that killer above.
+  const namesKiller = locate && item.scope?.kind === 'killer' && item.killers.length === 1 && item.killers[0] === item.scope.slug;
   // A notice about several killers has no place of its own, but one for each of them.
   const openKiller = (slug: string) => {
     const target = noticeKillerTarget(code, category, slug, ruleset, editing !== null);
@@ -101,20 +189,14 @@ function HealthRow({ code, item, killers, locate }: HealthRowProps): React.JSX.E
     else go.killer(slug);
   };
   return (
-    <li className="space-y-1.5 py-2.5 text-xs text-slate-300 first:pt-0 last:pb-0">
-      {locate ? <Located code={code} item={item} /> : <FileLine item={item} />}
-      {message && <p className="leading-relaxed">{message}</p>}
-      {suggestions && suggestions.length > 0 && <p className="font-mono text-xs text-slate-400">→ {suggestions.join(' / ')}</p>}
-      {blockedBy.length > 0 && (
-        <p>
-          <span className="text-slate-400">{t('studio.health.blockedBy')} </span>
-          <span className="font-mono text-xs text-rose-200">{blockedBy.join(t('common.listSeparator'))}</span>
-        </p>
-      )}
-      {killers && item.killers.length > 0 && (
+    <div className="space-y-1.5 text-xs text-slate-300">
+      <FindingOutcome code={code} item={item} />
+      {locate ? <Located id={id} code={code} item={item} /> : <FileLine id={id} item={item} />}
+      <FindingBody code={code} item={item} locale={gameLocale} id={id} />
+      {killers && item.killers.length > 0 && !namesKiller && (
         <div className="flex flex-wrap items-start gap-2">
           <span className="pt-1 text-slate-400">{t('studio.health.affected')}</span>
-          <FoldedKillers slugs={item.killers} onOpen={locate && isNotice(code) ? openKiller : undefined} />
+          <FoldedKillers id={`${id}:killers`} slugs={item.killers} onOpen={locate && isNotice(code) ? openKiller : undefined} />
         </div>
       )}
       {locate && item.file && placeKind(item) !== null && (
@@ -123,7 +205,7 @@ function HealthRow({ code, item, killers, locate }: HealthRowProps): React.JSX.E
           <span className="font-mono text-xs text-slate-400">{positionOf(item)}</span>
         </p>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -136,21 +218,23 @@ function placeKind({ scope, file }: HealthItem): 'general' | 'group' | 'killer' 
   return kind === 'pool' || kind === 'manifest' ? 'pool' : kind === 'assignment' ? 'groups' : null;
 }
 
-function Entities({ item: { category, entities } }: { item: HealthItem }): React.JSX.Element | null {
+function Entities({ id, item: { category, entities } }: { id: string; item: HealthItem }): React.JSX.Element | null {
   const { t } = useI18n();
   if (!category) return null;
   return (
     <>
       <span className="text-xs text-slate-400">{categoryLabel(t, category)}</span>
-      {entities.map((slug) => (
-        <EntityChip key={slug} category={category} slug={slug} />
-      ))}
+      {entities.length > 0 && (
+        <MoreList items={entities} limit={ENTITIES} keyOf={(slug) => slug} id={`${id}:entities`} label={categoryLabel(t, category)}>
+          {(slug) => <EntityChip category={category} slug={slug} />}
+        </MoreList>
+      )}
     </>
   );
 }
 
 /** Where a finding is in the files. */
-function FileLine({ item }: { item: HealthItem }): React.JSX.Element | null {
+function FileLine({ id, item }: { id: string; item: HealthItem }): React.JSX.Element | null {
   const { ruleset } = usePreview();
   const { file, scope, category } = item;
   const groupOfFile = scope?.kind === 'group' && ruleset.groups.some(({ slug }) => slug === scope.slug) ? scope.slug : undefined;
@@ -159,13 +243,13 @@ function FileLine({ item }: { item: HealthItem }): React.JSX.Element | null {
     <div className="flex flex-wrap items-center gap-2">
       {file && <span className="font-mono text-xs text-slate-400">{positionOf(item)}</span>}
       {groupOfFile && <GroupChip slug={groupOfFile} />}
-      <Entities item={item} />
+      <Entities id={id} item={item} />
     </div>
   );
 }
 
 /** Where a finding is in the editor, with a way there. */
-function Located({ code, item }: Pick<HealthRowProps, 'code' | 'item'>): React.JSX.Element | null {
+function Located({ id, code, item }: Pick<HealthRowProps, 'id' | 'code' | 'item'>): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, search, go, editing, killerName, groupName } = usePreview();
   const { scope, file, category, killers } = item;
@@ -191,7 +275,7 @@ function Located({ code, item }: Pick<HealthRowProps, 'code' | 'item'>): React.J
         ) : (
           file && <span className="wrap-anywhere font-mono text-xs text-slate-400">{positionOf(item)}</span>
         )}
-        <Entities item={item} />
+        <Entities id={id} item={item} />
       </div>
       {target && (
         <button

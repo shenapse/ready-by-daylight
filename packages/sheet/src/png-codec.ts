@@ -1,4 +1,4 @@
-import type { BuildLoadout, KillerBuildSlot, SurvivorBuildSlot } from '@rbd/core';
+import type { BuildLoadout, KillerBuildSlot, RuntimeEnvironment, SurvivorBuildSlot } from '@rbd/core';
 import { unzlibSync, zlibSync } from 'fflate';
 
 export const SHEET_METADATA_KEYWORD = 'rbd:build.v1';
@@ -35,6 +35,8 @@ export interface BuildSheetMetadataPayload {
   build: BuildLoadout;
   balancing?: BuildSheetBalancingContext | null;
   compliance: BuildSheetComplianceSummary;
+  /** What found `compliance`. Absent without a ruleset, or if the page that made the sheet did not judge it. */
+  environment?: RuntimeEnvironment;
 }
 
 export type PngCodecErrorCode =
@@ -403,12 +405,6 @@ function isValidBuildLoadout(value: unknown): value is BuildLoadout {
       return isValidKillerSlot(value.killer);
     case 'solo_survivor':
       return isOptionalNullableString(value.againstKillerSlug) && isValidSurvivorSlot(value.survivor);
-    case 'full_squad':
-      return (
-        isValidKillerSlot(value.killer) &&
-        Array.isArray(value.survivors) &&
-        value.survivors.every((s) => isValidSurvivorSlot(s))
-      );
     case 'survivor_squad':
       return (
         isOptionalNullableString(value.againstKillerSlug) &&

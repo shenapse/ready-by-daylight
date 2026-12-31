@@ -502,11 +502,26 @@ describe('entity view', () => {
     let views = await import('../src/lib/entityView.js');
     expect(views.getEntityView('explorer')).toBe('icons');
     expect(views.getEntityView('crafter')).toBe('detailed');
+    expect(views.getEntityView('gallery')).toBe('icons');
 
     store.set('rbd:explorer:entityView', 'detailed');
     vi.resetModules();
     views = await import('../src/lib/entityView.js');
     expect(views.getEntityView('explorer')).toBe('detailed');
+  });
+
+  it('starts the gallery with icons on any screen, unless the visitor saved a view', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: () => {} },
+      matchMedia: () => ({ matches: false }),
+    });
+    expect((await import('../src/lib/entityView.js')).getEntityView('gallery')).toBe('icons');
+    for (const saved of ['detailed', 'icons']) {
+      store.set('rbd:gallery:entityView', saved);
+      vi.resetModules();
+      expect((await import('../src/lib/entityView.js')).getEntityView('gallery')).toBe(saved);
+    }
   });
 
   it('keeps the view for the visit when storage is unavailable', async () => {

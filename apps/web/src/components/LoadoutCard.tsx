@@ -3,7 +3,7 @@ import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
 import { isRequirementShortage } from '@rbd/sheet';
 import { AlertTriangle, Eraser, Plus, Skull, User } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getSlotViolations, localizeViolation, rarityBorderClass } from '../lib/buildState';
+import { getSlotViolations, localizeViolation } from '../lib/buildState';
 import type { EntityView } from '../lib/entityView';
 import {
   getAddonAvailability,
@@ -16,6 +16,7 @@ import {
 } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
 import { IconButton } from './IconButton';
+import { SLOT_SURFACE } from './ui';
 import type { SlotSwap, SlotSwapState } from './useSlotSwap';
 
 type SlotKind = BuildSlotRef['slotType'];
@@ -67,47 +68,55 @@ function DashedEdges({ points }: { points: readonly Point[] }): React.JSX.Elemen
   );
 }
 
-/** An empty slot, in the shape of what it holds, drawn as the Build Sheet draws it. */
-function EmptySlotShape({
+/**
+ * The shape of what a slot holds, drawn as the Build Sheet draws it: dashed for an empty slot, red
+ * for a violation.
+ */
+export function SlotOutline({
   kind,
   hasViolation,
+  label,
+  isOverlay = false,
+  isInteractive = false,
 }: {
   kind: SlotKind;
   hasViolation: boolean;
+  label?: string;
+  /** Lies on the icon of a filled slot, and lets it show through. */
+  isOverlay?: boolean;
+  /** Answers to hovering over the `group` around it. */
+  isInteractive?: boolean;
 }): React.JSX.Element {
   const outline = SLOT_OUTLINES[kind];
-  const area =
-    typeof outline === 'string' ? (
-      <path d={outline} />
-    ) : (
-      <polygon points={outline.map((point) => point.join(',')).join(' ')} />
-    );
+  const area = typeof outline === 'string' ? <path d={outline} /> : <polygon points={outline.join(' ')} />;
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+      className="absolute inset-0 h-full w-full overflow-visible"
+      strokeWidth={2.2}
+    >
+      {hasViolation ? (
+        <g className={`stroke-rose-500 ${isOverlay ? 'fill-none' : 'fill-rose-950/40'}`} strokeWidth={isOverlay ? 5 : 3}>
+          {area}
+        </g>
+      ) : (
+        <>
+          <g className={`fill-[#0b1120] stroke-none ${isInteractive ? 'transition-colors group-hover:fill-[#121828]' : ''}`}>{area}</g>
+          <g className={`fill-none stroke-[#3b4a5f] ${isInteractive ? 'transition-colors group-hover:stroke-slate-500' : ''}`}>
+            {typeof outline === 'string' ? <path d={outline} strokeDasharray="3 3" /> : <DashedEdges points={outline} />}
+          </g>
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** An empty slot that can be filled. */
+function EmptySlotShape({ kind, hasViolation }: { kind: SlotKind; hasViolation: boolean }): React.JSX.Element {
   return (
     <span aria-hidden="true" className="loadout-slot-icon relative flex items-center justify-center">
-      <svg
-        viewBox="0 0 100 100"
-        className="absolute inset-0 h-full w-full overflow-visible"
-        strokeWidth={2.2}
-      >
-        {hasViolation ? (
-          <g className="fill-rose-950/40 stroke-rose-500" strokeWidth={3}>
-            {area}
-          </g>
-        ) : (
-          <>
-            <g className="fill-[#0b1120] stroke-none transition-colors group-hover:fill-[#121828]">
-              {area}
-            </g>
-            <g className="fill-none stroke-[#3b4a5f] transition-colors group-hover:stroke-slate-500">
-              {typeof outline === 'string' ? (
-                <path d={outline} strokeDasharray="3 3" />
-              ) : (
-                <DashedEdges points={outline} />
-              )}
-            </g>
-          </>
-        )}
-      </svg>
+      <SlotOutline kind={kind} hasViolation={hasViolation} isInteractive />
       <Plus
         strokeWidth={1.75}
         className="relative h-[30%] w-[30%] text-slate-500/60 transition-colors group-hover:text-slate-200"
@@ -126,6 +135,8 @@ const SWAP_CLASSES: Record<SlotSwapState, string> = {
 interface SlotButtonProps {
   /** Gives an empty slot its shape. */
   kind: SlotKind;
+  /** Tells the page which slot this is: see `getSlotKey`. */
+  slotKey: string;
   label: string;
   emptyLabel: string;
   content: SlotContent | null;
@@ -136,14 +147,13 @@ interface SlotButtonProps {
   /** Defaults to "detailed". */
   view?: EntityView;
   /** Set when the content can be swapped with that of another slot: see `useSlotSwap`. */
-  swap?: { key: string; active: boolean; state?: SlotSwapState };
-  /** Shows the content without offering to change it: it is chosen somewhere else. */
-  readOnly?: boolean;
+  swap?: { active: boolean; state?: SlotSwapState };
   onClick: () => void;
 }
 
 export function SlotButton({
   kind,
+  slotKey,
   label,
   emptyLabel,
   content,
@@ -152,7 +162,6 @@ export function SlotButton({
   secondary = false,
   view = 'detailed',
   swap,
-  readOnly = false,
   onClick,
 }: SlotButtonProps): React.JSX.Element {
   const { t } = useI18n();
@@ -169,7 +178,7 @@ export function SlotButton({
     : hasViolation
       ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50 hover:bg-rose-950/45'
       : content
-        ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:border-slate-500 hover:bg-[#192136]`
+        ? SLOT_SURFACE
         : 'border-dashed border-slate-700/80 bg-[#0c101b] hover:border-slate-500 hover:bg-[#121828]';
   // An empty icon draws its own outline instead of the box.
   const compactBox = content
@@ -192,7 +201,7 @@ export function SlotButton({
     return (
       <IconButton
         {...purpose}
-        data-slot={swap?.key}
+        data-slot={slotKey}
         aria-disabled={disabled || (swap?.active && swap.state === 'blocked') || undefined}
         onClick={disabled ? undefined : onClick}
         tooltip={
@@ -224,36 +233,11 @@ export function SlotButton({
     );
   }
 
-  if (readOnly) {
-    return (
-      <div
-        title={violationText || undefined}
-        className={`loadout-slot relative flex min-w-0 items-center rounded-xl border text-left ${
-          hasViolation
-            ? 'border-rose-500/85 bg-rose-950/30 ring-2 ring-rose-500/50'
-            : 'border-slate-800 bg-[#0c101b]'
-        }`}
-      >
-        {icon ?? <EmptySlotShape kind={kind} hasViolation={hasViolation} />}
-        <div className="min-w-0 flex-1">
-          <div className="loadout-slot-label font-semibold uppercase tracking-wider text-slate-400">
-            {label}
-          </div>
-          <div
-            className={`loadout-slot-name font-semibold ${hasViolation ? 'text-rose-200' : 'text-slate-100'}`}
-          >
-            {content?.name ?? emptyLabel}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <button
       type="button"
       {...purpose}
-      data-slot={swap?.key}
+      data-slot={slotKey}
       aria-disabled={(swap?.active && swap.state === 'blocked') || undefined}
       disabled={disabled}
       onClick={onClick}
@@ -289,6 +273,15 @@ export function SlotButton({
   );
 }
 
+/** Sizes the slot of a Killer, whether played or faced. */
+export function KillerSlotFrame({ view, children }: { view: EntityView; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className={view === 'icons' ? 'loadout-killer-slot max-[50rem]:max-w-none' : 'loadout-killer-slot'}>
+      {children}
+    </div>
+  );
+}
+
 export interface LoadoutCardProps {
   build: BuildLoadout;
   player: PlayerRef;
@@ -300,8 +293,6 @@ export interface LoadoutCardProps {
   onClear: () => void;
   onPickSlot: (slotRef: BuildSlotRef) => void;
   swap?: SlotSwap;
-  /** The Killer is chosen outside the card, which then only shows it. */
-  killerReadOnly?: boolean;
 }
 
 /** One player's loadout, and the Killer choice. Renders nothing when the build has no such player. */
@@ -315,7 +306,6 @@ export function LoadoutCard({
   onClear,
   onPickSlot,
   swap,
-  killerReadOnly = false,
 }: LoadoutCardProps): React.JSX.Element | null {
   const { t } = useI18n();
   // The card's violation reason is reachable by touch and keyboard, not hover alone: the badge is a
@@ -363,6 +353,7 @@ export function LoadoutCard({
       <SlotButton
         key={`${slotType}-${slotIndex ?? 0}`}
         kind={slotType}
+        slotKey={getSlotKey(slotRef)}
         label={label}
         emptyLabel={needsItem ? t('crafter.slot.selectItemFirst') : t('crafter.slot.empty')}
         content={content}
@@ -370,10 +361,9 @@ export function LoadoutCard({
         disabled={needsItem && !content}
         secondary={isSecondary}
         view={slotType === 'character' ? 'detailed' : view}
-        readOnly={slotType === 'character' && killerReadOnly}
         swap={
           swap && slotType !== 'character'
-            ? { key: getSlotKey(slotRef), active: swap.active, state: swap.getState(slotRef) }
+            ? { active: swap.active, state: swap.getState(slotRef) }
             : undefined
         }
         onClick={() => onPickSlot(slotRef)}
@@ -408,29 +398,28 @@ export function LoadoutCard({
         >
           {isKiller ? <Skull className="h-4 w-4" /> : <User className="h-4 w-4" />}
         </span>
-        <h3 className="mr-auto flex shrink-0 items-center gap-1.5 text-sm font-bold tracking-wide text-slate-100">
-          {heading}
-          {hasCardViolation && (
-            <button
-              type="button"
-              onClick={() => setShowCardReasons((open) => !open)}
-              aria-expanded={showCardReasons}
-              aria-controls={cardReasonsId}
-              title={cardViolations.map((v) => localizeViolation(t, v)).join('\n')}
-              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white transition hover:bg-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-1 focus-visible:ring-offset-rose-950"
-            >
-              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-              <span className="sr-only">{t('crafter.slot.violation')}</span>
-            </button>
-          )}
-        </h3>
+        {/* The icon and the slots show whose card this is; only screen readers need it in words. */}
+        <h3 className="sr-only">{heading}</h3>
+        {hasCardViolation && (
+          <button
+            type="button"
+            onClick={() => setShowCardReasons((open) => !open)}
+            aria-expanded={showCardReasons}
+            aria-controls={cardReasonsId}
+            title={cardViolations.map((v) => localizeViolation(t, v)).join('\n')}
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white transition hover:bg-rose-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-1 focus-visible:ring-offset-rose-950"
+          >
+            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+            <span className="sr-only">{t('crafter.slot.violation')}</span>
+          </button>
+        )}
         <input
           type="text"
           value={slot.playerLabel ?? ''}
           onChange={(e) => onChangePlayerLabel(e.target.value)}
           aria-label={`${heading}: ${t('crafter.survivor.playerLabelPlaceholder')}`}
           placeholder={t('crafter.survivor.playerLabelPlaceholder')}
-          className="w-40 min-w-0 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 placeholder-slate-400 focus:border-slate-500 focus:outline-none"
+          className="mr-auto w-40 min-w-0 rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 placeholder-slate-400 focus:border-slate-500 focus:outline-none"
         />
         <button
           type="button"
@@ -461,9 +450,7 @@ export function LoadoutCard({
 
       <div className="space-y-2.5 sm:space-y-3">
         {isKiller && (
-          <div className={view === 'icons' ? 'loadout-killer-slot max-[50rem]:max-w-none' : 'loadout-killer-slot'}>
-            {renderSlot('character', t(killerReadOnly ? 'crafter.killer.heading' : 'crafter.killer.selectKiller'))}
-          </div>
+          <KillerSlotFrame view={view}>{renderSlot('character', t('crafter.killer.selectKiller'))}</KillerSlotFrame>
         )}
         {view === 'icons' ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-[50rem]:flex-nowrap">

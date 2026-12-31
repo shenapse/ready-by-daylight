@@ -7,13 +7,17 @@ import {
   resolveEntityName,
   resolveLocalizedText,
 } from '@rbd/catalog';
+import { entityName } from './entities.js';
+import { diffHotfix, type HotfixGroup, groupRulings, hotfixKey, hotfixKillerStates, hotfixRulings, isDormant, withoutDormantRulings } from './hotfix.js';
 import {
   type AnyRuleset,
   type CompiledKiller,
+  type CompiledRuleset,
   type EffectiveKillerConstraints,
   type EffectiveRequirement,
   type EffectiveRules,
   type EffectiveTeamConstraints,
+  type HotfixRuling,
   type KillerConstraintValues,
   type PoolCategory,
   RULE_CATEGORIES,
@@ -23,23 +27,34 @@ import {
   type ScopeRules,
   type TeamConstraintValues,
 } from './types.js';
-import { comboKey, lookup } from './util.js';
+import { comboKey, compareStrings, lookup } from './util.js';
+import { projectPublicRuleset } from './visibility.js';
+
+/**
+ * Who reads a rulebook. `public` follows the visibility settings, like the website. `author` holds
+ * everything, hidden groups included, and is not meant to be shared.
+ */
+export type RulebookAudience = 'public' | 'author';
 
 export interface ExportTextOptions {
+  /** `public` by default, so that hidden rules only ever show up on request. */
+  audience?: RulebookAudience;
   format?: 'discord_markdown' | 'plain_text';
   locale?: string;
   catalog?: GameCatalog;
 }
 
 /**
- * Renders a readable rulebook. A public projection yields a document that reveals exactly what the
- * projection contains, so hidden groups never show up in it.
+ * Renders a readable rulebook. A compiled ruleset is reduced to what its own visibility settings make
+ * public, unless `audience` is `author`. Where other settings apply, as for a published ruleset, pass
+ * the projection made with them: it is written as it is.
  */
 export function exportRulesetText(
   ruleset: AnyRuleset,
-  { format = 'discord_markdown', locale = 'en', catalog = getCatalog() }: ExportTextOptions = {},
+  { audience = 'public', format = 'discord_markdown', locale = 'en', catalog = getCatalog() }: ExportTextOptions = {},
 ): string {
-  return new RulebookWriter(ruleset, catalog, locale, format === 'discord_markdown').write();
+  const shown = audience === 'public' && ruleset.kind !== 'public' ? projectPublicRuleset(ruleset) : ruleset;
+  return new RulebookWriter(shown, catalog, locale, format === 'discord_markdown').write();
 }
 
 interface Labels {
@@ -61,6 +76,17 @@ interface Labels {
   antiFacecamp: string;
   noChanges: string;
   hotfix: string;
+  rulings: string;
+  rulingsNote: string;
+  everyKiller: string;
+  ruled: Record<HotfixRuling['verdict'], string>;
+  hotfixChanges: {
+    withdrawn: (verdict: string) => string;
+    reason: string;
+    killerRestored: string;
+    notes: string;
+    more: (count: number) => string;
+  };
   maxSurvivors: string;
   maxPerksPerSurvivor: string;
   maxTotalPerks: string;
@@ -79,8 +105,12 @@ interface Labels {
   required: (what: string) => string;
   anyOfJoiner: string;
   bannedRarities: (what: string) => string;
+  /** Everything of a rarity, or only what is for one type of item. */
+  everyOf: (rarity: string, itemType?: string) => string;
   exceptFor: (list: string) => string;
   against: (who: string) => string;
+  /** Too many killers to name in passing. `who`: their names, where the text has to tell. */
+  againstMany: (count: number, who?: string) => string;
   alsoAllowed: (what: string) => string;
   adopted: string;
   none: string;
@@ -107,6 +137,17 @@ const EN: Labels = {
   antiFacecamp: 'Anti-facecamp mechanic permitted',
   noChanges: 'Same as the general rules.',
   hotfix: 'Emergency hotfix',
+  rulings: 'Temporary rulings (Hot fix)',
+  rulingsNote: 'For now, these replace what the rules below say about the use of each entry. Limits, banned combinations and requirements still apply.',
+  everyKiller: 'against every Killer',
+  ruled: { allowed: 'Allowed for now', banned: 'Banned for now' },
+  hotfixChanges: {
+    withdrawn: (verdict) => `No longer “${verdict}”`,
+    reason: 'Reason updated',
+    killerRestored: 'Temporary Killer ban withdrawn',
+    notes: 'Temporary notes changed',
+    more: (count) => `…and ${count} more`,
+  },
   maxSurvivors: 'Max Survivors per team',
   maxPerksPerSurvivor: 'Max perks per Survivor',
   maxTotalPerks: 'Max total perks per Survivor team',
@@ -125,8 +166,10 @@ const EN: Labels = {
   required: (what) => `Required ${what}`,
   anyOfJoiner: ' / ',
   bannedRarities: (what) => `Banned rarities for ${what}`,
+  everyOf: (rarity, itemType) => `all ${rarity}${itemType ? ` (${itemType})` : ''}`,
   exceptFor: (list) => `except ${list}`,
   against: (who) => `against ${who}`,
+  againstMany: (count, who) => `against ${count} Killers${who ? `: ${who}` : ''}`,
   alsoAllowed: (what) => `Also allowed ${what}`,
   adopted: 'Also adopted',
   none: 'none',
@@ -161,6 +204,17 @@ const JA: Labels = {
   antiFacecamp: 'アンチフェイスキャンプ機能の使用を許可',
   noChanges: '共通ルールと同じです。',
   hotfix: '緊急修正',
+  rulings: '一時的な裁定（Hot fix）',
+  rulingsNote: '以下は当面のあいだ、下記ルールの使用可否より優先されます。数量上限・禁止コンボ・必須装備は引き続き適用されます。',
+  everyKiller: '全キラー戦',
+  ruled: { allowed: '一時的に許可', banned: '一時的に禁止' },
+  hotfixChanges: {
+    withdrawn: (verdict) => `「${verdict}」を撤回`,
+    reason: '理由を更新',
+    killerRestored: 'キラーの一時的な使用停止を解除',
+    notes: '一時的な注意事項を変更',
+    more: (count) => `ほか ${count} 件`,
+  },
   maxSurvivors: 'サバイバーチームの最大人数',
   maxPerksPerSurvivor: '各サバイバーの最大パーク数',
   maxTotalPerks: 'サバイバーチーム全体の最大パーク総数',
@@ -179,8 +233,10 @@ const JA: Labels = {
   required: (what) => `必須${what}`,
   anyOfJoiner: ' / ',
   bannedRarities: (what) => `禁止${what}のレアリティ`,
+  everyOf: (rarity, itemType) => `${rarity}すべて${itemType ? ` (${itemType})` : ''}`,
   exceptFor: (list) => `${list}を除く`,
   against: (who) => `${who}戦`,
+  againstMany: (count, who) => `キラー ${count} 体との対戦${who ? `：${who}` : ''}`,
   alsoAllowed: (what) => `例外として許可される${what}`,
   adopted: '個別に追加',
   none: 'なし',
@@ -214,6 +270,55 @@ const LABELS: Record<string, Labels> = { en: EN, ja: JA };
 /** The wording of the rulebook in a language, English when there is none. */
 export const rulebookLabels = (locale: string): Labels => lookupLocale(LABELS, locale) ?? EN;
 
+/** More killers than that are counted instead of named, or besides being named where the text has to tell. */
+export const MAX_NAMED_KILLERS = 10;
+
+/** Lines of one generated changelog, so that a large edit still fits into a version's record. */
+const MAX_CHANGE_LINES = 100;
+
+/**
+ * The changelog of a version that only changes its hotfix. It is public for good, so it holds what players
+ * can see: nothing about what is dormant before or after, and no reasons, which are on the rulings themselves
+ * and can be edited or withdrawn there. Empty when players notice nothing.
+ */
+export function hotfixChangelog(
+  before: CompiledRuleset | null | undefined,
+  after: CompiledRuleset,
+  locale = 'en',
+  catalog: GameCatalog = getCatalog(),
+): string {
+  const labels = rulebookLabels(locale);
+  const visible = (ruleset: CompiledRuleset | null | undefined) => ruleset && withoutDormantRulings(ruleset, catalog).hotfix;
+  const still = new Set(hotfixRulings(after.hotfix, catalog).map(hotfixKey));
+  const lines = new Map<string, Set<string>>();
+  const add = (what: string, who?: string) => lines.set(what, (lines.get(what) ?? new Set()).add(who ?? ''));
+  const killerName = (slug: string) => entityName(catalog, 'killer', slug, locale);
+  for (const entry of diffHotfix(visible(before), visible(after), catalog)) {
+    if (entry.change === 'notes') add(labels.hotfixChanges.notes);
+    else if (!('category' in entry)) {
+      const what = { killer_disabled: labels.ruled.banned, killer_restored: labels.hotfixChanges.killerRestored, killer_reason: labels.hotfixChanges.reason }[entry.change];
+      add(`${what}${labels.colon}${killerName(entry.killer)}`);
+    } else {
+      const { category, slug, killer, verdict, change } = entry;
+      // It only fell dormant. That its killer is away is told by the rules themselves.
+      if (change === 'withdrawn' && still.has(hotfixKey(entry))) continue;
+      const what = change === 'withdrawn' ? labels.hotfixChanges.withdrawn(labels.ruled[verdict]) : change === 'reason' ? labels.hotfixChanges.reason : labels.ruled[verdict];
+      const kind = category === 'maps' ? labels.maps : labels.categories[category];
+      add(`${what}${labels.colon}${entityName(catalog, category === 'maps' ? 'map' : category, slug, locale)} (${kind})`, killer ?? '*');
+    }
+  }
+  const who = (killers: ReadonlySet<string>) => {
+    const parts = [...(killers.has('*') ? [labels.everyKiller] : [])];
+    const names = [...killers].filter((slug) => slug !== '' && slug !== '*').map(killerName);
+    if (names.length > MAX_NAMED_KILLERS) parts.push(labels.againstMany(names.length));
+    else if (names.length > 0) parts.push(labels.against(names.join(labels.separator)));
+    return parts.length > 0 ? ` — ${parts.join(labels.separator)}` : '';
+  };
+  const all = [...lines].map(([what, killers]) => `- ${what}${who(killers)}`);
+  const more = all.length - MAX_CHANGE_LINES;
+  return [...all.slice(0, MAX_CHANGE_LINES), ...(more > 0 ? [`- ${labels.hotfixChanges.more(more)}`] : [])].join('\n');
+}
+
 type NameType = PoolCategory | 'chapters';
 
 class RulebookWriter {
@@ -236,6 +341,7 @@ class RulebookWriter {
     this.#heading(1, version ? `${title} (${version})` : title);
     this.#paragraph(ruleset.description);
     if (ruleset.hotfix?.reason) this.#bullet(this.#labels.hotfix, this.#inline(ruleset.hotfix.reason));
+    this.#rulings();
 
     this.#pool();
     if (ruleset.general) {
@@ -248,6 +354,39 @@ class RulebookWriter {
   }
 
   // --- Sections --------------------------------------------------------------
+
+  /** Only what is in force: a dormant ruling means nothing to anyone who plays by the text. */
+  #rulings(): void {
+    const { hotfix, killers } = this.ruleset;
+    const labels = this.#labels;
+    // First the killers for whom an entity has the same ruling, then the entities that share these killers.
+    const groups = new Map<string, HotfixGroup[]>();
+    for (const group of groupRulings((hotfix?.rulings ?? []).filter((ruling) => !isDormant(ruling, killers, this.catalog)))) {
+      const key = JSON.stringify([group.verdict, group.killers && [...group.killers].sort(compareStrings), group.category, group.reason]);
+      groups.set(key, [...(groups.get(key) ?? []), group]);
+    }
+    // A projection lists the bans that are in force already.
+    const bans = this.ruleset.kind === 'public' ? (this.ruleset.hotfix?.killerBans ?? []) : hotfixKillerStates(this.ruleset).filter(({ dormant }) => !dormant);
+    if (groups.size === 0 && bans.length === 0) return;
+    this.#heading(2, labels.rulings);
+    this.#paragraph(labels.rulingsNote);
+    for (const rulings of groups.values()) {
+      const { verdict, killers: against, category, reason } = rulings[0]!;
+      const slugs = rulings.map(({ slug }) => slug);
+      const names = category === 'maps' ? this.#names('maps', slugs) : this.#entityNames(category, slugs);
+      const what = category === 'maps' ? labels.maps : labels.categories[category];
+      // Players rely on this text alone, so it names every killer, however many.
+      const killerNames = against && this.#names('killers', against);
+      const who = !killerNames ? labels.everyKiller : against.length > MAX_NAMED_KILLERS ? labels.againstMany(against.length, killerNames) : labels.against(killerNames);
+      this.#bullet(`${labels.ruled[verdict]} (${who}, ${what})`, `${names}${reason ? ` — ${this.#inline(reason)}` : ''}`);
+    }
+    // The common reason of older overlays is told once, at the top.
+    const ownReason = ({ reason }: { reason?: string }) => (reason === hotfix?.reason ? undefined : reason);
+    for (const reason of new Set(bans.map(ownReason))) {
+      const names = this.#names('killers', bans.filter((ban) => ownReason(ban) === reason).map(({ killer }) => killer));
+      this.#bullet(`${labels.ruled.banned} (${labels.groupKillers})`, `${names}${reason ? ` — ${this.#inline(reason)}` : ''}`);
+    }
+  }
 
   #pool(): void {
     const { pool } = this.ruleset;
@@ -382,7 +521,11 @@ class RulebookWriter {
       );
     }
     if (block.list === 'whitelist') {
-      this.#bullet(labels.only(what), this.#entityNames(category, block.whitelist) || labels.none);
+      const names = this.#entityNames(category, block.whitelist);
+      const rarities = (block.whitelistRarities ?? []).map(({ rarity, itemType }) =>
+        labels.everyOf(this.#term(rarity), itemType && this.#term(itemType)),
+      );
+      this.#bullet(labels.only(what), [...rarities, ...(names ? [names] : [])].join(labels.separator) || labels.none);
       this.#list(
         labels.alsoAllowed(what),
         block.whitelistExceptions.map(

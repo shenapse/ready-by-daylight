@@ -245,14 +245,17 @@ export const oauthRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const { results: projects } = await db
       .prepare(
-        `SELECT p.*, o.slug AS org_slug, o.name AS org_name, o.suspended_at AS org_suspended_at, m.role AS member_role
+        `SELECT p.*, o.slug AS org_slug, o.name AS org_name, o.suspended_at AS org_suspended_at, m.role AS member_role,
+           u.suspended_at IS NOT NULL AS owner_suspended
          FROM projects p LEFT JOIN organizations o ON o.id = p.org_id
          LEFT JOIN org_members m ON m.org_id = p.org_id AND m.user_id = ?1
+         LEFT JOIN users u ON u.id = p.owner_user_id
          WHERE p.owner_user_id = ?1 OR m.user_id = ?1
+           OR EXISTS (SELECT 1 FROM project_members g WHERE g.project_id = p.id AND g.user_id = ?1)
          ORDER BY o.name IS NOT NULL, o.name, p.name`,
       )
       .bind(user.id)
-      .all<ProjectRow & { org_slug: string | null; org_name: string | null; org_suspended_at: number | null; member_role: OrgRole | null }>();
+      .all<ProjectRow & { org_slug: string | null; org_name: string | null; org_suspended_at: number | null; member_role: OrgRole | null; owner_suspended: number }>();
     const redirect = new URL(request.redirectUri);
     return c.json({
       client: {
@@ -276,14 +279,15 @@ export const oauthRoutes = new Hono<AppEnv>()
         slug: project.slug,
         name: project.name,
         management: project.management,
+        isGuest: project.owner_user_id !== user.id && project.member_role === null,
         owner:
           project.org_slug === null
-            ? { kind: 'personal' as const }
+            ? { kind: 'personal' as const, ...(project.owner_user_id !== user.id && { suspended: project.owner_suspended === 1 }) }
             : {
                 kind: 'org' as const,
                 orgSlug: project.org_slug,
                 orgName: project.org_name!,
-                role: project.member_role!,
+                role: project.member_role ?? ('editor' as const),
                 suspended: project.org_suspended_at !== null,
               },
       })),

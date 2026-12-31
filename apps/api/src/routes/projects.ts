@@ -1,7 +1,6 @@
 import {
   compileFor,
   diffCompiledRulesets,
-  type HotfixOverlay,
   localizedDescriptionSchema,
   localizedNameSchema,
   normalizeFileMap,
@@ -13,21 +12,39 @@ import {
   withoutProvenance,
 } from '@rbd/core';
 import { changedPaths } from '@rbd/mcp';
+import type { LocalizedText } from '@rbd/catalog';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64, randomToken, sha256Hex } from '../crypto.js';
-import { auditStatement, effectiveVisibility, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
-import { requireEligible, requireOrgWriteEligible } from '../eligibility.js';
+import { auditStatement, ephemeralEffectiveStatus, ephemeralEventAdminJson, ifAudited, versionJson } from '../db.js';
+import { ownsSuspendedOrg, requireEligible, requireOrgWriteEligible } from '../eligibility.js';
 import {
   compileAndPackEphemeral,
   createEvent,
+  effectiveEphemeralVisibility,
   ephemeralLimits,
   loadEphemeralCompiled,
   loadEphemeralSourceZip,
+  readCurrentEvent,
   requireWritableEvent,
   UPDATE_INTERVAL_MS,
   updateEvent,
 } from '../ephemeral.js';
+import {
+  insertLink,
+  linkAudit,
+  newProjectBlocker,
+  newProjectScope,
+  type NewLink,
+  readRepositoryVersion,
+  repositorySourceSchema,
+  type RepositorySourceInput,
+  requireDirectory,
+  requireGrantedRepository,
+  stillOwner,
+} from '../github/access.js';
+import { githubConfig } from '../github/client.js';
+import { parseHotfix } from '../hotfixes.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   accountRateLimit,
@@ -45,18 +62,27 @@ import {
   INACTIVE_GRACE_MS,
   isInactive,
   liveState,
+  publishedFiles,
   loadSnapshotFiles,
-  loadStoredZip,
+  loadSnapshotZip,
   maxProjectBytes,
+  type NewProject,
+  onlyFilesDiffer,
   pointBaseline,
   PROJECT_LIMITS,
   type ProjectAccess,
   projectAccess,
   projectConflict,
+  type ProjectOwner,
+  type ProjectOwnerAccess,
+  publishedVisibility,
   readProjectSource,
   requireAuthoring,
+  requireNoGuest,
   requireOrgForProjects,
+  requireOwnerAuthoring,
   requireProject,
+  requireProjectRoom,
   requireRbdManaged,
   revokeProjectAccessStatements,
   sourceSnapshot,
@@ -73,6 +99,7 @@ import {
   findRuleset,
   getVersion,
   hotfixResolutionSchema,
+  refuseHotfixDiscard,
   loadSourceZip,
   publishVersion,
   readBundleUpload,
@@ -86,6 +113,7 @@ import type {
   OrgRole,
   OrgRow,
   ProjectRow,
+  RulesetRow,
   ServiceContext,
   ShareLinkRow,
   SnapshotRow,
@@ -117,7 +145,7 @@ const snapshotJson = (snapshot: SnapshotRow | null) =>
 
 type Owner = { org: OrgRow; role: OrgRole } | null;
 
-const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
+const projectBaseJson = (project: ProjectRow, owner: Owner, now: number, guest: { ownerSuspended: boolean } | null = null) => {
   const inactive = inactiveAt(project);
   return {
     id: project.id,
@@ -131,7 +159,9 @@ const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
           role: owner.role,
           suspended: owner.org.suspended_at !== null,
         }
-      : { kind: 'personal' as const },
+      : { kind: 'personal' as const, ...(guest && { suspended: guest.ownerSuspended }) },
+    /** Invited to edit this one project only. */
+    isGuest: guest !== null,
     management: project.management,
     managementEpoch: project.management_epoch,
     revision: project.revision,
@@ -148,7 +178,7 @@ const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
 };
 
 export async function projectDetailJson(c: ServiceContext, access: ProjectAccess) {
-  const { project, org, role } = access;
+  const { project, org, role, isGuest = false, ownerSuspended = false } = access;
   const db = c.env.DB;
   const now = c.var.deps.now();
   const [source, good, previousGood, baseline, share, link, live, events] = await Promise.all([
@@ -161,13 +191,42 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
     db.prepare('SELECT * FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL')
       .bind(project.id).first<GitHubLinkRow>(),
     org ? publishedVersion(c, org, project.slug) : null,
-    org
+    // The events belong to the project's owner alone.
+    org || isGuest
       ? []
       : db.prepare('SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY created_at DESC')
           .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
   ]);
+  const onlyFilesChanged = fileOnlyChanges(c, project, source);
+  /** One event with its comparison, both of the same revision; `null` when it was deleted meanwhile. */
+  const eventJson = async (listed: EphemeralRulesetRow) => {
+    let event: EphemeralRulesetRow | null = listed;
+    const onlyFiles = await orFalse(project, () =>
+      readCurrentEvent(
+        () =>
+          db.prepare('SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?')
+            .bind(listed.id, project.id, now).first<EphemeralRulesetRow>(),
+        async (current) => {
+          event = current;
+          if (!current || ephemeralEffectiveStatus(current, now) !== 'active') return false;
+          return onlyFilesChanged(
+            current.source_hash,
+            () => loadEphemeralSourceZip(c.env.STORAGE, current),
+            async () => effectiveEphemeralVisibility(current),
+          );
+        },
+        listed,
+      ),
+    );
+    return event && {
+      ...ephemeralEventAdminJson(event, now),
+      nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+      hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
+      onlyFilesChanged: onlyFiles,
+    };
+  };
   return {
-    ...projectBaseJson(project, org && role && { org, role }, now),
+    ...projectBaseJson(project, org && role && { org, role }, now, isGuest ? { ownerSuspended } : null),
     /** The newest files, which may have errors. */
     source: snapshotJson(source),
     /** The newest files that compile: what previews and preview links show. */
@@ -180,14 +239,40 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
     published: live && {
       version: versionJson(live),
       hasUnpublishedChanges: source !== null && source.content_hash !== live.source_hash,
+      /** The unpublished changes make no difference to the rules or to what players see. */
+      onlyFilesChanged: await orFalse(project, () =>
+        onlyFilesChanged(
+          live.source_hash,
+          () => loadSourceZip(c.env.STORAGE, live),
+          () => publishedVisibility(c, project),
+        ),
+      ),
       /** Something else became live after the draft started from (or was published as) its base. */
       behindLive: project.base_version_id !== live.id,
     },
-    events: events.map((event) => ({
-      ...ephemeralEventAdminJson(event, now),
-      nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
-      hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
-    })),
+    events: (await Promise.all(events.map(eventJson))).filter((event) => event !== null),
+  };
+}
+
+/** `false` also when a comparison cannot be made: the changes are then shown as ordinary ones. */
+const orFalse = (project: ProjectRow, compare: () => Promise<boolean>): Promise<boolean> =>
+  compare().catch((error: unknown) => {
+    console.error('Could not compare a project with its published files', project.id, error);
+    return false;
+  });
+
+/** Compares the newest files with published ones, compiling only when they differ. */
+function fileOnlyChanges(c: ServiceContext, project: ProjectRow, source: SnapshotRow | null) {
+  let compiled: ReturnType<typeof compileSnapshot> | undefined;
+  return async (
+    publishedHash: string,
+    loadPublished: () => Promise<Uint8Array<ArrayBuffer>>,
+    loadVisibility: () => Promise<VisibilityPolicy | null>,
+  ): Promise<boolean> => {
+    if (!source || source.valid !== 1 || source.content_hash === publishedHash) return false;
+    compiled ??= compileSnapshot(c, project, source);
+    const [{ ruleset }, zip, visibility] = await Promise.all([compiled, loadPublished(), loadVisibility()]);
+    return ruleset !== null && visibility !== null && onlyFilesDiffer(project, zip, ruleset, visibility);
   };
 }
 
@@ -201,7 +286,7 @@ const respond = async (c: AppContext, access: ProjectAccess, project: ProjectRow
 
 const projectAudit = (
   c: ServiceContext,
-  access: Pick<ProjectAccess, 'user' | 'org'>,
+  access: Pick<ProjectOwnerAccess, 'user' | 'org'>,
   project: Pick<ProjectRow, 'id' | 'slug'>,
   action: string,
   metadata: Record<string, unknown> = {},
@@ -236,10 +321,24 @@ const createSchema = z
     slug: slugSchema.optional(),
     files: z.record(z.string(), z.string()).optional(),
     zipBase64: z.string().optional(),
+    /**
+     * Without files: no rules (`empty`), the live version of the ruleset with this slug (`live`), or
+     * another published ruleset. Left out: the live version if there is one, otherwise no rules.
+     */
+    base: z
+      .union([
+        z.enum(['empty', 'live']),
+        z.object({ orgSlug: z.string().min(1).max(64), rulesetSlug: z.string().min(1).max(64) }).strict(),
+      ])
+      .optional(),
+    /** The repository that manages the files from the start. It syncs pushes; a person publishes. */
+    github: repositorySourceSchema.strict().optional(),
   })
-  .refine(({ files, zipBase64 }) => files === undefined || zipBase64 === undefined, {
-    message: 'Provide "files" or "zipBase64", not both',
-  });
+  .refine(
+    ({ files, zipBase64, base, github }) =>
+      [files, zipBase64, base, github].filter((given) => given !== undefined).length <= 1,
+    { message: 'Provide only one of "files", "zipBase64", "base" and "github"' },
+  );
 
 const revisionSchema = z.number().int().positive();
 const restoreSchema = z.object({
@@ -313,6 +412,107 @@ function uploadedFiles(input: { files?: Record<string, string>; zipBase64?: stri
 }
 
 // ---------------------------------------------------------------------------
+// Creating
+// ---------------------------------------------------------------------------
+
+/** What a new project starts with, and how the audit log describes it. */
+interface NewProjectSource extends Pick<NewProject, 'files' | 'baseVersionId' | 'via' | 'label' | 'management' | 'guard'> {
+  audit?: Record<string, unknown>;
+  link?: NewLink;
+}
+
+/**
+ * Reads the repository that a new project starts from. Whatever can be refused without GitHub is
+ * refused first, because reading a repository takes up to 160 requests.
+ */
+async function repositoryStart(
+  c: AppContext,
+  owner: ProjectOwnerAccess,
+  projectOwner: ProjectOwner,
+  slug: string,
+  input: RepositorySourceInput,
+): Promise<NewProjectSource> {
+  const config = githubConfig(c.env);
+  if (!config) throw new ApiError(503, 'not_configured', 'GitHub sync is not configured');
+  const { user, org } = owner;
+  const source = { ...input, directory: requireDirectory(input.directory) };
+  await requireProjectRoom(c, projectOwner, slug);
+  const { repository, grant } = await requireGrantedRepository(
+    c,
+    user.id,
+    newProjectScope(org),
+    source.installationId,
+    source.repositoryId,
+  );
+  await accountRateLimit(c, 'github-prepare', user.id, 20);
+  const { sha, treeSha, files } = await readRepositoryVersion(c, config, { slug, org_id: org?.id ?? null }, source);
+  const now = c.var.deps.now();
+  const allowed = stillOwner(owner);
+  const link: NewLink = {
+    id: crypto.randomUUID(),
+    ...source,
+    repositoryFullName: repository.fullName,
+    syncMode: 'push',
+    publishMode: 'manual',
+    sha,
+    treeSha,
+    githubLogin: grant.github_login,
+    userId: user.id,
+    now,
+    // A push while the repository was read found no link: the next hourly check looks for it.
+    lastCheckedAt: null,
+  };
+  return {
+    files,
+    baseVersionId: org ? ((await publishedVersion(c, org, slug))?.id ?? null) : null,
+    via: 'github',
+    label: sha,
+    management: 'github',
+    guard: {
+      sql: `${allowed.sql} AND EXISTS (SELECT 1 FROM github_access_grants WHERE id = ? AND expires_at > ?)
+        AND EXISTS (SELECT 1 FROM github_installations
+                    WHERE installation_id = ? AND deleted_at IS NULL AND suspended_at IS NULL)`,
+      params: [...allowed.params, grant.id, now, source.installationId],
+    },
+    audit: linkAudit(link),
+    link,
+  };
+}
+
+/** The files of a new project that does not start from a repository. */
+async function filesStart(
+  c: AppContext,
+  { user, org }: ProjectOwnerAccess,
+  slug: string,
+  input: z.infer<typeof createSchema>,
+): Promise<NewProjectSource> {
+  const files = uploadedFiles(input);
+  if (files) {
+    return { files, baseVersionId: org ? ((await publishedVersion(c, org, slug))?.id ?? null) : null, via: 'upload' };
+  }
+  const { basedOn, ...start } = await startingFiles(c, { user, org, slug, name: input.name }, input.base);
+  return { ...start, ...(basedOn && { audit: { basedOn } }) };
+}
+
+/**
+ * For each owner, whether the person may start projects from GitHub there, and otherwise why not. The
+ * number of queries does not grow with the owners.
+ */
+async function gitHubCreationJson(c: AppContext, user: UserRow, owners: ProjectOwnerAccess[]) {
+  if (!githubConfig(c.env)) return owners.map(() => ({ canConnectGitHub: false, gitHubBlocker: null }));
+  const known = { ownsSuspendedOrg: await ownsSuspendedOrg(c.env.DB, user.id) };
+  return Promise.all(
+    owners.map(async (owner) => {
+      const blocker = await newProjectBlocker(c, owner, known);
+      return {
+        canConnectGitHub: blocker === null,
+        gitHubBlocker: blocker && { ...blocker.details, error: blocker.code, message: blocker.message },
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Publishing
 // ---------------------------------------------------------------------------
 
@@ -366,10 +566,8 @@ async function requireProjectEvent(c: AppContext, access: ProjectAccess, eventId
 }
 
 /** What players could see of the project: the published ruleset's settings, else the manifest's. */
-async function previewVisibility(c: ServiceContext, project: ProjectRow, manifest: VisibilityPolicy) {
-  const ruleset = project.org_id === null ? null : await findRuleset(c.env.DB, project.org_id, project.slug);
-  return ruleset ? effectiveVisibility(ruleset) : manifest;
-}
+const previewVisibility = async (c: ServiceContext, project: ProjectRow, manifest: VisibilityPolicy) =>
+  (await publishedVisibility(c, project)) ?? manifest;
 
 const PREVIEW_SNAPSHOTS = {
   source: 'source_snapshot_id',
@@ -397,7 +595,7 @@ export const projectRoutes = new Hono<AppEnv>()
     const user = await requireUser(c);
     const db = c.env.DB;
     const now = c.var.deps.now();
-    const [personal, orgs, orgProjects] = await Promise.all([
+    const [personal, orgs, orgProjects, orgRulesets, invited] = await Promise.all([
       db.prepare('SELECT * FROM projects WHERE owner_user_id = ? ORDER BY updated_at DESC').bind(user.id).all<ProjectRow>(),
       db
         .prepare(
@@ -414,19 +612,58 @@ export const projectRoutes = new Hono<AppEnv>()
         )
         .bind(user.id)
         .all<ProjectRow & { is_published: number }>(),
+      db
+        .prepare(
+          `SELECT r.*, v.version_tag, v.hotfix_json IS NOT NULL AS has_hotfix
+           FROM rulesets r JOIN org_members m ON m.org_id = r.org_id
+           LEFT JOIN ruleset_versions v ON v.id = (
+             SELECT rv.id FROM ruleset_versions rv WHERE rv.ruleset_id = r.id AND rv.hidden_at IS NULL
+             ORDER BY rv.version_number DESC LIMIT 1)
+           WHERE m.user_id = ? AND r.latest_version_id IS NOT NULL ORDER BY r.updated_at DESC`,
+        )
+        .bind(user.id)
+        .all<RulesetRow & { version_tag: string | null; has_hotfix: number }>(),
+      // Members of the organization find the project under it.
+      db
+        .prepare(
+          `SELECT p.*, u.suspended_at IS NOT NULL AS owner_suspended
+           FROM project_members g JOIN projects p ON p.id = g.project_id LEFT JOIN users u ON u.id = p.owner_user_id
+           WHERE g.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ?1)
+           ORDER BY p.updated_at DESC`,
+        )
+        .bind(user.id)
+        .all<ProjectRow & { owner_suspended: number }>(),
+    ]);
+    const { results: hosts } = await db
+      .prepare('SELECT * FROM organizations WHERE id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(invited.results.flatMap((project) => project.org_id ?? [])))
+      .all<OrgRow>();
+    const config = githubConfig(c.env);
+    const [personalGitHub, ...orgGitHub] = await gitHubCreationJson(c, user, [
+      { user, org: null, role: null },
+      ...orgs.results.map((org) => ({ user, org, role: org.member_role })),
     ]);
     return c.json({
+      /** Starting projects from a repository; `canConnectGitHub` below says for whom the person may. */
+      github: { configured: config !== null, canInstall: config?.appSlug != null },
       personal: {
+        ...personalGitHub!,
         limit: PROJECT_LIMITS.personal.maxProjects,
         maxBytes: PROJECT_LIMITS.personal.maxBytes,
         projects: personal.results.map((project) => projectBaseJson(project, null, now)),
       },
-      organizations: orgs.results.map((org) => {
+      /** Projects of other people and organizations that the person was invited to edit. */
+      shared: invited.results.map((project) => {
+        const org = hosts.find(({ id }) => id === project.org_id);
+        return projectBaseJson(project, org ? { org, role: 'editor' } : null, now, { ownerSuspended: project.owner_suspended === 1 });
+      }),
+      organizations: orgs.results.map((org, index) => {
         const own = orgProjects.results.filter((project) => project.org_id === org.id);
         return {
           slug: org.slug,
           name: org.name,
           role: org.member_role,
+          ...orgGitHub[index]!,
           suspended: org.suspended_at !== null,
           unpublishedLimit: PROJECT_LIMITS.org.maxUnpublished,
           unpublishedCount: own.filter((project) => !project.is_published).length,
@@ -435,6 +672,17 @@ export const projectRoutes = new Hono<AppEnv>()
             ...projectBaseJson(project, { org, role: org.member_role }, now),
             isPublished: project.is_published === 1,
           })),
+          /** Everything published, unlisted rulesets and those without a project included. */
+          rulesets: orgRulesets.results
+            .filter((ruleset) => ruleset.org_id === org.id)
+            .map((ruleset) => ({
+              slug: ruleset.slug,
+              name: JSON.parse(ruleset.name_json) as LocalizedText,
+              latestVersionTag: ruleset.version_tag,
+              hasHotfix: ruleset.has_hotfix === 1,
+              usableAsBase:
+                ruleset.version_tag !== null && ruleset.moderation_status !== 'hidden' && org.suspended_at === null,
+            })),
         };
       }),
     });
@@ -443,32 +691,46 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/', async (c) => {
     const user = await requireUser(c);
     const input = await readJson(c, createSchema);
-    let access: Omit<ProjectAccess, 'project'>;
-    let slug = input.slug;
-    if (input.orgSlug !== undefined) {
-      access = await requireOrgForProjects(c, input.orgSlug);
-      requireActiveOrg(access.org!);
-      await requireOrgWriteEligible(c, { user, org: access.org!, role: access.role! });
-      if (slug === undefined) throw new ApiError(400, 'invalid_request', 'slug: Choose the ruleset slug');
-    } else {
-      access = { user, org: null, role: null };
-      await requireEligible(c, user, 'personal_project');
-      slug ??= `project-${crypto.randomUUID().slice(0, 8)}`;
+    const usesGitHub = input.github !== undefined;
+    const access: ProjectOwnerAccess =
+      input.orgSlug === undefined ? { user, org: null, role: null } : await requireOrgForProjects(c, input.orgSlug);
+    await requireOwnerAuthoring(c, access, { publishes: usesGitHub, github: usesGitHub });
+    if (access.org && input.slug === undefined) {
+      throw new ApiError(400, 'invalid_request', 'slug: Choose the ruleset slug');
     }
+    const slug = input.slug ?? `project-${crypto.randomUUID().slice(0, 8)}`;
     await accountRateLimit(c, 'project-create', user.id, 20);
-    const files = uploadedFiles(input);
-    const start = files
-      ? { files, baseVersionId: access.org ? ((await publishedVersion(c, access.org, slug))?.id ?? null) : null }
-      : await startingFiles(c, access.org?.id ?? null, slug, input.name);
+    const owner: ProjectOwner = access.org ? { kind: 'org', org: access.org } : { kind: 'personal', user };
+    const { audit, link, ...start } = input.github
+      ? await repositoryStart(c, access, owner, slug, input.github)
+      : await filesStart(c, access, slug, input);
     const project = await createProject(c, {
       ...start,
-      owner: access.org ? { kind: 'org', org: access.org } : { kind: 'personal', user },
+      owner,
       slug,
       name: input.name,
-      via: files ? 'upload' : 'create',
       actorUserId: user.id,
+      also: (id, committed) => {
+        const onlyIf = { sql: committed.sql(8), params: committed.params };
+        const created = { id, slug };
+        return [
+          projectAudit(c, access, created, 'project.create', audit, onlyIf),
+          ...(link
+            ? [
+                insertLink(c.env.DB, id, link, committed),
+                projectAudit(
+                  c,
+                  access,
+                  created,
+                  'project.management.github',
+                  { epoch: 1, ...linkAudit(link), endsAccess: false },
+                  onlyIf,
+                ),
+              ]
+            : []),
+        ];
+      },
     });
-    await projectAudit(c, access, project, 'project.create').run();
     return c.json({ project: await projectDetailJson(c, { ...access, project }) }, 201);
   })
 
@@ -481,6 +743,7 @@ export const projectRoutes = new Hono<AppEnv>()
 
   .patch('/:projectId', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
     await requireAuthoring(c, access);
     const { name } = await readJson(c, z.object({ name: nameSchema }).strict());
     const project = await c.env.DB.prepare(
@@ -510,6 +773,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/:projectId/reactivate', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project, user } = access;
+    requireNoGuest(access);
     if (project.owner_user_id === null || !isInactive(project, c.var.deps.now())) {
       throw new ApiError(409, 'project_active', 'This project is not inactive');
     }
@@ -545,7 +809,11 @@ export const projectRoutes = new Hono<AppEnv>()
       throw new ApiError(400, 'invalid_request', 'expectedRevision: Send the project revision you edited');
     }
     if (upload.expectedRevision !== project.revision) throw projectConflict();
-    const updated = await writeSource(c, project, upload.files, { via: 'upload', actorUserId: user.id });
+    const updated = await writeSource(c, project, upload.files, {
+      via: 'upload',
+      actorUserId: user.id,
+      guard: stillAccessible(access),
+    });
     if (!updated) throw projectConflict();
     await projectAudit(c, access, updated, 'project.upload', { revision: updated.revision }).run();
     return respond(c, access, updated);
@@ -578,6 +846,7 @@ export const projectRoutes = new Hono<AppEnv>()
       via: 'upload',
       label: WEB_EDIT_LABEL,
       actorUserId: user.id,
+      guard: stillAccessible(access),
     });
     if (!updated) throw projectConflict();
     await projectAudit(c, access, updated, 'project.edit', {
@@ -609,6 +878,7 @@ export const projectRoutes = new Hono<AppEnv>()
       via: 'restore',
       label: input.from,
       actorUserId: user.id,
+      guard: stillAccessible(access),
       ...(baseVersionId && { baseVersionId }),
     });
     if (!updated) throw projectConflict();
@@ -622,7 +892,7 @@ export const projectRoutes = new Hono<AppEnv>()
     await touchProject(c, project);
     const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('source') }), c.req.query());
     const snapshot = await requireSnapshot(c, project, name);
-    return c.body(await loadStoredZip(c, snapshot.source_r2_key), 200, {
+    return c.body(await loadSnapshotZip(c, snapshot), 200, {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="${project.slug}-r${snapshot.revision}.zip"`,
     });
@@ -678,7 +948,7 @@ export const projectRoutes = new Hono<AppEnv>()
     const { ruleset: next, diagnostics } = await compileSnapshot(c, project, snapshot);
     let before;
     if (base === 'published') {
-      before = project.org_id === null ? null : (await liveState(c, project.org_id, project.slug)).compiled;
+      before = await publishedFiles(c, project);
     } else {
       before = (await compileSnapshot(c, project, await requireSnapshot(c, project, base))).ruleset;
     }
@@ -708,16 +978,20 @@ export const projectRoutes = new Hono<AppEnv>()
         actorUserId: user.id,
       });
     } else {
-      const event = await c.env.DB.prepare(
-        'SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?',
-      )
-        .bind(input.eventId, project.id, c.var.deps.now())
-        .first<EphemeralRulesetRow>();
-      if (!event) throw notFound('Event');
-      updated = await writeBaseline(c, project, unpackBundleZip(await loadEphemeralSourceZip(c.env.STORAGE, event)), {
+      const find = async () => {
+        const event = await c.env.DB.prepare(
+          'SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?',
+        )
+          .bind(input.eventId, project.id, c.var.deps.now())
+          .first<EphemeralRulesetRow>();
+        if (!event) throw notFound('Event');
+        return event;
+      };
+      const { zip, label } = await readCurrentEvent(find, async (event) => ({
+        zip: await loadEphemeralSourceZip(c.env.STORAGE, event),
         label: `${event.id} rev-${event.revision}`,
-        actorUserId: user.id,
-      });
+      }));
+      updated = await writeBaseline(c, project, unpackBundleZip(zip), { label, actorUserId: user.id });
     }
     if (!updated) throw projectConflict();
     return respond(c, access, updated);
@@ -737,10 +1011,12 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/:projectId/review', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project, user, org } = access;
+    requireNoGuest(access);
     await requireAuthoring(c, access);
     await touchProject(c, project);
     await accountRateLimit(c, 'project-review', user.id, 240);
     const { target, hotfixResolution } = await readJson(c, reviewSchema);
+    refuseHotfixDiscard(hotfixResolution);
     requireTargetOwner(project, target.kind);
     const snapshot = await publishableSnapshot(c, project);
     const files = await loadSnapshotFiles(c, snapshot);
@@ -748,40 +1024,43 @@ export const projectRoutes = new Hono<AppEnv>()
 
     if (target.kind === 'ruleset') {
       const live = await liveState(c, org!.id, project.slug);
-      const hotfixJson = live.version?.hotfix_json ?? null;
-      const overlay = hotfixJson && hotfixResolution === 'keep' ? (JSON.parse(hotfixJson) as HotfixOverlay) : undefined;
-      const { ruleset, diagnostics } = compileFor(project.slug, files, overlay);
+      const hotfix = parseHotfix(live.version?.hotfix_json);
+      const { ruleset, diagnostics } = compileFor(project.slug, files, hotfix ?? undefined);
       if (!ruleset) throw new ApiError(400, 'invalid_ruleset', 'The ruleset has errors', { diagnostics });
       return c.json({
         ...pinned,
         expectedVersionId: live.version?.id ?? null,
         liveVersionTag: live.version?.version_tag ?? null,
         suggestedVersionTag: ruleset.version ?? null,
-        hotfix: hotfixJson && (JSON.parse(hotfixJson) as unknown),
+        hotfix,
         diagnostics,
         diff: live.compiled && diffCompiledRulesets(live.compiled, ruleset),
         review: reviewPublication(live.compiled, ruleset, { diagnostics }),
       });
     }
-    const event = target.kind === 'event' ? await requireProjectEvent(c, access, target.eventId) : null;
-    const hotfixJson = event?.hotfix_json ?? null;
-    const overlay = hotfixJson && hotfixResolution === 'keep' ? (JSON.parse(hotfixJson) as HotfixOverlay) : undefined;
-    const { compiled, diagnostics } = await compileAndPackEphemeral(
-      files,
-      event?.id ?? 'preview',
-      (event?.revision ?? 0) + 1,
-      ephemeralLimits(c.env).maxBytes,
-      overlay,
-    );
-    const live = event && (await loadEphemeralCompiled(c.env.STORAGE, event));
-    return c.json({
-      ...pinned,
-      expectedRevision: event?.revision ?? null,
-      nextUpdateAt: event?.last_formal_update_at == null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
-      hotfix: hotfixJson && (JSON.parse(hotfixJson) as unknown),
-      diagnostics,
-      diff: live && diffCompiledRulesets(live, compiled),
-      review: reviewPublication(live, compiled, { diagnostics }),
+    const find = async () => (target.kind === 'event' ? requireProjectEvent(c, access, target.eventId) : null);
+    // The revision, its rulings and the review must belong together: the publication relies on it.
+    return readCurrentEvent(find, async (event) => {
+      const live = event && (await loadEphemeralCompiled(c.env.STORAGE, event));
+      const hotfix = parseHotfix(event?.hotfix_json);
+      const { compiled, diagnostics } = await compileAndPackEphemeral(
+        files,
+        event?.id ?? 'preview',
+        (event?.revision ?? 0) + 1,
+        ephemeralLimits(c.env).maxBytes,
+        hotfix ?? undefined,
+      );
+      return c.json({
+        ...pinned,
+        expectedRevision: event?.revision ?? null,
+        nextUpdateAt: event?.last_formal_update_at == null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+        hotfix,
+        diagnostics,
+        diff: live && diffCompiledRulesets(live, compiled),
+        review: reviewPublication(live, compiled, { diagnostics }),
+        /** What a new event shows unless its settings say otherwise. */
+        visibility: compiled.visibility,
+      });
     });
   })
 
@@ -792,6 +1071,7 @@ export const projectRoutes = new Hono<AppEnv>()
     await requireAuthoring(c, access, { publishes: true });
     await accountRateLimit(c, 'project-publish', user.id, 60);
     const input = await readJson(c, publishSchema);
+    refuseHotfixDiscard(input.hotfixResolution);
     const { target } = input;
     requireTargetOwner(project, target.kind);
     const snapshot = await publishableSnapshot(c, project);
@@ -815,7 +1095,6 @@ export const projectRoutes = new Hono<AppEnv>()
         changelogMd: target.changelogMd,
         expectedLiveVersionId: target.expectedVersionId,
         acknowledgeNewlyAllowed: input.acknowledgeNewlyAllowed,
-        hotfixResolution: input.hotfixResolution,
         guard: {
           sql: 'EXISTS (SELECT 1 FROM projects WHERE id = ? AND source_snapshot_id = ? AND good_snapshot_id = source_snapshot_id)',
           params: [project.id, snapshot.id],
@@ -839,7 +1118,6 @@ export const projectRoutes = new Hono<AppEnv>()
         const { event, ...rest } = await updateEvent(c, user, existing, {
           ...common,
           expectedRevision: target.expectedRevision,
-          hotfixResolution: input.hotfixResolution,
         });
         result = { ok: true, event: ephemeralEventAdminJson(event, c.var.deps.now()), ...rest };
       }
@@ -853,6 +1131,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/:projectId/copy', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project, user } = access;
+    requireNoGuest(access);
     if (project.org_id !== null) {
       throw new ApiError(403, 'cross_owner_publication', 'Only personal projects can be copied to an organization');
     }
@@ -986,6 +1265,7 @@ export const projectRoutes = new Hono<AppEnv>()
 
   .delete('/:projectId/share', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM project_share_links WHERE project_id = ?').bind(access.project.id),
       projectAudit(c, access, access.project, 'project.share.revoke'),

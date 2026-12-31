@@ -3,11 +3,14 @@ import {
   type BalancingFileMap,
   type CompiledRuleset,
   compileProjectFiles,
-  createStarterWorkspace,
+  createEmptyWorkspace,
+  hasSamePublicContent,
   normalizeFileMap,
   packBundleZip,
+  rebaseWorkspace,
   SAFE_SLUG,
   unpackBundleZip,
+  type VisibilityPolicy,
 } from '@rbd/core';
 import {
   changedPaths,
@@ -17,9 +20,9 @@ import {
   type WorkspaceSnapshot,
 } from '@rbd/mcp';
 import { sha256Hex } from './crypto.js';
-import type { OnlyIf } from './db.js';
-import { DAY_MS, requireEligible, requireOrgWriteEligible } from './eligibility.js';
-import { loadEphemeralCompiled } from './ephemeral.js';
+import { effectiveVisibility, type OnlyIf } from './db.js';
+import { DAY_MS, requireEligible, requireOrgRepresentative, requireOrgWriteEligible } from './eligibility.js';
+import { loadEphemeralCompiled, loadEphemeralSourceZip, readCurrentEvent } from './ephemeral.js';
 import { ApiError, notFound } from './http.js';
 import {
   findOrg,
@@ -30,14 +33,18 @@ import {
 } from './middleware.js';
 import {
   type BundleUpload,
+  findPublished,
   findRuleset,
   latestVersion,
+  latestVisibleVersion,
   loadCompiled,
   loadSourceZip,
   publishVersion,
   type PublishResult,
+  requireSourceAccess,
 } from './rulesets.js';
 import { deleteListedNow, keepIfCommitted, listForDeletion, PENDING_WRITE_GRACE_MS } from './storage-gc.js';
+import { isStorageError } from './stored-reads.js';
 import type {
   AppContext,
   EphemeralRulesetRow,
@@ -97,12 +104,37 @@ export function requireProjectSlug(slug: string): void {
 // Access
 // ---------------------------------------------------------------------------
 
-export interface ProjectAccess {
-  project: ProjectRow;
+export interface ProjectOwnerAccess {
   user: UserRow;
   /** Set for organization projects. */
   org: OrgRow | null;
   role: OrgRole | null;
+}
+
+export interface ProjectAccess extends ProjectOwnerAccess {
+  project: ProjectRow;
+  /**
+   * Invited to edit this one project, without owning it or belonging to its organization. `role` is then
+   * `'editor'`, in a personal project too, so that no check takes them for its owner.
+   */
+  isGuest?: boolean;
+  /** For invited editors of a personal project: its owner's account is suspended, so they only read. */
+  ownerSuspended?: boolean;
+}
+
+/** The owner of a personal project, and an organization's owner and managers. */
+export const managesProject = ({ role, isGuest }: Pick<ProjectAccess, 'role' | 'isGuest'>): boolean =>
+  !isGuest && (role === null || ORG_MANAGERS.includes(role));
+
+/** Says that the account is suspended, never why. */
+export const projectOwnerSuspended = () =>
+  new ApiError(403, 'project_owner_suspended', "The account of this project's owner is suspended, so the project is read-only");
+
+/** Refuses invited editors what is not about the project's content. */
+export function requireNoGuest({ isGuest }: Pick<ProjectAccess, 'isGuest'>): void {
+  if (isGuest) {
+    throw new ApiError(403, 'project_editor_only', 'Invited editors can only edit the files of this project');
+  }
 }
 
 export const findProject = (db: D1Database, id: string): Promise<ProjectRow | null> =>
@@ -111,22 +143,36 @@ export const findProject = (db: D1Database, id: string): Promise<ProjectRow | nu
 export const findOrgProject = (db: D1Database, orgId: string, slug: string): Promise<ProjectRow | null> =>
   db.prepare('SELECT * FROM projects WHERE org_id = ? AND slug = ?').bind(orgId, slug).first<ProjectRow>();
 
-/** What `user` may reach: their own projects and those of their organizations. `null` otherwise. */
+/** What `user` may reach: their own projects, those of their organizations and those they were invited to. `null` otherwise. */
 export async function projectAccess(
   c: ServiceContext,
   project: ProjectRow | null,
   user: UserRow,
 ): Promise<ProjectAccess | null> {
   if (!project) return null;
-  if (project.org_id === null) {
-    return project.owner_user_id === user.id ? { project, user, org: null, role: null } : null;
-  }
   const db = c.env.DB;
+  const isInvited = async () =>
+    (await db
+      .prepare('SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?')
+      .bind(project.id, user.id)
+      .first()) !== null;
+  if (project.org_id === null) {
+    if (project.owner_user_id === user.id) return { project, user, org: null, role: null };
+    if (!(await isInvited())) return null;
+    const ownerSuspended =
+      (await db
+        .prepare('SELECT 1 FROM users WHERE id = ? AND suspended_at IS NOT NULL')
+        .bind(project.owner_user_id)
+        .first()) !== null;
+    return { project, user, org: null, role: 'editor', isGuest: true, ownerSuspended };
+  }
   const [org, role] = await Promise.all([
     db.prepare('SELECT * FROM organizations WHERE id = ?').bind(project.org_id).first<OrgRow>(),
     membershipRole(db, project.org_id, user.id),
   ]);
-  return org && role ? { project, user, org, role } : null;
+  if (!org) return null;
+  if (role) return { project, user, org, role };
+  return (await isInvited()) ? { project, user, org, role: 'editor', isGuest: true } : null;
 }
 
 /** The logged-in person's access; other people's projects look like missing ones. */
@@ -142,33 +188,69 @@ export interface AuthoringOptions {
   publishes?: boolean;
   /** Uses GitHub: MFA for everyone, and in an organization the owner or a manager. */
   github?: boolean;
+  /** Only reads, such as an agent's `read` connection: possible while the project's owner is suspended. */
+  readsOnly?: boolean;
+  /** Already looked up for this user in this request, for checks of many owners. */
+  ownsSuspendedOrg?: boolean;
 }
 
 /**
- * The guard of every operation that uses the server to author a ruleset. Personal: an active project
- * and the 180-day requirements (MFA for GitHub). Organization: not suspended, and the member's own
- * role requirements.
+ * What authoring asks of a person, whichever project it is or before there is one. Personal: the
+ * 180-day requirements (MFA for GitHub). Organization: not suspended, and the member's own role
+ * requirements.
  */
-export async function requireAuthoring(
+export async function requireOwnerAuthoring(
   c: ServiceContext,
-  { project, user, org, role }: ProjectAccess,
+  { user, org, role }: ProjectOwnerAccess,
   options: AuthoringOptions = {},
 ): Promise<void> {
   if (!org || !role) {
-    // Whatever is done with a GitHub-managed personal project uses GitHub, publishing included.
     await requireEligible(c, user, 'personal_project', {
-      requireMfa: options.github === true || project.management === 'github',
+      requireMfa: options.github === true,
+      ownsSuspendedOrg: options.ownsSuspendedOrg,
     });
-    if (isInactive(project, c.var.deps.now())) {
-      throw new ApiError(409, 'project_inactive', 'This project is inactive; reactivate it first');
-    }
     return;
   }
   requireActiveOrg(org);
   if (options.github && !ORG_MANAGERS.includes(role)) {
     throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
   }
-  await requireOrgWriteEligible(c, { user, org, role }, { publishes: options.publishes || options.github });
+  await requireOrgWriteEligible(
+    c,
+    { user, org, role },
+    { publishes: options.publishes || options.github, ownsSuspendedOrg: options.ownsSuspendedOrg },
+  );
+}
+
+/**
+ * The guard of every operation that uses the server to author a ruleset: `requireOwnerAuthoring`, and
+ * a personal project must be active. Invited editors have their own requirements, and never publish,
+ * issue anything public or use GitHub.
+ */
+export async function requireAuthoring(
+  c: ServiceContext,
+  access: ProjectAccess,
+  options: AuthoringOptions = {},
+): Promise<void> {
+  const { project, org } = access;
+  if (access.isGuest) {
+    if (options.publishes || options.github) requireNoGuest(access);
+    if (org) requireActiveOrg(org);
+    await requireEligible(c, access.user, 'project_collaborator', { ownsSuspendedOrg: options.ownsSuspendedOrg });
+    if (org) requireOrgRepresentative(org, c.var.deps.now());
+    if (access.ownerSuspended && !options.readsOnly) throw projectOwnerSuspended();
+    return requireActiveProject(c, project);
+  }
+  if (project.org_id !== null) return requireOwnerAuthoring(c, access, options);
+  // Whatever is done with a GitHub-managed personal project uses GitHub, publishing included.
+  await requireOwnerAuthoring(c, access, { ...options, github: options.github || project.management === 'github' });
+  requireActiveProject(c, project);
+}
+
+function requireActiveProject(c: ServiceContext, project: ProjectRow): void {
+  if (isInactive(project, c.var.deps.now())) {
+    throw new ApiError(409, 'project_inactive', 'This project is inactive; reactivate it first');
+  }
 }
 
 export const githubManaged = () =>
@@ -237,8 +319,23 @@ export async function loadStoredZip(c: ServiceContext, key: string): Promise<Uin
   return new Uint8Array(await object.arrayBuffer());
 }
 
+/**
+ * A snapshot's zip. A replaced one stays for ten minutes, but that of a deleted project goes with the next
+ * cleanup: a request that found the row before says so, instead of reporting lost data.
+ */
+export async function loadSnapshotZip(c: ServiceContext, snapshot: SnapshotRow): Promise<Uint8Array<ArrayBuffer>> {
+  try {
+    return await loadStoredZip(c, snapshot.source_r2_key);
+  } catch (error) {
+    if (!isStorageError(error)) throw error;
+    const exists = (sql: string, id: string) => c.env.DB.prepare(sql).bind(id).first();
+    if (await exists('SELECT 1 FROM project_snapshots WHERE id = ?', snapshot.id)) throw error;
+    throw (await exists('SELECT 1 FROM projects WHERE id = ?', snapshot.project_id)) ? projectConflict() : notFound('Project');
+  }
+}
+
 export const loadSnapshotFiles = async (c: ServiceContext, snapshot: SnapshotRow): Promise<BalancingFileMap> =>
-  unpackBundleZip(await loadStoredZip(c, snapshot.source_r2_key));
+  unpackBundleZip(await loadSnapshotZip(c, snapshot));
 
 /** The slug that compiled rulesets carry; for personal projects it is only a label. */
 export const compileProject = (project: Pick<ProjectRow, 'slug' | 'org_id'>, files: BalancingFileMap) =>
@@ -247,6 +344,21 @@ export const compileProject = (project: Pick<ProjectRow, 'slug' | 'org_id'>, fil
 export async function compileSnapshot(c: ServiceContext, project: ProjectRow, snapshot: SnapshotRow) {
   const files = await loadSnapshotFiles(c, snapshot);
   return { files, ...compileProject(project, files) };
+}
+
+/**
+ * Whether files that differ from the published ones would still publish the same content, for example
+ * because only YAML comments changed. The published files are compiled again: the stored ruleset may
+ * hold a hotfix, or a changelog that was written for its version tag.
+ */
+export function onlyFilesDiffer(
+  project: Pick<ProjectRow, 'slug' | 'org_id'>,
+  publishedZip: Uint8Array<ArrayBuffer>,
+  next: CompiledRuleset,
+  visibility: VisibilityPolicy,
+): boolean {
+  const published = compileProject(project, unpackBundleZip(publishedZip)).ruleset;
+  return published !== null && hasSamePublicContent(published, next, visibility);
 }
 
 /** Checks the owner's size limit, on the files and on the stored zip. */
@@ -305,7 +417,7 @@ async function prepareSnapshot(
     hash: await sha256Hex(zip),
     valid: ruleset !== null,
     errorCount: errors.length,
-    warningCount: diagnostics.length - errors.length,
+    warningCount: diagnostics.filter((d) => d.severity === 'warning').length,
     fileCount: Object.keys(files).length,
     diagnosticsJson: JSON.stringify(errors.slice(0, MAX_STORED_DIAGNOSTICS)),
   };
@@ -518,9 +630,35 @@ export function revokeProjectAccessStatements(
   ];
 }
 
+/** Ends what an invited editor holds for one project, so that none of it works again if they rejoin. */
+export function revokeProjectMemberStatements(
+  db: D1Database,
+  projectId: string,
+  userId: string,
+  now: number,
+  byUserId: string,
+  onlyIf: OnlyIf,
+): D1PreparedStatement[] {
+  const byMember = (sql: string) =>
+    db.prepare(`${sql} AND EXISTS (${onlyIf.sql(3)})`).bind(projectId, userId, ...onlyIf.params);
+  return [
+    byMember('DELETE FROM oauth_authorization_codes WHERE project_id = ?1 AND user_id = ?2'),
+    byMember(
+      'DELETE FROM mcp_oauth_tokens WHERE grant_id IN (SELECT id FROM mcp_tokens WHERE project_id = ?1 AND user_id = ?2)',
+    ),
+    db
+      .prepare(
+        `UPDATE mcp_tokens SET revoked_at = ?3, revoked_by_user_id = ?4
+         WHERE project_id = ?1 AND user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(5)})`,
+      )
+      .bind(projectId, userId, now, byUserId, ...onlyIf.params),
+  ];
+}
+
 /**
  * Ends what a former member holds or handed out for an organization's projects and watchlists, so that none of it
- * works again if they rejoin. Their personal projects and other organizations are not touched.
+ * works again if they rejoin. That includes a seat in a single project or watchlist from before they became a member.
+ * Their personal projects and other organizations are not touched.
  */
 export function revokeMemberAccessStatements(
   db: D1Database,
@@ -539,7 +677,8 @@ export function revokeMemberAccessStatements(
     byMember(
       `DELETE FROM mcp_oauth_tokens WHERE grant_id IN (SELECT id FROM mcp_tokens WHERE ${ofOrg} AND user_id = ?2)`,
     ),
-    byMember(`DELETE FROM github_access_grants WHERE ${ofOrg} AND user_id = ?2`),
+    // Also the one for creating projects of the organization.
+    byMember(`DELETE FROM github_access_grants WHERE (${ofOrg} OR org_id = ?1) AND user_id = ?2`),
     byMember(`DELETE FROM github_link_candidates WHERE ${ofOrg} AND user_id = ?2`),
     db
       .prepare(
@@ -547,6 +686,13 @@ export function revokeMemberAccessStatements(
          WHERE ${ofOrg} AND user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(5)})`,
       )
       .bind(orgId, userId, now, byUserId, ...onlyIf.params),
+    byMember(`DELETE FROM project_members WHERE ${ofOrg} AND user_id = ?2`),
+    db
+      .prepare(
+        `UPDATE project_invites SET revoked_at = ?3
+         WHERE ${ofOrg} AND created_by_user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
+      )
+      .bind(orgId, userId, now, ...onlyIf.params),
     db
       .prepare(
         `UPDATE watchlist_tokens SET revoked_at = ?3
@@ -554,6 +700,17 @@ export function revokeMemberAccessStatements(
            AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
       )
       .bind(orgId, userId, now, ...onlyIf.params),
+    db
+      .prepare(
+        `UPDATE watchlist_invites SET revoked_at = ?3
+         WHERE watchlist_id IN (SELECT id FROM watchlists WHERE org_id = ?1) AND created_by_user_id = ?2
+           AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
+      )
+      .bind(orgId, userId, now, ...onlyIf.params),
+    byMember(
+      `DELETE FROM watchlist_members
+       WHERE watchlist_id IN (SELECT id FROM watchlists WHERE org_id = ?1) AND user_id = ?2`,
+    ),
   ];
 }
 
@@ -565,77 +722,117 @@ export function revokeMemberAccessStatements(
  */
 export const stillAccessible = ({ project, user }: Pick<ProjectAccess, 'project' | 'user'>) => ({
   sql: `EXISTS (SELECT 1 FROM projects p WHERE p.id = ? AND p.management_epoch = ?
-          AND (p.owner_user_id = ? OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ?)))`,
-  params: [project.id, project.management_epoch, user.id, user.id] as unknown[],
+          AND (p.owner_user_id = ? OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ?)
+            OR EXISTS (SELECT 1 FROM project_members g WHERE g.project_id = p.id AND g.user_id = ?)))`,
+  params: [project.id, project.management_epoch, user.id, user.id, user.id] as unknown[],
 });
 
 // ---------------------------------------------------------------------------
 // Creating and deleting
 // ---------------------------------------------------------------------------
 
+export type ProjectOwner = { kind: 'personal'; user: UserRow } | { kind: 'org'; org: OrgRow };
+
 export interface NewProject extends SnapshotOrigin {
-  owner: { kind: 'personal'; user: UserRow } | { kind: 'org'; org: OrgRow };
+  owner: ProjectOwner;
   slug: string;
   name: string;
   files: BalancingFileMap;
   baseVersionId?: string | null;
+  /** Who manages the files from the start; Ready by Daylight when left out. */
+  management?: ProjectRow['management'];
+  /** Another SQL condition for the commit, with `?` parameters. */
+  guard?: { sql: string; params: unknown[] };
+  /** More statements for the same transaction. Each must be conditional on `committed`. */
+  also?: (projectId: string, committed: OnlyIf) => D1PreparedStatement[];
 }
 
-const RULESET_EXISTS = 'EXISTS (SELECT 1 FROM rulesets r WHERE r.org_id = ?2 AND r.slug = ?3)';
-const UNPUBLISHED_COUNT = `(SELECT COUNT(*) FROM projects p WHERE p.org_id = ?2 AND NOT EXISTS
+const RULESET_EXISTS = 'EXISTS (SELECT 1 FROM rulesets r WHERE r.org_id = ?1 AND r.slug = ?2)';
+const UNPUBLISHED_COUNT = `(SELECT COUNT(*) FROM projects p WHERE p.org_id = ?1 AND NOT EXISTS
   (SELECT 1 FROM rulesets r WHERE r.org_id = p.org_id AND r.slug = p.slug))`;
-const PERSONAL_COUNT = '(SELECT COUNT(*) FROM projects p WHERE p.owner_user_id = ?2)';
+const PERSONAL_COUNT = '(SELECT COUNT(*) FROM projects p WHERE p.owner_user_id = ?1)';
+
+/** The owner's limit as SQL. `params` are ?1 to ?3: the owner, the slug and the limit. */
+function projectRoom(owner: ProjectOwner, slug: string) {
+  return owner.kind === 'personal'
+    ? {
+        column: 'owner_user_id',
+        max: PROJECT_LIMITS.personal.maxProjects,
+        allowed: `${PERSONAL_COUNT} < ?3`,
+        params: [owner.user.id, slug, PROJECT_LIMITS.personal.maxProjects] as const,
+      }
+    : {
+        column: 'org_id',
+        max: PROJECT_LIMITS.org.maxUnpublished,
+        allowed: `(${RULESET_EXISTS} OR ${UNPUBLISHED_COUNT} < ?3)`,
+        params: [owner.org.id, slug, PROJECT_LIMITS.org.maxUnpublished] as const,
+      };
+}
+
+/** Refuses a slug that is taken and a project beyond the owner's limit. Creating one checks both again. */
+export async function requireProjectRoom(c: ServiceContext, owner: ProjectOwner, slug: string): Promise<void> {
+  requireProjectSlug(slug);
+  const { column, max, allowed, params } = projectRoom(owner, slug);
+  const room = await c.env.DB.prepare(
+    `SELECT EXISTS (SELECT 1 FROM projects WHERE ${column} = ?1 AND slug = ?2) AS taken, ${allowed} AS allowed`,
+  )
+    .bind(...params)
+    .first<{ taken: number; allowed: number }>();
+  if (room!.taken) throw new ApiError(409, 'project_exists', `A project named "${slug}" already exists here`);
+  if (room!.allowed) return;
+  throw new ApiError(
+    409,
+    'project_limit_reached',
+    owner.kind === 'personal'
+      ? `You can keep at most ${max} projects. Delete one first.`
+      : `This organization already has ${max} unpublished projects. Publish or delete one first.`,
+  );
+}
 
 /** Creates a project within the owner's limits, which the insert itself checks. */
 export async function createProject(c: ServiceContext, input: NewProject): Promise<ProjectRow> {
-  const { owner, slug } = input;
+  const { owner, slug, guard } = input;
   requireProjectSlug(slug);
   const db = c.env.DB;
   const now = c.var.deps.now();
-  const personal = owner.kind === 'personal';
-  const ownerId = personal ? owner.user.id : owner.org.id;
-  const max = personal ? PROJECT_LIMITS.personal.maxProjects : PROJECT_LIMITS.org.maxUnpublished;
+  const { column, allowed, params } = projectRoom(owner, slug);
   const id = crypto.randomUUID();
-  const snapshot = await prepareSnapshot(c, { id, org_id: personal ? null : ownerId, slug }, input.files);
-  const allowed = personal ? `${PERSONAL_COUNT} < ?9` : `(${RULESET_EXISTS} OR ${UNPUBLISHED_COUNT} < ?9)`;
+  const orgId = owner.kind === 'org' ? owner.org.id : null;
+  const snapshot = await prepareSnapshot(c, { id, org_id: orgId, slug }, input.files);
   const [inserted] = await db.batch<ProjectRow>([
     db
       .prepare(
-        `INSERT INTO projects (id, ${personal ? 'owner_user_id' : 'org_id'}, slug, name, source_snapshot_id,
-           good_snapshot_id, base_version_id, last_used_at, created_by_user_id, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, CASE WHEN ?6 = 1 THEN ?5 END, ?7, ?8, ?10, ?8, ?8
-         WHERE ${allowed} ON CONFLICT DO NOTHING RETURNING *`,
+        `INSERT INTO projects (${column}, slug, id, name, source_snapshot_id, good_snapshot_id, base_version_id,
+           last_used_at, created_by_user_id, management, created_at, updated_at)
+         SELECT ?1, ?2, ?4, ?5, ?6, CASE WHEN ?7 = 1 THEN ?6 END, ?8, ?9, ?10, ?11, ?9, ?9
+         WHERE ${allowed} ${guard ? `AND (${guard.sql})` : ''} ON CONFLICT DO NOTHING RETURNING *`,
       )
       .bind(
+        ...params,
         id,
-        ownerId,
-        slug,
         input.name,
         snapshot.id,
         Number(snapshot.valid),
         input.baseVersionId ?? null,
         now,
-        max,
         input.actorUserId,
+        input.management ?? 'rbd',
+        // SQLite numbers a plain `?` after the largest number so far, so these come last.
+        ...(guard?.params ?? []),
       ),
     insertSnapshot(db, id, snapshot, input, now),
     keepIfCommitted(db, snapshot.key),
+    ...(input.also?.(id, {
+      sql: (n) => `SELECT 1 FROM projects WHERE id = ?${n} AND source_snapshot_id = ?${n + 1}`,
+      params: [id, snapshot.id],
+    }) ?? []),
   ]);
   const project = inserted!.results[0];
   if (project) return project;
   await deleteListedNow(c.env, [snapshot.key]);
-  const taken = await db
-    .prepare(`SELECT 1 AS hit FROM projects WHERE ${personal ? 'owner_user_id' : 'org_id'} = ? AND slug = ?`)
-    .bind(ownerId, slug)
-    .first<number>('hit');
-  if (taken) throw new ApiError(409, 'project_exists', `A project named "${slug}" already exists here`);
-  throw new ApiError(
-    409,
-    'project_limit_reached',
-    personal
-      ? `You can keep at most ${max} projects. Delete one first.`
-      : `This organization already has ${max} unpublished projects. Publish or delete one first.`,
-  );
+  await requireProjectRoom(c, owner, slug);
+  // The guard failed, or what was in the way is gone again.
+  throw new ApiError(409, 'project_not_created', 'Your access or your projects changed meanwhile; try again');
 }
 
 export interface LiveState {
@@ -651,23 +848,57 @@ export async function liveState(c: ServiceContext, orgId: string, slug: string):
   return { version, compiled: version && (await loadCompiled(c.env.STORAGE, version)) };
 }
 
-/** The files of a project created without an upload: the live version's, or a starter ruleset. */
+/** What a project starts from: no rules, its own live version, or another published ruleset. */
+export type ProjectBase = 'empty' | 'live' | { orgSlug: string; rulesetSlug: string };
+
+export interface ProjectStart {
+  files: BalancingFileMap;
+  /** The live version of the project's own ruleset, whatever the files are. */
+  baseVersionId: string | null;
+  via: SnapshotVia;
+  label?: string;
+  /** The published ruleset that the files were copied from. */
+  basedOn?: { orgSlug: string; rulesetSlug: string; versionTag: string };
+}
+
+/** The files of a project created without an upload. By default the live version's, or no rules. */
 export async function startingFiles(
   c: ServiceContext,
-  orgId: string | null,
-  slug: string,
-  name: string,
-): Promise<{ files: BalancingFileMap; baseVersionId: string | null }> {
-  if (orgId !== null) {
-    const { version } = await liveState(c, orgId, slug);
-    if (version) {
-      return {
-        files: unpackBundleZip(await loadSourceZip(c.env.STORAGE, version)),
-        baseVersionId: version.id,
-      };
-    }
+  target: { user: UserRow; org: OrgRow | null; slug: string; name: string },
+  base?: ProjectBase,
+): Promise<ProjectStart> {
+  const { user, org, slug, name } = target;
+  const own = org && (await findRuleset(c.env.DB, org.id, slug));
+  const live = own?.latest_version_id ? await latestVersion(c.env.DB, own) : null;
+  const baseVersionId = live?.id ?? null;
+
+  if (typeof base === 'object') {
+    const published = await findPublished(c, base.orgSlug, base.rulesetSlug);
+    await requireSourceAccess(c, published, user.id);
+    const version = await latestVisibleVersion(c.env.DB, published.ruleset);
+    const files = unpackBundleZip(await loadSourceZip(c.env.STORAGE, version));
+    const basedOn = {
+      orgSlug: published.org.slug,
+      rulesetSlug: published.ruleset.slug,
+      versionTag: version.version_tag,
+    };
+    return {
+      files: rebaseWorkspace(files, { slug, name }),
+      baseVersionId,
+      via: 'copy',
+      label: `${basedOn.orgSlug}/${basedOn.rulesetSlug} ${basedOn.versionTag}`,
+      basedOn,
+    };
   }
-  return { files: createStarterWorkspace({ slug, name }), baseVersionId: null };
+  if (base === 'live' && !live) throw notFound('Published version');
+  return {
+    files:
+      live && base !== 'empty'
+        ? unpackBundleZip(await loadSourceZip(c.env.STORAGE, live))
+        : createEmptyWorkspace({ slug, name }),
+    baseVersionId,
+    via: 'create',
+  };
 }
 
 /**
@@ -745,24 +976,51 @@ export async function publishUpload(
 // ---------------------------------------------------------------------------
 
 /**
+ * The live ruleset as its files alone make it. A draft is files too, so it is compared without the hotfix,
+ * which stays in force whatever is published. The review before publishing covers both together.
+ */
+export async function publishedFiles(c: ServiceContext, project: ProjectRow): Promise<CompiledRuleset | null> {
+  if (project.org_id === null) return null;
+  const { version, compiled } = await liveState(c, project.org_id, project.slug);
+  if (!version?.hotfix_json) return compiled;
+  return withoutHotfix(project, compiled, await loadSourceZip(c.env.STORAGE, version));
+}
+
+const withoutHotfix = (project: ProjectRow, compiled: CompiledRuleset | null, zip: Uint8Array): CompiledRuleset | null => {
+  const { ruleset } = compileProject(project, unpackBundleZip(zip));
+  return ruleset ? { ...ruleset, version: compiled?.version } : compiled;
+};
+
+/**
  * What a project's differences are shown against by default: the live ruleset for an organization;
  * for a person the chosen baseline, else the event published last. `null` when there is none.
  */
 export async function comparisonBase(c: ServiceContext, project: ProjectRow): Promise<CompiledRuleset | null> {
-  if (project.org_id !== null) return (await liveState(c, project.org_id, project.slug)).compiled;
+  if (project.org_id !== null) return publishedFiles(c, project);
   const baseline = await findSnapshot(c, project, project.baseline_snapshot_id);
   if (baseline) return (await compileSnapshot(c, project, baseline)).ruleset;
-  const event = await c.env.DB.prepare(
-    'SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY updated_at DESC LIMIT 1',
-  )
-    .bind(project.id, c.var.deps.now())
-    .first<EphemeralRulesetRow>();
-  return event && (await loadEphemeralCompiled(c.env.STORAGE, event));
+  const findNewestEvent = () =>
+    c.env.DB.prepare(
+      'SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY updated_at DESC LIMIT 1',
+    )
+      .bind(project.id, c.var.deps.now())
+      .first<EphemeralRulesetRow>();
+  return readCurrentEvent(findNewestEvent, async (event) => {
+    if (!event) return null;
+    const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
+    return event.hotfix_json ? withoutHotfix(project, compiled, await loadEphemeralSourceZip(c.env.STORAGE, event)) : compiled;
+  });
 }
 
 /** Where the MCP tools say the files are. */
 const projectUri = (project: ProjectRow, org: OrgRow | null) =>
   `rbd://projects/${org ? org.slug : 'personal'}/${project.slug}`;
+
+/** What players could see of the project: the published ruleset's settings. `null`: the manifest decides. */
+export async function publishedVisibility(c: ServiceContext, project: ProjectRow): Promise<VisibilityPolicy | null> {
+  const ruleset = project.org_id === null ? null : await findRuleset(c.env.DB, project.org_id, project.slug);
+  return ruleset && effectiveVisibility(ruleset);
+}
 
 /** One project as the MCP tools of one token see it. */
 export class ProjectWorkspace implements McpWorkspace {
@@ -796,6 +1054,7 @@ export class ProjectWorkspace implements McpWorkspace {
       compileResult,
       lastGoodRuleset,
       baselineRuleset: await comparisonBase(c, project),
+      visibility: (await publishedVisibility(c, project)) ?? undefined,
       revision: project.revision,
       updatedAt: new Date(project.updated_at).toISOString(),
     };

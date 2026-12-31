@@ -1,6 +1,8 @@
 import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText } from '@rbd/catalog';
 import { z } from 'zod';
+import { hotfixKey } from './hotfix.js';
 import {
+  admittingRarity,
   checkEntity,
   type EntityKind,
   type EntityScope,
@@ -44,6 +46,7 @@ import {
   type ComboKind,
   KILLER_SHORTHANDS,
   killerScope,
+  listedSlugPositions,
   type SourceDoc,
   sharedScope,
 } from './scope.js';
@@ -52,9 +55,11 @@ import {
   type BalancingFileMap,
   type ChangelogEntry,
   type DiagnosticSubject,
+  type DiagnosticCode,
   type HotfixOverlay,
   POOL_CATEGORIES,
   RULE_CATEGORIES,
+  type RuleBlock,
   type RuleCategory,
   type RuleException,
   type ValidationDiagnostic,
@@ -78,7 +83,13 @@ export const DIAGNOSTIC_LIMITS = {
 
 const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`);
 
-/** Collects diagnostics with separate error/warning caps so warnings can never hide errors. */
+const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 } as const;
+
+/** Errors first, then warnings, then information. */
+export const compareSeverity = (a: ValidationDiagnostic, b: ValidationDiagnostic): number =>
+  SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
+
+/** Collects diagnostics with separate caps per severity, so that lesser ones can never hide others. */
 class DiagnosticCollector {
   readonly #items: ValidationDiagnostic[] = [];
   readonly #fileErrors = new Map<string, number>();
@@ -86,6 +97,9 @@ class DiagnosticCollector {
   readonly #fileSuggestions = new Map<string, number>();
   readonly #fileOmittedErrors = new Map<string, { count: number; skippedRemainder: boolean }>();
   readonly #fileOmittedWarnings = new Map<string, number>();
+  readonly #fileInfos = new Map<string, number>();
+  #totalInfos = 0;
+  #omittedInfos = 0;
   #totalErrors = 0;
   #totalWarnings = 0;
   #totalSuggestions = 0;
@@ -153,6 +167,17 @@ class DiagnosticCollector {
       this.#items.push(diagnostic);
       this.#fileErrors.set(file, (this.#fileErrors.get(file) ?? 0) + 1);
       this.#totalErrors += 1;
+      return true;
+    }
+    if (severity === 'info') {
+      const inFile = this.#fileInfos.get(file) ?? 0;
+      if (inFile >= DIAGNOSTIC_LIMITS.maxPerFile || this.#totalInfos >= DIAGNOSTIC_LIMITS.maxTotal) {
+        this.#omittedInfos += 1;
+        return false;
+      }
+      this.#items.push(diagnostic);
+      this.#fileInfos.set(file, inFile + 1);
+      this.#totalInfos += 1;
       return true;
     }
     if (!this.canEmitWarning(file)) {
@@ -230,6 +255,15 @@ class DiagnosticCollector {
       });
     }
 
+    if (this.#omittedInfos > 0) {
+      this.#items.push({
+        severity: 'info',
+        code: 'diagnostics_truncated',
+        file: WORKSPACE_FILE,
+        message: `${this.#omittedInfos} more ${plural(this.#omittedInfos, 'note')} omitted.`,
+      });
+    }
+
     const isWorkspaceTruncated = (d: ValidationDiagnostic) =>
       d.code === 'diagnostics_truncated' && d.file === WORKSPACE_FILE;
     const isFileTruncated = (d: ValidationDiagnostic) =>
@@ -237,7 +271,7 @@ class DiagnosticCollector {
 
     return this.#items.sort(
       (a, b) =>
-        Number(b.severity === 'error') - Number(a.severity === 'error') ||
+        compareSeverity(a, b) ||
         Number(isWorkspaceTruncated(a)) - Number(isWorkspaceTruncated(b)) ||
         compareStrings(a.file, b.file) ||
         Number(isFileTruncated(a)) - Number(isFileTruncated(b)) ||
@@ -347,6 +381,39 @@ export function validateHotfix(
         ...(suggestions.length > 0 && { suggestions }),
       });
     }
+  }
+  const report = (code: DiagnosticCode, message: string, suggestions: string[] = []) => {
+    if (diagnostics.canEmitError(HOTFIX_FILE)) {
+      diagnostics.add({ severity: 'error', code, file: HOTFIX_FILE, message: `${message}${didYouMean(suggestions)}`, ...(suggestions.length > 0 && { suggestions }) });
+    } else diagnostics.recordOmittedErrors(HOTFIX_FILE, 1, true);
+  };
+  const suggest = (of: EntityKind, value: string) => (diagnostics.consumeSuggestion(HOTFIX_FILE) ? suggestEntitySlugs(catalog, of, value) : []);
+  // A reason that belongs to nothing would vanish on the next edit, or show up once the killer is disabled.
+  const disabled = new Set(parsed.data.disabledKillers);
+  for (const killer of Object.keys(parsed.data.disabledKillerReasons ?? {})) {
+    if (!checkEntity(catalog, 'killer', killer, {}, false).ok) {
+      report('unknown_slug', `"${killer}" in disabledKillerReasons is not a killer.`, suggest('killer', killer));
+    } else if (!disabled.has(killer)) {
+      report('schema_violation', `"${killer}" in disabledKillerReasons is not among disabledKillers.`);
+    }
+  }
+  const targets = new Set<string>();
+  for (const [index, ruling] of (parsed.data.rulings ?? []).entries()) {
+    const { category, slug, killer } = ruling;
+    const where = `rulings.${index}`;
+    const kind: EntityKind = category === 'maps' ? 'map' : category;
+    if (killer !== undefined && !checkEntity(catalog, 'killer', killer, {}, false).ok) {
+      report('unknown_slug', `"${killer}" in ${where} is not a killer.`, suggest('killer', killer));
+      continue;
+    }
+    const check = checkEntity(catalog, kind, slug, killer === undefined ? {} : { killerSlug: killer }, false);
+    if (!check.ok) {
+      if (check.problem === 'wrong_killer') report('wrong_killer_addon', `"${slug}" in ${where} is not a power add-on of ${killer}.`);
+      else report(check.problem === 'unknown' ? 'unknown_slug' : 'wrong_role', `"${slug}" in ${where} is not a ${entityLabel(kind)}.`, check.problem === 'unknown' ? suggest(kind, slug) : []);
+      continue;
+    }
+    if (targets.has(hotfixKey(ruling))) report('duplicate_entry', `${where} rules on "${slug}" for the same killers as another entry.`);
+    targets.add(hotfixKey(ruling));
   }
   return diagnostics.finalize();
 }
@@ -549,7 +616,12 @@ class WorkspaceParser {
     if (syntax.hasErrors) return undefined;
 
     // Changes this in-memory document only: the rest of the parser reads perk slugs.
-    for (const { offset, written, slug } of canonicalizePerkRefs(this.catalog, source.doc)) {
+    const { repeated, former } = canonicalizePerkRefs(this.catalog, source.doc);
+    for (const { offset, written, slug } of former) {
+      const name = this.catalog.perks[slug]?.names.en ?? slug;
+      this.#report('info', 'former_name', source, source.positionAt(offset), `"${written}" is now "${name}" (${slug}).`, [], entryOnly(slug));
+    }
+    for (const { offset, written, slug } of repeated) {
       if (!this.#diagnostics.canEmitError(file)) {
         this.#diagnostics.recordOmittedErrors(file, 1, true);
         break;
@@ -1059,6 +1131,14 @@ class WorkspaceParser {
       if (raw.blacklist != null && raw.whitelist != null) {
         this.#report('error', 'conflicting_rule', source, source.locateKey(path, 'whitelist'), `${formatPath(path)} has both a blacklist and a whitelist. Each scope answers with one list: keep only one.`);
       }
+      this.#checkRepeats(
+        source,
+        block.blacklist.map(({ slug }) => slug),
+        (index) => {
+          const entryPath = [...path, 'blacklist', index];
+          return typeof this.#rawAt(source, entryPath) === 'object' ? [...entryPath, 'slug'] : entryPath;
+        },
+      );
       if (raw.except != null && raw.whitelist == null) {
         this.#report('error', 'invalid_exception', source, source.locateKey(path, 'except'), `"except" in ${formatPath(path)} records exceptions to a whitelist. To exempt a blacklisted entry, write the exception on that entry: { slug: ..., except: [{ killer: ... }] }.`);
       }
@@ -1068,8 +1148,9 @@ class WorkspaceParser {
         if (this.#checkReference(source, entryPath, category, entry.slug, owner)) return;
         if (this.#checkTargets(scope, entry.except, [...entryPath, 'except'])) return;
       }
-      if (this.#checkReferences(source, [...path, 'whitelist'], category, block.whitelist, owner)) return;
-      if (raw.whitelist != null && block.whitelist.length === 0) {
+      if (this.#checkReferences(source, [...path, 'whitelist'], category, block.whitelist, owner, listedSlugPositions(block))) return;
+      this.#checkAllowances(source, path, block);
+      if (raw.whitelist != null && block.whitelist.length === 0 && !block.whitelistRarities) {
         this.#warn(source, [...path, 'whitelist'], 'empty_whitelist', `The ${formatPath(path)} whitelist is empty, so it prohibits every entry of this category. Confirm that this is intended.`);
       }
       for (let index = 0; index < block.whitelistExceptions.length; index++) {
@@ -1188,6 +1269,7 @@ class WorkspaceParser {
       if (
         block.list === 'whitelist' &&
         !block.whitelist.includes(slug) &&
+        admittingRarity(this.catalog, category, slug, block.whitelistRarities) < 0 &&
         !block.whitelistExceptions.some((exception) => exception.slug === slug)
       ) {
         return true;
@@ -1350,6 +1432,40 @@ class WorkspaceParser {
     }
   }
 
+  /** Checks the rarities a whitelist lets through. An entry that also has its rarity listed is no mistake. */
+  #checkAllowances(source: YamlSource, path: YamlPath, block: RuleBlock): void {
+    const allowances = block.whitelistRarities ?? [];
+    allowances.forEach(({ rarity, itemType, index: position }, index) => {
+      const at = source.locate([...path, 'whitelist', position]);
+      const earlier = allowances.slice(0, index).find((other) => other.rarity === rarity && (other.itemType === undefined || other.itemType === itemType));
+      if (earlier) {
+        this.#report('warning', 'duplicate_entry', source, at, `Rarity ${rarity}${itemType ? ` for ${itemType}` : ''} is already in this list. Remove one of them.`);
+      }
+      if (block.banRarities.some((ban) => ban.rarity === rarity && ban.except.length === 0)) {
+        this.#report('error', 'conflicting_rule', source, at, `${formatPath(path)} both allows and bans rarity ${rarity}. Keep only one: "whitelist" or "ban_rarities".`);
+      }
+    });
+  }
+
+  /** Warns about entries that name what an earlier one of the same list does: only the first counts. */
+  #checkRepeats(source: YamlSource, slugs: readonly string[], pathOf: (index: number) => YamlPath): void {
+    const first = new Map<string, number>();
+    slugs.forEach((slug, index) => {
+      const earlier = first.get(slug);
+      if (earlier === undefined) {
+        first.set(slug, index);
+        return;
+      }
+      if (!this.#diagnostics.canEmitWarning(source.file)) {
+        this.#diagnostics.recordOmittedWarnings(source.file, 1);
+        return;
+      }
+      const [was, now] = [earlier, index].map((at) => source.writtenAt(pathOf(at)) ?? slug);
+      const what = was === now ? `"${now}" is already in this list` : `"${now}" and "${was}" in this list are the same entry (${slug})`;
+      this.#report('warning', 'duplicate_entry', source, source.locate(pathOf(index)), `${what}. Remove one of them.`, [], entryOnly(slug));
+    });
+  }
+
   /** Returns `true` when the file's error cap was exceeded and remaining checks should stop. */
   #checkReferences(
     source: YamlSource,
@@ -1357,10 +1473,14 @@ class WorkspaceParser {
     kind: EntityKind,
     slugs: readonly string[] | undefined,
     owner?: EntityScope,
+    /** Where the entries are in the list, if it holds others as well. */
+    positions?: readonly number[],
   ): boolean {
     if (!slugs) return false;
+    const pathOf = (index: number) => [...path, positions?.[index] ?? index];
+    this.#checkRepeats(source, slugs, pathOf);
     for (let index = 0; index < slugs.length; index++) {
-      if (this.#checkReference(source, [...path, index], kind, slugs[index]!, owner)) return true;
+      if (this.#checkReference(source, pathOf(index), kind, slugs[index]!, owner)) return true;
     }
     return false;
   }
@@ -1409,6 +1529,9 @@ class WorkspaceParser {
     return false;
   }
 }
+
+/** A note on how an entry is written, which concerns no killer in particular. */
+const entryOnly = (slug: string): DiagnosticSubject => ({ killers: [], entities: [slug] });
 
 /** What a reference names, for diagnostics about it. */
 const subjectOf = (kind: EntityKind, slug: string): DiagnosticSubject =>

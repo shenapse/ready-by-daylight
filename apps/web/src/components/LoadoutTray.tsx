@@ -6,9 +6,8 @@ import {
   getSlotViolations,
   localizeViolation,
   matchesSlotRef,
-  rarityBorderClass,
 } from '../lib/buildState';
-import { getPlayerRef, getSlotContent, listLoadoutSlots } from '../lib/loadout';
+import { getPlayerRef, getSlotContent, getSlotKey, listLoadoutSlots } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
 
 export interface LoadoutTrayProps {
@@ -19,6 +18,8 @@ export interface LoadoutTrayProps {
   gameLocale: string;
   onActivate: (slotRef: BuildSlotRef) => void;
   onUnequip: (slotRef: BuildSlotRef) => void;
+  /** One row of the slots like the active one, only to choose among them. */
+  isCompact?: boolean;
 }
 
 /** A player's loadout as compact slots, shown above the picker list. */
@@ -29,21 +30,37 @@ export function LoadoutTray({
   gameLocale,
   onActivate,
   onUnequip,
+  isCompact = false,
 }: LoadoutTrayProps): React.JSX.Element {
   const { t } = useI18n();
+  const slots = listLoadoutSlots(getPlayerRef(activeSlot)).filter(
+    (slot) => !isCompact || slot.slotType === activeSlot.slotType,
+  );
 
   return (
-    <div role="group" aria-label={t('crafter.picker.tray')} className="picker-tray">
-      {listLoadoutSlots(getPlayerRef(activeSlot)).map((slotRef) => {
+    <div
+      role="group"
+      aria-label={t('crafter.picker.tray')}
+      className="picker-tray"
+      style={
+        isCompact ? { gridTemplateColumns: `repeat(${slots.length}, minmax(0, 1fr))` } : undefined
+      }
+    >
+      {slots.map((slotRef) => {
         const content = getSlotContent(build, slotRef, gameLocale);
         const slotViolations = getSlotViolations(violations, slotRef);
         const violationText = slotViolations.map((v) => localizeViolation(t, v)).join('\n');
         const isActive = matchesSlotRef(slotRef, activeSlot);
         const label = getSlotLabel(t, slotRef);
         return (
-          <div key={`${slotRef.slotType}-${slotRef.slotIndex ?? 0}`} className="relative flex h-[2.875rem] min-w-0 sm:h-[3.25rem] short:h-[2.875rem]">
+          <div
+            key={`${slotRef.slotType}-${slotRef.slotIndex ?? 0}`}
+            data-slot={getSlotKey(slotRef)}
+            className="relative flex h-[2.875rem] min-w-0 sm:h-[3.25rem] short:h-[2.875rem]"
+          >
             <button
               type="button"
+              data-tray-slot=""
               aria-current={isActive ? 'true' : undefined}
               onClick={() => onActivate(slotRef)}
               title={violationText || content?.name || label}
@@ -51,9 +68,9 @@ export function LoadoutTray({
                 slotViolations.length > 0
                   ? 'border-rose-500/85 bg-rose-950/40'
                   : content
-                    ? `${rarityBorderClass(content.rarity)} bg-[#141a2b] hover:bg-[#192136]`
+                    ? 'border-slate-700/80 bg-[#141a2b] hover:bg-[#192136]'
                     : 'border-dashed border-slate-700 bg-[#0c101b] hover:bg-[#121828]'
-              } ${content ? 'sm:pr-7' : ''} ${isActive ? 'ring-2 ring-white' : ''}`}
+              } ${content && !isCompact ? 'sm:pr-7' : ''} ${isActive ? 'ring-2 ring-white' : ''}`}
             >
               <span className={`relative shrink-0 ${content ? '' : 'max-sm:hidden'}`}>
                 {content ? (
@@ -93,7 +110,7 @@ export function LoadoutTray({
                 {violationText && <span className="sr-only">{violationText}</span>}
               </span>
             </button>
-            {content && (
+            {content && !isCompact && (
               <button
                 type="button"
                 onClick={(e) => {

@@ -23,6 +23,7 @@ import {
   getGitHubRun,
   getGitHubSync,
   githubConnectUrl,
+  isStaleSettings,
   listGitHubRuns,
   prepareGitHubSource,
   publishLatestRelease,
@@ -34,9 +35,12 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import { type GitHubModes, linkBase, loadModesDraft, loadSourceDraft, modesTarget, sourceTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
+import { currentGitHubSource, type GitHubSource, isSourceGone, sourcePayload, sourceRepository } from '../lib/githubSource';
 import { canContinueAutoPublish, sourceConfirmation } from '../lib/projects';
 import type {
   AutoPublishDecision,
+  GitHubApprovalReason,
   GitHubAutoPublish,
   GitHubCandidateResponse,
   GitHubLink,
@@ -52,6 +56,7 @@ import { useAction } from '../lib/useAction';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
 import { EligibilityReasons } from './DiscordEligibilityPanel';
+import { GitHubAccessBar, GitHubSourceFields } from './GitHubSourceFields';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
 import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel } from './ui';
@@ -133,17 +138,21 @@ export function ProjectGitHubPanel({
   const [status, setStatus] = useState<GitHubSyncStatus | null>(null);
   const [changingSource, setChangingSource] = useState(false);
   const managed = project.management === 'github';
+  const userId = auth.user?.id ?? '';
   const eligibility = auth.eligibility?.personalGithub;
   const blocked = project.owner.kind === 'personal' && eligibility && !eligibility.eligible ? eligibility : null;
   const allowed = canAuthor && !blocked;
 
   const load = useCallback(async () => {
     try {
-      setStatus(await getGitHubSync(project.id));
+      const next = await getGitHubSync(project.id);
+      setStatus(next);
+      // The form for another source was open, for example before an authorization.
+      if (next.link && loadSourceDraft(userId, project.id, next)) setChangingSource(true);
     } catch (err) {
       showToast(errorMessage(err, t('organizer.github.loadFailed')), 'error');
     }
-  }, [project.id, project.managementEpoch, showToast, errorMessage, t]);
+  }, [userId, project.id, project.managementEpoch, showToast, errorMessage, t]);
 
   useEffect(() => {
     void load();
@@ -173,8 +182,18 @@ export function ProjectGitHubPanel({
         await action();
         await Promise.all([load(), onReload()]);
       },
-      { success },
+      {
+        success,
+        onError: (error) => {
+          if (isStaleSettings(error)) void load();
+        },
+      },
     );
+
+  const closeSource = () => {
+    storeFormDraft(userId, sourceTarget(project.id), null);
+    setChangingSource(false);
+  };
 
   if (!status) return <Loading label={t('common.loading')} />;
   const { link, canManage } = status;
@@ -200,6 +219,7 @@ export function ProjectGitHubPanel({
           <LinkCard
             key={`${link.id}:${link.updatedAt}`}
             link={link}
+            userId={userId}
             projectId={project.id}
             canManage={canManage}
             allowed={allowed}
@@ -208,18 +228,19 @@ export function ProjectGitHubPanel({
             busy={busy}
             act={act}
             changingSource={changingSource}
-            onChangeSource={() => setChangingSource((open) => !open)}
+            onChangeSource={() => (changingSource ? closeSource() : setChangingSource(true))}
           />
         )}
       </Panel>
 
       {showConnect && (
         <ConnectSection
+          userId={userId}
           status={status}
           project={project}
           allowed={allowed}
           onConfirmed={(next) => {
-            setChangingSource(false);
+            closeSource();
             onProject(next);
           }}
           onStale={async () => {
@@ -399,12 +420,14 @@ export function AutoPublishStep({
  * automatically, a further step asks about that before anything is sent.
  */
 function ConnectSection({
+  userId,
   status,
   project,
   allowed,
   onConfirmed,
   onStale,
 }: {
+  userId: string;
   status: GitHubSyncStatus;
   project: ProjectDetail;
   allowed: boolean;
@@ -416,22 +439,28 @@ function ConnectSection({
   const { busy, run } = useAction();
   const { link, grant } = status;
   const repositories = grant?.repositories ?? [];
-  const keyOf = (repo: { installationId: number; repositoryId: number }) => `${repo.installationId}:${repo.repositoryId}`;
-  const initial = repositories.find((repo) => link && keyOf(repo) === keyOf(link)) ?? repositories[0];
-  const [repoKey, setRepoKey] = useState(initial ? keyOf(initial) : '');
-  const [branch, setBranch] = useState(link?.branch ?? initial?.defaultBranch ?? 'main');
-  const [directory, setDirectory] = useState(link?.directory ?? '');
-  const [modes, setModes] = useState<{ syncMode: GitHubSyncMode; publishMode: GitHubPublishMode }>({
+  const [restored] = useState(() => loadSourceDraft(userId, project.id, status));
+  const [chosenSource, setSource] = useState<GitHubSource | null>(restored?.source ?? null);
+  const source = currentGitHubSource(repositories, chosenSource, link);
+  const [chosenModes, setModes] = useState<GitHubModes | null>(restored?.modes ?? null);
+  const modes: GitHubModes = chosenModes ?? {
     syncMode: link?.syncMode ?? 'push',
     // Never taken over from the current link: `AutoPublishStep` asks about that.
     publishMode: 'manual',
-  });
+  };
+  const hasInput = chosenSource !== null || chosenModes !== null;
+  // With a link, this form was opened on purpose and stays open. The checked version is read again instead.
+  useKeptInput(
+    userId,
+    sourceTarget(project.id),
+    hasInput || link ? { base: linkBase(link), source: chosenSource, modes: chosenModes } : null,
+  );
   const [askingAutoPublish, setAskingAutoPublish] = useState(false);
   const [decision, setDecision] = useState<AutoPublishDecision | null>(null);
   const [prepared, setPrepared] = useState<GitHubCandidateResponse | null>(null);
   const [errors, setErrors] = useState<GitHubCandidateResponse['diagnostics']>([]);
   const [confirmed, setConfirmed] = useState(false);
-  const repository = repositories.find((repo) => keyOf(repo) === repoKey) ?? initial;
+  const repository = sourceRepository(repositories, source);
   const switching = project.management === 'rbd';
 
   const reset = () => {
@@ -449,14 +478,7 @@ function ConnectSection({
     void run(
       'prepare',
       async () =>
-        setPrepared(
-          await prepareGitHubSource(project.id, {
-            installationId: repository.installationId,
-            repositoryId: repository.repositoryId,
-            branch: branch.trim(),
-            directory: directory.trim(),
-          }),
-        ),
+        setPrepared(await prepareGitHubSource(project.id, sourcePayload(repository, source))),
       {
         onError: (error) => {
           if (error instanceof ApiClientError) setErrors(error.details?.diagnostics ?? []);
@@ -489,82 +511,35 @@ function ConnectSection({
       icon={ExternalLink}
       description={t('organizer.github.permissionsNote')}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        {allowed ? (
-          <a href={githubConnectUrl(project.id)} className={buttonClass('info')}>
-            <ExternalLink className="h-3.5 w-3.5" />
-            {t(grant ? 'organizer.github.reauthorize' : 'organizer.github.authorize')}
-          </a>
-        ) : (
-          <Button tone="info" icon={ExternalLink} disabled>
-            {t('organizer.github.authorize')}
+      <GitHubAccessBar access={status} allowed={allowed} connectUrl={(install) => githubConnectUrl(project.id, install)} />
+
+      {restored && hasInput && (
+        <Notice>
+          <p>{t('common.unsaved.restored')}</p>
+          <Button
+            disabled={busy !== null}
+            onClick={() => {
+              setSource(null);
+              setModes(null);
+              reset();
+            }}
+          >
+            {t('common.unsaved.discard')}
           </Button>
-        )}
-        {status.canInstall && allowed && (
-          <a href={githubConnectUrl(project.id, true)} className={buttonClass()}>
-            {t('organizer.github.install')}
-          </a>
-        )}
-        {grant && (
-          <span className="text-xs text-slate-400">
-            {t('organizer.github.grantInfo', {
-              login: grant.githubLogin,
-              count: grant.repositories.length,
-              time: new Date(grant.expiresAt).toLocaleTimeString(),
-            })}
-          </span>
-        )}
-      </div>
-      {grant && repositories.length === 0 && (
-        <p className="text-xs text-amber-200">{t('organizer.github.noRepositories')}</p>
+        </Notice>
       )}
 
       {repository && (
         <form onSubmit={prepare} className="grid gap-2.5 md:grid-cols-3">
-          <label className="space-y-1 text-xs text-slate-400">
-            <span>{t('organizer.github.field.repository')}</span>
-            <select
-              value={keyOf(repository)}
-              onChange={(e) => {
-                setRepoKey(e.target.value);
-                const next = repositories.find((repo) => keyOf(repo) === e.target.value);
-                if (next) setBranch(next.defaultBranch);
-                reset();
-              }}
-              className={inputClass}
-            >
-              {repositories.map((repo) => (
-                <option key={keyOf(repo)} value={keyOf(repo)}>
-                  {repo.fullName}
-                  {repo.private ? ` (${t('organizer.github.private')})` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs text-slate-400">
-            <span>{t('organizer.github.field.branch')}</span>
-            <input
-              required
-              value={branch}
-              onChange={(e) => {
-                setBranch(e.target.value);
-                reset();
-              }}
-              className={`font-mono ${inputClass}`}
-            />
-          </label>
-          <label className="space-y-1 text-xs text-slate-400">
-            <span>{t('organizer.github.field.directory')}</span>
-            <input
-              value={directory}
-              onChange={(e) => {
-                setDirectory(e.target.value);
-                reset();
-              }}
-              placeholder={t('organizer.github.field.directoryPlaceholder')}
-              className={`font-mono ${inputClass}`}
-            />
-          </label>
+          <GitHubSourceFields
+            repositories={repositories}
+            source={source}
+            isGone={isSourceGone(repositories, chosenSource)}
+            onChange={(next) => {
+              setSource(next);
+              reset();
+            }}
+          />
           <div className="md:col-span-3">
             <Button type="submit" tone="info" icon={RefreshCw} busy={busy === 'prepare'} disabled={busy !== null || !allowed}>
               {t('organizer.github.prepare')}
@@ -575,7 +550,7 @@ function ConnectSection({
 
       {errors.length > 0 && (
         <Notice tone="error" title={t('organizer.github.prepareInvalid')}>
-          <Diagnostics items={errors} />
+          <Diagnostics items={errors} locale={gameLocale} />
         </Notice>
       )}
 
@@ -666,6 +641,7 @@ function ConnectSection({
 
 function LinkCard({
   link,
+  userId,
   projectId,
   canManage,
   allowed,
@@ -677,6 +653,7 @@ function LinkCard({
   onChangeSource,
 }: {
   link: GitHubLink;
+  userId: string;
   projectId: string;
   canManage: boolean;
   allowed: boolean;
@@ -688,8 +665,11 @@ function LinkCard({
   onChangeSource: () => void;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const [modes, setModes] = useState({ syncMode: link.syncMode, publishMode: link.publishMode });
+  const saved: GitHubModes = { syncMode: link.syncMode, publishMode: link.publishMode };
+  // Saving needs an authorization, which leaves the site. This card also starts over with every change of the link.
+  const [modes, setModes] = useState(() => loadModesDraft(userId, projectId, { link, canAutoPublish }) ?? saved);
   const modesChanged = modes.syncMode !== link.syncMode || modes.publishMode !== link.publishMode;
+  useKeptInput(userId, modesTarget(projectId), modesChanged ? { base: linkBase(link), modes } : null);
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4 text-xs">
@@ -785,7 +765,7 @@ function LinkCard({
                 icon={Play}
                 busy={busy === 'resume'}
                 disabled={busy !== null || !allowed || !hasGrant}
-                onClick={() => act('resume', () => updateGitHubLink(projectId, { enabled: true }), t('organizer.github.resumedToast'))}
+                onClick={() => act('resume', () => updateGitHubLink(projectId, { enabled: true, expectedSettingsVersion: link.settingsVersion }), t('organizer.github.resumedToast'))}
               >
                 {t('organizer.github.resume')}
               </Button>
@@ -811,14 +791,22 @@ function LinkCard({
           <div className="space-y-2 border-t border-slate-800 pt-3">
             <ModeFields {...modes} canAutoPublish={canAutoPublish} onChange={setModes} />
             {modesChanged && (
-              <Button
-                tone="primary"
-                busy={busy === 'modes'}
-                disabled={busy !== null || !allowed || !hasGrant}
-                onClick={() => act('modes', () => updateGitHubLink(projectId, modes), t('organizer.github.saved'))}
-              >
-                {t('common.save')}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  tone="primary"
+                  busy={busy === 'modes'}
+                  disabled={busy !== null || !allowed || !hasGrant}
+                  onClick={() => act('modes', () => updateGitHubLink(projectId, { ...modes, expectedSettingsVersion: link.settingsVersion }), t('organizer.github.saved'))}
+                >
+                  {t('common.save')}
+                </Button>
+                <Button disabled={busy !== null} onClick={() => setModes(saved)}>
+                  {t('common.unsaved.discard')}
+                </Button>
+                <span role="status" className="text-xs text-amber-200">
+                  {t('workspace.visibility.unsaved')}
+                </span>
+              </div>
             )}
             {!hasGrant && allowed && (
               <p className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -913,6 +901,9 @@ function RunHistory({
             </span>
             <span className="text-xs text-slate-400">{new Date(run.createdAt).toLocaleString()}</span>
           </button>
+          {run.errorCode === 'content_unchanged' && (
+            <p className="mt-1 text-xs text-slate-400">{t('organizer.github.contentUnchanged')}</p>
+          )}
           {run.errorCode && run.status !== 'unchanged' && (
             <p className="mt-1 text-xs text-rose-300">
               <span className="font-mono">{run.errorCode}</span>
@@ -936,6 +927,28 @@ function RunHistory({
   );
 }
 
+/** Why a run waits. A renewed review may have no reason left: then only the approval itself is missing. */
+export function ApprovalNotice({ reasons }: { reasons: readonly GitHubApprovalReason[] }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-100">
+      <p className="flex items-center gap-1 font-bold">
+        <AlertTriangle className="h-3.5 w-3.5" />
+        {t('organizer.github.awaitingTitle')}
+      </p>
+      {reasons.length === 0 ? (
+        <p>{t('organizer.github.reason.none')}</p>
+      ) : (
+        <ul className="list-disc pl-5">
+          {reasons.map((reason) => (
+            <li key={reason}>{t(`organizer.github.reason.${reason}`)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function RunDetail({
   projectId,
   runId,
@@ -951,7 +964,6 @@ function RunDetail({
   const { showToast, gameLocale } = useApp();
   const errorMessage = useErrorMessage();
   const [detail, setDetail] = useState<GitHubSyncRunDetail | null>(null);
-  const [overrideHotfix, setOverrideHotfix] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const review = detail?.review ?? null;
   const { acknowledged, setAcknowledged, acknowledgement, ready } = useReviewAcknowledgement(review);
@@ -970,14 +982,12 @@ function RunDetail({
 
   if (!detail) return <Loader2 className="mt-2 h-4 w-4 animate-spin text-slate-500" />;
   const waiting = detail.status === 'awaiting_approval';
-  const hotfixConflict = detail.approvalReasons.includes('hotfix_conflict');
 
   const approve = async () => {
     setDeciding(true);
     try {
       const result = await approveGitHubRun(projectId, runId, {
         acknowledgeNewlyAllowed: acknowledgement,
-        overrideHotfix: hotfixConflict ? overrideHotfix : undefined,
       });
       showToast(t('organizer.github.approved', { version: result.version.versionTag }), 'success');
       await onDecided();
@@ -1013,19 +1023,9 @@ function RunDetail({
   return (
     <div className="mt-2 space-y-3 border-t border-slate-800 pt-3">
       {waiting && (
-        <div className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-100">
-          <p className="flex items-center gap-1 font-bold">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            {t('organizer.github.awaitingTitle')}
-          </p>
-          <ul className="list-disc pl-5">
-            {detail.approvalReasons.map((reason) => (
-              <li key={reason}>{t(`organizer.github.reason.${reason}`)}</li>
-            ))}
-          </ul>
-        </div>
+        <ApprovalNotice reasons={detail.approvalReasons} />
       )}
-      <Diagnostics items={detail.diagnostics} />
+      <Diagnostics items={detail.diagnostics} locale={gameLocale} />
       {review && (
         <PublicationReviewPanel
           review={review}
@@ -1037,16 +1037,10 @@ function RunDetail({
       {detail.diff && <RulesetDiffView diff={detail.diff} locale={gameLocale} />}
       {waiting && canManage && (
         <div className="space-y-2">
-          {hotfixConflict && (
-            <label className="flex items-start gap-2 text-xs text-amber-100">
-              <input type="checkbox" checked={overrideHotfix} onChange={(e) => setOverrideHotfix(e.target.checked)} />
-              <span>{t('organizer.github.overrideHotfix')}</span>
-            </label>
-          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={deciding || !ready || (hotfixConflict && !overrideHotfix)}
+              disabled={deciding || !ready}
               onClick={() => void approve()}
               className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
             >

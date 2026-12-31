@@ -11,7 +11,9 @@ import { DeleteGroup, GroupForm, GroupMembers, NewGroupPanel } from './edit/Grou
 import { NotesEditor } from './edit/NotesEditor';
 import { isRuleView, ScopeRulesEditor } from './edit/RuleEditor';
 import { AuthoredRules } from './AuthoredRules';
-import { GroupChip, GroupChips, KillerChips, useRestrictionLabel } from './parts';
+import { GROUP_RESULTS, GroupEffectPanel, type GroupResult } from './GroupEffectPanel';
+import { useKept } from './memory';
+import { GroupChip, GroupChips, KillerChips, Segmented, useRestrictionLabel } from './parts';
 import { SectionNav, UnsavedCount } from './SectionNav';
 
 /** Each group: what it sets, what other rules make of it, and whom it covers. */
@@ -81,11 +83,18 @@ export function GroupsTab(): React.JSX.Element {
   );
 }
 
+/** How to read the rules of a group while nothing is edited: as its file says, or what they result in. */
+const GROUP_VIEWS = ['written', ...GROUP_RESULTS] as const;
+type GroupViewMode = (typeof GROUP_VIEWS)[number];
+
 function GroupView({ slug }: { slug: string }): React.JSX.Element {
   const { t } = useI18n();
   const { ruleset, search, groupName, gameLocale, go, editing } = usePreview();
   const detail = useMemo(() => groupDetail(ruleset, slug), [ruleset, slug]);
   const { group, exclusive } = detail;
+  // Kept while the author moves between groups, to compare them in the same view.
+  const [view, setView] = useKept<GroupViewMode>('groups:view', 'written');
+  const [result, setResult] = useKept<GroupResult>('groups:result', 'changes');
   const notes = resolveLocalizedText(group.notes, gameLocale);
   const heading = {
     title: groupName(slug),
@@ -102,9 +111,19 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
         <Panel {...heading} description={notes || undefined}>
           <GroupFacts detail={detail} />
         </Panel>
-        <Panel title={t('studio.groups.rules')} description={rulesNote}>
-          <AuthoredRules rules={group} />
-        </Panel>
+        <Segmented
+          label={t('studio.groups.view')}
+          value={view}
+          onChange={setView}
+          options={GROUP_VIEWS.map((value) => ({ value, label: t(`studio.groups.view.${value}`) }))}
+        />
+        {view === 'written' ? (
+          <Panel title={t('studio.groups.rules')} description={rulesNote}>
+            <AuthoredRules rules={group} />
+          </Panel>
+        ) : (
+          <GroupEffectPanel slug={slug} result={view} onResultChange={setView} />
+        )}
         <GroupExceptions detail={detail} />
       </div>
     );
@@ -112,7 +131,7 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
   const section = search.groupSection ?? 'basics';
   return (
     <div className="space-y-4">
-      <Panel {...heading} description={rulesNote} />
+      <Panel {...heading} description={section === 'result' ? t('studio.groups.resultNote') : rulesNote} />
       <SectionNav
         place={{ kind: 'group', groupSlug: slug }}
         sections={GROUP_SECTIONS}
@@ -145,6 +164,17 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
         )}
         {(isRuleView(section) || section === 'limits') && <ScopeRulesEditor scope={{ kind: 'group', groupSlug: slug }} section={section} />}
         {section === 'exceptions' && <GroupExceptions detail={detail} />}
+        {section === 'result' && (
+          <>
+            <Segmented
+              label={t('studio.groups.view')}
+              value={result}
+              onChange={setResult}
+              options={GROUP_RESULTS.map((value) => ({ value, label: t(`studio.groups.view.${value}`) }))}
+            />
+            <GroupEffectPanel slug={slug} result={result} onResultChange={setResult} />
+          </>
+        )}
       </div>
     </div>
   );

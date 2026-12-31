@@ -1,8 +1,12 @@
 // @ts-check
+import { fileURLToPath } from 'node:url';
 import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
+import { versionedIcon } from '../../scripts/icon-version.ts';
 import { BASE, LOCALES, SIDEBAR, TITLE } from './site.config.ts';
+
+const publicDir = (/** @type {string} */ app) => fileURLToPath(new URL(`../${app}/public`, import.meta.url));
 
 const isRootRelative = (/** @type {unknown} */ url) => typeof url === 'string' && /^\/(?!\/)/.test(url);
 
@@ -47,10 +51,19 @@ export default defineConfig({
       sidebar: ['index', ...SIDEBAR],
       customCss: ['./src/styles/theme.css'],
       components: {
+        Header: './src/components/Header.astro',
         ThemeProvider: './src/components/ThemeProvider.astro',
+        SiteTitle: './src/components/SiteTitle.astro',
         SocialIcons: './src/components/SocialIcons.astro',
       },
-      favicon: '/favicon.svg',
+      favicon: versionedIcon(publicDir('docs'), 'favicon.svg'),
+      // Phones may not take an SVG icon. The app's own icon is at the root of the same site.
+      head: [
+        {
+          tag: 'link',
+          attrs: { rel: 'apple-touch-icon', href: versionedIcon(publicDir('web'), 'apple-touch-icon.png') },
+        },
+      ],
       social: [
         { icon: 'discord', label: 'Discord', href: 'https://discord.gg/C6WepHbntZ' },
         { icon: 'github', label: 'GitHub', href: 'https://github.com/shenapse/ready-by-daylight' },

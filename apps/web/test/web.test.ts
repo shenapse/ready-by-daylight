@@ -20,9 +20,11 @@ import {
   getSlotViolations,
   localizeViolation,
   normalizeBuild,
+  normalizeRoster,
   replaceDefaultKiller,
   switchBuildMode,
   uint8ArrayToBase64,
+  updateRoster,
 } from '../src/lib/buildState.js';
 import { getRuleKillerSlug } from '../src/lib/loadout.js';
 
@@ -40,7 +42,7 @@ describe('@rbd/web i18n helpers', () => {
         current: 'v1.0.0',
         latest: 'v1.2.0',
       }),
-    ).toBe('v1.0.0 に固定中 — 最新バージョン v1.2.0 が公開されています。');
+    ).toBe('v1.0.0 に固定中 — 最新版 v1.2.0 が公開されています。');
   });
 
   it('falls back gracefully for unknown locales or keys', () => {
@@ -98,12 +100,11 @@ describe('@rbd/web build state helpers', () => {
     soloKiller.killer.killerSlug = 'the_nurse';
     soloKiller.killer.perks[0] = 'corrupt_intervention';
 
-    const squad = switchBuildMode(soloKiller, 'full_squad');
-    expect(squad.mode).toBe('full_squad');
-    if (squad.mode !== 'full_squad') throw new Error('expected full_squad');
-    expect(squad.killer.killerSlug).toBe('the_nurse');
-    expect(squad.killer.perks[0]).toBe('corrupt_intervention');
+    const squad = switchBuildMode(soloKiller, 'survivor_squad');
+    if (squad.mode !== 'survivor_squad') throw new Error('expected survivor_squad');
+    expect(squad.againstKillerSlug).toBe('the_nurse');
     expect(squad.survivors).toHaveLength(4);
+    expect(switchBuildMode(squad, 'solo_killer', updateRoster(normalizeRoster(null), soloKiller))).toEqual(soloKiller);
 
     squad.survivors[0]!.perks[0] = 'dead_hard';
     const soloSurvivor = switchBuildMode(squad, 'solo_survivor');
@@ -135,8 +136,8 @@ describe('@rbd/web build state helpers', () => {
 
     const catalog = getCatalog();
     // Starter workspace bans ultra_rare power add-ons and caps perk repetition to 1
-    const squad = createInitialBuild('full_squad');
-    if (squad.mode !== 'full_squad') throw new Error('expected full_squad');
+    const squad = createInitialBuild('survivor_squad');
+    if (squad.mode !== 'survivor_squad') throw new Error('expected survivor_squad');
     squad.survivors[0]!.perks[0] = 'dead_hard';
     squad.survivors[1]!.perks[0] = 'dead_hard';
 
@@ -180,9 +181,7 @@ describe('@rbd/web build state helpers', () => {
   });
 
   it('names the rules behind a violation without exposing files or comments', () => {
-    const build = createInitialBuild('full_squad');
-    if (build.mode !== 'full_squad') throw new Error('expected full_squad');
-    build.killer.killerSlug = 'the_nurse';
+    const build = createInitialBuild('solo_killer', 'the_nurse');
     const demo = getDemoRuleset();
     const ruleset = {
       ...demo,
@@ -237,6 +236,35 @@ describe('@rbd/web build state helpers', () => {
       getEntityRuleStatus(ruleset, 'killer_power_addons', addon.slug, killerSlug).status;
     expect(status(addon.killerSlug)).toBe('banned');
     expect(status(null)).toBe('allowed');
+  });
+
+  it('bans items whose type has a limit of 0, even when the item rules allow them', () => {
+    const demo = getDemoRuleset();
+    const items = Object.values(getCatalog().items);
+    const slugs = items.map(({ slug }) => slug);
+    const killer = demo.killers.the_demogorgon!;
+    const ruleset = {
+      ...demo,
+      killers: {
+        ...demo.killers,
+        the_demogorgon: {
+          ...killer,
+          rules: { ...killer.rules, survivor_items: { allowed: slugs, banned: [], outOfPool: [] } },
+          teamConstraints: {
+            ...killer.teamConstraints,
+            itemTypeCaps: { med_kit: 0, toolbox: 1 },
+            provenance: { 'item_type_caps.med_kit': { layer: 'group' as const, file: 'groups/tier-4.yaml' } },
+          },
+        },
+      },
+    };
+    const status = (slug: string) => getEntityRuleStatus(ruleset, 'survivor_items', slug, 'the_demogorgon');
+    expect(status('ranger_med_kit')).toEqual({
+      status: 'banned',
+      provenance: { status: 'banned', layer: 'group', file: 'groups/tier-4.yaml' },
+    });
+    expect(status('commodious_toolbox').status).toBe('allowed');
+    expect(status('sport_flashlight').status).toBe('allowed');
   });
 
   it('builds balancing context metadata for Build Sheet PNG export', () => {
@@ -348,5 +376,26 @@ describe('@rbd/web static security headers', () => {
     ]) {
       expect(csp).toContain(directive);
     }
+  });
+
+  it('lets other sites frame the gallery embed, and nothing else', () => {
+    const content = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+    const rules = Object.fromEntries(
+      content
+        .split(/^(?=\/)/m)
+        .slice(1)
+        .map((rule) => [rule.split('\n')[0], rule]),
+    );
+    const framed = Object.keys(rules).filter((path) => /frame-ancestors (?!'none')/.test(rules[path]!));
+    expect(framed).toEqual(['/embed/gallery/*']);
+    const embed = rules['/embed/gallery/*']!;
+    // Two policies would both apply, and the site's own one forbids every frame.
+    expect(embed).toMatch(/ {2}! Content-Security-Policy\n {2}Content-Security-Policy: /);
+    expect(embed).toContain("script-src 'self';");
+    // Still not indexed: the rule of `/*` stays.
+    expect(embed).not.toContain('X-Robots-Tag');
+    expect(rules['/gallery/*']).toContain('Referrer-Policy: no-referrer');
+    // Cloudflare ignores longer lines.
+    for (const line of content.split('\n')) expect(line.length).toBeLessThan(2000);
   });
 });

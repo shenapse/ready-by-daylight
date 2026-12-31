@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import {
   type BalancingFileMap,
-  type HotfixOverlay,
   importLegacyBbdJson,
   packBundleZip,
   unpackBundleZip,
+  DEFAULT_VISIBILITY,
   type VisibilityPolicy,
 } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
@@ -43,12 +43,18 @@ import {
   useDiscordRedirectNotice,
 } from '../components/DiscordEligibilityPanel';
 import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
-import { hotfixBansAnything, HotfixPicker, HotfixResolutionChoice } from '../components/Hotfix';
+import { HotfixManager, type HotfixRequest } from '../components/Hotfix';
+import { LoginPrompt } from '../components/LoginPrompt';
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
+import { PublicationSettings, RulesetModerationNotice } from '../components/PublicationSettings';
+import { SettingsChangedNotice } from '../components/SettingsChangedNotice';
+import { DumpLinks } from '../components/DumpLinks';
 import { TemporaryEventsPanel } from '../components/TemporaryEventsPanel';
-import { buttonClass, Loading, Panel, SELECTED_TAB } from '../components/ui';
+import { ShareLinkButton } from '../components/ShareLinkButton';
+import { EMPTY_HOTFIX_EDITS, hasHotfixEdits, type HotfixEdits } from '../lib/hotfixDraft';
+import { buttonClass, inputClass, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { ProjectListItem } from './WorkspacePage';
 import { useI18n } from '../i18n';
 import {
@@ -59,7 +65,8 @@ import {
   devLogin,
   getMyOrgRequests,
   getOrgDetails,
-  hotfixToResolve,
+  getRulesetHotfix,
+  isStaleSettings,
   listProjects,
   listRulesetVersions,
   orgDumpUrl,
@@ -76,37 +83,41 @@ import { downloadBlob } from '../lib/buildState';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
+import {
+  clearOrganizerReturn,
+  EMPTY_ORG_REQUEST,
+  type OrganizerReturn,
+  type OrgRequestForm,
+  storeOrganizerReturn,
+  takeOrganizerReturn,
+} from '../lib/organizerReturn';
+import { findSettingsRuleset, fromLocalInput, toLocalInput } from '../lib/rulesetSettings';
+import { useSignOut } from '../lib/signOut';
+import { usePageParams } from '../lib/usePageParams';
+import { useSettingsEdit } from '../lib/useSettingsEdit';
+import { useUnsavedInput } from '../lib/useUnsavedInput';
 import type {
-  HotfixResolution,
+  HotfixManagement,
   OrgDetailsResponse,
   OrgRequestItem,
   OrgVersionItem,
   PreviewBundleResponse,
   ProjectListResponse,
-  RulesetLifecycleMode,
 } from '../lib/types';
 
-function toDateTimeLocalValue(timestamp: number | null | undefined): string {
-  if (!timestamp) return '';
-  const d = new Date(timestamp);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function fromDateTimeLocalValue(value: string): number | null {
-  if (!value.trim()) return null;
-  const ms = new Date(value).getTime();
-  return Number.isFinite(ms) ? ms : null;
-}
-
-type OrgTab = 'projects' | 'publish' | 'hotfix' | 'visibility' | 'collaborators';
+const ORG_TABS = ['projects', 'publish', 'hotfix', 'visibility', 'collaborators'] as const;
+type OrgTab = (typeof ORG_TABS)[number];
 
 export function OrganizerPage(): React.JSX.Element {
   const { t, locale } = useI18n();
-  const { gameLocale, auth, refreshAuth, signOut, refreshPublicRulesets, refreshHumanStatus, showToast } =
+  const { gameLocale, auth, refreshAuth, refreshPublicRulesets, refreshHumanStatus, showToast } =
     useApp();
+  const { signOut, busy: signingOut } = useSignOut();
   const errorMessage = useErrorMessage();
+  // Read before the notice below takes it out of the URL.
+  const [discordResult] = useState(() =>
+    typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('discord'),
+  );
   useDiscordRedirectNotice();
 
   // Read optional ?invite=... from URL
@@ -121,24 +132,25 @@ export function OrganizerPage(): React.JSX.Element {
   const [acceptingInvite, setAcceptingInvite] = useState(false);
 
   // Selected view: '__events__', an orgSlug, or '__register__'
-  const [selectedView, setSelectedView] = useState<string>('__events__');
+  const [params, setParams] = usePageParams();
+  const isView = (view: unknown): view is string =>
+    view === '__register__' || auth.memberships.some(({ orgSlug }) => orgSlug === view);
+  const selectedView = isView(params.view) ? params.view : '__events__';
+  const setSelectedView = useCallback(
+    // Another organization has other rulesets.
+    (view: string) => setParams({ view: view === '__events__' ? undefined : view, ruleset: undefined }),
+    [setParams],
+  );
   const [orgDetails, setOrgDetails] = useState<OrgDetailsResponse | null>(null);
   const [orgLoading, setOrgLoading] = useState(false);
-  const [orgTab, setOrgTab] = useState<OrgTab>('projects');
+  const orgTab = ORG_TABS.find((tab) => tab === params.tab) ?? 'projects';
+  const setOrgTab = (tab: OrgTab) => setParams({ tab });
 
   // My org requests
   const [myRequests, setMyRequests] = useState<OrgRequestItem[]>([]);
-  const [reqForm, setReqForm] = useState({
-    proposedSlug: '',
-    proposedName: '',
-    contactUrl: '',
-    description: '',
-    activityEvidence: '',
-    representativeMethod: 'discord_guild' as 'discord_guild' | 'manual',
-    verificationId: '',
-    manualEvidence: '',
-    applicantNotes: '',
-  });
+  const [reqForm, setReqForm] = useState<OrgRequestForm>(EMPTY_ORG_REQUEST);
+  // What was typed for a Discord check that left this page.
+  const [returned, setReturned] = useState<OrganizerReturn | null>(null);
   const [submittingReq, setSubmittingReq] = useState(false);
 
   // Publish state
@@ -149,8 +161,6 @@ export function OrganizerPage(): React.JSX.Element {
   const [stagedFileName, setStagedFileName] = useState('');
   const [localUnpackError, setLocalUnpackError] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<PreviewBundleResponse | null>(null);
-  /** What becomes of the live hotfix; there is no default. */
-  const [hotfixResolution, setHotfixResolution] = useState<HotfixResolution | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
@@ -164,24 +174,28 @@ export function OrganizerPage(): React.JSX.Element {
 
   // Hotfix state
   const [hotfixRulesetSlug, setHotfixRulesetSlug] = useState('');
-  const [hotfixOverlay, setHotfixOverlay] = useState<HotfixOverlay>({});
-  const [hotfixReason, setHotfixReason] = useState('');
-  const [hotfixVersionTag, setHotfixVersionTag] = useState('');
-  const [applyingHotfix, setApplyingHotfix] = useState(false);
+  // By organization and ruleset, so that looking at another one loses nothing and mixes nothing up.
+  const [hotfixEdits, setHotfixEdits] = useState<Record<string, HotfixEdits>>({});
+  const [hotfixVersionTags, setHotfixVersionTags] = useState<Record<string, string>>({});
+  const orgSlug = orgDetails?.org.slug;
+  const hotfixRuleset = orgDetails?.rulesets.find(({ slug }) => slug === hotfixRulesetSlug);
 
   // Visibility & Dump state
-  const [visRulesetSlug, setVisRulesetSlug] = useState('');
-  const [visPolicy, setVisPolicy] = useState<VisibilityPolicy>({
-    showGeneralRules: true,
-    showGroups: false,
-    showKillerOverrides: true,
-    showNotesInCrafter: true,
-    allowDataDownload: false,
-  });
-  const [visListed, setVisListed] = useState(true);
-  const [visLifecycleMode, setVisLifecycleMode] = useState<RulesetLifecycleMode>('permanent');
-  const [visEndsAtInput, setVisEndsAtInput] = useState('');
-  const [visArchived, setVisArchived] = useState(false);
+  // The address names the ruleset, so that a link or a reload opens it again and saving keeps it open.
+  const { ruleset: visRuleset, isMissing: isVisRulesetMissing } = findSettingsRuleset(
+    orgDetails?.rulesets ?? [],
+    params.ruleset,
+  );
+  const visRulesetSlug = visRuleset?.slug ?? '';
+  const {
+    shown: visShown,
+    patch: visPatch,
+    isChanged: isVisChanged,
+    seen: visSeen,
+    change: changeVis,
+    discard: discardVis,
+  } = useSettingsEdit(visRuleset);
+  const visLifecycleMode = visShown?.lifecycleMode ?? 'permanent';
   const [savingVis, setSavingVis] = useState(false);
   const [rulesetVersions, setRulesetVersions] = useState<OrgVersionItem[]>([]);
   const [dumpVersion, setDumpVersion] = useState('');
@@ -204,44 +218,82 @@ export function OrganizerPage(): React.JSX.Element {
     }
   }, [auth.authenticated]);
 
+  // Only the organization opened last is shown, however late the answer about an earlier one comes.
+  const openedOrg = useRef<string | null>(null);
   const loadOrg = useCallback(
-    async (slug: string) => {
-      setOrgLoading(true);
+    async (slug: string, { quiet = false } = {}) => {
+      if (!quiet) {
+        openedOrg.current = slug;
+        setOrgLoading(true);
+      }
       try {
         const data = await getOrgDetails(slug);
+        // A quiet refresh keeps everything on the page as it is. Meanwhile another organization may have been opened.
+        if (quiet) return setOrgDetails((current) => (current?.org.slug === slug ? data : current));
+        if (openedOrg.current !== slug) return;
         setOrgDetails(data);
         const firstRs = data.rulesets[0];
         if (firstRs) {
           setPubRulesetSlug(firstRs.slug);
-          setHotfixRulesetSlug(firstRs.slug);
-          setVisRulesetSlug(firstRs.slug);
-          setVisPolicy(firstRs.visibility);
-          setVisListed(firstRs.isListed);
-          setVisLifecycleMode(firstRs.lifecycleMode ?? 'permanent');
-          setVisEndsAtInput(toDateTimeLocalValue(firstRs.endsAt));
-          setVisArchived(Boolean(firstRs.archivedAt));
+          // Loading the same organization again keeps the ruleset that is open.
+          setHotfixRulesetSlug((current) => (data.rulesets.some(({ slug }) => slug === current) ? current : firstRs.slug));
         }
       } catch (err) {
         showToast(errorMessage(err, t('common.loadFailed')), 'error');
       } finally {
-        setOrgLoading(false);
+        if (!quiet && openedOrg.current === slug) setOrgLoading(false);
       }
     },
     [showToast, errorMessage, t],
   );
 
-  // Auto-select first org membership when logged in
+  // A Discord check leaves the site: show the view and the input from before it again.
+  const userId = auth.user?.id;
+  useEffect(() => {
+    const kept = userId ? takeOrganizerReturn(userId) : null;
+    if (!kept) return;
+    const verified = discordResult === 'guild_verified';
+    // Without a selection the picker takes the newest check, the one just made.
+    setReqForm(verified ? { ...kept.form, verificationId: '' } : kept.form);
+    setReturned(verified ? { ...kept, guildId: '' } : kept);
+    // The address still names the ruleset that was open.
+    setParams({ view: kept.view === '__events__' ? undefined : kept.view });
+  }, [userId, discordResult, setParams]);
+
+  const isKept = useRef(false);
+  const keepInput = (input?: { guildId: string; recheck?: OrganizerReturn['recheck'] }) => {
+    if (!userId) return;
+    isKept.current = true;
+    storeOrganizerReturn(userId, {
+      view: selectedView,
+      form: reqForm,
+      guildId: input?.guildId ?? '',
+      recheck: input?.recheck ?? null,
+    });
+  };
+
+  // The views and tabs keep their input, but another page does not.
+  const { representativeMethod: _method, verificationId: _check, ...typed } = reqForm;
+  const hasRequest = Object.values(typed).some((text) => text.trim() !== '');
+  const unsaved = [
+    ...(hasRequest ? [t('organizer.register.heading')] : []),
+    ...(Object.values(pubChangelog).some((text) => text.trim() !== '') ? [t('organizer.tab.publish')] : []),
+    ...(Object.values(hotfixEdits).some(hasHotfixEdits) ? [t('organizer.tab.hotfix')] : []),
+  ];
+  const isOnlyRequest = hasRequest && unsaved.length === 1;
+  useUnsavedInput({
+    label: unsaved.length > 0 ? unsaved.join(t('common.listSeparator')) : null,
+    // The Discord check brings back the request alone.
+    isLeaving: () => isKept.current && isOnlyRequest,
+  });
+
   useEffect(() => {
     if (!auth.authenticated) {
       setOrgDetails(null);
       return;
     }
     void loadMyRequests();
-    if (selectedView === '__register__' && auth.memberships.length > 0) {
-      const firstOrg = auth.memberships[0]!.orgSlug;
-      setSelectedView(firstOrg);
-    }
-  }, [auth.authenticated, auth.memberships, loadMyRequests, selectedView]);
+  }, [auth.authenticated, auth.memberships, loadMyRequests]);
 
   // Fetch org details when selectedView changes to an org slug
   useEffect(() => {
@@ -255,27 +307,24 @@ export function OrganizerPage(): React.JSX.Element {
     }
   }, [auth.authenticated, selectedView, loadOrg]);
 
-  // Sync visibility form & load versions when visRulesetSlug changes
+  // Load versions when visRulesetSlug changes
   useEffect(() => {
     if (!orgDetails || !visRulesetSlug) {
       setRulesetVersions([]);
       setDumpVersion('');
       return;
     }
-    const rs = orgDetails.rulesets.find((r) => r.slug === visRulesetSlug);
-    if (rs) {
-      setVisPolicy(rs.visibility);
-      setVisListed(rs.isListed);
-      setVisLifecycleMode(rs.lifecycleMode ?? 'permanent');
-      setVisEndsAtInput(toDateTimeLocalValue(rs.endsAt));
-      setVisArchived(Boolean(rs.archivedAt));
-    }
-    void listRulesetVersions(orgDetails.org.slug, visRulesetSlug)
-      .then((versions) => {
-        setRulesetVersions(versions);
-        setDumpVersion(versions[0]?.versionTag ?? '');
-      })
-      .catch(() => setRulesetVersions([]));
+    // A slow answer must not put the versions of the previous ruleset under this one.
+    let isCurrent = true;
+    const showVersions = (versions: OrgVersionItem[]) => {
+      if (!isCurrent) return;
+      setRulesetVersions(versions);
+      setDumpVersion(versions[0]?.versionTag ?? '');
+    };
+    listRulesetVersions(orgDetails.org.slug, visRulesetSlug).then(showVersions, () => showVersions([]));
+    return () => {
+      isCurrent = false;
+    };
   }, [orgDetails, visRulesetSlug]);
 
   const handleDevLogin = async (
@@ -313,8 +362,7 @@ export function OrganizerPage(): React.JSX.Element {
     }
   };
 
-  const handleAcceptInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAcceptInvite = async () => {
     if (!inviteTokenInput.trim()) return;
     setAcceptingInvite(true);
     try {
@@ -322,7 +370,7 @@ export function OrganizerPage(): React.JSX.Element {
       showToast(t('organizer.invites.joined', { org: res.org.name, role: t(`organizer.role.${res.role}`) }), 'success');
       setInviteTokenInput('');
       await refreshAuth();
-      setSelectedView(res.org.slug);
+      setParams({ view: res.org.slug, invite: undefined });
     } catch (err) {
       showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
@@ -343,17 +391,9 @@ export function OrganizerPage(): React.JSX.Element {
             : { method: 'manual', evidence: manualEvidence.trim() },
       });
       showToast(t('organizer.register.submitted'), 'success');
-      setReqForm({
-        proposedSlug: '',
-        proposedName: '',
-        contactUrl: '',
-        description: '',
-        activityEvidence: '',
-        representativeMethod: 'discord_guild',
-        verificationId: '',
-        manualEvidence: '',
-        applicantNotes: '',
-      });
+      setReqForm(EMPTY_ORG_REQUEST);
+      setReturned(null);
+      clearOrganizerReturn();
       await loadMyRequests();
       await refreshAuth();
     } catch (err) {
@@ -379,17 +419,15 @@ export function OrganizerPage(): React.JSX.Element {
     }
   };
 
-  const handlePreviewBundle = async (resolution: HotfixResolution | null = null) => {
+  const handlePreviewBundle = async () => {
     if (!orgDetails || !stagedFiles || !pubRulesetSlug.trim()) return;
     setPreviewing(true);
-    setHotfixResolution(resolution);
     const changelogMd = buildChangelogPayload(pubChangelog);
     try {
       const res = await previewBundle(orgDetails.org.slug, pubRulesetSlug.trim(), {
         files: stagedFiles,
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
         ...(changelogMd ? { changelogMd } : {}),
-        ...(resolution && { hotfixResolution: resolution }),
       });
       setPreviewResult(res);
       if (res.summary?.versionTag && !pubVersionTag.trim()) {
@@ -430,7 +468,6 @@ export function OrganizerPage(): React.JSX.Element {
         ...(pubVersionTag.trim() ? { versionTag: pubVersionTag.trim() } : {}),
         ...(changelogMd ? { changelogMd } : {}),
         ...(publishAcknowledgement ? { acknowledgeNewlyAllowed: publishAcknowledgement } : {}),
-        ...(previewResult?.hotfix && hotfixResolution && { hotfixResolution }),
       });
       showToast(t('organizer.publish.published', { version: res.version.versionTag }), 'success');
       setPreviewResult(null);
@@ -441,12 +478,6 @@ export function OrganizerPage(): React.JSX.Element {
       await loadOrg(orgDetails.org.slug);
       await refreshPublicRulesets();
     } catch (err) {
-      if (hotfixToResolve(err)) {
-        // A hotfix is live: show what it bans and ask, with the review that belongs to the answer.
-        showToast(t('hotfix.resolve.title'), 'info');
-        await handlePreviewBundle();
-        return;
-      }
       const review = reviewToAcknowledge(err);
       if (review) {
         // The live version or the bundle differs from what was reviewed: review it again.
@@ -503,57 +534,57 @@ export function OrganizerPage(): React.JSX.Element {
     downloadBlob(new Blob([copy], { type: 'application/zip' }), bbdConverted.filename);
   };
 
-  const handleApplyHotfix = async () => {
-    if (!orgDetails || !hotfixRulesetSlug || !hotfixBansAnything(hotfixOverlay)) return;
-    const overlay: HotfixOverlay = {
-      ...hotfixOverlay,
-      ...(hotfixReason.trim() ? { reason: hotfixReason.trim() } : {}),
-    };
-
-    setApplyingHotfix(true);
-    try {
-      const res = await applyHotfix(orgDetails.org.slug, hotfixRulesetSlug, {
-        ...(hotfixVersionTag.trim() ? { versionTag: hotfixVersionTag.trim() } : {}),
-        hotfix: overlay,
-        ...(hotfixReason.trim() ? { changelogMd: hotfixReason.trim() } : {}),
-      });
-      showToast(t('organizer.hotfix.published', { version: res.version.versionTag }), 'success');
-      setHotfixOverlay({});
-      setHotfixReason('');
-      setHotfixVersionTag('');
-      await loadOrg(orgDetails.org.slug);
-      await refreshPublicRulesets();
-    } catch (err) {
-      showToast(errorMessage(err, t('common.actionFailed')), 'error');
-      // Someone published meanwhile: show that version, and keep what was entered for another look.
-      if (err instanceof ApiClientError && err.code === 'publish_conflict') await loadOrg(orgDetails.org.slug);
-    } finally {
-      setApplyingHotfix(false);
-    }
+  // A new live version is a new question: a save that ended after the person came back shows its result.
+  const liveHotfixVersion = hotfixRuleset?.latestVersionTag;
+  const loadHotfix = useCallback(() => getRulesetHotfix(orgSlug!, hotfixRulesetSlug), [orgSlug, hotfixRulesetSlug, liveHotfixVersion]);
+  const hotfixEditsKey = `${orgSlug}/${hotfixRulesetSlug}`;
+  const hotfixVersionTag = hotfixVersionTags[hotfixEditsKey] ?? '';
+  const setHotfixVersionTag = (tag: string) => setHotfixVersionTags((all) => ({ ...all, [hotfixEditsKey]: tag }));
+  const setRulesetHotfixEdits = useCallback(
+    (next: React.SetStateAction<HotfixEdits>) =>
+      setHotfixEdits((all) => {
+        const current = all[hotfixEditsKey] ?? EMPTY_HOTFIX_EDITS;
+        return { ...all, [hotfixEditsKey]: typeof next === 'function' ? next(current) : next };
+      }),
+    [hotfixEditsKey],
+  );
+  const saveHotfix = async (state: HotfixManagement, request: HotfixRequest) => {
+    const res = await applyHotfix(orgSlug!, hotfixRulesetSlug, {
+      ...request,
+      expectedVersionId: state.versionId,
+      ...(hotfixVersionTag.trim() && { versionTag: hotfixVersionTag.trim() }),
+    });
+    // Another ruleset may be open by now, and the tag of this one may have been typed again.
+    setHotfixVersionTags((all) => (all[hotfixEditsKey] === hotfixVersionTag ? { ...all, [hotfixEditsKey]: '' } : all));
+    return t('organizer.hotfix.published', { version: res.version.versionTag });
   };
 
   const handleSaveVisibility = async () => {
-    if (!orgDetails || !visRulesetSlug) return;
-    const endsAt = visLifecycleMode === 'event' ? fromDateTimeLocalValue(visEndsAtInput) : null;
-    if (visLifecycleMode === 'event' && endsAt === null) {
+    if (!orgDetails || !visRuleset || !isVisChanged) return;
+    if (visPatch.endsAt === null) {
       showToast(t('organizer.lifecycle.endsAtRequired'), 'error');
       return;
     }
+    const { slug } = orgDetails.org;
     setSavingVis(true);
     try {
-      await updateRulesetSettings(orgDetails.org.slug, visRulesetSlug, {
-        visibility: visPolicy,
-        allowDataDownload: visPolicy.allowDataDownload,
-        isListed: visListed,
-        lifecycleMode: visLifecycleMode,
-        endsAt,
-        archived: visArchived,
+      // Only what changed is sent: withdrawing something works even without the publishing requirements.
+      const { ruleset: saved } = await updateRulesetSettings(slug, visRuleset.slug, {
+        ...visPatch,
+        expectedSettingsVersion: visRuleset.settingsVersion,
       });
       showToast(t('organizer.visibility.saved'), 'success');
-      await loadOrg(orgDetails.org.slug);
+      discardVis();
+      setOrgDetails((current) =>
+        current?.org.slug === slug
+          ? { ...current, rulesets: current.rulesets.map((ruleset) => (ruleset.id === saved.id ? { ...ruleset, ...saved } : ruleset)) }
+          : current,
+      );
       await refreshPublicRulesets();
     } catch (err) {
       showToast(errorMessage(err, t('common.actionFailed')), 'error');
+      // Somebody else changed the settings: show what is live now, with the input still on top of it.
+      if (isStaleSettings(err)) await loadOrg(slug, { quiet: true });
     } finally {
       setSavingVis(false);
     }
@@ -595,6 +626,11 @@ export function OrganizerPage(): React.JSX.Element {
   if (!auth.authenticated || !auth.user) {
     return (
       <div className="space-y-5">
+        {initialInvite && (
+          <Panel title={t('organizer.invites.acceptHeading')} icon={UserPlus}>
+            <LoginPrompt message={t('organizer.invites.loginFirst')} onJoin={handleAcceptInvite} />
+          </Panel>
+        )}
         <OrganizerGuide />
 
         {auth.devAuthEnabled && (
@@ -683,8 +719,10 @@ export function OrganizerPage(): React.JSX.Element {
           </button>
           <button
             type="button"
+            // Not `disabled`, which would drop the keyboard focus.
+            aria-disabled={signingOut}
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500 aria-disabled:cursor-not-allowed aria-disabled:text-slate-400"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>{t('organizer.logout')}</span>
@@ -693,12 +731,15 @@ export function OrganizerPage(): React.JSX.Element {
       </section>
 
       {/* Discord verification and what each role needs */}
-      <DiscordEligibilityPanel />
+      <DiscordEligibilityPanel onLeave={() => keepInput()} />
 
       {/* Accept Collaborator Invite Bar (highlighted if ?invite= present) */}
       {inviteOpen && (
       <form
-        onSubmit={(e) => void handleAcceptInvite(e)}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleAcceptInvite();
+        }}
         className={`flex flex-col gap-2 rounded-2xl border p-4 sm:flex-row sm:items-center ${
           initialInvite
             ? 'border-sky-500/60 bg-sky-950/25'
@@ -883,6 +924,8 @@ export function OrganizerPage(): React.JSX.Element {
                 <GuildVerificationPicker
                   selectedId={reqForm.verificationId}
                   onSelect={(verificationId) => setReqForm((p) => ({ ...p, verificationId }))}
+                  initialGuildId={returned?.recheck ? '' : returned?.guildId}
+                  onLeave={(guildId) => keepInput({ guildId })}
                 />
               ) : (
                 <textarea
@@ -992,7 +1035,16 @@ export function OrganizerPage(): React.JSX.Element {
                 orgSlug={orgDetails.org.slug}
                 representative={orgDetails.org.representative}
                 role={orgDetails.role}
-                onChanged={() => loadOrg(orgDetails.org.slug)}
+                onChanged={() => {
+                  setReturned(null);
+                  return loadOrg(orgDetails.org.slug);
+                }}
+                restored={
+                  returned?.recheck && returned.view === orgDetails.org.slug
+                    ? { evidence: returned.recheck.evidence, guildId: returned.guildId }
+                    : null
+                }
+                onLeave={({ evidence, guildId }) => keepInput({ guildId, recheck: { evidence } })}
               />
 
               {/* Org Sub-navigation Tabs */}
@@ -1119,8 +1171,7 @@ export function OrganizerPage(): React.JSX.Element {
                           !stagedFiles ||
                           publishing ||
                           previewing ||
-                          !publishReviewReady ||
-                          (previewResult?.hotfix != null && hotfixResolution === null)
+                          !publishReviewReady
                         }
                         title={publishReviewReady ? undefined : t('review.required')}
                         onClick={() => void handlePublishBundle()}
@@ -1145,15 +1196,7 @@ export function OrganizerPage(): React.JSX.Element {
                             <span className="text-rose-400">✗ {t('organizer.publish.hasErrors')}</span>
                           )}
                         </div>
-                        <Diagnostics items={previewResult.diagnostics} />
-                        {previewResult.hotfix && (
-                          <HotfixResolutionChoice
-                            hotfix={previewResult.hotfix}
-                            value={hotfixResolution}
-                            disabled={previewing || publishing}
-                            onChange={(resolution) => void handlePreviewBundle(resolution)}
-                          />
-                        )}
+                        <Diagnostics items={previewResult.diagnostics} locale={gameLocale} />
                         {previewResult.review && (
                           <PublicationReviewPanel
                             review={previewResult.review}
@@ -1247,12 +1290,13 @@ export function OrganizerPage(): React.JSX.Element {
                         {t('organizer.hotfix.heading')}
                       </h2>
                       <p className="mt-0.5 text-xs text-slate-400">
-                        {t('organizer.hotfix.description')}
+                        {t('hotfix.description')}
                       </p>
                     </div>
 
                     <select
                       value={hotfixRulesetSlug}
+                      aria-label={t('organizer.tab.hotfix')}
                       onChange={(e) => setHotfixRulesetSlug(e.target.value)}
                       className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
                     >
@@ -1265,38 +1309,32 @@ export function OrganizerPage(): React.JSX.Element {
                     </select>
                   </div>
 
-                  <HotfixPicker value={hotfixOverlay} onChange={setHotfixOverlay} />
-
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <input
-                      type="text"
-                      value={hotfixReason}
-                      onChange={(e) => setHotfixReason(e.target.value)}
-                      placeholder={t('organizer.hotfix.reasonPlaceholder')}
-                      className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100 sm:col-span-2"
-                    />
-                    <input
-                      type="text"
-                      value={hotfixVersionTag}
-                      onChange={(e) => setHotfixVersionTag(e.target.value)}
-                      placeholder={t('organizer.hotfix.tagPlaceholder')}
-                      className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 font-mono text-xs text-slate-100"
-                    />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={applyingHotfix || !hotfixRulesetSlug || !hotfixBansAnything(hotfixOverlay)}
-                    onClick={() => void handleApplyHotfix()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
-                  >
-                    {applyingHotfix ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Flame className="h-4 w-4" />
-                    )}
-                    <span>{t('organizer.hotfix.publish')}</span>
-                  </button>
+                  {hotfixRuleset?.latestVersionTag ? (
+                    <HotfixManager
+                      target={hotfixEditsKey}
+                      load={loadHotfix}
+                      save={saveHotfix}
+                      onSaved={async () => {
+                        await loadOrg(orgDetails.org.slug, { quiet: true });
+                        await refreshPublicRulesets();
+                      }}
+                      canWrite
+                      edits={hotfixEdits[hotfixEditsKey] ?? EMPTY_HOTFIX_EDITS}
+                      onEditsChange={setRulesetHotfixEdits}
+                    >
+                      <label className="block text-xs font-semibold text-slate-400 sm:max-w-xs">
+                        {t('organizer.publish.versionTag')}
+                        <input
+                          value={hotfixVersionTag}
+                          onChange={(e) => setHotfixVersionTag(e.target.value)}
+                          placeholder={t('organizer.hotfix.tagPlaceholder')}
+                          className={`mt-1 font-mono ${inputClass}`}
+                        />
+                      </label>
+                    </HotfixManager>
+                  ) : (
+                    <p className="text-xs text-slate-400">{t('organizer.hotfix.unpublished')}</p>
+                  )}
                 </div>
               )}
 
@@ -1313,7 +1351,7 @@ export function OrganizerPage(): React.JSX.Element {
                       </div>
                       <select
                         value={visRulesetSlug}
-                        onChange={(e) => setVisRulesetSlug(e.target.value)}
+                        onChange={(e) => setParams({ ruleset: e.target.value })}
                         className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-100"
                       >
                         {orgDetails.rulesets.map((rs) => (
@@ -1324,68 +1362,22 @@ export function OrganizerPage(): React.JSX.Element {
                       </select>
                     </div>
 
-                    <div className="space-y-2.5 text-sm">
-                      {(() => {
-                        const activeRs = orgDetails.rulesets.find(
-                          (r) => r.slug === visRulesetSlug,
-                        );
-                        if (!activeRs || !activeRs.moderationStatus || activeRs.moderationStatus === 'active') {
-                          return null;
-                        }
-                        return (
-                          <div
-                            role="alert"
-                            className={`rounded-xl border p-3 text-xs ${
-                              activeRs.moderationStatus === 'hidden'
-                                ? 'border-rose-500/45 bg-rose-950/30 text-rose-200'
-                                : 'border-amber-500/45 bg-amber-950/25 text-amber-200'
-                            }`}
-                          >
-                            <p className="font-semibold">
-                              {activeRs.moderationStatus === 'hidden'
-                                ? t('organizer.moderation.rulesetHidden')
-                                : t('organizer.moderation.rulesetUnlisted')}
-                            </p>
-                            {activeRs.moderationReason && (
-                              <p className="mt-0.5">{activeRs.moderationReason}</p>
-                            )}
-                          </div>
-                        );
-                      })()}
-                      {(
-                        [
-                          ['showGeneralRules', t('organizer.visibility.showGeneral')],
-                          ['showGroups', t('organizer.visibility.showGroups')],
-                          ['showKillerOverrides', t('organizer.visibility.showKillerOverrides')],
-                          ['showNotesInCrafter', t('organizer.visibility.showNotesInCrafter')],
-                          ['allowDataDownload', t('organizer.visibility.allowDownload')],
-                        ] as const
-                      ).map(([field, label]) => (
-                        <label
-                          key={field}
-                          className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-800 bg-[#0b0f19] px-3.5 py-2.5 text-xs text-slate-200 hover:border-slate-700"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={visPolicy[field]}
-                            onChange={(e) =>
-                              setVisPolicy((prev) => ({ ...prev, [field]: e.target.checked }))
-                            }
-                            className="h-4 w-4 rounded"
-                          />
-                          <span>{label}</span>
-                        </label>
-                      ))}
+                    {isVisRulesetMissing && visRuleset && (
+                      <Notice tone="warning">
+                        {t('organizer.visibility.rulesetMissing', {
+                          name: resolveLocalizedText(visRuleset.name, gameLocale) || visRuleset.slug,
+                        })}
+                      </Notice>
+                    )}
 
-                      <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-800 bg-[#0b0f19] px-3.5 py-2.5 text-xs text-slate-200 hover:border-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={visListed}
-                          onChange={(e) => setVisListed(e.target.checked)}
-                          className="h-4 w-4 rounded"
-                        />
-                        <span>{t('organizer.visibility.isListed')}</span>
-                      </label>
+                    {visRuleset && <RulesetModerationNotice ruleset={visRuleset} />}
+                    <fieldset disabled={savingVis} className="min-w-0 space-y-2.5 text-sm disabled:opacity-60">
+                      <PublicationSettings
+                        value={visShown?.visibility ?? DEFAULT_VISIBILITY}
+                        onChange={(visibility) => changeVis({ visibility })}
+                        listed={visShown?.isListed ?? true}
+                        onListedChange={(isListed) => changeVis({ isListed })}
+                      />
 
                       {/* Lifecycle & Archive settings */}
                       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-3.5 text-xs">
@@ -1421,7 +1413,7 @@ export function OrganizerPage(): React.JSX.Element {
                               type="radio"
                               name="lifecycleMode"
                               checked={visLifecycleMode === 'permanent'}
-                              onChange={() => setVisLifecycleMode('permanent')}
+                              onChange={() => changeVis({ lifecycleMode: 'permanent' })}
                             />
                             <span>{t('organizer.lifecycle.permanent')}</span>
                           </label>
@@ -1430,7 +1422,7 @@ export function OrganizerPage(): React.JSX.Element {
                               type="radio"
                               name="lifecycleMode"
                               checked={visLifecycleMode === 'event'}
-                              onChange={() => setVisLifecycleMode('event')}
+                              onChange={() => changeVis({ lifecycleMode: 'event', endsAt: visRuleset?.endsAt ?? null })}
                             />
                             <span>{t('organizer.lifecycle.event')}</span>
                           </label>
@@ -1443,8 +1435,8 @@ export function OrganizerPage(): React.JSX.Element {
                             </label>
                             <input
                               type="datetime-local"
-                              value={visEndsAtInput}
-                              onChange={(e) => setVisEndsAtInput(e.target.value)}
+                              value={toLocalInput(visShown?.endsAt)}
+                              onChange={(e) => changeVis({ endsAt: fromLocalInput(e.target.value, visRuleset?.endsAt) })}
                               className="w-full rounded-lg border border-slate-700 bg-[#111623] px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                             />
                             <p className="mt-1 text-xs text-slate-400">
@@ -1456,19 +1448,20 @@ export function OrganizerPage(): React.JSX.Element {
                         <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-slate-200">
                           <input
                             type="checkbox"
-                            checked={visArchived}
-                            onChange={(e) => setVisArchived(e.target.checked)}
+                            checked={visShown?.archived ?? false}
+                            onChange={(e) => changeVis({ archived: e.target.checked })}
                             className="h-4 w-4 rounded accent-amber-500"
                           />
                           <span>{t('organizer.lifecycle.manualArchive')}</span>
                         </label>
                       </div>
-                    </div>
+                    </fieldset>
 
+                    <SettingsChangedNotice seen={visSeen} live={visRuleset} shown={visShown} onDiscard={discardVis} />
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={savingVis || !visRulesetSlug}
+                        disabled={savingVis || !isVisChanged}
                         onClick={() => void handleSaveVisibility()}
                         className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-50"
                       >
@@ -1477,22 +1470,15 @@ export function OrganizerPage(): React.JSX.Element {
                       </button>
 
                       {visRulesetSlug && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const origin =
-                              typeof window !== 'undefined' ? window.location.origin : '';
-                            const url = `${origin}/rules/${encodeURIComponent(orgDetails.org.slug)}/${encodeURIComponent(visRulesetSlug)}`;
-                            void navigator.clipboard
-                              .writeText(url)
-                              .then(() => showToast(t('explorer.share.copied'), 'success'))
-                              .catch(() => showToast(url, 'info'));
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:border-slate-500"
-                        >
-                          <Link2 className="h-3.5 w-3.5" />
-                          <span>{t('explorer.share.copyLink')}</span>
-                        </button>
+                        <>
+                          {(['rules', 'craft'] as const).map((destination) => (
+                            <ShareLinkButton
+                              key={destination}
+                              target={{ kind: 'public', orgSlug: orgDetails.org.slug, rulesetSlug: visRulesetSlug }}
+                              destination={destination}
+                            />
+                          ))}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1503,6 +1489,7 @@ export function OrganizerPage(): React.JSX.Element {
                       <Archive className="h-5 w-5 text-sky-400" />
                       {t('organizer.dump.heading')}
                     </h3>
+                    <p className="text-xs leading-relaxed text-slate-400">{t('organizer.dump.note')}</p>
                     {rulesetVersions.length > 0 && (
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-slate-400">
@@ -1523,32 +1510,11 @@ export function OrganizerPage(): React.JSX.Element {
                     )}
 
                     {visRulesetSlug ? (
-                      <div className="grid grid-cols-1 gap-2">
-                        {(
-                          [
-                            ['markdown', t('organizer.dump.markdown')],
-                            ['text', t('organizer.dump.text')],
-                            ['json', t('organizer.dump.json')],
-                            ['zip', t('organizer.dump.zip')],
-                          ] as const
-                        ).map(([format, label]) => (
-                          <a
-                            key={format}
-                            href={orgDumpUrl(
-                              orgDetails.org.slug,
-                              visRulesetSlug,
-                              format,
-                              gameLocale,
-                              dumpVersion || undefined,
-                            )}
-                            download
-                            className="inline-flex items-center justify-between rounded-xl border border-slate-700 bg-[#0b0f19] px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition hover:border-sky-500/60 hover:text-white"
-                          >
-                            <span>{label}</span>
-                            <Download className="h-4 w-4 text-sky-400" />
-                          </a>
-                        ))}
-                      </div>
+                      <DumpLinks
+                        href={(format) =>
+                          orgDumpUrl(orgDetails.org.slug, visRulesetSlug, format, gameLocale, dumpVersion || undefined)
+                        }
+                      />
                     ) : (
                       <p className="text-xs text-slate-400">{t('organizer.dump.none')}</p>
                     )}

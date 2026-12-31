@@ -19,7 +19,7 @@ import {
   normalizeSandboxState,
   verifyHuman,
 } from './api';
-import { demoSandboxState, loadDemoFiles } from './demoSandbox';
+import { isEmbedPage } from './embed';
 import type {
   AuthMeResponse,
   HumanStatusResponse,
@@ -58,13 +58,9 @@ export interface AppContextValue {
   auth: AuthMeResponse & { loading: boolean };
   refreshAuth: () => Promise<void>;
   signOut: () => Promise<void>;
-  /**
-   * `active` is true only for a local sandbox server. Without one, `/sandbox` can start the
-   * in-browser review demo instead: then `mode` is `'demo'` and `state` holds the edited sample.
-   */
+  /** The workspace of a local sandbox server (`rbd serve`). The public site has none, so there it is never `active`. */
   sandbox: SandboxStatus;
   refreshSandbox: () => Promise<void>;
-  startDemoSandbox: () => Promise<void>;
   publicRulesets: PublicRulesetListItem[];
   publicOrgs: PublicOrgFilterItem[];
   publicRulesetsLoading: boolean;
@@ -79,7 +75,6 @@ export interface AppContextValue {
 
 export interface SandboxStatus {
   active: boolean;
-  mode: 'live' | 'demo' | null;
   loading: boolean;
   wsConnected: boolean;
   state: SandboxStateResponse | null;
@@ -88,8 +83,9 @@ export interface SandboxStatus {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-function detectInitialGameLocale(uiLocale: string): GameLocaleCode {
-  if (typeof window !== 'undefined') {
+/** An embed shows the game in the language of its texts, whatever the visitor chose for the site. */
+export function detectInitialGameLocale(uiLocale: string): GameLocaleCode {
+  if (typeof window !== 'undefined' && !isEmbedPage()) {
     try {
       const saved = window.localStorage.getItem(GAME_LOCALE_STORAGE_KEY);
       if (saved && (SUPPORTED_GAME_LOCALES as readonly string[]).includes(saved)) {
@@ -111,7 +107,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     detectInitialGameLocale(uiLocale),
   );
   const [userCustomizedGameLocale, setUserCustomizedGameLocale] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || isEmbedPage()) return false;
     try {
       return Boolean(window.localStorage.getItem(GAME_LOCALE_STORAGE_KEY));
     } catch {
@@ -154,15 +150,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     loading: true,
   });
 
-  const [liveSandbox, setSandbox] = useState<Omit<SandboxStatus, 'mode'>>({
+  const [sandbox, setSandbox] = useState<SandboxStatus>({
     active: false,
     loading: true,
     wsConnected: false,
     state: null,
     error: null,
   });
-  const [demoState, setDemoState] = useState<SandboxStateResponse | null>(null);
-  const demoStartRef = useRef<Promise<void> | null>(null);
 
   const [publicRulesets, setPublicRulesets] = useState<PublicRulesetListItem[]>([]);
   const [publicOrgs, setPublicOrgs] = useState<PublicOrgFilterItem[]>([]);
@@ -240,11 +234,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
 
   const signOut = useCallback(async () => {
-    try {
-      await apiLogout();
-    } finally {
-      await refreshAuth();
-    }
+    // After a failure the person is still logged in, and the page keeps what they typed.
+    await apiLogout();
+    await refreshAuth();
   }, [refreshAuth]);
 
   const refreshSandbox = useCallback(async () => {
@@ -267,33 +259,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }
   }, []);
 
-  const startDemoSandbox = useCallback(async () => {
-    demoStartRef.current ??= loadDemoFiles()
-      .then((files) => setDemoState(demoSandboxState(files)))
-      .catch((err: unknown) => {
-        demoStartRef.current = null;
-        throw err;
-      });
-    await demoStartRef.current;
-  }, []);
-
-  // A local sandbox server always wins over the demo.
-  const sandbox = useMemo<SandboxStatus>(() => {
-    if (liveSandbox.active || !demoState) {
-      return { ...liveSandbox, mode: liveSandbox.active ? 'live' : null };
-    }
-    return {
-      active: false,
-      mode: 'demo',
-      loading: liveSandbox.loading,
-      wsConnected: false,
-      state: demoState,
-      error: null,
-    };
-  }, [liveSandbox, demoState]);
-
-  // Boot fetches
+  // Boot fetches. An embed needs none of them, and must not use the visitor's session.
   useEffect(() => {
+    if (isEmbedPage()) return;
     void refreshHumanStatus();
     void refreshAuth();
     void refreshSandbox();
@@ -302,7 +270,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   // Live WebSocket when sandbox backend is active
   useEffect(() => {
-    if (!liveSandbox.active || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+    if (!sandbox.active || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
       return;
     }
 
@@ -366,7 +334,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [liveSandbox.active, refreshSandbox]);
+  }, [sandbox.active, refreshSandbox]);
 
   const setCraftTarget = useCallback((target: Omit<CraftTarget, 'nonce'>) => {
     setCraftTargetState({ ...target, nonce: Date.now() });
@@ -389,7 +357,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       signOut,
       sandbox,
       refreshSandbox,
-      startDemoSandbox,
       publicRulesets,
       publicOrgs,
       publicRulesetsLoading,
@@ -412,7 +379,6 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       signOut,
       sandbox,
       refreshSandbox,
-      startDemoSandbox,
       publicRulesets,
       publicOrgs,
       publicRulesetsLoading,

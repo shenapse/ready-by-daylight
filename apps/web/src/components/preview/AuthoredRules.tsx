@@ -6,6 +6,7 @@ import { StateText } from '../ui';
 import { usePreview } from './context';
 import { ComboChips, comboLabel, EntityChip, useLimitLabel, useTargetLabel } from './parts';
 import { CategoryCard, RuleCard, useBlockSummary } from './RuleCard';
+import { AllowedRarities } from '../allowances';
 
 function Exceptions({ category, list }: { category?: RuledCategory; list: readonly RuleException[] }): React.JSX.Element | null {
   const { t } = useI18n();
@@ -58,12 +59,13 @@ export function AuthoredBlock({ category, block }: { category: RuleCategory; blo
       )}
       {block.list === 'whitelist' && (
         <div className="space-y-1.5">
-          <p className="text-slate-400">{t('studio.onlyThese', { count: block.whitelist.length })}</p>
+          <p className="text-slate-400">{block.whitelistRarities ? t('studio.onlyListed') : t('studio.onlyThese', { count: block.whitelist.length })}</p>
           <div className="flex flex-wrap gap-1.5">
             {block.whitelist.map((slug) => (
               <EntityChip key={slug} category={category} slug={slug} tone="allowed" />
             ))}
           </div>
+          <AllowedRarities list={block.whitelistRarities} />
           <Exceptions category={category} list={block.whitelistExceptions} />
         </div>
       )}

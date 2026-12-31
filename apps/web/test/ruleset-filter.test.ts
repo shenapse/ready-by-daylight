@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   countRulesetsByStatus,
   filterPublicRulesets,
+  orderPublicOrgs,
   parseRulesetParam,
 } from '../src/lib/rulesetFilter';
 import type { PublicRulesetListItem } from '../src/lib/types';
@@ -121,5 +122,15 @@ describe('rulesetFilter', () => {
     expect(parseRulesetParam('a/b/c')).toBeNull();
     expect(parseRulesetParam('')).toBeNull();
     expect(parseRulesetParam(undefined)).toBeNull();
+  });
+
+  it('puts organizations with only archived rulesets last and keeps the order otherwise', () => {
+    const org = (slug: string, activeCount: number) => ({ slug, name: slug, avatarUrl: null, activeCount, archivedCount: 1 });
+    expect(orderPublicOrgs([org('a', 0), org('b', 2), org('c', 0), org('d', 1)]).map(({ slug }) => slug)).toEqual([
+      'b',
+      'd',
+      'a',
+      'c',
+    ]);
   });
 });

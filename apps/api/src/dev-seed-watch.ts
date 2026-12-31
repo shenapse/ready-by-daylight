@@ -1,24 +1,19 @@
 /** Sample watchlists for the Build Watch pages; part of the development data in `dev-seed.ts`. */
 import type { BuildLoadout } from '@rbd/core';
 import { randomToken, sha256Hex } from './crypto.js';
+import { fillAnonymous, fillShowcase, input, survivor } from './dev-seed-gallery.js';
 import { DAY_MS } from './eligibility.js';
+import { publishGallery } from './gallery.js';
 import type { AppContext, OrgRow, UserRow, WatchlistBuildRow, WatchlistRow } from './types.js';
-import { type BuildInput, evaluateWatchlist, writeBuilds } from './watch.js';
+import { evaluateWatchlist, writeBuilds } from './watch.js';
 import { encryptWebhookField, maskWebhookUrl } from './watch-webhooks.js';
 
-const slots = (size: number, slugs: string[]) => Array.from({ length: size }, (_, i) => slugs[i] ?? null);
-const survivor = (playerLabel: string, perks: string[], item: string | null = null) => ({
-  perks: slots(4, perks),
-  item,
-  addons: slots(2, []),
-  offering: null,
-  playerLabel,
-});
 const solo = (...perks: string[]): BuildLoadout => ({
   mode: 'solo_survivor',
   againstKillerSlug: null,
   survivor: survivor('Meg', perks),
 });
+const slots = (size: number, slugs: string[]) => Array.from({ length: size }, (_, i) => slugs[i] ?? null);
 const squad = (thirdItem: string, fourthPerk: string): BuildLoadout => ({
   mode: 'survivor_squad',
   againstKillerSlug: 'the_nurse',
@@ -30,19 +25,12 @@ const squad = (thirdItem: string, fourthPerk: string): BuildLoadout => ({
   ],
 });
 
-const input = (title: string, build: BuildLoadout, extra: Partial<BuildInput> = {}): BuildInput => ({
-  title,
-  build,
-  externalId: null,
-  externalUrl: null,
-  note: null,
-  ...extra,
-});
-
 export interface WatchSeed {
   /** A player with personal watchlists, and their teammate. */
   player: UserRow;
   teammate: UserRow;
+  /** Edits the organization's watchlist without belonging to the organization. */
+  guest: UserRow;
   org: OrgRow;
   rulesetId: string;
   activeEventId: string | null;
@@ -139,6 +127,43 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
       { userId: teammate.id },
     );
 
+    // Published before one of its builds was edited, so that there is a change to publish.
+    await publishGallery(
+      c,
+      list,
+      {
+        expectedRevision: 0,
+        settings: {
+          teamName: 'Fog Squad',
+          logo: null,
+          introduction: null,
+          websiteUrl: null,
+          discordUrl: null,
+          showPlayerNames: false,
+          showDates: true,
+          violationDisplay: 'warn',
+        },
+        sheets: created.map((row) => ({ buildId: row.id, revision: row.revision + Number(row.id === fixed.id), description: null })),
+      },
+      player,
+    );
+    // As if published while a person could still show more: visitors do not see it, and the tab says so.
+    await db
+      .prepare(
+        `UPDATE watch_galleries SET settings_json = json_set(settings_json,
+           '$.introduction', 'Builds we bring to Season 1.', '$.websiteUrl', 'https://example.com/fog-squad')
+         WHERE watchlist_id = ?`,
+      )
+      .bind(list.id)
+      .run();
+    const [runner] = created;
+    await writeBuilds(
+      c,
+      list,
+      { updates: [{ row: runner!, next: input(runner!.title, solo('dead_hard', 'lithe', 'adrenaline'), { note: runner!.note }) }] },
+      { userId: player.id },
+    );
+
     // Paused, so that no check sends anything to this made-up address.
     const webhookId = crypto.randomUUID();
     const url = 'https://hooks.example.com/rbd';
@@ -188,6 +213,10 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
   // An organization's watchlist, kept in sync by an external service.
   await ensure('dev-watch-org', 'Recommended builds', { org }, { rulesetId: seed.rulesetId }, 'all_changes', async (list) => {
     await addToken(list, 'League site', 'sync', org.owner_user_id);
+    await db
+      .prepare('INSERT INTO watchlist_members (watchlist_id, user_id, joined_at) VALUES (?, ?, ?)')
+      .bind(list.id, seed.guest.id, now - 2 * DAY_MS)
+      .run();
     const external = (id: string) => ({ externalId: id, externalUrl: `https://example.com/builds/${id}` });
     await writeBuilds(
       c,
@@ -213,6 +242,14 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
       { label: 'League site' },
     );
   });
+
+  // Larger galleries, for reviewing the public page itself.
+  await ensure('dev-watch-showcase', 'Gallery showcase', { org }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
+    fillShowcase(c, list, org),
+  );
+  await ensure('dev-watch-anonymous', 'Starter builds', { user: player }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
+    fillAnonymous(c, list, player),
+  );
 
   return added;
 }

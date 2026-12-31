@@ -4,13 +4,15 @@ import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement } from '../db.js';
 import { ApiError, notFound, readJson } from '../http.js';
-import { accountRateLimit, ORG_MANAGERS, publicOrigin, rateLimit } from '../middleware.js';
+import { accountRateLimit, publicOrigin, rateLimit } from '../middleware.js';
 import { ACCESS_TOKEN_PREFIX, MCP_SCOPES, oauthUrls, revokeGrantStatements } from '../oauth.js';
 import {
   findProject,
+  managesProject,
   type ProjectAccess,
   projectAccess,
   projectConflict,
+  projectOwnerSuspended,
   ProjectWorkspace,
   requireAuthoring,
   requireProject,
@@ -158,7 +160,8 @@ async function authenticate(c: AppContext): Promise<McpCaller> {
 
   let readOnlyReason: string | null = null;
   if (access.project.org_id === null) {
-    await requireAuthoring(c, access);
+    await requireAuthoring(c, access, { readsOnly: true });
+    if (access.ownerSuspended) readOnlyReason = projectOwnerSuspended().message;
   } else if (token.access === 'edit') {
     readOnlyReason = await requireAuthoring(c, access).then(
       () => null,
@@ -195,7 +198,7 @@ function remoteProfile({ token, access, readOnlyReason }: McpCaller): McpServerP
     serverInfo: { ...MCP_SERVER_INFO, name: 'rbd-remote', title: 'Ready by Daylight Remote MCP' },
     saves: 'to the project on the server at once (its draft is never public by itself)',
     baseline: org
-      ? 'the version that is live on the site, hotfix included (nothing, before the first publication)'
+      ? 'the files of the version that is live on the site, without its Hot fix, which stays in force whatever is published (nothing, before the first publication)'
       : 'the baseline chosen on the website, or else the event published last (nothing, before that)',
     allowMutations: token.access === 'edit' && readOnlyReason === null,
     context: [
@@ -244,16 +247,17 @@ export async function requireMcpGrant(c: AppContext, access: ProjectAccess, mode
   if (access.user.suspended_at !== null) throw new ApiError(403, 'account_suspended', 'This account is suspended');
   // Any member may read an organization's draft. Editing is an organization write, though not a
   // publication: no MFA requirement. Personal projects need full eligibility either way.
-  if (access.project.org_id === null || mode === 'edit') await requireAuthoring(c, access);
+  if (access.project.org_id === null || mode === 'edit') await requireAuthoring(c, access, { readsOnly: mode === 'read' });
   if (mode === 'edit') requireRbdManaged(access.project);
 }
 
 /** Mounted at `/api/projects`. */
 export const mcpProjectRoutes = new Hono<AppEnv>()
-  /** People see their own tokens; an organization's owners and managers see everyone's, to revoke them. */
+  /** People see their own tokens; those who manage the project see everyone's, to revoke them. */
   .get('/:projectId/mcp-tokens', async (c) => {
-    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
-    const canManage = role !== null && ORG_MANAGERS.includes(role);
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
+    const canManage = managesProject(access);
     const { results } = await c.env.DB.prepare(
       `SELECT t.*, u.discord_username AS username FROM mcp_tokens t
        LEFT JOIN users u ON u.id = t.user_id
@@ -335,14 +339,15 @@ export const mcpProjectRoutes = new Hono<AppEnv>()
 
   /** Revoking is always allowed: for your own tokens, and for managers, anyone's in the organization. */
   .delete('/:projectId/mcp-tokens/:tokenId', async (c) => {
-    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project, user } = access;
     const db = c.env.DB;
     const token = await db
       .prepare('SELECT * FROM mcp_tokens WHERE id = ? AND project_id = ?')
       .bind(c.req.param('tokenId'), project.id)
       .first<McpTokenRow>();
     if (!token) throw notFound('Token');
-    if (token.user_id !== user.id && !(role && ORG_MANAGERS.includes(role))) {
+    if (token.user_id !== user.id && !managesProject(access)) {
       throw new ApiError(403, 'forbidden', "Only owners and managers can revoke other members' tokens");
     }
     if (token.revoked_at === null) {

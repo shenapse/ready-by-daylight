@@ -1,10 +1,11 @@
 import React from 'react';
+import type { BuildLoadout } from '@rbd/core';
 import { ArrowRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import type { PlayerRef, SlotContent } from '../../lib/loadout';
+import { getPlayer, type PlayerRef, type SlotContent } from '../../lib/loadout';
 import { useApp } from '../../lib/context';
 import type { WatchBuild } from '../../lib/types';
-import { type BuildDiff, diffBuilds } from '../../lib/watch';
+import { type BuildDiff, describeModeChange, diffBuilds } from '../../lib/watch';
 import { EntityIcon } from '../EntityIcon';
 import { getSlotLabel } from '../LoadoutTray';
 
@@ -12,6 +13,10 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 
 export const playerName = (t: Translate, { role, survivorIndex = 0 }: PlayerRef): string =>
   role === 'killer' ? t('crafter.role.killer') : t('crafter.survivor.heading', { index: survivorIndex + 1 });
+
+/** What the build calls them, or else their number. */
+export const playerTitle = (t: Translate, build: BuildLoadout, player: PlayerRef): string =>
+  getPlayer(build, player)?.playerLabel?.trim() || playerName(t, player);
 
 function Entity({ content }: { content: SlotContent | null }): React.JSX.Element {
   const { t } = useI18n();
@@ -47,15 +52,16 @@ interface DiffRow {
 
 function diffRows(t: Translate, diff: BuildDiff, title?: { before: string; after: string } | null): DiffRow[] {
   const none = t('common.none');
+  const change = diff.mode && describeModeChange(t, diff.mode.before, diff.mode.after);
   return [
-    ...(title ? [{ key: 'title', label: t('watch.build.title'), ...title }] : []),
-    ...(diff.mode
+    ...(title ? [{ key: 'title', label: t('watch.build.title'), before: title.before || none, after: title.after || none }] : []),
+    ...(change
       ? [
           {
             key: 'mode',
-            label: t('watch.build.mode'),
-            before: t(`watch.build.mode.${diff.mode.before}`),
-            after: t(`watch.build.mode.${diff.mode.after}`),
+            label: t(change.checkChanged ? 'crafter.survivor.check' : 'watch.build.mode'),
+            before: change.before,
+            after: change.after,
           },
         ]
       : []),

@@ -26,13 +26,19 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
+import { AccountMenu } from './components/AccountMenu';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import { DevAccountSwitcher } from './components/DevAccountSwitcher';
+import { LanguageSwitch } from './components/LanguageSwitch';
 import { LogoMark, LogoWordmark } from './components/Logo';
 import { SiteFooter } from './components/SiteFooter';
 import { I18nProvider, useI18n } from './i18n';
 import { AppProvider, useApp } from './lib/context';
+import { dialogHistory } from './lib/dialogHistory';
+import { isEmbedPath, parseEmbedSearch } from './lib/embed';
+import { parseGalleryEmbedSearch, parseGallerySearch } from './lib/gallery';
 import { parseEditorSearch, parsePreviewSearch } from './lib/projectPreview';
+import { SignOutProvider } from './lib/signOut';
 import { docsUrl } from './lib/site';
 import { AdminPage } from './pages/AdminPage';
 import { BalancingExplorerPage } from './pages/BalancingExplorerPage';
@@ -40,7 +46,9 @@ import { BuildCrafterPage } from './pages/BuildCrafterPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPage';
 import { EditorPage } from './pages/EditorPage';
 import { OrganizerPage } from './pages/OrganizerPage';
+import { GalleryPage, GalleryUnavailable } from './pages/GalleryPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
+import { ProjectInvitePage } from './pages/ProjectInvitePage';
 import { ProjectPage } from './pages/ProjectPage';
 import { ProjectPreviewPage } from './pages/ProjectPreviewPage';
 import { WatchInvitePage } from './pages/WatchInvitePage';
@@ -90,21 +98,43 @@ function isAuthoringPath(pathname: string): boolean {
   );
 }
 
+/** Always there: screen readers only announce what changes inside it. */
+function Toast(): React.JSX.Element {
+  const { toast } = useApp();
+  return (
+    <div role="status">
+      {toast && (
+        <div className="pointer-events-none fixed bottom-20 right-4 z-50 lg:bottom-5">
+          <div
+            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl shadow-black/60 ${
+              toast.tone === 'success'
+                ? 'border-emerald-500/50 bg-emerald-950/95 text-emerald-100'
+                : toast.tone === 'error'
+                  ? 'border-rose-500/50 bg-rose-950/95 text-rose-100'
+                  : 'border-slate-700 bg-[#111623]/95 text-slate-100'
+            }`}
+          >
+            {toast.text}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AppShell(): React.JSX.Element {
-  const { locale, setLocale, locales, t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const {
     gameLocale,
     setGameLocale,
     auth,
     sandbox,
-    toast,
   } = useApp();
 
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const inAuthoring = isAuthoringPath(pathname);
   const authoringHome: '/workspace' | '/organizer' = auth.authenticated ? '/workspace' : '/organizer';
 
-  const showSandboxNav = sandbox.active || pathname.startsWith('/sandbox');
   const showAdminNav =
     (!auth.user?.suspendedAt &&
       (auth.user?.platformRole === 'admin' || auth.user?.platformRole === 'reviewer')) ||
@@ -117,6 +147,9 @@ function AppShell(): React.JSX.Element {
     icon: FileText,
   };
 
+  // Only a local `rbd serve` has a workspace to review.
+  const sandboxNavItems: NavItem[] = sandbox.active ? [{ kind: 'route', to: '/sandbox', label: t('nav.sandbox'), icon: Terminal }] : [];
+
   const playerNavItems: NavItem[] = [
     { kind: 'route', to: '/', label: t('nav.crafter'), icon: Wrench },
     { kind: 'route', to: '/rules', label: t('nav.explorer'), icon: BookOpen },
@@ -128,9 +161,7 @@ function AppShell(): React.JSX.Element {
         { kind: 'route', to: '/workspace', label: t('nav.workspace'), icon: FolderKanban },
         { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
         { kind: 'route', to: '/organizer', label: t('nav.organizer'), icon: Building2 },
-        ...(showSandboxNav
-          ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
-          : []),
+        ...sandboxNavItems,
         docsNavItem,
         ...(showAdminNav
           ? [{ kind: 'route' as const, to: '/admin' as const, label: t('nav.admin'), icon: ShieldCheck }]
@@ -139,24 +170,21 @@ function AppShell(): React.JSX.Element {
     : [
         { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
         { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
-        { kind: 'route', to: '/sandbox', label: t('nav.sandbox'), icon: Terminal },
+        ...sandboxNavItems,
         docsNavItem,
       ];
 
   // With an account, phones have no room for the Web Editor here; the projects page links to it.
   const authoringMobileNavItems: NavItem[] = auth.authenticated
     ? authoringDesktopNavItems.filter((item) => item.kind !== 'route' || item.to !== '/editor')
-    : [
-        { kind: 'route', to: '/organizer', label: t('nav.guide'), icon: Compass },
-        { kind: 'route', to: '/editor', label: t('nav.editor'), icon: FilePenLine },
-        ...(showSandboxNav
-          ? [{ kind: 'route' as const, to: '/sandbox' as const, label: t('nav.sandbox'), icon: Terminal }]
-          : []),
-        docsNavItem,
-      ];
+    : authoringDesktopNavItems;
 
   const desktopNavItems = inAuthoring ? authoringDesktopNavItems : playerNavItems;
   const mobileNavItems = inAuthoring ? authoringMobileNavItems : playerNavItems;
+
+  // Six entries, for platform staff with the Review Studio open, leave no room for the name at any width.
+  const crowded = desktopNavItems.length > 5;
+  const wordmarkBesideNav = crowded ? 'lg:hidden' : inAuthoring ? 'lg:max-xl:hidden' : '';
 
   const isRouteActive = (to: NavRoute) => {
     if (to === '/') return pathname === '/' || /^\/e\/[^/]+\/craft$/.test(pathname);
@@ -183,12 +211,16 @@ function AppShell(): React.JSX.Element {
             className="flex min-w-0 items-center gap-2.5"
           >
             <LogoMark className="h-8 w-8 shrink-0" />
-            {/* The name does not fit beside the controls on the narrowest phones. */}
-            <div className="hidden min-w-0 min-[420px]:block">
-              <LogoWordmark className="h-[18px] w-auto text-white" />
-              <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
-                {inAuthoring ? t('nav.authoring') : t('app.subtitle')}
-              </div>
+            {/* Only where the name fits beside the controls: `sm` adds the game language, `lg` the navigation. */}
+            <div className={`hidden min-w-0 min-[34rem]:max-sm:block md:block ${wordmarkBesideNav}`}>
+              <LogoWordmark
+                className={`w-auto text-white ${inAuthoring ? 'h-[18px]' : 'h-[22px] md:h-6 lg:h-[20px] xl:h-[26px]'}`}
+              />
+              {inAuthoring && (
+                <div className="hidden truncate text-xs font-medium text-slate-400 xl:block">
+                  {t('nav.authoring')}
+                </div>
+              )}
             </div>
           </Link>
 
@@ -227,7 +259,7 @@ function AppShell(): React.JSX.Element {
             })}
           </nav>
 
-          {/* Right Controls: View Switch + UI Locale + Game Data Locale */}
+          {/* Right Controls: View Switch + UI Locale + Game Data Locale + Account */}
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
             {/* Switch between Player View and Authoring View */}
             {inAuthoring ? (
@@ -236,7 +268,7 @@ function AppShell(): React.JSX.Element {
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#111623] px-2 py-1 text-xs font-semibold text-slate-300 transition hover:border-sky-500/60 hover:text-white"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                <span>{t('nav.playerView')}</span>
+                <span className={crowded ? 'lg:max-xl:sr-only' : ''}>{t('nav.playerView')}</span>
               </Link>
             ) : (
               <Link
@@ -248,25 +280,7 @@ function AppShell(): React.JSX.Element {
               </Link>
             )}
 
-            {/* UI Language Toggle */}
-            <div
-              className="inline-flex items-center rounded-lg border border-slate-800 bg-[#111623] p-0.5 text-xs font-bold"
-              role="group"
-              aria-label={t('nav.language')}
-            >
-              {locales.map(({ code, shortName }) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setLocale(code)}
-                  className={`rounded-md px-2 py-1 transition ${
-                    locale === code ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {shortName}
-                </button>
-              ))}
-            </div>
+            <LanguageSwitch onChange={setLocale} />
 
             {/* Game Entity Language Selector (14 official DbD locales) */}
             <label className="hidden items-center gap-1 rounded-lg border border-slate-800 bg-[#111623] px-2 py-1 text-xs text-slate-300 sm:inline-flex">
@@ -284,6 +298,8 @@ function AppShell(): React.JSX.Element {
                 ))}
               </select>
             </label>
+
+            <AccountMenu />
           </div>
         </div>
 
@@ -318,7 +334,7 @@ function AppShell(): React.JSX.Element {
       {/* Mobile Fixed Thumb-Friendly Bottom Navigation (<1024px) */}
       <nav
         aria-label={t('nav.label')}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="bottom-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#0b0e16]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
         <div
           className="grid"
@@ -357,22 +373,7 @@ function AppShell(): React.JSX.Element {
 
       <DevAccountSwitcher />
 
-      {/* Transient Toast */}
-      {toast && (
-        <div className="pointer-events-none fixed bottom-20 right-4 z-50 lg:bottom-5">
-          <div
-            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl shadow-black/60 ${
-              toast.tone === 'success'
-                ? 'border-emerald-500/50 bg-emerald-950/95 text-emerald-100'
-                : toast.tone === 'error'
-                  ? 'border-rose-500/50 bg-rose-950/95 text-rose-100'
-                  : 'border-slate-700 bg-[#111623]/95 text-slate-100'
-            }`}
-          >
-            {toast.text}
-          </div>
-        </div>
-      )}
+      <Toast />
     </div>
   );
 }
@@ -382,9 +383,38 @@ const watchSaveSearch = (search: Record<string, unknown>): { watchSave?: 1 } => 
   watchSave: String(search.watchSave) === '1' ? 1 : undefined,
 });
 
+/**
+ * What another website shows in a frame: the gallery alone, without the site's navigation or a login.
+ * An unknown address below `/embed/` must not fall back to the Build Crafter there.
+ */
+function EmbedShell(): React.JSX.Element {
+  const isKnown = useRouterState({ select: (s) => s.matches.some(({ routeId }) => routeId === '/embed/gallery/$galleryId') });
+  const { setLocale } = useI18n();
+  return (
+    <div className="min-h-dvh bg-[#090b10] p-3 text-slate-100 sm:p-4">
+      {isKnown ? (
+        <Outlet />
+      ) : (
+        <>
+          <div className="mb-3 flex justify-end">
+            <LanguageSwitch onChange={setLocale} />
+          </div>
+          <GalleryUnavailable />
+        </>
+      )}
+      <Toast />
+    </div>
+  );
+}
+
+function Root(): React.JSX.Element {
+  const isEmbed = useRouterState({ select: (s) => isEmbedPath(s.location.pathname) });
+  return isEmbed ? <EmbedShell /> : <AppShell />;
+}
+
 // Code-based @tanstack/react-router route tree
 const rootRoute = createRootRoute({
-  component: AppShell,
+  component: Root,
 });
 
 const crafterRoute = createRoute({
@@ -392,7 +422,16 @@ const crafterRoute = createRoute({
   path: '/',
   validateSearch: (
     search: Record<string, unknown>,
-  ): { ruleset?: string; v?: string; event?: string; watch?: string; build?: string; watchSave?: 1 } => ({
+  ): {
+    ruleset?: string;
+    v?: string;
+    event?: string;
+    watch?: string;
+    build?: string;
+    watchSave?: 1;
+    gallery?: string;
+    sheet?: string;
+  } => ({
     ruleset:
       typeof search.ruleset === 'string' && search.ruleset.trim()
         ? search.ruleset.trim()
@@ -404,6 +443,9 @@ const crafterRoute = createRoute({
     watch: typeof search.watch === 'string' && search.watch.trim() ? search.watch.trim() : undefined,
     build: typeof search.build === 'string' && search.build.trim() ? search.build.trim() : undefined,
     ...watchSaveSearch(search),
+    // The published sheet to open a copy of.
+    gallery: typeof search.gallery === 'string' && search.gallery.trim() ? search.gallery.trim() : undefined,
+    sheet: typeof search.sheet === 'string' && search.sheet.trim() ? search.sheet.trim() : undefined,
   }),
   component: BuildCrafterPage,
 });
@@ -444,6 +486,7 @@ const explorerPermalinkRoute = createRoute({
   component: BalancingExplorerPage,
 });
 
+/** The studio of a local `rbd serve`. The public site leads on to the Web Editor from here. */
 const sandboxRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sandbox',
@@ -486,6 +529,12 @@ const projectRoute = createRoute({
   component: ProjectPage,
 });
 
+const projectInviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/invite/$token',
+  component: ProjectInvitePage,
+});
+
 const projectPreviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/workspace/$projectId/preview',
@@ -499,6 +548,22 @@ const sharedPreviewRoute = createRoute({
   path: '/preview/$token',
   validateSearch: scopeSearch,
   component: BalancingExplorerPage,
+});
+
+/** A published gallery: needs no login, and nothing on the site lists it. */
+const galleryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/gallery/$galleryId',
+  validateSearch: parseGallerySearch,
+  component: GalleryPage,
+});
+
+/** The same for a frame on another website. `public/_headers` allows framing for this path only. */
+const galleryEmbedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/embed/gallery/$galleryId',
+  validateSearch: (search: Record<string, unknown>) => ({ ...parseGalleryEmbedSearch(search), ...parseEmbedSearch(search) }),
+  component: () => <GalleryPage embed />,
 });
 
 const watchRoute = createRoute({
@@ -556,8 +621,11 @@ const routeTree = rootRoute.addChildren([
   organizerRoute,
   workspaceRoute,
   projectRoute,
+  projectInviteRoute,
   projectPreviewRoute,
   sharedPreviewRoute,
+  galleryRoute,
+  galleryEmbedRoute,
   watchRoute,
   watchlistRoute,
   watchInviteRoute,
@@ -569,6 +637,7 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
+  ...(dialogHistory && { history: dialogHistory.history }),
   defaultNotFoundComponent: BuildCrafterPage,
 });
 
@@ -583,7 +652,9 @@ export function App(): React.JSX.Element {
     <I18nProvider>
       <AppProvider>
         <ConfirmProvider>
-          <RouterProvider router={router} />
+          <SignOutProvider>
+            <RouterProvider router={router} />
+          </SignOutProvider>
         </ConfirmProvider>
       </AppProvider>
     </I18nProvider>
