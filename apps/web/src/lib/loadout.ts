@@ -19,6 +19,9 @@ import { matchesSlotRef } from './buildState';
 export type PlayerRef = Pick<BuildSlotRef, 'role' | 'survivorIndex'>;
 export type SlotType = BuildSlotRef['slotType'];
 
+/** The Killer choice of a build: for Survivors, the opponent. */
+export const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
+
 export function getPlayerRef(slotRef: BuildSlotRef): PlayerRef {
   return slotRef.role === 'killer'
     ? { role: 'killer' }
@@ -230,6 +233,22 @@ export function pickEntity(
   };
 }
 
+/** A change to a build and to the slot that the next pick fills, as whole states to go back to. */
+export interface PickStep {
+  before: PickResult;
+  after: PickResult;
+}
+
+/**
+ * What to go back to, or null once anything else has changed the build or activated a slot. Compares by
+ * identity: going back must not undo a later change along with the step.
+ */
+export function revertStep(step: PickStep, current: PickResult): PickResult | null {
+  return step.after.build === current.build && step.after.activeSlot === current.activeSlot
+    ? step.before
+    : null;
+}
+
 /** Empties a slot. The next pick goes there, unless the active slot is empty or of another kind. */
 export function unequipSlot(
   build: BuildLoadout,
@@ -239,6 +258,15 @@ export function unequipSlot(
   const next = setSlot(build, slot, null);
   const takeOver = slot.slotType === activeSlot.slotType && getSlotSlug(next, activeSlot) !== null;
   return { build: next, activeSlot: takeOver ? slot : activeSlot };
+}
+
+/**
+ * Empties the one slot that was asked for, with the add-ons that go with it. Null when there is nothing to
+ * empty: a Killer build always has its Killer, while Survivors can do without a particular opponent.
+ */
+export function emptySlot(build: BuildLoadout, slot: BuildSlotRef): BuildLoadout | null {
+  if (slot.slotType !== 'character') return getSlotSlug(build, slot) ? setSlot(build, slot, null) : null;
+  return build.mode !== 'solo_killer' && build.againstKillerSlug ? { ...build, againstKillerSlug: null } : null;
 }
 
 /** For each entity of this kind, the indices of the other Survivors on the team who have it. */
@@ -264,7 +292,7 @@ export function getSlotKey({ role, survivorIndex = 0, slotType, slotIndex = 0 }:
   return [role, survivorIndex, slotType, slotIndex].join(':');
 }
 
-/** Null when the build has no such slot. */
+/** Null when the build has no such loadout slot. */
 export function parseSlotKey(build: BuildLoadout, key: string): BuildSlotRef | null {
   const players: PlayerRef[] = [
     { role: 'killer' },

@@ -135,6 +135,8 @@ const SWAP_CLASSES: Record<SlotSwapState, string> = {
 interface SlotButtonProps {
   /** Gives an empty slot its shape. */
   kind: SlotKind;
+  /** Tells the page which slot this is: see `getSlotKey`. */
+  slotKey: string;
   label: string;
   emptyLabel: string;
   content: SlotContent | null;
@@ -145,12 +147,13 @@ interface SlotButtonProps {
   /** Defaults to "detailed". */
   view?: EntityView;
   /** Set when the content can be swapped with that of another slot: see `useSlotSwap`. */
-  swap?: { key: string; active: boolean; state?: SlotSwapState };
+  swap?: { active: boolean; state?: SlotSwapState };
   onClick: () => void;
 }
 
 export function SlotButton({
   kind,
+  slotKey,
   label,
   emptyLabel,
   content,
@@ -198,7 +201,7 @@ export function SlotButton({
     return (
       <IconButton
         {...purpose}
-        data-slot={swap?.key}
+        data-slot={slotKey}
         aria-disabled={disabled || (swap?.active && swap.state === 'blocked') || undefined}
         onClick={disabled ? undefined : onClick}
         tooltip={
@@ -234,7 +237,7 @@ export function SlotButton({
     <button
       type="button"
       {...purpose}
-      data-slot={swap?.key}
+      data-slot={slotKey}
       aria-disabled={(swap?.active && swap.state === 'blocked') || undefined}
       disabled={disabled}
       onClick={onClick}
@@ -350,6 +353,7 @@ export function LoadoutCard({
       <SlotButton
         key={`${slotType}-${slotIndex ?? 0}`}
         kind={slotType}
+        slotKey={getSlotKey(slotRef)}
         label={label}
         emptyLabel={needsItem ? t('crafter.slot.selectItemFirst') : t('crafter.slot.empty')}
         content={content}
@@ -359,7 +363,7 @@ export function LoadoutCard({
         view={slotType === 'character' ? 'detailed' : view}
         swap={
           swap && slotType !== 'character'
-            ? { key: getSlotKey(slotRef), active: swap.active, state: swap.getState(slotRef) }
+            ? { active: swap.active, state: swap.getState(slotRef) }
             : undefined
         }
         onClick={() => onPickSlot(slotRef)}

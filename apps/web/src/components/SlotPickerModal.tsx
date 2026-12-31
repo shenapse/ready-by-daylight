@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   getCatalog,
   searchCatalog,
@@ -13,7 +14,8 @@ import { getEntityRuleStatus, rarityBadgeClass } from '../lib/buildState';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
 import { groupByItemType, ITEM_TYPE_ICON_SLUGS, sortPickerItems } from '../lib/entityOrder';
 import { useEntityView } from '../lib/entityView';
-import { isPlainEnter, isTouchDevice, useCoveredArea } from '../lib/onScreenKeyboard';
+import { isImeKey, isPlainEnter, isTouchDevice, useCoveredArea } from '../lib/onScreenKeyboard';
+import { endsRevert, isArrowKey, isRevertKey, moveInGrid } from '../lib/pickerKeyboard';
 import { useDialog } from '../lib/useDialog';
 import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
@@ -26,6 +28,12 @@ import { IconButton } from './IconButton';
 const SCROLL_TOLERANCE_PX = 10;
 /** The list has come to rest once it has not moved for this long. */
 const SCROLL_REST_MS = 150;
+
+const SEARCH_FIELD = 'input[type="search"]';
+
+function focusSearch(panel: HTMLElement | null): void {
+  panel?.querySelector<HTMLElement>(SEARCH_FIELD)?.focus();
+}
 
 /** Teammates who have an entity. */
 export interface TeammateSelection {
@@ -57,6 +65,9 @@ export interface SlotPickerConfig {
   getBadges?: (slug: string) => (ColorBadgeProps & { key: string })[];
   /** Single choice: the picked entity or null when cleared. With a tray: the clicked entity. */
   onSelect: (slug: string | null) => void;
+
+  /** With a tray: takes back the last pick. Only set while nothing else has changed since. */
+  onRevertPick?: () => void;
 
   /** The player's slots. The picker then stays open after a choice until the user is done. */
   tray?: (isCompact: boolean) => React.ReactNode;
@@ -91,10 +102,25 @@ export function SlotPickerModal({
   /** While the on-screen keyboard is in use, only what searching takes is shown above the list. */
   const [isCompact, setIsCompact] = useState(false);
 
+  const trayRef = useRef<HTMLDivElement | null>(null);
+  /** The last input was a key: only then the keys are explained. */
+  const [isUsingKeys, setIsUsingKeys] = useState(false);
+  const [isTrayFocused, setIsTrayFocused] = useState(false);
+
   const isOpen = config !== null;
+  if (!isOpen && (isUsingKeys || isTrayFocused)) {
+    setIsUsingKeys(false);
+    setIsTrayFocused(false);
+  }
 
   const covered = useCoveredArea(overlayRef, isOpen);
-  useDialog(panelRef, isOpen, onClose, 'input[type="search"]');
+  useDialog(panelRef, isOpen, onClose, SEARCH_FIELD);
+
+  const category = config?.category;
+  // Another category replaces the list, and with it the button that led there, such as "choose an item".
+  useEffect(() => {
+    if (category && document.activeElement === document.body && !isTouchDevice()) focusSearch(panelRef.current);
+  }, [category]);
 
   if (!config) return null;
 
@@ -102,6 +128,26 @@ export function SlotPickerModal({
   const choose = (slug: string | null) => {
     config.onSelect(slug);
     if (!staysOpen) onClose();
+  };
+
+  /** Left and right go through the slots, whatever they take. Enter goes on to the search for the slot. */
+  const onTrayKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const slot = (e.target as HTMLElement).closest<HTMLElement>('[data-tray-slot]');
+    if (!slot || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isTouchDevice()) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const slots = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-tray-slot]')];
+      const step = e.key === 'ArrowRight' ? 1 : -1;
+      const next = slots[(slots.indexOf(slot) + step + slots.length) % slots.length];
+      next?.focus();
+      next?.click();
+    } else if (isPlainEnter(e)) {
+      e.preventDefault();
+      if (e.repeat) return;
+      // A slot of another kind brings a new search field.
+      flushSync(() => slot.click());
+      focusSearch(panelRef.current);
+    }
   };
 
   const closeButton = staysOpen ? (
@@ -140,6 +186,7 @@ export function SlotPickerModal({
           role="dialog"
           aria-modal="true"
           aria-label={config.title}
+          data-slot-picker=""
           tabIndex={-1}
           style={{ '--picker-scale': scale / 100 } as React.CSSProperties}
           // A fixed height, so that searching and resizing the options don't move the window.
@@ -147,6 +194,10 @@ export function SlotPickerModal({
             staysOpen ? 'md:h-[88dvh]' : 'md:h-[85dvh]'
           }`}
           onClick={(e) => e.stopPropagation()}
+          onKeyDownCapture={() => {
+            if (!isTouchDevice()) setIsUsingKeys(true);
+          }}
+          onPointerDownCapture={() => setIsUsingKeys(false)}
         >
           {isCompact ? (
             <p aria-live="polite" className="sr-only">
@@ -181,7 +232,15 @@ export function SlotPickerModal({
               </div>
 
               {config.tray && (
-                <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.tray(false)}</div>
+                <div
+                  ref={trayRef}
+                  onKeyDown={onTrayKeyDown}
+                  onFocus={() => setIsTrayFocused(true)}
+                  onBlur={() => setIsTrayFocused(false)}
+                  className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5"
+                >
+                  {config.tray(false)}
+                </div>
               )}
               {config.extra && <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.extra}</div>}
             </>
@@ -197,6 +256,13 @@ export function SlotPickerModal({
             onChangeCompact={setIsCompact}
             isKeyboardOpen={covered.isKeyboardOpen}
             closeButton={closeButton}
+            isUsingKeys={isUsingKeys}
+            isTrayFocused={isTrayFocused}
+            onFocusTray={() => {
+              const slot = trayRef.current?.querySelector<HTMLElement>('[data-tray-slot][aria-current]');
+              slot?.focus();
+              return !!slot;
+            }}
             scale={scale}
             onChangeScale={(next) => {
               setScale(next);
@@ -217,6 +283,10 @@ interface PickerListProps extends Omit<SlotPickerModalProps, 'config' | 'onClose
   isKeyboardOpen: boolean;
   /** Shown beside the search while compact. */
   closeButton: React.ReactNode;
+  isUsingKeys: boolean;
+  isTrayFocused: boolean;
+  /** Moves the focus to the active slot. False without slots to go to. */
+  onFocusTray: () => boolean;
   scale: number;
   onChangeScale: (scale: number) => void;
 }
@@ -232,6 +302,9 @@ function PickerList({
   onChangeCompact,
   isKeyboardOpen,
   closeButton,
+  isUsingKeys,
+  isTrayFocused,
+  onFocusTray,
   scale,
   onChangeScale,
 }: PickerListProps): React.JSX.Element {
@@ -251,6 +324,62 @@ function PickerList({
     if (nextScrollTop.current === null) return;
     listRef.current?.scrollTo({ top: nextScrollTop.current });
     nextScrollTop.current = null;
+  }, [query]);
+
+  /** The option that the arrow keys have moved to. The focus stays in the search, so typing and IMEs go on. */
+  const [cursor, setCursor] = useState<string | null>(null);
+  /** What has just been equipped by key, and the search it was found with. Backspace goes back to before it. */
+  const [keyPick, setKeyPick] = useState<{ name: string; query: string } | null>(null);
+  const revertible = config.onRevertPick ? keyPick : null;
+  /** The restored search is selected, so the Backspace that restored it would delete it when held down. */
+  const isHoldingRevert = useRef(false);
+  const selectsSearch = useRef(false);
+  useLayoutEffect(() => {
+    if (selectsSearch.current) searchRef.current?.select();
+    selectsSearch.current = false;
+  }, [query]);
+
+  // Whatever the user does next, wherever it is, a later Backspace is not meant for the pick any more.
+  const hasKeyPick = keyPick !== null;
+  useEffect(() => {
+    if (!hasKeyPick) return;
+    const end = () => setKeyPick(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeKey(e) || endsRevert(e.key)) end();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('compositionstart', end, true);
+    document.addEventListener('pointerdown', end, true);
+    document.addEventListener('wheel', end, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('compositionstart', end, true);
+      document.removeEventListener('pointerdown', end, true);
+      document.removeEventListener('wheel', end, true);
+    };
+  }, [hasKeyPick]);
+
+  const changeQuery = (next: string) => {
+    setKeyPick(null);
+    setQuery(next);
+    setCursor(null);
+    // The first result is the one that Enter picks.
+    if (!isTouchDevice() && next !== query) nextScrollTop.current = 0;
+  };
+
+  // Escape empties the search first, wherever the focus is. With an empty one it closes the dialog.
+  useEffect(() => {
+    if (!query) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || isImeKey(e) || isTouchDevice()) return;
+      e.preventDefault();
+      nextScrollTop.current = 0;
+      setQuery('');
+      setCursor(null);
+      searchRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, [query]);
 
   const { selectedSlug, equippedSlugs } = config;
@@ -327,6 +456,89 @@ function PickerList({
     [category, itemType, shownItems],
   );
 
+  // As listed, which the groups may order differently from the results.
+  const orderedItems = groupedByItemType?.flatMap((group) => group.items) ?? shownItems;
+  const highlighted = blocked
+    ? undefined
+    : (orderedItems.find((item) => item.slug === cursor) ??
+      (query.trim() && !isTouchDevice() ? orderedItems[0] : undefined));
+
+  const chooseByKey = (slug: string) => {
+    if (config.tray) {
+      changeQuery('');
+      searchRef.current?.focus();
+      const item = orderedItems.find((option) => option.slug === slug);
+      if (item && !ownSlugs.has(slug)) setKeyPick({ name: item.displayName, query });
+    }
+    onChoose(slug);
+  };
+
+  const revertPick = ({ query: previous }: { query: string }) => {
+    isHoldingRevert.current = true;
+    selectsSearch.current = previous !== '';
+    changeQuery(previous);
+    config.onRevertPick?.();
+  };
+
+  const onListKeys = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (isImeKey(e.nativeEvent) || isTouchDevice()) return;
+    const input = e.target === searchRef.current ? searchRef.current : null;
+    const focused = (e.target as HTMLElement).closest<HTMLElement>('[data-picker-option]')?.dataset.pickerOption;
+    if (!input && !focused) return;
+
+    if (!e.repeat) isHoldingRevert.current = false;
+    if (input && e.key === 'Backspace') {
+      if (revertible && isRevertKey(e.nativeEvent, input.value)) {
+        e.preventDefault();
+        revertPick(revertible);
+      } else if (isHoldingRevert.current) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      // Holding the key down must not go on picking.
+      if (e.repeat) return;
+      const slug = focused ?? highlighted?.slug;
+      if (blocked) blocked.onAction();
+      else if (slug) chooseByKey(slug);
+      return;
+    }
+    if (input && e.key === 'Tab' && e.shiftKey) {
+      if (onFocusTray()) e.preventDefault();
+      return;
+    }
+    if (input && (e.key === 'Home' || e.key === 'End')) setCursor(null);
+    if (blocked || !isArrowKey(e.key) || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (input && cursor === null) {
+      // Until the arrows have gone to the options, they edit the search.
+      const isAtEnd = input.selectionStart === input.value.length;
+      if (e.key !== 'ArrowDown' && !(e.key === 'ArrowRight' && isAtEnd)) return;
+    }
+    const options = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-picker-option]') ?? [])];
+    if (options.length === 0) return;
+    e.preventDefault();
+    const from = options.findIndex((option) => option.dataset.pickerOption === (focused ?? highlighted?.slug));
+    const next =
+      from < 0
+        ? 0
+        : moveInGrid(
+            options.map((option) => option.getBoundingClientRect()),
+            from,
+            e.key,
+          );
+    // Up and left from the first options lead back to the search.
+    const isLeaving = next === null && (e.key === 'ArrowUp' || e.key === 'ArrowLeft');
+    const target = isLeaving ? null : (options[next ?? from] ?? null);
+    setCursor(target?.dataset.pickerOption ?? null);
+    if (!input) searchRef.current?.focus();
+    if (isLeaving || next === 0) listRef.current?.scrollTo({ top: 0 });
+    else target?.scrollIntoView({ block: 'nearest' });
+  };
+
   const choose = (slug: string) => {
     // Unequipping corrects a pick, so the results stay for another one.
     if (config.tray && isTouchDevice() && !ownSlugs.has(slug)) {
@@ -351,7 +563,7 @@ function PickerList({
         : `border-slate-700/80 ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
     } ${isRestricted && !isOwn && !teammates ? 'opacity-75 hover:opacity-100' : ''} ${
       isOwn ? 'picker-equipped' : ''
-    } ${teammates ? 'picker-teammate' : ''}`;
+    } ${teammates ? 'picker-teammate' : ''} ${item.slug === highlighted?.slug ? 'picker-cursor' : ''}`;
     const icon = (
       <EntityIcon
         category={item.category}
@@ -423,6 +635,7 @@ function PickerList({
       return (
         <IconButton
           key={item.slug}
+          data-picker-option={item.slug}
           aria-pressed={isOwn}
           onClick={() => choose(item.slug)}
           tooltip={details}
@@ -446,6 +659,7 @@ function PickerList({
       <button
         key={item.slug}
         type="button"
+        data-picker-option={item.slug}
         aria-pressed={isOwn}
         onClick={() => choose(item.slug)}
         className={`picker-option group flex min-w-0 items-center text-left ${box}`}
@@ -469,10 +683,19 @@ function PickerList({
             autoComplete="off"
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
+              changeQuery(e.target.value);
               setClearedSearch(null);
             }}
             {...search.inputProps}
+            onKeyDown={(e) => {
+              search.inputProps.onKeyDown(e);
+              onListKeys(e);
+            }}
+            onPointerDown={() => setCursor(null)}
+            onBlur={() => {
+              search.inputProps.onBlur();
+              setKeyPick(null);
+            }}
             aria-label={t('crafter.picker.searchPlaceholder')}
             placeholder={t('crafter.picker.searchPlaceholder')}
             className="w-full rounded-xl border border-slate-700/80 bg-[#111623] py-1.5 pl-9 pr-8 pointer-coarse:pr-11 text-base text-slate-100 placeholder-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 sm:py-2 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
@@ -482,7 +705,7 @@ function PickerList({
               type="button"
               onMouseDown={search.keepFocus}
               onClick={() => {
-                setQuery('');
+                changeQuery('');
                 searchRef.current?.focus();
               }}
               aria-label={t('crafter.picker.clearSearch')}
@@ -529,6 +752,7 @@ function PickerList({
         ref={listRef}
         onMouseDown={search.keepFocus}
         {...search.listProps}
+        onKeyDown={onListKeys}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2.5 sm:px-5"
       >
         {blocked ? (
@@ -633,7 +857,52 @@ function PickerList({
           </>
         )}
       </div>
+
+      {isUsingKeys && !isCompact && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-800/80 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-300 sm:px-5">
+          {isTrayFocused ? (
+            <>
+              <KeyHint keys="← →">{t('crafter.picker.keys.slots')}</KeyHint>
+              <KeyHint keys="Enter">{t('crafter.picker.keys.search')}</KeyHint>
+            </>
+          ) : (
+            <>
+              {(blocked || highlighted) && (
+                <span aria-live="polite">
+                  <KeyHint keys="Enter">
+                    {blocked?.actionLabel ??
+                      (config.tray && highlighted && ownSlugs.has(highlighted.slug)
+                        ? t('crafter.picker.unequip', { name: highlighted.displayName })
+                        : t('crafter.picker.keys.pick', { name: highlighted?.displayName ?? '' }))}
+                  </KeyHint>
+                </span>
+              )}
+              {revertible && (
+                <span aria-live="polite">
+                  <KeyHint keys="Backspace">{t('crafter.picker.keys.revert', { name: revertible.name })}</KeyHint>
+                </span>
+              )}
+              {!blocked && <KeyHint keys="↑ ↓ ← →">{t('crafter.picker.keys.move')}</KeyHint>}
+              {config.tray && <KeyHint keys="Shift+Tab">{t('crafter.picker.keys.tray')}</KeyHint>}
+            </>
+          )}
+          <KeyHint keys="Esc">
+            {query ? t('crafter.picker.clearSearch') : t('common.close')}
+          </KeyHint>
+        </div>
+      )}
     </>
+  );
+}
+
+function KeyHint({ keys, children }: { keys: string; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <kbd className="whitespace-nowrap rounded border border-slate-600 bg-slate-800 px-1.5 font-sans font-semibold text-slate-100">
+        {keys}
+      </kbd>
+      <span>{children}</span>
+    </span>
   );
 }
 

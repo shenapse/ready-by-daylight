@@ -7,7 +7,7 @@ import {
   localizeViolation,
   matchesSlotRef,
 } from '../lib/buildState';
-import { getPlayerRef, getSlotContent, listLoadoutSlots } from '../lib/loadout';
+import { getPlayerRef, getSlotContent, getSlotKey, listLoadoutSlots } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
 
 export interface LoadoutTrayProps {
@@ -53,9 +53,14 @@ export function LoadoutTray({
         const isActive = matchesSlotRef(slotRef, activeSlot);
         const label = getSlotLabel(t, slotRef);
         return (
-          <div key={`${slotRef.slotType}-${slotRef.slotIndex ?? 0}`} className="relative flex h-[2.875rem] min-w-0 sm:h-[3.25rem] short:h-[2.875rem]">
+          <div
+            key={`${slotRef.slotType}-${slotRef.slotIndex ?? 0}`}
+            data-slot={getSlotKey(slotRef)}
+            className="relative flex h-[2.875rem] min-w-0 sm:h-[3.25rem] short:h-[2.875rem]"
+          >
             <button
               type="button"
+              data-tray-slot=""
               aria-current={isActive ? 'true' : undefined}
               onClick={() => onActivate(slotRef)}
               title={violationText || content?.name || label}

@@ -5,7 +5,8 @@ import { type AnyRuleset, type BuildLoadout, compileRuleset, createStarterWorksp
 import { ContextChip, type ContextChipProps } from '../src/components/ContextChip.js';
 import { type ExplorerStart, RulesetExplorerView, type RulesetExplorerViewProps, useExplorerState } from '../src/components/RulesetExplorerView.js';
 import { SlotPickerModal } from '../src/components/SlotPickerModal.js';
-import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../src/components/useSlotPicker.js';
+import { useSlotPicker } from '../src/components/useSlotPicker.js';
+import { KILLER_CHARACTER_SLOT } from '../src/lib/loadout.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { createInitialBuild } from '../src/lib/buildState.js';
 

@@ -1,9 +1,12 @@
 import { useEffect, type RefObject } from 'react';
 import { useBackCloses } from './dialogHistory';
-import { isTouchDevice } from './onScreenKeyboard';
+import { isImeKey, isTouchDevice } from './onScreenKeyboard';
 
 /** Open dialogs, the topmost last: only that one listens to the keyboard. */
 const open: RefObject<HTMLElement | null>[] = [];
+
+/** The dialog in front, if any is open. */
+export const getTopDialog = (): HTMLElement | null => open.at(-1)?.current ?? null;
 
 /** Keeps the page behind the dialogs from scrolling, and its width as it is where a scrollbar takes room. */
 function lockPage(): () => void {
@@ -62,7 +65,7 @@ export function useDialog(
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       // A field that used the key itself, such as a search that Escape empties, has already answered it.
-      if (e.defaultPrevented || open.at(-1) !== panelRef) return;
+      if (e.defaultPrevented || isImeKey(e) || open.at(-1) !== panelRef) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();

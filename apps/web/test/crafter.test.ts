@@ -30,6 +30,7 @@ import {
   parseSlotKey,
   hasOtherEmptySlot,
   pickEntity,
+  revertStep,
   setPlayerLabel,
   setSlot,
   swapSlots,
@@ -280,6 +281,45 @@ describe('picking entities', () => {
   it("doesn't leave the active category when another kind of slot is unequipped", () => {
     const build = setSlot(squad([...PERKS]), survivorSlot(0, 'item'), 'toolbox');
     expect(unequipSlot(build, perk(0), survivorSlot(0, 'item')).activeSlot).toEqual(perk(0));
+  });
+
+  describe('taking a pick back', () => {
+    const pick = (build: BuildLoadout, activeSlot: BuildSlotRef, slug: string) => {
+      const before = { build, activeSlot };
+      return { before, after: pickEntity(build, activeSlot, slug) };
+    };
+
+    it('brings back what was replaced, and the slot', () => {
+      const step = pick(squad([...PERKS]), perk(1), 'sprint_burst');
+      const reverted = revertStep(step, step.after)!;
+      expect(getSurvivors(reverted.build)[0]!.perks).toEqual([...PERKS]);
+      expect(reverted.activeSlot).toEqual(perk(1));
+
+      const advanced = pick(squad(['dead_hard']), perk(1), 'lithe');
+      expect(advanced.after.activeSlot).toEqual(perk(2));
+      expect(revertStep(advanced, advanced.after)).toEqual({ build: squad(['dead_hard']), activeSlot: perk(1) });
+    });
+
+    it('brings back the add-ons that went with the item', () => {
+      const item = survivorSlot(0, 'item');
+      const addon = survivorSlot(0, 'addon', 0);
+      const itemAddon = Object.values(getCatalog().itemAddons).find((a) => a.itemType === 'toolbox')!;
+      const build = setSlot(setSlot(squad(), item, 'toolbox'), addon, itemAddon.slug);
+      const other = Object.values(getCatalog().items).find((i) => i.itemType !== 'toolbox')!;
+      const step = pick(build, item, other.slug);
+      expect(getSlotSlug(step.after.build, addon)).toBeNull();
+      const reverted = revertStep(step, step.after)!;
+      expect(getSlotSlug(reverted.build, item)).toBe('toolbox');
+      expect(getSlotSlug(reverted.build, addon)).toBe(itemAddon.slug);
+    });
+
+    it('does not undo a later change with it', () => {
+      const step = pick(squad(), perk(0), 'lithe');
+      const { build, activeSlot } = step.after;
+      expect(revertStep(step, { build: setPlayerLabel(build, { role: 'survivor', survivorIndex: 0 }, 'Meg'), activeSlot })).toBeNull();
+      expect(revertStep(step, { build, activeSlot: perk(3) })).toBeNull();
+      expect(revertStep(step, step.before)).toBeNull();
+    });
   });
 
   it('drops add-ons that do not fit the new item or killer', () => {
