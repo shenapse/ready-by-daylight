@@ -543,7 +543,7 @@ function ConnectSection({
 
       {errors.length > 0 && (
         <Notice tone="error" title={t('organizer.github.prepareInvalid')}>
-          <Diagnostics items={errors} />
+          <Diagnostics items={errors} locale={gameLocale} />
         </Notice>
       )}
 
@@ -1009,7 +1009,7 @@ function RunDetail({
           </ul>
         </div>
       )}
-      <Diagnostics items={detail.diagnostics} />
+      <Diagnostics items={detail.diagnostics} locale={gameLocale} />
       {review && (
         <PublicationReviewPanel
           review={review}

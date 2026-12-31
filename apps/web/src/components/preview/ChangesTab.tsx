@@ -9,8 +9,9 @@ import { Badge, Button, Loading, Notice, Panel } from '../ui';
 import { usePreview } from './context';
 import { useKept } from './memory';
 import { ChangeList } from './edit/DraftChanges';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, pooledRuleCategory, selectClass, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip, selectClass, useLimitLabel, useRestrictionLabel, useTargetLabel } from './parts';
 import { useAllowanceLabel } from '../allowances';
+import { pooledRuleCategory } from '../../lib/ruleCategories';
 
 const SHOWN = 30;
 /** Longer lists of entries are folded. */
@@ -197,7 +198,7 @@ function Entries({ rule, side, slugs }: { rule: AuthoredChange['rule']; side: 'a
 
 function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
   const { t } = useI18n();
-  const { nameOf, killerName, groupName } = usePreview();
+  const { nameOf, groupName } = usePreview();
   const restrictionLabel = useRestrictionLabel();
   const targetLabel = useTargetLabel();
   const limitLabel = useLimitLabel();
@@ -237,7 +238,7 @@ function ChangeRow({ change }: { change: AuthoredChange }): React.JSX.Element {
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={change.change === 'added' ? 'good' : change.change === 'removed' ? 'bad' : 'warning'}>{t(`studio.change.${change.change}`)}</Badge>
         {layer === 'group' && <GroupChip slug={owner!} />}
-        {layer === 'killer' && <span className="font-semibold text-slate-200">{killerName(owner!)}</span>}
+        {layer === 'killer' && <KillerChip slug={owner!} />}
         {layer === 'general' && <span className="font-semibold text-slate-200">{t('explorer.tab.general')}</span>}
         <span className="text-slate-100">{label()}</span>
         {values && (

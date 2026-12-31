@@ -23,10 +23,11 @@ import { authoredVerdict, isInPool, listableSlugs, poolPatch, poolReasoned, pool
 import { RULE_VIEWS, type RuleView, VIEW_CATEGORIES } from '../../../lib/ruleViews';
 import { AllowedRarities, useAllowanceLabel } from '../../allowances';
 import { type ConfirmEffect, useConfirm } from '../../ConfirmDialog';
+import { Rich } from '../../Rich';
 import { Button, Panel, StateText } from '../../ui';
 import { usePreview } from '../context';
 import { useKept } from '../memory';
-import { categoryLabel, EntityChip, entityCategoryOf, selectClass, useOfferingUser, useTargetLabel } from '../parts';
+import { categoryLabel, EntityChip, entityCategoryOf, HeadingEntity, selectClass, useOfferingUser, useTargetLabel } from '../parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from '../RuleCard';
 import { AddPicker } from './AddPicker';
 import { ComboEditor } from './ComboEditor';
@@ -337,7 +338,7 @@ export function EntityRulesEditor({ categories, slug }: { categories: readonly R
   const name = nameOf(first!, slug);
   const userOf = (category: RuledCategory) => offeringUser(GENERAL, category);
   return (
-    <Panel title={t('studio.edit.entityHeading', { name })} description={t('studio.edit.entityNote')}>
+    <Panel title={<span><Rich message="studio.edit.entityHeading" values={{ name: <HeadingEntity category={first!} slug={slug} /> }} /></span>} description={t('studio.edit.entityNote')}>
       <div className={categories.length > 1 ? 'grid gap-3 xl:grid-cols-2' : undefined}>
         {categories.map((category) => (
           <FinalVerdict key={category} category={category} slug={slug} user={userOf(category)} />

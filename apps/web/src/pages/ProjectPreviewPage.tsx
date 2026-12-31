@@ -312,7 +312,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
           </div>
         </Notice>
         {wantsEdit && <Notice tone="warning">{t('studio.edit.needsValid')}</Notice>}
-        {project.source && <Diagnostics items={project.source.diagnostics} />}
+        {project.source && <Diagnostics items={project.source.diagnostics} locale={gameLocale} />}
       </Panel>
     );
   }

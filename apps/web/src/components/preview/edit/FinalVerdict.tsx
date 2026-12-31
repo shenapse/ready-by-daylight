@@ -3,9 +3,10 @@ import { groupPath, type RestrictionCheck, type RuledCategory, type RuleProvenan
 import { useI18n } from '../../../i18n';
 import { finalVerdicts } from '../../../lib/entityImpact';
 import { RuleChecks, StatusBadge } from '../../RuleChecks';
+import { Rich } from '../../Rich';
 import { usePreview } from '../context';
 import { KeptDetails } from '../memory';
-import { FoldedKillers } from '../parts';
+import { FoldedKillers, HeadingEntity } from '../parts';
 
 /**
  * The grounds of a ruling in words: whose rule does what, and whose exception lifts it. Why the
@@ -62,10 +63,13 @@ export function FinalVerdict({ category, slug, user }: { category: RuledCategory
     ) : null;
   return (
     <section aria-label={user ? `${title} (${user})` : title} className="space-y-2 rounded-xl border border-sky-500/30 bg-[#0b0f19] p-3 text-xs">
-      <p role="status" className="font-bold text-slate-100">
-        {user && <span className="block text-sky-200">{user}</span>}
-        {title} — {t('studio.edit.verdict.counts', { allowed: count('allowed'), banned: count('banned') + count('out_of_pool') })}
-      </p>
+      <div role="status" className="space-y-1 text-slate-100">
+        {user && <p className="font-bold text-sky-200">{user}</p>}
+        <p className="font-bold">
+          <Rich message="studio.edit.verdict.title" values={{ name: <HeadingEntity category={category} slug={slug} /> }} />
+        </p>
+        <p className="text-slate-300">{t('studio.edit.verdict.counts', { allowed: count('allowed'), banned: count('banned') + count('out_of_pool') })}</p>
+      </div>
       <ul className="max-h-60 space-y-2 overflow-y-auto">
         {ruled.map(({ status, provenance, killers, said }) => (
           <li key={killers[0]} className="space-y-1">
