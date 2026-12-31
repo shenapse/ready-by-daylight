@@ -33,6 +33,7 @@ export { withCurrentPerks } from './renamed-perks.js';
 export * from './review.js';
 export * from './authored.js';
 export * from './group-stack.js';
+export * from './group-effects.js';
 export * from './compare-targets.js';
 export * from './health.js';
 export * from './lookup.js';

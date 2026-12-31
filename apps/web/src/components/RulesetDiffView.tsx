@@ -12,6 +12,7 @@ import { ArrowRight, CheckCircle2, MinusCircle, PlusCircle, RefreshCw } from 'lu
 import { useI18n } from '../i18n';
 import { searchDiff } from '../lib/diffSearch';
 import { sortByKiller, sortKillerSlugs } from '../lib/entityOrder';
+import { AfcLabel } from './AfcLabel';
 import { SearchInput } from './SearchInput';
 
 export interface RulesetDiffViewProps {
@@ -291,7 +292,6 @@ export function RulesetDiffView({
     );
   }
 
-  const permitted = (value: unknown) => t(value ? 'explorer.killer.permitted' : 'explorer.killer.disabled');
   const inOrder = (category: string, slugs: readonly string[] = []) =>
     category === 'killers' ? sortKillerSlugs(slugs, locale) : slugs;
   const chapterLabel = (slug: string | undefined) => (slug ? resolveSlugLabel(slug, locale) : t('common.none'));
@@ -481,10 +481,11 @@ export function RulesetDiffView({
                       </span>
                     )}
                     {k.antiFacecampPermitted && (
-                      <span className="rounded bg-sky-950/60 px-2 py-0.5 text-sky-300">
-                        {t('explorer.killer.antiFacecamp')}: {permitted(k.antiFacecampPermitted.before)} →{' '}
-                        {permitted(k.antiFacecampPermitted.after)}
-                      </span>
+                      <AfcLabel
+                        permitted={Boolean(k.antiFacecampPermitted.after)}
+                        before={Boolean(k.antiFacecampPermitted.before)}
+                        className="rounded bg-sky-950/60 px-2 py-0.5 text-sky-300"
+                      />
                     )}
                   </div>
                 </div>

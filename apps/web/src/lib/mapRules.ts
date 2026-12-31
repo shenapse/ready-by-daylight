@@ -1,20 +1,30 @@
-import { type CompiledKiller, type CompiledPool, compiledPoolMapList } from '@rbd/core';
+import { compareNames, getCatalog, resolveEntityName } from '@rbd/catalog';
+import type { CompiledKiller } from '@rbd/core';
 
-/** Which maps can be played, in the shorter wording. `only` without any slug: no map at all. */
-export interface MapRule {
-  kind: 'all' | 'only' | 'except';
-  slugs: string[];
+/** The maps of one killer's matches, emergency bans included. */
+export interface KillerMaps {
+  /** Every map of the pool can be played. */
+  unrestricted: boolean;
+  /** The maps that can be played. */
+  allowed: string[];
+  /** The maps that only the hotfix takes away: the killer could play them without it. */
+  hotfixed: string[];
 }
 
-/** The maps of one killer's matches, emergency bans included. Those outside the pool are not mentioned. */
-export function killerMapRule({ mapsRestricted, mapList, maps }: Pick<CompiledKiller, 'mapsRestricted' | 'mapList' | 'maps'>): MapRule {
-  if ((mapsRestricted && mapList?.list !== 'blacklist') || maps.allowed.length === 0) return { kind: 'only', slugs: maps.allowed };
-  return maps.banned.length > 0 ? { kind: 'except', slugs: maps.banned } : { kind: 'all', slugs: [] };
+export function killerMaps({ mapsRestricted, mapList, maps }: Pick<CompiledKiller, 'mapsRestricted' | 'mapList' | 'maps'>): KillerMaps {
+  return {
+    // A blacklist of maps that are out of the pool anyway takes nothing away.
+    unrestricted: maps.allowed.length > 0 && maps.banned.length === 0 && (!mapsRestricted || mapList?.list === 'blacklist'),
+    allowed: maps.allowed,
+    // The killer's own list is checked first, so the hotfix is named only where nothing else bans the map.
+    hotfixed: maps.banned.filter((slug) => maps.provenance?.[slug]?.layer === 'hotfix'),
+  };
 }
 
-/** What `pool.yaml` lists. Maps that a cutoff leaves out are not mentioned. */
-export function poolMapRule(pool: Pick<CompiledPool, 'mapList' | 'disabled' | 'outOfPool'>): MapRule | undefined {
-  const mapList = compiledPoolMapList(pool);
-  if (mapList?.list === 'whitelist') return { kind: 'only', slugs: mapList.slugs.filter((slug) => !pool.outOfPool.maps.includes(slug)) };
-  return mapList && mapList.slugs.length > 0 ? { kind: 'except', slugs: mapList.slugs } : undefined;
-}
+export const mapName = (slug: string, locale: string): string => {
+  const map = getCatalog().maps[slug];
+  return map ? resolveEntityName(map, locale) : slug;
+};
+
+export const sortMaps = (slugs: readonly string[], locale: string): string[] =>
+  [...slugs].sort((a, b) => compareNames(mapName(a, locale), mapName(b, locale), locale));
