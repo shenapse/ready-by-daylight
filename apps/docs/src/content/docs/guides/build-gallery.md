@@ -12,6 +12,7 @@ This guide covers what is published and how it behaves afterwards. The **Gallery
 - **One gallery per watchlist.** Its URL belongs to the watchlist.
 - **Rulesets only.** Listed and unlisted rulesets are supported. A watchlist for a temporary event has no gallery.
 - **Owners and managers publish.** That is the owner of a personal watchlist, or an owner or admin of the organization. Editors can see the tab but cannot preview, publish or withdraw. See [Roles and permissions](/guides/build-watch/#roles-and-permissions).
+- **Organizations need a current representative check** to publish or update. The owner renews it every six months, and after a change of ownership, on the Organizers page. Without it, a public gallery stays visible, and previewing and withdrawing still work.
 - **One sheet per build.** You can publish Killer builds and Survivor builds.
 
 A Survivor build without an opposing Killer is labelled **Common rules only**, because restrictions for specific Killers have not been checked. [What a Build Check Covers](/concepts/build-validation/) explains the difference, and how one Survivor is checked as a member of a team or as a whole team.
@@ -23,11 +24,10 @@ A sheet is a copy of the build, made when you publish. The copy contains only th
 | Published | Details |
 | :--- | :--- |
 | Title, loadout and opposing Killer of each build | Always, as written |
-| Public description of each sheet | Optional. Written in the Gallery tab |
 | Player names | Only with **Show player names** |
 | Dates of publication, update and check | Only with **Show dates** |
 | Check result and violations | According to [the display setting](#when-the-rules-change) |
-| Team name, logo, introduction, website and Discord invite | All optional. Names written in titles and descriptions remain visible even if these fields are blank |
+| Publisher's name, descriptions and links | Optional, and only [what the publisher may show](#what-a-publisher-can-show). Names written in titles remain visible even if these fields are blank |
 | Name of the ruleset, its organizer, its version and a link to it | Always, also for an unlisted ruleset |
 
 | Never published |
@@ -39,7 +39,22 @@ A sheet is a copy of the build, made when you publish. The copy contains only th
 
 Publishing a gallery for an unlisted ruleset reveals its name and lets visitors open its rules. The preview warns you about this.
 
-RBD does not verify who publishes a gallery, and the page says so. The publisher may have no connection to the organizer of the rules. Visitors can report a gallery.
+### What a publisher can show
+
+It depends on who owns the watchlist. Everything is optional.
+
+| | Person or team | Organization |
+| :--- | :--- | :--- |
+| Examples | A personal watchlist, also one shared with a team | A watchlist of an [organization](/guides/build-watch/#roles-and-permissions) that RBD reviewed when it registered |
+| Name | Any visible name of one line, up to 40 characters, without links or invites. Always marked **Unverified** | Only the name under which the organization is registered |
+| Description of each sheet, introduction, website, Discord invite | Not available | Available |
+| Logo | Not available | Not available |
+
+Without a name, the publisher is shown as **Anonymous**. An organization's introduction and links can still reveal who it is.
+
+The page and every embed name the publisher and the organizer of the rules on separate lines, because they may have no connection to each other. A badge before the publisher's name says whether it is verified. Words inside the name say nothing about that. RBD does not review the content of a gallery. Visitors can report it.
+
+These limits also apply to galleries published before they existed. Such items are no longer shown on the page, in its data or in embeds, and nobody has to publish again. The Gallery tab lists what is affected. An anonymous organization stays anonymous, and one that used another name becomes anonymous until a manager turns on its registered name and publishes. The earlier content stays stored, without being shown to anybody, until the next publication deletes it for good. The Gallery tab and the preview say so before you publish.
 
 ## Copies and working builds
 
@@ -76,7 +91,7 @@ Sheets are grouped by Killer, and each Killer has separate sections for the buil
 
 The two sides are never combined into one sheet, because their loadouts are chosen independently.
 
-Visitors can show one side only, choose a Killer by face or name, and search for builds, perks and items. While a search or filter is active, the page shows how many sheets match. The introduction, sheet descriptions and dates open on demand. That the publisher is not verified is always visible.
+Visitors can show one side only, choose a Killer by face or name, and search for builds, perks and items. While a search or filter is active, the page shows how many sheets match. An organization's introduction and sheet descriptions, and the dates, open on demand. The publisher, and whether the name is verified, is always visible.
 
 ## Links and embeds
 

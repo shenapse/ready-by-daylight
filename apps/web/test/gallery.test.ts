@@ -23,12 +23,14 @@ import {
   galleryLocks,
   type GallerySearch,
   gallerySheetPng,
+  galleryName,
   galleryUrl,
   headingBlocks,
   groupSheets,
   initialDraft,
   isDiscordInvite,
   isNarrowed,
+  isPersonalName,
   isWebsiteUrl,
   killerName,
   listKillers,
@@ -418,6 +420,11 @@ describe('preparing a gallery', () => {
     expect(notes(null, [hook()])).toEqual([]);
   });
 
+  it('accepts no name, or one that the API accepts', () => {
+    expect([null, '', '  ', ' Fog Squad '].map(isPersonalName)).toEqual([true, true, true, true]);
+    expect(['\u200b', 'discord.gg/fog'].map(isPersonalName)).toEqual([false, false]);
+  });
+
   it('accepts only the links that the API accepts', () => {
     expect([null, '', 'https://a.test/x'].map(isWebsiteUrl)).toEqual([true, true, true]);
     expect(['http://a.test', 'a.test', 'javascript:alert(1)', 'https://u:p@a.test'].map(isWebsiteUrl)).toEqual([false, false, false, false]);
@@ -430,6 +437,7 @@ const GALLERY: PublicGallery = {
   gallery: {
     id: 'g1',
     teamName: null,
+    publisherType: 'anonymous',
     logo: null,
     introduction: null,
     websiteUrl: null,
@@ -440,6 +448,8 @@ const GALLERY: PublicGallery = {
   ruleset: { name: { en: 'Main Rules' }, orgName: 'League', path: '/rules/league/main', versionLabel: 'v1.2.0' },
   sheets: SHEETS,
 };
+
+const NAMED: PublicGallery = { ...GALLERY, gallery: { ...GALLERY.gallery, teamName: 'Fog Squad', publisherType: 'unverified' } };
 
 describe('the PNG', () => {
   const t = (key: string) => key;
@@ -468,7 +478,7 @@ describe('the PNG', () => {
       toBlob: (done) => done(new Blob([new Uint8Array(pixel)], { type: 'image/png' })),
     });
     // As the API answers when player names are not shown; the internal fields must not even be looked for.
-    const withInternals = { ...sheet('x', solo('the_nurse', ['dead_hard'])), buildId: 'SECRET-ID', note: 'SECRET-NOTE' } as PublicGallerySheet;
+    const withInternals = { ...sheet('x', solo('the_nurse', ['dead_hard'])), buildId: 'SECRET-ID', note: 'SECRET-NOTE', description: 'SECRET-TEXT' } as PublicGallerySheet;
     const { bytes } = await renderBuildSheetPng({ ...png(withInternals)!, createCanvas });
     const data = extractBuildMetadataFromPng(bytes)!;
     expect(data).toEqual({
@@ -545,12 +555,20 @@ describe('the page', () => {
       expect(fixed({ killer: 'the_trapper' })).not.toContain(kinds);
     });
 
+    it('has the badge before the name of the publisher', () => {
+      for (const locks of [{ killer: 'the_nurse' }, { kind: 'survivor' }] as const) {
+        expect(fixed(locks, locks, NAMED)).toMatch(new RegExp(`>${text('gallery.publisherStatus.unverified')}</span> <bdi[^>]*>Fog Squad</bdi>`));
+        const organization = { ...NAMED, gallery: { ...NAMED.gallery, publisherType: 'organization' } } as const;
+        expect(fixed(locks, locks, organization)).toMatch(new RegExp(`>${text('gallery.publisherStatus.organization')}</span> <bdi[^>]*>Fog Squad</bdi>`));
+      }
+    });
+
     it('names what is locked once, with the publisher, the rules and the notice', () => {
       const html = fixed({ killer: 'the_nurse' });
       expect(html.match(/<h1.*?<\/h1>/gs)).toHaveLength(1);
       expect(html).toMatch(/<h1[^>]*>The Nurse<\/h1>/);
       expect(html).not.toMatch(/\bsticky\b/);
-      for (const part of [GALLERY.ruleset.versionLabel, GALLERY.ruleset.orgName, text('gallery.unverified'), text('gallery.publisherNote'), 'LANGUAGES']) {
+      for (const part of [GALLERY.ruleset.versionLabel, GALLERY.ruleset.orgName, text('gallery.organizer'), text('gallery.publisher'), text('gallery.publisherNote.anonymous'), 'LANGUAGES']) {
         expect(html).toContain(part);
       }
       expect(html).toContain('Title versus');
@@ -591,7 +609,7 @@ describe('the page', () => {
         createElement(
           I18nProvider,
           null,
-          createElement(GalleryShareDialog, { galleryId: 'g1', teamName: null, sheets: SHEETS, view, onClose: () => undefined }),
+          createElement(GalleryShareDialog, { galleryId: 'g1', gallery: GALLERY.gallery, sheets: SHEETS, view, onClose: () => undefined }),
         ),
       );
     expect(dialog({ killer: 'the_nurse', kind: 'survivor' })).toContain('https://x.test/gallery/g1?kind=survivor&amp;killer=the_nurse<');
@@ -684,9 +702,32 @@ describe('the page', () => {
     expect(label('gone_killer')).toBe('Killer: gone_killer');
   });
 
-  it('keeps the unverified publisher in view while the rest is folded', () => {
-    const introduced = { ...GALLERY, gallery: { ...GALLERY.gallery, introduction: 'Hello there' } };
-    expect(render('page', introduced)).toMatch(new RegExp(`<summary[^>]*>[^/]*${text('gallery.unverified')}</summary>.*Hello there.*</details></header>`, 's'));
+  it('keeps the publisher apart from the organizer of the rules, and says what is known, without a click', () => {
+    const badge = (type: string, name: string) =>
+      new RegExp(`${text('gallery.publisher')}</span> <span class="[^"]*rounded-full[^"]*">${text(`gallery.publisherStatus.${type}`)}</span> <bdi[^>]*>${name}</bdi>`);
+    const [inView, folded] = render('page', NAMED).split('<details');
+    expect(inView).toMatch(new RegExp(`<h1[^>]*>${text('gallery.title')}</h1>`));
+    expect(inView).toMatch(badge('unverified', 'Fog Squad'));
+    expect(inView!.indexOf('League')).toBeGreaterThan(inView!.indexOf(text('gallery.organizer')));
+    expect(folded).toContain(text('gallery.publisherNote.unverified'));
+    const organization = { ...NAMED, gallery: { ...NAMED.gallery, publisherType: 'organization', introduction: 'Hello there' } } as const;
+    for (const surface of ['page', 'embed', 'preview'] as const) expect(render(surface, organization)).toMatch(badge('organization', 'Fog Squad'));
+    expect(render('embed', organization)).toMatch(/<details.*Hello there.*<\/details><\/header>/s);
+    expect(render('preview')).toContain(`>${text('gallery.publisherStatus.anonymous')}</span>`);
+    expect(render('preview')).not.toContain('<bdi');
+    // A name cannot make a badge.
+    const posing = { ...NAMED, gallery: { ...NAMED.gallery, teamName: 'League, Reviewed organization' } };
+    expect(render('page', posing)).toMatch(badge('unverified', 'League, Reviewed organization'));
+  });
+
+  it('tells a frame or a report first what is known about the name', () => {
+    const name = (locale: string, ...args: [PublicGallery['gallery'], string?]) =>
+      galleryName((key, params) => formatMessage(locale, key, params), ...args);
+    expect(name('en', NAMED.gallery)).toBe('Build Gallery — Unverified publisher: Fog Squad');
+    expect(name('en', NAMED.gallery, 'The Nurse')).toBe('Build Gallery — The Nurse — Unverified publisher: Fog Squad');
+    expect(name('ja', NAMED.gallery)).toBe('ビルドギャラリー — 未認証の掲載者：Fog Squad');
+    expect(name('ja', { ...NAMED.gallery, publisherType: 'organization' })).toBe('ビルドギャラリー — 審査済み団体：Fog Squad');
+    expect(name('en', GALLERY.gallery)).toBe('Build Gallery');
   });
 
   it('shows the number of builds only while filtered, and always tells screen readers', () => {

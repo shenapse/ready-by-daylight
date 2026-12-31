@@ -136,8 +136,8 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
         settings: {
           teamName: 'Fog Squad',
           logo: null,
-          introduction: 'Builds we bring to Season 1.',
-          websiteUrl: 'https://example.com/fog-squad',
+          introduction: null,
+          websiteUrl: null,
           discordUrl: null,
           showPlayerNames: false,
           showDates: true,
@@ -147,6 +147,15 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
       },
       player,
     );
+    // As if published while a person could still show more: visitors do not see it, and the tab says so.
+    await db
+      .prepare(
+        `UPDATE watch_galleries SET settings_json = json_set(settings_json,
+           '$.introduction', 'Builds we bring to Season 1.', '$.websiteUrl', 'https://example.com/fog-squad')
+         WHERE watchlist_id = ?`,
+      )
+      .bind(list.id)
+      .run();
     const [runner] = created;
     await writeBuilds(
       c,
@@ -235,11 +244,11 @@ export async function seedWatchlists(c: AppContext, seed: WatchSeed): Promise<bo
   });
 
   // Larger galleries, for reviewing the public page itself.
-  await ensure('dev-watch-showcase', 'Gallery showcase', { user: player }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
-    fillShowcase(c, list, player),
+  await ensure('dev-watch-showcase', 'Gallery showcase', { org }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
+    fillShowcase(c, list, org),
   );
-  await ensure('dev-watch-anonymous', 'Starter builds', { org }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
-    fillAnonymous(c, list, { id: org.owner_user_id }),
+  await ensure('dev-watch-anonymous', 'Starter builds', { user: player }, { rulesetId: seed.rulesetId }, 'regression', (list) =>
+    fillAnonymous(c, list, player),
   );
 
   return added;

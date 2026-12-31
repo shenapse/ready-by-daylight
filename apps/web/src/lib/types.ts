@@ -1115,7 +1115,12 @@ export interface WatchInvitePreview {
 }
 
 export interface WatchlistDetails {
-  watchlist: WatchlistBase & { validBuilds: number; uncheckedBuilds: number };
+  watchlist: WatchlistBase & {
+    validBuilds: number;
+    uncheckedBuilds: number;
+    /** Of the organization that owns the list. Null for personal lists, and for those who only edit. */
+    representativeStatus: OrgRepresentativeStatus['status'] | null;
+  };
   target: {
     type: WatchTargetType;
     id: string | null;
@@ -1167,11 +1172,16 @@ export interface CreatedWatchToken {
 /** What visitors see of a sheet that breaks the current rules. */
 export type GalleryViolationDisplay = 'warn' | 'collapse' | 'hide';
 
+/** How far the publisher's name can be trusted. An organization has been reviewed, a person has not. */
+export type GalleryPublisherType = 'anonymous' | 'unverified' | 'organization';
+
 /** What the publisher chose to show. Everything about themselves is optional. */
 export interface GallerySettings {
+  /** A person's choice, or the registered name of the organization. */
   teamName: string | null;
-  /** A PNG or WebP image as a data URL. */
-  logo: string | null;
+  /** No longer supported. */
+  logo: null;
+  /** This and the links are for organizations only, as are the descriptions of sheets. */
   introduction: string | null;
   websiteUrl: string | null;
   discordUrl: string | null;
@@ -1206,6 +1216,9 @@ export interface WatchGallery {
   isHiddenByModerator: boolean;
   moderationReason: string | null;
   settings: GallerySettings;
+  publisherType: GalleryPublisherType;
+  /** Still stored from before it was ruled out, but shown to nobody. The next publication removes it. */
+  withheld: Array<'teamName' | 'logo' | 'introduction' | 'websiteUrl' | 'discordUrl' | 'description'>;
   publishedAt: number;
   updatedAt: number;
   sheets: WatchGallerySheet[];
@@ -1235,7 +1248,8 @@ export interface PublicGallery {
     /** Null in the preview of a gallery that was never published. */
     id: string | null;
     teamName: string | null;
-    logo: string | null;
+    publisherType: GalleryPublisherType;
+    logo: null;
     introduction: string | null;
     websiteUrl: string | null;
     discordUrl: string | null;

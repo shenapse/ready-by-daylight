@@ -7,16 +7,21 @@ import {
   embedCode,
   embedHeight,
   galleryEmbedUrl,
+  galleryName,
   type GallerySearch,
   hasLocks,
   headingName,
   lockNames,
 } from '../../lib/gallery';
+import type { PublicGallery } from '../../lib/types';
 
 const FIELD = 'min-h-11 rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-slate-100 focus:border-sky-500 focus:outline-none';
 
+/** What the title of the frame needs. */
+export type EmbeddedGallery = Pick<PublicGallery['gallery'], 'teamName' | 'publisherType'>;
+
 /** The choices for an embed, and the code that they make. It holds nothing but what is public. */
-export function useGalleryEmbed(galleryId: string, teamName: string | null, view: GallerySearch) {
+export function useGalleryEmbed(galleryId: string, gallery: EmbeddedGallery, view: GallerySearch) {
   const { locale } = useI18n();
   const [lang, setLang] = useState(locale);
   const [wantsFixed, setWantsFixed] = useState(false);
@@ -27,9 +32,8 @@ export function useGalleryEmbed(galleryId: string, teamName: string | null, view
   const height = embedHeight(typedHeight ?? '', fixed);
   const options = { lang, view, fixed, height };
   const { origin } = window.location;
-  const inLang = (key: string) => formatMessage(lang, key);
-  const name = teamName ?? inLang('gallery.title');
-  const title = fixed && view.killer ? `${name} — ${headingName(inLang, { killer: view.killer }, lang)}` : name;
+  const inLang = (key: string, params?: Record<string, string | number>) => formatMessage(lang, key, params);
+  const title = galleryName(inLang, gallery, fixed && view.killer ? headingName(inLang, { killer: view.killer }, lang) : undefined);
   return {
     view,
     lang,

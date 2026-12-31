@@ -30,7 +30,7 @@ export function describeUnmetReason(
   return t(`eligibility.reason.${reason.code}`);
 }
 
-export function describeRepresentative(rep: OrgRepresentativeStatus, t: Translate): string {
+export function describeRepresentative(rep: Pick<OrgRepresentativeStatus, 'status'>, t: Translate): string {
   return t(`eligibility.representative.status.${rep.status}`);
 }
 
@@ -100,6 +100,7 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'gallery_changed',
   'gallery_unsupported',
   'gallery_hidden',
+  'gallery_field_not_allowed',
   'evaluation_conflict',
   'internal_error',
 ]);

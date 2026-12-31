@@ -55,7 +55,8 @@ organization to that server (the **approved server**).
 
 The representative verification belongs to the owner who proved it and is valid for six calendar
 months. Without a current one (`missing`, `expired`, `owner_changed`), publishing and other important
-writes in the organization stop (`403 org_representative_recheck_required`). The owner re-verifies
+writes in the organization stop (`403 org_representative_recheck_required`). In Build Watch that is only
+the publication or update of a [Build Gallery](./build-watch.md). The owner re-verifies
 with `POST /api/orgs/:slug/representative`:
 
 | Submission | Result |
@@ -198,8 +199,10 @@ Watch watchlists to review (`apps/api/src/dev-seed.ts`). It adds only what is mi
 again.
 
 Two galleries have fixed addresses and need no login to view: `/gallery/dev-showcase` shows every kind
-of sheet with the publisher's profile, `/gallery/dev-anonymous` is anonymous with violations collapsed.
-The Gallery tab of **Gallery showcase** (applicant account) also has changes waiting to be published.
+of sheet with an organization's profile, `/gallery/dev-anonymous` is a person's, anonymous and with
+violations collapsed. The Gallery tab of **Gallery showcase** (organizer account) also has changes
+waiting to be published. That of **Fog Squad** (applicant account) has an unverified name, and content
+from before it was ruled out for people.
 
 ## Rollout
 

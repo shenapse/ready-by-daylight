@@ -2208,14 +2208,14 @@ describe('dev seed', () => {
       ['Fog Squad', 'active', 3, 1],
       ['Friday updates', 'active', 0, 0],
       ['Last week', 'target_unavailable', 1, 0],
-      ['Gallery showcase', 'active', 12, 2],
+      ['Starter builds', 'active', 3, 1],
     ]);
     expect(await watched(organizer)).toEqual([
       ['Recommended builds', 'active', 2, 0],
-      ['Starter builds', 'active', 3, 1],
+      ['Gallery showcase', 'active', 12, 2],
     ]);
     expect((await watched(await login('collaborator'))).map(([name]: Json) => name)).toEqual([
-      'Fog Squad', 'Recommended builds', 'Starter builds',
+      'Fog Squad', 'Recommended builds', 'Gallery showcase',
     ]);
     const team = await player.get('/api/watch/lists/dev-watch-team');
     expect(team).toMatchObject({ members: [{}, {}], invites: [{}], tokens: [{}] });
@@ -2226,10 +2226,14 @@ describe('dev seed', () => {
       'item_type_cap_exceeded', 'perk_repetition_exceeded',
     ]);
 
+    // Published before the rules for people changed.
+    expect(team.gallery).toMatchObject({ publisherType: 'unverified', withheld: ['introduction', 'websiteUrl'] });
+
     // The galleries have fixed addresses, and only content that exists.
     for (const [id, sheets] of [['dev-showcase', 11], ['dev-anonymous', 3]] as const) {
       const gallery = await client.get(`/api/public/galleries/${id}`);
       expect(gallery.sheets).toHaveLength(sheets);
+      expect(gallery.gallery.publisherType).toBe(id === 'dev-showcase' ? 'organization' : 'anonymous');
       const codes = gallery.sheets.flatMap((s: Json) => s.violations.map((v: Json) => v.code));
       expect([...new Set(codes)].sort()).toEqual(
         id === 'dev-showcase' ? ['item_type_cap_exceeded', 'perk_repetition_exceeded'] : ['item_type_cap_exceeded'],

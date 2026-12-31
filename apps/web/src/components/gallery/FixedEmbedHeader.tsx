@@ -5,6 +5,7 @@ import { type GalleryLocks, galleryUrl, headingName, lockNames, NO_KILLER } from
 import type { PublicGallery } from '../../lib/types';
 import { EntityIcon } from '../EntityIcon';
 import { buttonClass } from '../ui';
+import { GalleryAbout, GalleryPublisher } from './GalleryPublisher';
 
 const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
 
@@ -42,7 +43,6 @@ export function FixedEmbedHeader({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { killer, kind } = locks;
-  const publisher = gallery.teamName ?? t('gallery.title');
   return (
     <header className="space-y-1.5 rounded-2xl border border-slate-800 bg-[#111623] p-2 sm:px-3">
       <div className="flex items-start gap-2">
@@ -56,7 +56,7 @@ export function FixedEmbedHeader({
           )}
           <div className="min-w-0">
             <h1 className="wrap-anywhere text-base font-bold text-slate-100">
-              {killer ? headingName(t, { killer }, gameLocale) : publisher}
+              {killer ? headingName(t, { killer }, gameLocale) : t('gallery.title')}
             </h1>
             {kind && <p className="text-xs text-slate-300">{t(`crafter.role.${kind}`)}</p>}
             <p className="sr-only">{t('gallery.fixed.sr', { items: lockNames(t, locks, gameLocale) })}</p>
@@ -67,19 +67,14 @@ export function FixedEmbedHeader({
           {gallery.id !== null && <OpenWholeGallery galleryId={gallery.id} short />}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
-        {gallery.logo && <img src={gallery.logo} alt="" className="h-5 w-5 shrink-0 rounded object-contain" />}
-        {killer && <span className="wrap-anywhere font-semibold">{publisher}</span>}
+      <div>
+        <GalleryPublisher gallery={gallery} />
         {rules}
       </div>
       <details className="text-xs text-slate-400">
-        {/* Who publishes is unknown to RBD. That has to be in view also while the rest is folded. */}
-        <summary className="w-fit cursor-pointer py-1 hover:text-slate-200">
-          {t('gallery.about')} · {t('gallery.unverified')}
-        </summary>
+        <summary className="w-fit cursor-pointer py-1 hover:text-slate-200">{t('gallery.about')}</summary>
         <div className="space-y-2 pt-1 leading-relaxed">
-          {gallery.introduction && <p className="wrap-anywhere whitespace-pre-line text-sm text-slate-300">{gallery.introduction}</p>}
-          <p>{t('gallery.publisherNote')}</p>
+          <GalleryAbout gallery={gallery} />
           {(gallery.websiteUrl || gallery.discordUrl) && (
             <p className="flex flex-wrap gap-x-4 gap-y-1 font-semibold text-sky-300">
               {gallery.websiteUrl && (
