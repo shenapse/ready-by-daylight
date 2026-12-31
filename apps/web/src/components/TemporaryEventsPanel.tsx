@@ -31,7 +31,7 @@ import type { EphemeralEventItem, EphemeralEventLimits, HotfixResolution } from 
 import { HotfixResolutionChoice } from './Hotfix';
 import { PublicationSettings } from './PublicationSettings';
 import { TemporaryEventCard } from './TemporaryEventCard';
-import { Button, buttonClass, ZipButton } from './ui';
+import { Button, ZipButton } from './ui';
 
 /** The headings, and so the addresses, of the documentation are translated. */
 const LOCAL_MCP_PAGE: Record<string, string> = {
@@ -244,13 +244,13 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           </p>
         </div>
 
-        <div className="space-y-2 rounded-xl border border-sky-500/35 bg-sky-950/20 p-3 text-xs text-sky-100">
-          <p>{t('events.manager.projectTip')}</p>
-          <Link to="/workspace" className={buttonClass('info')}>
-            <FolderKanban className="h-3.5 w-3.5" />
+        <p className="text-xs leading-relaxed text-slate-400">
+          {t('events.manager.projectTip')}{' '}
+          <Link to="/workspace" className="inline-flex items-center gap-1 font-semibold text-sky-300 hover:text-sky-200">
+            <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
             {t('nav.workspace')}
           </Link>
-        </div>
+        </p>
 
         {isSuspended && (
           <div
@@ -334,7 +334,7 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         )}
 
         <p className="text-xs text-slate-400">
-          {t('events.manager.mcpTip')} <DocsLink page={LOCAL_MCP_PAGE[locale] ?? LOCAL_MCP_PAGE.en!} label={t('events.manager.mcpDocs')} />
+          {t('events.manager.mcpTip')} <DocsLink page={LOCAL_MCP_PAGE[locale] ?? LOCAL_MCP_PAGE.en!} label={t('events.manager.otherWays')} />
         </p>
       </form>
 

@@ -230,7 +230,8 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           </div>
         </div>
         <ProjectVisibilitySummary project={project} live={live} />
-        {blocker && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
+        {/* The badge above says that GitHub manages the files. */}
+        {blocker && blocker !== 'github' && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
         {unsaved && project.good && (
           <Notice tone="warning" title={t('workspace.keptDraft')}>
             <p>{t('workspace.keptDraftNote', { count: unsaved.draft.steps.length })}</p>
@@ -502,7 +503,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
         {project.source && <Diagnostics items={project.source.diagnostics} locale={gameLocale} />}
       </Panel>
 
-      <Panel title={t('workspace.compare.heading')} icon={GitCompare} description={t('workspace.compare.description')}>
+      <Panel title={t('workspace.compare.heading')} icon={GitCompare}>
         {bases.length === 0 || !project.good ? (
           <p className="text-xs text-slate-400">{t('workspace.compare.none')}</p>
         ) : (

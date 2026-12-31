@@ -42,7 +42,7 @@ describe('@rbd/web i18n helpers', () => {
         current: 'v1.0.0',
         latest: 'v1.2.0',
       }),
-    ).toBe('v1.0.0 に固定中 — 最新バージョン v1.2.0 が公開されています。');
+    ).toBe('v1.0.0 に固定中 — 最新版 v1.2.0 が公開されています。');
   });
 
   it('falls back gracefully for unknown locales or keys', () => {
