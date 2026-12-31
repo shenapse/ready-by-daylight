@@ -61,6 +61,25 @@ export function saveRuleListMode(mode: RuleListMode): void {
   }
 }
 
+const CHANGES_ONLY_KEY = 'rbd:explorer:groupChangesOnly:v1';
+
+/** Whether the rules of a group leave out what it shares with the General rules. */
+export function loadChangesOnly(): boolean {
+  try {
+    return window.localStorage.getItem(CHANGES_ONLY_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveChangesOnly(changesOnly: boolean): void {
+  try {
+    window.localStorage.setItem(CHANGES_ONLY_KEY, String(changesOnly));
+  } catch {
+    // Without storage, the choice lasts for the visit.
+  }
+}
+
 /** Whose rules are on display. A killer of `null` is the one the ruleset opens with. */
 export type ExplorerScope =
   | { kind: 'general' }

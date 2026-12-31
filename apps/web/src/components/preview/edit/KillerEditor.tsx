@@ -55,7 +55,7 @@ export function KillerBasicsEditor({ killer }: { killer: CompiledKiller }): Reac
           <Unsaved match={mine('groups')} />
         </RuleCard>
       )}
-      <RuleCard title={t('explorer.killer.antiFacecamp')}>
+      <RuleCard title={t('explorer.killer.antiFacecampFull')}>
         <label className="inline-flex items-center gap-2 text-slate-200">
           <input
             type="checkbox"

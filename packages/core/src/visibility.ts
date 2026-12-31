@@ -1,4 +1,5 @@
-import type { LocalizedText } from '@rbd/catalog';
+import { type GameCatalog, getCatalog, type LocalizedText } from '@rbd/catalog';
+import { composeGroupEffect } from './group-effects.js';
 import type {
   ComboBan,
   ComboRule,
@@ -63,6 +64,7 @@ export const exportFlags = (policy: ExportPolicy): ExportFlags => ({
 export function projectPublicRuleset(
   compiled: CompiledRuleset,
   policyOverride: Partial<VisibilityPolicy> = {},
+  catalog: GameCatalog = getCatalog(),
 ): PublicRulesetProjection {
   const visibility = completeVisibility({ ...compiled.visibility, ...policyOverride });
   const { showGroups } = visibility;
@@ -238,6 +240,11 @@ export function projectPublicRuleset(
       baseline: scope(compiled.baseline),
     }),
     ...(showGroups && { groups: compiled.groups }),
+    // Composed from the General rules, so it would give them away where they are hidden.
+    ...(showGroups &&
+      visibility.showGeneralRules && {
+        groupEffects: Object.fromEntries(compiled.groups.map(({ slug }) => [slug, composeGroupEffect(compiled, slug, catalog)])),
+      }),
     killers: Object.fromEntries(
       Object.entries(compiled.killers)
         .sort(([a], [b]) => compareStrings(a, b))

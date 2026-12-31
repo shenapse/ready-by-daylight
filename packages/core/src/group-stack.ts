@@ -94,9 +94,14 @@ function createComposer(ruleset: CompiledRuleset, catalog: GameCatalog): Compose
 function authoredScope(
   layer: 'general' | 'group',
   file: string,
-  rules: ScopeRules,
+  compiled: ScopeRules,
   comments: ReadonlyMap<string, string>,
 ): AuthoredScope {
+  // Rulesets compiled before equipment requirements existed have none recorded.
+  const rules: ScopeRules = {
+    ...compiled,
+    rules: Object.fromEntries(Object.entries(compiled.rules).map(([category, block]) => [category, { ...block, require: block.require ?? [] }])),
+  };
   const own = new Map(comments);
   // Compiled combination bans carry no path, so find the entry each comment belongs to.
   for (const kind of COMBO_KINDS) {
@@ -106,7 +111,7 @@ function authoredScope(
     });
   }
   for (const category of RULE_CATEGORIES) {
-    (rules.rules[category]?.require ?? []).forEach((req, index) => {
+    rules.rules[category]?.require.forEach((req, index) => {
       const comment = comments.get(requireCommentKey(file, category, req.slugs));
       if (comment !== undefined) {
         own.set(commentKey(file, [...SHARED_BLOCK_PATHS[category], 'require', index]), comment);

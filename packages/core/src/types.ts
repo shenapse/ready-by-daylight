@@ -468,6 +468,39 @@ export interface CompileResult {
 // Public projection
 // ---------------------------------------------------------------------------
 
+/** `null` means no limit. */
+export interface LimitChange {
+  /** YAML path, as in the provenance of limits: `max_perk_repetition`, `item_type_caps.med_kit`, `killer.max_perks`. */
+  key: string;
+  before: number | null;
+  after: number | null;
+}
+
+/** Counts of an equipment requirement; 0 where it is not in force. */
+export interface RequirementDelta {
+  slugs: string[];
+  before: number;
+  after: number;
+}
+
+/** How one effective scope differs from another. Categories and kinds without a difference are left out. */
+export interface ScopeDelta {
+  /** Entities that became banned, and banned ones that became allowed. */
+  rules: Partial<Record<RuleCategory, { banned: string[]; allowed: string[] }>>;
+  requirements: Partial<Record<RuleCategory, RequirementDelta[]>>;
+  /** Perks of the combination bans that came into force, and of those that were lifted. */
+  combos: Partial<Record<'survivorCombos' | 'survivorTeamCombos' | 'killerCombos', { added: string[][]; lifted: string[][] }>>;
+  limits: LimitChange[];
+}
+
+/** One group as its killers face it, before rules of their own or of other groups. */
+export interface GroupEffect {
+  /** General + the group + hotfix, without provenance. Power add-ons are those of the group's killers. */
+  scope: EffectiveScope;
+  /** Compared with General + hotfix. */
+  delta: ScopeDelta;
+}
+
 export interface PublicRulesetProjection
   extends Omit<CompiledRuleset, 'kind' | 'general' | 'baseline' | 'groups' | 'exclusiveGroups' | 'hotfix'> {
   kind: 'public';
@@ -477,6 +510,11 @@ export interface PublicRulesetProjection
   baseline?: EffectiveScope;
   /** Present only when `showGroups` is on. */
   groups?: CompiledGroup[];
+  /**
+   * What each group amounts to on top of the General rules, by group slug. Present only when both
+   * `showGeneralRules` and `showGroups` are on. Older projections lack it.
+   */
+  groupEffects?: Record<string, GroupEffect>;
   hotfix?: { reason?: string; notes?: LocalizedText };
 }
 

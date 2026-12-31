@@ -1,12 +1,11 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type CompiledGroup, type CompiledKiller, RULE_CATEGORIES } from '@rbd/core';
-import { Ban, BookOpen, CheckCircle2, History, MapPin, Shield, type LucideIcon } from 'lucide-react';
+import { type AnyRuleset, type CompiledGroup, type CompiledKiller, groupEffectOf, RULE_CATEGORIES } from '@rbd/core';
+import { Ban, BookOpen, CheckCircle2, History, Shield, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { ChangelogView } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
-import { killerMapRule, type MapRule, poolMapRule } from '../lib/mapRules';
 import { defaultKillerSlug } from '../lib/buildState';
 import { sortKillerSlugs } from '../lib/entityOrder';
 import { useEntityView } from '../lib/entityView';
@@ -14,11 +13,14 @@ import { DEFAULT_GROUP_COLOR, groupName, killerGroupBadges, publicGroups } from 
 import { GENERAL_RULE_CATEGORIES } from '../lib/ruleCategories';
 import {
   type ExplorerScope,
+  loadChangesOnly,
   loadRuleListMode,
   type RuleListMode,
   type RuleView,
+  saveChangesOnly,
   saveRuleListMode,
 } from '../lib/ruleViews';
+import { AfcLabel } from './AfcLabel';
 import { ChangelogCard } from './ChangelogCard';
 import { CollapsibleNotes } from './CollapsibleNotes';
 import { ColorBadge } from './ColorBadge';
@@ -26,6 +28,7 @@ import { ContextBar } from './ContextBar';
 import { ContextChip } from './ContextChip';
 import { EntityIcon } from './EntityIcon';
 import { GroupRules } from './GroupRules';
+import { KillerMapList } from './KillerMapList';
 import { RuleSectionsPanel, type RuleSectionsPanelProps } from './RuleSectionsPanel';
 import { ScopeHeader } from './ScopeHeader';
 import { type SlotPickerConfig, SlotPickerModal } from './SlotPickerModal';
@@ -39,6 +42,8 @@ export interface ExplorerStart {
   scope?: ExplorerScope;
   ruleView?: RuleView;
   showListMode?: RuleListMode;
+  /** In the rules of a group: without what the General rules already say. */
+  changesOnly?: boolean;
   ruleQuery?: string;
 }
 
@@ -50,6 +55,7 @@ export function useExplorerState(initial: ExplorerStart = {}) {
   const [showListMode, setShowListMode] = useState<RuleListMode>(
     () => initial.showListMode ?? loadRuleListMode(),
   );
+  const [changesOnly, setChangesOnly] = useState(() => initial.changesOnly ?? loadChangesOnly());
   const [ruleQuery, setRuleQuery] = useState(initial.ruleQuery ?? '');
   const [displayScale, setDisplayScale] = useState(() => loadDisplayScale('explorer'));
   const [entityView, setEntityView] = useEntityView('explorer');
@@ -60,6 +66,7 @@ export function useExplorerState(initial: ExplorerStart = {}) {
     scope, setScope,
     ruleView, setRuleView,
     showListMode, setShowListMode,
+    changesOnly, setChangesOnly,
     ruleQuery, setRuleQuery,
     displayScale, setDisplayScale,
     entityView, setEntityView,
@@ -109,31 +116,6 @@ export interface RulesetExplorerViewProps {
   sticky?: boolean;
 }
 
-/** "Only these", "all except these" or simply all maps. */
-function MapRuleText({ rule: { kind, slugs }, gameLocale }: { rule: MapRule; gameLocale: string }): React.JSX.Element {
-  const { t } = useI18n();
-  const catalog = getCatalog();
-  if (kind === 'all') return <p className="text-slate-300">{t('explorer.killer.allMaps')}</p>;
-  if (slugs.length === 0) return <p className="text-rose-300">{t('explorer.maps.none')}</p>;
-  return (
-    <>
-      <p className="text-slate-300">{t(`explorer.maps.${kind}`)}</p>
-      <ul className="flex flex-wrap gap-1.5">
-        {slugs.map((slug) => (
-          <li
-            key={slug}
-            className={`rounded-md border px-2 py-0.5 ${
-              kind === 'only' ? 'border-sky-500/30 bg-sky-950/40 text-sky-200' : 'border-rose-500/30 bg-rose-950/40 text-rose-200'
-            }`}
-          >
-            {catalog.maps[slug] ? resolveEntityName(catalog.maps[slug]!, gameLocale) : slug}
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 /** The rules as participants read them: of a killer, of everyone or of a group, as far as `visibility` allows. */
 export function RulesetExplorerView({
   state,
@@ -152,6 +134,7 @@ export function RulesetExplorerView({
     scope, setScope,
     ruleView, setRuleView,
     showListMode, setShowListMode,
+    changesOnly, setChangesOnly,
     ruleQuery, setRuleQuery,
     displayScale, setDisplayScale,
     entityView, setEntityView,
@@ -163,6 +146,18 @@ export function RulesetExplorerView({
   const groups = publicGroups(activeRuleset);
   const shown = useMemo(() => resolveExplorerScope(activeRuleset, scope), [activeRuleset, scope]);
   const selectedKiller = shown.kind === 'killer' ? shown.killer : null;
+  const shownGroup = shown.kind === 'group' ? shown.group : null;
+  const groupEffect = useMemo(
+    () => (shownGroup && showGeneral ? groupEffectOf(activeRuleset, shownGroup.slug) : undefined),
+    [activeRuleset, shownGroup, showGeneral],
+  );
+  const groupComparison = useMemo(
+    () =>
+      shownGroup && groupEffect
+        ? { name: groupName(shownGroup, gameLocale), color: shownGroup.color, delta: groupEffect.delta }
+        : undefined,
+    [shownGroup, groupEffect, gameLocale],
+  );
 
   const groupLabel = useCallback(
     (group: CompiledGroup) => groupName(group, gameLocale),
@@ -173,7 +168,6 @@ export function RulesetExplorerView({
     [catalog, gameLocale],
   );
 
-  const poolMaps = poolMapRule(activeRuleset.pool);
   const shownKillerSlug = selectedKiller?.killerSlug ?? null;
   const killerName = shownKillerSlug ? killerLabel(shownKillerSlug) : '';
 
@@ -357,16 +351,14 @@ export function RulesetExplorerView({
                   )}
                 </span>
 
-                <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
-                  {t('explorer.killer.antiFacecamp')}:{' '}
-                  <strong
-                    className={selectedKiller.antiFacecampPermitted ? 'text-emerald-300' : 'text-slate-400'}
-                  >
-                    {selectedKiller.antiFacecampPermitted
-                      ? t('explorer.killer.permitted')
-                      : t('explorer.killer.disabled')}
-                  </strong>
-                </span>
+                <AfcLabel
+                  permitted={selectedKiller.antiFacecampPermitted}
+                  className={`rounded-md border px-2 py-0.5 font-semibold ${
+                    selectedKiller.antiFacecampPermitted
+                      ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                  }`}
+                />
 
                 {/* A group leads to what it adds. */}
                 {selectedGroups.map((group) => (
@@ -391,20 +383,7 @@ export function RulesetExplorerView({
               />
             )}
 
-            {/* Maps */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-800 pt-3 text-xs">
-              <h3 className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-400">
-                <MapPin className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                {t('explorer.killer.maps')}
-              </h3>
-              <MapRuleText rule={killerMapRule(selectedKiller)} gameLocale={gameLocale} />
-              {poolMaps && (
-                <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-2">
-                  <h4 className="font-semibold text-slate-400">{t('explorer.pool.maps')}</h4>
-                  <MapRuleText rule={poolMaps} gameLocale={gameLocale} />
-                </div>
-              )}
-            </div>
+            <KillerMapList key={`maps-${selectedKiller.killerSlug}`} killer={selectedKiller} gameLocale={gameLocale} />
           </ScopeHeader>
 
           <RuleSectionsPanel {...rulePanelProps} scope={selectedKiller} categories={RULE_CATEGORIES} />
@@ -487,13 +466,29 @@ export function RulesetExplorerView({
             </div>
           </ScopeHeader>
 
-          <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-              {t('explorer.group.delta')}
-            </h3>
-            <p className="mb-3 mt-0.5 text-xs text-slate-400">{t('explorer.group.deltaHint')}</p>
-            <GroupRules rules={shown.group} ruleset={activeRuleset} gameLocale={gameLocale} />
-          </div>
+          {groupEffect ? (
+            <RuleSectionsPanel
+              {...rulePanelProps}
+              scope={groupEffect.scope}
+              // Power add-ons are those of its killers, so a group without any has none.
+              categories={shown.group.killerSlugs.length > 0 ? RULE_CATEGORIES : GENERAL_RULE_CATEGORIES}
+              comparison={groupComparison}
+              changesOnly={changesOnly}
+              onChangesOnlyChange={(next) => {
+                setChangesOnly(next);
+                saveChangesOnly(next);
+              }}
+            />
+          ) : (
+            // The General rules are hidden, so only what the group itself says can be told.
+            <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                {t('explorer.group.delta')}
+              </h3>
+              <p className="mb-3 mt-0.5 text-xs text-slate-400">{t('explorer.group.deltaHint')}</p>
+              <GroupRules rules={shown.group} ruleset={activeRuleset} gameLocale={gameLocale} />
+            </div>
+          )}
         </div>
       )}
 

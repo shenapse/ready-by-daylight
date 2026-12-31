@@ -29,6 +29,7 @@ import {
 import { sortRuleSlugs } from '../../lib/ruleCategories';
 import { authoredVerdict, mapListState } from '../../lib/ruleEditing';
 import { type RuleView, ruleViewOf, VIEW_CATEGORIES } from '../../lib/ruleViews';
+import { AfcLabel } from '../AfcLabel';
 import { CollapsibleNotes } from '../CollapsibleNotes';
 import { EntityIcon } from '../EntityIcon';
 import { RuleChecks, StatusBadge } from '../RuleChecks';
@@ -108,7 +109,7 @@ export function KillersTab(): React.JSX.Element {
               </div>
             )}
             <p className="text-xs text-slate-300">
-              {t('explorer.killer.antiFacecamp')}: {t(killer.antiFacecampPermitted ? 'explorer.killer.permitted' : 'explorer.killer.disabled')}
+              <AfcLabel permitted={killer.antiFacecampPermitted} />
             </p>
             {killer.notes && <CollapsibleNotes key={slug} text={resolveLocalizedText(killer.notes, gameLocale)} />}
           </>

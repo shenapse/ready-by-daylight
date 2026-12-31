@@ -23,8 +23,8 @@ visibility:
 
 | フラグ | デフォルト | `true` のとき | `false` のとき |
 | --- | :---: | --- | --- |
-| `show_general_rules` | `true` | `general` スコープのルール、共通メモ、およびキラー未選択時の `baseline` 実効ルールを公開します。 | 公開データから `general` と `baseline` を除外し、運営者レイヤーの適用根拠（provenance）を取り除きます。 |
-| `show_groups` | `true` | グループ定義（`groups`）、グループ別ルール、グループメモ、キラーの `groupSlugs`、グループ対象の例外を公開します。 | グループの痕跡を**すべて**除去します：グループ定義、所属キラー、グループ対象の例外、キラー別 `overrides`、運営者レイヤーの適用根拠、さらに運営メモや更新履歴内のグループ言及も伏せ字にします。 |
+| `show_general_rules` | `true` | `general` スコープのルール、共通メモ、およびキラー未選択時の `baseline` 実効ルールを公開します。 | 公開データから `general`・`baseline`・`groupEffects` を除外し（グループの画面には、そのグループ自身の設定だけを表示）、運営者レイヤーの適用根拠（provenance）を取り除きます。 |
+| `show_groups` | `true` | グループ定義（`groups`）、グループ別ルール、グループメモ、キラーの `groupSlugs`、グループ対象の例外を公開します。`show_general_rules` も `true` なら、共通ルールと各グループを合わせた実効ルールと共通ルールとの差分（`groupEffects`）も公開します。 | グループの痕跡を**すべて**除去します：グループ定義、所属キラー、グループ対象の例外、キラー別 `overrides`、運営者レイヤーの適用根拠、さらに運営メモや更新履歴内のグループ言及も伏せ字にします。 |
 | `show_killer_overrides` | `true` | 各キラーの `overrides`（`show_groups` も `true` の場合）および記述された `mapList` 構造を公開します。 | キラー別 `overrides` と `mapList` を隠し、運営者レイヤーの適用根拠を取り除きます。プレイヤーは引き続きキラー別の最終ルールと使用可能マップを見られます。 |
 | `show_notes_in_crafter` | `true` | 運営メモ（`notes`）をバランス閲覧画面だけでなくビルド作成画面にも表示します。 | 運営メモはバランス閲覧画面のみに表示し、ビルド作成画面をすっきり保ちます。 |
 | `allow_text_export` | `true` | 公開ページに表示される内容を、Discord 用 Markdown やテキストとしてコピー・ダウンロードできるようにします。 | 閲覧だけを許可します。公開ページのテキスト出力がなくなり、`allow_data_download` を `true` にできません。 |

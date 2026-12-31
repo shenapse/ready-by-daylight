@@ -28,6 +28,7 @@ export function hasSamePublicContent(
   // The diff also covers what is hidden from players now but may be shown later, such as groups.
   if (diffCompiledRulesets(before, next, catalog).hasChanges) return false;
   return (
-    canonicalJson(projectPublicRuleset(before, visibility)) === canonicalJson(projectPublicRuleset(next, visibility))
+    canonicalJson(projectPublicRuleset(before, visibility, catalog)) ===
+    canonicalJson(projectPublicRuleset(next, visibility, catalog))
   );
 }

@@ -89,7 +89,11 @@ export function searchRules(
   category: RuleCategory,
   query: string,
   locale: string,
-  options?: { itemType?: AddonItemTypeFilter },
+  options?: {
+    itemType?: AddonItemTypeFilter;
+    /** Combinations that are banned elsewhere but not in this scope, listed as allowed. */
+    liftedCombos?: readonly ComboGroup[];
+  },
 ): RuleSearchResult {
   const raw = scope.rules[category];
   const itemTypeFilter =
@@ -105,11 +109,12 @@ export function searchRules(
       ? raw.outOfPool
       : filterAddonSlugsByItemType(raw.outOfPool, itemTypeFilter);
   const groups = comboGroups(scope, category);
+  const lifted = options?.liftedCombos ?? [];
   const listed = [
     ...banned,
     ...allowed,
     ...outOfPool,
-    ...groups.flatMap((group) => group.combos.flatMap((combo) => combo.perks)),
+    ...[...groups, ...lifted].flatMap((group) => group.combos.flatMap((combo) => combo.perks)),
   ];
   const matches =
     createSlugFilter(query, RULE_CATEGORY_INFO[category].entityCategory, listed, locale) ??
@@ -117,16 +122,21 @@ export function searchRules(
 
   const bannedSlugs = sortRuleSlugs(category, banned.filter(matches), locale);
   const allowedSlugs = sortRuleSlugs(category, allowed.filter(matches), locale);
-  const combos = groups
-    .map(({ kind, combos }) => ({
-      kind,
-      combos: sortCombos(category, combos.filter((combo) => combo.perks.some(matches)), locale),
-    }))
-    .filter((group) => group.combos.length > 0);
-  const comboCount = combos.reduce((sum, group) => sum + group.combos.length, 0);
+  const matching = (among: readonly ComboGroup[]): ComboGroup[] =>
+    among
+      .map(({ kind, combos }) => ({
+        kind,
+        combos: sortCombos(category, combos.filter((combo) => combo.perks.some(matches)), locale),
+      }))
+      .filter((group) => group.combos.length > 0);
+  const result = (slugs: string[], combos: ComboGroup[]): RuleMatches => ({
+    slugs,
+    combos,
+    count: slugs.length + combos.reduce((sum, group) => sum + group.combos.length, 0),
+  });
   return {
-    banned: { slugs: bannedSlugs, combos, count: bannedSlugs.length + comboCount },
-    allowed: { slugs: allowedSlugs, combos: [], count: allowedSlugs.length },
+    banned: result(bannedSlugs, matching(groups)),
+    allowed: result(allowedSlugs, matching(lifted)),
     outOfPool: sortRuleSlugs(category, outOfPool.filter(matches), locale),
   };
 }
