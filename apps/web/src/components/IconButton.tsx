@@ -16,6 +16,7 @@ export interface IconButtonProps
     'className' | 'children' | 'tabIndex' | 'aria-pressed' | 'aria-haspopup' | 'aria-disabled'
   > {
   'data-slot'?: string;
+  'data-picker-option'?: string;
   'data-stop'?: string;
   /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers without a `label`. */
   tooltip: React.ReactNode;

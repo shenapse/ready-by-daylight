@@ -37,7 +37,8 @@ import { RulesetPicker } from '../components/RulesetPicker';
 import { ShareLinkButton } from '../components/ShareLinkButton';
 import { SlotPickerModal } from '../components/SlotPickerModal';
 import { SurvivorSizeControl, TeamOfOneNotice } from '../components/SurvivorTeamControls';
-import { KILLER_CHARACTER_SLOT, useSlotPicker } from '../components/useSlotPicker';
+import { UndoRedoButtons } from '../components/UndoRedoButtons';
+import { useSlotPicker } from '../components/useSlotPicker';
 import { useSlotSwap } from '../components/useSlotSwap';
 import {
   WatchConflictDialog,
@@ -48,6 +49,7 @@ import {
 import { type SavedToWatchlist, WatchLoginDialog, WatchSaveDialog } from '../components/watch/WatchSaveDialog';
 import { useI18n } from '../i18n';
 import { ApiClientError, getPublicEphemeralEvent, getPublicGallery, getPublicRuleset } from '../lib/api';
+import { type EditedBuild, slotAfterStep, useBuildHistory } from '../lib/buildHistory';
 import {
   type BuildSide,
   buildBalancingContext,
@@ -84,14 +86,20 @@ import {
 } from '../lib/crafterStorage';
 import { useErrorMessage } from '../lib/eligibility';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
+import { useEditKeys } from '../lib/editKeys';
 import { useEntityView } from '../lib/entityView';
 import {
   clearPlayer,
+  emptySlot,
   getRuleKillerSlug,
+  getSlotKey,
   getSurvivors,
   isPlayerEmpty,
+  KILLER_CHARACTER_SLOT,
+  parseSlotKey,
   setPlayerLabel,
   setRuleKillerSlug,
+  unequipSlot,
   type PlayerRef,
   type SlotContent,
 } from '../lib/loadout';
@@ -209,11 +217,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     },
   });
 
-  const initialDraft = useMemo(() => loadDraftFromStorage(), []);
-  const [build, setBuild] = useState<BuildLoadout>(initialDraft.build);
-  const [title, setTitle] = useState<string>(initialDraft.title);
-  // Players hidden by the current mode, so that switching back restores them.
-  const [roster, setRoster] = useState(initialDraft.roster);
+  // The roster has the players hidden by the current mode, so that switching back restores them.
+  const history = useBuildHistory(loadDraftFromStorage);
+  const { build, title, roster, edit: editBuild, adjust: adjustBuild, restart: restartHistory } = history;
+  const setBuild = useCallback((next: BuildLoadout) => editBuild(() => ({ build: next })), [editBuild]);
 
   // Balancing selection
   const [selection, setSelectionState] = useState<BalancingSelection>({ kind: 'unrestricted' });
@@ -462,10 +469,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (killerSlug) {
       // Chosen on the rules page, so the ruleset's own opening killer does not replace it.
       defaultKillerRef.current = null;
-      setBuild((current) => setRuleKillerSlug(current, killerSlug));
+      editBuild((current) => ({ build: setRuleKillerSlug(current.build, killerSlug) }));
     }
     clearCraftTarget();
-  }, [craftTarget, fixing, clearCraftTarget, loadEventRuleset, loadPublicRuleset]);
+  }, [craftTarget, fixing, clearCraftTarget, loadEventRuleset, loadPublicRuleset, editBuild]);
 
   // Active compiled/projected ruleset
   const activeRuleset: AnyRuleset | null = useMemo(() => {
@@ -483,8 +490,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (!activeRuleset) return;
     const chosen = defaultKillerRef.current;
     defaultKillerRef.current = defaultKillerSlug(activeRuleset);
-    if (chosen) setBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
-  }, [activeRuleset]);
+    if (chosen) adjustBuild((current) => replaceDefaultKiller(current, chosen, activeRuleset));
+  }, [activeRuleset, adjustBuild]);
 
   // Real-time <1ms validation
   const validation = useMemo(
@@ -529,38 +536,67 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   };
 
   // What the picker offers for the active slot
-  const { config: pickerConfig, setActiveSlot, close: closePicker } = useSlotPicker({
+  const { config: pickerConfig, activeSlot, setActiveSlot, close: closePicker } = useSlotPicker({
     build,
     onBuild: setBuild,
+    onUndo: history.undo,
     violations: validation.violations,
     gameLocale,
     ruleset: activeRuleset,
   });
 
-  const { swap, step, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
+  const { swap, step: swapStep, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
     build,
     onBuild: setBuild,
     gameLocale,
   });
 
-  // A watched build
+  // An open picker goes to the slot that changes, or closes when it is gone.
+  const step = (target: EditedBuild | null, go: () => void) =>
+    target &&
+    (() => {
+      if (activeSlot) setActiveSlot(slotAfterStep(build, target.build, activeSlot));
+      go();
+    });
+  const undo = step(history.previous, history.undo);
+  const redo = step(history.next, history.redo);
+  useEditKeys({
+    isPaused: dragging,
+    onUndo: () => undo?.(),
+    onRedo: () => redo?.(),
+    onDelete: (slotKey) => {
+      const slot =
+        slotKey === null
+          ? activeSlot
+          : slotKey === getSlotKey(KILLER_CHARACTER_SLOT)
+            ? KILLER_CHARACTER_SLOT
+            : parseSlotKey(build, slotKey);
+      const emptied = slot && emptySlot(build, slot);
+      if (!emptied) return false;
+      if (activeSlot) setActiveSlot(unequipSlot(build, activeSlot, slot).activeSlot);
+      setBuild(emptied);
+      return true;
+    },
+  });
+
+  // A watched build, or one from elsewhere that takes the place of the draft in one step
   const openLoadout = useCallback(
-    (next: BuildLoadout) => {
+    (next: { build: BuildLoadout; title?: string }, how: 'edit' | 'restart') => {
       // Its killer is part of it, whatever the ruleset says.
       defaultKillerRef.current = null;
-      setBuild(normalizeBuild(next));
       // Don't mix the previous team into the opened one.
-      setRoster(normalizeRoster(null));
+      const opened = { build: normalizeBuild(next.build), roster: normalizeRoster(null) };
+      if (how === 'restart') restartHistory({ ...opened, title: next.title ?? '' });
+      else editBuild((current) => ({ ...opened, title: next.title ?? current.title }));
       setActiveSlot(null);
       setIsExportOpen(false);
     },
-    [setActiveSlot],
+    [setActiveSlot, editBuild, restartHistory],
   );
   // Without its rules, nobody could tell whether a watched build is fixed.
   const [rulesFailed, setRulesFailed] = useState(false);
   const fix = useWatchFix(auth.authenticated ? fixing : null, (watched, details) => {
-    openLoadout(watched.build);
-    setTitle(watched.title);
+    openLoadout(watched, 'restart');
     const target = parseTargetPath(details.target.path);
     if (!target) return;
     setRulesFailed(false);
@@ -674,15 +710,14 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           showToast(text, 'error');
           return;
         }
-        openLoadout(metadata.build);
+        // For a watched build only the loadout: the watchlist decides the rules, and the build keeps its name.
+        openLoadout({ build: metadata.build, ...(!fixing && { title: metadata.title ?? '' }) }, 'edit');
         // The sheet brings its own rules, so a reload must not return to those of the address.
         if (!fixing && urlOrgSlug) void navigate({ to: '/', search: {}, replace: true });
         if (fixing) {
-          // Only the loadout: the watchlist decides the rules, and the build keeps its name.
           setImportBanner({ tone: 'success', text: t('crafter.import.success') });
           return;
         }
-        setTitle(metadata.title ?? '');
         setImportBanner({ tone: 'success', text: t('crafter.import.success') });
 
         if (!metadata.balancing) {
@@ -773,8 +808,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       ) {
         return;
       }
-      openLoadout(sheet.build);
-      setTitle(sheet.title);
+      openLoadout(sheet, 'edit');
       setImportBanner({ tone: 'success', text: t('crafter.gallery.opened') });
       const target = parseTargetPath(ruleset.path);
       if (target?.type === 'ruleset') await loadPublicRuleset(target.orgSlug, target.rulesetSlug);
@@ -829,8 +863,13 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       violations={validation.violations}
       gameLocale={gameLocale}
       view={entityView}
-      onChangePlayerLabel={(label) => setBuild((prev) => setPlayerLabel(prev, player, label))}
-      onClear={() => setBuild((prev) => clearPlayer(prev, player))}
+      onChangePlayerLabel={(label) =>
+        editBuild(
+          (current) => ({ build: setPlayerLabel(current.build, player, label) }),
+          `label:${player.role}:${player.survivorIndex ?? 0}`,
+        )
+      }
+      onClear={() => setBuild(clearPlayer(build, player))}
       onPickSlot={setActiveSlot}
       swap={swap}
     />
@@ -902,10 +941,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   const facesKiller = build.mode === 'solo_survivor' || build.mode === 'survivor_squad';
   // A watched build keeps its mode, and with it how it is checked.
   const lockedMode = fixing ? (fix.base?.build.mode ?? build.mode) : null;
-  const changeTeam = (next: { build: BuildLoadout; roster: Roster }) => {
-    setBuild(next.build);
-    setRoster(next.roster);
-  };
+  const changeTeam = (next: { build: BuildLoadout; roster: Roster }) => editBuild(() => next);
   const killerLabel = t(facesKiller ? 'crafter.context.opponent' : 'crafter.killer.heading');
   const killerName = opponent?.name ?? t('crafter.context.anyKiller');
   const killerViolations = getSlotViolations(validation.violations, KILLER_CHARACTER_SLOT);
@@ -1194,9 +1230,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             />
             {swap.active && (
               <p role="status" className="text-xs text-sky-200 max-sm:order-last max-sm:w-full">
-                {t(step === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
+                {t(swapStep === 'source' ? 'crafter.swap.pickSource' : 'crafter.swap.pickTarget')}
               </p>
             )}
+            <UndoRedoButtons onUndo={undo} onRedo={redo} />
             <button
               type="button"
               aria-pressed={swap.active}
@@ -1321,10 +1358,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                     opponentSlug ?? defaultKillerSlug(activeRuleset),
                     count,
                   );
-                  setBuild(
-                    'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
-                  );
-                  setTitle('');
+                  editBuild(() => ({
+                    build: 'againstKillerSlug' in empty ? { ...empty, againstKillerSlug: opponentSlug } : empty,
+                    title: '',
+                  }));
                 }}
                 className="mr-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/50 hover:text-rose-200 sm:text-sm"
               >
@@ -1415,7 +1452,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       {exportSheet && (
         <ExportSheetDialog
           sheet={exportSheet}
-          title={{ value: title, onChange: setTitle }}
+          title={{ value: title, onChange: (next) => editBuild(() => ({ title: next }), 'title') }}
           onClose={closeExport}
         />
       )}

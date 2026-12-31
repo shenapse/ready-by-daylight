@@ -580,6 +580,12 @@
     box-shadow: 0 0 0 3px var(--color-sky-400);
   }
 
+  /* What Enter picks. Outside the frame of equipped ones, and like it no change of size. */
+  .picker-cursor {
+    outline: 3px solid #fff;
+    scroll-margin: 0.75rem;
+  }
+
   .picker-teammate {
     position: relative;
 

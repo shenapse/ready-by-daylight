@@ -4,9 +4,8 @@ import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
 import { useI18n } from '../i18n';
 import { getSlotViolations } from '../lib/buildState';
 import type { EntityView } from '../lib/entityView';
-import { getRuleKillerSlug } from '../lib/loadout';
+import { getRuleKillerSlug, getSlotKey, KILLER_CHARACTER_SLOT } from '../lib/loadout';
 import { KillerSlotFrame, SlotButton } from './LoadoutCard';
-import { KILLER_CHARACTER_SLOT } from './useSlotPicker';
 
 export interface OpponentPickerProps {
   build: BuildLoadout;
@@ -26,6 +25,7 @@ export function OpponentPicker({ build, violations, gameLocale, view, onPickSlot
     <KillerSlotFrame view={view}>
       <SlotButton
         kind="character"
+        slotKey={getSlotKey(KILLER_CHARACTER_SLOT)}
         label={t('crafter.context.opponent')}
         emptyLabel={t('crafter.context.anyKiller')}
         content={

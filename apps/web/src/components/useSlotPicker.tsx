@@ -15,21 +15,23 @@ import {
   getSurvivors,
   getTeammateSelections,
   hasOtherEmptySlot,
+  KILLER_CHARACTER_SLOT,
   pickEntity,
   type PickResult,
+  type PickStep,
   type PlayerRef,
+  revertStep,
   setSlot,
   unequipSlot,
 } from '../lib/loadout';
 import { getSlotLabel, LoadoutTray } from './LoadoutTray';
 import type { SlotPickerConfig, TeammateSelection } from './SlotPickerModal';
 
-/** The Killer choice of a build: for Survivors, the opponent. */
-export const KILLER_CHARACTER_SLOT: BuildSlotRef = { role: 'killer', slotType: 'character' };
-
 export interface UseSlotPickerOptions {
   build: BuildLoadout;
   onBuild: (build: BuildLoadout) => void;
+  /** Undoes the last `onBuild`, for a build with a history. Otherwise taking a pick back is one more change. */
+  onUndo?: () => void;
   violations: BuildViolation[];
   gameLocale: string;
   /** Survivors always face a particular killer: "any killer" is not offered. */
@@ -42,6 +44,7 @@ export interface UseSlotPickerOptions {
 export function useSlotPicker({
   build,
   onBuild,
+  onUndo,
   violations,
   gameLocale,
   opponentRequired = false,
@@ -50,6 +53,8 @@ export function useSlotPicker({
   const { t } = useI18n();
   const catalog = getCatalog();
   const [activeSlot, setActiveSlot] = useState<BuildSlotRef | null>(null);
+  /** The last pick from the list. */
+  const [lastPick, setLastPick] = useState<PickStep | null>(null);
 
   const playerHeading = useCallback(
     (player: PlayerRef): string =>
@@ -125,6 +130,7 @@ export function useSlotPicker({
       onBuild(result.build);
       setActiveSlot(result.activeSlot);
     };
+    const beforePick = lastPick && revertStep(lastPick, { build, activeSlot });
     const content = getSlotContent(build, activeSlot, gameLocale);
     const itemSlot: BuildSlotRef = { ...getPlayerRef(activeSlot), slotType: 'item' };
     const itemSlug = getSlotSlug(build, itemSlot);
@@ -158,10 +164,21 @@ export function useSlotPicker({
           },
         }),
       onSelect: (slug) => {
-        if (slug) apply(pickEntity(build, activeSlot, slug));
+        if (!slug) return;
+        const after = pickEntity(build, activeSlot, slug);
+        apply(after);
+        setLastPick({ before: { build, activeSlot }, after });
       },
+      ...(beforePick && {
+        onRevertPick: () => {
+          if (onUndo) onUndo();
+          else onBuild(beforePick.build);
+          setActiveSlot(beforePick.activeSlot);
+          setLastPick(null);
+        },
+      }),
     };
-  }, [activeSlot, build, onBuild, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired, ruleset]);
+  }, [activeSlot, lastPick, build, onBuild, onUndo, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired, ruleset]);
 
   return { config, activeSlot, setActiveSlot, close };
 }

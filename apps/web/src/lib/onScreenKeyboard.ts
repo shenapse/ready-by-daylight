@@ -9,11 +9,16 @@ export function isTouchDevice(): boolean {
 }
 
 /**
- * Whether this is Enter itself and not the one that accepts an IME conversion. Safari reports the latter after
- * the conversion has ended, and only its key code tells them apart.
+ * Whether a key belongs to an IME conversion. Safari reports the Enter that accepts one after the conversion
+ * has ended, and only its key code tells it apart.
  */
-export function isPlainEnter({ key, keyCode, nativeEvent }: KeyboardEvent): boolean {
-  return key === 'Enter' && !nativeEvent.isComposing && keyCode !== 229;
+export function isImeKey({ isComposing, keyCode }: { isComposing: boolean; keyCode: number }): boolean {
+  return isComposing || keyCode === 229;
+}
+
+/** Whether this is Enter itself and not the one that accepts an IME conversion. */
+export function isPlainEnter({ key, nativeEvent }: KeyboardEvent): boolean {
+  return key === 'Enter' && !isImeKey(nativeEvent);
 }
 
 export interface CoveredArea {
