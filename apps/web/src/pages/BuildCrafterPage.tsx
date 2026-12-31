@@ -72,12 +72,15 @@ import {
 } from '../lib/buildState';
 import { useApp } from '../lib/context';
 import {
+  chooseSelection,
+  forgetSelection,
   loadHideBanned,
   loadSelection,
+  sameSelection,
   type SavedSelection,
   saveHideBanned,
-  saveSelection,
   toSavedSelection,
+  visitSelection,
 } from '../lib/crafterStorage';
 import { useErrorMessage } from '../lib/eligibility';
 import { loadDisplayScale, saveDisplayScale } from '../lib/displayScale';
@@ -121,6 +124,20 @@ const SIDE_TABS: { side: BuildSide; icon: LucideIcon }[] = [
   { side: 'killer', icon: Skull },
   { side: 'survivor', icon: Users },
 ];
+
+interface LoadOptions {
+  silentErrorToast?: boolean;
+  /** Picked on this page: it is remembered, and the address follows. */
+  choose?: boolean;
+  /** Named by the address or the last visit: a failure must not pass for "no rules". */
+  reopen?: boolean;
+}
+
+/** What to return to. Without rules, there is nothing to load. */
+function loadPending(): SavedSelection | null {
+  const saved = loadSelection();
+  return saved?.kind === 'unrestricted' ? null : saved;
+}
 
 /** A parameter of the Crafter's address. */
 const useCrafterParam = (name: string): string | null =>
@@ -202,16 +219,29 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   const [selection, setSelectionState] = useState<BalancingSelection>({ kind: 'unrestricted' });
   // The ruleset of the last visit, until it is loaded or another one is chosen.
   const [pending, setPending] = useState<SavedSelection | null>(() =>
-    urlTarget || craftTarget || fixing ? null : loadSelection(),
+    urlTarget || craftTarget || fixing ? null : loadPending(),
   );
+  /** The one that could not be loaded. It stays pending, but is not asked for again and again. */
+  const failedRef = useRef<SavedSelection | null>(null);
+  const [rulesetGone, setRulesetGone] = useState(false);
+  /** What is selected on this page, or `null` until something is. */
+  const shownRef = useRef<SavedSelection | null>(null);
   // Counts choices, so that a slow answer never replaces a later one.
   const choiceRef = useRef(0);
-  const setSelection = useCallback((next: BalancingSelection) => {
+  // An answer that arrives after the person left must not change what the next page has selected.
+  useEffect(() => () => void (choiceRef.current += 1), []);
+  /** `choose` is the person's own choice, `visit` came with a link or a sheet, `show` is not remembered at all. */
+  const setSelection = useCallback((next: BalancingSelection, how: 'choose' | 'visit' | 'show' = 'visit') => {
     choiceRef.current += 1;
     setSelectionState(next);
     setPending(null);
+    const saved = toSavedSelection(next);
+    shownRef.current = saved;
+    if (how === 'choose') setRulesetGone(false);
     // The rules of a watched build are not the person's own choice.
-    if (!fixing) saveSelection(toSavedSelection(next));
+    if (fixing || how === 'show') return;
+    if (how === 'choose') chooseSelection(saved);
+    else visitSelection(saved);
   }, [fixing]);
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
@@ -241,13 +271,19 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     if (!fixing) saveDraftToStorage({ title, build, roster });
   }, [fixing, title, build, roster]);
 
-  /** The ruleset of the last visit is gone for good, so don't ask for it again. */
-  const forgetPending = useCallback(() => {
-    setPending((current) => {
-      if (current) saveSelection(null);
-      return null;
-    });
-  }, []);
+  /** After a failure, what the player view has selected stays, unless it is gone for good. */
+  const afterFailure = useCallback(
+    (target: SavedSelection, isGone: boolean, isReopened: boolean) => {
+      if (fixing) return;
+      if (isGone) forgetSelection(target);
+      if (!isReopened) return;
+      if (isGone) setRulesetGone(true);
+      if (shownRef.current) return;
+      if (!isGone) failedRef.current = target;
+      setPending(isGone ? loadPending() : target);
+    },
+    [fixing],
+  );
 
   // Helper to load a published org ruleset + optional pinned version
   const loadPublicRuleset = useCallback(
@@ -255,7 +291,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       orgSlug: string,
       rulesetSlug: string,
       versionTag?: string,
-      options?: { silentErrorToast?: boolean },
+      options?: LoadOptions,
     ): Promise<boolean> => {
       const choice = ++choiceRef.current;
       setLoadingRuleset(true);
@@ -273,7 +309,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           versionTag: detail.versionTag,
           latestVersionTag: detail.latestVersionTag,
           isOutdated: detail.isOutdated,
-        });
+        }, options?.choose ? 'choose' : 'visit');
+        // A reload opens what the address names, so that has to be the choice as well.
+        if (options?.choose) {
+          void navigate({
+            to: '/',
+            search: { ruleset: `${detail.org.slug}/${detail.ruleset.slug}`, ...(detail.isOutdated && { v: detail.versionTag }) },
+            replace: true,
+          });
+        }
         setRecentRulesets(
           recordRecentRuleset({
             orgSlug: detail.org.slug,
@@ -287,10 +331,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         return true;
       } catch (err) {
         if (choice !== choiceRef.current) return true;
-        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
-          setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
-          forgetPending();
-        }
+        const isGone = err instanceof ApiClientError && (err.status === 404 || err.status === 410);
+        if (isGone) setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
+        afterFailure({ kind: 'public', orgSlug, rulesetSlug, ...(versionTag && { versionTag }) }, isGone, Boolean(options?.reopen));
         if (!options?.silentErrorToast) {
           showToast(
             errorMessage(err, t('crafter.balancing.loadFailed')),
@@ -302,11 +345,11 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         setLoadingRuleset(false);
       }
     },
-    [showToast, errorMessage, t],
+    [showToast, errorMessage, t, setSelection, afterFailure, navigate],
   );
 
   const loadEventRuleset = useCallback(
-    async (eventId: string, options?: { silentErrorToast?: boolean }): Promise<boolean> => {
+    async (eventId: string, options?: LoadOptions): Promise<boolean> => {
       const choice = ++choiceRef.current;
       setLoadingRuleset(true);
       try {
@@ -322,7 +365,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           endsAt: detail.event.endsAt,
           purgeAt: detail.event.purgeAt,
           effectiveStatus: detail.event.effectiveStatus,
-        });
+        }, options?.choose ? 'choose' : 'visit');
+        if (options?.choose) void navigate({ to: '/e/$eventId/craft', params: { eventId: detail.event.id }, replace: true });
         setRecentEvents(
           recordRecentEvent({
             eventId: detail.event.id,
@@ -335,10 +379,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         return true;
       } catch (err) {
         if (choice !== choiceRef.current) return true;
-        if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
-          setRecentEvents(removeRecentEvent(eventId));
-          forgetPending();
-        }
+        const isGone = err instanceof ApiClientError && (err.status === 404 || err.status === 410);
+        if (isGone) setRecentEvents(removeRecentEvent(eventId));
+        afterFailure({ kind: 'event', eventId }, isGone, Boolean(options?.reopen));
         if (!options?.silentErrorToast) {
           showToast(
             errorMessage(err, t('crafter.balancing.loadFailed')),
@@ -350,7 +393,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         setLoadingRuleset(false);
       }
     },
-    [showToast, errorMessage, t],
+    [showToast, errorMessage, t, setSelection, afterFailure, navigate],
   );
 
   // Load ruleset or event specified via URL
@@ -361,11 +404,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   const urlEventId = urlTarget?.kind === 'event' ? urlTarget.eventId : undefined;
   useEffect(() => {
     if (urlKind === 'event' && urlEventId) {
-      void loadEventRuleset(urlEventId);
+      // The address may only be following what was chosen on this page.
+      if (sameSelection(shownRef.current, { kind: 'event', eventId: urlEventId })) return;
+      void loadEventRuleset(urlEventId, { reopen: true });
       return;
     }
     if (urlKind === 'public' && urlOrgSlug && urlRulesetSlug) {
-      void loadPublicRuleset(urlOrgSlug, urlRulesetSlug, urlVersionTag);
+      const named: SavedSelection = { kind: 'public', orgSlug: urlOrgSlug, rulesetSlug: urlRulesetSlug, versionTag: urlVersionTag };
+      if (sameSelection(shownRef.current, named)) return;
+      void loadPublicRuleset(urlOrgSlug, urlRulesetSlug, urlVersionTag, { reopen: true });
     }
   }, [
     urlKind,
@@ -379,15 +426,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
 
   // Return to the ruleset of the last visit
   useEffect(() => {
-    if (!pending) return;
-    if (pending.kind === 'demo') {
-      setSelection({ kind: 'demo' });
+    if (!pending || sameSelection(pending, failedRef.current)) return;
+    if (pending.kind === 'demo' || pending.kind === 'unrestricted') {
+      setSelection({ kind: pending.kind });
     } else if (pending.kind === 'sandbox') {
       if (sandbox.state?.ruleset) setSelection({ kind: 'sandbox' });
     } else if (pending.kind === 'event') {
-      void loadEventRuleset(pending.eventId);
+      void loadEventRuleset(pending.eventId, { reopen: true });
     } else {
-      void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag);
+      void loadPublicRuleset(pending.orgSlug, pending.rulesetSlug, pending.versionTag, { reopen: true });
     }
   }, [pending, sandbox.state?.ruleset, setSelection, loadEventRuleset, loadPublicRuleset]);
 
@@ -458,36 +505,26 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
   // A setting of this page, like the killer: Back leads to the page before, not to the same one.
   const handleRulesetChange = (value: string) => {
     if (value === 'unrestricted') {
-      setSelection({ kind: 'unrestricted' });
+      setSelection({ kind: 'unrestricted' }, 'choose');
       setPublicDetail(null);
       setEventDetail(null);
       if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value === 'sandbox') {
-      setSelection({ kind: 'sandbox' });
+      setSelection({ kind: 'sandbox' }, 'choose');
       setPublicDetail(null);
       setEventDetail(null);
       if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value === 'demo') {
-      setSelection({ kind: 'demo' });
+      setSelection({ kind: 'demo' }, 'choose');
       setPublicDetail(null);
       setEventDetail(null);
       if (urlOrgSlug || urlRulesetSlug || urlEventId) void navigate({ to: '/', search: {}, replace: true });
     } else if (value.startsWith('event:')) {
       const eventId = value.slice('event:'.length);
-      if (eventId) {
-        void navigate({ to: '/e/$eventId/craft', params: { eventId }, replace: true });
-        void loadEventRuleset(eventId);
-      }
+      if (eventId) void loadEventRuleset(eventId, { choose: true });
     } else if (value.startsWith('public:')) {
       const [orgSlug, rulesetSlug] = value.slice('public:'.length).split('/');
-      if (orgSlug && rulesetSlug) {
-        void navigate({
-          to: '/',
-          search: { ruleset: `${orgSlug}/${rulesetSlug}` },
-          replace: true,
-        });
-        void loadPublicRuleset(orgSlug, rulesetSlug);
-      }
+      if (orgSlug && rulesetSlug) void loadPublicRuleset(orgSlug, rulesetSlug, undefined, { choose: true });
     }
   };
 
@@ -638,6 +675,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           return;
         }
         openLoadout(metadata.build);
+        // The sheet brings its own rules, so a reload must not return to those of the address.
+        if (!fixing && urlOrgSlug) void navigate({ to: '/', search: {}, replace: true });
         if (fixing) {
           // Only the loadout: the watchlist decides the rules, and the build keeps its name.
           setImportBanner({ tone: 'success', text: t('crafter.import.success') });
@@ -655,7 +694,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             silentErrorToast: true,
           });
           if (!loaded) {
-            setSelection({ kind: 'unrestricted' });
+            setSelection({ kind: 'unrestricted' }, 'show');
             setPublicDetail(null);
             setEventDetail(null);
             setImportBanner({
@@ -681,7 +720,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             { silentErrorToast: true },
           );
           if (!loaded) {
-            setSelection({ kind: 'unrestricted' });
+            setSelection({ kind: 'unrestricted' }, 'show');
             setPublicDetail(null);
             setEventDetail(null);
             setImportBanner({
@@ -699,7 +738,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
         });
       }
     },
-    [t, fixing, fix.base, showToast, openLoadout, sandbox.state?.ruleset, loadPublicRuleset],
+    [t, fixing, fix.base, showToast, openLoadout, sandbox.state?.ruleset, loadPublicRuleset, loadEventRuleset, setSelection, urlOrgSlug, navigate],
   );
 
   // A copy of a published sheet
@@ -954,6 +993,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 selection.orgSlug,
                 selection.rulesetSlug,
                 e.target.value,
+                { choose: true },
               )
             }
             className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-60 sm:w-28 sm:px-2.5"
@@ -1066,6 +1106,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 selection.orgSlug,
                 selection.rulesetSlug,
                 selection.latestVersionTag,
+                { choose: true },
               )
             }
             className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
@@ -1073,6 +1114,13 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             {t('crafter.balancing.switchLatest', { latest: selection.latestVersionTag })}
           </button>
         </div>
+      )}
+
+      {rulesetGone && (
+        <Notice tone="error" title={t('crafter.balancing.goneTitle')}>
+          <p>{t('crafter.balancing.goneNote')}</p>
+          <Button onClick={() => setRulesetGone(false)}>{t('common.close')}</Button>
+        </Notice>
       )}
 
       {/* Import PNG feedback banner */}

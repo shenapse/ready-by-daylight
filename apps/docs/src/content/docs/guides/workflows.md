@@ -151,8 +151,9 @@ Publishing always requires `source` (the newest files) to be valid (`409 source_
 
 Open **Preview** on any project (`/workspace/<project>/preview`) to inspect `good` before publishing:
 
-- **Author view:** A menu arranged by purpose. *Overview* comes first; the rules are under *General rules*, *Rules by killer*, *Groups and tiers*, *Find a perk or item* and *Pool*; the checks are under *Errors and warnings*, *Changes* (diff against `previousGood`, `baseline`, or live), *Build check* and *Compare killers and groups* (side-by-side killers or hypothetical group combinations). Reveals every rule layer and hidden groups.
+- **Author view:** A menu arranged by purpose. *Overview* comes first; the rules are under *General rules*, *Rules by killer*, *Groups and tiers*, *Find a perk or item* and *Pool*; the checks are under *Errors and warnings*, *Changes* (diff against `previousGood`, `baseline`, or live), *Try a build* and *Compare killers and groups* (side-by-side killers or hypothetical group combinations). Reveals every rule layer and hidden groups.
 - **Player preview:** Renders the exact public projection players will see under your `manifest.yaml` `visibility` settings.
+- **Try a build:** Available in both views. Building a loadout under the unpublished rules is a good way to find mistakes in them.
 - **Note on live hotfixes:** Previews never include an active production hotfix—they show the rules as if the next publication discards it.
 
 ### 7-Day Preview Links
@@ -161,6 +162,7 @@ To share a draft with staff or captains who do not have an account, issue a **Pr
 
 - Valid for **7 days** (non-extendable; issuing a new link invalidates the previous one; revocable anytime).
 - Always follows `good`, displays a banner indicating it is an unpublished preview, and respects your public `visibility` settings (no raw files, downloads, or edit history are exposed).
+- Anyone with the link can **try a build** under the draft rules. The build stays on that page: it cannot be saved, watched or exported, and it does not affect the visitor's own build or ruleset in the Build Crafter.
 - Issuing or replacing a preview link requires publishing-level eligibility (including MFA for organization editors).
 
 ---
