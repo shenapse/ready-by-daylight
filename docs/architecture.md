@@ -66,6 +66,7 @@ ready-by-daylight/
 │   ├── api/                     # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Rate Limit, Remote MCP)
 │   ├── web/                     # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
 │   ├── docs/                    # @rbd/docs — Astro Starlight documentation site, `llms.txt` and JSON Schemas, served at `/docs/`
+│   ├── cli/                     # @ready-by-daylight/cli — npm package of the `rbd` command and the Studio, without game images
 │   └── sandbox/                 # @rbd/sandbox — CLI (`rbd`), local stdio MCP server, local studio server, chokidar watcher, WebSocket preview
 └── examples/
     └── sample-league/           # Reference multi-file YAML balancing ruleset
@@ -185,6 +186,8 @@ pnpm rbd serve ./my-balancing
 
 `rbd serve` binds to loopback by default; LAN access is opt-in via `--host` and `RBD_ALLOWED_HOSTS`.
 
+The npm package `@ready-by-daylight/cli` bundles these local tools with a web build that contains no game images ([development.md](./development.md#the-npm-package)). `rbd serve` reads icons from one folder: `--assets-dir`, `RBD_ASSETS_DIR`, or what `rbd assets import` copied from local icon packs ([icon-packs.md](./icon-packs.md)). It answers `/game-icons/*` only for paths in the icon manifest whose file is a WebP image and not a link; everything else is a 404, which the web app replaces with an SVG emblem. MCP has no tools for icons.
+
 Locally, edits come from MCP (or an editor or Git) and people review them in the studio. `/api/sandbox/*` has no endpoint that writes workspace files; `POST /api/sandbox/snapshot` only moves the in-memory diff baseline.
 
 ### Capabilities:
@@ -207,4 +210,4 @@ Locally, edits come from MCP (or an editor or Git) and people review them in the
 4. **`/sandbox` without a local server:** The studio exists only next to `rbd serve`. Elsewhere, once the client knows that no local server answers, the address leads to the Web Editor with its quick guide open (`/editor?guide=1`), so links to the former public Review Demo keep working. The signed-out `/organizer` page is a guide for prospective organizers and links to the author tutorial of the Docs.
 5. **Web Editor (`/editor`; `/try` redirects to it):** The web editor of a project (`LoadedPreview` with `trial`) on the sample league, the starter ruleset or an uploaded `.zip`, compiled in the browser and kept in `localStorage`, with no login until the person saves it as a project ([projects §5](projects.md#without-an-account)).
 6. **CLI (`rbd`):**
-   - `rbd init <dir>` / `rbd validate <dir>` / `rbd explain <dir> --killer <slug>` / `rbd diff <aDir> <bDir>` / `rbd review [<liveDir>] <dir>` / `rbd export <dir> --format zip|json|markdown|text|effective-json|effective-csv` / `rbd import-bbd <bbd.json> --out <dir>`. The CLI does not publish: upload the exported zip to a project or on the Organizer page, or use GitHub sync.
+   - `rbd init <dir>` / `rbd validate <dir>` / `rbd explain <dir> --killer <slug>` / `rbd diff <aDir> <bDir>` / `rbd review [<liveDir>] <dir>` / `rbd export <dir> --format zip|json|markdown|text|effective-json|effective-csv` / `rbd import-bbd <bbd.json> --out <dir>` / `rbd assets import|status|remove`. The CLI does not publish: upload the exported zip to a project or on the Organizer page, or use GitHub sync.

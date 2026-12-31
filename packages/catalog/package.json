@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./assets": {
+      "types": "./src/scripts/assets.ts",
+      "default": "./src/scripts/assets.ts"
     }
   },
   "scripts": {

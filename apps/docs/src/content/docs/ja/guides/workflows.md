@@ -63,11 +63,20 @@ YAML を Git で管理したいチーム向けに、**読み取り専用の GitH
 
 ## 4. ローカル CLI & スタジオ（`rbd`）
 
-ローカルツールはアカウント不要で使えます。npm では配布していないため、リポジトリをクローンして実行します。
+ローカルツールはアカウント不要で使え、ルールのファイルは手元のパソコンから出ません。
 
 ### CLI の準備
 
-[Git](https://git-scm.com/)、[Node.js](https://nodejs.org/) 22 以上、[pnpm](https://pnpm.io/ja/installation) が必要です。
+[Node.js](https://nodejs.org/) 22 以上が必要です。
+
+```bash
+npm install -g @ready-by-daylight/cli
+rbd --help
+```
+
+`rbd` コマンド、MCP サーバー、レビュースタジオがまとめて入ります。ツールとゲームデータを更新するには、同じコマンドをもう一度実行します。
+
+リポジトリの最新版を使う場合は、クローンしたフォルダで実行します（[Git](https://git-scm.com/) と [pnpm](https://pnpm.io/ja/installation) も必要です）。このドキュメントで `rbd <コマンド>` と書かれている箇所は、`pnpm rbd <コマンド>` に読み替えてください。
 
 ```bash
 git clone https://github.com/shenapse/ready-by-daylight.git
@@ -75,8 +84,6 @@ cd ready-by-daylight
 pnpm install
 pnpm rbd --help
 ```
-
-このドキュメントで `rbd <コマンド>` と書かれている箇所は、このフォルダで `pnpm rbd <コマンド>` を実行してください。ルールセットはどこに置いても構いません。`pnpm rbd validate ~/leagues/my-cup` のようにパスを渡します（相対パスはクローンしたフォルダが基準です）。ツールとゲームデータを更新するには、`git pull` と `pnpm install` をもう一度実行します。
 
 ### コマンド
 
@@ -103,6 +110,50 @@ rbd export ./my-ruleset --format effective-csv --out rules.csv
 rbd serve ./my-ruleset --port 4321
 rbd mcp ./my-ruleset
 ```
+
+### ローカル版スタジオのゲームアイコン
+
+パッケージに *Dead by Daylight* の画像は含まれず、自動でダウンロードすることもありません。画像がないときは、スタジオとビルドシートに名前の略称を入れた代替アイコンが表示されます。正式名称は、これまでどおりアイコンの横やツールチップで確認できます。ほかの機能に違いはありません。
+
+ゲームのアイコンを表示する方法は 2 つあります。
+
+**準備なしで Web エディタを使う。** `rbd export ./my-ruleset` を実行し、<a href="/editor">Web エディタ</a> の **.zip を開く** で書き出したファイルを選びます。アイコンはサイト側にあります。ファイルはブラウザ内で読み込まれるだけで、アップロードも公開もされません。
+
+**手元の画像をローカル版スタジオに取り込む。** すでに持っているアイコンパックを取り込みます。フォルダでも、PNG・WebP 画像 1 枚でも構いません。
+
+```bash
+rbd assets import ./my-icons --dry-run   # 追加・上書き・対象外になるものを確認
+rbd assets import ./my-icons
+rbd assets import ./iconPerks_DeadHard.png
+rbd assets status     # 使用中のフォルダ、アイコンの数、不足しているもの
+rbd assets remove     # 取り込んだコピーを削除
+```
+
+どのアイコンかはファイル名で判別します。次の 2 つの形式は 1 つのパックに混在していてもよく、大文字と小文字は区別しません。
+
+| 形式 | 例 | フォルダ |
+| --- | --- | --- |
+| ゲーム内のファイル名 | `iconPerks_DeadHard.png`、`iconAddon_coldDirt.png`、`iconItems_toolbox.png`、`iconFavors_petrifiedOak.png`、`K22_charSelect_portrait.png` | 自由（なくてもよい） |
+| カテゴリとスラッグ | `perks/dead_hard.png`、`killers/trapper.png`、`killers/portrait/trapper.png`、`item_addons/gauze_roll.webp`、`power_addons/plaid_flannel.png`、`offerings/petrified_oak.png` | カテゴリ名 |
+
+- **推測はしません。** BFFs を表す `coldDirt` のような内部名は、対応表で判別します。それ以外の名前のファイルや、能力・状態効果のようにカタログに項目がないものは、一覧に表示して取り込みません。
+- **2 つの意味を持つ名前があります。** ゲーム内では `iconAddon_mirrorShards`、`iconAddon_jumpRope`、`iconAddon_iridescentSeal`、`iconAddon_pocketWatch` が、それぞれ 2 つのアドオンに使われています。これらは `ItemAddons/Yerkes` のようなゲーム内のチャプター別フォルダにある場合だけ取り込みます。それ以外の場合は `power_addons/the_good_guy/jump_rope.png` のように、カテゴリとスラッグの形式にしてください。
+- **肖像はキラーのアイコンにも使います。** ゲーム内にはキラーの正方形アイコンがないため、1 枚の肖像を両方に使います。`killers/` に自分で用意したアイコンがあれば、そちらを優先します。
+- **画像は加工しません。** PNG は可逆圧縮の WebP に変換し、WebP はそのままコピーします。
+
+取り込みは追加式です。以前に取り込んだアイコンは、新しいパックに同じアイコンがない限り残ります。`--replace` を付けると、以前のものをすべて削除して入れ替えます。1 つのアイコンに対して内容の違う画像が複数あるときは、該当するファイルを表示し、何も変更せずに中止します。`--format game` または `--format rbd` で判別する形式を限定でき、`--json` ですべての結果を出力できます。
+
+アイコンはユーザーデータ用のフォルダにコピーされます（Linux は `~/.local/share/ready-by-daylight` または `$XDG_DATA_HOME` の下、macOS は `~/Library/Application Support/ready-by-daylight`、Windows は `%LOCALAPPDATA%\ready-by-daylight`）。元のファイルは変更されず、取り込んだ後に削除しても構いません。`remove` が削除するのは、取り込みで作成したファイルだけです。取り込んだ後は `rbd serve` を再起動してください。
+
+`dbd-assets` のチェックアウトだけに対応していた初期の版を使っていた場合も、同じチェックアウトをそのまま取り込めます。自動で判別され、`--format dbd-assets` で明示することもできます。取り込み済みのアイコンはそのまま残り、今後の取り込みはそこに追加されます。最初からやり直すには `--replace` を付けてください。
+
+`rbd serve` がアイコンを読み込むフォルダは 1 つだけです。次の順で、最初に設定されているものを使います。
+
+1. `--assets-dir <フォルダ>`
+2. 環境変数 `RBD_ASSETS_DIR`
+3. 取り込み済みのアイコン
+
+1 と 2 には、アイコンパックではなく、取り込み後と同じ構成（`perks/killer/<スラッグ>.webp` など）のフォルダを指定します。フォルダが存在しない場合や使えるアイコンが 1 つもない場合は、理由を表示して終了します。選ばれたフォルダにないアイコンは代替アイコンになり、別のフォルダから補うことはありません。スタジオが配信するのは名前が登録されている WebP 画像だけで、フォルダ内のリンクはたどりません。
 
 ### 書き出し形式
 

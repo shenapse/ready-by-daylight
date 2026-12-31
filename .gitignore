@@ -27,3 +27,8 @@ apps/web/public/game-icons/
 .DS_Store
 Thumbs.db
 coverage/
+
+# Written into the npm package by its build
+apps/cli/LICENSE
+apps/cli/THIRD_PARTY_NOTICES.txt
+*.tgz
