@@ -414,6 +414,87 @@ describe('a login that completes an invite', () => {
     await player.get('/api/watch/lists/w');
   });
 
+  describe.each(['organization', 'personal'] as const)('by an invite from the Team tab of one %s watchlist', (kind) => {
+    const isOrg = kind === 'organization';
+    const LIST = '/api/watch/lists/team';
+    let page: string;
+    beforeEach(async () => {
+      sqlite
+        .prepare(
+          `INSERT INTO rulesets (id, org_id, slug, name_json, description_json, visibility_config_json, created_at, updated_at)
+           SELECT 'r', id, 'watched', '{}', '{}', '{}', 0, 0 FROM organizations`,
+        )
+        .run();
+      const { id: orgId } = sqlite.prepare('SELECT id FROM organizations').get() as Json;
+      for (const id of ['team', 'other']) {
+        sqlite
+          .prepare(
+            `INSERT INTO watchlists (id, org_id, owner_user_id, name, target_type, ruleset_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'ruleset', 'r', 0, 0)`,
+          )
+          .run(id, isOrg ? orgId : null, isOrg ? null : owner.userId, id);
+      }
+      page = `/watch/invite/${(await owner.post(`${LIST}/invites`, { maxUses: 2 }, 201)).inviteToken}`;
+    });
+    const uses = () => (sqlite.prepare("SELECT use_count FROM watchlist_invites WHERE watchlist_id = 'team'").get() as Json).use_count;
+
+    it('joins that team only, once, without another click', async () => {
+      const player = new Client();
+      const { location, callback } = await start(player, page);
+      expect(location).not.toContain(page.split('/').at(-1));
+      expect(await arrive(player, `${callback}&code=c`)).toBe('/watch/team?discord=joined');
+      expect((await player.get(LIST)).watchlist).toMatchObject({ role: 'editor', isGuest: isOrg, canManage: false });
+      expect((await player.get('/api/watch/lists')).watchlists).toMatchObject([{ id: 'team' }]);
+      await player.get('/api/watch/lists/other', 404);
+      expect((await player.get('/api/auth/me')).memberships).toEqual([]);
+
+      expect(await loginBy(player, page)).toBe('/watch/team?discord=already_joined');
+      expect(uses()).toBe(1);
+    });
+
+    it('adds to the teams and organizations that the person is in already', async () => {
+      const other = (await owner.post('/api/watch/lists/other/invites', {}, 201)).inviteToken;
+      const before = new Client();
+      expect(await loginBy(before, `/watch/invite/${other}`)).toBe('/watch/other?discord=joined');
+      const { user } = await before.get('/api/auth/me');
+      sqlite
+        .prepare(`INSERT INTO organizations (id, slug, name, owner_user_id, created_at, updated_at) VALUES ('home', 'home-league', 'Home', ?, 0, 0)`)
+        .run(owner.userId);
+      sqlite.prepare(`INSERT INTO org_members (org_id, user_id, role, joined_at) VALUES ('home', ?, 'editor', 0)`).run(user.id);
+
+      const player = new Client();
+      expect(await loginBy(player, page)).toBe('/watch/team?discord=joined');
+      const { watchlists } = await player.get('/api/watch/lists');
+      expect(watchlists.map(({ id }: Json) => id).sort()).toEqual(['other', 'team']);
+      const { memberships } = await player.get('/api/auth/me');
+      expect(memberships).toHaveLength(1);
+      expect(memberships).toMatchObject([{ orgSlug: 'home-league', role: 'editor' }]);
+    });
+
+    it('leaves the joining to somebody already logged in', async () => {
+      const player = await login('applicant', 'player');
+      const preview = await player.get(`/api/watch/invites/${page.split('/').at(-1)}`);
+      expect(preview).toMatchObject({ watchlist: { name: 'team' }, invitedBy: { username: 'owner' } });
+      expect(preview.org).toEqual(isOrg ? { name: 'Night League' } : undefined);
+      await player.get(LIST, 404);
+      expect(uses()).toBe(0);
+      await player.post(`/api/watch/invites/${page.split('/').at(-1)}/accept`);
+      await player.get(LIST);
+    });
+
+    it('returns to the invite, logged in and not joined, when joining is not possible', async () => {
+      discord = { ...discord, id: snowflakeAt(clock - 2 * DAY) };
+      const young = new Client();
+      expect(await loginBy(young, page)).toBe(`${page}?discord=join_ineligible`);
+      expect((await young.get('/api/auth/me')).authenticated).toBe(true);
+      await young.get(LIST, 404);
+
+      clock += 4 * DAY;
+      discord = { ...discord, id: snowflakeAt(clock - 50 * DAY) };
+      expect(await loginBy(new Client(), page)).toBe(`${page}?discord=join_gone`);
+      expect(uses()).toBe(0);
+    });
+  });
+
   it('only logs in when it was not started on this site', async () => {
     const page = `/workspace/invite/${await invite(owner, project.path)}`;
     for (const site of ['cross-site', 'none']) {

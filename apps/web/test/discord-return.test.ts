@@ -81,10 +81,13 @@ describe('the login on the page of an invite', () => {
     expect(html).not.toContain('join=1');
   });
 
-  it('asks somebody logged in to confirm', () => {
+  it.each([
+    [WatchInvitePage, '/watch/invite/abc_DEF-1', 'watch.invite.join'],
+    [ProjectInvitePage, '/workspace/invite/abc_DEF-1', 'workspace.invite.join'],
+  ])('asks somebody logged in to confirm', (page, address, join) => {
     const met = new Proxy({}, { get: () => ({ eligible: true, unmet: [] }) });
-    const html = show(ProjectInvitePage, '/workspace/invite/abc_DEF-1', { eligibility: met });
-    expect(html).toContain(formatMessage('en', 'workspace.invite.join'));
+    const html = show(page, address, { eligibility: met });
+    expect(html).toContain(formatMessage('en', join));
     expect(html).not.toContain('/api/auth/discord');
   });
 });
