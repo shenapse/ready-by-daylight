@@ -97,7 +97,7 @@ Do not define the same category in both a top-level shorthand and the `killer:` 
 Important map rules:
 - Providing both `whitelist` and `blacklist` in `maps` is a `conflicting_rule` error.
 - **Pool comes first:** A map outside the pool remains `out_of_pool` even if listed here, and emits an `out_of_pool_reference` warning.
-- An active hotfix `bannedMaps` entry overrides both `pool.yaml` and `killers/<killer>.yaml`.
+- A temporary ruling (hotfix) on a map overrides both `pool.yaml` and `killers/<killer>.yaml`.
 
 ## Why `except` is not allowed here
 

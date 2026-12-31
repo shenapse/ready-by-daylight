@@ -381,7 +381,7 @@ export type GitHubRunStatus =
   | 'failed'
   | 'rejected'
   | 'cancelled';
-/** Why a sync waits for a person instead of publishing. */
+/** Why a sync waits for a person instead of publishing. `hotfix_conflict` is only found on older runs. */
 export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
 
 export interface GitHubInstallationRow {
@@ -493,6 +493,8 @@ export interface GitHubRunRow {
   approval_reasons_json: string | null;
   review_json: string | null;
   diff_json: string | null;
+  /** What an approval is about. `null` on runs from before it was recorded. */
+  review_fingerprint: string | null;
   staging_r2_key: string | null;
   commit_message: string | null;
   requested_by_user_id: string | null;

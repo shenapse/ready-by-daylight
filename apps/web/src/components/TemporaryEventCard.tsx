@@ -3,24 +3,21 @@ import { resolveLocalizedText } from '@rbd/catalog';
 import { Link } from '@tanstack/react-router';
 import { Archive, CalendarClock, Download, ExternalLink, Flame, FolderKanban, Settings2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { ApiClientError, deleteEphemeralEvent, eventDumpUrl, updateEphemeralEventSettings } from '../lib/api';
+import { deleteEphemeralEvent, eventDumpUrl, isStaleSettings, updateEphemeralEventSettings } from '../lib/api';
 import { useApp } from '../lib/context';
-import { changedVisibility } from '../lib/rulesetSettings';
+import { fromLocalInput, toLocalInput } from '../lib/rulesetSettings';
 import type { EphemeralEventItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { useSettingsEdit } from '../lib/useSettingsEdit';
 import { DumpLinks } from './DumpLinks';
 import { PublicationSettings } from './PublicationSettings';
-import { EventHotfixDialog, HotfixSummary } from './Hotfix';
+import { EventHotfixDialog } from './Hotfix';
+import { HotfixSummary } from './HotfixRulings';
+import { SettingsChangedNotice } from './SettingsChangedNotice';
 import { ShareLinkButton } from './ShareLinkButton';
 import { Badge, Button, buttonClass, inputClass } from './ui';
 
 const DAY_MS = 24 * 60 * 60_000;
-
-/** `YYYY-MM-DDTHH:mm` in the local time zone, for `datetime-local` fields. */
-export function toLocalInput(timestamp: number): string {
-  const d = new Date(timestamp);
-  return new Date(timestamp - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
 
 /**
  * One published temporary event: links, settings, export, hotfix, ending and deletion. `children` holds what
@@ -66,7 +63,7 @@ export function TemporaryEventCard({
             <span className="text-xs text-slate-400">{t('events.revision', { revision: event.revision })}</span>
             {hidden && <Badge tone="bad">{t('events.manager.hidden')}</Badge>}
             {event.hotfix && (
-              <Badge tone="bad">
+              <Badge tone="warning">
                 <Flame className="h-3 w-3" />
                 {t('hotfix.live')}
               </Badge>
@@ -129,11 +126,17 @@ export function TemporaryEventCard({
               void run(
                 'archive',
                 async () => {
-                  await updateEphemeralEventSettings(event.id, { archived: event.archivedAt === null });
+                  await updateEphemeralEventSettings(event.id, {
+                    archived: event.archivedAt === null,
+                    expectedSettingsVersion: event.settingsVersion,
+                  });
                   await onChanged();
                 },
                 {
                   success: t(event.archivedAt === null ? 'events.manager.archivedDone' : 'events.manager.unarchivedDone'),
+                  onError: (error) => {
+                    if (isStaleSettings(error)) void onChanged();
+                  },
                 },
               )
             }
@@ -166,7 +169,6 @@ export function TemporaryEventCard({
 
       {settingsOpen && !hidden && (
         <EventSettings
-          key={event.updatedAt}
           event={event}
           maxEndsAt={event.createdAt + maxDurationDays * DAY_MS}
           onSaved={async () => {
@@ -203,16 +205,8 @@ function EventSettings({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { busy, run } = useAction();
-  const initialEnd = toLocalInput(event.endsAt);
-  const [endsAt, setEndsAt] = useState(initialEnd);
-  const [policy, setPolicy] = useState(event.visibility);
-
   // Only what changed is sent: withdrawing something works even without the publishing requirements.
-  const visibility = changedVisibility(event.visibility, policy);
-  const patch = {
-    ...(endsAt !== initialEnd && { endsAt: new Date(endsAt).getTime() }),
-    ...(Object.keys(visibility).length > 0 && { visibility }),
-  };
+  const { shown, patch, isChanged, seen, change, discard } = useSettingsEdit(event);
   return (
     <form
       onSubmit={(e) => {
@@ -220,32 +214,35 @@ function EventSettings({
         void run(
           'save',
           async () => {
-            await updateEphemeralEventSettings(event.id, patch);
+            await updateEphemeralEventSettings(event.id, { ...patch, expectedSettingsVersion: event.settingsVersion });
             await onSaved();
           },
           {
             success: t('events.manager.settingsSaved'),
             onError: (error) => {
-              if (error instanceof ApiClientError && error.code === 'export_policy_conflict') void onConflict();
+              if (isStaleSettings(error)) void onConflict();
             },
           },
         );
       }}
       className="space-y-2.5 rounded-xl border border-slate-800 bg-[#111623] p-3 text-xs text-slate-200"
     >
-      <label className="block font-semibold text-slate-400">
-        {t('events.manager.endLabel')}
-        <input
-          type="datetime-local"
-          required
-          value={endsAt}
-          max={toLocalInput(maxEndsAt)}
-          onChange={(e) => setEndsAt(e.target.value)}
-          className={`mt-1 block sm:max-w-xs ${inputClass}`}
-        />
-      </label>
-      <PublicationSettings value={policy} onChange={setPolicy} />
-      <Button type="submit" tone="primary" busy={busy !== null} disabled={Object.keys(patch).length === 0}>
+      <fieldset disabled={busy !== null} className="min-w-0 space-y-2.5 disabled:opacity-60">
+        <label className="block font-semibold text-slate-400">
+          {t('events.manager.endLabel')}
+          <input
+            type="datetime-local"
+            required
+            value={toLocalInput(shown!.endsAt)}
+            max={toLocalInput(maxEndsAt)}
+            onChange={(e) => change({ endsAt: fromLocalInput(e.target.value, event.endsAt) })}
+            className={`mt-1 block sm:max-w-xs ${inputClass}`}
+          />
+        </label>
+        <PublicationSettings value={shown!.visibility} onChange={(visibility) => change({ visibility })} />
+      </fieldset>
+      <SettingsChangedNotice seen={seen} live={event} shown={shown} onDiscard={discard} />
+      <Button type="submit" tone="primary" busy={busy !== null} disabled={!isChanged}>
         {t('common.save')}
       </Button>
     </form>

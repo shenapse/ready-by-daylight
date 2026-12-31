@@ -22,7 +22,7 @@ import {
 import { sha256Hex } from './crypto.js';
 import { effectiveVisibility, type OnlyIf } from './db.js';
 import { DAY_MS, requireEligible, requireOrgRepresentative, requireOrgWriteEligible } from './eligibility.js';
-import { loadEphemeralCompiled } from './ephemeral.js';
+import { loadEphemeralCompiled, loadEphemeralSourceZip, readCurrentEvent } from './ephemeral.js';
 import { ApiError, notFound } from './http.js';
 import {
   findOrg,
@@ -44,6 +44,7 @@ import {
   requireSourceAccess,
 } from './rulesets.js';
 import { deleteListedNow, keepIfCommitted, listForDeletion, PENDING_WRITE_GRACE_MS } from './storage-gc.js';
+import { isStorageError } from './stored-reads.js';
 import type {
   AppContext,
   EphemeralRulesetRow,
@@ -318,8 +319,23 @@ export async function loadStoredZip(c: ServiceContext, key: string): Promise<Uin
   return new Uint8Array(await object.arrayBuffer());
 }
 
+/**
+ * A snapshot's zip. A replaced one stays for ten minutes, but that of a deleted project goes with the next
+ * cleanup: a request that found the row before says so, instead of reporting lost data.
+ */
+export async function loadSnapshotZip(c: ServiceContext, snapshot: SnapshotRow): Promise<Uint8Array<ArrayBuffer>> {
+  try {
+    return await loadStoredZip(c, snapshot.source_r2_key);
+  } catch (error) {
+    if (!isStorageError(error)) throw error;
+    const exists = (sql: string, id: string) => c.env.DB.prepare(sql).bind(id).first();
+    if (await exists('SELECT 1 FROM project_snapshots WHERE id = ?', snapshot.id)) throw error;
+    throw (await exists('SELECT 1 FROM projects WHERE id = ?', snapshot.project_id)) ? projectConflict() : notFound('Project');
+  }
+}
+
 export const loadSnapshotFiles = async (c: ServiceContext, snapshot: SnapshotRow): Promise<BalancingFileMap> =>
-  unpackBundleZip(await loadStoredZip(c, snapshot.source_r2_key));
+  unpackBundleZip(await loadSnapshotZip(c, snapshot));
 
 /** The slug that compiled rulesets carry; for personal projects it is only a label. */
 export const compileProject = (project: Pick<ProjectRow, 'slug' | 'org_id'>, files: BalancingFileMap) =>
@@ -960,19 +976,40 @@ export async function publishUpload(
 // ---------------------------------------------------------------------------
 
 /**
+ * The live ruleset as its files alone make it. A draft is files too, so it is compared without the hotfix,
+ * which stays in force whatever is published. The review before publishing covers both together.
+ */
+export async function publishedFiles(c: ServiceContext, project: ProjectRow): Promise<CompiledRuleset | null> {
+  if (project.org_id === null) return null;
+  const { version, compiled } = await liveState(c, project.org_id, project.slug);
+  if (!version?.hotfix_json) return compiled;
+  return withoutHotfix(project, compiled, await loadSourceZip(c.env.STORAGE, version));
+}
+
+const withoutHotfix = (project: ProjectRow, compiled: CompiledRuleset | null, zip: Uint8Array): CompiledRuleset | null => {
+  const { ruleset } = compileProject(project, unpackBundleZip(zip));
+  return ruleset ? { ...ruleset, version: compiled?.version } : compiled;
+};
+
+/**
  * What a project's differences are shown against by default: the live ruleset for an organization;
  * for a person the chosen baseline, else the event published last. `null` when there is none.
  */
 export async function comparisonBase(c: ServiceContext, project: ProjectRow): Promise<CompiledRuleset | null> {
-  if (project.org_id !== null) return (await liveState(c, project.org_id, project.slug)).compiled;
+  if (project.org_id !== null) return publishedFiles(c, project);
   const baseline = await findSnapshot(c, project, project.baseline_snapshot_id);
   if (baseline) return (await compileSnapshot(c, project, baseline)).ruleset;
-  const event = await c.env.DB.prepare(
-    'SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY updated_at DESC LIMIT 1',
-  )
-    .bind(project.id, c.var.deps.now())
-    .first<EphemeralRulesetRow>();
-  return event && (await loadEphemeralCompiled(c.env.STORAGE, event));
+  const findNewestEvent = () =>
+    c.env.DB.prepare(
+      'SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY updated_at DESC LIMIT 1',
+    )
+      .bind(project.id, c.var.deps.now())
+      .first<EphemeralRulesetRow>();
+  return readCurrentEvent(findNewestEvent, async (event) => {
+    if (!event) return null;
+    const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
+    return event.hotfix_json ? withoutHotfix(project, compiled, await loadEphemeralSourceZip(c.env.STORAGE, event)) : compiled;
+  });
 }
 
 /** Where the MCP tools say the files are. */

@@ -2,7 +2,9 @@ import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types'
 import type { LocalizedText } from '@rbd/catalog';
 import { completeVisibility, type VisibilityPolicy } from '@rbd/core';
 import { representativeJson } from './eligibility.js';
+import { parseHotfix } from './hotfixes.js';
 import { ApiError } from './http.js';
+import { eventSettingsVersion, rulesetSettingsVersion } from './settings.js';
 import type {
   AbuseReportRow,
   EphemeralRulesetRow,
@@ -307,6 +309,7 @@ export const rulesetJson = (ruleset: RulesetRow, now = Date.now()) => {
 /** For organization members and platform admins: includes moderation state and reason. */
 export const rulesetModerationJson = (ruleset: RulesetRow, now = Date.now()) => ({
   ...rulesetJson(ruleset, now),
+  settingsVersion: rulesetSettingsVersion(ruleset),
   moderationStatus: ruleset.moderation_status,
   moderationReason: ruleset.moderation_reason,
   moderatedAt: ruleset.moderated_at,
@@ -329,7 +332,7 @@ export const versionJson = (version: VersionRow) => ({
   ...versionSummaryJson(version),
   contentHash: version.content_hash,
   changelogMd: versionChangelog(version),
-  hotfix: version.hotfix_json === null ? null : (JSON.parse(version.hotfix_json) as unknown),
+  hotfix: parseHotfix(version.hotfix_json),
   hiddenAt: version.hidden_at,
   hiddenReason: version.hidden_reason,
 });
@@ -368,9 +371,10 @@ export const ephemeralEventJson = (event: EphemeralRulesetRow, now = Date.now())
 /** For the event creator and platform admins: includes moderation details. */
 export const ephemeralEventAdminJson = (event: EphemeralRulesetRow, now = Date.now()) => ({
   ...ephemeralEventJson(event, now),
+  settingsVersion: eventSettingsVersion(event),
   projectId: event.project_id,
   projectRevision: event.project_revision,
-  hotfix: event.hotfix_json === null ? null : (JSON.parse(event.hotfix_json) as unknown),
+  hotfix: parseHotfix(event.hotfix_json),
   lastFormalUpdateAt: event.last_formal_update_at,
   moderationStatus: event.moderation_status,
   moderationReason: event.moderation_reason,

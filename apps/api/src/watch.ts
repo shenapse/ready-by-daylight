@@ -7,6 +7,7 @@ import { effectiveVisibility, ephemeralEffectiveStatus, isUniqueViolation, rules
 import { effectiveEphemeralVisibility, loadEphemeralCompiled, projectEphemeral } from './ephemeral.js';
 import { ApiError, notFound } from './http.js';
 import { loadCompiled, projectVersion } from './rulesets.js';
+import { readCurrent } from './stored-reads.js';
 import type {
   EphemeralRulesetRow,
   QueueMessage,
@@ -252,19 +253,13 @@ export async function findTarget(c: ServiceContext, ref: TargetRef): Promise<Wat
   };
 }
 
-/** Finds a target and loads its public projection. */
-export async function loadTarget(c: ServiceContext, ref: TargetRef): Promise<LoadedTarget> {
-  for (let attempt = 1; ; attempt += 1) {
-    const target = await findTarget(c, ref);
-    if (!target.available) return target;
-    try {
-      return { ...target, ruleset: await target.load() };
-    } catch (error) {
-      // An event's previous files are deleted as soon as an update replaces them: look again.
-      if (attempt >= 3) throw error;
-    }
-  }
-}
+/** Finds a target and loads its public projection, both of the same version. */
+export const loadTarget = (c: ServiceContext, ref: TargetRef): Promise<LoadedTarget> =>
+  readCurrent<WatchTarget, LoadedTarget>(
+    () => findTarget(c, ref),
+    (target) => (target.available ? target.key : null),
+    async (target) => (target.available ? { ...target, ruleset: await target.load() } : target),
+  );
 
 /** What people call the version behind a stored key. */
 export async function versionLabel(db: D1Database, type: WatchTargetType, key: string | null): Promise<string | null> {

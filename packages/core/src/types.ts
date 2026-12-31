@@ -148,6 +148,13 @@ export interface RuleProvenance {
   reason?: string;
   /** Every rule that covers the entity in this matchup, in evaluation order. Absent when none does. */
   checks?: RestrictionCheck[];
+  /** Only where a {@link HotfixRuling} decides: the ruling of the files, which returns once it is withdrawn. */
+  normal?: RuleProvenance;
+  /**
+   * Only in a public projection, where `normal` would name a hidden rule: the result of the files alone.
+   * Players could read it from the effective rules before the ruling, so it reveals nothing more.
+   */
+  normalStatus?: RuleStatus;
 }
 
 export type ConstraintProvenance = Omit<RuleProvenance, 'status'>;
@@ -416,9 +423,43 @@ export interface ChangelogEntry {
   file: string;
 }
 
-/** Emergency overlay applied on top of a published version by the Production UI. */
+/** What a {@link HotfixRuling} can rule on. A shared offering is ruled on separately for either side. */
+export type HotfixCategory = RuleCategory | 'maps';
+
+/** One entity, against every killer or against one. At most one ruling exists per target. */
+export interface HotfixTarget {
+  category: HotfixCategory;
+  slug: string;
+  /** Absent: every killer, and builds that face no particular one. */
+  killer?: string;
+}
+
+/**
+ * A temporary ruling that replaces whatever the files say about the use of one entity, pool included.
+ * It changes nothing else: limits, combination bans, requirements and the rules of the game still hold.
+ */
+export interface HotfixRuling extends HotfixTarget {
+  verdict: 'allowed' | 'banned';
+  /** Shown to players. */
+  reason?: string;
+}
+
+/** A killer that a hotfix disables. */
+export interface DisabledKiller {
+  killer: string;
+  reason?: string;
+}
+
+/**
+ * Temporary overlay on a published version, managed on the website. It outlives new versions until it is
+ * withdrawn. `rulings` apply after the files are evaluated, and one for a killer goes before one for every
+ * killer. The `banned…` lists are the older form: bans for everyone, evaluated with the rules of the files.
+ */
 export interface HotfixOverlay {
+  rulings?: HotfixRuling[];
   disabledKillers?: string[];
+  /** By killer. Overlays from before it existed have one `reason` for everything: see `disabledKillerEntries`. */
+  disabledKillerReasons?: Record<string, string>;
   bannedSurvivorPerks?: string[];
   bannedKillerPerks?: string[];
   bannedItems?: string[];
@@ -515,7 +556,8 @@ export interface PublicRulesetProjection
    * `showGeneralRules` and `showGroups` are on. Older projections lack it.
    */
   groupEffects?: Record<string, GroupEffect>;
-  hotfix?: { reason?: string; notes?: LocalizedText };
+  /** `rulings` and `killerBans` leave out what is dormant because its killer is not playable anyway. */
+  hotfix?: { reason?: string; notes?: LocalizedText; rulings?: HotfixRuling[]; killerBans?: DisabledKiller[] };
 }
 
 export type AnyRuleset = CompiledRuleset | PublicRulesetProjection;

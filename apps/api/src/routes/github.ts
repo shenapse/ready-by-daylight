@@ -69,6 +69,14 @@ import {
   touchProject,
   writeSource,
 } from '../projects.js';
+import {
+  expectedSettings,
+  linkSettingsVersion,
+  requireSameSettings,
+  requireSettingsVersion,
+  untilWritten,
+  writeIfUnchanged,
+} from '../settings.js';
 import type {
   AppContext,
   AppEnv,
@@ -391,13 +399,14 @@ const confirmSchema = z.object({
     .optional(),
 });
 
-const linkUpdateSchema = z.object({ ...modeFields, enabled: z.boolean() }).partial().strict();
+const linkUpdateSchema = z.object({ ...expectedSettings, ...modeFields, enabled: z.boolean() }).partial().strict();
 /** A sync only ever updates the draft. Publishing a release is `publish-release`, with a confirmation. */
 const syncSchema = z.object({ target: z.literal('draft').default('draft') });
 const publishReleaseSchema = z.object({ confirm: z.literal(true) });
 
 const approveSchema = z.object({
   acknowledgeNewlyAllowed: z.string().max(64).optional(),
+  /** From before a hotfix stayed in force across publications. Accepted, without effect. */
   overrideHotfix: z.boolean().optional(),
 });
 const rejectSchema = z.object({ reason: z.string().trim().max(500).optional() });
@@ -762,66 +771,83 @@ export const githubProjectRoutes = new Hono<AppEnv>()
     if (role && !ORG_MANAGERS.includes(role)) {
       throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
     }
-    const link = await requireLink(c, project);
-    const input = await readJson(c, linkUpdateSchema);
+    const { installation_id, repository_id } = await requireLink(c, project);
+    const { expectedSettingsVersion, ...input } = await readJson(c, linkUpdateSchema);
     const pauseOnly = Object.keys(input).length === 1 && input.enabled === false;
     if (!pauseOnly) await requireAuthoring(c, access, { publishes: true, github: true });
-    const syncMode = input.syncMode ?? link.sync_mode;
-    const publishMode = input.publishMode ?? link.publish_mode;
-    requireValidModes(project, syncMode, publishMode);
-    const accessGrant = pauseOnly
-      ? null
-      : await requireGrantedRepository(c, user.id, { kind: 'project', projectId: project.id }, link.installation_id, link.repository_id);
     const db = c.env.DB;
     const now = c.var.deps.now();
-    const enabled = input.enabled ?? link.enabled === 1;
-    const startsReleases = publishMode === 'release' && link.publish_mode !== 'release';
-    const [updated] = await db.batch<GitHubLinkRow>([
-      db
-        .prepare(
-          `UPDATE github_project_links SET sync_mode = ?1, publish_mode = ?2, enabled = ?3,
-             paused_reason = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(?4, paused_reason) END,
-             paused_at = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(paused_at, ?5) END,
-             responsible_user_id = CASE WHEN ?6 = 1 THEN responsible_user_id ELSE ?7 END,
-             linked_github_login = COALESCE(?8, linked_github_login),
-             last_release_published_at = CASE WHEN ?9 = 1 THEN MAX(COALESCE(last_release_published_at, 0), ?5)
-               ELSE last_release_published_at END,
-             publish_pending = CASE WHEN ?2 = 'push' AND publish_mode = 'push' THEN publish_pending ELSE 0 END,
-             last_checked_at = CASE WHEN ?6 = 1 THEN last_checked_at ELSE NULL END,
-             updated_at = ?5
-           WHERE id = ?10 AND deleted_at IS NULL RETURNING *`,
-        )
-        .bind(
-          syncMode,
-          publishMode,
-          Number(enabled),
-          enabled ? null : 'paused_by_manager',
+    // Somebody else may have turned automatic publication off, or paused the syncs, since the caller looked.
+    const readLink = async () => {
+      const link = await requireLink(c, project);
+      if (!pauseOnly) requireSameSettings(linkSettingsVersion(link), expectedSettingsVersion);
+      const syncMode = input.syncMode ?? link.sync_mode;
+      const publishMode = input.publishMode ?? link.publish_mode;
+      requireValidModes(project, syncMode, publishMode);
+      if (!pauseOnly) requireSettingsVersion(expectedSettingsVersion);
+      return { link, syncMode, publishMode, enabled: input.enabled ?? link.enabled === 1 };
+    };
+    await readLink();
+    const accessGrant = pauseOnly
+      ? null
+      : await requireGrantedRepository(c, user.id, { kind: 'project', projectId: project.id }, installation_id, repository_id);
+
+    const updated = await untilWritten(async () => {
+      const { link, syncMode, publishMode, enabled } = await readLink();
+      const startsReleases = publishMode === 'release' && link.publish_mode !== 'release';
+      return writeIfUnchanged(
+        db,
+        'github_project_links',
+        link,
+        ['sync_mode', 'publish_mode', 'enabled', 'deleted_at'],
+        {
+          actorUserId: user.id,
+          action: pauseOnly ? 'github.link.pause' : input.enabled === true && link.enabled !== 1 ? 'github.link.resume' : 'github.link.update',
+          targetType: 'github_link',
+          targetId: link.id,
+          metadata: { projectId: project.id, changes: input },
           now,
-          Number(pauseOnly),
-          user.id,
-          accessGrant?.grant.github_login ?? null,
-          Number(startsReleases),
-          link.id,
-        ),
-      // A run or approval of a publication mode that was just turned off must not publish any more.
-      db
-        .prepare(
-          `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed', updated_at = ?1, finished_at = ?1
-           WHERE link_id = ?2 AND ?3 = 1 AND status IN ('queued', 'running', 'awaiting_approval')`,
-        )
-        .bind(now, link.id, Number(publishMode !== link.publish_mode)),
-      auditStatement(db, {
-        actorUserId: user.id,
-        action: pauseOnly ? 'github.link.pause' : input.enabled === true && link.enabled !== 1 ? 'github.link.resume' : 'github.link.update',
-        targetType: 'github_link',
-        targetId: link.id,
-        metadata: { projectId: project.id, changes: input },
-        now,
-      }),
-    ]);
-    const row = updated!.results[0];
-    if (!row) throw notFound('GitHub link');
-    return c.json({ link: linkJson(row, { responsibleUsername: pauseOnly ? null : user.discord_username }) });
+        },
+        (onlyIf) => [
+          db
+            .prepare(
+              `UPDATE github_project_links SET sync_mode = ?1, publish_mode = ?2, enabled = ?3,
+                 paused_reason = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(?4, paused_reason) END,
+                 paused_at = CASE WHEN ?3 = 1 THEN NULL ELSE COALESCE(paused_at, ?5) END,
+                 responsible_user_id = CASE WHEN ?6 = 1 THEN responsible_user_id ELSE ?7 END,
+                 linked_github_login = COALESCE(?8, linked_github_login),
+                 last_release_published_at = CASE WHEN ?9 = 1 THEN MAX(COALESCE(last_release_published_at, 0), ?5)
+                   ELSE last_release_published_at END,
+                 publish_pending = CASE WHEN ?2 = 'push' AND publish_mode = 'push' THEN publish_pending ELSE 0 END,
+                 last_checked_at = CASE WHEN ?6 = 1 THEN last_checked_at ELSE NULL END,
+                 updated_at = ?5
+               WHERE id = ?10 AND EXISTS (${onlyIf.sql(11)}) RETURNING *`,
+            )
+            .bind(
+              syncMode,
+              publishMode,
+              Number(enabled),
+              enabled ? null : 'paused_by_manager',
+              now,
+              Number(pauseOnly),
+              user.id,
+              accessGrant?.grant.github_login ?? null,
+              Number(startsReleases),
+              link.id,
+              ...onlyIf.params,
+            ),
+          // A run or approval of a publication mode that was just turned off must not publish any more.
+          db
+            .prepare(
+              `UPDATE github_sync_runs SET status = 'cancelled', error_code = 'source_changed', updated_at = ?1, finished_at = ?1
+               WHERE link_id = ?2 AND ?3 = 1 AND status IN ('queued', 'running', 'awaiting_approval')
+                 AND EXISTS (${onlyIf.sql(4)})`,
+            )
+            .bind(now, link.id, Number(publishMode !== link.publish_mode), ...onlyIf.params),
+        ],
+      );
+    });
+    return c.json({ link: linkJson(updated, { responsibleUsername: pauseOnly ? null : user.discord_username }) });
   })
 
   /**
@@ -874,7 +900,7 @@ export const githubProjectRoutes = new Hono<AppEnv>()
 
   /**
    * Publishes the repository's latest release, for links that publish releases. This is a publication,
-   * so it is confirmed explicitly; relaxations and a live hotfix still wait for an approval.
+   * so it is confirmed explicitly; relaxations still wait for an approval.
    */
   .post('/:projectId/github/publish-release', async (c) => {
     const access = await requireGitHubAuthoring(c, c.req.param('projectId'));
@@ -925,7 +951,6 @@ export const githubProjectRoutes = new Hono<AppEnv>()
       org,
       user,
       acknowledgement: input.acknowledgeNewlyAllowed,
-      overrideHotfix: input.overrideHotfix,
     });
     return c.json({ ...result, run: runJson((await getRun(c, run.id))!) });
   })

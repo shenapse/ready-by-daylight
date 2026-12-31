@@ -1,7 +1,7 @@
 import type { LocalizedText } from '@rbd/catalog';
 import type {
   BalancingFileMap,
-  HotfixOverlay,
+  HotfixChange,
   PublicationReview,
   ValidationDiagnostic,
   VisibilityPolicy,
@@ -38,7 +38,7 @@ import type {
   GitHubSourceConfirmation,
   GitHubSyncMode,
   CompareBase,
-  HotfixResolution,
+  HotfixManagement,
   ProjectComparison,
   ProjectDetail,
   ProjectInvite,
@@ -106,8 +106,6 @@ export class ApiClientError extends Error {
       representative?: OrgRepresentativeStatus;
       /** With `review_acknowledgement_required`: the review to acknowledge. */
       review?: PublicationReview;
-      /** With `hotfix_override_required`: the live hotfix to keep or drop. */
-      hotfix?: HotfixOverlay;
       /** With `update_too_soon`: when the event can be updated again. */
       nextUpdateAt?: number;
       /** With `source_invalid`: why the repository could not be read. */
@@ -130,16 +128,13 @@ export function reviewToAcknowledge(error: unknown): PublicationReview | null {
     : null;
 }
 
+/** The settings are no longer those on display: read them again before anything else is saved. */
+export const isStaleSettings = (error: unknown): boolean =>
+  error instanceof ApiClientError && (error.code === 'settings_changed' || error.code === 'export_policy_conflict');
+
 /** The build as somebody else saved it meanwhile, if that is why the server refused. */
 export function buildToReconcile(error: unknown): WatchBuild | null {
   return error instanceof ApiClientError && error.code === 'build_changed' ? (error.details?.build ?? null) : null;
-}
-
-/** The live hotfix the server wants a decision about, if that is why it refused. */
-export function hotfixToResolve(error: unknown): HotfixOverlay | null {
-  return error instanceof ApiClientError && error.code === 'hotfix_override_required'
-    ? (error.details?.hotfix ?? {})
-    : null;
 }
 
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
@@ -190,7 +185,6 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
           : undefined,
       review:
         body.review && typeof body.review === 'object' ? (body.review as PublicationReview) : undefined,
-      hotfix: body.hotfix && typeof body.hotfix === 'object' ? (body.hotfix as HotfixOverlay) : undefined,
       nextUpdateAt: typeof body.nextUpdateAt === 'number' ? body.nextUpdateAt : undefined,
       sourceErrorCode: typeof body.sourceErrorCode === 'string' ? body.sourceErrorCode : undefined,
       build: body.build && typeof body.build === 'object' ? (body.build as WatchBuild) : undefined,
@@ -328,7 +322,6 @@ export function updateEphemeralEventBundle(
     zipBase64?: string;
     acknowledgeNewlyAllowed?: string;
     expectedRevision?: number;
-    hotfixResolution?: HotfixResolution;
   },
 ): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson(`/api/events/${encodeURIComponent(eventId)}`, {
@@ -337,10 +330,14 @@ export function updateEphemeralEventBundle(
   });
 }
 
-/** An emergency overlay on the published files; `null` removes it. */
+/** The temporary rulings of an event, for its creator. */
+export const getEventHotfix = (eventId: string): Promise<HotfixManagement> =>
+  requestJson(`/api/events/${encodeURIComponent(eventId)}/hotfix`);
+
+/** Edits the temporary rulings on the published files; `hotfix: null` withdraws everything. */
 export function hotfixEphemeralEvent(
   eventId: string,
-  payload: { hotfix: HotfixOverlay | null; expectedRevision?: number; acknowledgeNewlyAllowed?: string },
+  payload: { change?: HotfixChange; hotfix?: null; expectedRevision?: number; acknowledgeNewlyAllowed?: string },
 ): Promise<{ ok: true; event: EphemeralEventItem; diagnostics: ValidationDiagnostic[] }> {
   return requestJson(`/api/events/${encodeURIComponent(eventId)}/hotfix`, {
     method: 'POST',
@@ -351,9 +348,11 @@ export function hotfixEphemeralEvent(
 export function updateEphemeralEventSettings(
   eventId: string,
   payload: {
+    /** The version of the settings on display. The server refuses to build on any other. */
+    expectedSettingsVersion: string | undefined;
     visibility?: Partial<VisibilityPolicy>;
     allowDataDownload?: boolean;
-    endsAt?: number;
+    endsAt?: number | null;
     archived?: boolean;
     name?: LocalizedText;
     description?: LocalizedText;
@@ -665,13 +664,12 @@ export const clearProjectBaseline = (projectId: string): Promise<ProjectDetail> 
 
 export const reviewProject = (
   projectId: string,
-  payload: { target: PublishTarget; hotfixResolution?: HotfixResolution },
+  payload: { target: PublishTarget },
 ): Promise<ProjectReview> => send(`${projectBase(projectId)}/review`, 'POST', payload);
 
 export interface ProjectPublishPayload {
   snapshotId: string;
   acknowledgeNewlyAllowed?: string;
-  hotfixResolution?: HotfixResolution;
   target:
     | { kind: 'ruleset'; expectedVersionId: string | null; versionTag?: string; changelogMd?: LocalizedText }
     | {
@@ -742,7 +740,9 @@ export const confirmGitHubSource = (
 
 export const updateGitHubLink = (
   projectId: string,
-  payload: { syncMode?: GitHubSyncMode; publishMode?: GitHubPublishMode; enabled?: boolean },
+  payload:
+    | { enabled: false }
+    | { syncMode?: GitHubSyncMode; publishMode?: GitHubPublishMode; enabled?: boolean; expectedSettingsVersion: string },
 ): Promise<{ link: GitHubLink }> => send(githubBase(projectId), 'PATCH', payload);
 
 export const deleteGitHubLink = (projectId: string): Promise<{ ok: true }> => send(githubBase(projectId), 'DELETE');
@@ -767,7 +767,7 @@ export async function getGitHubRun(projectId: string, runId: string): Promise<Gi
 export const approveGitHubRun = (
   projectId: string,
   runId: string,
-  payload: { acknowledgeNewlyAllowed?: string; overrideHotfix?: boolean },
+  payload: { acknowledgeNewlyAllowed?: string },
 ): Promise<PublishBundleResponse & { run: GitHubSyncRun }> =>
   send(`${githubBase(projectId)}/runs/${encodeURIComponent(runId)}/approve`, 'POST', payload);
 
@@ -781,8 +781,6 @@ export interface BundleUploadPayload {
   changelogMd?: LocalizedText;
   /** Token of the publication review whose newly allowed list was acknowledged. */
   acknowledgeNewlyAllowed?: string;
-  /** What becomes of a live hotfix; required while there is one. */
-  hotfixResolution?: HotfixResolution;
 }
 
 export function previewBundle(
@@ -813,10 +811,21 @@ export function publishBundle(
   );
 }
 
+/** The temporary rulings of the live version, for the organization's members. */
+export const getRulesetHotfix = (orgSlug: string, rulesetSlug: string): Promise<HotfixManagement> =>
+  requestJson(`/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/hotfix`);
+
+/** Edits the temporary rulings of the live version; `hotfix: null` withdraws everything. */
 export function applyHotfix(
   orgSlug: string,
   rulesetSlug: string,
-  payload: { versionTag?: string; hotfix: HotfixOverlay; changelogMd?: LocalizedText },
+  payload: {
+    versionTag?: string;
+    change?: HotfixChange;
+    hotfix?: null;
+    expectedVersionId?: string;
+    acknowledgeNewlyAllowed?: string;
+  },
 ): Promise<PublishBundleResponse> {
   return requestJson(
     `/api/orgs/${encodeURIComponent(orgSlug)}/rulesets/${encodeURIComponent(rulesetSlug)}/hotfix`,
@@ -831,6 +840,8 @@ export function updateRulesetSettings(
   orgSlug: string,
   rulesetSlug: string,
   payload: {
+    /** The version of the settings on display. The server refuses to build on any other. */
+    expectedSettingsVersion: string | undefined;
     visibility?: Partial<VisibilityPolicy>;
     allowDataDownload?: boolean;
     isListed?: boolean;

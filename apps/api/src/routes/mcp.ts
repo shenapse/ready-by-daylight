@@ -198,7 +198,7 @@ function remoteProfile({ token, access, readOnlyReason }: McpCaller): McpServerP
     serverInfo: { ...MCP_SERVER_INFO, name: 'rbd-remote', title: 'Ready by Daylight Remote MCP' },
     saves: 'to the project on the server at once (its draft is never public by itself)',
     baseline: org
-      ? 'the version that is live on the site, hotfix included (nothing, before the first publication)'
+      ? 'the files of the version that is live on the site, without its Hot fix, which stays in force whatever is published (nothing, before the first publication)'
       : 'the baseline chosen on the website, or else the event published last (nothing, before that)',
     allowMutations: token.access === 'edit' && readOnlyReason === null,
     context: [
