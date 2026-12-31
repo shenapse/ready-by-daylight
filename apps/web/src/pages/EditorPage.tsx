@@ -386,7 +386,7 @@ export function EditorPage(): React.JSX.Element {
               </Button>
             </div>
           </Notice>
-          <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} />
+          <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} locale={gameLocale} />
         </Panel>
         {bar}
       </div>
@@ -398,7 +398,7 @@ export function EditorPage(): React.JSX.Element {
       {rejected && (
         <Notice tone="error" title={t('editor.rejected', { name: rejected.name })}>
           <p>{t('editor.rejectedNote')}</p>
-          <Diagnostics items={rejected.diagnostics} />
+          <Diagnostics items={rejected.diagnostics} locale={gameLocale} />
           <Button onClick={() => setRejected(null)}>{t('common.close')}</Button>
         </Notice>
       )}

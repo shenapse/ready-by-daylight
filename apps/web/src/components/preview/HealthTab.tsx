@@ -4,12 +4,14 @@ import { EyeOff, LocateFixed } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { healthTarget, isNotice, leadsNowhere, noticeKillerTarget } from '../../lib/projectPreview';
 import { DiagnosticCodeLink } from '../Diagnostics';
-import { Button, buttonClass, Notice } from '../ui';
+import { MoreList } from '../MoreList';
+import { FindingBody, FindingOutcome } from '../RuleSources';
+import { Button, buttonClass, Notice, SEVERITY_STYLE } from '../ui';
 import { usePreview } from './context';
 import { ToggleChip } from './edit/fields';
 import { KeptDetails, useKept } from './memory';
 import { SourceError } from './OverviewTab';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip, SEVERITY_STYLE } from './parts';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip } from './parts';
 
 const SEVERITIES = ['error', 'warning', 'notice'] as const satisfies readonly HealthSeverity[];
 
@@ -104,6 +106,21 @@ function HealthEntries({ report, locate, onHide }: { report: HealthReport; locat
   );
 }
 
+/** Findings of one kind that stay in view, and entries of one finding. */
+const ROWS = 6;
+const ENTITIES = 8;
+
+/** Names findings by what they are about, not by their line: a check after an edit then finds what was unfolded. */
+function withIds(code: HealthEntry['code'], items: readonly HealthItem[]): { id: string; item: HealthItem }[] {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const about = [code, item.file, item.category, item.entities.length === 1 ? item.entities[0] : ''].join('|');
+    const nth = seen.get(about) ?? 0;
+    seen.set(about, nth + 1);
+    return { id: `health:${about}|${nth}`, item };
+  });
+}
+
 export function HealthCard({
   entry,
   killers = true,
@@ -136,26 +153,35 @@ export function HealthCard({
           )}
         </span>
       </h3>
-      <ul className="divide-y divide-slate-800/70">
-        {items.map((item, index) => (
-          <HealthRow key={index} code={code} item={item} killers={killers} locate={locate} />
-        ))}
-      </ul>
+      <MoreList
+        items={withIds(code, items)}
+        limit={ROWS}
+        keyOf={({ id }) => id}
+        id={`health:${severity}:${code}:${locate}`}
+        label={t(`studio.code.${code}`)}
+        className="divide-y divide-slate-800/70"
+        itemClassName="py-2.5 first:pt-0 last:pb-0"
+      >
+        {({ id, item }) => <HealthRow id={id} code={code} item={item} killers={killers} locate={locate} />}
+      </MoreList>
     </section>
   );
 }
 
 interface HealthRowProps {
+  id: string;
   code: HealthEntry['code'];
   item: HealthItem;
   killers: boolean;
   locate: boolean;
 }
 
-function HealthRow({ code, item, killers, locate }: HealthRowProps): React.JSX.Element {
+function HealthRow({ id, code, item, killers, locate }: HealthRowProps): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, go, editing } = usePreview();
-  const { message, suggestions, category, blockedBy } = item;
+  const { ruleset, go, editing, gameLocale } = usePreview();
+  const { category } = item;
+  // A finding in the file of the only killer it concerns has that killer above.
+  const namesKiller = locate && item.scope?.kind === 'killer' && item.killers.length === 1 && item.killers[0] === item.scope.slug;
   // A notice about several killers has no place of its own, but one for each of them.
   const openKiller = (slug: string) => {
     const target = noticeKillerTarget(code, category, slug, ruleset, editing !== null);
@@ -163,20 +189,14 @@ function HealthRow({ code, item, killers, locate }: HealthRowProps): React.JSX.E
     else go.killer(slug);
   };
   return (
-    <li className="space-y-1.5 py-2.5 text-xs text-slate-300 first:pt-0 last:pb-0">
-      {locate ? <Located code={code} item={item} /> : <FileLine item={item} />}
-      {message && <p className="leading-relaxed">{message}</p>}
-      {suggestions && suggestions.length > 0 && <p className="font-mono text-xs text-slate-400">→ {suggestions.join(' / ')}</p>}
-      {blockedBy.length > 0 && (
-        <p>
-          <span className="text-slate-400">{t('studio.health.blockedBy')} </span>
-          <span className="font-mono text-xs text-rose-200">{blockedBy.join(t('common.listSeparator'))}</span>
-        </p>
-      )}
-      {killers && item.killers.length > 0 && (
+    <div className="space-y-1.5 text-xs text-slate-300">
+      <FindingOutcome code={code} item={item} />
+      {locate ? <Located id={id} code={code} item={item} /> : <FileLine id={id} item={item} />}
+      <FindingBody code={code} item={item} locale={gameLocale} id={id} />
+      {killers && item.killers.length > 0 && !namesKiller && (
         <div className="flex flex-wrap items-start gap-2">
           <span className="pt-1 text-slate-400">{t('studio.health.affected')}</span>
-          <FoldedKillers slugs={item.killers} onOpen={locate && isNotice(code) ? openKiller : undefined} />
+          <FoldedKillers id={`${id}:killers`} slugs={item.killers} onOpen={locate && isNotice(code) ? openKiller : undefined} />
         </div>
       )}
       {locate && item.file && placeKind(item) !== null && (
@@ -185,7 +205,7 @@ function HealthRow({ code, item, killers, locate }: HealthRowProps): React.JSX.E
           <span className="font-mono text-xs text-slate-400">{positionOf(item)}</span>
         </p>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -198,21 +218,23 @@ function placeKind({ scope, file }: HealthItem): 'general' | 'group' | 'killer' 
   return kind === 'pool' || kind === 'manifest' ? 'pool' : kind === 'assignment' ? 'groups' : null;
 }
 
-function Entities({ item: { category, entities } }: { item: HealthItem }): React.JSX.Element | null {
+function Entities({ id, item: { category, entities } }: { id: string; item: HealthItem }): React.JSX.Element | null {
   const { t } = useI18n();
   if (!category) return null;
   return (
     <>
       <span className="text-xs text-slate-400">{categoryLabel(t, category)}</span>
-      {entities.map((slug) => (
-        <EntityChip key={slug} category={category} slug={slug} />
-      ))}
+      {entities.length > 0 && (
+        <MoreList items={entities} limit={ENTITIES} keyOf={(slug) => slug} id={`${id}:entities`} label={categoryLabel(t, category)}>
+          {(slug) => <EntityChip category={category} slug={slug} />}
+        </MoreList>
+      )}
     </>
   );
 }
 
 /** Where a finding is in the files. */
-function FileLine({ item }: { item: HealthItem }): React.JSX.Element | null {
+function FileLine({ id, item }: { id: string; item: HealthItem }): React.JSX.Element | null {
   const { ruleset } = usePreview();
   const { file, scope, category } = item;
   const groupOfFile = scope?.kind === 'group' && ruleset.groups.some(({ slug }) => slug === scope.slug) ? scope.slug : undefined;
@@ -221,13 +243,13 @@ function FileLine({ item }: { item: HealthItem }): React.JSX.Element | null {
     <div className="flex flex-wrap items-center gap-2">
       {file && <span className="font-mono text-xs text-slate-400">{positionOf(item)}</span>}
       {groupOfFile && <GroupChip slug={groupOfFile} />}
-      <Entities item={item} />
+      <Entities id={id} item={item} />
     </div>
   );
 }
 
 /** Where a finding is in the editor, with a way there. */
-function Located({ code, item }: Pick<HealthRowProps, 'code' | 'item'>): React.JSX.Element | null {
+function Located({ id, code, item }: Pick<HealthRowProps, 'id' | 'code' | 'item'>): React.JSX.Element | null {
   const { t } = useI18n();
   const { ruleset, search, go, editing, killerName, groupName } = usePreview();
   const { scope, file, category, killers } = item;
@@ -253,7 +275,7 @@ function Located({ code, item }: Pick<HealthRowProps, 'code' | 'item'>): React.J
         ) : (
           file && <span className="wrap-anywhere font-mono text-xs text-slate-400">{positionOf(item)}</span>
         )}
-        <Entities item={item} />
+        <Entities id={id} item={item} />
       </div>
       {target && (
         <button

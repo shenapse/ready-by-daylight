@@ -4,10 +4,10 @@ import { Activity, CheckCircle2, FilePenLine, GitCompare, Info, Layers, Loader2,
 import { useI18n } from '../../i18n';
 import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
 import { PLACE_GROUPS, type PreviewTab, summarizeChanges } from '../../lib/projectPreview';
-import { Button, Notice, Panel } from '../ui';
+import { Button, Notice, Panel, SEVERITY_STYLE } from '../ui';
 import { usePreview } from './context';
 import { KeptDetails } from './memory';
-import { GroupChips, KillerChips, SEVERITY_STYLE } from './parts';
+import { GroupChips, KillerChips } from './parts';
 import { PLACE_ICONS, useUnsavedByPlace } from './PlaceNav';
 import { UnsavedCount } from './SectionNav';
 

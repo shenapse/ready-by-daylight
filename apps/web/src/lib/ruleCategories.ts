@@ -6,7 +6,7 @@ import {
   type EntityCategory,
   type ItemType,
 } from '@rbd/catalog';
-import { RULE_CATEGORIES, type ComboRule, type EffectiveScope, type RuleCategory } from '@rbd/core';
+import { RULE_CATEGORIES, type ComboRule, type EffectiveScope, type PoolCategory, type RuleCategory, type RuledCategory } from '@rbd/core';
 import {
   compareRarityDesc,
   groupByItemType,
@@ -212,5 +212,24 @@ export function resolveRuleEntity(category: RuleCategory, slug: string) {
     case 'survivor_offerings':
     case 'killer_offerings':
       return catalog.offerings[slug];
+  }
+}
+
+/** The rules a pooled entity falls under; `undefined` for killers. */
+export function pooledRuleCategory(category: PoolCategory, slug: string): RuledCategory | undefined {
+  const catalog = getCatalog();
+  switch (category) {
+    case 'killers':
+      return undefined;
+    case 'maps':
+      return 'maps';
+    case 'items':
+      return 'survivor_items';
+    case 'addons':
+      return Object.hasOwn(catalog.powerAddons, slug) ? 'killer_power_addons' : 'survivor_item_addons';
+    case 'perks':
+      return catalog.perks[slug]?.role === 'killer' ? 'killer_perks' : 'survivor_perks';
+    case 'offerings':
+      return catalog.offerings[slug]?.role === 'killer' ? 'killer_offerings' : 'survivor_offerings';
   }
 }

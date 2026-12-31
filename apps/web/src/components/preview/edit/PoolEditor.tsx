@@ -11,7 +11,8 @@ import { isInPool, type PoolAction, poolEntry, poolListed, poolMapListState, poo
 import { Badge, Button, Notice } from '../../ui';
 import { usePreview } from '../context';
 import { KeptDetails, useFold } from '../memory';
-import { categoryLabel, EntityChip, KillerChip, pooledRuleCategory, selectClass, useLookupLabel, useOfferingSide } from '../parts';
+import { categoryLabel, EntityChip, KillerChip, selectClass, useLookupLabel, useOfferingSide } from '../parts';
+import { pooledRuleCategory } from '../../../lib/ruleCategories';
 import { SectionNav } from '../SectionNav';
 import { CatalogEditor } from './CatalogEditor';
 import { AddPicker } from './AddPicker';

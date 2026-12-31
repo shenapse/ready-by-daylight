@@ -1,17 +1,15 @@
 import React from 'react';
-import { compareNames, getCatalog, type EntityCategory } from '@rbd/catalog';
+import { compareNames, type EntityCategory } from '@rbd/catalog';
 import {
   type AuthoredRestriction,
   COMBO_CATEGORIES,
   type ComboKind,
   type ExceptionTarget,
   type MutationScope,
-  type PoolCategory,
   type ReviewLimitKind,
   type RuledCategory,
   type RuleStatus,
 } from '@rbd/core';
-import { AlertTriangle, Info, type LucideIcon, OctagonAlert } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { sortKillerSlugs } from '../../lib/entityOrder';
 import { findLookupEntry, isOffering, type LookupFilter } from '../../lib/lookup';
@@ -38,25 +36,6 @@ export function useLookupLabel(): (filter: LookupFilter) => string {
 
 export const entityCategoryOf = (category: RuledCategory): EntityCategory =>
   category === 'maps' ? 'map' : RULE_CATEGORY_INFO[category].entityCategory;
-
-/** The rules a pooled entity falls under; `undefined` for killers. */
-export function pooledRuleCategory(category: PoolCategory, slug: string): RuledCategory | undefined {
-  const catalog = getCatalog();
-  switch (category) {
-    case 'killers':
-      return undefined;
-    case 'maps':
-      return 'maps';
-    case 'items':
-      return 'survivor_items';
-    case 'addons':
-      return Object.hasOwn(catalog.powerAddons, slug) ? 'killer_power_addons' : 'survivor_item_addons';
-    case 'perks':
-      return catalog.perks[slug]?.role === 'killer' ? 'killer_perks' : 'survivor_perks';
-    case 'offerings':
-      return catalog.offerings[slug]?.role === 'killer' ? 'killer_offerings' : 'survivor_offerings';
-  }
-}
 
 const COMBO_LABELS: Record<ComboKind, string> = {
   survivorCombos: 'review.comboKind.survivor',
@@ -242,6 +221,18 @@ export function EntityChip({ category, slug, tone = 'plain', detail, onClick, pr
   );
 }
 
+/** The entity that a heading is about, in it: always by name, with its icon unless names alone were chosen. */
+export function HeadingEntity({ category, slug }: { category: RuledCategory; slug: string }): React.JSX.Element {
+  const { nameOf } = usePreview();
+  const { style } = usePreviewDisplay();
+  return (
+    <strong className="mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-600 bg-[#141a2b] px-2 py-0.5 align-middle font-bold text-sky-100">
+      {category !== 'maps' && style !== 'names' && <RuledEntityIcon category={category} slug={slug} className="chip-icon" />}
+      <span className="min-w-0 wrap-anywhere">{nameOf(category, slug)}</span>
+    </strong>
+  );
+}
+
 /** Perks that may not be used together. */
 export function ComboChips({ kind, perks, tone, fixed = false }: { kind: ComboKind; perks: readonly string[]; tone?: RuleStatus; fixed?: boolean }): React.JSX.Element {
   return (
@@ -300,12 +291,6 @@ export function useRestrictionLabel(): (restriction: AuthoredRestriction) => str
     }
   };
 }
-
-export const SEVERITY_STYLE: Record<'error' | 'warning' | 'notice', { icon: LucideIcon; text: string; border: string }> = {
-  error: { icon: OctagonAlert, text: 'text-rose-300', border: 'border-rose-500/40' },
-  warning: { icon: AlertTriangle, text: 'text-amber-300', border: 'border-amber-500/40' },
-  notice: { icon: Info, text: 'text-sky-300', border: 'border-sky-500/35' },
-};
 
 /** A choice of a few options, shown side by side. */
 export function Segmented<T extends string>({

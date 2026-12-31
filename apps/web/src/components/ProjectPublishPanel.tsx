@@ -232,7 +232,7 @@ export function ProjectPublishPanel({
               onChange={(next) => void review(next)}
             />
           )}
-          <Diagnostics items={data.diagnostics} />
+          <Diagnostics items={data.diagnostics} locale={gameLocale} />
           <PublicationReviewPanel
             review={data.review}
             locale={gameLocale}

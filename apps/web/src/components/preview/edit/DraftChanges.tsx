@@ -9,7 +9,8 @@ import { useAllowanceLabel } from '../../allowances';
 import { Dialog } from '../../Dialog';
 import { Button, buttonClass, Notice } from '../../ui';
 import { usePreview } from '../context';
-import { categoryLabel, comboLabel, pooledRuleCategory, useLimitLabel, useTargetLabel } from '../parts';
+import { categoryLabel, comboLabel, useLimitLabel, useTargetLabel } from '../parts';
+import { pooledRuleCategory } from '../../../lib/ruleCategories';
 import { useScopeLabel } from './fields';
 
 /** Longer lists of changes are folded where they stand next to other things. */

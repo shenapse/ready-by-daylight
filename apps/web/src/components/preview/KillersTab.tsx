@@ -35,7 +35,7 @@ import { EntityIcon } from '../EntityIcon';
 import { RuleChecks, StatusBadge } from '../RuleChecks';
 import { ComboSection } from '../RuleReviewSections';
 import { SearchInput } from '../SearchInput';
-import { Badge, Button, Notice, Panel } from '../ui';
+import { Badge, Button, Notice, Panel, SEVERITY_STYLE } from '../ui';
 import { AuthoredBlock } from './AuthoredRules';
 import { DifferenceList } from './CompareTab';
 import { usePreview } from './context';
@@ -47,7 +47,7 @@ import { NotesEditor } from './edit/NotesEditor';
 import { isRuleView, SideRulesEditor, useRuleEdits } from './edit/RuleEditor';
 import { HealthCard } from './HealthTab';
 import { KeptDetails, useKept } from './memory';
-import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, selectClass, SEVERITY_STYLE, useLimitLabel, useOfferingUser } from './parts';
+import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, selectClass, useLimitLabel, useOfferingUser } from './parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from './RuleCard';
 import { SectionNav } from './SectionNav';
 

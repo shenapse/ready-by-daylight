@@ -1220,7 +1220,7 @@ export function OrganizerPage(): React.JSX.Element {
                             <span className="text-rose-400">✗ {t('organizer.publish.hasErrors')}</span>
                           )}
                         </div>
-                        <Diagnostics items={previewResult.diagnostics} />
+                        <Diagnostics items={previewResult.diagnostics} locale={gameLocale} />
                         {previewResult.hotfix && (
                           <HotfixResolutionChoice
                             hotfix={previewResult.hotfix}

@@ -499,7 +499,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
             </li>
           )}
         </ul>
-        {project.source && <Diagnostics items={project.source.diagnostics} />}
+        {project.source && <Diagnostics items={project.source.diagnostics} locale={gameLocale} />}
       </Panel>
 
       <Panel title={t('workspace.compare.heading')} icon={GitCompare} description={t('workspace.compare.description')}>
