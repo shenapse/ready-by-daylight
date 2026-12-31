@@ -4,6 +4,7 @@ import { ArrowLeft, BellRing, KeyRound, LayoutGrid, LayoutList, LogOut, MoreHori
 import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Dialog } from '../components/Dialog';
+import { useDiscordRedirectNotice } from '../components/DiscordEligibilityPanel';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { Badge, Button, buttonClass, inputClass, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { WatchApiTab } from '../components/watch/WatchApiTab';
@@ -54,6 +55,7 @@ export const parseWatchlistSearch = (search: Record<string, unknown>): Watchlist
 
 export function WatchlistPage(): React.JSX.Element {
   const { t } = useI18n();
+  useDiscordRedirectNotice();
   const { listId } = useParams({ strict: false });
   const { auth } = useApp();
   if (auth.loading) return <Loading label={t('common.loading')} />;

@@ -33,7 +33,7 @@ import {
   watchFixState,
   watchState,
 } from '../src/lib/watch.js';
-import { inviteOutcome } from '../src/pages/WatchInvitePage.js';
+import { inviteOutcome } from '../src/lib/invites.js';
 import { parseWatchlistSearch } from '../src/pages/WatchlistPage.js';
 
 const nurse = (perks: string[] = [], playerLabel?: string): BuildLoadout =>
@@ -336,10 +336,10 @@ describe('the watch API client', () => {
   });
 
   it('tells apart why an invite was refused', async () => {
-    expect(inviteOutcome(new ApiClientError(409, 'already_member', '', { watchlistId: 'l' }))).toEqual({ kind: 'member', listId: 'l' });
-    expect(inviteOutcome(new ApiClientError(409, 'member_limit_exceeded', ''))).toEqual({ kind: 'full' });
-    expect(inviteOutcome(new ApiClientError(404, 'not_found', ''))).toEqual({ kind: 'gone' });
-    expect(inviteOutcome(new ApiClientError(500, 'internal', ''))).toBeNull();
+    expect(inviteOutcome(new ApiClientError(409, 'already_member', '', { watchlistId: 'l' }), 'watchlistId')).toEqual({ kind: 'member', id: 'l' });
+    expect(inviteOutcome(new ApiClientError(409, 'member_limit_exceeded', ''), 'watchlistId')).toEqual({ kind: 'full' });
+    expect(inviteOutcome(new ApiClientError(404, 'not_found', ''), 'watchlistId')).toEqual({ kind: 'gone' });
+    expect(inviteOutcome(new ApiClientError(500, 'internal', ''), 'watchlistId')).toBeNull();
   });
 });
 

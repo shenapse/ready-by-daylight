@@ -327,6 +327,19 @@ export interface ProjectRow {
   updated_at: number;
 }
 
+/** An invite to edit one project. */
+export interface ProjectInviteRow {
+  id: string;
+  project_id: string;
+  token_hash: string;
+  created_by_user_id: string;
+  expires_at: number;
+  max_uses: number;
+  use_count: number;
+  revoked_at: number | null;
+  created_at: number;
+}
+
 export interface SnapshotRow {
   id: string;
   project_id: string;

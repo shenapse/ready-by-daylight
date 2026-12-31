@@ -4,17 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitHubAccessBar, GitHubSourceFields } from '../src/components/GitHubSourceFields.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { githubConnectUrl, githubCreateConnectUrl } from '../src/lib/api.js';
-import {
-  CREATE_PROJECT_RETURN_KEY,
-  CREATE_PROJECT_RETURN_TTL_MS,
-  type CreateProjectReturn,
-  returnedFor,
-  storeCreateProjectReturn,
-  takeCreateProjectReturn,
-} from '../src/lib/createProjectReturn.js';
-import { initialGitHubSource, sourcePayload, sourceRepository } from '../src/lib/githubSource.js';
+import { createTarget, type CreateDraft, storeFormDraft } from '../src/lib/formDraft.js';
+import { currentGitHubSource, initialGitHubSource, isSourceGone, sourcePayload, sourceRepository } from '../src/lib/githubSource.js';
 import type { GitHubCreation, GitHubGrantRepository } from '../src/lib/types.js';
 import { CreateProjectForm } from '../src/pages/WorkspacePage.js';
+import { memoryStorage } from './memory-storage.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
 vi.mock('../src/lib/context', () => ({ useApp }));
@@ -42,14 +36,24 @@ const allowed: GitHubCreation = { canConnectGitHub: true, gitHubBlocker: null };
 beforeEach(() => useApp.mockReturnValue({ showToast: noop, auth: { user: { id: 'u1' } }, gameLocale: 'en', publicRulesets: [] }));
 
 describe('the form for a new project', () => {
-  const returned: CreateProjectReturn = { orgSlug: null, name: 'Friday Cup', slug: null };
+  const draft: CreateDraft = { name: 'Friday Cup', slug: null, template: 'github', base: '', source: null };
+  beforeEach(() => {
+    vi.stubGlobal('window', { localStorage: memoryStorage() });
+    storeFormDraft('u1', createTarget(undefined), draft);
+  });
+  afterEach(() => vi.unstubAllGlobals());
   const form = (props: Partial<Parameters<typeof CreateProjectForm>[0]> = {}) =>
-    render(createElement(CreateProjectForm, { organizations: [], hasGitHub: true, gitHub: allowed, returned, disabled: false, ...props }));
+    render(createElement(CreateProjectForm, { organizations: [], hasGitHub: true, gitHub: allowed, fromGitHub: true, disabled: false, ...props }));
   const gitHubRadio = (html: string) => html.match(/<input[^>]*value="github"[^>]*>/)?.[0];
 
-  it('stays closed until somebody opens it or returns from GitHub', () => {
-    expect(form({ returned: null })).not.toContain('<form');
-    const html = form();
+  it('stays closed until somebody opens it or has input in it', () => {
+    // Input belongs to one account and one owner.
+    expect(form({ orgSlug: 'night-league' })).not.toContain('<form');
+    useApp.mockReturnValue({ auth: { user: { id: 'u2' } } });
+    expect(form()).not.toContain('<form');
+    useApp.mockReturnValue({ showToast: noop, auth: { user: { id: 'u1' } }, gameLocale: 'en', publicRulesets: [] });
+    const html = form({ fromGitHub: false });
+    expect(html).toContain(text('common.unsaved.restored'));
     expect(html).toContain('value="Friday Cup"');
     expect(gitHubRadio(html)).toContain('checked=""');
     expect(html).toContain(text('workspace.github.modesNote'));
@@ -93,6 +97,20 @@ describe('choosing a repository', () => {
     });
   });
 
+  it('keeps the choice only while GitHub lists the repository', () => {
+    const chosen = { repository: '7:2', branch: 'next', directory: 'balancing' };
+    expect(currentGitHubSource([repo(1), repo(2)], chosen)).toEqual(chosen);
+    expect(currentGitHubSource([repo(1, 'trunk'), repo(2)], null)).toEqual({ repository: '7:1', branch: 'trunk', directory: '' });
+    // The authorization ran out: that says nothing about the repository.
+    expect(currentGitHubSource([], chosen)).toEqual(chosen);
+    expect(isSourceGone([], chosen)).toBe(false);
+    // The branch of one repository is never used for another.
+    expect(currentGitHubSource([repo(1, 'trunk')], chosen)).toEqual({ repository: '7:1', branch: 'trunk', directory: 'balancing' });
+    expect(isSourceGone([repo(1)], chosen)).toBe(true);
+    const html = render(createElement(GitHubSourceFields, { repositories: [repo(1)], source: initialGitHubSource([repo(1)]), isGone: true, onChange: noop }));
+    expect(html).toContain(text('organizer.github.repositoryGone'));
+  });
+
   it('shows the fields and marks private repositories', () => {
     const source = { repository: '7:2', branch: 'next', directory: 'balancing' };
     const html = render(createElement(GitHubSourceFields, { repositories: [repo(1), repo(2)], source, onChange: noop }));
@@ -118,71 +136,5 @@ describe('choosing a repository', () => {
     expect(bar(null, false)).not.toContain('install=1');
     expect(bar([])).toContain(text('organizer.github.noRepositories'));
     expect(bar([repo(1)])).not.toContain(text('organizer.github.noRepositories'));
-  });
-});
-
-describe('the input kept during an authorization', () => {
-  const items = new Map<string, string>();
-  const value: CreateProjectReturn = { orgSlug: 'night-league', name: 'Season 2', slug: 'season-2' };
-  beforeEach(() => {
-    items.clear();
-    vi.stubGlobal('window', {
-      sessionStorage: {
-        getItem: (key: string) => items.get(key) ?? null,
-        setItem: (key: string, text: string) => void items.set(key, text),
-        removeItem: (key: string) => void items.delete(key),
-      },
-    });
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  });
-
-  it('comes back once, to the same account', () => {
-    storeCreateProjectReturn('u1', value);
-    expect(takeCreateProjectReturn('u1', true)).toEqual(value);
-    expect(takeCreateProjectReturn('u1', true)).toBeNull();
-    storeCreateProjectReturn('u1', { orgSlug: null, name: '', slug: null });
-    expect(takeCreateProjectReturn('u1', true)).toEqual({ orgSlug: null, name: '', slug: null });
-    storeCreateProjectReturn('u1', value);
-    expect(takeCreateProjectReturn('u2', true)).toBeNull();
-    expect(items.size).toBe(0);
-  });
-
-  it('is dropped when it is old', () => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    storeCreateProjectReturn('u1', value);
-    vi.setSystemTime(1_000_000 + CREATE_PROJECT_RETURN_TTL_MS);
-    expect(takeCreateProjectReturn('u1', true)).toEqual(value);
-    storeCreateProjectReturn('u1', value);
-    vi.setSystemTime(1_000_001 + 2 * CREATE_PROJECT_RETURN_TTL_MS);
-    expect(takeCreateProjectReturn('u1', true)).toBeNull();
-    expect(items.size).toBe(0);
-  });
-
-  it('is dropped by a visit that does not come back from GitHub', () => {
-    storeCreateProjectReturn('u1', value);
-    expect(takeCreateProjectReturn('u1', false)).toBeNull();
-    expect(items.size).toBe(0);
-    expect(takeCreateProjectReturn('u1', true)).toBeNull();
-  });
-
-  it('goes to the form of its owner only', () => {
-    const personal = { ...value, orgSlug: null };
-    expect(returnedFor(value, 'night-league')).toBe(value);
-    expect(returnedFor(value, 'other')).toBeNull();
-    expect(returnedFor(value, undefined)).toBeNull();
-    expect(returnedFor(personal, undefined)).toBe(personal);
-    expect(returnedFor(personal, 'night-league')).toBeNull();
-    expect(returnedFor(null, undefined)).toBeNull();
-  });
-
-  it('ignores broken and refused storage', () => {
-    items.set(CREATE_PROJECT_RETURN_KEY, '{');
-    expect(takeCreateProjectReturn('u1', true)).toBeNull();
-    vi.stubGlobal('window', {});
-    expect(() => storeCreateProjectReturn('u1', value)).not.toThrow();
-    expect(takeCreateProjectReturn('u1', true)).toBeNull();
   });
 });

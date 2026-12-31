@@ -95,6 +95,7 @@ export type Capability =
   | 'org_owner'
   | 'org_manager'
   | 'org_collaborator'
+  | 'project_collaborator'
   | 'personal_watchlist'
   | 'watchlist_member';
 
@@ -112,6 +113,8 @@ export const POLICY: Record<Capability, CapabilityPolicy> = {
   org_manager: { minAccountAgeDays: 90, mfa: 'required' },
   /** MFA becomes required when the collaborator publishes directly. */
   org_collaborator: { minAccountAgeDays: 7, mfa: 'optional' },
+  /** Joining one project by invite, and editing its files. */
+  project_collaborator: { minAccountAgeDays: 7, mfa: 'optional' },
   /** Build Watch is for players, not only organizers: owning a personal watchlist, and joining one. */
   personal_watchlist: { minAccountAgeDays: 30, mfa: 'optional' },
   watchlist_member: { minAccountAgeDays: 7, mfa: 'optional' },
@@ -277,6 +280,7 @@ export async function eligibilitySummary(c: ServiceContext, user: UserRow) {
     orgManager: evaluate('org_manager'),
     orgCollaborator: evaluate('org_collaborator'),
     orgCollaboratorPublishing: evaluate('org_collaborator', { requireMfa: true }),
+    projectCollaborator: evaluate('project_collaborator'),
     personalWatchlist: evaluate('personal_watchlist'),
     watchlistMember: evaluate('watchlist_member'),
   };

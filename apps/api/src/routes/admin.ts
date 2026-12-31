@@ -842,6 +842,13 @@ export const adminRoutes = new Hono<AppEnv>()
            RETURNING id`,
         )
         .bind(now, orgId),
+      db
+        .prepare(
+          `UPDATE project_invites SET revoked_at = ?1
+           WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?2) AND revoked_at IS NULL
+             AND EXISTS (SELECT 1 FROM organizations WHERE id = ?2 AND suspended_at = ?1)`,
+        )
+        .bind(now, orgId),
     ]);
     const org = results[0]!.results[0] as OrgRow | undefined;
     if (!org) {

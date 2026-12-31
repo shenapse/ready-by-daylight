@@ -21,6 +21,7 @@ import {
   Settings2,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
 import { DocsLink } from '../components/DocsLink';
@@ -28,6 +29,7 @@ import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '.
 import { HotfixSummary } from '../components/Hotfix';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
+import { ProjectMembersPanel } from '../components/ProjectMembersPanel';
 import { ProjectMcpPanel } from '../components/ProjectMcpPanel';
 import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../components/ProjectPublishPanel';
 import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary, useLiveSettings } from '../components/ProjectVisibility';
@@ -56,13 +58,14 @@ import {
 import { useApp } from '../lib/context';
 import { loadProjectDraft, storeProjectDraft } from '../lib/draftStorage';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
+import { clearProjectFormDrafts, loadSettingsDraft, settingsTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
 import { editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { usePageParams } from '../lib/usePageParams';
 import { useReturnClick, useReturnTo } from '../lib/useReturn';
 
-type ProjectTab = 'files' | 'publish' | 'events' | 'mcp' | 'github' | 'settings';
+type ProjectTab = 'files' | 'publish' | 'events' | 'mcp' | 'github' | 'members' | 'settings';
 
 const TABS = [
   { id: 'files', icon: FileStack },
@@ -70,8 +73,11 @@ const TABS = [
   { id: 'events', icon: CalendarClock },
   { id: 'mcp', icon: Bot },
   { id: 'github', icon: GitBranch },
+  { id: 'members', icon: Users },
   { id: 'settings', icon: Settings2 },
 ] as const satisfies ReadonlyArray<{ id: ProjectTab; icon: unknown }>;
+/** Invited editors work on the files. The rest is for the project's own people, and the server refuses it. */
+const GUEST_TABS: readonly ProjectTab[] = ['files', 'mcp', 'members'];
 
 interface PanelProps {
   project: ProjectDetail;
@@ -94,7 +100,7 @@ export function ProjectPage(): React.JSX.Element {
       </Panel>
     );
   }
-  return <ProjectView key={projectId} projectId={projectId ?? ''} />;
+  return <ProjectView key={`${auth.user?.id}:${projectId}`} projectId={projectId ?? ''} />;
 }
 
 function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
@@ -164,12 +170,14 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
 
   const inactive = project.inactivity?.inactive ?? false;
   const unmet = unmetForProject(project, auth);
-  const suspended = project.owner.kind === 'org' && project.owner.suspended;
+  const suspended = project.owner.suspended ?? false;
   const canAuthor = !inactive && !unmet && !suspended;
   const blocker = editBlocker(project, auth);
   const props: PanelProps = { project, canAuthor, onProject: update, onReload: load };
-  const tabs = TABS.filter(({ id }) => id !== 'events' || project.owner.kind === 'personal');
-  const tab = tabs.find(({ id }) => id === params.tab)?.id ?? firstTab;
+  const tabs = TABS.filter(({ id }) =>
+    project.isGuest ? GUEST_TABS.includes(id) : id !== 'events' || project.owner.kind === 'personal',
+  );
+  const tab = (tabs.find(({ id }) => id === params.tab) ?? tabs.find(({ id }) => id === firstTab))?.id ?? 'files';
   const targets =
     project.owner.kind === 'org'
       ? [project.published ?? { hasUnpublishedChanges: true, onlyFilesChanged: false }]
@@ -187,7 +195,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           <div className="min-w-0 space-y-1.5">
             <h1 className="break-words text-lg font-bold text-slate-100">{project.name}</h1>
             <p className="text-xs text-slate-400">
-              {project.owner.kind === 'org' ? project.owner.orgName : t('workspace.personal')} ·{' '}
+              {project.owner.kind === 'org' ? project.owner.orgName : t(project.isGuest ? 'workspace.shared' : 'workspace.personal')} ·{' '}
               <span className="font-mono">{project.slug}</span> · {t('workspace.revision', { revision: project.revision })}
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -240,7 +248,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           <Button
             tone="primary"
             busy={busy === 'reactivate'}
-            disabled={busy !== null || unmet !== null}
+            disabled={busy !== null || unmet !== null || project.isGuest}
             onClick={() =>
               void run('reactivate', async () => update(await reactivateProject(project.id)), {
                 success: t('workspace.inactive.done'),
@@ -256,7 +264,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           <EligibilityReasons eligibility={unmet} />
         </Notice>
       )}
-      {suspended && <Notice tone="error">{t('organizer.moderation.suspendedBody')}</Notice>}
+      {suspended && <Notice tone="error">{t(project.owner.kind === 'org' ? 'organizer.moderation.suspendedBody' : 'workspace.ownerSuspended')}</Notice>}
       {project.sourceErrorCode && (
         <Notice tone="error" title={t('workspace.sourceUnreadable')}>
           <p>
@@ -309,10 +317,11 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
           }}
         />
       )}
-      {tab === 'mcp' && <ProjectMcpPanel project={project} canAuthor={canAuthor} />}
+      {tab === 'mcp' && <ProjectMcpPanel project={project} canConnect={canAuthor || (project.owner.kind === 'personal' && suspended && !inactive && !unmet)} />}
       {tab === 'github' && (
         <ProjectGitHubPanel project={project} canAuthor={canAuthor} onProject={update} onReload={load} />
       )}
+      {tab === 'members' && <ProjectMembersPanel project={project} canAuthor={canAuthor} />}
       {tab === 'settings' && <SettingsTab {...props} live={live} />}
     </div>
   );
@@ -524,7 +533,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
         )}
       </Panel>
 
-      <SharePanel project={project} canAuthor={canAuthor} onReload={onReload} />
+      {!project.isGuest && <SharePanel project={project} canAuthor={canAuthor} onReload={onReload} />}
     </div>
   );
 }
@@ -729,22 +738,49 @@ function SettingsTab({ project, canAuthor, onProject, live }: PanelProps & { liv
   const navigate = useNavigate();
   const returnTo = useReturnTo();
   const { busy, run } = useAction();
-  const [name, setName] = useState(project.name);
+  const userId = auth.user?.id ?? '';
+  const [restored] = useState(() => loadSettingsDraft(userId, project.id));
+  // Only what was typed is kept, so that a name saved elsewhere shows up.
+  const [typedName, setName] = useState(restored?.name ?? null);
+  const name = typedName ?? project.name;
+  const isRenaming = name !== project.name;
   const canDelete = project.owner.kind === 'personal' || project.owner.role !== 'editor';
   const copyTargets = auth.memberships.filter((org) => !org.suspendedAt);
-  const [copyOrg, setCopyOrg] = useState(copyTargets[0]?.orgSlug ?? '');
-  const [copySlug, setCopySlug] = useState('');
+  const [chosenOrg, setCopyOrg] = useState(restored?.copyOrg ?? '');
+  const copyOrg = (copyTargets.find((org) => org.orgSlug === chosenOrg) ?? copyTargets[0])?.orgSlug ?? '';
+  const [copySlug, setCopySlug] = useState(restored?.copySlug ?? '');
+  const hasInput = isRenaming || chosenOrg !== '' || copySlug !== '';
+  useKeptInput(userId, settingsTarget(project.id), hasInput ? { name: isRenaming ? name : null, copyOrg: chosenOrg, copySlug } : null);
+  const discard = () => {
+    setName(null);
+    setCopyOrg('');
+    setCopySlug('');
+  };
 
   return (
     <div className="space-y-4">
+      {restored && hasInput && (
+        <Notice>
+          <p>{t('common.unsaved.restored')}</p>
+          <Button disabled={busy !== null} onClick={discard}>
+            {t('common.unsaved.discard')}
+          </Button>
+        </Notice>
+      )}
       <Panel title={t('workspace.name')} icon={Pencil}>
         <form
           className="flex flex-wrap gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void run('rename', async () => onProject(await renameProject(project.id, name.trim())), {
-              success: t('workspace.renamed'),
-            });
+            void run(
+              'rename',
+              async () => {
+                onProject(await renameProject(project.id, name.trim()));
+                // Whatever was typed meanwhile stays.
+                setName((typed) => (typed === name ? null : typed));
+              },
+              { success: t('workspace.renamed') },
+            );
           }}
         >
           <input
@@ -789,6 +825,7 @@ function SettingsTab({ project, canAuthor, onProject, live }: PanelProps & { liv
                   'copy',
                   async () => {
                     const copy = await copyProject(project.id, { orgSlug: copyOrg, slug: copySlug });
+                    storeFormDraft(userId, settingsTarget(project.id), isRenaming ? { name, copyOrg: '', copySlug: '' } : null);
                     await navigate({ to: '/workspace/$projectId', params: { projectId: copy.id } });
                   },
                   { success: t('workspace.copy.done') },
@@ -848,7 +885,8 @@ function SettingsTab({ project, canAuthor, onProject, live }: PanelProps & { liv
               'delete',
               async () => {
                 await deleteProject(project.id);
-                storeProjectDraft(auth.user?.id ?? '', project.id, null);
+                storeProjectDraft(userId, project.id, null);
+                clearProjectFormDrafts(userId, project.id);
                 returnTo({ to: '/workspace' });
               },
               { success: t('workspace.delete.done') },

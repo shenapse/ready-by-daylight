@@ -4,7 +4,8 @@ A **project** keeps the files of one ruleset on the server, apart from anything 
 
 | | Personal project | Organization project |
 |---|---|---|
-| Owner | One person; nobody else can open it | The organization; every member can open it |
+| Owner | One person | The organization; every member can open it |
+| Others | [Invited editors](#invited-editors) of this one project | The same, without becoming members |
 | Publishes | Any number of [temporary events](#6-temporary-events) | Exactly one ruleset, the one with the project's slug |
 | Limits | 5 projects, 2 MiB each | Published rulesets plus 10 unpublished projects, 8 MiB each |
 | Unused | Inactive after 180 days, deleted 30 days later | Kept |
@@ -13,6 +14,25 @@ A **project** keeps the files of one ruleset on the server, apart from anything 
 Publishing across owners is refused (`403 cross_owner_publication`). A personal project can be **copied** to an organization where the person may write: only the newest files are copied, never events, history, connections or links.
 
 Published rulesets and events keep their own copy of the files. Editing or deleting a project never changes them, and a project can be used again after its events end.
+
+### Invited editors
+
+The owner of a personal project, and an organization's owner and managers, can invite up to 10 people to one project (*Editors* on the project page).
+
+| | Invited editor |
+|---|---|
+| Sees | This project: its files, versions, previews and comparisons with the published version. It is listed under *Shared with me*. |
+| Changes | The files (web edits, uploads, restoring a version) and the comparison baseline, on the website or with their own [MCP](remote-mcp.md) connection |
+| Cannot | Rename, review for publication, publish, issue or revoke preview links, use or see the GitHub link, invite or remove others, copy, reactivate or delete (`403`) |
+| Never reaches | The owner's other projects, events, rulesets' settings or organization pages |
+| Requirements | `project_collaborator`: Discord account of 7 days, verified e-mail, confirmation within six months. An organization must be active, with a current representative. |
+
+- **Stronger access always counts.** Owners and members keep their own role, and an invite never changes it. Somebody who joins the organization later has the member's role and is no longer listed as invited.
+- **An invite link** (`/workspace/invite/<token>`) is shown once, works for 72 hours by default (at most 168) and admits one person by default. It also ends when it is revoked, when an editor is removed, when the organization is suspended, or when the person who made it can no longer manage the project. Only a hash is stored.
+- **Joining takes one step.** Somebody logged in confirms on the page. Somebody logged out chooses *Log in with Discord and join*, and [the login completes the invite](organizer-eligibility.md#logging-in-to-join).
+- **Removing an editor** ends their access, MCP tokens and connections at once. Their edits stay. Removing somebody from the organization also ends such a seat in its projects.
+- **While the owner of a personal project is suspended, invited editors only read,** by MCP too (`403 project_owner_suspended`; `edit` connections become read-only). They can leave, and the owner's invites admit nobody. Nothing is revoked, so everything works again once the account is restored. Editors see that the account is suspended, never why.
+- **While GitHub manages the project, invited editors only read.** They never act through the GitHub App, which can only read repositories itself.
 
 ## 1. Versions
 

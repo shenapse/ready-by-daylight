@@ -59,10 +59,13 @@ export function GitHubAccessBar({
 export function GitHubSourceFields({
   repositories,
   source,
+  isGone = false,
   onChange,
 }: {
   repositories: readonly GitHubGrantRepository[];
   source: GitHubSource;
+  /** The repository that was chosen before is no longer listed, so `source` is another one. */
+  isGone?: boolean;
   onChange: (source: GitHubSource) => void;
 }): React.JSX.Element {
   const { t } = useI18n();
@@ -105,6 +108,11 @@ export function GitHubSourceFields({
           className={`font-mono ${inputClass}`}
         />
       </label>
+      {isGone && (
+        <p role="status" className="text-xs text-amber-200 md:col-span-3">
+          {t('organizer.github.repositoryGone')}
+        </p>
+      )}
     </>
   );
 }

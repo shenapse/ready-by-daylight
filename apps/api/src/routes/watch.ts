@@ -1178,52 +1178,13 @@ const galleryRoutes = new Hono<AppEnv>().get('/:galleryId', async (c) => {
 const inviterStillManages = async (db: D1Database, inviteId: string): Promise<boolean> =>
   (await db.prepare(`SELECT 1 FROM watchlist_invites i WHERE i.id = ? AND ${inviterCanManage}`).bind(inviteId).first()) !== null;
 
-const inviteRoutes = new Hono<AppEnv>()
-  // What the invite is to, for the person to decide before logging in. The link is the secret, and
-  // it shows no more than the name of the list, whose it is if an organization's, and who invited.
-  .get('/:token', rateLimit('watch-invite', 30), async (c) => {
-    const user = await currentUser(c);
-    const db = c.env.DB;
-    const invite = await db
-      .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
-      .bind(await sha256Hex(c.req.param('token')))
-      .first<WatchlistInviteRow>();
-    const list = invite && (await findList(db, invite.watchlist_id));
-    if (!invite || !list) throw notFound('Invite');
-    if (user && (await watchAccess(c, list, user))) {
-      throw new ApiError(409, 'already_member', 'You already have access to this watchlist', { watchlistId: list.id });
-    }
-    const org =
-      list.org_id === null
-        ? null
-        : await db.prepare('SELECT * FROM organizations WHERE id = ?').bind(list.org_id).first<OrgRow>();
-    if (
-      invite.revoked_at !== null ||
-      invite.expires_at <= c.var.deps.now() ||
-      invite.use_count >= invite.max_uses ||
-      !(await inviterStillManages(db, invite.id))
-    ) {
-      throw new ApiError(410, 'invite_unavailable', 'This invite is no longer usable');
-    }
-    if (org) requireActiveOrg(org);
-    const inviter = await db
-      .prepare('SELECT id, discord_id, discord_username, discord_display_name, discord_avatar FROM users WHERE id = ?')
-      .bind(invite.created_by_user_id)
-      .first<PersonRow>();
-    return c.json({
-      watchlist: { name: list.name },
-      ...(org && { org: { name: org.name } }),
-      invitedBy: inviter ? personJson(inviter) : null,
-      expiresAt: invite.expires_at,
-    });
-  })
-  .post('/:token/accept', rateLimit('watch-accept', 30), async (c) => {
-  const user = await requireUser(c);
+/** Makes `user` an editor of the invite's watchlist. */
+export async function acceptWatchInvite(c: AppContext, user: UserRow, token: string) {
   const db = c.env.DB;
   const now = c.var.deps.now();
   const invite = await db
     .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
-    .bind(await sha256Hex(c.req.param('token')))
+    .bind(await sha256Hex(token))
     .first<WatchlistInviteRow>();
   const list = invite && (await findList(db, invite.watchlist_id));
   if (!invite || !list) throw notFound('Invite');
@@ -1283,8 +1244,51 @@ const inviteRoutes = new Hono<AppEnv>()
     throw new ApiError(410, 'invite_unavailable', `This invite is ${reason}`);
   }
   await audit(c, user, 'watchlist.invite.accept', list.id, { inviteId: invite.id }).run();
-  return c.json({ watchlist: listJson(list, 'editor', list.org_id !== null) });
-});
+  return { watchlist: listJson(list, 'editor', list.org_id !== null) };
+}
+
+const inviteRoutes = new Hono<AppEnv>()
+  // What the invite is to, for the person to decide before logging in. The link is the secret, and
+  // it shows no more than the name of the list, whose it is if an organization's, and who invited.
+  .get('/:token', rateLimit('watch-invite', 30), async (c) => {
+    const user = await currentUser(c);
+    const db = c.env.DB;
+    const invite = await db
+      .prepare('SELECT * FROM watchlist_invites WHERE token_hash = ?')
+      .bind(await sha256Hex(c.req.param('token')))
+      .first<WatchlistInviteRow>();
+    const list = invite && (await findList(db, invite.watchlist_id));
+    if (!invite || !list) throw notFound('Invite');
+    if (user && (await watchAccess(c, list, user))) {
+      throw new ApiError(409, 'already_member', 'You already have access to this watchlist', { watchlistId: list.id });
+    }
+    const org =
+      list.org_id === null
+        ? null
+        : await db.prepare('SELECT * FROM organizations WHERE id = ?').bind(list.org_id).first<OrgRow>();
+    if (
+      invite.revoked_at !== null ||
+      invite.expires_at <= c.var.deps.now() ||
+      invite.use_count >= invite.max_uses ||
+      !(await inviterStillManages(db, invite.id))
+    ) {
+      throw new ApiError(410, 'invite_unavailable', 'This invite is no longer usable');
+    }
+    if (org) requireActiveOrg(org);
+    const inviter = await db
+      .prepare('SELECT id, discord_id, discord_username, discord_display_name, discord_avatar FROM users WHERE id = ?')
+      .bind(invite.created_by_user_id)
+      .first<PersonRow>();
+    return c.json({
+      watchlist: { name: list.name },
+      ...(org && { org: { name: org.name } }),
+      invitedBy: inviter ? personJson(inviter) : null,
+      expiresAt: invite.expires_at,
+    });
+  })
+  .post('/:token/accept', rateLimit('watch-accept', 30), async (c) =>
+    c.json(await acceptWatchInvite(c, await requireUser(c), c.req.param('token'))),
+  );
 
 // ---------------------------------------------------------------------------
 // The API for external services

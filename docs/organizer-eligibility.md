@@ -13,6 +13,7 @@ from the user's last Discord OAuth confirmation. The web UI only mirrors the res
 | `org_owner` | Organization owner, incl. ownership-transfer targets | **360 days** | required |
 | `org_manager` | Organization `admin` role | **90 days** | required |
 | `org_collaborator` | Organization `editor` role | **7 days** | required only for direct publication (publish, hotfix, publishing settings) and for issuing preview links |
+| `project_collaborator` | Joining [one project](projects.md#invited-editors) by invite, and editing its files | **7 days** | optional; invited editors never publish |
 
 All capabilities also require:
 
@@ -102,8 +103,9 @@ them (and becomes responsible). Removing a member also revokes, for that organiz
 the invites and preview links they issued, their Remote MCP tokens, connections and pending codes, and
 their GitHub grants; rejoining restores none of it.
 
-Personal projects have no weaker tier: the seven days of `org_collaborator` apply only to editors that an
-organization appointed, and only inside that organization. The local tools (`rbd`, `rbd serve`,
+Owning a personal project has no weaker tier: the seven days of `org_collaborator` apply only to editors that
+an organization appointed, and only inside that organization, and those of `project_collaborator` only to the
+one project that somebody was invited to. The local tools (`rbd`, `rbd serve`,
 `rbd mcp`) need no account. Limits of projects and events are in [Projects](projects.md).
 
 ## Discord OAuth
@@ -132,14 +134,30 @@ signed cookie and is checked again in the callback.
 
 | `purpose` | Returns to | Without `returnTo` | `returnTo` not accepted |
 | :--- | :--- | :--- | :--- |
-| `login` | `returnTo` after a login; `/organizer?discord=cancelled` after a cancellation | `/organizer` | `400 invalid_request` |
+| `login` | `returnTo` after a login; `/organizer?discord=cancelled` after a cancellation ([with `join`](#logging-in-to-join): see below) | `/organizer` | `400 invalid_request` |
 | `reconfirm` | `returnTo` with `discord=<result>` added, also when cancelled or refused (`account_mismatch`, `session_mismatch`) | `/organizer?discord=<result>` | the same as without |
 | `guild` | always `/organizer?discord=<result>`, where the input for the check is kept | — | ignored |
 
 `returnTo` may have 3000 characters for `login` and 2800 for `reconfirm`, whose cookie also names the
 user. A callback with a wrong or expired `state` (`400 invalid_state`) and a failure of Discord itself
-(`502 discord_error`) redirect nowhere. A page with a re-confirm button calls
+(`502 discord_error`, except when logging in to join) redirect nowhere. A page with a re-confirm button calls
 `useDiscordRedirectNotice`, which shows the result once and takes it out of the address.
+
+### Logging in to join
+
+The page of an invite (a project's, a watchlist's or an organization's) offers *Log in with Discord and join*: `returnTo` is that page, with `join=1`. The callback then accepts the invite on the server, right after it created the session.
+
+| Result | Redirects to | `discord=` |
+|---|---|---|
+| Joined, or already in | The project, watchlist or organization | `joined`, `already_joined` |
+| Invite expired, used, revoked or unknown | The invite's page, logged in | `join_gone` |
+| Account does not meet the requirements | The invite's page, logged in | `join_ineligible` |
+| Anything else, such as a full project | The invite's page, logged in, to try again | `join_failed` |
+| Login cancelled or failed | The invite's page | `cancelled`, `login_failed` |
+
+- The invite travels in the signed, `HttpOnly` state cookie, which works once and for 10 minutes. Discord never sees it.
+- `join` counts only for a request from the site itself (`Sec-Fetch-Site: same-origin`). A link from elsewhere, or a browser without that header, only logs in, and the invite's page then asks.
+- Accepting twice changes nothing: the second attempt finds the membership and does not use the invite up.
 
 ## Stored data (`apps/api/migrations/0001_initial.sql`)
 

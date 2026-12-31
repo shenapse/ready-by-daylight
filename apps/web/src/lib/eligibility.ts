@@ -89,6 +89,8 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'webhook_limit_exceeded',
   'member_limit_exceeded',
   'invite_unavailable',
+  'project_editor_only',
+  'project_owner_suspended',
   'invalid_webhook_url',
   'target_unavailable',
   'build_changed',

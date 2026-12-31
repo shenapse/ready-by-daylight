@@ -76,6 +76,7 @@ import {
   publishedVisibility,
   readProjectSource,
   requireAuthoring,
+  requireNoGuest,
   requireOrgForProjects,
   requireOwnerAuthoring,
   requireProject,
@@ -141,7 +142,7 @@ const snapshotJson = (snapshot: SnapshotRow | null) =>
 
 type Owner = { org: OrgRow; role: OrgRole } | null;
 
-const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
+const projectBaseJson = (project: ProjectRow, owner: Owner, now: number, guest: { ownerSuspended: boolean } | null = null) => {
   const inactive = inactiveAt(project);
   return {
     id: project.id,
@@ -155,7 +156,9 @@ const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
           role: owner.role,
           suspended: owner.org.suspended_at !== null,
         }
-      : { kind: 'personal' as const },
+      : { kind: 'personal' as const, ...(guest && { suspended: guest.ownerSuspended }) },
+    /** Invited to edit this one project only. */
+    isGuest: guest !== null,
     management: project.management,
     managementEpoch: project.management_epoch,
     revision: project.revision,
@@ -172,7 +175,7 @@ const projectBaseJson = (project: ProjectRow, owner: Owner, now: number) => {
 };
 
 export async function projectDetailJson(c: ServiceContext, access: ProjectAccess) {
-  const { project, org, role } = access;
+  const { project, org, role, isGuest = false, ownerSuspended = false } = access;
   const db = c.env.DB;
   const now = c.var.deps.now();
   const [source, good, previousGood, baseline, share, link, live, events] = await Promise.all([
@@ -185,14 +188,15 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
     db.prepare('SELECT * FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL')
       .bind(project.id).first<GitHubLinkRow>(),
     org ? publishedVersion(c, org, project.slug) : null,
-    org
+    // The events belong to the project's owner alone.
+    org || isGuest
       ? []
       : db.prepare('SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY created_at DESC')
           .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
   ]);
   const onlyFilesChanged = fileOnlyChanges(c, project, source);
   return {
-    ...projectBaseJson(project, org && role && { org, role }, now),
+    ...projectBaseJson(project, org && role && { org, role }, now, isGuest ? { ownerSuspended } : null),
     /** The newest files, which may have errors. */
     source: snapshotJson(source),
     /** The newest files that compile: what previews and preview links show. */
@@ -571,7 +575,7 @@ export const projectRoutes = new Hono<AppEnv>()
     const user = await requireUser(c);
     const db = c.env.DB;
     const now = c.var.deps.now();
-    const [personal, orgs, orgProjects, orgRulesets] = await Promise.all([
+    const [personal, orgs, orgProjects, orgRulesets, invited] = await Promise.all([
       db.prepare('SELECT * FROM projects WHERE owner_user_id = ? ORDER BY updated_at DESC').bind(user.id).all<ProjectRow>(),
       db
         .prepare(
@@ -599,7 +603,21 @@ export const projectRoutes = new Hono<AppEnv>()
         )
         .bind(user.id)
         .all<RulesetRow & { version_tag: string | null; has_hotfix: number }>(),
+      // Members of the organization find the project under it.
+      db
+        .prepare(
+          `SELECT p.*, u.suspended_at IS NOT NULL AS owner_suspended
+           FROM project_members g JOIN projects p ON p.id = g.project_id LEFT JOIN users u ON u.id = p.owner_user_id
+           WHERE g.user_id = ?1 AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ?1)
+           ORDER BY p.updated_at DESC`,
+        )
+        .bind(user.id)
+        .all<ProjectRow & { owner_suspended: number }>(),
     ]);
+    const { results: hosts } = await db
+      .prepare('SELECT * FROM organizations WHERE id IN (SELECT value FROM json_each(?))')
+      .bind(JSON.stringify(invited.results.flatMap((project) => project.org_id ?? [])))
+      .all<OrgRow>();
     const config = githubConfig(c.env);
     const [personalGitHub, ...orgGitHub] = await gitHubCreationJson(c, user, [
       { user, org: null, role: null },
@@ -614,6 +632,11 @@ export const projectRoutes = new Hono<AppEnv>()
         maxBytes: PROJECT_LIMITS.personal.maxBytes,
         projects: personal.results.map((project) => projectBaseJson(project, null, now)),
       },
+      /** Projects of other people and organizations that the person was invited to edit. */
+      shared: invited.results.map((project) => {
+        const org = hosts.find(({ id }) => id === project.org_id);
+        return projectBaseJson(project, org ? { org, role: 'editor' } : null, now, { ownerSuspended: project.owner_suspended === 1 });
+      }),
       organizations: orgs.results.map((org, index) => {
         const own = orgProjects.results.filter((project) => project.org_id === org.id);
         return {
@@ -700,6 +723,7 @@ export const projectRoutes = new Hono<AppEnv>()
 
   .patch('/:projectId', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
     await requireAuthoring(c, access);
     const { name } = await readJson(c, z.object({ name: nameSchema }).strict());
     const project = await c.env.DB.prepare(
@@ -729,6 +753,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/:projectId/reactivate', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project, user } = access;
+    requireNoGuest(access);
     if (project.owner_user_id === null || !isInactive(project, c.var.deps.now())) {
       throw new ApiError(409, 'project_active', 'This project is not inactive');
     }
@@ -764,7 +789,11 @@ export const projectRoutes = new Hono<AppEnv>()
       throw new ApiError(400, 'invalid_request', 'expectedRevision: Send the project revision you edited');
     }
     if (upload.expectedRevision !== project.revision) throw projectConflict();
-    const updated = await writeSource(c, project, upload.files, { via: 'upload', actorUserId: user.id });
+    const updated = await writeSource(c, project, upload.files, {
+      via: 'upload',
+      actorUserId: user.id,
+      guard: stillAccessible(access),
+    });
     if (!updated) throw projectConflict();
     await projectAudit(c, access, updated, 'project.upload', { revision: updated.revision }).run();
     return respond(c, access, updated);
@@ -797,6 +826,7 @@ export const projectRoutes = new Hono<AppEnv>()
       via: 'upload',
       label: WEB_EDIT_LABEL,
       actorUserId: user.id,
+      guard: stillAccessible(access),
     });
     if (!updated) throw projectConflict();
     await projectAudit(c, access, updated, 'project.edit', {
@@ -828,6 +858,7 @@ export const projectRoutes = new Hono<AppEnv>()
       via: 'restore',
       label: input.from,
       actorUserId: user.id,
+      guard: stillAccessible(access),
       ...(baseVersionId && { baseVersionId }),
     });
     if (!updated) throw projectConflict();
@@ -956,6 +987,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/:projectId/review', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project, user, org } = access;
+    requireNoGuest(access);
     await requireAuthoring(c, access);
     await touchProject(c, project);
     await accountRateLimit(c, 'project-review', user.id, 240);
@@ -1074,6 +1106,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .post('/:projectId/copy', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
     const { project, user } = access;
+    requireNoGuest(access);
     if (project.org_id !== null) {
       throw new ApiError(403, 'cross_owner_publication', 'Only personal projects can be copied to an organization');
     }
@@ -1207,6 +1240,7 @@ export const projectRoutes = new Hono<AppEnv>()
 
   .delete('/:projectId/share', async (c) => {
     const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM project_share_links WHERE project_id = ?').bind(access.project.id),
       projectAudit(c, access, access.project, 'project.share.revoke'),

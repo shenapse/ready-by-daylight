@@ -24,12 +24,14 @@ export const slugFromName = (name: string): string =>
 
 /** The requirements the person misses for changing this project, if any. The server decides. */
 export function unmetForProject(
-  project: Pick<ProjectSummary, 'owner' | 'management'>,
+  project: Pick<ProjectSummary, 'owner' | 'management'> & Partial<Pick<ProjectSummary, 'isGuest'>>,
   auth: Pick<AuthMeResponse, 'eligibility'>,
 ): Eligibility | null {
   if (!auth.eligibility) return null;
   let needed: Eligibility;
-  if (project.owner.kind === 'personal') {
+  if (project.isGuest) {
+    needed = auth.eligibility.projectCollaborator;
+  } else if (project.owner.kind === 'personal') {
     needed = project.management === 'github' ? auth.eligibility.personalGithub : auth.eligibility.personalProject;
   } else {
     const { role } = project.owner;
@@ -38,16 +40,16 @@ export function unmetForProject(
   return needed.eligible ? null : needed;
 }
 
-export type EditBlocker = 'github' | 'inactive' | 'suspended' | 'requirements';
+export type EditBlocker = 'github' | 'inactive' | 'suspended' | 'ownerSuspended' | 'requirements';
 
 /** Why the person cannot change the files on the website, if so. The server decides. */
 export function editBlocker(
-  project: Pick<ProjectSummary, 'owner' | 'management' | 'inactivity'>,
+  project: Pick<ProjectSummary, 'owner' | 'management' | 'inactivity'> & Partial<Pick<ProjectSummary, 'isGuest'>>,
   auth: Pick<AuthMeResponse, 'eligibility'>,
 ): EditBlocker | null {
   if (project.management === 'github') return 'github';
   if (project.inactivity?.inactive) return 'inactive';
-  if (project.owner.kind === 'org' && project.owner.suspended) return 'suspended';
+  if (project.owner.suspended) return project.owner.kind === 'org' ? 'suspended' : 'ownerSuspended';
   return unmetForProject(project, auth) ? 'requirements' : null;
 }
 

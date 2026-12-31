@@ -41,7 +41,10 @@ import type {
   HotfixResolution,
   ProjectComparison,
   ProjectDetail,
+  ProjectInvite,
+  ProjectInvitePreview,
   ProjectListResponse,
+  ProjectMembersResponse,
   ProjectPreviewResponse,
   ProjectReview,
   PublishTarget,
@@ -113,6 +116,7 @@ export class ApiClientError extends Error {
       build?: WatchBuild;
       /** With `already_member` of a watchlist invite. */
       watchlistId?: string;
+      projectId?: string;
     },
   ) {
     super(message);
@@ -398,11 +402,14 @@ export function discordAuthUrl(
   guildId?: string,
   /** For `login` and `reconfirm`: the same-site page to return to, such as the OAuth consent page. */
   returnTo?: string,
+  /** `returnTo` is the page of an invite: join by it as soon as the login is done. */
+  join = false,
 ): string {
   const params = new URLSearchParams();
   if (purpose !== 'login') params.set('purpose', purpose);
   if (guildId) params.set('guildId', guildId.trim());
   if (returnTo) params.set('returnTo', returnTo);
+  if (returnTo && join) params.set('join', '1');
   const query = params.toString();
   return `/api/auth/discord${query ? `?${query}` : ''}`;
 }
@@ -584,6 +591,28 @@ export const renameProject = (projectId: string, name: string): Promise<ProjectD
   projectOf(send(projectBase(projectId), 'PATCH', { name }));
 
 export const deleteProject = (projectId: string): Promise<{ ok: true }> => send(projectBase(projectId), 'DELETE');
+
+export const getProjectMembers = (projectId: string): Promise<ProjectMembersResponse> =>
+  requestJson(`${projectBase(projectId)}/members`);
+
+/** The owner or a manager removes an invited editor, or an editor leaves. */
+export const removeProjectMember = (projectId: string, userId: string): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/members/${encodeURIComponent(userId)}`, 'DELETE');
+
+export const createProjectInvite = (
+  projectId: string,
+  payload: { maxUses: number; expiresInHours?: number },
+): Promise<{ inviteToken: string; invite: ProjectInvite }> => send(`${projectBase(projectId)}/invites`, 'POST', payload);
+
+export const revokeProjectInvite = (projectId: string, inviteId: string): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/invites/${encodeURIComponent(inviteId)}`, 'DELETE');
+
+/** What an invite is to. Refused like `acceptProjectInvite` when it cannot be used. */
+export const getProjectInvite = (token: string): Promise<ProjectInvitePreview> =>
+  requestJson(`/api/project-invites/${encodeURIComponent(token)}`);
+
+export const acceptProjectInvite = (token: string): Promise<{ project: { id: string; name: string } }> =>
+  send(`/api/project-invites/${encodeURIComponent(token)}/accept`, 'POST');
 
 export const reactivateProject = (projectId: string): Promise<ProjectDetail> =>
   projectOf(send(`${projectBase(projectId)}/reactivate`, 'POST'));

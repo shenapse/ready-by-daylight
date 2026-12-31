@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { resolveLocalizedText } from '@rbd/catalog';
 import { type BalancingFileMap, unpackBundleZip, type ValidationDiagnostic } from '@rbd/core';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowRight, Building2, FolderKanban, GitBranch, Plus, RefreshCw, Upload, UserRound } from 'lucide-react';
+import { ArrowRight, Building2, FolderKanban, GitBranch, Plus, RefreshCw, Upload, UserRound, Users } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
 import { EligibilityReasons } from '../components/DiscordEligibilityPanel';
 import { GitHubAccessBar, GitHubSourceFields } from '../components/GitHubSourceFields';
@@ -19,9 +19,9 @@ import {
   listProjects,
 } from '../lib/api';
 import { useApp } from '../lib/context';
-import { type CreateProjectReturn, returnedFor, storeCreateProjectReturn, takeCreateProjectReturn } from '../lib/createProjectReturn';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
-import { type GitHubSource, initialGitHubSource, sourcePayload, sourceRepository } from '../lib/githubSource';
+import { type CreateDraft, createTarget, loadCreateDraft, storeFormDraft, useKeptInput } from '../lib/formDraft';
+import { currentGitHubSource, type GitHubSource, isSourceGone, sourcePayload, sourceRepository } from '../lib/githubSource';
 import { PROJECT_SLUG, projectState, slugFromName } from '../lib/projects';
 import type { GitHubAccess, GitHubCreation, ProjectListResponse, ProjectSummary, PublicRulesetListItem } from '../lib/types';
 import { effectiveTemplate, sampleStarterFiles, starterTemplates, type StarterTemplate } from '../lib/starters';
@@ -73,23 +73,16 @@ export function ProjectListItem({
   );
 }
 
-/** Every project the person can open: their own, and those of their organizations. */
+/** Every project the person can open: their own, those shared with them, and those of their organizations. */
 export function WorkspacePage(): React.JSX.Element {
   const { t } = useI18n();
   const { auth, showToast } = useApp();
   const errorMessage = useErrorMessage();
   const [list, setList] = useState<ProjectListResponse | null>(null);
   const [failed, setFailed] = useState(false);
-  const [returned, setReturned] = useState<CreateProjectReturn | null>(null);
   // Read while rendering: the notice takes the result out of the address.
   const [fromGitHub] = useState(() => new URLSearchParams(window.location.search).has('github'));
   useGitHubRedirectNotice();
-  const userId = auth.user?.id;
-  // Back from GitHub: read before the list arrives, so that the form opens with its earlier input.
-  useEffect(() => {
-    const kept = userId ? takeCreateProjectReturn(userId, fromGitHub) : null;
-    if (kept) setReturned(kept);
-  }, [userId, fromGitHub]);
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -162,13 +155,24 @@ export function WorkspacePage(): React.JSX.Element {
               </ul>
             )}
             <CreateProjectForm
+              key={auth.user?.id}
               organizations={list.organizations}
               hasGitHub={list.github.configured}
               gitHub={list.personal}
-              returned={returnedFor(returned, undefined)}
+              fromGitHub={fromGitHub}
               disabled={unmet !== null || list.personal.projects.length >= list.personal.limit}
             />
           </Panel>
+
+          {list.shared.length > 0 && (
+            <Panel title={t('workspace.shared')} icon={Users} description={t('workspace.sharedNote')}>
+              <ul className="space-y-2">
+                {list.shared.map((project) => (
+                  <ProjectListItem key={project.id} project={project} />
+                ))}
+              </ul>
+            </Panel>
+          )}
 
           {list.organizations.map((org) => (
             <Panel
@@ -192,11 +196,12 @@ export function WorkspacePage(): React.JSX.Element {
                 </ul>
               )}
               <CreateProjectForm
+                key={auth.user?.id}
                 organizations={list.organizations}
                 orgSlug={org.slug}
                 hasGitHub={list.github.configured}
                 gitHub={org}
-                returned={returnedFor(returned, org.slug)}
+                fromGitHub={fromGitHub}
                 disabled={org.suspended}
               />
             </Panel>
@@ -308,14 +313,7 @@ interface CreationFailure {
   diagnostics: ValidationDiagnostic[];
 }
 
-export function CreateProjectForm({
-  organizations,
-  orgSlug,
-  hasGitHub,
-  gitHub,
-  returned,
-  disabled,
-}: {
+interface CreateProjectProps {
   organizations: Organizations;
   /** Left out for a personal project. */
   orgSlug?: string;
@@ -323,24 +321,59 @@ export function CreateProjectForm({
   hasGitHub: boolean;
   /** Whether the person may do that for this owner. */
   gitHub: GitHubCreation;
-  /** The input from before an authorization with GitHub, which opens the form. */
-  returned: CreateProjectReturn | null;
+  /** The browser has just come back from GitHub. */
+  fromGitHub: boolean;
   disabled: boolean;
-}): React.JSX.Element {
+}
+
+/** A button that opens the form. Input that was kept opens it at once; cancelling discards the input. */
+export function CreateProjectForm(props: CreateProjectProps): React.JSX.Element {
   const { t } = useI18n();
   const { auth } = useApp();
+  const userId = auth.user?.id ?? '';
+  const [open, setOpen] = useState(() => loadCreateDraft(userId, props.orgSlug) !== null);
+  if (!open) {
+    return (
+      <Button tone="primary" icon={Plus} disabled={props.disabled} onClick={() => setOpen(true)}>
+        {t('workspace.create')}
+      </Button>
+    );
+  }
+  return (
+    <CreateProjectFields
+      {...props}
+      userId={userId}
+      onCancel={() => {
+        storeFormDraft(userId, createTarget(props.orgSlug), null);
+        setOpen(false);
+      }}
+    />
+  );
+}
+
+function CreateProjectFields({
+  organizations,
+  orgSlug,
+  hasGitHub,
+  gitHub,
+  fromGitHub,
+  disabled,
+  userId,
+  onCancel,
+}: CreateProjectProps & { userId: string; onCancel: () => void }): React.JSX.Element {
+  const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const gitHubBlocker = useGitHubBlockerText(gitHub.gitHubBlocker);
   const navigate = useNavigate();
   const { busy, run } = useAction();
   const radioName = useId();
-  const [open, setOpen] = useState(returned !== null);
-  const [name, setName] = useState(returned?.name ?? '');
-  const [slugInput, setSlug] = useState<string | null>(returned?.slug ?? null);
-  const [chosen, setTemplate] = useState<StarterTemplate | null>(returned ? 'github' : null);
-  const [chosenSource, setSource] = useState<GitHubSource | null>(null);
+  const [restored] = useState(() => loadCreateDraft(userId, orgSlug));
+  const [name, setName] = useState(restored?.name ?? '');
+  const [slugInput, setSlug] = useState<string | null>(restored?.slug ?? null);
+  const [chosen, setTemplate] = useState<StarterTemplate | null>(restored?.template ?? null);
+  const [chosenSource, setSource] = useState<GitHubSource | null>(restored?.source ?? null);
   const [failure, setFailure] = useState<CreationFailure | null>(null);
-  const [baseValue, setBaseValue] = useState('');
+  const [baseValue, setBaseValue] = useState(restored?.base ?? '');
   const [upload, setUpload] = useState<{ files: BalancingFileMap; name: string } | null>(null);
   const slug = slugInput ?? slugFromName(name);
   const isLive =
@@ -348,23 +381,20 @@ export function CreateProjectForm({
     organizations.some((org) => org.slug === orgSlug && org.rulesets.some((ruleset) => ruleset.slug === slug));
   const template = effectiveTemplate(chosen, isLive, hasGitHub && gitHub.canConnectGitHub);
   const base = rulesetOfValue(baseValue);
-  const { access, failed: accessFailed, load: loadAccess } = useGitHubCreationAccess(open && template === 'github', orgSlug);
+  const { access, failed: accessFailed, load: loadAccess } = useGitHubCreationAccess(template === 'github', orgSlug);
   const repositories = access?.grant?.repositories ?? [];
-  const source = chosenSource ?? initialGitHubSource(repositories);
+  const source = currentGitHubSource(repositories, chosenSource);
   const repository = sourceRepository(repositories, source);
   const formRef = useRef<HTMLFormElement>(null);
+  const draft: CreateDraft = { name, slug: slugInput, template: chosen, base: baseValue, source: chosenSource };
+  const hasInput = name !== '' || slugInput !== null || chosen !== null || baseValue !== '' || chosenSource !== null;
+  useKeptInput(userId, createTarget(orgSlug), hasInput ? draft : null);
   // The page may have many projects above the form that the person was filling in.
+  const isReturn = fromGitHub && restored?.left === true;
   useEffect(() => {
-    if (returned) formRef.current?.scrollIntoView({ block: 'center' });
-  }, [returned]);
+    if (isReturn) formRef.current?.scrollIntoView({ block: 'center' });
+  }, [isReturn]);
 
-  if (!open) {
-    return (
-      <Button tone="primary" icon={Plus} disabled={disabled} onClick={() => setOpen(true)}>
-        {t('workspace.create')}
-      </Button>
-    );
-  }
   return (
     <form
       ref={formRef}
@@ -386,6 +416,7 @@ export function CreateProjectForm({
             ...(template === 'published' && { base: base! }),
             ...(template === 'github' && { github: sourcePayload(repository!, source) }),
           });
+          storeFormDraft(userId, createTarget(orgSlug), null);
           if (template === 'github') {
             await navigate({ to: '/workspace/$projectId', params: { projectId: project.id }, search: { tab: 'github' } });
             return;
@@ -414,6 +445,7 @@ export function CreateProjectForm({
       }}
       className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4"
     >
+      {restored && <Notice>{t('common.unsaved.restored')}</Notice>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-slate-400">
           {t('workspace.name')}
@@ -498,15 +530,14 @@ export function CreateProjectForm({
                 access={access}
                 allowed={access.canManage}
                 connectUrl={(install) => githubCreateConnectUrl(orgSlug, install)}
-                onLeave={() => {
-                  if (auth.user) storeCreateProjectReturn(auth.user.id, { orgSlug: orgSlug ?? null, name, slug: slugInput });
-                }}
+                onLeave={() => storeFormDraft(userId, createTarget(orgSlug), { ...draft, left: true })}
               />
               {repository ? (
                 <div className="grid gap-2.5 md:grid-cols-3">
                   <GitHubSourceFields
                     repositories={repositories}
                     source={source}
+                    isGone={isSourceGone(repositories, chosenSource)}
                     onChange={(next) => {
                       setSource(next);
                       setFailure(null);
@@ -566,7 +597,9 @@ export function CreateProjectForm({
         >
           {t('workspace.create')}
         </Button>
-        <Button onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
+        <Button disabled={busy === 'create'} onClick={onCancel}>
+          {t('common.cancel')}
+        </Button>
       </div>
     </form>
   );

@@ -20,6 +20,8 @@ export interface TokenClaims {
   orgSlug?: string;
   /** Discord login or re-confirmation state: the same-site path to return to afterwards. */
   ret?: string;
+  /** Discord login state: the person chose to join by the invite that `ret` names, so the login completes it. */
+  join?: true;
   /** A validated MCP authorization request, waiting for the person's consent. */
   req?: McpAuthorizationRequest;
   /** Epoch seconds. */

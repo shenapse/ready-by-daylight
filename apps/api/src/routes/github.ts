@@ -61,6 +61,7 @@ import {
   type ProjectAccess,
   projectConflict,
   requireAuthoring,
+  requireNoGuest,
   requireProject,
   revokeProjectAccessStatements,
   stillAccessible,
@@ -526,7 +527,9 @@ const requireOrgAccess = (access: ProjectAccess): OrgRow => {
 export const githubProjectRoutes = new Hono<AppEnv>()
   /** The link, its latest run and, for whoever may change it, the caller's current repository grant. */
   .get('/:projectId/github', async (c) => {
-    const { project, user, role } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
+    const { project, user, role } = access;
     const db = c.env.DB;
     const config = githubConfig(c.env);
     const link = await activeLink(c, project.id);
@@ -887,7 +890,9 @@ export const githubProjectRoutes = new Hono<AppEnv>()
   })
 
   .get('/:projectId/github/runs', async (c) => {
-    const { project } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
+    const { project } = access;
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 20, 1), 100);
     const { results } = await c.env.DB.prepare(
       `SELECT r.* FROM github_sync_runs r JOIN github_project_links l ON l.id = r.link_id
@@ -899,7 +904,9 @@ export const githubProjectRoutes = new Hono<AppEnv>()
   })
 
   .get('/:projectId/github/runs/:runId', async (c) => {
-    const { project } = await requireProject(c, c.req.param('projectId'));
+    const access = await requireProject(c, c.req.param('projectId'));
+    requireNoGuest(access);
+    const { project } = access;
     const { run } = await requireRun(c, project, c.req.param('runId'));
     return c.json({ run: runJson(run, true) });
   })
