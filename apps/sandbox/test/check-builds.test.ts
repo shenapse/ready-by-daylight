@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BuildLoadout, compileRuleset, projectPublicRuleset } from '@rbd/core';
+import { type BuildLoadout, compileRuleset, projectPublicRuleset, runtimeEnvironment } from '@rbd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPngChunk,
@@ -95,6 +95,9 @@ describe('rbd check-builds with a local workspace', () => {
     const listed = report.builds.find((build: { externalId?: string }) => build.externalId === 'x-2');
     expect(listed).toMatchObject({ status: 'invalid', source: `${join(temp, 'a/list.json')}#2` });
     expect(listed.ruleset.version).toBeTruthy();
+    // The rules' catalog, and what judged the builds.
+    expect(listed.ruleset.catalogVersion).toBe('2026.9.30');
+    expect(report.environment).toEqual(runtimeEnvironment());
     expect(listed.violations[0]).toMatchObject({ code: 'perk_banned', slot: 'Survivor 1 perk 1' });
   });
 

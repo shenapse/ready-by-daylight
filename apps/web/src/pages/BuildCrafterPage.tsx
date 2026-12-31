@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveEntityName, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type BuildLoadout, validateBuild } from '@rbd/core';
+import { type AnyRuleset, type BuildLoadout, runtimeEnvironment, validateBuild } from '@rbd/core';
 import {
   readBuildSheetFromBlob,
   type BuildSheetComplianceSummary,
@@ -680,6 +680,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
       locale: gameLocale,
       balancing: buildBalancingContext(selection, activeRuleset, gameLocale, t),
       validation,
+      environment: runtimeEnvironment(),
       compliance,
       catalog,
     };

@@ -1,7 +1,8 @@
 import React from 'react';
+import { RBD_COMMIT, RBD_VERSION } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
 import { useI18n } from '../i18n';
-import { CONTACT_URL, docsUrl, ISSUES_URL, REPOSITORY_URL } from '../lib/site';
+import { CONTACT_URL, docsUrl, ISSUES_URL, RELEASE_NOTES_URL, REPOSITORY_URL } from '../lib/site';
 
 const LINK = 'underline-offset-2 hover:text-slate-200 hover:underline';
 
@@ -33,6 +34,15 @@ export function SiteFooter({ inAuthoring = false }: { inAuthoring?: boolean }): 
           </a>
           <a href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer" className={LINK}>
             {t('footer.source')}
+          </a>
+          <a
+            href={RELEASE_NOTES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={RBD_COMMIT ? t('footer.build', { commit: RBD_COMMIT.slice(0, 7) }) : undefined}
+            className={LINK}
+          >
+            {t('footer.releaseNotes', { version: RBD_VERSION })}
           </a>
         </nav>
       </div>

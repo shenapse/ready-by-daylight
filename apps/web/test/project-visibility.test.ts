@@ -4,7 +4,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary } from '../src/components/ProjectVisibility.js';
 import { formatMessage, I18nProvider, UI_LOCALES } from '../src/i18n/index.js';
-import { applySettingsPatch, findSettingsRuleset, onlyWithdraws, rebaseSettingsPatch, settingsPatch, summarizeSettings } from '../src/lib/rulesetSettings.js';
+import { SettingsChangedNotice } from '../src/components/SettingsChangedNotice.js';
+import {
+  applySettingsPatch,
+  continueSettingsEdit,
+  findSettingsRuleset,
+  fromLocalInput,
+  onlyWithdraws,
+  rebaseSettingsPatch,
+  settingsPatch,
+  startSettingsEdit,
+  summarizeSettings,
+  toLocalInput,
+} from '../src/lib/rulesetSettings.js';
 import type { ProjectDetail, RulesetSummaryItem } from '../src/lib/types.js';
 
 const unmet = { eligible: false, unmet: [{ code: 'mfa_required' }] };
@@ -144,6 +156,66 @@ describe('a change to the live settings', () => {
     const edit = rebaseSettingsPatch({ ...base, isListed: false }, { isListed: false });
     expect(edit).toEqual({});
     expect(rebaseSettingsPatch(base, edit)).toEqual({});
+  });
+
+  it('covers how long the ruleset runs, and leaves the end date to those that have one', () => {
+    const event = { ...base, lifecycleMode: 'event' as const, endsAt: 5_000, archivedAt: null };
+    const later = settingsPatch(event, { ...applySettingsPatch(event, {}), endsAt: 9_000, archived: true });
+    expect(later).toEqual({ endsAt: 9_000, archived: true });
+    const permanent = { ...event, lifecycleMode: 'permanent' as const, endsAt: null };
+    expect(rebaseSettingsPatch(permanent, later)).toEqual({ archived: true });
+    expect(settingsPatch(event, applySettingsPatch(event, { lifecycleMode: 'permanent' }))).toEqual({ lifecycleMode: 'permanent' });
+    expect(settingsPatch(permanent, applySettingsPatch(permanent, { lifecycleMode: 'event' }))).toEqual({ lifecycleMode: 'event', endsAt: null });
+    expect([onlyWithdraws({ archived: true }), onlyWithdraws({ archived: false }), onlyWithdraws({ endsAt: 1 })]).toEqual([true, false, false]);
+  });
+
+  it('keeps the seconds of an end date that the field cannot show', () => {
+    const saved = Date.UTC(2026, 5, 1, 12, 30, 45);
+    expect(fromLocalInput(toLocalInput(saved), saved)).toBe(saved);
+    expect(fromLocalInput(toLocalInput(saved + 60_000), saved)).toBe(saved + 15_000);
+    expect(fromLocalInput('', saved)).toBeNull();
+  });
+
+  it('goes on when somebody else saves, and says what is different now until it is saved or dropped', () => {
+    const notice = (edit: ReturnType<typeof startSettingsEdit>) =>
+      renderToStaticMarkup(createElement(I18nProvider, null, createElement(SettingsChangedNotice, { seen: edit.seen, live: edit.live, shown: applySettingsPatch(edit.live, edit.patch) })));
+    const open = { ...base, visibility: { ...base.visibility, ...exportFlags('data') } };
+    const closed = { ...base, visibility: { ...base.visibility, ...exportFlags('view') } };
+    const mine = { ...startSettingsEdit(open), patch: { isListed: false } };
+    expect(notice(mine)).toBe('');
+    const next = continueSettingsEdit(mine, closed);
+    expect(next).toEqual({ live: closed, patch: { isListed: false }, seen: open });
+    expect(notice(next)).toContain('Allow using the source data too → View only');
+    expect(notice(next)).not.toContain(text('organizer.visibility.isListed'));
+    expect(notice(next)).not.toContain('Saving replaces');
+    // Another reload does not hide it. Without an edit there is nothing to tell, and other rulesets share none.
+    expect(continueSettingsEdit(next, { ...closed }).seen).toBe(open);
+    expect(continueSettingsEdit(startSettingsEdit(open), closed)).toEqual(startSettingsEdit(closed));
+    const other = { ...closed, id: 'other' };
+    expect(continueSettingsEdit(next, other)).toEqual(startSettingsEdit(other));
+  });
+
+  it.each([
+    ['a ruleset', { isListed: true, lifecycleMode: 'event' as const }],
+    ['a temporary event', { isListed: undefined, lifecycleMode: undefined }],
+  ])('sends the end date alone again for %s, and says when it replaces a new one', (_name, kind) => {
+    const visibility = { ...base.visibility, ...exportFlags('data') };
+    const open = { ...base, ...kind, visibility, endsAt: Date.UTC(2027, 0, 10), archivedAt: null };
+    const mine = { ...startSettingsEdit(open), patch: { endsAt: Date.UTC(2027, 0, 20) } };
+    const closed = { ...open, visibility: { ...visibility, ...exportFlags('text') } };
+    const next = continueSettingsEdit(mine, closed);
+    expect(next.patch).toEqual(mine.patch);
+    expect(applySettingsPatch(next.live, next.patch).visibility.allowDataDownload).toBe(false);
+    const html = (edit: typeof next) =>
+      renderToStaticMarkup(
+        createElement(I18nProvider, null, createElement(SettingsChangedNotice, { ...edit, shown: applySettingsPatch(edit.live, edit.patch), onDiscard: vi.fn() })),
+      );
+    expect(html(next)).not.toContain('Saving replaces');
+    expect(html(next)).toContain(text('publication.changed.discard'));
+    // Somebody else ended it sooner: going back to the later date is a choice that the notice spells out.
+    const sooner = html(continueSettingsEdit(mine, { ...closed, endsAt: Date.UTC(2027, 0, 5) }));
+    expect(sooner.match(/Saving replaces/g)).toHaveLength(1);
+    expect(sooner).toMatch(/Your input for this is “[^”]*Jan 20, 2027/);
   });
 
   it('withdraws only if no part of it makes something public', () => {

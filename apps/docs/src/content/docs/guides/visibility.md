@@ -45,6 +45,7 @@ The website offers the two `allow_…` flags as one choice with three levels:
 - `allow_text_export: false` together with `allow_data_download: true` is an error, because the source data contains everything the text does.
 - Rulesets and files without `allow_text_export` keep working as before: it counts as `true`.
 - The manifest sets the policy of the **first** publication only. After that, the settings on the website decide: open the project's **Settings** tab, or **Organizers → Visibility & export** to go through all rulesets of the organization. Saving there changes the live ruleset right away, without publishing the draft again.
+- If somebody else saved different settings while your page was open, yours are not saved over them. The page shows what changed and keeps your input; check it and save again. Temporary events work the same way.
 - Exports may be cached, so a copy made before you tighten the policy can stay available for up to about five minutes.
 
 > **Important:** Every player always receives each killer's **flattened effective rules** (`allowed`, `banned`, `outOfPool`, allowed maps, effective combo bans, and effective team limits) because players and the Build Crafter need them to verify legal builds.
@@ -55,7 +56,7 @@ The website offers the two `allow_…` flags as one choice with three levels:
 
 When you hide **any** rule layer (`show_general_rules: false`, `show_groups: false`, or `show_killer_overrides: false`), the server does more than omit top-level keys—it also removes indirect leaks:
 
-1. **Organizer provenance is stripped:** A gap in provenance would reveal which hidden layer banned an entry. Whenever any layer is hidden, public provenance is kept **only** for `pool` and `hotfix` rulings (which apply uniformly to every killer) and omitted for `general`, `group`, and `killer` rulings.
+1. **Organizer provenance is stripped:** A gap in provenance would reveal which hidden layer banned an entry. Whenever any layer is hidden, public provenance is kept **only** for `pool` and `hotfix` rulings (the pool applies to every killer alike, and temporary rulings are always public while in force) and omitted for `general`, `group`, and `killer` rulings. Where a temporary ruling replaced one of those, players are told only the result it replaced, not which layer or file gave it.
 2. **Combination bans are canonically sorted:** When all layers are visible, combo bans keep their scope provenance. When any layer is hidden, combo bans are flattened and sorted alphabetically so authoring order cannot leak which group added a combo.
 3. **Group exceptions are filtered out:** When `show_groups: false` (even if `show_general_rules: true`), any `except` entry naming a `group:` is removed from `general` so hidden group slugs never appear there.
 4. **Exclusive group sets are never public:** `exclusiveGroups` is author-only and is omitted from every public projection, regardless of visibility flags.
@@ -81,7 +82,7 @@ Three different kinds of text exist in a ruleset, and they follow different visi
 | --- | --- | --- |
 | **Inline YAML comments (`reason`)** | `# comment` next to a rule, exception, or pool entry | **Only when `allow_data_download: true`** (and only on visible provenance layers). Treated as private author source data otherwise. |
 | **Organizer `notes`** | `notes:` field in `general.yaml`, `groups/<slug>.yaml`, or `killers/<slug>.yaml` | **Always public** wherever that scope is visible (`show_general_rules` for general notes, `show_groups` for group notes, always for killer notes). Controlled in the Build Crafter by `show_notes_in_crafter`. |
-| **Hotfix `reason` & `globalNotesOverride`** | Production Hotfix modal | **Always public** while the hotfix is active (subject to group redaction if `show_groups: false`). |
+| **Hotfix `reason` & `globalNotesOverride`** | Temporary rulings on the published version | **Always public** while the ruling is in force; not while it is dormant (subject to group redaction if `show_groups: false`). |
 
 ---
 

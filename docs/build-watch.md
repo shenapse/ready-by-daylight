@@ -2,7 +2,7 @@
 
 ## Problem & Target Experience
 
-Whenever a balancing ruleset or temporary event is updated (including emergency hotfixes), existing builds held by players or services can silently become invalid and previously required manual re-verification.
+Whenever a balancing ruleset or temporary event is updated (including temporary rulings, which can allow as well as ban), existing builds held by players or services can silently become invalid and previously required manual re-verification.
 
 **North star UX:** once a user or service registers what to track, they should need **zero manual action**—notifications arrive automatically only when something breaks (or changes, if opted in).
 

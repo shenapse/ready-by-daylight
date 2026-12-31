@@ -40,9 +40,9 @@ const chips = (html: string) => [...html.matchAll(/<li class="[^"]*emerald[^"]*"
 
 describe('killerMaps', () => {
   it('tells an unrestricted killer from one with a list', () => {
-    expect(nurse(files)).toMatchObject({ unrestricted: true, hotfixed: [] });
-    expect(nurse(withMaps([one]))).toEqual({ unrestricted: false, allowed: [one], hotfixed: [] });
-    expect(nurse(withMaps({ whitelist: [] }))).toEqual({ unrestricted: false, allowed: [], hotfixed: [] });
+    expect(nurse(files)).toMatchObject({ unrestricted: true, hotfixed: [], permitted: [] });
+    expect(nurse(withMaps([one]))).toEqual({ unrestricted: false, allowed: [one], hotfixed: [], permitted: [] });
+    expect(nurse(withMaps({ whitelist: [] }))).toEqual({ unrestricted: false, allowed: [], hotfixed: [], permitted: [] });
     const blacklisted = nurse(withMaps({ blacklist: [one] }));
     expect(blacklisted.unrestricted).toBe(false);
     expect(blacklisted.allowed).toHaveLength(all.length - 1);
@@ -50,9 +50,35 @@ describe('killerMaps', () => {
 
   it('blames the hotfix only for maps the killer could otherwise play', () => {
     expect(nurse(files, { bannedMaps: [two] })).toMatchObject({ unrestricted: false, hotfixed: [two] });
-    expect(nurse(withMaps([one, two]), { bannedMaps: [two, three] })).toEqual({ unrestricted: false, allowed: [one], hotfixed: [two] });
+    expect(nurse(withMaps([one, two]), { bannedMaps: [two, three] })).toEqual({ unrestricted: false, allowed: [one], hotfixed: [two], permitted: [] });
     expect(nurse(withMaps({ blacklist: [two] }), { bannedMaps: [two] }).hotfixed).toEqual([]);
     expect(nurse(mutatePoolCutoff(files, { disabledMaps: [two] }), { bannedMaps: [two] })).toMatchObject({ unrestricted: true, hotfixed: [] });
+  });
+
+  it('names the maps that a temporary ruling adds or takes away', () => {
+    const ruling = (slug: string, verdict: 'allowed' | 'banned') => ({ rulings: [{ category: 'maps' as const, slug, verdict, killer: 'the_nurse' }] });
+    expect(nurse(withMaps([one]), ruling(two, 'allowed'))).toEqual({ unrestricted: false, allowed: [one, two].sort(), hotfixed: [], permitted: [two] });
+    expect(nurse(withMaps([one, two]), ruling(two, 'banned'))).toEqual({ unrestricted: false, allowed: [one], hotfixed: [two], permitted: [] });
+    // Nothing changes where the files say the same.
+    expect(nurse(withMaps([one]), ruling(one, 'allowed')).permitted).toEqual([]);
+    expect(nurse(withMaps([one]), ruling(two, 'banned')).hotfixed).toEqual([]);
+    const without = mutatePoolCutoff(files, { disabledMaps: [two] });
+    expect(nurse(without, ruling(two, 'banned'))).toMatchObject({ unrestricted: true, hotfixed: [] });
+    expect(nurse(without, ruling(two, 'allowed'))).toMatchObject({ unrestricted: true, permitted: [two] });
+  });
+});
+
+describe('killerMaps for players, with the groups hidden', () => {
+  const ruling = (slug: string, verdict: 'allowed' | 'banned') => ({ rulings: [{ category: 'maps' as const, slug, verdict, killer: 'the_nurse' }] });
+  const seen = (workspace: BalancingFileMap, hotfix: HotfixOverlay) => killerMaps(projectPublicRuleset(compile(workspace, hotfix), { showGroups: false }).killers.the_nurse!);
+
+  it('names only what a ruling changes, in both directions', () => {
+    const own = withMaps([one, two]);
+    expect(seen(own, ruling(one, 'allowed')).permitted).toEqual([]);
+    expect(seen(own, ruling(three, 'allowed')).permitted).toEqual([three]);
+    expect(seen(own, ruling(three, 'banned')).hotfixed).toEqual([]);
+    expect(seen(own, ruling(two, 'banned')).hotfixed).toEqual([two]);
+    expect(seen(files, ruling(one, 'allowed'))).toMatchObject({ unrestricted: true, permitted: [] });
   });
 });
 

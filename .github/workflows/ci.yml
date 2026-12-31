@@ -4,12 +4,21 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The Release workflow starts it on the Release PR, whose own events only start runs that wait for approval.
+  workflow_dispatch:
+  # The Release workflow also runs it on the commit that it is about to release.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # When called, `github.workflow` is the calling workflow.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,7 +31,7 @@ jobs:
       matrix:
         include:
           - name: Typecheck
-            run: pnpm typecheck && pnpm i18n:check
+            run: pnpm release:check && pnpm typecheck && pnpm i18n:check
           - name: Test (1/2)
             run: pnpm test --shard=1/2
           - name: Test (2/2)
@@ -43,6 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -52,7 +62,28 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.run }}
 
-  # The rules of the main branch require a check named "Test", which stands for both halves.
+  # Says what the merge would release, and fails if the Release workflow would refuse it. Reads only.
+  production-release:
+    name: Production release
+    if: github.event_name == 'pull_request' && github.base_ref == 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The merge of the PR, as it would be on production.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/release/plan.ts
+        env:
+          RELEASE_BRANCH: production
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # The rules of main and production require a check named "Test", which stands for both halves.
   test:
     name: Test
     needs: check

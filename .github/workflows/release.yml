@@ -1,0 +1,222 @@
+# Versions, tags and publications. See docs/releasing.md.
+#
+# A push to main only opens or updates the Release PR. A push to production, which is the merge of main
+# into production, releases the version that main prepared. Every step first looks at what exists, so a
+# run can be repeated. npm knows this file by its name. Cloudflare deploys production, not this file.
+name: Release
+
+on:
+  push:
+    branches: [main, production]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Select the branch production. The version there, as in package.json. For the first release and for repeating one.
+        type: string
+        required: true
+
+permissions: {}
+
+# One at a time for each branch, and never stopped halfway. GitHub keeps only the newest waiting run, so
+# the branches must not share a group: a push to main could otherwise drop a release.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    # On another branch the script stops with an explanation.
+    if: github.repository == 'shenapse/ready-by-daylight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      version: ${{ steps.plan.outputs.version }}
+      commit: ${{ steps.plan.outputs.commit }}
+      npm: ${{ steps.plan.outputs.npm }}
+      title: ${{ steps.plan.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: plan
+        run: node scripts/release/plan.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+
+  # --- main: the Release PR ----------------------------------------------------
+
+  release-pr:
+    name: Release PR
+    needs: plan
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.action == 'version-pr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: changesets/action/version@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          script: pnpm release:version
+          pr-title: ${{ needs.plan.outputs.title }}
+          commit-message: ${{ needs.plan.outputs.title }}
+
+  # GitHub starts no unattended checks for a PR made with this token, but it does for this request.
+  # The results count for the PR, as they belong to the same commit.
+  release-pr-checks:
+    name: Start the checks of the Release PR
+    needs: release-pr
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref changeset-release/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # --- production: a version that is not released yet ---------------------------
+
+  check:
+    name: Check
+    needs: plan
+    if: github.ref == 'refs/heads/production' && needs.plan.outputs.action == 'release'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.commit }}
+
+  # Builds the archive, installs it and tries it out. Has no right to publish anything.
+  package:
+    name: Package
+    needs: plan
+    if: github.ref == 'refs/heads/production' && needs.plan.outputs.action == 'release' && needs.plan.outputs.npm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Without the cache, which other runs can write to.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @ready-by-daylight/cli check:package --keep "$RUNNER_TEMP/npm"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  # From here on the version belongs to this commit, whatever happens later.
+  tag:
+    name: Tag
+    needs: [plan, check, package]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/production' &&
+      needs.plan.outputs.action == 'release' && needs.check.result == 'success' &&
+      (needs.package.result == 'success' || (needs.package.result == 'skipped' && needs.plan.outputs.npm == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/release/github.ts tag "$VERSION" "$COMMIT"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+
+  # The only job that can publish to npm. It installs nothing and uses the archive tried out above.
+  npm:
+    name: npm
+    needs: [plan, tag]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/production' &&
+      needs.tag.result == 'success' && needs.plan.outputs.npm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@ready-by-daylight/cli
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm
+      - run: node scripts/release/publish-npm.ts "$RUNNER_TEMP/npm/ready-by-daylight-cli-$VERSION.tgz" "$VERSION" "$COMMIT"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+
+  github-release:
+    name: GitHub Release
+    needs: [plan, tag, npm]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/production' && needs.tag.result == 'success' &&
+      (needs.npm.result == 'success' || (needs.npm.result == 'skipped' && needs.plan.outputs.npm == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/release/github.ts release "$VERSION" "$COMMIT"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}

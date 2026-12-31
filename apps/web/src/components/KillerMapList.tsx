@@ -12,12 +12,12 @@ export interface KillerMapListProps {
   gameLocale: string;
 }
 
-/** The maps a killer may be played on. Those it may not are only mentioned when a hotfix took them away. */
+/** The maps a killer may be played on. A hotfix that takes some away or adds some is mentioned. */
 export function KillerMapList({ killer, gameLocale }: KillerMapListProps): React.JSX.Element {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const { unrestricted, allowed, hotfixed } = killerMaps(killer);
+  const { unrestricted, allowed, hotfixed, permitted } = killerMaps(killer);
   const maps = sortMaps(allowed, gameLocale);
   const foldable = maps.length > FOLD_ABOVE;
   const shown = open ? maps : unrestricted ? [] : maps.slice(0, FOLD_ABOVE);
@@ -50,16 +50,21 @@ export function KillerMapList({ killer, gameLocale }: KillerMapListProps): React
         ))}
       </ul>
       {!unrestricted && foldable && toggle(open ? t('explorer.maps.showLess') : t('explorer.maps.showAll', { count: maps.length }))}
-      {hotfixed.length > 0 && (
-        <p className="flex basis-full items-start gap-1.5 text-amber-200">
+      {(
+        [
+          ['explorer.maps.hotfix', hotfixed],
+          ['explorer.maps.hotfixAllowed', permitted],
+        ] as const
+      ).map(([key, slugs]) => slugs.length > 0 && (
+        <p key={key} className="flex basis-full items-start gap-1.5 text-amber-200">
           <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-          {t('explorer.maps.hotfix', {
-            maps: sortMaps(hotfixed, gameLocale)
+          {t(key, {
+            maps: sortMaps(slugs, gameLocale)
               .map((slug) => mapName(slug, gameLocale))
               .join(t('common.listSeparator')),
           })}
         </p>
-      )}
+      ))}
     </div>
   );
 }

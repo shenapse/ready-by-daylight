@@ -75,3 +75,5 @@ rbd check-builds ./sheets --from-sheet
 ```
 
 `league/main` は団体とルールセットのスラッグに置き換えます。版を固定する場合は `--ruleset` に `--version <tag>` を併用します。`--from-sheet` は各PNGが参照するルールの**最新版**を使います。ビルド作成で開くと記録された旧版を使うPNGでも同様です。終了コードは成功時が 0、違反ありの場合が 1（`--no-fail-on-invalid` 指定時を除く）、引数・入力・取得エラーが 2 です。
+
+JSON の結果の `environment` には、判定に使ったソフトウェアの情報が入ります。`rbd` の `version` と `commit`、`rbd` が収録する最新のカタログ、対応するルールセット形式のバージョンです。ルールのバージョンと、ルールが固定しているカタログのバージョンは、各ビルドの `ruleset` に入ります。`npx @ready-by-daylight/cli@<バージョン>` を使い、`--version <tag>` でルールの版を固定すれば、後から同じ検証をやり直せます。`GET /api/version` は Web サイト側の同じ情報を返します。Web サイトと `rbd` のバージョンは異なる場合があります。

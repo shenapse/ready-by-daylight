@@ -26,7 +26,7 @@ import {
 import { Diagnostics } from '../components/Diagnostics';
 import { DocsLink } from '../components/DocsLink';
 import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '../components/DiscordEligibilityPanel';
-import { HotfixSummary } from '../components/Hotfix';
+import { HotfixSummary } from '../components/HotfixRulings';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
 import { ProjectMembersPanel } from '../components/ProjectMembersPanel';
@@ -470,7 +470,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                   {formatDateTime(project.published.version.createdAt, locale)}
                 </p>
                 {project.published.version.hotfix && (
-                  <div className="text-rose-200">
+                  <div className="text-amber-100">
                     <p className="font-semibold">{t('hotfix.live')}</p>
                     <HotfixSummary hotfix={project.published.version.hotfix} />
                   </div>

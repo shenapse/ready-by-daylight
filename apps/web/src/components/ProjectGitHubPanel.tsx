@@ -23,6 +23,7 @@ import {
   getGitHubRun,
   getGitHubSync,
   githubConnectUrl,
+  isStaleSettings,
   listGitHubRuns,
   prepareGitHubSource,
   publishLatestRelease,
@@ -39,6 +40,7 @@ import { currentGitHubSource, type GitHubSource, isSourceGone, sourcePayload, so
 import { canContinueAutoPublish, sourceConfirmation } from '../lib/projects';
 import type {
   AutoPublishDecision,
+  GitHubApprovalReason,
   GitHubAutoPublish,
   GitHubCandidateResponse,
   GitHubLink,
@@ -180,7 +182,12 @@ export function ProjectGitHubPanel({
         await action();
         await Promise.all([load(), onReload()]);
       },
-      { success },
+      {
+        success,
+        onError: (error) => {
+          if (isStaleSettings(error)) void load();
+        },
+      },
     );
 
   const closeSource = () => {
@@ -758,7 +765,7 @@ function LinkCard({
                 icon={Play}
                 busy={busy === 'resume'}
                 disabled={busy !== null || !allowed || !hasGrant}
-                onClick={() => act('resume', () => updateGitHubLink(projectId, { enabled: true }), t('organizer.github.resumedToast'))}
+                onClick={() => act('resume', () => updateGitHubLink(projectId, { enabled: true, expectedSettingsVersion: link.settingsVersion }), t('organizer.github.resumedToast'))}
               >
                 {t('organizer.github.resume')}
               </Button>
@@ -789,7 +796,7 @@ function LinkCard({
                   tone="primary"
                   busy={busy === 'modes'}
                   disabled={busy !== null || !allowed || !hasGrant}
-                  onClick={() => act('modes', () => updateGitHubLink(projectId, modes), t('organizer.github.saved'))}
+                  onClick={() => act('modes', () => updateGitHubLink(projectId, { ...modes, expectedSettingsVersion: link.settingsVersion }), t('organizer.github.saved'))}
                 >
                   {t('common.save')}
                 </Button>
@@ -920,6 +927,28 @@ function RunHistory({
   );
 }
 
+/** Why a run waits. A renewed review may have no reason left: then only the approval itself is missing. */
+export function ApprovalNotice({ reasons }: { reasons: readonly GitHubApprovalReason[] }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-100">
+      <p className="flex items-center gap-1 font-bold">
+        <AlertTriangle className="h-3.5 w-3.5" />
+        {t('organizer.github.awaitingTitle')}
+      </p>
+      {reasons.length === 0 ? (
+        <p>{t('organizer.github.reason.none')}</p>
+      ) : (
+        <ul className="list-disc pl-5">
+          {reasons.map((reason) => (
+            <li key={reason}>{t(`organizer.github.reason.${reason}`)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function RunDetail({
   projectId,
   runId,
@@ -935,7 +964,6 @@ function RunDetail({
   const { showToast, gameLocale } = useApp();
   const errorMessage = useErrorMessage();
   const [detail, setDetail] = useState<GitHubSyncRunDetail | null>(null);
-  const [overrideHotfix, setOverrideHotfix] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const review = detail?.review ?? null;
   const { acknowledged, setAcknowledged, acknowledgement, ready } = useReviewAcknowledgement(review);
@@ -954,14 +982,12 @@ function RunDetail({
 
   if (!detail) return <Loader2 className="mt-2 h-4 w-4 animate-spin text-slate-500" />;
   const waiting = detail.status === 'awaiting_approval';
-  const hotfixConflict = detail.approvalReasons.includes('hotfix_conflict');
 
   const approve = async () => {
     setDeciding(true);
     try {
       const result = await approveGitHubRun(projectId, runId, {
         acknowledgeNewlyAllowed: acknowledgement,
-        overrideHotfix: hotfixConflict ? overrideHotfix : undefined,
       });
       showToast(t('organizer.github.approved', { version: result.version.versionTag }), 'success');
       await onDecided();
@@ -997,17 +1023,7 @@ function RunDetail({
   return (
     <div className="mt-2 space-y-3 border-t border-slate-800 pt-3">
       {waiting && (
-        <div className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-950/25 p-3 text-xs text-amber-100">
-          <p className="flex items-center gap-1 font-bold">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            {t('organizer.github.awaitingTitle')}
-          </p>
-          <ul className="list-disc pl-5">
-            {detail.approvalReasons.map((reason) => (
-              <li key={reason}>{t(`organizer.github.reason.${reason}`)}</li>
-            ))}
-          </ul>
-        </div>
+        <ApprovalNotice reasons={detail.approvalReasons} />
       )}
       <Diagnostics items={detail.diagnostics} locale={gameLocale} />
       {review && (
@@ -1021,16 +1037,10 @@ function RunDetail({
       {detail.diff && <RulesetDiffView diff={detail.diff} locale={gameLocale} />}
       {waiting && canManage && (
         <div className="space-y-2">
-          {hotfixConflict && (
-            <label className="flex items-start gap-2 text-xs text-amber-100">
-              <input type="checkbox" checked={overrideHotfix} onChange={(e) => setOverrideHotfix(e.target.checked)} />
-              <span>{t('organizer.github.overrideHotfix')}</span>
-            </label>
-          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={deciding || !ready || (hotfixConflict && !overrideHotfix)}
+              disabled={deciding || !ready}
               onClick={() => void approve()}
               className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
             >

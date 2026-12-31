@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type PublicRulesetProjection } from '@rbd/core';
+import { type AnyRuleset, groupRulings, type PublicRulesetProjection } from '@rbd/core';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Loader2,
   Wrench,
 } from 'lucide-react';
+import { DisabledKillerList, HotfixRulingList, killerBansOf } from '../components/HotfixRulings';
 import { ExportMenu } from '../components/ExportMenu';
 import { ReportModal } from '../components/ReportModal';
 import { ContextBar } from '../components/ContextBar';
@@ -731,6 +732,19 @@ export function BalancingExplorerPage(): React.JSX.Element {
           <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-950/25 px-3.5 py-2 text-xs text-amber-100">
             <span className="font-bold text-amber-300">{t('hotfix.live')}</span>
             {activeRuleset.hotfix.reason && <span className="ml-2">{activeRuleset.hotfix.reason}</span>}
+            {!!activeRuleset.hotfix.rulings?.length && (
+              <details className="mt-1.5" open={groupRulings(activeRuleset.hotfix.rulings).length <= 5}>
+                <summary className="cursor-pointer">{t('hotfix.public.note', { count: groupRulings(activeRuleset.hotfix.rulings).length })}</summary>
+                <div className="mt-2">
+                  <HotfixRulingList rulings={activeRuleset.hotfix.rulings} />
+                </div>
+              </details>
+            )}
+            {killerBansOf(activeRuleset.hotfix).length > 0 && (
+              <div className="mt-2">
+                <DisabledKillerList killers={killerBansOf(activeRuleset.hotfix)} common={activeRuleset.hotfix.reason} />
+              </div>
+            )}
           </div>
         )}
       </section>

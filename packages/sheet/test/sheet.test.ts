@@ -1,4 +1,4 @@
-import { validateBuild } from '@rbd/core';
+import { runtimeEnvironment, validateBuild } from '@rbd/core';
 import { zlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
@@ -1091,6 +1091,7 @@ describe('Browser PNG export and import helpers', () => {
       locale: 'en',
       createdAt: SOLO_KILLER_PAYLOAD.createdAt,
       balancing: SOLO_KILLER_PAYLOAD.balancing,
+      environment: runtimeEnvironment(),
       createCanvas,
     });
 
@@ -1102,6 +1103,7 @@ describe('Browser PNG export and import helpers', () => {
     );
     expect(result.filename).toBe('rbd-trapper-finals-set-1-20261219.png');
     expect(result.metadata.compliance).toEqual({ status: 'compliant', violationCount: 0 });
+    expect(result.metadata.environment).toEqual(runtimeEnvironment());
     expect(result.blob.type).toBe('image/png');
     expect(result.bytes.length).toBeGreaterThan(fakePng.length);
 

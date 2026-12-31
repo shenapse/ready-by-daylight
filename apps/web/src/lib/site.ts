@@ -8,6 +8,9 @@ export const CONTACT_URL = 'https://discord.gg/C6WepHbntZ';
 /** Public bug reports and feature requests. */
 export const ISSUES_URL = `${REPOSITORY_URL}/issues`;
 
+/** What each version changed. Lists the releases, so it works for a version that has none yet. */
+export const RELEASE_NOTES_URL = `${REPOSITORY_URL}/releases`;
+
 /** GitHub's form for reporting a vulnerability privately. Needs "Private vulnerability reporting" in the repository settings. */
 export const SECURITY_URL = `${REPOSITORY_URL}/security/advisories/new`;
 

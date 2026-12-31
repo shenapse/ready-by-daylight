@@ -16,7 +16,9 @@ import {
   hasRulesBeyondCsv,
   importLegacyBbdJson,
   packBundleZip,
+  RBD_VERSION,
   reviewPublication,
+  runtimeEnvironment,
   SAFE_SLUG,
   type ValidationDiagnostic,
 } from '@rbd/core';
@@ -72,8 +74,8 @@ Inspect
   rbd diff <dirA> <dirB> [--locale <locale>] [--json]
   rbd review [<liveDir>] [dir] [--locale <locale>] [--json]
       What publishing <dir> over <liveDir> changes, newly allowed content first. Without <liveDir>,
-      reviews a first publication. The live version on the server, hotfix included, is what a
-      publication (Web upload or GitHub sync) compares with.
+      reviews a first publication. A publication (Web upload or GitHub sync) compares with
+      the live version on the server, and adds its temporary rulings (hotfix) to both sides.
 
 Check
   rbd check-builds <inputs...> <target> [--format text|json|markdown] [--locale <locale>]
@@ -127,7 +129,9 @@ Game icons (optional, not included, never downloaded)
       The folder in use, how many icons it has, and which are missing.
   rbd assets remove                              Deletes the imported copies, and nothing else
 
-  rbd --version
+Version
+  rbd --version                                  The version number alone
+  rbd version [--json]                           Also the build, the catalog and the ruleset format
 `;
 
 export interface CliIo {
@@ -152,7 +156,7 @@ export async function runCli(argv: string[], io: CliIo = processIo): Promise<num
     return command === undefined ? 2 : 0;
   }
   if (command === '--version' || command === '-v') {
-    io.stdout(`${await readVersion()}\n`);
+    io.stdout(`${RBD_VERSION}\n`);
     return 0;
   }
   try {
@@ -220,7 +224,7 @@ const COMMANDS: Record<string, Command> = {
     const result = compileRuleset(await readWorkspaceFromDisk(workspaceDir(positionals)));
     const summary = diagnosticsSummary(result);
     if (values.json) {
-      io.stdout(`${JSON.stringify(summary, null, 2)}\n`);
+      io.stdout(`${JSON.stringify({ ...summary, environment: runtimeEnvironment() }, null, 2)}\n`);
     } else {
       for (const diagnostic of result.diagnostics) io.stdout(`${formatDiagnostic(diagnostic)}\n`);
       io.stdout(`${summary.errorCount} errors, ${summary.warningCount} warnings${summary.infoCount > 0 ? `, ${summary.infoCount} info` : ''}\n`);
@@ -345,6 +349,17 @@ const COMMANDS: Record<string, Command> = {
       }
       return 2;
     }
+  },
+
+  version: async (args, io) => {
+    const { values } = parse(args, ['json!'], 0);
+    const environment = runtimeEnvironment();
+    io.stdout(
+      values.json
+        ? `${JSON.stringify(environment, null, 2)}\n`
+        : `rbd ${environment.version}\nCommit: ${environment.commit ?? 'unknown (run from source)'}\nCatalog: ${environment.catalogVersion}\nRuleset schema: ${environment.rulesetSchemaVersion}\n`,
+    );
+    return 0;
   },
 
   publish: async (_args, io) => {
@@ -626,12 +641,6 @@ function checkBuildsTarget(values: {
 function required(value: string | undefined, name: string): string {
   if (!value) throw new UsageError(`Missing ${name}`);
   return value;
-}
-
-/** `package.json` is one level up from both `src/` and the bundled `dist/`. */
-async function readVersion(): Promise<string> {
-  const manifest = await readFile(new URL('../package.json', import.meta.url), 'utf8');
-  return (JSON.parse(manifest) as { version: string }).version;
 }
 
 const workspaceDir = ([dir]: string[]): string => dir ?? (process.env.RBD_WORKSPACE || '.');

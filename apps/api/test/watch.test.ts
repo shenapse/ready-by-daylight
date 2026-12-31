@@ -9,7 +9,7 @@ import worker from '../src/index.js';
 import type { AppDeps, Env, QueueMessage } from '../src/types.js';
 import { evaluateWatchlist, handleWatchBatch, isWatchMessage, sweepWatchlists } from '../src/watch.js';
 import { discordPayload, maskWebhookUrl, parseWebhookUrl, type WatchNotification } from '../src/watch-webhooks.js';
-import { createD1, createR2 } from './mocks.js';
+import { asFreshPage, beforeStorageReads, createD1, createR2 } from './mocks.js';
 
 type Json = any;
 const SECRET = 'test-session-secret-of-32-characters-or-more';
@@ -80,7 +80,7 @@ class Client {
           ...(this.bearer && { Authorization: `Bearer ${this.bearer}` }),
           Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
         },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(body !== undefined && { body: JSON.stringify(asFreshPage(sqlite, method, path, body)) }),
       }),
       env,
     );
@@ -132,8 +132,8 @@ const RULESET = { type: 'ruleset', orgSlug: 'night-league', rulesetSlug: 'main' 
 
 let organizer: Client;
 
-async function publish(versionTag: string, banned: string[], extra?: BalancingFileMap, hotfixResolution?: 'discard') {
-  const body = { files: bundle(banned, extra), versionTag, ...(hotfixResolution && { hotfixResolution }) };
+async function publish(versionTag: string, banned: string[], extra?: BalancingFileMap) {
+  const body = { files: bundle(banned, extra), versionTag };
   const { review, diagnostics } = await organizer.post(`${MAIN}/preview`, body);
   expect(review, JSON.stringify(diagnostics)).not.toBeNull();
   return organizer.post(`${MAIN}/publish`, { ...body, acknowledgeNewlyAllowed: review.acknowledgement.token ?? undefined });
@@ -772,7 +772,8 @@ describe('automatic checks', () => {
     expect(embed.description).not.toContain('Safe');
 
     // Still broken in the same way: nothing new to say.
-    await publish('v3', ['bond', 'dead_hard'], {}, 'discard');
+    await publish('v3', ['bond', 'dead_hard']);
+    await organizer.post(`${MAIN}/hotfix`, { hotfix: null });
     expect(sent).toHaveLength(1);
     // Valid again is not a regression either.
     await publish('v4', ['bond']);
@@ -1110,6 +1111,75 @@ describe('the queue', () => {
     sqlite.prepare("UPDATE watchlist_builds SET last_status = 'valid', last_violations_hash = NULL, last_checked_version_key = 'v1'").run();
     expect(await sweepWatchlists(serviceContext(env, deps))).toBe(1);
     expect(sent).toHaveLength(1);
+  });
+
+  describe('with an event that is replaced while it is read', () => {
+    let host: Client;
+    let list: string;
+    let HOTFIX: string;
+    let queue: ReturnType<typeof bindQueue>;
+    const save = (...perks: string[]) => host.post(HOTFIX, { hotfix: { bannedSurvivorPerks: perks } });
+    const stored = () => row('SELECT * FROM watchlists WHERE id = ?', list);
+
+    beforeEach(async () => {
+      host = await login('host');
+      const { event } = await host.post('/api/events', { files: bundle() }, 201);
+      HOTFIX = `/api/events/${event.id}/hotfix`;
+      queue = bindQueue();
+      list = await createList(owner, { target: { type: 'ephemeral_ruleset', id: event.id } });
+      await addWebhook(owner, list, GENERIC_URL, 'generic');
+      await addBuild(owner, list, 'Runner', 'dead_hard');
+    });
+
+    it('checks the newer revision and notifies once', async () => {
+      await save('bond');
+      const race = beforeStorageReads(env, () => save('dead_hard'));
+      await queue.run();
+      race.restore();
+      expect(sent.map(({ body }) => [body.event, body.target.versionLabel])).toEqual([['build_regression', 'rev-3']]);
+      expect(stored().last_evaluated_version_key).toMatch(/:rev-3$/);
+      await queue.run();
+      await evaluateWatchlist(serviceContext(env, deps), list);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('stores a new build with the check of the newer revision', async () => {
+      const race = beforeStorageReads(env, () => save('lithe'));
+      expect(await addBuild(owner, list, 'Second', 'lithe')).toMatchObject({ status: 'invalid' });
+      race.restore();
+      expect(row("SELECT last_checked_version_key AS key FROM watchlist_builds WHERE title = 'Second'").key).toMatch(/:rev-2$/);
+      expect(count('watchlist_builds')).toBe(2);
+    });
+
+    it('notices that the event was hidden or deleted meanwhile', async () => {
+      const ctx = serviceContext(env, deps);
+      const check = async (change: () => Promise<unknown>) => {
+        const race = beforeStorageReads(env, change);
+        const outcome = await evaluateWatchlist(ctx, list);
+        race.restore();
+        return outcome;
+      };
+      expect(
+        await check(async () => {
+          await save('dead_hard');
+          sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'hidden'").run();
+        }),
+      ).toEqual({ status: 'target_unavailable', reason: 'target_hidden' });
+      sqlite.prepare("UPDATE ephemeral_rulesets SET moderation_status = 'active'").run();
+      expect(await check(() => host.delete(HOTFIX.replace('/hotfix', '')))).toEqual({ status: 'target_unavailable', reason: 'target_deleted' });
+      expect(sent).toHaveLength(0);
+    });
+
+    it('reports lost data after one look and changes nothing', async () => {
+      const before = stored();
+      const storage = env.STORAGE;
+      env.STORAGE = { ...storage, get: async () => null } as unknown as typeof storage;
+      const lost = beforeStorageReads(env, async () => undefined);
+      await expect(evaluateWatchlist(serviceContext(env, deps), list)).rejects.toMatchObject({ code: 'storage_error' });
+      expect(lost.reads).toBe(1);
+      expect(stored()).toEqual(before);
+      expect(sent).toHaveLength(0);
+    });
   });
 });
 

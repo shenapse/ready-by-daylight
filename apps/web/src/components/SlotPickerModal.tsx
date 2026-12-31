@@ -7,7 +7,7 @@ import {
   type ItemType,
   type Role,
 } from '@rbd/catalog';
-import type { AnyRuleset, RuleCategory } from '@rbd/core';
+import { type AnyRuleset, isTemporaryChange, type RuleCategory } from '@rbd/core';
 import { Ban, Check, EyeOff, RotateCcw, Search, Trash2, Users, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getEntityRuleStatus, rarityBadgeClass } from '../lib/buildState';
@@ -425,9 +425,7 @@ function PickerList({
       .filter((item) => !allowedSlugs || allowedSlugs.has(item.slug))
       .map((item) => ({
         ...item,
-        status: ruleCategory
-          ? getEntityRuleStatus(ruleset, ruleCategory, item.slug, ruleKillerSlug).status
-          : ('allowed' as const),
+        ...rulingOf(ruleCategory ? getEntityRuleStatus(ruleset, ruleCategory, item.slug, ruleKillerSlug) : { status: 'allowed' }),
       }));
 
     return sortPickerItems(enriched, query.trim() !== '', gameLocale);
@@ -616,6 +614,11 @@ function PickerList({
           {item.status === 'out_of_pool' && (
             <span className="rounded border border-slate-600/60 bg-slate-800/80 px-1.5 font-bold uppercase tracking-wider text-slate-300">
               {t('crafter.picker.badgeOutOfPool')}
+            </span>
+          )}
+          {item.temporary && (
+            <span className="rounded border border-amber-500/40 bg-amber-950/60 px-1.5 font-bold text-amber-200">
+              {t('hotfix.temporary')}
             </span>
           )}
           {badges.map(({ key, ...badge }) => (
@@ -905,6 +908,9 @@ function KeyHint({ keys, children }: { keys: string; children: React.ReactNode }
     </span>
   );
 }
+
+/** Whether an option may be used, and whether that is so only because of a hotfix. */
+const rulingOf = ({ status, provenance }: ReturnType<typeof getEntityRuleStatus>) => ({ status, temporary: isTemporaryChange(status, provenance) });
 
 interface TouchSearchOptions {
   searchRef: React.RefObject<HTMLInputElement | null>;

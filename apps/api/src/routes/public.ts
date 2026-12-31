@@ -16,6 +16,7 @@ import {
   findEphemeralEvent,
   loadEphemeralCompiled,
   projectEphemeral,
+  readCurrentEvent,
 } from '../ephemeral.js';
 import { findPublicGallery, galleryPath } from '../gallery.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
@@ -39,7 +40,7 @@ import {
   readExportQuery,
   requireSourceAccess,
 } from '../rulesets.js';
-import type { AppContext, AppEnv, RulesetRow } from '../types.js';
+import type { AppContext, AppEnv, EphemeralRulesetRow, RulesetRow } from '../types.js';
 
 /**
  * Cache lifetimes for reads that are the same for every visitor. Set them only once a response is
@@ -92,6 +93,20 @@ async function rulesetResponse(
   return c.json(body);
 }
 
+/** An event that anyone with its link may see now. */
+async function requirePublicEvent(c: AppContext, eventId: string): Promise<EphemeralRulesetRow> {
+  const event = await findEphemeralEvent(c.env.DB, eventId);
+  if (!event || event.moderation_status === 'hidden') throw notFound('Event');
+  if (c.var.deps.now() >= event.purge_at) {
+    throw new ApiError(
+      410,
+      'event_expired',
+      'This temporary event has expired and is no longer available',
+    );
+  }
+  return event;
+}
+
 export const publicRoutes = new Hono<AppEnv>()
   .get('/human-status', async (c) => {
     const access = await humanAccess(c);
@@ -121,7 +136,7 @@ export const publicRoutes = new Hono<AppEnv>()
     const now = c.var.deps.now();
     const { results } = await c.env.DB.prepare(
       `SELECT r.*, o.slug AS org_slug, o.name AS org_name, o.avatar_url AS org_avatar_url,
-              v.version_tag, v.hotfix_json IS NOT NULL AS has_hotfix
+              v.version_tag, v.hotfix_json IS NOT NULL AND v.hotfix_dormant = 0 AS has_hotfix
        FROM rulesets r
        JOIN organizations o ON o.id = r.org_id
        JOIN ruleset_versions v ON v.id = (
@@ -232,64 +247,50 @@ export const publicRoutes = new Hono<AppEnv>()
   })
 
   .get('/events/:eventId', async (c) => {
-    const eventId = c.req.param('eventId');
-    const now = c.var.deps.now();
-    const event = await findEphemeralEvent(c.env.DB, eventId);
-    if (!event || event.moderation_status === 'hidden') {
-      throw notFound('Event');
-    }
-    if (now >= event.purge_at) {
-      throw new ApiError(
-        410,
-        'event_expired',
-        'This temporary event has expired and is no longer available',
-      );
-    }
-    const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
-    const visibility = effectiveEphemeralVisibility(event);
-    const body = {
-      event: ephemeralEventJson(event, now),
-      projection: projectEphemeral(compiled, visibility),
-    };
+    const body = await readCurrentEvent(
+      () => requirePublicEvent(c, c.req.param('eventId')),
+      async (event) => {
+        const compiled = await loadEphemeralCompiled(c.env.STORAGE, event);
+        const projection = projectEphemeral(compiled, effectiveEphemeralVisibility(event));
+        return {
+          // Players are not told about a hotfix that only waits for a killer to return.
+          event: { ...ephemeralEventJson(event, c.var.deps.now()), hotfixAt: projection.hotfix ? event.hotfix_at : null },
+          projection,
+        };
+      },
+    );
     c.header('Cache-Control', CACHE_LIVE);
     return c.json(body);
   })
 
   .get('/events/:eventId/export', async (c) => {
-    const eventId = c.req.param('eventId');
-    const now = c.var.deps.now();
     const query = readExportQuery(c);
-    const event = await findEphemeralEvent(c.env.DB, eventId);
-    if (!event || event.moderation_status === 'hidden') {
-      throw notFound('Event');
-    }
-    if (now >= event.purge_at) {
-      throw new ApiError(
-        410,
-        'event_expired',
-        'This temporary event has expired and is no longer available',
-      );
-    }
-    const visibility = effectiveEphemeralVisibility(event);
     const isRaw = query.format === 'json' || query.format === 'zip';
-    requirePublicExport(visibility, isRaw);
-    if (isRaw) {
-      const user = visibility.allowDataDownload ? null : await currentUser(c);
-      const allowed = visibility.allowDataDownload || user?.id === event.owner_user_id;
-      if (!allowed) {
-        throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
-      }
-    }
-    const response = await exportEphemeralResponse(c, {
-      ...query,
-      event,
-      filename: `event-${event.id}-rev-${event.revision}`,
-      visibility,
-    });
-    const isPublic = !isRaw || visibility.allowDataDownload;
-    // Event export URLs do not include a revision, so keep the shorter live cache lifetime.
-    response.headers.set('Cache-Control', isPublic ? CACHE_LIVE : CACHE_PRIVATE);
-    return response;
+    // The policy is checked for the very revision that is exported.
+    return readCurrentEvent(
+      () => requirePublicEvent(c, c.req.param('eventId')),
+      async (event) => {
+        const visibility = effectiveEphemeralVisibility(event);
+        requirePublicExport(visibility, isRaw);
+        if (isRaw) {
+          const user = visibility.allowDataDownload ? null : await currentUser(c);
+          const allowed = visibility.allowDataDownload || user?.id === event.owner_user_id;
+          if (!allowed) {
+            throw new ApiError(403, 'download_disabled', 'This event does not share raw data');
+          }
+        }
+        const response = await exportEphemeralResponse(c, {
+          ...query,
+          event,
+          filename: `event-${event.id}-rev-${event.revision}`,
+          visibility,
+        });
+        const isPublic = !isRaw || visibility.allowDataDownload;
+        // Event export URLs do not include a revision, so keep the shorter live cache lifetime.
+        response.headers.set('Cache-Control', isPublic ? CACHE_LIVE : CACHE_PRIVATE);
+        return response;
+      },
+    );
   })
 
   // Also for embeds on other sites, so it neither needs nor reads a session. Never cached: a withdrawal

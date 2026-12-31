@@ -4,7 +4,7 @@ import { lockCatalog, type RuleCategory } from '@rbd/core';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Eye, FilePenLine, GitCompare, Lock, OctagonAlert, RefreshCw } from 'lucide-react';
 import { Diagnostics } from '../components/Diagnostics';
-import { HotfixSummary } from '../components/Hotfix';
+import { HotfixSummary } from '../components/HotfixRulings';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { againstKiller, BuildTester, createTestBuild, type TestBuild } from '../components/preview/BuildTester';
 import { BuildTab } from '../components/preview/BuildTab';
@@ -529,17 +529,15 @@ function PreviewHeader({
   );
 }
 
-/** The preview never includes a live hotfix. Whether players keep facing it is decided when publishing. */
+/** The preview shows what the files say. A live hotfix stays in force on top of it. */
 function LiveHotfixes(): React.JSX.Element | null {
   const { t } = useI18n();
-  const { project, search, base } = usePreview();
+  const { project } = usePreview();
   const hotfixes = liveHotfixes(project);
   if (hotfixes.length === 0) return null;
-  const compared = search.mode !== 'player' && base === 'published';
   return (
     <Notice tone="warning" title={t('studio.hotfix.title')}>
       <p>{t('studio.hotfix.note')}</p>
-      {compared && <p>{t('studio.hotfix.compared')}</p>}
       {hotfixes.map((hotfix, index) => (
         <HotfixSummary key={index} hotfix={hotfix} />
       ))}

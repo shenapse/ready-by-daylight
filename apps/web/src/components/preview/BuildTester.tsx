@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { getCatalog, resolveLocalizedText } from '@rbd/catalog';
-import { type AnyRuleset, type BuildLoadout, type CompiledRuleset, validateBuild } from '@rbd/core';
+import { type AnyRuleset, type BuildLoadout, type CompiledRuleset, runtimeEnvironment, validateBuild } from '@rbd/core';
 import { AlertTriangle, CheckCircle2, Download, RotateCcw, Skull, Users } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { compareBuildValidity } from '../../lib/buildCheck';
@@ -108,6 +108,7 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
         versionTag: t('preview.badge'),
       },
       validation,
+      environment: runtimeEnvironment(),
       compliance: {
         status: violations.length > 0 ? 'violations' : 'compliant',
         violationCount: violations.length,

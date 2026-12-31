@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { isIP } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BalancingFileMap, compileRuleset, normalizeWorkspacePath, packBundleZip, unpackBundleZip } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, normalizeWorkspacePath, packBundleZip, runtimeEnvironment, unpackBundleZip } from '@rbd/core';
 import { serve } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { type Context, Hono } from 'hono';
@@ -167,6 +167,7 @@ export function createSandboxApp(
     });
 
   app.get('/api/health', (c) => c.json({ ok: true, mode: 'sandbox' }));
+  app.get('/api/version', (c) => c.json(runtimeEnvironment()));
   app.route('/api/sandbox', api);
   app.all('/api/*', (c) => c.json({ error: 'not_found', message: 'No such endpoint' }, 404));
 

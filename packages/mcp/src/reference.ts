@@ -191,7 +191,7 @@ Markdown after optional frontmatter with \`version\`, \`date\` (YYYY-MM-DD) and 
 ## How rules combine
 
 \`\`\`text
-locked catalog -> pool -> general -> every group of the killer -> killer -> hotfix
+locked catalog -> pool -> general -> every group of the killer -> killer
 \`\`\`
 
 1. Only entities of the locked catalog exist, and only those in the pool can be allowed.
@@ -200,7 +200,7 @@ locked catalog -> pool -> general -> every group of the killer -> killer -> hotf
 4. An exception lifts one restriction. When several scopes ban an entity, each needs its own.
 5. Combination bans and equipment requirements (\`require\`) of all scopes accumulate; for identical required candidate sets, the highest \`count\` holds.
 6. Team and killer slot limits only tighten: the strictest value of all scopes holds for each limit. A \`perk_repetition_overrides\` entry (or its targeted \`except\` entries) can exceed \`max_perk_repetition\` of its own scope only.
-7. Hotfix bans take no exceptions. Hotfixes are managed on the website, not here.
+7. A Hot fix is a temporary ruling on a published version, outside of these files. It replaces the result for the entities it names, pool included, and nothing else: limits, combination bans and requirements still hold. It survives new versions until an organizer withdraws it on the website. These tools neither show nor change it.
 8. Survivors are judged by the killer they face. Without a known opponent only the general rules apply.
 
 An entity ends up \`allowed\`, \`banned\` or \`out_of_pool\`. explain_killer_rules lists every restriction behind a result.

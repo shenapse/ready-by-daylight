@@ -7,7 +7,6 @@ import {
   type PublicationReview,
   reviewPublication,
   unpackBundleZip,
-  type HotfixOverlay,
 } from '@rbd/core';
 import { Link } from '@tanstack/react-router';
 import { FolderKanban, Loader2, Plus, RefreshCw, Upload } from 'lucide-react';
@@ -15,7 +14,6 @@ import { useI18n } from '../i18n';
 import {
   ApiClientError,
   createEphemeralEvent,
-  hotfixToResolve,
   listMyEphemeralEvents,
   reviewToAcknowledge,
   updateEphemeralEventBundle,
@@ -27,8 +25,7 @@ import { DocsLink } from './DocsLink';
 import { PublicationReviewDialog } from './PublicationReview';
 import { newEventVisibility } from '../lib/rulesetSettings';
 import { shareUrl } from '../lib/shareLinks';
-import type { EphemeralEventItem, EphemeralEventLimits, HotfixResolution } from '../lib/types';
-import { HotfixResolutionChoice } from './Hotfix';
+import type { EphemeralEventItem, EphemeralEventLimits } from '../lib/types';
 import { PublicationSettings } from './PublicationSettings';
 import { TemporaryEventCard } from './TemporaryEventCard';
 import { Button, ZipButton } from './ui';
@@ -71,13 +68,6 @@ export function TemporaryEventsPanel(): React.JSX.Element {
 
   // Per-event action busy states
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
-  // An update of an event with a live hotfix waits for a decision about it.
-  const [pendingHotfix, setPendingHotfix] = useState<{
-    event: EphemeralEventItem;
-    files: BalancingFileMap;
-    hotfix: HotfixOverlay;
-    resolution: HotfixResolution | null;
-  } | null>(null);
   // A publication waiting for the acknowledgement of what it newly allows.
   const [pendingReview, setPendingReview] = useState<{
     review: PublicationReview;
@@ -169,35 +159,30 @@ export function TemporaryEventsPanel(): React.JSX.Element {
   const updateBundle = async (
     event: EphemeralEventItem,
     files: BalancingFileMap,
-    options: { acknowledgeNewlyAllowed?: string; hotfixResolution?: HotfixResolution } = {},
+    acknowledgeNewlyAllowed?: string,
   ) => {
     setBusyEventId(event.id);
     try {
       const res = await updateEphemeralEventBundle(event.id, {
         files,
         expectedRevision: event.revision,
-        ...options,
+        ...(acknowledgeNewlyAllowed && { acknowledgeNewlyAllowed }),
       });
       setPendingReview(null);
-      setPendingHotfix(null);
       showToast(t('events.manager.updated', { rev: res.event.revision }), 'success');
       await loadEvents();
     } catch (err) {
-      const hotfix = hotfixToResolve(err);
       // The server compares with the event's current revision.
       const review = reviewToAcknowledge(err);
-      if (hotfix) {
-        setPendingHotfix({ event, files, hotfix, resolution: null });
-      } else if (review) {
+      if (review) {
         setPendingReview({
           review,
-          publish: (token) => updateBundle(event, files, { ...options, acknowledgeNewlyAllowed: token }),
+          publish: (token) => updateBundle(event, files, token),
         });
       } else {
         showToast(errorMessage(err, t('workspace.actionFailed')), 'error');
         if (err instanceof ApiClientError && err.code === 'event_conflict') {
           setPendingReview(null);
-          setPendingHotfix(null);
           await loadEvents();
         }
       }
@@ -387,31 +372,6 @@ export function TemporaryEventsPanel(): React.JSX.Element {
           </div>
         )}
       </div>
-
-      {pendingHotfix && !pendingReview && (
-        <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-5 lg:col-span-12">
-          <HotfixResolutionChoice
-            hotfix={pendingHotfix.hotfix}
-            value={pendingHotfix.resolution}
-            onChange={(resolution) => setPendingHotfix({ ...pendingHotfix, resolution })}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              tone="primary"
-              busy={busyEventId !== null}
-              disabled={pendingHotfix.resolution === null}
-              onClick={() =>
-                void updateBundle(pendingHotfix.event, pendingHotfix.files, {
-                  hotfixResolution: pendingHotfix.resolution ?? undefined,
-                })
-              }
-            >
-              {t('events.manager.continueUpdate')}
-            </Button>
-            <Button onClick={() => setPendingHotfix(null)}>{t('common.cancel')}</Button>
-          </div>
-        </div>
-      )}
 
       {pendingReview && (
         <PublicationReviewDialog

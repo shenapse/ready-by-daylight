@@ -16,6 +16,7 @@ import type {
   RuleStatus,
   SurvivorBuildSlot,
 } from './types.js';
+import { HOTFIX_FILE } from './paths.js';
 import { lookup } from './util.js';
 
 export const MAX_SURVIVORS = 4;
@@ -351,14 +352,20 @@ class BuildCheck {
     const rules = scope?.rules[category];
     // Without general rules (hidden by the organizer) only pool membership can still be checked;
     // it is the same for every killer.
-    const status = rules
+    // Temporary rulings for everyone are public even then.
+    const ruling = rules ? undefined : this.ruleset.hotfix?.rulings?.find((entry) => entry.category === category && entry.slug === entity.slug && entry.killer === undefined);
+    const status = ruling
+      ? ruling.verdict
+      : rules
       ? // An entity the ruleset has never heard of was released after it was compiled.
         (statusIndex(rules).get(entity.slug) ?? 'out_of_pool')
       : this.#isOutOfPool(category, entity.slug)
         ? 'out_of_pool'
         : 'allowed';
     if (status === 'allowed') return;
-    const provenance = rules?.provenance && lookup(rules.provenance, entity.slug);
+    const provenance: RuleProvenance | undefined = ruling
+      ? { status: ruling.verdict, layer: 'hotfix', file: HOTFIX_FILE, ...(ruling.reason && { reason: ruling.reason }) }
+      : rules?.provenance && lookup(rules.provenance, entity.slug);
     const params = { [type]: entity };
     if (status === 'banned') {
       this.#add(`${type}_banned`, slotRef, [entity.slug], params, `{{${type}}} is banned.`, { provenance });
