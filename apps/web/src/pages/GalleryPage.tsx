@@ -10,7 +10,7 @@ import { ApiClientError, getGalleryWatchlistId, getPublicGallery } from '../lib/
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import type { EmbedSearch } from '../lib/embed';
-import { type GalleryEmbedSearch, galleryLocks, type GallerySearch, hasLocks, withLocks } from '../lib/gallery';
+import { type GalleryEmbedSearch, galleryLocks, galleryName, type GallerySearch, hasLocks, withLocks } from '../lib/gallery';
 import type { PublicGallery } from '../lib/types';
 
 type Loaded = { state: 'loading' } | { state: 'gone' } | { state: 'failed'; message: string } | { state: 'ready'; data: PublicGallery };
@@ -133,7 +133,7 @@ export function GalleryPage({ embed = false }: { embed?: boolean }): React.JSX.E
               <ReportModal
                 targetType="build_gallery"
                 targetId={galleryId}
-                targetLabel={loaded.data.gallery.teamName ?? t('gallery.title')}
+                targetLabel={galleryName(t, loaded.data.gallery)}
                 onClose={() => setIsReporting(false)}
                 onSubmitted={() => showToast(t('report.submitted'), 'success')}
               />

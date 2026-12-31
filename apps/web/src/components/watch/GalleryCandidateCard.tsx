@@ -66,6 +66,7 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
   rules: loadedRules,
   target,
   disabled,
+  allowsDescription,
   underKiller,
   heading: Heading,
   onChange,
@@ -75,6 +76,8 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
   rules: WatchRules | null;
   target: WatchlistDetails['target'];
   disabled: boolean;
+  /** Only organizations can add texts of their own. */
+  allowsDescription: boolean;
   /** A heading above names the Killer and the side. */
   underKiller: boolean;
   heading: React.ElementType;
@@ -183,7 +186,7 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
         </div>
       )}
 
-      {chosen && (
+      {chosen && allowsDescription && (
         <details>
           <summary className="cursor-pointer truncate py-1 text-slate-400 hover:text-slate-200">
             {chosen.description.trim()

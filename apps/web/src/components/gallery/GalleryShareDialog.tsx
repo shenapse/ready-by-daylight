@@ -8,7 +8,7 @@ import { CopyableText, useCopyText } from '../CodeBlock';
 import { Dialog } from '../Dialog';
 import { EntityIcon } from '../EntityIcon';
 import { Button, SELECTED_SEGMENT } from '../ui';
-import { GalleryEmbedFields, useGalleryEmbed } from './GalleryEmbedFields';
+import { type EmbeddedGallery, GalleryEmbedFields, useGalleryEmbed } from './GalleryEmbedFields';
 
 const MODES = ['link', 'embed'] as const;
 const EVERYTHING: GallerySearch = {};
@@ -16,13 +16,13 @@ const EVERYTHING: GallerySearch = {};
 /** Gives any visitor the view that they have open, as a link or as the code for another website. */
 export function GalleryShareDialog({
   galleryId,
-  teamName,
+  gallery,
   sheets,
   view,
   onClose,
 }: {
   galleryId: string;
-  teamName: string | null;
+  gallery: EmbeddedGallery;
   sheets: readonly PublicGallerySheet[];
   view: GallerySearch;
   onClose: () => void;
@@ -32,7 +32,7 @@ export function GalleryShareDialog({
   const [mode, setMode] = useState<(typeof MODES)[number]>('link');
   const [includesFilters, setIncludesFilters] = useState(true);
   const target = includesFilters ? view : EVERYTHING;
-  const embed = useGalleryEmbed(galleryId, teamName, target);
+  const embed = useGalleryEmbed(galleryId, gallery, target);
   const isLink = mode === 'link';
   const copy = useCopyText(isLink ? galleryUrl(window.location.origin, galleryId, target) : embed.code);
   const shown = filterSheets(sheets, target, gameLocale).length;

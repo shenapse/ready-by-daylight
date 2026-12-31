@@ -21,6 +21,7 @@ export * from './mutator.js';
 export * from './parser.js';
 export * from './public-content.js';
 export * from './paths.js';
+export * from './publisher-name.js';
 export { type FileRepair, repairFile, REPAIRABLE_CODES } from './repair.js';
 export * from './scaffold.js';
 export * from './schema.js';

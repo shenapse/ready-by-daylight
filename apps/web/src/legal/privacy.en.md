@@ -1,4 +1,4 @@
-Last updated: 28 December 2026
+Last updated: 31 December 2026
 
 This Privacy Policy ("Policy") explains how {{operator}} ("the Operator") collects, uses, stores, and deletes information about users of **Ready by Daylight** ("the Service").
 
@@ -28,9 +28,10 @@ In particular, the Service's servers **do not store**:
 ### 2.3 Creating and Publishing Content & Organizations
 - The Service stores projects, rulesets, temporary events, organization profiles, organization registration applications (including submitted evidence), and hashed invite links in order to provide, review, and publish the Service. Published content is visible to all visitors.
 - **Build Watch:** The Service stores the builds you save to a watchlist (including titles, loadouts, opponents, player names you enter, notes, and external IDs and URLs), their change history and who made each change, members, notification webhook URLs (encrypted) and delivery results, and hashes of API tokens. These are used to check builds automatically when rules change and to notify you, and are visible only to the watchlist's members (or the organization's members). If you set up a webhook, build titles, violations and sheets that leave the gallery are sent to that destination.
-- **Build Gallery:** When a watchlist's owner or an organization's manager publishes a gallery, the Service stores and publishes copies of the selected builds together with the optional team name, logo, introduction, website, Discord invite link, and public descriptions. Anyone who has the link can view it without signing in:
+- **Build Gallery:** When a watchlist's owner or an organization's manager publishes a gallery, the Service stores and publishes copies of the selected builds together with an optional publisher name. Galleries of organizations can also include an introduction, a website, a Discord invite link, and public descriptions. Anyone who has the link can view it without signing in:
   - Player names and dates are published only if you choose to show them. Change history, who made changes, members, notes, and external IDs and URLs are never published.
-  - Build titles and descriptions are published exactly as written, so please do not include personal information in them.
+  - The publisher name, build titles, and an organization's texts are published exactly as written, so please do not include personal information in them.
+  - Items that galleries can no longer show (such as logos, and descriptions or links in personal galleries) are not published. Any that you entered earlier remain stored until you publish the gallery again or delete the watchlist.
   - If the gallery uses an unlisted ruleset, visitors also see that ruleset's name and URL.
   - A gallery embedded in another website does not use your signed-in session. That website's own handling of data is governed by its policies.
 

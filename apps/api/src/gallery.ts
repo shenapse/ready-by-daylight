@@ -1,5 +1,5 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
-import type { BuildLoadout, KillerBuildSlot, SurvivorBuildSlot } from '@rbd/core';
+import { type BuildLoadout, isPublisherName, type KillerBuildSlot, PUBLISHER_NAME_MAX, type SurvivorBuildSlot } from '@rbd/core';
 import { z } from 'zod';
 import { randomToken } from './crypto.js';
 import { auditStatement } from './db.js';
@@ -31,11 +31,6 @@ import {
 // Input
 // ---------------------------------------------------------------------------
 
-/** About 200 KB of image. The website scales logos down before it sends them. */
-const MAX_LOGO_LENGTH = 280_000;
-/** PNG or WebP, by its first bytes as well. No SVG, which could carry a script. */
-const LOGO = /^data:image\/(?:png;base64,iVBORw0KGgo|webp;base64,UklGR)[A-Za-z0-9+/]+={0,2}$/;
-
 const optionalText = (max: number) =>
   z
     .string()
@@ -63,12 +58,15 @@ const isDiscordInvite = ({ hostname, pathname }: URL): boolean =>
   (/^(?:www\.)?discord(?:app)?\.com$/.test(hostname) && /^\/invite\/[\w-]+\/?$/.test(pathname));
 
 /**
- * Everything about the publisher is optional: a gallery may be anonymous. Unknown fields are dropped, so
- * that settings with one that no longer exists, such as `defaultGroup`, can still be published.
+ * Everything about the publisher is optional: a gallery may be anonymous. What may be set depends on who
+ * owns the watchlist, see `restrictSettings`. Unknown fields are dropped, so that settings with one that
+ * no longer exists, such as `defaultGroup`, can still be published.
  */
 export const gallerySettingsSchema = z.object({
-  teamName: optionalText(80),
-  logo: z.string().max(MAX_LOGO_LENGTH).regex(LOGO, 'Expected a PNG or WebP image as a data URL').nullable(),
+  /** As long as the name of an organization can be. */
+  teamName: optionalText(100),
+  /** Nobody can show a logo any more. The key stays for those who read or send it. */
+  logo: z.null('Logos are no longer supported').default(null),
   introduction: optionalText(1_000),
   websiteUrl: httpsUrl(() => true, 'Expected an https URL'),
   discordUrl: httpsUrl(isDiscordInvite, 'Expected a Discord invite link'),
@@ -105,6 +103,84 @@ export const publishGallerySchema = galleryContentSchema.extend({
 });
 
 // ---------------------------------------------------------------------------
+// Who may show what
+// ---------------------------------------------------------------------------
+
+/** The reviewed organization that owns the watchlist, or `null` for a person, also one who has a team. */
+type Publisher = { name: string } | null;
+
+/** As it was stored, perhaps before the rules below. */
+type StoredSettings = Omit<GallerySettings, 'logo'> & { logo?: string | null };
+
+/**
+ * The settings without what this publisher may not show. A person can give a short name, which nobody
+ * has verified. A reviewed organization can add texts and links, but no name other than its registered
+ * one. A gallery that was anonymous or had another name does not get that name by itself.
+ *
+ * If an organization is ever renamed, its galleries under the old name become anonymous as well, until a
+ * manager turns the new name on and publishes. That is on purpose: nobody agreed to publish the new one.
+ */
+function restrictSettings(stored: StoredSettings, publisher: Publisher): GallerySettings {
+  const { teamName, introduction, websiteUrl, discordUrl, showPlayerNames, showDates, violationDisplay } = stored;
+  const isNameAllowed = teamName !== null && (publisher ? teamName === publisher.name : isPublisherName(teamName));
+  return {
+    teamName: isNameAllowed ? teamName : null,
+    logo: null,
+    introduction: publisher && introduction,
+    websiteUrl: publisher && websiteUrl,
+    discordUrl: publisher && discordUrl,
+    showPlayerNames,
+    showDates,
+    violationDisplay,
+  };
+}
+
+const restrictDescription = (description: string | null, publisher: Publisher): string | null => publisher && description;
+
+const PROFILE_FIELDS = ['teamName', 'logo', 'introduction', 'websiteUrl', 'discordUrl'] as const;
+type WithheldField = (typeof PROFILE_FIELDS)[number] | 'description';
+
+/** What is there, but may not be shown. */
+function withheldFields(
+  settings: StoredSettings,
+  sheets: ReadonlyArray<{ description: string | null }>,
+  publisher: Publisher,
+): WithheldField[] {
+  const allowed = restrictSettings(settings, publisher);
+  return [
+    ...PROFILE_FIELDS.filter((field) => (settings[field] ?? null) !== allowed[field]),
+    ...(sheets.some(({ description }) => description !== restrictDescription(description, publisher))
+      ? (['description'] as const)
+      : []),
+  ];
+}
+
+/** Refuses instead of leaving something out silently, so that a script learns about it as well. */
+function requireAllowed({ settings, sheets }: GalleryContent, publisher: Publisher): void {
+  const fields = withheldFields(settings, sheets, publisher);
+  if (fields.length === 0) return;
+  throw new ApiError(
+    400,
+    'gallery_field_not_allowed',
+    publisher
+      ? 'An organization can only be named as it is registered'
+      : `A personal gallery can only have a visible publisher name of one line, up to ${PUBLISHER_NAME_MAX} characters, without links`,
+    { fields },
+  );
+}
+
+async function findPublisher(db: D1Database, { org_id }: Pick<WatchlistRow, 'org_id'>): Promise<Publisher> {
+  if (org_id === null) return null;
+  const org = await db.prepare('SELECT name FROM organizations WHERE id = ?').bind(org_id).first<{ name: string }>();
+  if (!org) throw notFound('Organization');
+  return org;
+}
+
+/** How far the name can be trusted. An anonymous gallery does not tell whether an organization is behind it. */
+const publisherType = ({ teamName }: GallerySettings, publisher: Publisher) =>
+  teamName === null ? ('anonymous' as const) : publisher ? ('organization' as const) : ('unverified' as const);
+
+// ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
 
@@ -119,7 +195,7 @@ const listSheets = async (db: D1Database, watchlistId: string): Promise<WatchGal
       .all<WatchGallerySheetRow>()
   ).results;
 
-const settingsOf = (row: Pick<WatchGalleryRow, 'settings_json'>) => JSON.parse(row.settings_json) as GallerySettings;
+const settingsOf = (row: Pick<WatchGalleryRow, 'settings_json'>) => JSON.parse(row.settings_json) as StoredSettings;
 
 export const galleryPath = (publicId: string): string => `/gallery/${publicId}`;
 
@@ -130,11 +206,13 @@ export const findGalleryWatchlist = (db: D1Database, publicId: string): Promise<
     .bind(publicId)
     .first<WatchlistRow>();
 
-/** For the people of the watchlist. */
-export async function galleryJson(db: D1Database, watchlistId: string) {
-  const row = await findGallery(db, watchlistId);
+/** For the people of the watchlist: what visitors may see of it, whatever else is still stored. */
+export async function galleryJson(db: D1Database, list: Pick<WatchlistRow, 'id' | 'org_id'>) {
+  const row = await findGallery(db, list.id);
   if (!row) return null;
-  const sheets = await listSheets(db, watchlistId);
+  const [sheets, publisher] = await Promise.all([listSheets(db, list.id), findPublisher(db, list)]);
+  const stored = settingsOf(row);
+  const settings = restrictSettings(stored, publisher);
   return {
     id: row.public_id,
     path: galleryPath(row.public_id),
@@ -144,13 +222,16 @@ export async function galleryJson(db: D1Database, watchlistId: string) {
     endedSheets: row.ended_sheets,
     isHiddenByModerator: row.moderation_status === 'hidden',
     moderationReason: row.moderation_reason,
-    settings: settingsOf(row),
+    settings,
+    publisherType: publisherType(settings, publisher),
+    /** Published before it was ruled out. It stays stored until the next publication, but nobody sees it. */
+    withheld: withheldFields(stored, sheets, publisher),
     publishedAt: row.published_at,
     updatedAt: row.updated_at,
     sheets: sheets.map((sheet) => ({
       buildId: sheet.build_id,
       title: sheet.title,
-      description: sheet.description,
+      description: restrictDescription(sheet.description, publisher),
       build: JSON.parse(sheet.build_json) as BuildLoadout,
       revision: sheet.source_revision,
       status: sheet.last_status,
@@ -219,11 +300,13 @@ function publicBuild(build: BuildLoadout, showPlayerNames: boolean): BuildLoadou
 
 /** The answer to a visitor, and the publisher's preview of it. */
 function publicGallery(
-  gallery: { id: string | null; settings: GallerySettings; updatedAt: number },
+  gallery: { id: string | null; settings: StoredSettings; updatedAt: number },
+  publisher: Publisher,
   target: AvailableTarget,
   rows: PublicSheetSource[],
 ) {
-  const { settings } = gallery;
+  // Here and not only when it is published: earlier galleries have to follow the rules as well.
+  const settings = restrictSettings(gallery.settings, publisher);
   const sheets = rows.flatMap((row) => {
     const build = publicBuild(JSON.parse(row.build_json) as BuildLoadout, settings.showPlayerNames);
     // A result of an earlier version says nothing about this one.
@@ -233,7 +316,7 @@ function publicGallery(
       {
         id: row.public_id,
         title: row.title,
-        description: row.description,
+        description: restrictDescription(row.description, publisher),
         build,
         status,
         violationCount: status === 'invalid' ? row.last_violation_count : 0,
@@ -248,6 +331,7 @@ function publicGallery(
     gallery: {
       id: gallery.id,
       teamName: settings.teamName,
+      publisherType: publisherType(settings, publisher),
       logo: settings.logo,
       introduction: settings.introduction,
       websiteUrl: settings.websiteUrl,
@@ -274,19 +358,23 @@ export async function findPublicGallery(c: ServiceContext, publicId: string): Pr
   const db = c.env.DB;
   const row = await db
     .prepare(
-      `SELECT g.*, w.target_type, w.ruleset_id, w.ephemeral_ruleset_id FROM watch_galleries g
+      `SELECT g.*, w.org_id, o.name AS org_name, w.target_type, w.ruleset_id, w.ephemeral_ruleset_id FROM watch_galleries g
        JOIN watchlists w ON w.id = g.watchlist_id
        LEFT JOIN users u ON u.id = w.owner_user_id LEFT JOIN organizations o ON o.id = w.org_id
        WHERE g.public_id = ? AND g.is_published = 1 AND g.moderation_status = 'active'
          AND u.suspended_at IS NULL AND o.suspended_at IS NULL`,
     )
     .bind(publicId)
-    .first<WatchGalleryRow & Pick<WatchlistRow, 'target_type' | 'ruleset_id' | 'ephemeral_ruleset_id'>>();
+    .first<
+      WatchGalleryRow &
+        Pick<WatchlistRow, 'org_id' | 'target_type' | 'ruleset_id' | 'ephemeral_ruleset_id'> & { org_name: string | null }
+    >();
   if (!row || row.target_type !== 'ruleset') return null;
   const target = await findTarget(c, row);
   if (!target.available) return null;
   return publicGallery(
     { id: row.public_id, settings: settingsOf(row), updatedAt: row.updated_at },
+    row.org_id === null ? null : { name: row.org_name! },
     target,
     await listSheets(db, row.watchlist_id),
   );
@@ -311,8 +399,8 @@ type NextSheet = PublicSheetSource & {
 async function prepareSheets(
   c: ServiceContext,
   list: WatchlistRow,
-  sheets: GalleryContent['sheets'],
-): Promise<{ target: AvailableTarget; next: NextSheet[] }> {
+  content: GalleryContent,
+): Promise<{ target: AvailableTarget; publisher: Publisher; next: NextSheet[] }> {
   if (list.target_type !== 'ruleset') {
     throw new ApiError(409, 'gallery_unsupported', 'Builds for a temporary event cannot be published');
   }
@@ -322,10 +410,12 @@ async function prepareSheets(
   }
   const db = c.env.DB;
   const now = c.var.deps.now();
+  const publisher = await findPublisher(db, list);
+  requireAllowed(content, publisher);
   const builds = new Map((await listBuilds(db, list.id)).map((row) => [row.id, row]));
   const published = new Map((await listSheets(db, list.id)).map((row) => [row.build_id, row]));
   const next: NextSheet[] = [];
-  for (const { buildId, revision, description } of sheets) {
+  for (const { buildId, revision, description } of content.sheets) {
     const build = builds.get(buildId);
     const before = published.get(buildId);
     const source =
@@ -336,7 +426,7 @@ async function prepareSheets(
       before !== undefined &&
       before.title === source.title &&
       before.build_json === source.build_json &&
-      before.description === description;
+      restrictDescription(before.description, publisher) === description;
     const check = await checkBuild(loadout, target.ruleset);
     next.push({
       build_id: buildId,
@@ -356,19 +446,20 @@ async function prepareSheets(
       updated_at: isSame ? before.updated_at : now,
     });
   }
-  return { target, next };
+  return { target, publisher, next };
 }
 
 /** Exactly what visitors would get, without storing anything. */
 export async function previewGallery(
   c: ServiceContext,
   list: WatchlistRow,
-  { settings, sheets }: GalleryContent,
+  content: GalleryContent,
 ): Promise<{ preview: PublicGallery; hiddenSheets: number }> {
-  const { target, next } = await prepareSheets(c, list, sheets);
+  const { target, publisher, next } = await prepareSheets(c, list, content);
   const existing = await findGallery(c.env.DB, list.id);
   const preview = publicGallery(
-    { id: existing?.public_id ?? null, settings, updatedAt: c.var.deps.now() },
+    { id: existing?.public_id ?? null, settings: content.settings, updatedAt: c.var.deps.now() },
+    publisher,
     target,
     next,
   );
@@ -379,7 +470,7 @@ export async function previewGallery(
 export async function publishGallery(
   c: ServiceContext,
   list: WatchlistRow,
-  { settings, sheets, expectedRevision }: z.output<typeof publishGallerySchema>,
+  { expectedRevision, ...content }: z.output<typeof publishGallerySchema>,
   user: Pick<UserRow, 'id'>,
 ): Promise<void> {
   const db = c.env.DB;
@@ -389,11 +480,11 @@ export async function publishGallery(
     throw new ApiError(403, 'gallery_hidden', 'A moderator has hidden this gallery');
   }
   if ((existing?.revision ?? 0) !== expectedRevision) throw galleryChanged();
-  const { target, next } = await prepareSheets(c, list, sheets);
+  const { target, next } = await prepareSheets(c, list, content);
 
   const writeId = crypto.randomUUID();
   const mine = 'EXISTS (SELECT 1 FROM watch_galleries WHERE watchlist_id = ?1 AND write_id = ?2)';
-  const settingsJson = JSON.stringify(settings);
+  const settingsJson = JSON.stringify(content.settings);
   const written = next.map((sheet, position) => ({
     buildId: sheet.build_id,
     publicId: sheet.public_id,
