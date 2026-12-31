@@ -32,6 +32,7 @@ pnpm build
 
 - [Development](docs/development.md) covers the repository layout, local Cloudflare stack, CLI, and asset and catalog sync.
 - [Production deployment](docs/deployment.md) covers build checks, deployment, and Cloudflare configuration.
+- [Releasing](docs/releasing.md) ([日本語](docs/releasing.ja.md)) covers version numbers, the Release PR and npm. Changes are listed in the [changelog](CHANGELOG.md).
 - [Architecture](docs/architecture.md) and the [i18n guide](docs/i18n-guide.md) cover the system design and translations.
 - [Documentation](https://ready-by-daylight.shena47.workers.dev/docs/) covers build validation, Build Watch, Build Gallery, ruleset authoring, and publishing workflows. See also the [project reference](docs/projects.md).
 

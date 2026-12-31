@@ -2283,6 +2283,8 @@
   "footer.contact": "Contact (Discord)",
   "footer.reportBug": "Report a bug (GitHub)",
   "footer.source": "Source code",
+  "footer.releaseNotes": "Version {{version}} (release notes)",
+  "footer.build": "Build {{commit}}",
   "legal.terms": "Terms of Use",
   "legal.privacy": "Privacy Policy",
   "legal.loginNote": "By logging in, you accept the terms and the privacy policy:",

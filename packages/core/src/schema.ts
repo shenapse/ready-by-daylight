@@ -1,6 +1,7 @@
 import { ITEM_TYPES, RARITIES } from '@rbd/catalog';
 import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
+import { RULESET_SCHEMA_VERSION } from './version.js';
 import { RULE_CATEGORIES } from './types.js';
 
 // The site's Content-Security-Policy and Cloudflare Workers forbid `new Function`, which Zod would
@@ -238,7 +239,7 @@ const killerRules = z
 
 export const manifestSchema = z
   .object({
-    schema_version: z.literal(3, {
+    schema_version: z.literal(RULESET_SCHEMA_VERSION, {
       error: 'Expected 3; see docs/balancing-schema.md for the current format',
     }),
     slug: fileSlug,

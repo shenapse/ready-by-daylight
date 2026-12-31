@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { getCatalog } from '@rbd/catalog';
-import { validateBuild } from '@rbd/core';
+import { runtimeEnvironment, validateBuild } from '@rbd/core';
 import { readBuildSheetFromBlob } from '@rbd/sheet';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CheckCircle2, FileImage, Upload, Wrench } from 'lucide-react';
@@ -117,6 +117,7 @@ export function WatchBuildsTab({
       locale: gameLocale,
       balancing: rules && buildBalancingContext(rules.selection, ruleset, gameLocale, t),
       validation,
+      environment: runtimeEnvironment(),
       compliance:
         violations.length > 0
           ? {

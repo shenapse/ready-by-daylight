@@ -76,6 +76,8 @@ rbd --help
 
 This installs the `rbd` command with the MCP server and the review Studio. Run the same command again to update the tools and the game data.
 
+`rbd --version` prints the version of the tools, and `rbd version` also the build, the catalog and the ruleset format. What changed in each version is on [GitHub](https://github.com/shenapse/ready-by-daylight/releases).
+
 To use the newest state of the repository instead, clone it (this also needs [Git](https://git-scm.com/) and [pnpm](https://pnpm.io/installation)) and run `pnpm rbd <command>` in that folder wherever these docs say `rbd <command>`:
 
 ```bash
@@ -166,6 +168,8 @@ The first two expect the layout that the import creates, such as `perks/killer/<
 | `json` | The complete compiled ruleset, with the origin of every rule. It can take many megabytes and includes everything `visibility` hides |
 
 `rbd explain --json` covers one killer in detail: every entity with its `status` and the `provenance` that decided it. It exits with 1 if an `--entity` matches nothing.
+
+`rbd validate --json` and `rbd check-builds --format json` name the software that produced the result in `environment`: `version`, `commit`, `catalogVersion` and `rulesetSchemaVersion`. Keep it with the result to repeat the check later with `npx @ready-by-daylight/cli@<version>`. It says nothing about the rules, whose own version is in the result.
 
 The CLI never publishes directly. To publish, upload the exported `.zip` to a project on <a href="/workspace">Projects</a> or push to a GitHub-synced repository.
 

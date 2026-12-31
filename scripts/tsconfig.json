@@ -1,0 +1,13 @@
+{
+  // The release scripts run with `node` itself, without a build or dependencies.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["build-commit.ts", "deploy-worker.ts", "release/**/*.ts"],
+  "exclude": ["**/*.test.ts"]
+}

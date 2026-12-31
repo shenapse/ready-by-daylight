@@ -1,5 +1,5 @@
 import { getCatalog } from '@rbd/catalog';
-import { type BalancingFileMap, compileRuleset, createStarterWorkspace, diffCompiledRulesets, normalizeFileMap } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, createStarterWorkspace, diffCompiledRulesets, normalizeFileMap, RBD_VERSION } from '@rbd/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   changedPaths,
@@ -56,6 +56,11 @@ async function rpc(workspace: McpWorkspace, method: string, params: unknown, pro
 }
 
 describe('@rbd/mcp', () => {
+  it('reports the version of the project', async () => {
+    const { result } = await rpc(memoryWorkspace(createStarterWorkspace({ slug: 'memo' })), 'initialize', { protocolVersion: '2025-06-18' });
+    expect(result.serverInfo).toMatchObject({ name: 'rbd-sandbox', version: RBD_VERSION });
+  });
+
   it('edits any workspace implementation with the shared tools', async () => {
     const workspace = memoryWorkspace(createStarterWorkspace({ slug: 'memo' }));
     const { result } = await rpc(workspace, 'tools/call', {

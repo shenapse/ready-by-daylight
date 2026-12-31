@@ -6,6 +6,7 @@ import {
   type PublicRulesetProjection,
   type RulesetDiff,
   unpackBundleZip,
+  RBD_VERSION,
 } from '@rbd/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -232,6 +233,12 @@ describe('crawler exclusion', () => {
       expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(response.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     }
+  });
+
+  it('says which version answers', async () => {
+    const response = await new Client().raw('GET', '/api/version');
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({ version: RBD_VERSION, commit: null, catalogVersion: expect.any(String), rulesetSchemaVersion: 3 });
   });
 
   it('hands other paths to the static assets', async () => {

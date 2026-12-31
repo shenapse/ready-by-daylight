@@ -11,8 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import sharp from 'sharp';
+import { buildCommit } from '../../../scripts/build-commit.js';
 import { auditPackage } from './audit.js';
 import { packageDir, readBrandFiles, repoRoot } from './paths.js';
+import { readTar } from './tar.js';
 
 const keep = process.argv[2] === '--keep' ? path.resolve(process.argv[3] ?? '.') : undefined;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rbd-package-'));
@@ -22,24 +24,6 @@ const step = (text: string): void => console.log(`✓ ${text}`);
 /** npm is a script on Windows, which only a shell can start. */
 const npm = (args: string[], cwd: string): string =>
   execFileSync('npm', args, { cwd, encoding: 'utf8', shell: windows, stdio: ['ignore', 'pipe', 'inherit'] });
-
-/** Regular files of a tar archive as npm writes it. Anything else, such as a link, is refused. */
-function readTar(tar: Buffer): Map<string, Uint8Array> {
-  const files = new Map<string, Uint8Array>();
-  const text = (start: number, length: number): string =>
-    tar.subarray(start, start + length).toString('utf8').replace(/\0.*$/s, '');
-  for (let offset = 0; offset < tar.length && tar[offset] !== 0; ) {
-    const size = Number.parseInt(text(offset + 124, 12).trim() || '0', 8);
-    const type = text(offset + 156, 1) || '0';
-    const prefix = text(offset + 345, 155);
-    const name = `${prefix ? `${prefix}/` : ''}${text(offset, 100)}`;
-    assert.equal(type, '0', `${name} is not a regular file`);
-    assert.match(name, /^package\//);
-    files.set(name.slice('package/'.length), new Uint8Array(tar.subarray(offset + 512, offset + 512 + size)));
-    offset += 512 + Math.ceil(size / 512) * 512;
-  }
-  return files;
-}
 
 async function until<T>(what: string, attempt: () => T | undefined): Promise<T> {
   for (let i = 0; i < 200; i += 1) {
@@ -94,6 +78,11 @@ async function main(): Promise<void> {
 
   const { version } = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8')) as { version: string };
   assert.equal(ok('--version').trim(), version);
+  // What the package says about itself must be what it was built from.
+  const environment = JSON.parse(ok('version', '--json')) as { version: string; commit: string | null };
+  assert.equal(environment.version, version);
+  assert.equal(environment.commit, buildCommit(repoRoot) || null);
+  assert.equal((JSON.parse(Buffer.from(files.get('package.json')!).toString('utf8')) as { version: string }).version, version);
   assert.match(ok('--help'), /rbd assets import/);
   ok('init', 'league', '--slug', 'league');
   assert.match(ok('validate', 'league'), /^0 errors/m);
@@ -112,6 +101,7 @@ async function main(): Promise<void> {
   const stdio = rbd(['mcp', 'league'], requests.map((request) => `${JSON.stringify(request)}\n`).join(''));
   const replies = stdio.stdout.trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(replies[0].result.serverInfo.name, 'rbd-sandbox');
+  assert.equal(replies[0].result.serverInfo.version, version);
   assert(replies[1].result.tools.length > 20);
   assert(!replies[2].result.isError);
   step(`rbd mcp: ${replies[1].result.tools.length} tools`);

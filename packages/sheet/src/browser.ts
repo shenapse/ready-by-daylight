@@ -1,5 +1,5 @@
 import type { GameCatalog } from '@rbd/catalog';
-import type { BuildLoadout, BuildValidationResult } from '@rbd/core';
+import type { BuildLoadout, BuildValidationResult, RuntimeEnvironment } from '@rbd/core';
 import {
   type BuildSheetDisplayOptions,
   type BuildSheetLayout,
@@ -37,6 +37,8 @@ export interface RenderBuildSheetOptions {
   balancing?: BuildSheetBalancingContext | null;
   validation?: BuildValidationResult | null;
   compliance?: BuildSheetComplianceSummary;
+  /** What judged the build. Leave it out when the result came from elsewhere, such as the server. */
+  environment?: RuntimeEnvironment;
   catalog?: GameCatalog;
   pixelRatio?: number;
   /** Omitted settings use `DEFAULT_SHEET_DISPLAY`. */
@@ -88,7 +90,7 @@ function deriveCompliance(
 export function createBuildSheetMetadataPayload(
   options: Pick<
     RenderBuildSheetOptions,
-    'build' | 'title' | 'locale' | 'createdAt' | 'balancing' | 'validation' | 'compliance'
+    'build' | 'title' | 'locale' | 'createdAt' | 'balancing' | 'validation' | 'compliance' | 'environment'
   >,
 ): BuildSheetMetadataPayload {
   const payload: BuildSheetMetadataPayload = {
@@ -102,6 +104,7 @@ export function createBuildSheetMetadataPayload(
   if (options.title && options.title.trim().length > 0) {
     payload.title = options.title.trim();
   }
+  if (options.environment && payload.compliance.status !== 'unrestricted') payload.environment = options.environment;
   return payload;
 }
 

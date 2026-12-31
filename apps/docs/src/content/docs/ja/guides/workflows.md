@@ -76,6 +76,8 @@ rbd --help
 
 `rbd` コマンド、MCP サーバー、レビュースタジオがまとめて入ります。ツールとゲームデータを更新するには、同じコマンドをもう一度実行します。
 
+`rbd --version` はツールのバージョンだけを、`rbd version` はビルド、カタログ、ルールセット形式のバージョンも表示します。各バージョンの変更点は [GitHub](https://github.com/shenapse/ready-by-daylight/releases) で確認できます。
+
 リポジトリの最新版を使う場合は、クローンしたフォルダで実行します（[Git](https://git-scm.com/) と [pnpm](https://pnpm.io/ja/installation) も必要です）。このドキュメントで `rbd <コマンド>` と書かれている箇所は、`pnpm rbd <コマンド>` に読み替えてください。
 
 ```bash
@@ -166,6 +168,8 @@ rbd assets remove     # 取り込んだコピーを削除
 | `json` | 全ルールの適用根拠を含むコンパイル済みルールセット全体。数 MB 以上になることがあり、`visibility` で非公開にした内容もすべて含みます |
 
 `rbd explain --json` は 1 体のキラーの詳細を出力します。全項目に `status` と、判定の根拠を示す `provenance` が付きます。`--entity` に一致する項目がないと終了コード 1 になります。
+
+`rbd validate --json` と `rbd check-builds --format json` の `environment` には、検証に使ったソフトウェアの情報（`version`、`commit`、`catalogVersion`、`rulesetSchemaVersion`）が入ります。結果と一緒に保存しておけば、後から `npx @ready-by-daylight/cli@<バージョン>` で同じ検証をやり直せます。ルール自体のバージョンはこれとは別に、結果の中に入っています。
 
 CLI から直接公開することはできません。公開するには書き出した `.zip` を <a href="/workspace">プロジェクト</a> へアップロードするか、GitHub 連携リポジトリに push してください。
 
