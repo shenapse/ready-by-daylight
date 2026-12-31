@@ -63,11 +63,20 @@ For teams that keep their ruleset in Git, connect a repository through Ready by 
 
 ## 4. Local CLI & Studio (`rbd`)
 
-The local tools need no account. They are not published on npm; run them from a clone of the repository.
+The local tools need no account, and rule files stay on your computer.
 
 ### Installing the CLI
 
-You need [Git](https://git-scm.com/), [Node.js](https://nodejs.org/) 22 or later and [pnpm](https://pnpm.io/installation).
+You need [Node.js](https://nodejs.org/) 22 or later.
+
+```bash
+npm install -g @ready-by-daylight/cli
+rbd --help
+```
+
+This installs the `rbd` command with the MCP server and the review Studio. Run the same command again to update the tools and the game data.
+
+To use the newest state of the repository instead, clone it (this also needs [Git](https://git-scm.com/) and [pnpm](https://pnpm.io/installation)) and run `pnpm rbd <command>` in that folder wherever these docs say `rbd <command>`:
 
 ```bash
 git clone https://github.com/shenapse/ready-by-daylight.git
@@ -75,8 +84,6 @@ cd ready-by-daylight
 pnpm install
 pnpm rbd --help
 ```
-
-Wherever these docs say `rbd <command>`, run `pnpm rbd <command>` in that folder. Your rulesets can live anywhere: pass their path, such as `pnpm rbd validate ~/leagues/my-cup`. Relative paths start at the cloned folder. To update the tools and the game data, run `git pull` and `pnpm install` again.
 
 ### Commands
 
@@ -103,6 +110,50 @@ rbd export ./my-ruleset --format effective-csv --out rules.csv
 rbd serve ./my-ruleset --port 4321
 rbd mcp ./my-ruleset
 ```
+
+### Game icons in the local Studio
+
+The package contains no *Dead by Daylight* images and never downloads any. Without them, the Studio and its Build Sheets show emblems with an abbreviation of each name; the full names stay where they always are, beside the icon or in its tooltip. Everything else works the same.
+
+There are two ways to see the game's icons:
+
+**In the Web Editor, without setting anything up.** Run `rbd export ./my-ruleset`, open the <a href="/editor">Web Editor</a> and choose **Open .zip**. The site has the icons. The file is read in your browser and is not uploaded, and nothing is published.
+
+**In the local Studio, from your own files.** Import an icon pack you already have, as a folder or a single PNG or WebP image:
+
+```bash
+rbd assets import ./my-icons --dry-run   # what would be added, overwritten and left out
+rbd assets import ./my-icons
+rbd assets import ./iconPerks_DeadHard.png
+rbd assets status     # the folder in use, how many icons it has, and which are missing
+rbd assets remove     # deletes the imported copies
+```
+
+Files are recognized by their names. Both ways can be mixed in one pack, and upper and lower case do not matter:
+
+| Names | Examples | Folders |
+| --- | --- | --- |
+| The game's own | `iconPerks_DeadHard.png`, `iconAddon_coldDirt.png`, `iconItems_toolbox.png`, `iconFavors_petrifiedOak.png`, `K22_charSelect_portrait.png` | Any, or none |
+| Category and slug | `perks/dead_hard.png`, `killers/trapper.png`, `killers/portrait/trapper.png`, `item_addons/gauze_roll.webp`, `power_addons/plaid_flannel.png`, `offerings/petrified_oak.png` | The category |
+
+- **Nothing is guessed.** The game's internal names, such as `coldDirt` for BFFs, are looked up in a list. Files with other names, and files for which the catalog has no entry, such as powers and status effects, are reported and left out.
+- **A few names mean two things.** The game uses `iconAddon_mirrorShards`, `iconAddon_jumpRope`, `iconAddon_iridescentSeal` and `iconAddon_pocketWatch` for two add-ons each. They are only imported from the game's chapter folders, such as `ItemAddons/Yerkes`. Otherwise use the category and slug: `power_addons/the_good_guy/jump_rope.png`.
+- **Portraits also serve as Killer icons.** The game has no square Killer icons, so a portrait is used for both. An icon of your own in `killers/` takes precedence.
+- **Pictures are not edited.** PNG files become lossless WebP files and WebP files are copied.
+
+Imports add up: icons imported earlier stay unless the new pack has them too. `--replace` drops all earlier ones. If a pack has different pictures for the same icon, the import lists them and stops before it changes anything. `--format game` or `--format rbd` looks for one kind of names only, and `--json` prints the complete result.
+
+The icons are copied to your user data folder (`~/.local/share/ready-by-daylight` or `$XDG_DATA_HOME` on Linux, `~/Library/Application Support/ready-by-daylight` on macOS, `%LOCALAPPDATA%\ready-by-daylight` on Windows). Your files are not changed, and you can delete them afterwards. `remove` only deletes files that an import created. Restart `rbd serve` after an import.
+
+If you used an early version that only imported checkouts of `dbd-assets`: they still work, and are detected on their own or with `--format dbd-assets`. Icons you imported then stay. An import now adds to them, so use `--replace` for a clean start.
+
+`rbd serve` takes icons from exactly one folder, the first of these that is set:
+
+1. `--assets-dir <dir>`
+2. The environment variable `RBD_ASSETS_DIR`
+3. The imported icons
+
+The first two expect the layout that the import creates, such as `perks/killer/<slug>.webp`, not an icon pack. If such a folder does not exist or has no usable icon, `rbd serve` stops and says why. Icons that the chosen folder lacks are shown as emblems and are never taken from another folder. The Studio only serves WebP images it knows by name and does not follow links in the folder.
 
 ### Export formats
 

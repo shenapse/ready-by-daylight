@@ -17,6 +17,7 @@
     "assets:sync": "tsx packages/catalog/src/scripts/sync-assets.ts",
     "catalog:sync": "tsx packages/catalog/src/scripts/sync-data.ts",
     "deploy:production": "pnpm build:site && tsx scripts/check-deploy.ts && pnpm --filter @rbd/api exec wrangler deploy",
+    "cli:check": "pnpm --filter @ready-by-daylight/cli check:package",
     "rbd": "tsx apps/sandbox/src/cli.ts",
     "dev:web": "pnpm --filter @rbd/web dev",
     "dev:docs": "pnpm --filter @rbd/docs dev",

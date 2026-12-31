@@ -18,7 +18,7 @@ Rules live in three kinds of places. The place decides which matches a rule cove
 | Place | Covers |
 | --- | --- |
 | **General rules** | Every match |
-| **Groups and tiers** | Matches against the killers in that group |
+| **Groups** | Matches against the killers in that group |
 | **Rules by killer** | Matches against that one killer |
 
 Two principles explain almost every result:

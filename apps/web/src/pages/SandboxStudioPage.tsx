@@ -48,6 +48,10 @@ import { createSlugFilter } from '../lib/entitySearch';
 import { Loading, SELECTED_TAB } from '../components/ui';
 import { DEFAULT_RULE_CATEGORY, sortRuleSlugs } from '../lib/ruleCategories';
 
+/** In the npm package the visitor has the `rbd` command. Everywhere else it runs from a checkout. */
+const HAS_RBD_COMMAND = import.meta.env.VITE_RBD_PACKAGED === '1';
+const RBD = HAS_RBD_COMMAND ? 'rbd' : 'pnpm rbd';
+
 const TABS = ['diagnostics', 'rules', 'provenance', 'diff', 'mcp'] as const;
 type SandboxTab = (typeof TABS)[number];
 type ProvenanceCategory = RuleCategory | 'maps';
@@ -273,48 +277,47 @@ export function SandboxStudioPage(): React.JSX.Element {
   const sandboxOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4321';
 
   // Local MCP: stdio against a folder (no server needed), or HTTP while `rbd serve` runs.
-  const claudeStdioCmd = `# Run inside the ready-by-daylight checkout
-claude mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
+  const stdioNote = HAS_RBD_COMMAND ? '' : '# Run inside the ready-by-daylight checkout\n';
+  const stdioServer = HAS_RBD_COMMAND
+    ? { command: 'rbd', args: ['mcp', '/path/to/balancing'] }
+    : { command: 'npx', args: ['tsx', 'apps/sandbox/src/cli.ts', 'mcp', '/path/to/balancing'] };
+  const stdioCommand = [stdioServer.command, ...stdioServer.args].join(' ');
+  const claudeStdioCmd = `${stdioNote}claude mcp add rbd-local -- ${stdioCommand}`;
   const claudeHttpCmd = `claude mcp add --transport http rbd-sandbox ${sandboxOrigin}/mcp`;
-  const codexStdioCmd = `# Run inside the ready-by-daylight checkout
-codex mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
-  const geminiStdioCmd = `# Run inside the ready-by-daylight checkout
-agy mcp add rbd-local -- npx tsx apps/sandbox/src/cli.ts mcp /path/to/balancing`;
+  const codexStdioCmd = `${stdioNote}codex mcp add rbd-local -- ${stdioCommand}`;
+  const geminiStdioCmd = `${stdioNote}agy mcp add rbd-local -- ${stdioCommand}`;
   const codexHttpCmd = `codex mcp add rbd-sandbox --url ${sandboxOrigin}/mcp`;
   const geminiHttpCmd = `agy mcp add rbd-sandbox ${sandboxOrigin}/mcp`;
   const jsonConfig = JSON.stringify(
     {
       mcpServers: {
-        'rbd-local': {
-          command: 'npx',
-          args: ['tsx', 'apps/sandbox/src/cli.ts', 'mcp', '/path/to/balancing'],
-        },
+        'rbd-local': stdioServer,
       },
     },
     null,
     2,
   );
   const cliCheatSheet = `# Initialize a new multi-file YAML balancing repo
-pnpm rbd init ./my-balancing
+${RBD} init ./my-balancing
 
 # Validate YAML syntax, schema, and entity slugs
-pnpm rbd validate ./my-balancing
+${RBD} validate ./my-balancing
 
 # Inspect effective rules & file provenance for a killer
-pnpm rbd explain ./my-balancing --killer the_nurse
+${RBD} explain ./my-balancing --killer the_nurse
 
 # Structural diff between two directories
-pnpm rbd diff ./baseline ./my-balancing
+${RBD} diff ./baseline ./my-balancing
 
 # Review what publishing would newly allow or prohibit (newly allowed first)
-pnpm rbd review ./live ./my-balancing
+${RBD} review ./live ./my-balancing
 
 # Migrate a legacy Balanced by Daylight DEBUG.json preset
-pnpm rbd import-bbd ./DEBUG.json --out ./my-balancing
+${RBD} import-bbd ./DEBUG.json --out ./my-balancing
 
 # Export production .zip bundle or Discord Markdown
-pnpm rbd export ./my-balancing --format zip --out ./release.zip
-pnpm rbd export ./my-balancing --format markdown --locale ja
+${RBD} export ./my-balancing --format zip --out ./release.zip
+${RBD} export ./my-balancing --format markdown --locale ja
 
 # Publish: upload release.zip on the Organizer page, or connect the Git repository under
 # Projects → GitHub (read-only GitHub App; newly allowed content always waits for approval).`;

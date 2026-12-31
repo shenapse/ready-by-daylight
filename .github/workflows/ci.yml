@@ -30,6 +30,14 @@ jobs:
           # The dry run bundles the Worker without contacting Cloudflare.
           - name: Build
             run: pnpm build && pnpm --filter @rbd/api exec wrangler deploy --dry-run
+          # On the oldest Node.js the package supports. The planted file stands for a developer's synced
+          # game icons, which must not get into the package.
+          - name: CLI package
+            node: 22
+            run: |
+              mkdir -p apps/web/public/game-icons/perks/killer
+              printf 'RIFF\0\0\0\0WEBPplanted' > apps/web/public/game-icons/perks/killer/planted.webp
+              pnpm cli:check
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
@@ -39,7 +47,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node || 24 }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.run }}

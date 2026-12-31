@@ -1,0 +1,51 @@
+{
+  "name": "@ready-by-daylight/cli",
+  "version": "0.1.0",
+  "description": "Write, check and review Dead by Daylight tournament rules locally: the rbd command, an MCP server and the Review Studio",
+  "keywords": [
+    "dead-by-daylight",
+    "dbd",
+    "tournament",
+    "balancing",
+    "mcp"
+  ],
+  "homepage": "https://ready-by-daylight.shena47.workers.dev/docs/guides/workflows/",
+  "bugs": "https://github.com/shenapse/ready-by-daylight/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shenapse/ready-by-daylight.git",
+    "directory": "apps/cli"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "rbd": "dist/cli.mjs"
+  },
+  "files": [
+    "dist/cli.mjs",
+    "dist/studio/index.html",
+    "dist/studio/assets/*.js",
+    "dist/studio/assets/*.css",
+    "dist/studio/logo.svg",
+    "dist/studio/favicon.svg",
+    "dist/studio/favicon-32.png",
+    "dist/studio/apple-touch-icon.png",
+    "THIRD_PARTY_NOTICES.txt"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build:package": "tsx scripts/build.ts",
+    "prepack": "tsx scripts/build.ts",
+    "check:package": "tsx scripts/check-package.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --root ../.. apps/cli/"
+  },
+  "optionalDependencies": {
+    "sharp": "^0.35.5"
+  }
+}

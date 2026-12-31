@@ -40,6 +40,25 @@ pnpm rbd export ./examples/sample-league --format effective-csv --out rules.csv 
 pnpm rbd import-bbd ./legacy-preset.json --out ./migrated-league
 ```
 
+## The npm package
+
+[apps/cli](../apps/cli) is `@ready-by-daylight/cli`: the `rbd` command of `apps/sandbox` and the web app as its Studio, for `npm install -g`. It has no source of its own.
+
+```bash
+pnpm cli:check                                                        # pack, inspect, install and try it
+pnpm --filter @ready-by-daylight/cli check:package --keep /tmp/rbd    # the same, and keep the .tgz
+```
+
+The package must never contain the game's images, and is built so that synced icons in a developer's checkout cannot get in:
+
+- [build.ts](../apps/cli/scripts/build.ts) makes its own web build in `apps/cli/dist/studio`. It ignores `apps/web/public` except for the four brand marks, and neither reads nor changes `apps/web/dist`, which production uses. It also ignores `.env` files and `VITE_*` variables. It runs before every `npm pack` and `npm publish`.
+- `files` in its `package.json` lists what may be packed. To add a kind of file, change it and [audit.ts](../apps/cli/scripts/audit.ts), which checks names and contents.
+- CI plants a fake icon, packs, checks the files inside the archive, installs it and uses the command, the MCP server and the Studio.
+
+JavaScript dependencies are bundled, with their licenses in `THIRD_PARTY_NOTICES.txt`. Only `sharp`, which `rbd assets import` needs for PNG files, is installed by npm, as an optional dependency. Keep its version range equal to the one in `packages/catalog`.
+
+Nothing publishes the package automatically. To release, raise `version` in `apps/cli/package.json`, run `pnpm cli:check`, and run `npm publish` in `apps/cli`. Publish before deploying documentation that tells people to install it.
+
 ## Run the Cloudflare stack locally
 
 ```bash
@@ -61,6 +80,8 @@ pnpm assets:sync                            # downloads shenapse/dbd-assets from
 pnpm assets:sync --ref <branch-or-commit>   # a specific revision
 pnpm assets:sync --from-dir ../dbd-assets   # a local checkout instead of the download
 ```
+
+`rbd assets import <folder>` is for people who run the Studio on their own computer. It takes any icon pack that uses the game's file names or this project's slugs ([icon-packs.md](./icon-packs.md)). It writes to their user data folder and not to `apps/web/public`. `rbd serve` uses the icons of `apps/web/dist` only when no other folder is chosen.
 
 The catalog's names come from the same repository. `pnpm catalog:sync` downloads it and writes the entries the hand-written catalog lacks (killers, perks, power add-ons, maps and the chapters they came with, up to the catalog's date) to `packages/catalog/data/dbd-assets.generated.json`, with every translation the repository has, such as the Japanese names. Run it after changing the catalog's date or when the repository has new translations, and commit the result.
 
@@ -87,6 +108,7 @@ ready-by-daylight/
 │   ├── api/             # @rbd/api — Cloudflare Workers Hono API (D1, R2, Turnstile, Discord OAuth2, Remote MCP)
 │   ├── web/             # @rbd/web — React 19 + Vite + TanStack Router + Tailwind CSS v4 frontend
 │   ├── docs/            # @rbd/docs — Build and ruleset documentation (Astro Starlight), served at /docs/
+│   ├── cli/             # @ready-by-daylight/cli — npm package of the `rbd` command and the Studio, without game images
 │   └── sandbox/         # @rbd/sandbox — `rbd` CLI, local stdio MCP server, local studio server & watcher
 └── examples/
     └── sample-league/   # Reference multi-file YAML competitive balancing workspace
