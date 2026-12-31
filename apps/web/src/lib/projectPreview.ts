@@ -97,7 +97,7 @@ export const GENERAL_SECTIONS = ['basics', ...RULE_VIEWS, 'limits'] as const;
 export type GeneralSection = (typeof GENERAL_SECTIONS)[number];
 export const KILLER_SECTIONS = ['basics', ...RULE_VIEWS, 'maps', 'limits'] as const;
 export type KillerSection = (typeof KILLER_SECTIONS)[number];
-export const GROUP_SECTIONS = ['basics', ...RULE_VIEWS, 'limits', 'exceptions'] as const;
+export const GROUP_SECTIONS = ['basics', ...RULE_VIEWS, 'limits', 'exceptions', 'result'] as const;
 export type GroupSection = (typeof GROUP_SECTIONS)[number];
 export const POOL_SECTIONS: readonly PoolCategory[] = ['killers', 'perks', 'items', 'addons', 'offerings', 'maps'];
 
