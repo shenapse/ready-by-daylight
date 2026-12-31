@@ -14,6 +14,9 @@ export const SECURITY_URL = `${REPOSITORY_URL}/security/advisories/new`;
 /** Operator name shown in the terms and the privacy policy. */
 export const OPERATOR_NAME = 'shenapse';
 
+/** The hands-on introduction for people who write rules, in the documentation. */
+export const TUTORIAL_PAGE = 'guides/author-tutorial/';
+
 /**
  * Builds a URL into the static documentation site (`apps/docs`, served at `/docs/`).
  * Pass a path relative to the docs root, e.g. `''`, `'schema/overview/'`, or `'reference/diagnostics/#unknown_slug'`.

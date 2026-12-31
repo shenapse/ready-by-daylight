@@ -1,17 +1,19 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { packBundleZip } from '@rbd/core';
-import { AlertTriangle, Download, FilePenLine, GitMerge, History, Lock, Redo2, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
+import { AlertTriangle, Download, FilePenLine, GitMerge, History, Loader2, Lock, Redo2, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { useI18n } from '../../../i18n';
 import { downloadZip } from '../../../lib/download';
 import type { DraftChange } from '../../../lib/draftChanges';
+import { useReview } from '../../../lib/editorGuide';
 import { draftFiles } from '../../../lib/projectDraft';
 import type { EditBlocker } from '../../../lib/projects';
+import { useKeepFocus } from '../../../lib/useKeepFocus';
 import type { DraftController } from '../../../lib/useProjectDraft';
 import { useConfirm } from '../../ConfirmDialog';
-import { Badge, Button, Loading, Notice } from '../../ui';
+import { Badge, Button, Notice } from '../../ui';
 import { BAR_CLASS, BAR_HINT_CLASS, BAR_ROW_CLASS, BAR_STATE_CLASS, BarButton, BarNotices } from './BarParts';
 import { ChangesDialog } from './DraftChanges';
-import { DraftNotice, ReviewLink } from './DraftNotice';
+import { DraftNotice, ReviewLink, useEmptiedRemark } from './DraftNotice';
 import { RemoveButton } from './fields';
 import type { PendingInputs } from './pending';
 
@@ -46,19 +48,47 @@ export interface EditBarProps {
 export function EditBar({ controller, fileName, editing, editable, onEdit, errors = 0, onErrors, pending, changes = [] }: EditBarProps): React.JSX.Element | null {
   const { t, locale } = useI18n();
   const confirm = useConfirm();
-  const [reviewing, setReviewing] = useState(false);
-  const { draft, dirty, kept, restoredAt, dismissRestored, loadError, busy, conflict, failed, notice, dismissNotice, dismissFailed, undo, redo, discard, save, rebase, retry } = controller;
-  if (!editing && !dirty) return null;
+  const { draft, dirty, kept, restoredAt, dismissRestored, loadError, busy, conflict, failed, notice, remark, dismissNotice, dismissFailed, undo, redo, discard, save, rebase, retry } = controller;
+  // A save has its own message.
+  const review = useReview(dirty, busy === 'save');
+  useEmptiedRemark(review.emptied, remark);
+  const bar = useRef<HTMLElement>(null);
+  // Most of the buttons come and go with the edits.
+  useKeepFocus(bar);
+  // Outside Edit Mode the bar would leave along with the list, and with it the reason and the place for the focus.
+  const [seen, setSeen] = useState(0);
+  if (editing && seen !== review.emptied) setSeen(review.emptied);
+  if (!editing && !dirty && review.emptied === seen) return null;
+  const frame = {
+    ref: bar,
+    tabIndex: -1,
+    'aria-label': t('studio.edit.bar'),
+    className: `${BAR_CLASS} focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+      conflict ? 'border-rose-500/60 bg-[#1f1220]/95' : dirty ? 'border-amber-500/60 bg-[#1b1a1e]/95' : 'border-sky-500/40 bg-[#111a2b]/95'
+    }`,
+  };
+  const announcement = <DraftNotice notice={notice} onUndo={undo} onDismiss={dismissNotice} />;
+  // The same bar as below: another tab may drop the draft while the focus and the notice are here.
   if (!draft) {
-    return loadError ? (
-      <Notice tone="error">
-        <p>{loadError}</p>
-        <Button icon={RefreshCw} onClick={retry}>
-          {t('common.refresh')}
-        </Button>
-      </Notice>
-    ) : (
-      <Loading label={t('studio.edit.loading')} />
+    return (
+      <>
+        <section {...frame}>
+          {announcement}
+          {editing && loadError ? (
+            <Notice tone="error">
+              <p>{loadError}</p>
+              <Button icon={RefreshCw} onClick={retry}>
+                {t('common.refresh')}
+              </Button>
+            </Notice>
+          ) : (
+            <p className="flex items-center gap-2 p-2 text-xs text-slate-300">
+              {editing && <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />}
+              {t(editing ? 'studio.edit.loading' : 'studio.edit.clean')}
+            </p>
+          )}
+        </section>
+      </>
     );
   }
   const last = draft.steps.at(-1);
@@ -72,13 +102,8 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
   const canSave = editable && busy === null && dirty && !conflict;
   return (
     <>
-      <section
-        aria-label={t('studio.edit.bar')}
-        className={`${BAR_CLASS} ${
-          conflict ? 'border-rose-500/60 bg-[#1f1220]/95' : dirty ? 'border-amber-500/60 bg-[#1b1a1e]/95' : 'border-sky-500/40 bg-[#111a2b]/95'
-        }`}
-      >
-        <DraftNotice notice={notice} onUndo={undo} onDismiss={dismissNotice} />
+      <section {...frame}>
+        {announcement}
         <BarNotices>
           {restoredAt !== null && dirty && (
             <div role="status" className="flex items-start gap-2 text-xs text-sky-100">
@@ -132,7 +157,7 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
           <div className={BAR_STATE_CLASS}>
             <p role="status" className="font-bold text-slate-100">
               {dirty ? (
-                <ReviewLink short={t('studio.edit.unsavedShort', { count })} onClick={() => setReviewing(true)}>
+                <ReviewLink short={t('studio.edit.unsavedShort', { count })} onClick={() => review.setShown(true)}>
                   {t('studio.edit.unsaved', { count })}
                 </ReviewLink>
               ) : (
@@ -174,14 +199,14 @@ export function EditBar({ controller, fileName, editing, editable, onEdit, error
               disabled={!canSave}
               aria-haspopup="dialog"
               aria-label={`${t('studio.edit.review')}…`}
-              onClick={() => setReviewing(true)}
+              onClick={() => review.setShown(true)}
             />
           )}
         </div>
       </section>
       {/* Outside the bar, whose blur would confine the dialog to it. */}
-      {reviewing && dirty && (
-        <ChangesDialog changes={changes} omitted={pending?.labels()} errors={errors} onClose={() => setReviewing(false)} onSave={canSave ? () => void save() : undefined} />
+      {review.shown && (
+        <ChangesDialog changes={changes} omitted={pending?.labels()} errors={errors} onClose={() => review.setShown(false)} onSave={canSave ? () => void save() : undefined} />
       )}
     </>
   );

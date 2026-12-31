@@ -16,10 +16,10 @@ import {
   FileCode2,
   FilePenLine,
   FileText,
-  FlaskConical,
   GitBranch,
   Layers,
   Link2,
+  ListChecks,
   LogIn,
   type LucideIcon,
   MessageSquareText,
@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { docsUrl } from '../lib/docs';
+import { TUTORIAL_PAGE } from '../lib/site';
 import { LoginTerms } from './SiteFooter';
 
 type Accent = 'sky' | 'amber' | 'emerald';
@@ -80,6 +81,7 @@ const SCALES: readonly { key: string; icon: LucideIcon; accent: Accent }[] = [
 const REQUIREMENTS = ['discord', 'event', 'org', 'roles'] as const;
 
 const DOCS: readonly { key: string; page: string; icon: LucideIcon }[] = [
+  { key: 'tutorial', page: TUTORIAL_PAGE, icon: ListChecks },
   { key: 'workflows', page: 'guides/workflows/', icon: Layers },
   { key: 'llm', page: 'guides/llm-authoring/', icon: Bot },
   { key: 'model', page: 'concepts/mental-model/', icon: Boxes },
@@ -111,17 +113,18 @@ function DiscordButton(): React.JSX.Element {
   );
 }
 
-function SandboxLink({ className = '' }: { className?: string }): React.JSX.Element {
-  const { t } = useI18n();
+function TutorialLink(): React.JSX.Element {
+  const { t, locale } = useI18n();
   return (
-    <Link
-      to="/sandbox"
-      className={`inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:border-amber-400 hover:bg-amber-500/20 hover:text-white ${className}`}
+    // A separate static site (apps/docs), so not a router link.
+    <a
+      href={docsUrl(locale, TUTORIAL_PAGE)}
+      className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:border-amber-400 hover:bg-amber-500/20 hover:text-white"
     >
-      <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{t('organizerGuide.ctaSandbox')}</span>
+      <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{t('organizerGuide.ctaTutorial')}</span>
       <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-    </Link>
+    </a>
   );
 }
 
@@ -435,6 +438,7 @@ export function OrganizerGuide(): React.JSX.Element {
             <DiscordButton />
           </div>
           <p className="max-w-2xl text-xs leading-relaxed text-slate-400">{t('organizerGuide.ctaNote')}</p>
+          <TutorialLink />
           <LoginTerms />
         </div>
       </section>
@@ -462,7 +466,7 @@ export function OrganizerGuide(): React.JSX.Element {
             { key: 'share', icon: Link2 },
           ]}
           visual={<ReviewVisual />}
-          action={<SandboxLink />}
+          action={<TutorialLink />}
         />
         <Pillar
           name="publish"
@@ -559,7 +563,7 @@ export function OrganizerGuide(): React.JSX.Element {
           </span>
         </SectionHeading>
         <p className="mt-1.5 text-sm text-slate-400">{t('organizerGuide.docsLead')}</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {DOCS.map(({ key, page, icon: Icon }) => (
             // A separate static site (apps/docs), so not a router link.
             <a
@@ -594,7 +598,7 @@ export function OrganizerGuide(): React.JSX.Element {
             <EditorButton />
             <DiscordButton />
           </div>
-          <SandboxLink />
+          <TutorialLink />
           <LoginTerms />
         </div>
       </section>

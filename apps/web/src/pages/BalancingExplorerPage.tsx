@@ -530,7 +530,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
     sourceKey.startsWith('public:') && publicDetail ? publicDetail.org.name : undefined;
   const sandboxLabel =
     sandbox.state?.ruleset &&
-    `⚡ ${t(sandbox.mode === 'demo' ? 'crafter.balancing.demoSandbox' : 'crafter.balancing.sandbox')} — ${
+    `⚡ ${t('crafter.balancing.sandbox')} — ${
       resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug
     }`;
   const demoLabel = `✨ ${t('crafter.balancing.demo')}`;

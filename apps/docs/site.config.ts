@@ -21,6 +21,11 @@ export const LOCALES: { root: Locale } & Record<string, Locale> = {
  */
 export const SIDEBAR: SidebarGroup[] = [
   {
+    label: 'Getting Started',
+    translations: { ja: 'はじめに' },
+    items: ['guides/author-tutorial'],
+  },
+  {
     label: 'Builds',
     translations: { ja: 'ビルド' },
     items: ['concepts/build-validation', 'guides/build-watch', 'guides/build-gallery'],

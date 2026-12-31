@@ -159,6 +159,7 @@ Ready by Daylight では、パーク・アイテム・アドオン・オファ�
 
 ## 次のステップ
 
+- Web エディタで実際に試す → [はじめての大会ルール作成](/ja/guides/author-tutorial/)
 - どのファイルでどの設定を制御するか確認する → [調整項目とスコープ対応表](/ja/concepts/adjustment-matrix/)
 - YAML の書き方を始める → [ファイル構成・スラッグ・共通構文](/ja/schema/overview/)
 - 上記のエラー・警告の詳細を調べる → [エラー・警告リファレンス](/ja/reference/diagnostics/)

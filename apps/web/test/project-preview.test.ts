@@ -25,7 +25,7 @@ import { summarizeImpact } from '../src/lib/changeImpact.js';
 import type { ChangeScope } from '../src/lib/draftChanges.js';
 import { compareBuildValidity } from '../src/lib/buildCheck.js';
 import { createInitialBuild } from '../src/lib/buildState.js';
-import { DEMO_EXAMPLE, loadDemoFiles } from '../src/lib/demoSandbox.js';
+import { SAMPLE_EDIT, sampleFiles } from './sample-review.js';
 import { type EntityStyle, parseEntityStyle, setPreviewDisplay } from '../src/lib/previewDisplay.js';
 import {
   addCompareTarget,
@@ -72,7 +72,7 @@ const compile = (files: BalancingFileMap) => {
   if (!ruleset) throw new Error(JSON.stringify(diagnostics));
   return { ruleset, diagnostics };
 };
-const files = await loadDemoFiles();
+const files = sampleFiles;
 const before = compile(files.before);
 const after = compile(files.after);
 const killer = (slug: string) => ({ kind: 'killer', killerSlug: slug }) as const;
@@ -290,7 +290,7 @@ const review = reviewPublication(before.ruleset, after.ruleset, { diagnostics: a
 describe('changes since the reference', () => {
   it('are found by killer and entity', () => {
     const index = indexChanges(diff);
-    const { allowedAgainst, allowedPerk, bannedPerk } = DEMO_EXAMPLE;
+    const { allowedAgainst, allowedPerk, bannedPerk } = SAMPLE_EDIT;
     expect(changedStatus(index, allowedAgainst, 'survivor_perks', allowedPerk)).toBe('allowed');
     expect(changedStatus(index, allowedAgainst, 'survivor_perks', bannedPerk)).toBe('banned');
     expect(changedStatus(index, allowedAgainst, 'survivor_items', bannedPerk)).toBeUndefined();
@@ -310,14 +310,14 @@ describe('changes since the reference', () => {
     const withPerk = (perk: string) => {
       const next = structuredClone(build);
       next.survivor.perks[0] = perk;
-      return { ...next, againstKillerSlug: DEMO_EXAMPLE.allowedAgainst };
+      return { ...next, againstKillerSlug: SAMPLE_EDIT.allowedAgainst };
     };
     const check = (perk: string) => {
       const loadout = withPerk(perk) as Parameters<typeof validateBuild>[0];
       return compareBuildValidity(loadout, validateBuild(loadout, after.ruleset, getCatalog()).violations, before.ruleset);
     };
-    expect(check(DEMO_EXAMPLE.bannedPerk)).toMatchObject({ newlyInvalid: true, newlyValid: false, added: [{ entitySlugs: [DEMO_EXAMPLE.bannedPerk] }] });
-    expect(check(DEMO_EXAMPLE.allowedPerk)).toMatchObject({ newlyInvalid: false, newlyValid: true, added: [] });
+    expect(check(SAMPLE_EDIT.bannedPerk)).toMatchObject({ newlyInvalid: true, newlyValid: false, added: [{ entitySlugs: [SAMPLE_EDIT.bannedPerk] }] });
+    expect(check(SAMPLE_EDIT.allowedPerk)).toMatchObject({ newlyInvalid: false, newlyValid: true, added: [] });
   });
 });
 
@@ -423,7 +423,7 @@ describe('the preview page', () => {
   });
 
   it('explains a killer and an entity, with what changed', () => {
-    const { allowedAgainst, allowedPerk } = DEMO_EXAMPLE;
+    const { allowedAgainst, allowedPerk } = SAMPLE_EDIT;
     const ofKiller = page({ tab: 'killers', killer: allowedAgainst, section: 'survivor' });
     expect(ofKiller).toContain(name(allowedAgainst));
     expect(ofKiller).toContain(text('studio.killers.changed', { count: changedCount(indexChanges(diff), allowedAgainst, 'survivor_perks') }));

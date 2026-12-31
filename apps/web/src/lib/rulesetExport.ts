@@ -8,7 +8,7 @@ export type ZipSource =
 export type ZipExport = { status: 'available'; href: string } | { status: 'disabled' };
 
 /**
- * How the YAML files are offered. Null where there are none to download: the studio, local or demo, only
+ * How the YAML files are offered. Null where there are none to download: the local studio only
  * reviews, and `rbd export` creates the bundle.
  */
 export function zipExportOf(source: ZipSource | null, allowDataDownload: boolean, locale: string): ZipExport | null {

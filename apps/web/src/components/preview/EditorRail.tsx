@@ -5,14 +5,14 @@ import { usePreview } from './context';
 import { DisplaySettings } from './DisplaySettings';
 import { PlaceButton, PlaceTrail } from './PlaceNav';
 
-const RAIL_BUTTON =
+export const RAIL_BUTTON =
   'inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 text-xs font-semibold transition sm:px-3';
 
 /**
  * Where the author is and how the page is shown, the only row of the editor that stays in view above.
  * It sticks below the site's header, which has a second row on phones; `--editor-top` starts below it.
  */
-export function EditorRail(): React.JSX.Element {
+export function EditorRail({ children }: { /** Buttons of the page around the editor. */ children?: React.ReactNode }): React.JSX.Element {
   const { t } = useI18n();
   const { search } = usePreview();
   const player = search.mode === 'player';
@@ -35,6 +35,7 @@ export function EditorRail(): React.JSX.Element {
           <DisplayButton />
         </>
       )}
+      {children}
       <ModeButton />
     </div>
   );

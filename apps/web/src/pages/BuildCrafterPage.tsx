@@ -897,7 +897,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
 
   const sandboxLabel =
     sandbox.state?.ruleset &&
-    `⚡ ${t(sandbox.mode === 'demo' ? 'crafter.balancing.demoSandbox' : 'crafter.balancing.sandbox')} — ${
+    `⚡ ${t('crafter.balancing.sandbox')} — ${
       resolveLocalizedText(sandbox.state.ruleset.name, gameLocale) || sandbox.state.ruleset.slug
     }`;
   const demoLabel = `✨ ${t('crafter.balancing.demo')}`;
