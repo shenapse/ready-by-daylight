@@ -25,6 +25,23 @@ export function initialGitHubSource(
   };
 }
 
+/** Whether the chosen repository is missing from what GitHub lists now. Without any list, nobody can tell. */
+export const isSourceGone = (repositories: readonly GitHubGrantRepository[], chosen: GitHubSource | null): boolean =>
+  chosen !== null && repositories.length > 0 && !repositories.some((repo) => repositoryKey(repo) === chosen.repository);
+
+/**
+ * The source to show: the chosen one as long as GitHub lists its repository. A branch belongs to its
+ * repository, so another repository starts from its own default branch.
+ */
+export function currentGitHubSource(
+  repositories: readonly GitHubGrantRepository[],
+  chosen: GitHubSource | null,
+  linked?: Parameters<typeof initialGitHubSource>[1],
+): GitHubSource {
+  if (!chosen) return initialGitHubSource(repositories, linked);
+  return isSourceGone(repositories, chosen) ? { ...initialGitHubSource(repositories), directory: chosen.directory } : chosen;
+}
+
 /** The chosen repository, or the first one when the grant no longer lists it. */
 export const sourceRepository = (
   repositories: readonly GitHubGrantRepository[],

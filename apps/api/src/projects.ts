@@ -21,7 +21,7 @@ import {
 } from '@rbd/mcp';
 import { sha256Hex } from './crypto.js';
 import { effectiveVisibility, type OnlyIf } from './db.js';
-import { DAY_MS, requireEligible, requireOrgWriteEligible } from './eligibility.js';
+import { DAY_MS, requireEligible, requireOrgRepresentative, requireOrgWriteEligible } from './eligibility.js';
 import { loadEphemeralCompiled } from './ephemeral.js';
 import { ApiError, notFound } from './http.js';
 import {
@@ -112,6 +112,28 @@ export interface ProjectOwnerAccess {
 
 export interface ProjectAccess extends ProjectOwnerAccess {
   project: ProjectRow;
+  /**
+   * Invited to edit this one project, without owning it or belonging to its organization. `role` is then
+   * `'editor'`, in a personal project too, so that no check takes them for its owner.
+   */
+  isGuest?: boolean;
+  /** For invited editors of a personal project: its owner's account is suspended, so they only read. */
+  ownerSuspended?: boolean;
+}
+
+/** The owner of a personal project, and an organization's owner and managers. */
+export const managesProject = ({ role, isGuest }: Pick<ProjectAccess, 'role' | 'isGuest'>): boolean =>
+  !isGuest && (role === null || ORG_MANAGERS.includes(role));
+
+/** Says that the account is suspended, never why. */
+export const projectOwnerSuspended = () =>
+  new ApiError(403, 'project_owner_suspended', "The account of this project's owner is suspended, so the project is read-only");
+
+/** Refuses invited editors what is not about the project's content. */
+export function requireNoGuest({ isGuest }: Pick<ProjectAccess, 'isGuest'>): void {
+  if (isGuest) {
+    throw new ApiError(403, 'project_editor_only', 'Invited editors can only edit the files of this project');
+  }
 }
 
 export const findProject = (db: D1Database, id: string): Promise<ProjectRow | null> =>
@@ -120,22 +142,36 @@ export const findProject = (db: D1Database, id: string): Promise<ProjectRow | nu
 export const findOrgProject = (db: D1Database, orgId: string, slug: string): Promise<ProjectRow | null> =>
   db.prepare('SELECT * FROM projects WHERE org_id = ? AND slug = ?').bind(orgId, slug).first<ProjectRow>();
 
-/** What `user` may reach: their own projects and those of their organizations. `null` otherwise. */
+/** What `user` may reach: their own projects, those of their organizations and those they were invited to. `null` otherwise. */
 export async function projectAccess(
   c: ServiceContext,
   project: ProjectRow | null,
   user: UserRow,
 ): Promise<ProjectAccess | null> {
   if (!project) return null;
-  if (project.org_id === null) {
-    return project.owner_user_id === user.id ? { project, user, org: null, role: null } : null;
-  }
   const db = c.env.DB;
+  const isInvited = async () =>
+    (await db
+      .prepare('SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?')
+      .bind(project.id, user.id)
+      .first()) !== null;
+  if (project.org_id === null) {
+    if (project.owner_user_id === user.id) return { project, user, org: null, role: null };
+    if (!(await isInvited())) return null;
+    const ownerSuspended =
+      (await db
+        .prepare('SELECT 1 FROM users WHERE id = ? AND suspended_at IS NOT NULL')
+        .bind(project.owner_user_id)
+        .first()) !== null;
+    return { project, user, org: null, role: 'editor', isGuest: true, ownerSuspended };
+  }
   const [org, role] = await Promise.all([
     db.prepare('SELECT * FROM organizations WHERE id = ?').bind(project.org_id).first<OrgRow>(),
     membershipRole(db, project.org_id, user.id),
   ]);
-  return org && role ? { project, user, org, role } : null;
+  if (!org) return null;
+  if (role) return { project, user, org, role };
+  return (await isInvited()) ? { project, user, org, role: 'editor', isGuest: true } : null;
 }
 
 /** The logged-in person's access; other people's projects look like missing ones. */
@@ -151,6 +187,8 @@ export interface AuthoringOptions {
   publishes?: boolean;
   /** Uses GitHub: MFA for everyone, and in an organization the owner or a manager. */
   github?: boolean;
+  /** Only reads, such as an agent's `read` connection: possible while the project's owner is suspended. */
+  readsOnly?: boolean;
   /** Already looked up for this user in this request, for checks of many owners. */
   ownsSuspendedOrg?: boolean;
 }
@@ -185,17 +223,30 @@ export async function requireOwnerAuthoring(
 
 /**
  * The guard of every operation that uses the server to author a ruleset: `requireOwnerAuthoring`, and
- * a personal project must be active.
+ * a personal project must be active. Invited editors have their own requirements, and never publish,
+ * issue anything public or use GitHub.
  */
 export async function requireAuthoring(
   c: ServiceContext,
   access: ProjectAccess,
   options: AuthoringOptions = {},
 ): Promise<void> {
-  const { project } = access;
+  const { project, org } = access;
+  if (access.isGuest) {
+    if (options.publishes || options.github) requireNoGuest(access);
+    if (org) requireActiveOrg(org);
+    await requireEligible(c, access.user, 'project_collaborator', { ownsSuspendedOrg: options.ownsSuspendedOrg });
+    if (org) requireOrgRepresentative(org, c.var.deps.now());
+    if (access.ownerSuspended && !options.readsOnly) throw projectOwnerSuspended();
+    return requireActiveProject(c, project);
+  }
   if (project.org_id !== null) return requireOwnerAuthoring(c, access, options);
   // Whatever is done with a GitHub-managed personal project uses GitHub, publishing included.
   await requireOwnerAuthoring(c, access, { ...options, github: options.github || project.management === 'github' });
+  requireActiveProject(c, project);
+}
+
+function requireActiveProject(c: ServiceContext, project: ProjectRow): void {
   if (isInactive(project, c.var.deps.now())) {
     throw new ApiError(409, 'project_inactive', 'This project is inactive; reactivate it first');
   }
@@ -563,9 +614,34 @@ export function revokeProjectAccessStatements(
   ];
 }
 
+/** Ends what an invited editor holds for one project, so that none of it works again if they rejoin. */
+export function revokeProjectMemberStatements(
+  db: D1Database,
+  projectId: string,
+  userId: string,
+  now: number,
+  byUserId: string,
+  onlyIf: OnlyIf,
+): D1PreparedStatement[] {
+  const byMember = (sql: string) =>
+    db.prepare(`${sql} AND EXISTS (${onlyIf.sql(3)})`).bind(projectId, userId, ...onlyIf.params);
+  return [
+    byMember('DELETE FROM oauth_authorization_codes WHERE project_id = ?1 AND user_id = ?2'),
+    byMember(
+      'DELETE FROM mcp_oauth_tokens WHERE grant_id IN (SELECT id FROM mcp_tokens WHERE project_id = ?1 AND user_id = ?2)',
+    ),
+    db
+      .prepare(
+        `UPDATE mcp_tokens SET revoked_at = ?3, revoked_by_user_id = ?4
+         WHERE project_id = ?1 AND user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(5)})`,
+      )
+      .bind(projectId, userId, now, byUserId, ...onlyIf.params),
+  ];
+}
+
 /**
  * Ends what a former member holds or handed out for an organization's projects and watchlists, so that none of it
- * works again if they rejoin. That includes a seat in a single watchlist from before they became a member.
+ * works again if they rejoin. That includes a seat in a single project or watchlist from before they became a member.
  * Their personal projects and other organizations are not touched.
  */
 export function revokeMemberAccessStatements(
@@ -594,6 +670,13 @@ export function revokeMemberAccessStatements(
          WHERE ${ofOrg} AND user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(5)})`,
       )
       .bind(orgId, userId, now, byUserId, ...onlyIf.params),
+    byMember(`DELETE FROM project_members WHERE ${ofOrg} AND user_id = ?2`),
+    db
+      .prepare(
+        `UPDATE project_invites SET revoked_at = ?3
+         WHERE ${ofOrg} AND created_by_user_id = ?2 AND revoked_at IS NULL AND EXISTS (${onlyIf.sql(4)})`,
+      )
+      .bind(orgId, userId, now, ...onlyIf.params),
     db
       .prepare(
         `UPDATE watchlist_tokens SET revoked_at = ?3
@@ -623,8 +706,9 @@ export function revokeMemberAccessStatements(
  */
 export const stillAccessible = ({ project, user }: Pick<ProjectAccess, 'project' | 'user'>) => ({
   sql: `EXISTS (SELECT 1 FROM projects p WHERE p.id = ? AND p.management_epoch = ?
-          AND (p.owner_user_id = ? OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ?)))`,
-  params: [project.id, project.management_epoch, user.id, user.id] as unknown[],
+          AND (p.owner_user_id = ? OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = p.org_id AND m.user_id = ?)
+            OR EXISTS (SELECT 1 FROM project_members g WHERE g.project_id = p.id AND g.user_id = ?)))`,
+  params: [project.id, project.management_epoch, user.id, user.id, user.id] as unknown[],
 });
 
 // ---------------------------------------------------------------------------

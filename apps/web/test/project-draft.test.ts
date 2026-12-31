@@ -417,6 +417,8 @@ describe('who may edit', () => {
     expect(of({ management: 'github' })).toBe('github');
     expect(of({ inactivity: { inactive: true } })).toBe('inactive');
     expect(of({ owner: { kind: 'org', role: 'editor', suspended: true } })).toBe('suspended');
+    expect(of({ owner: { kind: 'personal', suspended: true } })).toBe('ownerSuspended');
+    expect(of({ owner: { kind: 'personal', suspended: false } })).toBeNull();
     expect(editBlocker({ ...project, inactivity: null }, auth(false))).toBe('requirements');
   });
 });

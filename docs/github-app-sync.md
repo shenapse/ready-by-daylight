@@ -36,12 +36,22 @@ While GitHub manages a project, the repository is the only way to change its fil
 
 **Create project → GitHub repository** on the Projects page creates a project that GitHub manages from the start, without an empty project first. The same people may do it as may connect a repository.
 
-1. **Authorize.** `GET /api/github/connect?new=1` (`&org=<slug>` for an organization, `&install=1` to install the App) returns to `/workspace` with a grant for new projects of exactly that owner. It works for 30 minutes and is not used up, so several projects can start from one repository or from several. The page restores the form that was open. `GET /api/github/grant` (`?org=<slug>`) returns the grant.
+1. **Authorize.** `GET /api/github/connect?new=1` (`&org=<slug>` for an organization, `&install=1` to install the App) returns to `/workspace` with a grant for new projects of exactly that owner. It works for 30 minutes and is not used up, so several projects can start from one repository or from several. The page restores the forms that were open: unsaved input is [kept in the browser](#unsaved-input). `GET /api/github/grant` (`?org=<slug>`) returns the grant.
 2. **Create.** `POST /api/projects` with `github: { installationId, repositoryId, branch, directory }` reads and checks the branch head, then creates the project, its first version and the link in one transaction.
 
 There is no separate confirmation, because no files are replaced. If the repository version has errors or cannot be read, nothing is created (`422` with the diagnostics, or `502`). A taken slug, a full limit and a missing grant are refused before GitHub is asked. If the access ends or the slug is taken while the repository is read, the answer is `409`.
 
 The link starts with sync mode `push` and publish mode `manual`, which can be changed afterwards with a grant for the project. A push that arrives before the project exists is found by the next hourly check.
+
+### Unsaved input
+
+Authorizing leaves the site and may come back in another tab; installing the App may not come back at all. The project forms therefore keep unsaved input in the browser (`localStorage`, `apps/web/src/lib/formDraft.ts`), separately for each account and each owner or project, for 24 hours after the last change:
+
+- **New project:** name, slug, starting point, published base, repository, branch and folder. A chosen ZIP file is not kept.
+- **Project settings:** a new name, and the destination of a copy.
+- **GitHub tab:** the source to connect or change to, and the sync and publish modes.
+
+Restored input is marked and can be discarded. Saving, cancelling and deleting the project remove it. What GitHub and the server say is never kept: grants, repository lists, checked versions and confirmations are always read or asked for again. Input for a link that has changed since is dropped, and a repository that is no longer listed is replaced with a warning.
 
 ### Changes without effect
 

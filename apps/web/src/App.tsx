@@ -48,6 +48,7 @@ import { EditorPage } from './pages/EditorPage';
 import { OrganizerPage } from './pages/OrganizerPage';
 import { GalleryPage, GalleryUnavailable } from './pages/GalleryPage';
 import { OAuthConsentPage } from './pages/OAuthConsentPage';
+import { ProjectInvitePage } from './pages/ProjectInvitePage';
 import { ProjectPage } from './pages/ProjectPage';
 import { ProjectPreviewPage } from './pages/ProjectPreviewPage';
 import { WatchInvitePage } from './pages/WatchInvitePage';
@@ -534,6 +535,12 @@ const projectRoute = createRoute({
   component: ProjectPage,
 });
 
+const projectInviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/invite/$token',
+  component: ProjectInvitePage,
+});
+
 const projectPreviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/workspace/$projectId/preview',
@@ -620,6 +627,7 @@ const routeTree = rootRoute.addChildren([
   organizerRoute,
   workspaceRoute,
   projectRoute,
+  projectInviteRoute,
   projectPreviewRoute,
   sharedPreviewRoute,
   galleryRoute,

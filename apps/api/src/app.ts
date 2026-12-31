@@ -12,6 +12,7 @@ import { githubProjectRoutes, githubRoutes } from './routes/github.js';
 import { mcpProjectRoutes, mcpRoutes } from './routes/mcp.js';
 import { oauthRoutes, wellKnownRoutes } from './routes/oauth.js';
 import { organizerRoutes } from './routes/organizer.js';
+import { projectInviteRoutes, projectMemberRoutes } from './routes/project-members.js';
 import { projectRoutes, sharedRoutes } from './routes/projects.js';
 import { publicRoutes } from './routes/public.js';
 import { watchRoutes } from './routes/watch.js';
@@ -95,6 +96,8 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.route('/api/projects', projectRoutes);
   app.route('/api/projects', githubProjectRoutes);
   app.route('/api/projects', mcpProjectRoutes);
+  app.route('/api/projects', projectMemberRoutes);
+  app.route('/api/project-invites', projectInviteRoutes);
   app.route('/api/shared', sharedRoutes);
   app.route('/api/mcp', mcpRoutes);
   app.route('/api/oauth', oauthRoutes);

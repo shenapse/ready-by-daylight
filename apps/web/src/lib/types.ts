@@ -104,6 +104,8 @@ export interface EligibilitySummary {
   orgManager: Eligibility;
   orgCollaborator: Eligibility;
   orgCollaboratorPublishing: Eligibility;
+  /** Joining one project by invite, and editing its files. */
+  projectCollaborator: Eligibility;
   /** Owning a personal watchlist. */
   personalWatchlist: Eligibility;
   /** Joining somebody's personal watchlist, and editing its builds. */
@@ -520,7 +522,8 @@ export type SnapshotName = 'source' | 'good' | 'previous_good' | 'baseline';
 export type CompareBase = 'previous_good' | 'baseline' | 'published';
 
 export type ProjectOwner =
-  | { kind: 'personal' }
+  /** `suspended` is told to invited editors only: the owner's account is, and the project is read-only for them. */
+  | { kind: 'personal'; suspended?: boolean }
   | { kind: 'org'; orgSlug: string; orgName: string; role: OrgRole; suspended: boolean };
 
 export interface ProjectSummary {
@@ -528,6 +531,8 @@ export interface ProjectSummary {
   slug: string;
   name: string;
   owner: ProjectOwner;
+  /** Invited to edit this one project only: `role` of an organization's project is then `editor`. */
+  isGuest: boolean;
   management: ProjectManagement;
   /** Changes with every switch of the management; sent back to prove what was seen. */
   managementEpoch: number;
@@ -578,6 +583,35 @@ export interface ProjectDetail extends ProjectSummary {
   events: ProjectEvent[];
 }
 
+export interface ProjectInvite {
+  id: string;
+  expiresAt: number;
+  maxUses: number;
+  useCount: number;
+  createdAt: number;
+}
+
+export interface ProjectMember extends WatchPerson {
+  joinedAt: number;
+}
+
+export interface ProjectMembersResponse {
+  canManage: boolean;
+  /** Invited editors that a project can have. */
+  limit: number;
+  members: ProjectMember[];
+  /** Empty for those who do not manage the project. */
+  invites: ProjectInvite[];
+}
+
+/** What an invite link shows before the person joins. */
+export interface ProjectInvitePreview {
+  project: { name: string };
+  org?: { name: string };
+  invitedBy: WatchPerson | null;
+  expiresAt: number;
+}
+
 export interface OrgBaseRuleset {
   slug: string;
   name: LocalizedText;
@@ -602,6 +636,8 @@ export interface GitHubCreation {
 export interface ProjectListResponse {
   github: { configured: boolean; canInstall: boolean };
   personal: GitHubCreation & { limit: number; maxBytes: number; projects: ProjectSummary[] };
+  /** Projects of others that the person was invited to edit. */
+  shared: ProjectSummary[];
   organizations: Array<GitHubCreation & {
     slug: string;
     name: string;
@@ -856,7 +892,7 @@ export interface OAuthRequestDetails {
   resource: string;
   maxDays: number;
   suspended: boolean;
-  projects: Array<Pick<ProjectSummary, 'id' | 'slug' | 'name' | 'management' | 'owner'>>;
+  projects: Array<Pick<ProjectSummary, 'id' | 'slug' | 'name' | 'management' | 'owner' | 'isGuest'>>;
 }
 
 export interface CreatedMcpToken {

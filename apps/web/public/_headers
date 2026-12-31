@@ -9,6 +9,14 @@
   ! Referrer-Policy
   Referrer-Policy: no-referrer
 
+# The same for the address of an invite.
+/workspace/invite/*
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+/watch/invite/*
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+
 # The address of a gallery is unlisted: other sites learn it from its publisher only.
 /gallery/*
   ! Referrer-Policy

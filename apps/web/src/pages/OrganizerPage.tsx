@@ -45,6 +45,7 @@ import {
 } from '../components/DiscordEligibilityPanel';
 import { MemberRoleControls, MethodChooser, OrgRepresentativePanel } from '../components/OrgGovernance';
 import { hotfixBansAnything, HotfixPicker, HotfixResolutionChoice } from '../components/Hotfix';
+import { LoginPrompt } from '../components/LoginPrompt';
 import { OrganizerGuide } from '../components/OrganizerGuide';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { PublicationReviewPanel, useReviewAcknowledgement } from '../components/PublicationReview';
@@ -381,8 +382,7 @@ export function OrganizerPage(): React.JSX.Element {
     }
   };
 
-  const handleAcceptInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAcceptInvite = async () => {
     if (!inviteTokenInput.trim()) return;
     setAcceptingInvite(true);
     try {
@@ -649,6 +649,11 @@ export function OrganizerPage(): React.JSX.Element {
   if (!auth.authenticated || !auth.user) {
     return (
       <div className="space-y-5">
+        {initialInvite && (
+          <Panel title={t('organizer.invites.acceptHeading')} icon={UserPlus}>
+            <LoginPrompt message={t('organizer.invites.loginFirst')} onJoin={handleAcceptInvite} />
+          </Panel>
+        )}
         <OrganizerGuide />
 
         {auth.devAuthEnabled && (
@@ -754,7 +759,10 @@ export function OrganizerPage(): React.JSX.Element {
       {/* Accept Collaborator Invite Bar (highlighted if ?invite= present) */}
       {inviteOpen && (
       <form
-        onSubmit={(e) => void handleAcceptInvite(e)}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleAcceptInvite();
+        }}
         className={`flex flex-col gap-2 rounded-2xl border p-4 sm:flex-row sm:items-center ${
           initialInvite
             ? 'border-sky-500/60 bg-sky-950/25'

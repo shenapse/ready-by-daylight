@@ -34,7 +34,8 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
-import { initialGitHubSource, sourcePayload, sourceRepository } from '../lib/githubSource';
+import { type GitHubModes, linkBase, loadModesDraft, loadSourceDraft, modesTarget, sourceTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
+import { currentGitHubSource, type GitHubSource, isSourceGone, sourcePayload, sourceRepository } from '../lib/githubSource';
 import { canContinueAutoPublish, sourceConfirmation } from '../lib/projects';
 import type {
   AutoPublishDecision,
@@ -135,17 +136,21 @@ export function ProjectGitHubPanel({
   const [status, setStatus] = useState<GitHubSyncStatus | null>(null);
   const [changingSource, setChangingSource] = useState(false);
   const managed = project.management === 'github';
+  const userId = auth.user?.id ?? '';
   const eligibility = auth.eligibility?.personalGithub;
   const blocked = project.owner.kind === 'personal' && eligibility && !eligibility.eligible ? eligibility : null;
   const allowed = canAuthor && !blocked;
 
   const load = useCallback(async () => {
     try {
-      setStatus(await getGitHubSync(project.id));
+      const next = await getGitHubSync(project.id);
+      setStatus(next);
+      // The form for another source was open, for example before an authorization.
+      if (next.link && loadSourceDraft(userId, project.id, next)) setChangingSource(true);
     } catch (err) {
       showToast(errorMessage(err, t('organizer.github.loadFailed')), 'error');
     }
-  }, [project.id, project.managementEpoch, showToast, errorMessage, t]);
+  }, [userId, project.id, project.managementEpoch, showToast, errorMessage, t]);
 
   useEffect(() => {
     void load();
@@ -178,6 +183,11 @@ export function ProjectGitHubPanel({
       { success },
     );
 
+  const closeSource = () => {
+    storeFormDraft(userId, sourceTarget(project.id), null);
+    setChangingSource(false);
+  };
+
   if (!status) return <Loading label={t('common.loading')} />;
   const { link, canManage } = status;
   const showConnect = status.configured && canManage && (!link || changingSource);
@@ -202,6 +212,7 @@ export function ProjectGitHubPanel({
           <LinkCard
             key={`${link.id}:${link.updatedAt}`}
             link={link}
+            userId={userId}
             projectId={project.id}
             canManage={canManage}
             allowed={allowed}
@@ -210,18 +221,19 @@ export function ProjectGitHubPanel({
             busy={busy}
             act={act}
             changingSource={changingSource}
-            onChangeSource={() => setChangingSource((open) => !open)}
+            onChangeSource={() => (changingSource ? closeSource() : setChangingSource(true))}
           />
         )}
       </Panel>
 
       {showConnect && (
         <ConnectSection
+          userId={userId}
           status={status}
           project={project}
           allowed={allowed}
           onConfirmed={(next) => {
-            setChangingSource(false);
+            closeSource();
             onProject(next);
           }}
           onStale={async () => {
@@ -401,12 +413,14 @@ export function AutoPublishStep({
  * automatically, a further step asks about that before anything is sent.
  */
 function ConnectSection({
+  userId,
   status,
   project,
   allowed,
   onConfirmed,
   onStale,
 }: {
+  userId: string;
   status: GitHubSyncStatus;
   project: ProjectDetail;
   allowed: boolean;
@@ -418,12 +432,22 @@ function ConnectSection({
   const { busy, run } = useAction();
   const { link, grant } = status;
   const repositories = grant?.repositories ?? [];
-  const [source, setSource] = useState(() => initialGitHubSource(repositories, link));
-  const [modes, setModes] = useState<{ syncMode: GitHubSyncMode; publishMode: GitHubPublishMode }>({
+  const [restored] = useState(() => loadSourceDraft(userId, project.id, status));
+  const [chosenSource, setSource] = useState<GitHubSource | null>(restored?.source ?? null);
+  const source = currentGitHubSource(repositories, chosenSource, link);
+  const [chosenModes, setModes] = useState<GitHubModes | null>(restored?.modes ?? null);
+  const modes: GitHubModes = chosenModes ?? {
     syncMode: link?.syncMode ?? 'push',
     // Never taken over from the current link: `AutoPublishStep` asks about that.
     publishMode: 'manual',
-  });
+  };
+  const hasInput = chosenSource !== null || chosenModes !== null;
+  // With a link, this form was opened on purpose and stays open. The checked version is read again instead.
+  useKeptInput(
+    userId,
+    sourceTarget(project.id),
+    hasInput || link ? { base: linkBase(link), source: chosenSource, modes: chosenModes } : null,
+  );
   const [askingAutoPublish, setAskingAutoPublish] = useState(false);
   const [decision, setDecision] = useState<AutoPublishDecision | null>(null);
   const [prepared, setPrepared] = useState<GitHubCandidateResponse | null>(null);
@@ -482,11 +506,28 @@ function ConnectSection({
     >
       <GitHubAccessBar access={status} allowed={allowed} connectUrl={(install) => githubConnectUrl(project.id, install)} />
 
+      {restored && hasInput && (
+        <Notice>
+          <p>{t('common.unsaved.restored')}</p>
+          <Button
+            disabled={busy !== null}
+            onClick={() => {
+              setSource(null);
+              setModes(null);
+              reset();
+            }}
+          >
+            {t('common.unsaved.discard')}
+          </Button>
+        </Notice>
+      )}
+
       {repository && (
         <form onSubmit={prepare} className="grid gap-2.5 md:grid-cols-3">
           <GitHubSourceFields
             repositories={repositories}
             source={source}
+            isGone={isSourceGone(repositories, chosenSource)}
             onChange={(next) => {
               setSource(next);
               reset();
@@ -593,6 +634,7 @@ function ConnectSection({
 
 function LinkCard({
   link,
+  userId,
   projectId,
   canManage,
   allowed,
@@ -604,6 +646,7 @@ function LinkCard({
   onChangeSource,
 }: {
   link: GitHubLink;
+  userId: string;
   projectId: string;
   canManage: boolean;
   allowed: boolean;
@@ -615,8 +658,11 @@ function LinkCard({
   onChangeSource: () => void;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const [modes, setModes] = useState({ syncMode: link.syncMode, publishMode: link.publishMode });
+  const saved: GitHubModes = { syncMode: link.syncMode, publishMode: link.publishMode };
+  // Saving needs an authorization, which leaves the site. This card also starts over with every change of the link.
+  const [modes, setModes] = useState(() => loadModesDraft(userId, projectId, { link, canAutoPublish }) ?? saved);
   const modesChanged = modes.syncMode !== link.syncMode || modes.publishMode !== link.publishMode;
+  useKeptInput(userId, modesTarget(projectId), modesChanged ? { base: linkBase(link), modes } : null);
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4 text-xs">
@@ -738,14 +784,22 @@ function LinkCard({
           <div className="space-y-2 border-t border-slate-800 pt-3">
             <ModeFields {...modes} canAutoPublish={canAutoPublish} onChange={setModes} />
             {modesChanged && (
-              <Button
-                tone="primary"
-                busy={busy === 'modes'}
-                disabled={busy !== null || !allowed || !hasGrant}
-                onClick={() => act('modes', () => updateGitHubLink(projectId, modes), t('organizer.github.saved'))}
-              >
-                {t('common.save')}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  tone="primary"
+                  busy={busy === 'modes'}
+                  disabled={busy !== null || !allowed || !hasGrant}
+                  onClick={() => act('modes', () => updateGitHubLink(projectId, modes), t('organizer.github.saved'))}
+                >
+                  {t('common.save')}
+                </Button>
+                <Button disabled={busy !== null} onClick={() => setModes(saved)}>
+                  {t('common.unsaved.discard')}
+                </Button>
+                <span role="status" className="text-xs text-amber-200">
+                  {t('workspace.visibility.unsaved')}
+                </span>
+              </div>
             )}
             {!hasGrant && allowed && (
               <p className="flex flex-wrap items-center gap-2 text-xs text-slate-400">

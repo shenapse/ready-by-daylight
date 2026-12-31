@@ -38,6 +38,7 @@ import {
 } from '../eligibility.js';
 import {
   ANY_MEMBER,
+  membershipRole,
   ORG_MANAGERS,
   requireActiveOrg,
   requireOrgRole,
@@ -572,13 +573,13 @@ const orgRoutes = new Hono<AppEnv>()
     });
   });
 
-const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
-  const user = await requireUser(c);
+/** Makes `user` a member of the invite's organization. */
+export async function acceptOrgInvite(c: AppContext, user: UserRow, token: string) {
   const db = c.env.DB;
   const now = c.var.deps.now();
   const invite = await db
     .prepare('SELECT * FROM org_invites WHERE token_hash = ?')
-    .bind(await sha256Hex(c.req.param('token')))
+    .bind(await sha256Hex(token))
     .first<InviteRow>();
   if (!invite) throw notFound('Invite');
   const org = await db
@@ -586,6 +587,10 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
     .bind(invite.org_id)
     .first<OrgRow>();
   if (!org) throw notFound('Organization');
+  const alreadyMember = () =>
+    new ApiError(409, 'already_member', 'You are already a member of this organization', { orgSlug: org.slug });
+  // Before the invite's own state: whoever joined by a link that is used up now is a member, not refused.
+  if (await membershipRole(db, org.id, user.id)) throw alreadyMember();
   requireActiveOrg(org);
   // Joining as a manager needs MFA and 90 days; as a collaborator, 7 days.
   await requireEligible(c, user, capabilityForRole(invite.role));
@@ -609,7 +614,7 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
     joined = member!.results.length > 0;
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
-    throw new ApiError(409, 'already_member', 'You are already a member of this organization');
+    throw alreadyMember();
   }
   if (!joined) {
     const reason =
@@ -625,8 +630,12 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) => {
     metadata: { inviteId: invite.id, role: invite.role },
     now,
   }).run();
-  return c.json({ org: orgJson(org), role: invite.role });
-});
+  return { org: orgJson(org), role: invite.role };
+}
+
+const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) =>
+  c.json(await acceptOrgInvite(c, await requireUser(c), c.req.param('token'))),
+);
 
 // ---------------------------------------------------------------------------
 // Rulesets

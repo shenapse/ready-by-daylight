@@ -18,7 +18,7 @@ const CAPABILITY_ORDER: Array<keyof EligibilitySummary> = [
   'orgCollaboratorPublishing',
 ];
 
-/** Shows the result of a Discord redirect (`?discord=...`) once. For every page with a `ReconfirmButton`, which returns to it. */
+/** Shows the result of a Discord redirect (`?discord=...`) once. For every page with a `ReconfirmButton`, which returns to it, and those that a login by an invite leads to. */
 export function useDiscordRedirectNotice(): void {
   const { t } = useI18n();
   const { showToast, refreshAuth } = useApp();
@@ -27,7 +27,7 @@ export function useDiscordRedirectNotice(): void {
     const url = new URL(window.location.href);
     const result = url.searchParams.get('discord');
     if (!result) return;
-    const ok = result === 'reconfirmed' || result === 'guild_verified';
+    const ok = ['reconfirmed', 'guild_verified', 'joined', 'already_joined'].includes(result);
     showToast(t(`eligibility.redirect.${result}`), ok ? 'success' : 'error');
     url.searchParams.delete('discord');
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);

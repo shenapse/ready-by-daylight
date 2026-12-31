@@ -22,9 +22,9 @@ export interface LiveSettings {
   onSaved: (ruleset: RulesetSummaryItem) => void;
 }
 
-/** The organization whose published ruleset has the settings of this project, if there is one. */
+/** The organization whose published ruleset has the settings of this project, if there is one that the person belongs to. */
 const publishedOrg = (project: ProjectDetail | null): string | null =>
-  project?.owner.kind === 'org' && project.published ? project.owner.orgSlug : null;
+  project?.owner.kind === 'org' && !project.isGuest && project.published ? project.owner.orgSlug : null;
 
 /** The live settings of the ruleset an organization's project publishes, shared by the summary and the form. */
 export function useLiveSettings(project: ProjectDetail | null): LiveSettings {

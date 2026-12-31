@@ -35,14 +35,15 @@ export function remoteMcpSetup(endpoint: string, token: string, serverName: stri
 
 /**
  * Project → Remote MCP: connects LLM agents to this one project. They edit its files (or only read
- * them while GitHub manages it) and never publish.
+ * them while GitHub manages it, or while the owner of a shared personal project is suspended) and never publish.
  */
-export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail; canAuthor: boolean }): React.JSX.Element {
+export function ProjectMcpPanel({ project, canConnect }: { project: ProjectDetail; canConnect: boolean }): React.JSX.Element {
   const { t, locale } = useI18n();
   const { showToast } = useApp();
   const errorMessage = useErrorMessage();
   const { busy, run } = useAction();
-  const readOnly = project.management === 'github';
+  const isGitHub = project.management === 'github';
+  const readOnly = isGitHub || (project.owner.kind === 'personal' && project.owner.suspended === true);
   const [tokens, setTokens] = useState<McpTokenListResponse | null>(null);
   const [chosenAccess, setAccess] = useState<McpAccess>('edit');
   const access = readOnly ? 'read' : chosenAccess;
@@ -82,7 +83,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
         </div>
       </div>
 
-      {readOnly && <Notice>{t('organizer.mcp.readOnlyNote')}</Notice>}
+      {readOnly && <Notice>{t(isGitHub ? 'organizer.mcp.readOnlyNote' : 'organizer.mcp.ownerSuspendedNote')}</Notice>}
 
       {/* OAuth: the standard way */}
       {oauthSetup && (
@@ -150,7 +151,7 @@ export function ProjectMcpPanel({ project, canAuthor }: { project: ProjectDetail
         </div>
         <button
           type="button"
-          disabled={busy !== null || !canAuthor || !name.trim()}
+          disabled={busy !== null || !canConnect || !name.trim()}
           onClick={() =>
             void run('create', async () => {
               setCreated(await createMcpToken(project.id, { access, name: name.trim(), expiresInDays }));

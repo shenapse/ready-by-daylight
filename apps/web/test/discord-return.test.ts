@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscordEligibilityPanel } from '../src/components/DiscordEligibilityPanel.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
+import { ProjectInvitePage } from '../src/pages/ProjectInvitePage.js';
 import { ProjectPage } from '../src/pages/ProjectPage.js';
 import { WatchInvitePage } from '../src/pages/WatchInvitePage.js';
 
@@ -12,7 +13,7 @@ import { WatchInvitePage } from '../src/pages/WatchInvitePage.js';
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
 vi.mock('react', async (original) => ({ ...(await original<object>()), useEffect: (run: () => void) => void run() }));
 vi.mock('../src/lib/context', () => ({ useApp }));
-vi.mock('../src/lib/api', async (original) => ({ ...(await original<object>()), getWatchInvite: () => new Promise(() => undefined) }));
+vi.mock('../src/lib/api', async (original) => ({ ...(await original<object>()), getWatchInvite: () => new Promise(() => undefined), getProjectInvite: () => new Promise(() => undefined) }));
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<object>()),
   Link: () => null,
@@ -60,6 +61,34 @@ describe('the button to re-confirm with Discord', () => {
 
   it('names no page that the API does not accept', () => {
     expect(returnTo(show(DiscordEligibilityPanel, '/unknown'))).toBeNull();
+  });
+});
+
+describe('the login on the page of an invite', () => {
+  it.each([
+    [WatchInvitePage, '/watch/invite/abc_DEF-1'],
+    [ProjectInvitePage, '/workspace/invite/abc_DEF-1'],
+  ])('says that it joins, and asks the server to', (page, address) => {
+    const html = show(page, address, { authenticated: false });
+    expect(html).toContain(formatMessage('en', 'invite.loginAndJoin'));
+    const query = /href="\/api\/auth\/discord\?([^"]*)"/.exec(html)![1]!.replaceAll('&amp;', '&');
+    expect(Object.fromEntries(new URLSearchParams(query))).toEqual({ returnTo: address, join: '1' });
+  });
+
+  it('is a plain login elsewhere', () => {
+    const html = show(ProjectPage, '/workspace/p1', { authenticated: false });
+    expect(html).toContain(formatMessage('en', 'oauth.loginDiscord'));
+    expect(html).not.toContain('join=1');
+  });
+
+  it.each([
+    [WatchInvitePage, '/watch/invite/abc_DEF-1', 'watch.invite.join'],
+    [ProjectInvitePage, '/workspace/invite/abc_DEF-1', 'workspace.invite.join'],
+  ])('asks somebody logged in to confirm', (page, address, join) => {
+    const met = new Proxy({}, { get: () => ({ eligible: true, unmet: [] }) });
+    const html = show(page, address, { eligibility: met });
+    expect(html).toContain(formatMessage('en', join));
+    expect(html).not.toContain('/api/auth/discord');
   });
 });
 
