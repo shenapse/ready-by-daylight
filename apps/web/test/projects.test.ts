@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hotfixBansAnything, toggleHotfixEntry } from '../src/components/Hotfix.js';
 import { defaultPublishTarget, publishBlocker } from '../src/components/ProjectPublishPanel.js';
-import { toLocalInput } from '../src/components/TemporaryEventCard.js';
+import { toLocalInput } from '../src/lib/rulesetSettings.js';
 import { UI_LOCALES } from '../src/i18n/index.js';
 import {
   githubConnectUrl,
-  hotfixToResolve,
   projectExportUrl,
   publishLatestRelease,
   publishProject,
@@ -144,17 +142,6 @@ describe('project helpers', () => {
   });
 });
 
-describe('hotfix overlays', () => {
-  it('adds and removes entries without leaving empty lists', () => {
-    const banned = toggleHotfixEntry({ reason: 'bug' }, 'bannedMaps', 'the_game');
-    expect(banned).toEqual({ reason: 'bug', bannedMaps: ['the_game'] });
-    expect(hotfixBansAnything(banned)).toBe(true);
-    const cleared = toggleHotfixEntry(banned, 'bannedMaps', 'the_game');
-    expect(cleared).toEqual({ reason: 'bug' });
-    expect(hotfixBansAnything(cleared)).toBe(false);
-  });
-});
-
 describe('project API client', () => {
   const respond = (status: number, body: unknown) => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(body), { status }));
@@ -166,14 +153,12 @@ describe('project API client', () => {
     const fetchMock = respond(200, { project: {} });
     await publishProject('p 1', {
       snapshotId: 's1',
-      hotfixResolution: 'keep',
       target: { kind: 'event', eventId: 'e1', expectedRevision: 4 },
     });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe('/api/projects/p%201/publish');
     expect(JSON.parse(String(init?.body))).toEqual({
       snapshotId: 's1',
-      hotfixResolution: 'keep',
       target: { kind: 'event', eventId: 'e1', expectedRevision: 4 },
     });
   });
@@ -188,13 +173,9 @@ describe('project API client', () => {
     ]);
   });
 
-  it('exposes the live hotfix that a publication has to decide about', async () => {
-    respond(409, { error: 'hotfix_override_required', message: '…', hotfix: { bannedMaps: ['the_game'] } });
-    const error = await updateEphemeralEventBundle('e1', { files: {} }).catch((e: unknown) => e);
-    expect(hotfixToResolve(error)).toEqual({ bannedMaps: ['the_game'] });
+  it('tells when an event can be updated again', async () => {
     respond(429, { error: 'update_too_soon', message: '…', nextUpdateAt: 1234 });
     const early = await updateEphemeralEventBundle('e1', { files: {} }).catch((e: unknown) => e);
-    expect(hotfixToResolve(early)).toBeNull();
     expect(early).toMatchObject({ code: 'update_too_soon', details: { nextUpdateAt: 1234 } });
   });
 

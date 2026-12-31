@@ -1,24 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" role="img" aria-labelledby="t d">
-<title id="t">Every gate must be open</title>
-<desc id="d">Two different entries pass six gates in order: catalog, pool, general, groups, killer, hotfix. One passes all of them and is allowed. The other is stopped at a single closed gate and is banned.</desc>
-<rect x="125" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="125" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="125" y="242" width="10" height="28" rx="5" fill="#718096"/>
-<text x="130" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">catalog</text>
-<rect x="223" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="223" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="223" y="242" width="10" height="28" rx="5" fill="#718096"/>
-<text x="228" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">pool</text>
-<rect x="321" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="321" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="321" y="242" width="10" height="28" rx="5" fill="#718096"/>
-<text x="326" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">general</text>
-<rect x="409" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="409" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="409" y="242" width="10" height="28" rx="5" fill="#718096"/><rect x="429" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="429" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="429" y="242" width="10" height="28" rx="5" fill="#718096"/>
-<text x="424" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">groups</text>
-<rect x="517" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="517" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="517" y="242" width="10" height="28" rx="5" fill="#718096"/><rect x="517" y="194" width="10" height="52" rx="5" fill="#718096"/>
-<text x="522" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">killer</text>
-<rect x="615" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="615" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="615" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<title id="t">Every gate must be open, and a hotfix comes after the result</title>
+<desc id="d">Two different entries meet five gates in order: catalog, pool, general, groups, killer. One passes all of them and is allowed. The other is stopped at a single closed gate and is banned. Behind the gates, both results go through a separate hotfix layer. It holds no temporary ruling for either entry, so both results stay as they are.</desc>
+<rect x="110" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="110" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="110" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<text x="115" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">catalog</text>
+<rect x="195" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="195" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="195" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<text x="200" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">pool</text>
+<rect x="280" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="280" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="280" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<text x="285" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">general</text>
+<rect x="355" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="355" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="355" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<rect x="375" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="375" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="375" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<text x="370" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">groups</text>
+<rect x="450" y="70" width="10" height="28" rx="5" fill="#718096"/><rect x="450" y="142" width="10" height="56" rx="5" fill="#718096"/><rect x="450" y="242" width="10" height="28" rx="5" fill="#718096"/>
+<rect x="450" y="194" width="10" height="52" rx="5" fill="#718096"/>
+<text x="455" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">killer</text>
+<rect x="574" y="56" width="92" height="228" rx="12" fill="#718096" fill-opacity=".07" stroke="#718096" stroke-width="2" stroke-dasharray="6 5"/>
 <text x="620" y="302" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" fill="#718096">hotfix</text>
-<path d="M62 120H676" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M668 112l9 8-9 8" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M62 120H498" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" fill="none"/>
 <rect x="35" y="111" width="18" height="18" rx="3" transform="rotate(45 44 120)" fill="#0ea5e9"/>
+<circle cx="524" cy="120" r="16" fill="#1faa59"/><path d="M516 120.5l5.5 5.5 10-11" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M550 120H674" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M666 112l9 8-9 8" stroke="#0ea5e9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <circle cx="706" cy="120" r="16" fill="#1faa59"/><path d="M698 120.5l5.5 5.5 10-11" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<path d="M62 220H466" stroke="#8b5cf6" stroke-width="3" stroke-linecap="round" fill="none"/>
+<path d="M62 220H404" stroke="#8b5cf6" stroke-width="3" stroke-linecap="round" fill="none"/>
 <rect x="35" y="211" width="18" height="18" rx="3" transform="rotate(45 44 220)" fill="#8b5cf6"/>
-<circle cx="490" cy="220" r="16" fill="#e5484d"/><path d="M484 214l12 12M496 214l-12 12" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
-<path d="M536 220H684" stroke="#718096" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round" opacity=".6" fill="none"/>
-<circle cx="706" cy="220" r="15" fill="none" stroke="#718096" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round" opacity=".6"/>
+<circle cx="428" cy="220" r="16" fill="#e5484d"/><path d="M422 214l12 12M434 214l-12 12" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+<path d="M469 220H498" stroke="#718096" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round" opacity=".6" fill="none"/>
+<circle cx="524" cy="220" r="16" fill="#e5484d"/><path d="M518 214l12 12M530 214l-12 12" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+<path d="M550 220H674" stroke="#8b5cf6" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M666 212l9 8-9 8" stroke="#8b5cf6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="706" cy="220" r="16" fill="#e5484d"/><path d="M700 214l12 12M712 214l-12 12" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
 </svg>

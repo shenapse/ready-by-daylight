@@ -791,6 +791,10 @@ describe('answers an agent can act on', () => {
     const review = reviewPublication(compileRuleset(league).ruleset!, compileRuleset(files()).ruleset!);
     expect(formatPublicationReview(review)).toMatch(/^Compared with the live version v1\.0\.0\.\n/);
     expect(formatPublicationReview(review)).toContain(acknowledgement.token);
+    const ruling = { category: 'maps', slug: 'coal_tower_1', verdict: 'banned', dormant: false } as const;
+    const told = formatPublicationReview({ ...review, hotfixRulings: [{ ...ruling, normal: 'none' }, { ...ruling, killer: 'the_newcomer', dormant: true, normal: 'matches' }] });
+    expect(told).toContain('(in force; no killer meets it now)');
+    expect(told).toContain('(dormant: the killer is not playable; the files say the same)');
   });
 
   it('edits rules beside an unknown key, which only a repair takes out', async () => {

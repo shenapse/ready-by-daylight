@@ -7,7 +7,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { decodeBase64 } from '../crypto.js';
-import { auditStatement, changeVisibility, ephemeralEventAdminJson } from '../db.js';
+import { changeVisibility, ephemeralEventAdminJson } from '../db.js';
 import {
   createEvent,
   DAY_MS,
@@ -17,20 +17,32 @@ import {
   ephemeralLimits,
   findEphemeralEvent,
   hotfixEvent,
+  loadEphemeralCompiled,
+  readCurrentEvent,
   requireWritableEvent,
   resolveEndsAt,
   updateEvent,
 } from '../ephemeral.js';
 import {
   acknowledgementSchema,
-  effectiveHotfixSchema,
   hotfixResolutionSchema,
+  refuseHotfixDiscard,
   readDumpAudience,
   readExportQuery,
 } from '../rulesets.js';
+import { eventHotfixSteps, hasOneHotfixInput, hotfixInputSchema, hotfixManagementJson, ONE_HOTFIX_INPUT, parseHotfix } from '../hotfixes.js';
 import { ApiError, notFound, readJson } from '../http.js';
 import { requireEligible } from '../eligibility.js';
 import { accountRateLimit, rateLimit, requireUser } from '../middleware.js';
+import {
+  eventSettingsVersion,
+  expectedSettings,
+  requireSameSettings,
+  requireSettingsVersion,
+  untilWritten,
+  updateColumns,
+  writeIfUnchanged,
+} from '../settings.js';
 import type { AppEnv, EphemeralRulesetRow } from '../types.js';
 import { watchTargetChanged } from '../watch.js';
 
@@ -78,17 +90,19 @@ const updateEventBundleSchema = bundleFieldsSchema
     message: 'Provide either "files" or "zipBase64"',
   });
 
-const HOTFIXES_PER_HOUR = 20;
+/** One request can hold many edits, but one that allows something takes two (409, then the acknowledgement). */
+const HOTFIXES_PER_HOUR = 60;
 
-const eventHotfixSchema = z.object({
-  /** `null` withdraws the live hotfix. */
-  hotfix: effectiveHotfixSchema.nullable(),
-  expectedRevision: z.number().int().positive().optional(),
-  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
-});
+const eventHotfixSchema = hotfixInputSchema
+  .extend({
+    expectedRevision: z.number().int().positive().optional(),
+    acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
+  })
+  .refine(hasOneHotfixInput, ONE_HOTFIX_INPUT);
 
 const settingsSchema = z
   .object({
+    ...expectedSettings,
     visibility: visibilityPatchSchema,
     allowDataDownload: z.boolean(),
     endsAt: z.number().int().positive(),
@@ -99,7 +113,7 @@ const settingsSchema = z
   .partial()
   .strict();
 
-function isRemediationOnly(input: z.infer<typeof settingsSchema>): boolean {
+function isRemediationOnly(input: Omit<z.infer<typeof settingsSchema>, 'expectedSettingsVersion'>): boolean {
   const { archived, allowDataDownload, visibility, ...rest } = input;
   return (
     Object.keys(rest).length === 0 &&
@@ -173,16 +187,32 @@ export const eventRoutes = new Hono<AppEnv>()
     }
     await accountRateLimit(c, 'event-update', user.id, 60);
     const input = await readJson(c, updateEventBundleSchema);
+    refuseHotfixDiscard(input.hotfixResolution);
     const { event: updated, diagnostics, review } = await updateEvent(c, user, event, {
       files: extractFiles(input),
       acknowledgement: input.acknowledgeNewlyAllowed,
       expectedRevision: input.expectedRevision,
-      hotfixResolution: input.hotfixResolution,
     });
     return c.json({ ok: true, event: ephemeralEventAdminJson(updated, c.var.deps.now()), diagnostics, review });
   })
 
-  /** An emergency overlay on the published files; it has its own limit and no waiting time. */
+  /** The temporary rulings in force, what they change, and their history. For the creator only. */
+  .get('/:eventId/hotfix', async (c) => {
+    const user = await requireUser(c);
+    const find = async () => {
+      const event = await findEphemeralEvent(c.env.DB, c.req.param('eventId'));
+      if (!event || event.owner_user_id !== user.id || c.var.deps.now() >= event.purge_at) throw notFound('Event');
+      return event;
+    };
+    return c.json(
+      await readCurrentEvent(find, async (event) => {
+        const [compiled, steps] = await Promise.all([loadEphemeralCompiled(c.env.STORAGE, event), eventHotfixSteps(c.env.DB, event)]);
+        return { revision: event.revision, ...hotfixManagementJson(compiled, parseHotfix(event.hotfix_json), steps) };
+      }),
+    );
+  })
+
+  /** Temporary rulings on the published files; they have their own limit and no waiting time. */
   .post('/:eventId/hotfix', async (c) => {
     const user = await requireUser(c);
     await requireEligible(c, user, 'temporary_event');
@@ -191,6 +221,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const input = await readJson(c, eventHotfixSchema);
     const { event: updated, diagnostics, review } = await hotfixEvent(c, user, event, {
       hotfix: input.hotfix,
+      change: input.change,
       acknowledgement: input.acknowledgeNewlyAllowed,
       expectedRevision: input.expectedRevision,
     });
@@ -201,87 +232,94 @@ export const eventRoutes = new Hono<AppEnv>()
     const user = await requireUser(c);
     const eventId = c.req.param('eventId');
     const now = c.var.deps.now();
+    const db = c.env.DB;
     const limits = ephemeralLimits(c.env);
+    const find = async () => {
+      const event = await findEphemeralEvent(db, eventId);
+      if (!event || event.owner_user_id !== user.id || now >= event.purge_at) throw notFound('Event');
+      if (event.moderation_status === 'hidden') {
+        throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
+      }
+      return event;
+    };
+    await find();
+    const { expectedSettingsVersion, ...input } = await readJson(c, settingsSchema);
+    // Archiving and withdrawing downloads stay available to fix problems, and build on whatever the settings
+    // are by now; anything else is a protected write.
+    const withdraws = isRemediationOnly(input);
+    if (!withdraws) await requireEligible(c, user, 'temporary_event');
+    const setsTexts = input.name !== undefined || input.description !== undefined;
 
-    const existing = await findEphemeralEvent(c.env.DB, eventId);
-    if (!existing || existing.owner_user_id !== user.id || now >= existing.purge_at) {
-      throw notFound('Event');
-    }
-    if (existing.moderation_status === 'hidden') {
-      throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
-    }
-
-    const input = await readJson(c, settingsSchema);
-    // Archiving and withdrawing downloads stay available to fix problems; anything else is a
-    // protected write.
-    if (!isRemediationOnly(input)) await requireEligible(c, user, 'temporary_event');
-    const visibility = changeVisibility(effectiveEphemeralVisibility(existing), input.visibility, input.allowDataDownload);
-
-    const nextEndsAt =
-      input.endsAt !== undefined
-        ? resolveEndsAt(now, existing.created_at, limits.maxDurationDays, { endsAt: input.endsAt })
-        : existing.ends_at;
-    const nextPurgeAt =
-      input.endsAt !== undefined ? nextEndsAt + limits.graceDays * DAY_MS : existing.purge_at;
-    const nextArchivedAt =
-      input.archived === undefined
-        ? existing.archived_at
-        : input.archived
-          ? (existing.archived_at ?? now)
-          : null;
-
-    const [result] = await c.env.DB.batch<EphemeralRulesetRow>([
-      c.env.DB.prepare(
-        `UPDATE ephemeral_rulesets
-         SET visibility_config_json = ?, allow_data_download = ?,
-             ends_at = ?, purge_at = ?, archived_at = ?,
-             name_json = ?, description_json = ?, updated_at = ?
-         WHERE id = ? AND owner_user_id = ? RETURNING *`,
-      ).bind(
-        JSON.stringify(visibility),
-        Number(visibility.allowDataDownload),
-        nextEndsAt,
-        nextPurgeAt,
-        nextArchivedAt,
-        input.name === undefined ? existing.name_json : JSON.stringify(input.name),
-        input.description === undefined
-          ? existing.description_json
-          : JSON.stringify(input.description),
-        now,
-        eventId,
-        user.id,
-      ),
-      auditStatement(c.env.DB, {
-        actorUserId: user.id,
-        action: 'ephemeral_event.settings',
-        targetType: 'ephemeral_ruleset',
-        targetId: eventId,
-        metadata: { changes: input },
-        now,
-      }),
-    ]);
+    const updated = await untilWritten(async () => {
+      const row = await find();
+      if (!withdraws) requireSameSettings(eventSettingsVersion(row), expectedSettingsVersion, { texts: setsTexts });
+      const visibility = changeVisibility(effectiveEphemeralVisibility(row), input.visibility, input.allowDataDownload);
+      if (!withdraws) requireSettingsVersion(expectedSettingsVersion);
+      const endsAt =
+        input.endsAt === undefined
+          ? undefined
+          : resolveEndsAt(now, row.created_at, limits.maxDurationDays, { endsAt: input.endsAt });
+      const values: Partial<EphemeralRulesetRow> = {
+        visibility_config_json: JSON.stringify(visibility),
+        allow_data_download: Number(visibility.allowDataDownload),
+        ...(endsAt !== undefined && { ends_at: endsAt, purge_at: endsAt + limits.graceDays * DAY_MS }),
+        ...(input.archived !== undefined && { archived_at: input.archived ? (row.archived_at ?? now) : null }),
+        // Left alone otherwise: an update published meanwhile may have changed them.
+        ...(input.name !== undefined && { name_json: JSON.stringify(input.name) }),
+        ...(input.description !== undefined && { description_json: JSON.stringify(input.description) }),
+        updated_at: now,
+      };
+      return writeIfUnchanged(
+        db,
+        'ephemeral_rulesets',
+        row,
+        [
+          'visibility_config_json',
+          'allow_data_download',
+          'ends_at',
+          'purge_at',
+          'archived_at',
+          'moderation_status',
+          ...(setsTexts ? (['name_json', 'description_json'] as const) : []),
+        ],
+        {
+          actorUserId: user.id,
+          action: 'ephemeral_event.settings',
+          targetType: 'ephemeral_ruleset',
+          targetId: eventId,
+          metadata: { changes: input },
+          now,
+        },
+        (onlyIf) => [updateColumns<EphemeralRulesetRow>(db, 'ephemeral_rulesets', eventId, values, onlyIf)],
+      );
+    });
 
     // What is visible, or whether the event has ended, may differ now.
     await watchTargetChanged(c, 'ephemeral_ruleset', eventId);
-    return c.json({ event: ephemeralEventAdminJson(result!.results[0]!, now) });
+    return c.json({ event: ephemeralEventAdminJson(updated, now) });
   })
 
   /** The creator's own export, which the export policy does not limit. */
   .get('/:eventId/dump', async (c) => {
     const user = await requireUser(c);
-    const event = await findEphemeralEvent(c.env.DB, c.req.param('eventId'));
-    if (!event || event.owner_user_id !== user.id || c.var.deps.now() >= event.purge_at) {
-      throw notFound('Event');
-    }
-    if (event.moderation_status === 'hidden') {
-      throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
-    }
-    const audience = readDumpAudience(c);
-    return exportEphemeralResponse(c, {
-      ...readExportQuery(c),
-      event,
-      filename: `event-${event.id}-rev-${event.revision}`,
-      ...(audience === 'public' && { visibility: effectiveEphemeralVisibility(event) }),
+    const find = async () => {
+      const event = await findEphemeralEvent(c.env.DB, c.req.param('eventId'));
+      if (!event || event.owner_user_id !== user.id || c.var.deps.now() >= event.purge_at) {
+        throw notFound('Event');
+      }
+      if (event.moderation_status === 'hidden') {
+        throw new ApiError(403, 'event_hidden', 'This event has been hidden by a moderator');
+      }
+      return event;
+    };
+    return readCurrentEvent(find, async (event) => {
+      const audience = readDumpAudience(c);
+      return exportEphemeralResponse(c, {
+        ...readExportQuery(c),
+        event,
+        filename: `event-${event.id}-rev-${event.revision}`,
+        ...(audience === 'public' && { visibility: effectiveEphemeralVisibility(event) }),
+      });
     });
   })
 

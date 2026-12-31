@@ -4,7 +4,7 @@ import { createApp } from '../src/app.js';
 import { findProject, projectAccess, ProjectWorkspace } from '../src/projects.js';
 import { drainPendingDeletions } from '../src/storage-gc.js';
 import type { Env, OrgRow, ServiceContext, UserRow } from '../src/types.js';
-import { createD1, createR2 } from './mocks.js';
+import { beforeStorageReads, createD1, createR2 } from './mocks.js';
 
 // Remote MCP: project-only bearer tokens and the `/api/mcp` endpoint on the Worker.
 
@@ -456,6 +456,24 @@ describe('Remote MCP endpoint', () => {
     expect((await agent(edit.token).tool('mutate_entity_rule', banDeadHard)).error.message).toMatch(/read-only/);
     await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'edit', name: 'x' }, 409);
     await owner.post(`/api/projects/${id}/mcp-tokens`, { access: 'read', name: 'x' }, 201);
+  });
+
+  it('compares with the current revision of an event that is replaced meanwhile, and edits only once', async () => {
+    const host = await login('applicant', 'host');
+    const { project } = await host.post('/api/projects', { name: 'Cup', files: bundle() }, 201);
+    const path = `/api/projects/${project.id}`;
+    const { event } = await host.post(`${path}/publish`, { snapshotId: project.source.id, target: { kind: 'new_event' } });
+    const { token } = await host.post(`${path}/mcp-tokens`, { access: 'edit', name: 'Agent' }, 201);
+    const mcp = agent(token);
+    const save = (n: number) => host.post(`/api/events/${event.id}/hotfix`, { hotfix: { globalNotesOverride: `Note ${n}` } });
+    const race = beforeStorageReads(env, save);
+    expect(await mcp.tool('diff_workspace')).toMatchObject({ isError: false });
+    race.restore();
+    // The edit is stored before the comparison: a failure there would make the agent repeat it.
+    const second = beforeStorageReads(env, (n) => save(n + 1));
+    expect(await mcp.tool('mutate_entity_rule', banDeadHard)).toMatchObject({ isError: false });
+    second.restore();
+    expect((await host.get(path)).project).toMatchObject({ revision: 2, events: [{ revision: 3 }] });
   });
 });
 

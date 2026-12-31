@@ -11,8 +11,8 @@
  *   5. `draft` runs store the files as the project's draft. By default that is all: a person reviews
  *      and publishes it. `release` runs never touch the draft.
  *   6. Organizations can choose to publish pushes or releases automatically, with the same code as a
- *      web upload. A draft run that a person asked for ("Sync now") never publishes. Anything that newly allows content or relaxes a restriction, or that would drop a
- *      live hotfix, still waits for a person.
+ *      web upload. A draft run that a person asked for ("Sync now") never publishes. Anything that newly allows content or relaxes a restriction still
+ *      waits for a person. A live hotfix stays in force on the new version and holds nothing up.
  * The hourly cron catches up on missed deliveries and restarts stuck runs.
  */
 import {
@@ -23,6 +23,7 @@ import {
   type CompiledRuleset,
   diffCompiledRulesets,
   packBundleZip,
+  type PublicationReview,
   reviewPublication,
   unpackBundleZip,
   type ValidationDiagnostic,
@@ -30,6 +31,7 @@ import {
 import type { LocalizedText } from '@rbd/catalog';
 import { decodeBase64, sha256Hex } from '../crypto.js';
 import { auditStatement, effectiveVisibility, type OnlyIf } from '../db.js';
+import { hotfixSubstance, parseHotfix } from '../hotfixes.js';
 import { ApiError } from '../http.js';
 import {
   compileProject,
@@ -52,6 +54,7 @@ import {
   publishVersion,
   versionTagSchema,
 } from '../rulesets.js';
+import { linkSettingsVersion } from '../settings.js';
 import type {
   AppDeps,
   Env,
@@ -192,6 +195,7 @@ export const linkJson = (
   syncMode: link.sync_mode,
   publishMode: link.publish_mode,
   enabled: link.enabled === 1,
+  settingsVersion: linkSettingsVersion(link),
   pausedReason: link.paused_reason,
   pausedAt: link.paused_at,
   responsibleUserId: link.responsible_user_id,
@@ -768,6 +772,7 @@ async function finishRun(
       | 'approval_reasons_json'
       | 'review_json'
       | 'diff_json'
+      | 'review_fingerprint'
       | 'staging_r2_key'
       | 'decided_by_user_id'
       | 'decided_at'
@@ -871,7 +876,56 @@ interface Evaluation {
   live: CompiledRuleset | null;
   reasons: GitHubApprovalReason[];
   review: ReturnType<typeof reviewPublication>;
+  /** Identifies what an approval would be about: see `reviewFingerprint`. */
+  fingerprint: string;
   changelogMd: LocalizedText | undefined;
+}
+
+/**
+ * Identifies what a person approves: these files under this tag, over these live files and rulings, with this
+ * review. The live version itself is not part of it, nor are the reasons of its rulings, so that editing a
+ * reason leaves a waiting approval valid. Everything else that changes needs another look.
+ */
+const reviewFingerprint = async (
+  files: BalancingFileMap,
+  versionTag: string,
+  liveRow: VersionRow | null,
+  reasons: readonly GitHubApprovalReason[],
+  review: PublicationReview,
+): Promise<string> => {
+  // "previous" names the live version. Comments in the files are covered by the hashes of the files.
+  const { previous: _, ...content } = review;
+  const withoutReasons = JSON.stringify(content, (key, value: unknown) => (key === 'reason' || key === 'causes' ? undefined : value));
+  const sourceHash = await sha256Hex(packBundleZip(files) as Uint8Array<ArrayBuffer>);
+  return sha256Hex(
+    JSON.stringify([versionTag, sourceHash, liveRow?.source_hash ?? null, hotfixSubstance(parseHotfix(liveRow?.hotfix_json)), reasons, withoutReasons]),
+  );
+};
+
+/** What a run that waits for approval records about its review. */
+const reviewColumns = (evaluation: Evaluation) => ({
+  base_version_id: evaluation.liveRow?.id ?? null,
+  approval_reasons_json: JSON.stringify(evaluation.reasons),
+  review_json: storableJson(evaluation.review),
+  diff_json: evaluation.live ? storableJson(diffCompiledRulesets(evaluation.live, evaluation.compiled)) : null,
+  review_fingerprint: evaluation.fingerprint,
+});
+
+/**
+ * Whether the run still shows the approver what the evaluation says now. A run from before fingerprints is
+ * current when nothing was published since and its review had no live hotfix: then the review assumed that
+ * the hotfix would go.
+ */
+function showsCurrentReview(run: GitHubRunRow, evaluation: Evaluation): boolean {
+  if (run.review_fingerprint !== null) return run.review_fingerprint === evaluation.fingerprint;
+  const reasons = JSON.parse(run.approval_reasons_json ?? '[]') as GitHubApprovalReason[];
+  const review = run.review_json ? (JSON.parse(run.review_json) as PublicationReview) : null;
+  return (
+    run.base_version_id === (evaluation.liveRow?.id ?? null) &&
+    !evaluation.liveRow?.hotfix_json &&
+    !reasons.includes('hotfix_conflict') &&
+    review?.acknowledgement.token === evaluation.review.acknowledgement.token
+  );
 }
 
 /** Compiles `files` for the project's ruleset and decides whether a person must approve it. */
@@ -884,21 +938,21 @@ async function evaluate(
   baseTag: string | null,
   precompiled: ReturnType<typeof compileFor>,
 ): Promise<Evaluation> {
-  const { ruleset: compiled, diagnostics } = precompiled;
+  const ruleset = await findRuleset(ctx.env.DB, org.id, project.slug);
+  const liveRow = ruleset && (await latestVersion(ctx.env.DB, ruleset));
+  // A live hotfix stays in force on the new version, so the review is about both together.
+  const hotfix = parseHotfix(liveRow?.hotfix_json);
+  const { ruleset: compiled, diagnostics } = hotfix && precompiled.ruleset ? compileFor(project.slug, files, hotfix) : precompiled;
   if (!compiled) {
     throw new SyncError('invalid_ruleset', 'The ruleset has errors', {
       diagnostics: diagnostics.filter((d) => d.severity === 'error').slice(0, 50),
     });
   }
-  const ruleset = await findRuleset(ctx.env.DB, org.id, project.slug);
-  const liveRow = ruleset && (await latestVersion(ctx.env.DB, ruleset));
   const live = liveRow ? await loadCompiled(ctx.env.STORAGE, liveRow) : null;
   const next = { ...compiled, version: versionTag };
   const review = reviewPublication(live, next, { diagnostics });
   const reasons: GitHubApprovalReason[] = [];
   if (review.acknowledgement.required) reasons.push('review_acknowledgement');
-  // Publishing from GitHub would replace a live hotfix: a person decides.
-  if (liveRow?.hotfix_json) reasons.push('hotfix_conflict');
   return {
     files,
     compiled: next,
@@ -907,6 +961,7 @@ async function evaluate(
     live,
     reasons,
     review,
+    fingerprint: await reviewFingerprint(files, versionTag, liveRow ?? null, reasons, review),
     changelogMd: changelogFor(compiled, versionTag, baseTag),
   };
 }
@@ -1216,10 +1271,7 @@ async function publishRun(
     await ctx.env.STORAGE.put(key, zip, { httpMetadata: { contentType: 'application/zip' } });
     await finishRun(ctx, run.id, 'awaiting_approval', {
       version_tag: versionTag,
-      base_version_id: evaluation.liveRow?.id ?? null,
-      approval_reasons_json: JSON.stringify(evaluation.reasons),
-      review_json: storableJson(evaluation.review),
-      diff_json: evaluation.live ? storableJson(diffCompiledRulesets(evaluation.live, evaluation.compiled)) : null,
+      ...reviewColumns(evaluation),
       staging_r2_key: key,
     });
     // Only the newest change can be approved.
@@ -1286,8 +1338,6 @@ async function publishGitHubVersion(
       ...(input.changelogMd !== undefined && { changelogMd: input.changelogMd }),
       acknowledgeNewlyAllowed: input.acknowledgement,
       expectedLiveVersionId: input.expectedLiveVersionId,
-      // Only an approval gets here with a live hotfix, after the approver confirmed that it goes.
-      ...(input.approved && { hotfixResolution: 'discard' as const }),
       guard: {
         sql: input.guard ? `${RUN_ACTIVE} AND ${input.guard.sql}` : RUN_ACTIVE,
         params: [input.run.id, ...(input.guard?.params ?? [])],
@@ -1307,7 +1357,7 @@ async function publishGitHubVersion(
   } catch (error) {
     if (!(error instanceof ApiError) || input.approved) throw error;
     // The live version changed between the check and the write: evaluate again.
-    if (['publish_conflict', 'review_acknowledgement_required', 'version_exists', 'hotfix_override_required'].includes(error.code)) {
+    if (['publish_conflict', 'review_acknowledgement_required', 'version_exists'].includes(error.code)) {
       throw new SyncError(error.code, error.message, { retryable: true, retryAfterSeconds: 30 });
     }
     throw new SyncError(error.code, error.message, {
@@ -1470,7 +1520,6 @@ export interface Decision {
   org: OrgRow;
   user: UserRow;
   acknowledgement?: string;
-  overrideHotfix?: boolean;
 }
 
 const approvalOutdated = () =>
@@ -1480,9 +1529,23 @@ const approvalOutdated = () =>
     'The repository has moved on since this change was reviewed; review its newest state instead',
   );
 
+const reviewChanged = (review: PublicationReview | null, approvalReasons: GitHubApprovalReason[]) =>
+  new ApiError(409, 'review_changed', 'The review is no longer current; review the changes again', { review, approvalReasons });
+
+/** Why a run could not be changed as it was read: someone decided about it, or it has a newer review, which is shown. */
+async function reviewedMeanwhile(ctx: ServiceContext, runId: string): Promise<ApiError> {
+  const newer = await ctx.env.DB
+    .prepare(`SELECT review_json, approval_reasons_json FROM github_sync_runs WHERE id = ? AND status = 'awaiting_approval'`)
+    .bind(runId)
+    .first<Pick<GitHubRunRow, 'review_json' | 'approval_reasons_json'>>();
+  if (!newer) return new ApiError(409, 'run_not_awaiting_approval', 'This sync is not waiting for approval');
+  return reviewChanged(parseJson<PublicationReview>(newer.review_json), parseJson<GitHubApprovalReason[]>(newer.approval_reasons_json) ?? []);
+}
+
 /**
- * Publishes a run that waits for approval, from the files staged when it was reviewed. If the live
- * version changed since, the run is re-reviewed against it and the approver must look again. If the
+ * Publishes a run that waits for approval, from the files staged when it was reviewed. If the review is
+ * another one by now, because of what was published since or of a run from before a hotfix stayed in force,
+ * the new one is stored and the approver must look again, once. Edited reasons of rulings do not count. If the
  * draft that a push run was reviewed as changed since, the approval is over.
  */
 export async function approveRun(ctx: ServiceContext, decision: Decision) {
@@ -1502,7 +1565,11 @@ export async function approveRun(ctx: ServiceContext, decision: Decision) {
     throw new ApiError(403, error.code, error.message);
   }
   const staged = await ctx.env.STORAGE.get(run.staging_r2_key);
-  if (!staged) throw new ApiError(409, 'staging_missing', 'The reviewed files are no longer available; sync again');
+  if (!staged) {
+    // Whoever decided about the run, or replaced it, since it was read also deleted its files.
+    if ((await getRun(ctx, run.id))?.status !== 'awaiting_approval') throw await reviewedMeanwhile(ctx, run.id);
+    throw new ApiError(409, 'staging_missing', 'The reviewed files are no longer available; sync again');
+  }
   const zip = new Uint8Array(await staged.arrayBuffer());
   // A push is approved as the draft it is in. A release stands for itself, whatever the draft holds.
   const draftHash = run.purpose === 'draft' ? await sha256Hex(zip) : null;
@@ -1523,45 +1590,33 @@ export async function approveRun(ctx: ServiceContext, decision: Decision) {
   const baseTag = run.release_tag ?? (compiled.version && run.version_tag.startsWith(compiled.version) ? compiled.version : null);
   const evaluation = await evaluate(ctx, org, project, files, run.version_tag, baseTag, compileResult);
 
-  if ((evaluation.liveRow?.id ?? null) !== run.base_version_id) {
-    // Someone published meanwhile: store the new review and ask again.
-    await db
+  if (!showsCurrentReview(run, evaluation)) {
+    // Store the new review and ask again, unless another approver did so since the run was read: their review
+    // may be about something newer, and nobody may be shown an older one after it.
+    const columns = Object.entries(reviewColumns(evaluation));
+    const stored = await db
       .prepare(
-        `UPDATE github_sync_runs SET base_version_id = ?1, approval_reasons_json = ?2, review_json = ?3,
-           diff_json = ?4, updated_at = ?5 WHERE id = ?6 AND status = 'awaiting_approval'`,
+        `UPDATE github_sync_runs SET updated_at = ?1${columns.map(([key], i) => `, ${key} = ?${i + 3}`).join('')}
+         WHERE id = ?2 AND status = 'awaiting_approval'
+           AND review_fingerprint IS ?${columns.length + 3} AND base_version_id IS ?${columns.length + 4} RETURNING id`,
       )
-      .bind(
-        evaluation.liveRow?.id ?? null,
-        JSON.stringify(evaluation.reasons),
-        storableJson(evaluation.review),
-        evaluation.live ? storableJson(diffCompiledRulesets(evaluation.live, evaluation.compiled)) : null,
-        ctx.var.deps.now(),
-        run.id,
-      )
-      .run();
-    throw new ApiError(409, 'review_changed', 'The live version changed; review the changes again', {
-      review: evaluation.review,
-      approvalReasons: evaluation.reasons,
-    });
-  }
-  if (evaluation.reasons.includes('hotfix_conflict') && !decision.overrideHotfix) {
-    throw new ApiError(
-      409,
-      'hotfix_override_required',
-      'A hotfix is live: confirm that this GitHub version replaces it',
-      { approvalReasons: evaluation.reasons },
-    );
+      .bind(ctx.var.deps.now(), run.id, ...columns.map(([, value]) => value), run.review_fingerprint, run.base_version_id)
+      .first();
+    if (!stored) throw await reviewedMeanwhile(ctx, run.id);
+    throw reviewChanged(evaluation.review, evaluation.reasons);
   }
 
-  // Claim the run, so that two approvals cannot both publish it.
+  // Claim the run, so that two approvals cannot both publish it, nor one publish what another found outdated.
+  // The live version may be a newer one with the same review: publishing is conditional on that one.
   const claimed = await db
     .prepare(
       `UPDATE github_sync_runs SET status = 'running', decided_by_user_id = ?1, decided_at = ?2,
-         updated_at = ?2 WHERE id = ?3 AND status = 'awaiting_approval' RETURNING id`,
+         updated_at = ?2, base_version_id = ?4, review_fingerprint = ?5
+       WHERE id = ?3 AND status = 'awaiting_approval' AND review_fingerprint IS ?6 RETURNING id`,
     )
-    .bind(user.id, ctx.var.deps.now(), run.id)
+    .bind(user.id, ctx.var.deps.now(), run.id, evaluation.liveRow?.id ?? null, evaluation.fingerprint, run.review_fingerprint)
     .first();
-  if (!claimed) throw new ApiError(409, 'run_not_awaiting_approval', 'This sync is not waiting for approval');
+  if (!claimed) throw await reviewedMeanwhile(ctx, run.id);
 
   let result: Awaited<ReturnType<typeof publishVersion>>;
   try {
@@ -1574,7 +1629,7 @@ export async function approveRun(ctx: ServiceContext, decision: Decision) {
       versionTag: run.version_tag,
       changelogMd: evaluation.changelogMd,
       actorUserId: user.id,
-      expectedLiveVersionId: run.base_version_id,
+      expectedLiveVersionId: evaluation.liveRow?.id ?? null,
       acknowledgement: decision.acknowledgement,
       repositoryFullName: link.repository_full_name,
       commitSha: run.commit_sha ?? '',
@@ -1619,7 +1674,6 @@ export async function approveRun(ctx: ServiceContext, decision: Decision) {
       commitSha: run.commit_sha,
       versionTag: result.version.versionTag,
       reasons: evaluation.reasons,
-      overrideHotfix: decision.overrideHotfix === true,
     },
     now: ctx.var.deps.now(),
   }).run();

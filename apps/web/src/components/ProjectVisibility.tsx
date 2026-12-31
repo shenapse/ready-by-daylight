@@ -4,13 +4,15 @@ import { useI18n } from '../i18n';
 import { getOrgDetails, updateRulesetSettings } from '../lib/api';
 import { useApp } from '../lib/context';
 import { unmetForSharing } from '../lib/projects';
-import { applySettingsPatch, onlyWithdraws, rebaseSettingsPatch, settingsPatch, type SettingsPatch, summarizeSettings } from '../lib/rulesetSettings';
+import { onlyWithdraws, summarizeSettings } from '../lib/rulesetSettings';
 import type { Eligibility, ProjectDetail, RulesetSummaryItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
+import { useSettingsEdit } from '../lib/useSettingsEdit';
 import { useUnsavedInput } from '../lib/useUnsavedInput';
 import { EligibilityReasons, ReconfirmButton } from './DiscordEligibilityPanel';
 import { DocsLink } from './DocsLink';
 import { PublicationSettings, RulesetModerationNotice } from './PublicationSettings';
+import { SettingsChangedNotice } from './SettingsChangedNotice';
 import { Button, Loading, Notice, Panel } from './ui';
 
 export interface LiveSettings {
@@ -136,17 +138,7 @@ function LiveSettingsForm({
   const { t } = useI18n();
   const { refreshPublicRulesets } = useApp();
   const { busy, run } = useAction();
-  // Only the changes are kept, so that they survive a reload without hiding what somebody else saved.
-  const [edit, setEdit] = useState<SettingsPatch>({});
-  const patch = rebaseSettingsPatch(ruleset, edit);
-  const shown = applySettingsPatch(ruleset, patch);
-  // Newer live settings: forget the parts of the edit that no longer change anything.
-  const [base, setBase] = useState(ruleset);
-  if (base !== ruleset) {
-    setBase(ruleset);
-    setEdit(patch);
-  }
-  const isChanged = Object.keys(patch).length > 0;
+  const { shown, patch, isChanged, seen, change, discard } = useSettingsEdit(ruleset);
   const isBlocked = unmet !== null && !onlyWithdraws(patch);
   useUnsavedInput({ label: isChanged ? t('organizer.visibility.heading') : null, parts: ['tab'] });
 
@@ -158,9 +150,12 @@ function LiveSettingsForm({
         void run(
           'save',
           async () => {
-            const { ruleset: saved } = await updateRulesetSettings(orgSlug, ruleset.slug, patch);
+            const { ruleset: saved } = await updateRulesetSettings(orgSlug, ruleset.slug, {
+              ...patch,
+              expectedSettingsVersion: ruleset.settingsVersion,
+            });
+            discard();
             onSaved(saved);
-            setEdit({});
             void refreshPublicRulesets();
           },
           // The refusal may come from a change made elsewhere: show what is live now.
@@ -177,19 +172,20 @@ function LiveSettingsForm({
       )}
       <fieldset disabled={busy !== null || suspended} className="min-w-0 disabled:opacity-60">
         <PublicationSettings
-          value={shown.visibility}
-          onChange={(visibility) => setEdit(settingsPatch(ruleset, { ...shown, visibility }))}
-          listed={shown.isListed}
-          onListedChange={(isListed) => setEdit(settingsPatch(ruleset, { ...shown, isListed }))}
+          value={shown!.visibility}
+          onChange={(visibility) => change({ visibility })}
+          listed={shown!.isListed}
+          onListedChange={(isListed) => change({ isListed })}
         />
       </fieldset>
+      <SettingsChangedNotice seen={seen} live={ruleset} shown={shown} />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" tone="primary" busy={busy !== null} disabled={!isChanged || isBlocked || stale || suspended}>
           {t('organizer.visibility.save')}
         </Button>
         {isChanged && (
           <>
-            <Button disabled={busy !== null} onClick={() => setEdit({})}>
+            <Button disabled={busy !== null} onClick={discard}>
               {t('common.unsaved.discard')}
             </Button>
             <span role="status" className="text-xs text-amber-200">

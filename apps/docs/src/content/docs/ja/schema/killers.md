@@ -98,7 +98,7 @@ killer:
 マップに関する重要事項：
 - `maps` に `whitelist` と `blacklist` の両方を書くと `conflicting_rule` エラーになります。
 - **プールが最優先：** プール外のマップをここに書いても `out_of_pool` のままで、`out_of_pool_reference` 警告が出ます。
-- ホットフィックスで `bannedMaps` に指定されたマップは、`pool.yaml` と `killers/<killer>.yaml` の両方より優先して禁止されます。
+- マップへの一時的な裁定（ホットフィックス）は、`pool.yaml` と `killers/<killer>.yaml` の両方より優先されます。
 
 ## このファイルで `except` が使えない理由
 

@@ -29,6 +29,7 @@ describe('reviewPublication', () => {
         to: 'allowed',
         killers: ['the_nurse'],
         baseline: false,
+        origin: 'files',
         causes: [
           'Exception for the_nurse on general.yaml survivor.perks.blacklist',
           'Was banned by general.yaml survivor.perks.blacklist',

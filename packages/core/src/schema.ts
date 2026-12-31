@@ -1,6 +1,7 @@
 import { ITEM_TYPES, RARITIES } from '@rbd/catalog';
 import { z } from 'zod';
 import { SAFE_SLUG } from './paths.js';
+import { RULE_CATEGORIES } from './types.js';
 
 // The site's Content-Security-Policy and Cloudflare Workers forbid `new Function`, which Zod would
 // otherwise try first; the browser reports every such attempt.
@@ -377,9 +378,49 @@ export const changelogFrontmatterSchema = z
   })
   .passthrough();
 
+/** Entities, each for every killer or for one. */
+export const MAX_HOTFIX_RULINGS = 1_000;
+/** More than the game has. Bounds the killers of one application before they are multiplied by its entities. */
+const MAX_HOTFIX_KILLERS = 200;
+
+const hotfixTarget = { category: z.enum([...RULE_CATEGORIES, 'maps']), slug, killer: slug.optional() };
+const hotfixVerdict = z.enum(['allowed', 'banned']);
+const hotfixReason = z.string().max(TEXT_LIMITS.hotfixReason);
+const hotfixList = <T extends z.ZodType>(entry: T) => z.array(entry).max(MAX_HOTFIX_RULINGS);
+
+/** An edit of the rulings in force: see `changeHotfix`. */
+export const hotfixChangeSchema = z
+  .object({
+    withdraw: hotfixList(z.object(hotfixTarget).strict()),
+    reasons: hotfixList(z.object({ ...hotfixTarget, reason: hotfixReason.nullable() }).strict()),
+    apply: hotfixList(
+      z
+        .object({
+          category: hotfixTarget.category,
+          slug,
+          verdict: hotfixVerdict,
+          killers: z.array(slug).min(1).max(MAX_HOTFIX_KILLERS).optional(),
+          reason: hotfixReason.optional(),
+          keepKillers: z.array(slug).max(MAX_HOTFIX_KILLERS).optional(),
+        })
+        .strict(),
+    ).refine((entries) => entries.reduce((sum, { killers }) => sum + (killers?.length ?? 1), 0) <= MAX_HOTFIX_RULINGS, {
+      message: `At most ${MAX_HOTFIX_RULINGS} rulings at once, counting each killer of an entry`,
+    }),
+    disableKillers: hotfixList(z.object({ killer: slug, reason: hotfixReason.optional() }).strict()),
+    restoreKillers: hotfixList(slug),
+    killerReasons: hotfixList(z.object({ killer: slug, reason: hotfixReason.nullable() }).strict()),
+    withdrawNotes: z.literal(true),
+    notesReason: hotfixReason.nullable(),
+  })
+  .partial()
+  .strict();
+
 export const hotfixOverlaySchema = z
   .object({
+    rulings: hotfixList(z.object({ ...hotfixTarget, verdict: hotfixVerdict, reason: hotfixReason.optional() }).strict()).optional(),
     disabledKillers: slugList.optional(),
+    disabledKillerReasons: z.record(slug, hotfixReason).optional(),
     bannedSurvivorPerks: slugList.optional(),
     bannedKillerPerks: slugList.optional(),
     bannedItems: slugList.optional(),
