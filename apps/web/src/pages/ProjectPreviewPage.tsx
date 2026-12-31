@@ -518,7 +518,7 @@ function PreviewHeader({
             icon={blocker ? Lock : FilePenLine}
             aria-pressed={editing !== null}
             disabled={blocker !== null}
-            title={blocker ? t(`studio.edit.blocked.${blocker}`) : undefined}
+            title={blocker ? t(blocker === 'github' ? 'studio.edit.blockedTooltip.github' : `studio.edit.blocked.${blocker}`) : undefined}
             onClick={() => go.select(editing ? { edit: undefined } : { edit: 1, snapshot: undefined })}
           >
             {t(blocker ? 'studio.edit.readOnly' : editing ? 'studio.edit.stop' : 'studio.edit.start')}

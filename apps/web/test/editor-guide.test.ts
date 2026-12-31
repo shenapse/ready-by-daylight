@@ -43,14 +43,14 @@ describe('editor guide', () => {
     expect(html.match(/aria-current="step"/g)).toHaveLength(1);
     expect(html).toContain('role="status"');
     expect(html).toContain('guides/author-tutorial/');
-    expect(html).not.toContain('Work you already had is open');
+    expect(html).not.toContain('Your earlier work is open');
   });
 
   it('says that earlier work is left alone, and when all is done', () => {
-    expect(guide(NO_PROGRESS, true)).toContain('Work you already had is open');
+    expect(guide(NO_PROGRESS, true)).toContain('Your earlier work is open');
     const html = guide(ALL);
     expect(html).not.toContain('aria-current');
-    expect(html).toContain('No login or saving was needed');
+    expect(html).toContain('All done');
   });
 
   it('tells screen readers the next step as the steps move on, but not on the first display', () => {
