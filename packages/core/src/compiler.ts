@@ -32,6 +32,7 @@ import {
   type ValidationDiagnostic,
 } from './types.js';
 import { comboKey, compareStrings, coversMatchup, groupMemberships, lookup, type Matchup, sortedRecord } from './util.js';
+import { RULESET_SCHEMA_VERSION } from './version.js';
 import { DEFAULT_VISIBILITY } from './visibility.js';
 
 export interface CompileOptions {
@@ -140,7 +141,7 @@ export class Compiler {
 
     return {
       kind: 'compiled',
-      schemaVersion: 3,
+      schemaVersion: RULESET_SCHEMA_VERSION,
       catalogVersion: catalog.version,
       slug: manifest.slug,
       name: manifest.name,

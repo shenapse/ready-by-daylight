@@ -1,4 +1,4 @@
-import { BundleError } from '@rbd/core';
+import { BundleError, runtimeEnvironment } from '@rbd/core';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
@@ -87,6 +87,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): Hono<AppEnv> {
   app.use('/api/watch/*', limitBody(MAX_WATCH_BODY_BYTES));
   app.use('/api/*', limitBody(MAX_BODY_BYTES));
   app.get('/api/health', (c) => c.json({ ok: true }));
+  app.get('/api/version', (c) => c.json(runtimeEnvironment()));
   app.route('/api/public', publicRoutes);
   app.route('/api/auth', authRoutes);
   app.route('/api/admin', adminRoutes);

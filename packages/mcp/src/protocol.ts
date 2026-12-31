@@ -1,5 +1,5 @@
 import type { LocalizedText } from '@rbd/catalog';
-import { MANIFEST_PATH, normalizeWorkspacePath, type RestrictionCheck, type ValueChange } from '@rbd/core';
+import { MANIFEST_PATH, normalizeWorkspacePath, RBD_VERSION, type RestrictionCheck, type ValueChange } from '@rbd/core';
 import { z } from 'zod/v4';
 import { parseInput, reportError, SandboxError } from './errors.js';
 import { MAX_BATCH_OPERATIONS, MUTATIONS, runMutation } from './mutations.js';
@@ -21,7 +21,7 @@ import type { McpWorkspace, WorkspaceSnapshot } from './workspace.js';
 
 /** Newest first. */
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
-export const MCP_SERVER_INFO = { name: 'rbd-sandbox', title: 'Ready by Daylight Sandbox', version: '0.1.0' };
+export const MCP_SERVER_INFO = { name: 'rbd-sandbox', title: 'Ready by Daylight Sandbox', version: RBD_VERSION };
 
 /** What differs between the local sandbox and the Remote MCP draft server. */
 export interface McpServerProfile {

@@ -57,7 +57,9 @@ The package must never contain the game's images, and is built so that synced ic
 
 JavaScript dependencies are bundled, with their licenses in `THIRD_PARTY_NOTICES.txt`. Only `sharp`, which `rbd assets import` needs for PNG files, is installed by npm, as an optional dependency. Keep its version range equal to the one in `packages/catalog`.
 
-Nothing publishes the package automatically. To release, raise `version` in `apps/cli/package.json`, run `pnpm cli:check`, and run `npm publish` in `apps/cli`. Publish before deploying documentation that tells people to install it.
+Do not change `version` by hand or run `npm publish` in `apps/cli`. The Release PR on `main` changes the version, and the merge into `production` publishes it ([releasing.md](releasing.md)). The same merge deploys the website, so do the first release of the package before announcing the documentation that tells people to install it.
+
+Add a changeset with `pnpm changeset` to every pull request whose effect users notice.
 
 ## Run the Cloudflare stack locally
 

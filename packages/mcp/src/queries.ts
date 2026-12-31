@@ -43,6 +43,8 @@ import {
   type RuleProvenance,
   type RulesetDiff,
   type RuleStatus,
+  type RuntimeEnvironment,
+  runtimeEnvironment,
   SHARED_COMBO_PATHS,
   validateBuild,
   type ValidationDiagnostic,
@@ -491,10 +493,11 @@ function groupByProvenance(entities: ExplainedEntity[]): ExplainedGroup[] {
 export function checkBuild(
   snapshot: WorkspaceSnapshot,
   { build, locale }: z.output<typeof checkBuildSchema>,
-): BuildValidationResult & { usingLastGood: boolean } {
+): BuildValidationResult & { usingLastGood: boolean; environment: RuntimeEnvironment } {
   return {
     ...validateBuild(build, effectiveRuleset(snapshot), getCatalog(), { locale }),
     usingLastGood: isUsingLastGood(snapshot),
+    environment: runtimeEnvironment(),
   };
 }
 

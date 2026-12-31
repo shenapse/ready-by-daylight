@@ -36,6 +36,7 @@ export * from './group-stack.js';
 export * from './group-effects.js';
 export * from './compare-targets.js';
 export * from './health.js';
+export * from './version.js';
 export * from './lookup.js';
 export * from './changes.js';
 export { admittingRarity, entitiesOf, entityName, entityPool, type EntityKind } from './entities.js';

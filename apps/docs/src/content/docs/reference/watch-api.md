@@ -75,3 +75,5 @@ rbd check-builds ./sheets --from-sheet
 ```
 
 Replace `league/main` with the organization and ruleset slugs. Use `--version <tag>` with `--ruleset` to pin a release. For PNGs, `--from-sheet` checks the **latest** rules referenced by each sheet, even if the Crafter would open a recorded older release. Exit codes are 0 for success, 1 for violations (unless `--no-fail-on-invalid` is set) and 2 for usage, input or fetch errors.
+
+The JSON report names what judged the builds in `environment`: the `version` and `commit` of `rbd`, the newest catalog it knows and the ruleset format it reads. Each build's `ruleset` has the version of the rules and the catalog they are locked to. The same check can be repeated later with `npx @ready-by-daylight/cli@<version>` and a pinned `--version <tag>`. `GET /api/version` returns the same fields for the website, which may be on another version.

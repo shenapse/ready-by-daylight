@@ -2184,6 +2184,8 @@
   "footer.contact": "お問い合わせ（Discord）",
   "footer.reportBug": "不具合報告（GitHub）",
   "footer.source": "ソースコード",
+  "footer.releaseNotes": "バージョン {{version}}（リリースノート）",
+  "footer.build": "ビルド {{commit}}",
   "legal.terms": "利用規約",
   "legal.privacy": "プライバシーポリシー",
   "legal.loginNote": "ログインすると、次の規約とポリシーに同意したものとみなされます:",

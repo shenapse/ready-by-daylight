@@ -21,6 +21,10 @@ The database may be unable to serve requests while a migration runs. `wrangler d
 
 ## Deploy
 
+Merging the pull request from `main` to `production` deploys the website and the API: Cloudflare Workers Builds builds every push to `production`. Its settings are in the Cloudflare dashboard. Apply the migrations before merging. The same merge starts the release of a new version, which does not deploy anything itself. See [releasing.md](releasing.md).
+
+To deploy from a checkout instead:
+
 ```bash
 pnpm run deploy:production
 ```
@@ -31,6 +35,8 @@ Set the secrets once with `pnpm --filter @rbd/api exec wrangler secret put <NAME
 
 Public reads (`GET /api/public/*`, `GET /api/shared/*`) have no human check or rate limit in the Worker. Protect these paths at the edge with Bot Fight Mode and a WAF rate limiting rule. The Worker marks public reads with `Cache-Control: public`; whether Cloudflare's edge stores them depends on the zone's cache settings. Browsers can cache these responses.
 
-GitHub Actions runs the type check, i18n check, tests, build and a deployment dry run for every pull request and push to `main`. It does not deploy.
+To deploy a released version by hand, check out its tag first, for example `git switch --detach v0.2.0`. `deploy:production` records the commit, and `GET /api/version` returns it with the version, so a deployment between two releases can be told apart. The commit ends in `-dirty` if the checkout had changes.
+
+GitHub Actions runs the type check, i18n check, tests, build and a deployment dry run for every pull request and push to `main`. It does not deploy. For a pull request to `production` it also says which version the merge would release.
 
 Update the terms and privacy policy in `apps/web/src/legal/<document>.<locale>.md` when the data the site stores changes. The contact link is in [site.ts](../apps/web/src/lib/site.ts).

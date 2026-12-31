@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { build as bundle } from 'esbuild';
 import { build as buildWeb, type Plugin } from 'vite';
+import { commitDefine } from '../../../scripts/build-commit.js';
 import { auditPackage, BRAND_FILES } from './audit.js';
 import { writeNotices } from './notices.js';
 import { packageDir, readBrandFiles, repoRoot } from './paths.js';
@@ -31,6 +32,7 @@ const { metafile } = await bundle({
   bundle: true,
   platform: 'node',
   target: 'node22',
+  define: commitDefine(repoRoot),
   format: 'esm',
   // sharp is native, and npm installs it. The others are optional accelerators of `ws`.
   external: ['sharp', 'bufferutil', 'utf-8-validate'],

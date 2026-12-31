@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { unpackBundleZip } from '@rbd/core';
+import { getCatalog } from '@rbd/catalog';
+import { RBD_VERSION, runtimeEnvironment, unpackBundleZip } from '@rbd/core';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { runCli } from '../src/cli.js';
 import {
@@ -366,7 +367,7 @@ describe('MCP', () => {
 
   it('bans a perk on disk, keeps every comment, and shows it in the diff and build check', async () => {
     const build = { mode: 'solo_survivor', againstKillerSlug: 'the_wraith', survivor: { perks: ['kindred'] } };
-    expect(await call('check_build', { build })).toMatchObject({ isValid: true, violations: [] });
+    expect(await call('check_build', { build })).toMatchObject({ isValid: true, violations: [], environment: runtimeEnvironment() });
     expect(await call('diff_workspace')).toMatchObject({ hasChanges: false });
 
     const before = await onDisk('general.yaml');
@@ -596,6 +597,7 @@ describe('HTTP server', () => {
   it('reports health and state', async () => {
     const { app } = await openApp();
     expect(await (await app.request('/api/health')).json()).toEqual({ ok: true, mode: 'sandbox' });
+    expect(await (await app.request('/api/version')).json()).toEqual(runtimeEnvironment());
     const state = async () => (await (await app.request('/api/sandbox/state')).json()) as any;
     expect(await state()).toMatchObject({
       mode: 'sandbox',
@@ -871,7 +873,20 @@ describe('rbd CLI', () => {
     expect(text.stdout).toMatch(/^general\.yaml:\d+:\d+: error: .*adrenaline/);
     const json = await rbd('validate', dir, '--json');
     expect(json.code).toBe(1);
-    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, errorCount: 1 });
+    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, errorCount: 1, environment: runtimeEnvironment() });
+  });
+
+  it('shows its version alone or with what it consists of', async () => {
+    for (const flag of ['--version', '-v']) expect(await rbd(flag)).toMatchObject({ code: 0, stdout: `${RBD_VERSION}\n` });
+    const text = await rbd('version');
+    expect(text.stdout.split('\n')[0]).toBe(`rbd ${RBD_VERSION}`);
+    expect(JSON.parse((await rbd('version', '--json')).stdout)).toEqual({
+      version: RBD_VERSION,
+      commit: null,
+      catalogVersion: getCatalog().version,
+      rulesetSchemaVersion: 3,
+    });
+    expect((await rbd('version', 'extra')).code).toBe(2);
   });
 
   it('explain shows the deciding file', async () => {

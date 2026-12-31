@@ -1,4 +1,4 @@
-import { type BalancingFileMap, createStarterWorkspace } from '@rbd/core';
+import { type BalancingFileMap, createStarterWorkspace, RBD_VERSION } from '@rbd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { findProject, projectAccess, ProjectWorkspace } from '../src/projects.js';
@@ -191,7 +191,7 @@ describe('Remote MCP endpoint', () => {
     const init = await mcp.rpc('initialize', { protocolVersion: '2025-06-18' });
     expect(init.result).toMatchObject({
       protocolVersion: '2025-06-18',
-      serverInfo: { name: 'rbd-remote' },
+      serverInfo: { name: 'rbd-remote', version: RBD_VERSION },
     });
     expect(init.result.instructions).toMatch(/draft of ruleset "main" of organization "night-league"/);
     expect(init.result.instructions).toMatch(/Publishing is intentionally not exposed/);
