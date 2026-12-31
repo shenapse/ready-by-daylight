@@ -42,6 +42,7 @@ import {
   sandboxExportMarkdownUrl,
 } from '../lib/api';
 import { defaultKillerSlug, downloadText } from '../lib/buildState';
+import { chooseSelection } from '../lib/crafterStorage';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { usePageParams } from '../lib/usePageParams';
@@ -430,6 +431,7 @@ pnpm rbd export ./my-balancing --format markdown --locale ja
                 <button
                   type="button"
                   onClick={() => {
+                    chooseSelection({ kind: 'sandbox' });
                     setCraftTarget({ kind: 'sandbox' });
                     void navigate({ to: '/', search: {} });
                   }}

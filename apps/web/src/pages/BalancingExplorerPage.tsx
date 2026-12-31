@@ -17,8 +17,10 @@ import { ExportMenu } from '../components/ExportMenu';
 import { ReportModal } from '../components/ReportModal';
 import { ContextBar } from '../components/ContextBar';
 import { resolveExplorerScope, RulesetExplorerView, useExplorerState } from '../components/RulesetExplorerView';
+import { SharedPreview } from '../components/preview/SharedPreview';
 import { RulesetPicker } from '../components/RulesetPicker';
 import { ShareLinkButton } from '../components/ShareLinkButton';
+import { Button, Notice } from '../components/ui';
 import { useI18n } from '../i18n';
 import { useErrorMessage } from '../lib/eligibility';
 import {
@@ -30,6 +32,7 @@ import {
 import { getDemoRuleset } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
+import { chooseSelection, forgetSelection, loadSelection, sameSelection, type SavedSelection, visitSelection } from '../lib/crafterStorage';
 import {
   loadRecentEvents,
   loadRecentRulesets,
@@ -58,6 +61,21 @@ interface PreviewDetail {
   updatedAt: number;
   expiresAt: number;
 }
+
+const publicSelection = (detail: PublicRulesetDetailResponse): SavedSelection => ({
+  kind: 'public',
+  orgSlug: detail.org.slug,
+  rulesetSlug: detail.ruleset.slug,
+  ...(detail.isOutdated && { versionTag: detail.versionTag }),
+});
+
+/** The value of the picker for a ruleset that the player view has selected. */
+const sourceKeyOf = (saved: SavedSelection): string =>
+  saved.kind === 'public' ? `public:${saved.orgSlug}/${saved.rulesetSlug}` : saved.kind === 'event' ? `event:${saved.eventId}` : saved.kind;
+
+/** Only published rules have an address of their own. */
+const hasAddress = (saved: SavedSelection | null): saved is Extract<SavedSelection, { kind: 'public' | 'event' }> =>
+  saved?.kind === 'public' || saved?.kind === 'event';
 
 export function BalancingExplorerPage(): React.JSX.Element {
   const { t, locale } = useI18n();
@@ -97,11 +115,16 @@ export function BalancingExplorerPage(): React.JSX.Element {
     },
   });
 
+  /** `/rules` alone names no ruleset. The page then returns to the one that the player view has selected. */
+  const isBare = useRouterState({ select: (s) => /^\/rules\/?$/.test(s.location.pathname) });
+
   const [sourceKey, setSourceKey] = useState<string>(() => {
     if (routeTarget?.kind === 'shared') return 'preview';
     if (routeTarget?.kind === 'event') return `event:${routeTarget.eventId}`;
     if (routeTarget?.kind === 'public') return `public:${routeTarget.orgSlug}/${routeTarget.rulesetSlug}`;
-    return sandbox.state?.ruleset ? 'sandbox' : 'demo';
+    const saved = loadSelection();
+    if (hasAddress(saved)) return sourceKeyOf(saved);
+    return sandbox.state?.ruleset && saved?.kind !== 'demo' ? 'sandbox' : 'demo';
   });
   const [publicDetail, setPublicDetail] = useState<PublicRulesetDetailResponse | null>(null);
   const [eventDetail, setEventDetail] = useState<PublicEphemeralEventDetailResponse | null>(null);
@@ -109,6 +132,8 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [expiredEventNotice, setExpiredEventNotice] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
+  /** Why the ruleset is not on display. A failed request says nothing about whether it still exists. */
+  const [failure, setFailure] = useState<'gone' | 'failed' | null>(null);
   const [recentRulesets, setRecentRulesets] = useState<RecentRulesetEntry[]>(() =>
     loadRecentRulesets(),
   );
@@ -125,12 +150,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   // Only the newest answer counts, so that a slow one never replaces the rules that the address names.
   const sequence = useRef(0);
-  /** `/rules` alone names no ruleset, so the page picks one, until the person picks the demo. */
+  // An answer that arrives after the person left must not change what the next page has selected.
+  useEffect(() => () => void (sequence.current += 1), []);
+  /** Where nothing was chosen, the page picks a ruleset to show, until the person picks the demo. */
   const picksFirst = useRef(true);
   const loadPublic = useCallback(
     async (orgSlug: string, rulesetSlug: string, versionTag?: string, isOwnPick = false) => {
       const own = ++sequence.current;
       setLoading(true);
+      setFailure(null);
       setExpiredEventNotice(false);
       setEventDetail(null);
       try {
@@ -139,6 +167,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
         setPublicDetail(detail);
         // Recent are the rulesets that the person opened, not the one that the page picked.
         if (isOwnPick) return;
+        visitSelection(publicSelection(detail));
         setRecentRulesets(
           recordRecentRuleset({
             orgSlug: detail.org.slug,
@@ -151,9 +180,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
         );
       } catch (err) {
         if (own !== sequence.current) return;
+        // The rules of another address must not stay on display under this one.
+        setPublicDetail(null);
         if (err instanceof ApiClientError && (err.status === 404 || err.status === 410)) {
           setRecentRulesets(removeRecentRuleset(orgSlug, rulesetSlug));
+          forgetSelection({ kind: 'public', orgSlug, rulesetSlug, ...(versionTag && { versionTag }) });
+          setFailure('gone');
+          return;
         }
+        setFailure('failed');
         showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
       } finally {
         if (own === sequence.current) setLoading(false);
@@ -166,12 +201,14 @@ export function BalancingExplorerPage(): React.JSX.Element {
     async (eventId: string) => {
       const own = ++sequence.current;
       setLoading(true);
+      setFailure(null);
       setExpiredEventNotice(false);
       setPublicDetail(null);
       try {
         const detail = await getPublicEphemeralEvent(eventId);
         if (own !== sequence.current) return;
         setEventDetail(detail);
+        visitSelection({ kind: 'event', eventId: detail.event.id });
         setRecentEvents(
           recordRecentEvent({
             eventId: detail.event.id,
@@ -186,11 +223,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
         setEventDetail(null);
         if (err instanceof ApiClientError && (err.status === 410 || err.status === 404)) {
           setRecentEvents(removeRecentEvent(eventId));
-          if (err.status === 410) {
-            setExpiredEventNotice(true);
-            return;
-          }
+          forgetSelection({ kind: 'event', eventId });
+          if (err.status === 410) setExpiredEventNotice(true);
+          else setFailure('gone');
+          return;
         }
+        setFailure('failed');
         showToast(errorMessage(err, t('crafter.balancing.loadFailed')), 'error');
       } finally {
         if (own === sequence.current) setLoading(false);
@@ -243,12 +281,47 @@ export function BalancingExplorerPage(): React.JSX.Element {
     };
   }, [sharedToken, errorMessage, t]);
 
+  const initialScope = useRef(scopeParam);
+  initialScope.current = scopeParam;
   useEffect(() => {
-    if (routeKind === undefined) {
-      // Back at `/rules`: what another address named must not stay on display.
-      setSourceKey((key) => (/^(public|event):/.test(key) ? (hasSandbox.current ? 'sandbox' : 'demo') : key));
+    if (!isBare) return;
+    const saved = loadSelection();
+    if (saved?.kind === 'public') {
+      void navigate({
+        to: '/rules/$orgSlug/$rulesetSlug',
+        params: { orgSlug: saved.orgSlug, rulesetSlug: saved.rulesetSlug },
+        search: { v: saved.versionTag, scope: initialScope.current },
+        replace: true,
+      });
       return;
     }
+    if (saved?.kind === 'event') {
+      void navigate({ to: '/e/$eventId', params: { eventId: saved.eventId }, search: { scope: initialScope.current }, replace: true });
+      return;
+    }
+    // What another address named must not stay on display.
+    sequence.current += 1;
+    setLoading(false);
+    setFailure(null);
+    setExpiredEventNotice(false);
+    setPublicDetail(null);
+    setEventDetail(null);
+    picksFirst.current = saved?.kind !== 'demo';
+    setSourceKey(hasSandbox.current && saved?.kind !== 'demo' ? 'sandbox' : 'demo');
+  }, [isBare, navigate]);
+
+  // The workspace of a local sandbox arrives after the page.
+  const sandboxReady = Boolean(sandbox.state?.ruleset);
+  useEffect(() => {
+    if (!isBare || !sandboxReady || loadSelection()?.kind !== 'sandbox') return;
+    sequence.current += 1;
+    setLoading(false);
+    setPublicDetail(null);
+    setSourceKey('sandbox');
+  }, [isBare, sandboxReady]);
+
+  useEffect(() => {
+    if (routeKind === undefined) return;
     picksFirst.current = true;
     if (routeKind === 'event' && routeEventId) {
       setSourceKey(`event:${routeEventId}`);
@@ -271,7 +344,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
 
   // Auto-select first active published ruleset once available if still on demo and sandbox isn't active
   useEffect(() => {
-    if (routeOrgSlug || routeRulesetSlug || routeEventId || isPreview) return;
+    if (!isBare || hasAddress(loadSelection())) return;
     if (picksFirst.current && sourceKey === 'demo' && !sandbox.active && publicRulesets.length > 0) {
       const firstActive =
         publicRulesets.find((rs) => (rs.effectiveStatus ?? 'active') === 'active') ??
@@ -280,7 +353,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       setSourceKey(nextKey);
       void loadPublic(firstActive.org.slug, firstActive.slug, undefined, true);
     }
-  }, [routeOrgSlug, routeRulesetSlug, routeEventId, isPreview, publicRulesets, sandbox.active, sourceKey, loadPublic]);
+  }, [isBare, publicRulesets, sandbox.active, sourceKey, loadPublic]);
 
   const activeRuleset: AnyRuleset | null = useMemo(() => {
     if (sourceKey === 'sandbox') return sandbox.state?.ruleset ?? null;
@@ -306,44 +379,72 @@ export function BalancingExplorerPage(): React.JSX.Element {
   useEffect(() => {
     // Leaving for another page changes the address first: that one is not ours to write to.
     if (!onRulesPage || nextScopeParam === scopeParam) return;
+    // `/rules` is about to give way to the address of the selected ruleset.
+    if (isBare && hasAddress(loadSelection())) return;
     void navigate({
       to: '.',
       search: (prev: Record<string, unknown>) => ({ ...prev, scope: nextScopeParam }),
       replace: true,
       resetScroll: false,
     } as never);
-  }, [onRulesPage, nextScopeParam, scopeParam, navigate]);
+  }, [onRulesPage, isBare, nextScopeParam, scopeParam, navigate]);
 
   const handleSourceChange = (val: string) => {
     picksFirst.current = val !== 'demo';
     setSourceKey(val);
     setExpiredEventNotice(false);
+    setFailure(null);
     if (val.startsWith('public:')) {
       const [orgSlug, rulesetSlug] = val.slice('public:'.length).split('/');
       if (orgSlug && rulesetSlug) {
+        chooseSelection({ kind: 'public', orgSlug, rulesetSlug });
         void navigate({
           to: '/rules/$orgSlug/$rulesetSlug',
           params: { orgSlug, rulesetSlug },
           search: {},
         });
-        if (routeOrgSlug === orgSlug && routeRulesetSlug === rulesetSlug) {
+        // The address of an older version changes, and with it what is loaded.
+        if (routeOrgSlug === orgSlug && routeRulesetSlug === rulesetSlug && !routeVersionTag) {
           void loadPublic(orgSlug, rulesetSlug);
         }
       }
     } else if (val.startsWith('event:')) {
       const eventId = val.slice('event:'.length);
       if (eventId) {
+        chooseSelection({ kind: 'event', eventId });
         void navigate({ to: '/e/$eventId', params: { eventId } });
         if (routeEventId === eventId) {
           void loadEvent(eventId);
         }
       }
     } else {
+      chooseSelection({ kind: val === 'sandbox' ? 'sandbox' : 'demo' });
       setPublicDetail(null);
       setEventDetail(null);
       if (routeOrgSlug || routeRulesetSlug || routeEventId) {
         void navigate({ to: '/rules' });
       }
+    }
+  };
+
+  const handleVersionChange = (versionTag: string) => {
+    if (!publicDetail) return;
+    const { org, ruleset, latestVersionTag } = publicDetail;
+    const older = versionTag === latestVersionTag ? {} : { versionTag };
+    chooseSelection({ kind: 'public', orgSlug: org.slug, rulesetSlug: ruleset.slug, ...older });
+    void navigate({
+      to: '/rules/$orgSlug/$rulesetSlug',
+      params: { orgSlug: org.slug, rulesetSlug: ruleset.slug },
+      search: { v: older.versionTag, scope: nextScopeParam },
+    });
+  };
+
+  const retry = () => {
+    if (routeEventId) void loadEvent(routeEventId);
+    else if (routeOrgSlug && routeRulesetSlug) void loadPublic(routeOrgSlug, routeRulesetSlug, routeVersionTag);
+    else if (sourceKey.startsWith('public:')) {
+      const [orgSlug, rulesetSlug] = sourceKey.slice('public:'.length).split('/');
+      void loadPublic(orgSlug!, rulesetSlug!, undefined, true);
     }
   };
 
@@ -362,6 +463,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
   const handleCraftWithThis = () => {
     // The build is for the killer whose rules were on display.
     const killerSlug = shownKillerSlug;
+    // What a link opened is only carried along. Rules that the page itself picked are chosen here.
+    const shown: SavedSelection | null = eventDetail
+      ? { kind: 'event', eventId: eventDetail.event.id }
+      : publicDetail
+        ? publicSelection(publicDetail)
+        : sourceKey === 'sandbox' || sourceKey === 'demo'
+          ? { kind: sourceKey }
+          : null;
+    if (shown && !sameSelection(loadSelection(), shown)) chooseSelection(shown);
     if (sourceKey === 'sandbox') {
       setCraftTarget({ kind: 'sandbox', killerSlug });
       void navigate({ to: '/', search: {} });
@@ -434,13 +544,15 @@ export function BalancingExplorerPage(): React.JSX.Element {
               (eventDetail && resolveLocalizedText(eventDetail.event.name, gameLocale)) ||
               sourceKey.slice('event:'.length)
             }`
-          : publicDetail
+          : failure
+            ? t('watch.create.chooseTarget')
+            : publicDetail
             ? `${publicDetail.org.name} — ${
                 resolveLocalizedText(publicDetail.ruleset.name, gameLocale) || publicDetail.ruleset.slug
               }`
             : t('common.loading');
 
-  // A preview link shows one ruleset: there is none to choose, and no build page for it.
+  // A preview link shows one ruleset: there is none to choose, and builds are tried on the page itself.
   const barLeading = !isPreview && (
     <>
       <RulesetPicker
@@ -458,22 +570,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
       <select
         aria-label={t('explorer.version')}
         value={publicDetail.versionTag}
-        onChange={(e) => {
-          const nextTag = e.target.value;
-          void navigate({
-            to: '/rules/$orgSlug/$rulesetSlug',
-            params: {
-              orgSlug: publicDetail.org.slug,
-              rulesetSlug: publicDetail.ruleset.slug,
-            },
-            search: nextTag === publicDetail.latestVersionTag ? {} : { v: nextTag },
-          });
-          void loadPublic(
-            publicDetail.org.slug,
-            publicDetail.ruleset.slug,
-            nextTag,
-          );
-        }}
+        onChange={(e) => handleVersionChange(e.target.value)}
         className="w-20 shrink-0 rounded-xl border border-slate-700/90 bg-[#0b0f19] px-2 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none sm:w-28 sm:px-2.5"
       >
         {publicDetail.versions.map((v) => (
@@ -598,13 +695,7 @@ export function BalancingExplorerPage(): React.JSX.Element {
             </span>
             <button
               type="button"
-              onClick={() =>
-                void loadPublic(
-                  publicDetail.org.slug,
-                  publicDetail.ruleset.slug,
-                  publicDetail.latestVersionTag,
-                )
-              }
+              onClick={() => handleVersionChange(publicDetail.latestVersionTag)}
               className="rounded-lg bg-amber-500 px-2.5 py-1 text-xs font-bold text-slate-950"
             >
               {t('crafter.balancing.switchLatest', { latest: publicDetail.latestVersionTag })}
@@ -665,6 +756,12 @@ export function BalancingExplorerPage(): React.JSX.Element {
         </section>
       )}
 
+      {!loading && !isPreview && failure && (
+        <Notice tone="error" title={t(failure === 'gone' ? 'crafter.balancing.goneTitle' : 'crafter.balancing.loadFailed')}>
+          {failure === 'gone' ? <p>{t('crafter.balancing.goneNote')}</p> : <Button onClick={retry}>{t('common.refresh')}</Button>}
+        </Notice>
+      )}
+
       {!loading && expiredEventNotice && (
         <section className="rounded-2xl border border-amber-500/40 bg-amber-950/25 p-8 text-center">
           <CalendarClock className="mx-auto h-10 w-10 text-amber-400" />
@@ -675,7 +772,9 @@ export function BalancingExplorerPage(): React.JSX.Element {
         </section>
       )}
 
-      {!loading && activeRuleset && (
+      {!loading && isPreview && preview && <SharedPreview key={sharedToken} ruleset={preview.projection} explorer={explorer} />}
+
+      {!loading && !isPreview && activeRuleset && (
         <RulesetExplorerView
           state={explorer}
           ruleset={activeRuleset}
