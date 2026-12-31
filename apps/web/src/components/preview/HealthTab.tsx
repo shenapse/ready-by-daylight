@@ -1,21 +1,48 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { classifyPath, type DiagnosticCode, type HealthEntry, type HealthItem, type HealthReport, type HealthSeverity } from '@rbd/core';
-import { LocateFixed } from 'lucide-react';
+import { EyeOff, LocateFixed } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { healthTarget, isNotice, leadsNowhere, noticeKillerTarget } from '../../lib/projectPreview';
 import { DiagnosticCodeLink } from '../Diagnostics';
-import { buttonClass, Notice } from '../ui';
+import { Button, buttonClass, Notice } from '../ui';
 import { usePreview } from './context';
-import { useKept } from './memory';
+import { ToggleChip } from './edit/fields';
+import { KeptDetails, useKept } from './memory';
 import { SourceError } from './OverviewTab';
-import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip, Segmented, SEVERITY_STYLE } from './parts';
+import { categoryLabel, EntityChip, FoldedKillers, GroupChip, KillerChip, SEVERITY_STYLE } from './parts';
+
+const SEVERITIES = ['error', 'warning', 'notice'] as const satisfies readonly HealthSeverity[];
+
+type HealthCode = HealthEntry['code'];
+
+const countItems = (entries: readonly HealthEntry[]): number => entries.reduce((sum, { items }) => sum + items.length, 0);
+const toggled = <T,>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((other) => other !== value) : [...list, value]);
 
 /** Every problem by its cause, with what it affects. */
 export function HealthTab(): React.JSX.Element {
   const { t } = useI18n();
   const { health, sourceHealth, project } = usePreview();
-  const [filter, setFilter] = useKept<HealthSeverity | 'all'>('health', 'all');
-  const shown = health.entries.filter(({ severity }) => filter === 'all' || severity === filter);
+  // Only what is listed: the counts, the badges and whether the rules can be published cover everything.
+  const [hidden, setHidden] = useKept<readonly HealthSeverity[]>('health:hidden', []);
+  const counts: Record<HealthSeverity, number> = { error: health.errors, warning: health.warnings, notice: health.notices };
+  const [hiddenCodes, setHiddenCodes] = useKept<readonly HealthCode[]>('health:hiddenCodes', []);
+  const ofSeverity = health.entries.filter(({ severity }) => !hidden.includes(severity));
+  const shown = ofSeverity.filter(({ code }) => !hiddenCodes.includes(code));
+  const hiddenCount = countItems(health.entries) - countItems(shown);
+  // A kind can come in more than one severity; it is chosen as one.
+  const codes = [...new Set(ofSeverity.map(({ code }) => code))];
+  // Some buttons are gone once they were used: the keyboard goes on from the filter, not from the top of the page.
+  const filter = useRef<HTMLDivElement>(null);
+  const toFilter = () => filter.current?.focus({ preventScroll: true });
+  const showAll = () => {
+    setHidden([]);
+    setHiddenCodes([]);
+    toFilter();
+  };
+  const hideCodes = (more: readonly HealthCode[]) => {
+    setHiddenCodes([...new Set([...hiddenCodes, ...more])]);
+    toFilter();
+  };
   return (
     <div className="space-y-4">
       {(sourceHealth || project.sourceErrorCode) && (
@@ -29,18 +56,37 @@ export function HealthTab(): React.JSX.Element {
         <Notice>{t('studio.health.clean')}</Notice>
       ) : (
         <>
-          <Segmented
-            label={t('manage.show')}
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: t('common.all') },
-              { value: 'error', label: `${t('studio.severity.error')} (${health.errors})`, disabled: health.errors === 0 },
-              { value: 'warning', label: `${t('studio.severity.warning')} (${health.warnings})`, disabled: health.warnings === 0 },
-              { value: 'notice', label: `${t('studio.severity.notice')} (${health.notices})`, disabled: health.notices === 0 },
-            ]}
-          />
-          <HealthEntries report={{ ...health, entries: shown }} />
+          <div ref={filter} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+            <div role="group" aria-label={t('manage.show')} className="flex flex-wrap gap-1.5">
+              {SEVERITIES.map((severity) => (
+                <ToggleChip key={severity} pressed={!hidden.includes(severity)} onClick={() => setHidden(toggled(hidden, severity))}>
+                  {`${t(`studio.severity.${severity}`)} (${counts[severity]})`}
+                </ToggleChip>
+              ))}
+            </div>
+            <p role="status" className="text-slate-400">
+              {hiddenCount > 0 && t('studio.health.hidden', { count: hiddenCount })}
+            </p>
+            {hidden.length + hiddenCodes.length > 0 && <Button onClick={showAll}>{t('studio.health.showAll')}</Button>}
+          </div>
+          {codes.length > 0 && (
+            <KeptDetails id="health:kinds" open className="text-xs">
+              <summary className="cursor-pointer font-semibold text-slate-300 hover:text-slate-100">{t('studio.health.kinds')}</summary>
+              <div role="group" aria-label={t('studio.health.kinds')} className="flex flex-wrap items-center gap-1.5 pt-2">
+                {codes.map((code) => (
+                  <ToggleChip key={code} pressed={!hiddenCodes.includes(code)} onClick={() => setHiddenCodes(toggled(hiddenCodes, code))}>
+                    {`${t(`studio.code.${code}`)} (${countItems(ofSeverity.filter((entry) => entry.code === code))})`}
+                  </ToggleChip>
+                ))}
+                {/* From here, a click or two leaves only the kinds that matter now. */}
+                {codes.length > 1 && codes.some((code) => !hiddenCodes.includes(code)) && (
+                  <Button onClick={() => hideCodes(codes)}>{t('studio.health.clearKinds')}</Button>
+                )}
+              </div>
+            </KeptDetails>
+          )}
+          {shown.length === 0 && <Notice>{t('studio.health.allHidden')}</Notice>}
+          <HealthEntries report={{ ...health, entries: shown }} onHide={(code) => hideCodes([code])} />
         </>
       )}
     </div>
@@ -48,17 +94,28 @@ export function HealthTab(): React.JSX.Element {
 }
 
 /** Without `locate`, the findings are about files that are not on display: they are named by file and line. */
-function HealthEntries({ report, locate }: { report: HealthReport; locate?: boolean }): React.JSX.Element {
+function HealthEntries({ report, locate, onHide }: { report: HealthReport; locate?: boolean; onHide?: (code: HealthCode) => void }): React.JSX.Element {
   return (
     <div className="space-y-3">
       {report.entries.map((entry) => (
-        <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} locate={locate} />
+        <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} locate={locate} onHide={onHide} />
       ))}
     </div>
   );
 }
 
-export function HealthCard({ entry, killers = true, locate = true }: { entry: HealthEntry; killers?: boolean; locate?: boolean }): React.JSX.Element {
+export function HealthCard({
+  entry,
+  killers = true,
+  locate = true,
+  onHide,
+}: {
+  entry: HealthEntry;
+  killers?: boolean;
+  locate?: boolean;
+  /** Leaves findings of this kind out of the list. */
+  onHide?: (code: HealthCode) => void;
+}): React.JSX.Element {
   const { t } = useI18n();
   const { severity, code, items } = entry;
   const { icon: Icon, text, border } = SEVERITY_STYLE[severity];
@@ -70,9 +127,14 @@ export function HealthCard({ entry, killers = true, locate = true }: { entry: He
           {t(`studio.code.${code}`)}
           {items.length > 1 && <span className={`text-xs ${text}`}>×{items.length}</span>}
         </span>
-        {!isNotice(code) && (
-          <DiagnosticCodeLink code={code as DiagnosticCode} className="font-normal text-slate-300" />
-        )}
+        <span className="flex flex-wrap items-center gap-2">
+          {!isNotice(code) && <DiagnosticCodeLink code={code as DiagnosticCode} className="font-normal text-slate-300" />}
+          {onHide && (
+            <Button icon={EyeOff} aria-label={t('studio.health.hideKindNamed', { kind: t(`studio.code.${code}`) })} onClick={() => onHide(code)}>
+              {t('studio.health.hideKind')}
+            </Button>
+          )}
+        </span>
       </h3>
       <ul className="divide-y divide-slate-800/70">
         {items.map((item, index) => (

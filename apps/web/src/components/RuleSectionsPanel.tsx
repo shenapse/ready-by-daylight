@@ -57,6 +57,8 @@ export interface RuleSectionsPanelProps {
   /** With a `comparison`: leaves out what the General rules already say. */
   changesOnly?: boolean;
   onChangesOnlyChange?: (changesOnly: boolean) => void;
+  /** Off where the page around it has a switch for `changesOnly` of its own. */
+  changesSwitch?: boolean;
 }
 
 /** How many out-of-pool matches to name. */
@@ -104,6 +106,7 @@ export function RuleSectionsPanel({
   comparison,
   changesOnly: onlyChangesWanted = false,
   onChangesOnlyChange,
+  changesSwitch = true,
 }: RuleSectionsPanelProps): React.JSX.Element {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -569,7 +572,7 @@ export function RuleSectionsPanel({
             </button>
           </div>
 
-          {comparison && delta && !delta.empty && (
+          {changesSwitch && comparison && delta && !delta.empty && (
             <div
               role="group"
               aria-label={t('explorer.diff.filter.label')}
