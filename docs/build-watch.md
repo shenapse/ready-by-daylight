@@ -2,7 +2,7 @@
 
 ## Problem & Target Experience
 
-Whenever a balancing ruleset or temporary event is updated (including emergency hotfixes), existing builds held by players or services can silently become invalid and previously required manual re-verification.
+Whenever a balancing ruleset or temporary event is updated (including temporary rulings, which can allow as well as ban), existing builds held by players or services can silently become invalid and previously required manual re-verification.
 
 **North star UX:** once a user or service registers what to track, they should need **zero manual action**—notifications arrive automatically only when something breaks (or changes, if opted in).
 
@@ -75,7 +75,17 @@ Visitors look for a Killer first. Every Killer therefore has a heading, larger t
 
 ### Publication lifecycle
 
-- Preview exactly the fields intended for public display. Allow anonymous publication and separate choices for profile details, links, player labels and dates. The ruleset owner and gallery publisher may differ.
+- Preview exactly the fields intended for public display. Allow anonymous publication and separate choices for the publisher's details, player labels and dates.
+- What a publisher may show depends on who owns the watchlist, not on who presses the button:
+  - A person, also with a team: at most a name of one line, up to 40 characters, without links, always marked as unverified. No descriptions of sheets, introduction, website or Discord invite. Otherwise a gallery is free advertising space that nobody reviews.
+  - A reviewed organization: descriptions, an introduction and links. Its name is optional, and only the registered one. Never name an organization that was anonymous or used another name: that takes a manager who turns the name on and publishes.
+  - Nobody: a logo.
+- An organization needs a current [representative check](./organizer-eligibility.md#organization-representative) to publish or update a gallery (`403 org_representative_recheck_required`), because the page then says that it was reviewed and shows its links. Nothing else in Build Watch asks for it: a public gallery stays public when the check lapses, and previews, withdrawal, builds and notifications go on.
+- `isPublisherName` in `@rbd/core` judges a person's name for both the API and the form, after NFKC and without invisible characters. It counts code points. It refuses addresses and invites, not every name with a dot: `Fog.gg` is a team.
+- If an organization is renamed, a gallery under the old name becomes anonymous until a manager publishes the new one.
+- Keep the publisher and the organizer of the rules apart, each with its own label, wherever a gallery is shown. They may differ, and an unverified name can be that of the organizer. Never show the publisher's name without its status. The status is a badge of its own before the name, never words behind it, because a name can hold the same words. Where there is only text, such as the title of an embed's frame, the status also comes first and the name last. The PNG names the organizer only.
+- `restrictSettings` in `apps/api/src/gallery.ts` decides this for every answer, so that galleries published earlier follow at once. The keys stay in the answers as `null`. A preview or publication with something that is not allowed is refused with `400 gallery_field_not_allowed`. A logo is refused before that, for everybody, as a malformed request (`400 invalid_request`). The form hides what is not available.
+- Do not delete stored content in bulk because of these rules. It stays until the next publication, and only the names of the fields (`withheld`) reach the managers, for the notices in the Gallery tab and in the preview. Both say that the next publication deletes the earlier content. Never send the content itself.
 - Publish an allowlisted snapshot of the reviewed revision. Never expose private notes, sync identifiers, source URLs, actors, members or history. Remove hidden fields before creating any public payload, including embedded PNG metadata.
 - Editing or syncing a build leaves the published snapshot unchanged. Show pending changes and let a manager compare and publish. Only what visitors would see counts as one: not a nickname while player names are off. Deleting the source build withdraws its sheet at once, including on sync replacement (the default mode, also with an empty list).
 - Never let sheets end unnoticed. Count them in the transaction that deletes the builds, and only in a gallery that is published. Sync and delete answers carry the number (`changes.endedSheets`, `endedSheets`), every webhook gets `gallery_sheets_removed` whatever the notification mode, and the Gallery tab shows the total since the last publication. Public answers never mention it.

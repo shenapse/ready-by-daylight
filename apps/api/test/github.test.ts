@@ -17,7 +17,7 @@ import {
 import { ApiError } from '../src/http.js';
 import { publishVersion } from '../src/rulesets.js';
 import type { AppDeps, Env, GitHubSyncMessage, OrgRow } from '../src/types.js';
-import { createD1, createR2 } from './mocks.js';
+import { asFreshPage, beforeStorageReads, createD1, createR2 } from './mocks.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -301,7 +301,7 @@ class Client {
           }),
           ...headers,
         },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(body !== undefined && { body: JSON.stringify(asFreshPage(sqlite, method, path, body)) }),
       }),
       env,
     );
@@ -498,6 +498,9 @@ const runs = () =>
   sqlite.prepare('SELECT * FROM github_sync_runs ORDER BY created_at, rowid').all() as Json[];
 const versions = () =>
   sqlite.prepare('SELECT version_tag, published_via, published_by_user_id FROM ruleset_versions ORDER BY version_number').all() as Json[];
+/** The hotfix of the live version. */
+const liveHotfix = () =>
+  JSON.parse((sqlite.prepare('SELECT hotfix_json FROM ruleset_versions ORDER BY version_number DESC LIMIT 1').get() as Json).hotfix_json);
 const linkRow = () => sqlite.prepare('SELECT * FROM github_project_links WHERE deleted_at IS NULL').get() as Json;
 
 /** Owner with an organization, an authorized grant and a link on `main` that publishes pushes, published once. */
@@ -1299,8 +1302,8 @@ describe('sync processing', () => {
       409,
     );
     expect(changed.error).toBe('review_changed');
-    expect(changed.approvalReasons).toContain('hotfix_conflict');
-    expect(changed.review.newlyAllowed.map((e: Json) => e.slug)).toEqual(expect.arrayContaining(['lithe', 'the_oni']));
+    expect(changed.approvalReasons).toEqual(['review_acknowledgement']);
+    expect(changed.review.newlyAllowed.map((e: Json) => e.slug)).toEqual(['lithe']);
 
     await owner.post(`${GITHUB}/runs/${run.id}/reject`, { reason: 'Not this season' });
     expect(runs().at(-1)).toMatchObject({ status: 'rejected', decided_by_user_id: owner.userId, staging_r2_key: null });
@@ -1310,22 +1313,74 @@ describe('sync processing', () => {
     expect(queued).toEqual([]);
   });
 
-  it('stops for a live Web hotfix until a person overrides it', async () => {
+  it('publishes with a live hotfix, which stays in force, and still waits for other reasons', async () => {
     const { owner } = await linkedOrg();
     await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } });
     const sha = github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })));
     await deliver('push', push(sha));
     await drain();
+    expect(runs().at(-1)).toMatchObject({ status: 'published', version_tag: 'v1.1.0' });
+    expect(versions().map((v) => v.published_via)).toEqual(['github', 'hotfix', 'github']);
+    expect(liveHotfix()).toEqual({ disabledKillers: ['the_oni'] });
+
+    await deliver('push', push(github.commit(repository(bundle('v1.2.0', { general: LIFT_LITHE })))));
+    await drain();
     const run = runs().at(-1);
     expect(run.status).toBe('awaiting_approval');
-    expect(JSON.parse(run.approval_reasons_json)).toEqual(['review_acknowledgement', 'hotfix_conflict']);
+    // As runs from before hotfixes stayed in force. Their review assumed that the hotfix would go.
+    const stale = JSON.parse(run.review_json);
+    stale.newlyAllowed.push({ ...stale.newlyAllowed[0], category: 'killers', slug: 'the_oni' });
+    stale.acknowledgement.token = 'ack-1-0000000000000000';
+    sqlite
+      .prepare(
+        `UPDATE github_sync_runs SET approval_reasons_json = '["review_acknowledgement","hotfix_conflict"]', review_json = ?, review_fingerprint = NULL WHERE id = ?`,
+      )
+      .run(JSON.stringify(stale), run.id);
+    const approve = (token: string, status = 200) => owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: token }, status);
+    // The new review replaces it, also for the same live version, and is asked about once.
+    const changed = await approve('ack-1-0000000000000000', 409);
+    expect(changed).toMatchObject({ error: 'review_changed', approvalReasons: ['review_acknowledgement'] });
     const { run: detail } = await owner.get(`${GITHUB}/runs/${run.id}`);
-    const token = detail.review.acknowledgement.token;
-    expect((await owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: token }, 409)).error).toBe(
-      'hotfix_override_required',
-    );
-    await owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: token, overrideHotfix: true });
-    expect(versions().map((v) => v.published_via)).toEqual(['github', 'hotfix', 'github']);
+    expect(detail).toMatchObject({ status: 'awaiting_approval', approvalReasons: ['review_acknowledgement'] });
+    expect(detail.review.newlyAllowed.map(({ slug }: Json) => slug)).toEqual(['dead_hard', 'lithe']);
+    expect(detail.review.hotfixKillers).toMatchObject([{ killer: 'the_oni' }]);
+    await approve('ack-1-0000000000000000', 409);
+    await approve(detail.review.acknowledgement.token);
+    expect(liveHotfix()).toEqual({ disabledKillers: ['the_oni'] });
+  });
+
+  it('keeps a waiting approval valid while only reasons of rulings change', async () => {
+    const { owner } = await linkedOrg();
+    const oni = (reason: string) => ({ change: { killerReasons: [{ killer: 'the_oni', reason }] } });
+    await owner.post(`${MAIN}/hotfix`, { change: { disableKillers: [{ killer: 'the_oni', reason: 'Bug' }] } });
+    await deliver('push', push(github.commit(repository(bundle('v1.1.0', { general: LIFT_LITHE })))));
+    await drain();
+    const run = runs().at(-1);
+    const { run: detail } = await owner.get(`${GITHUB}/runs/${run.id}`);
+    const body = { acknowledgeNewlyAllowed: detail.review.acknowledgement.token };
+
+    // Another ruling is another review, although nothing else becomes allowed.
+    await owner.post(`${MAIN}/hotfix`, { change: { disableKillers: [{ killer: 'the_wraith' }] } });
+    expect((await owner.post(`${GITHUB}/runs/${run.id}/approve`, body, 409)).error).toBe('review_changed');
+    await owner.post(`${MAIN}/hotfix`, oni('Exploit'));
+    const live = sqlite.prepare('SELECT id FROM ruleset_versions ORDER BY version_number DESC LIMIT 1').get() as Json;
+    await owner.post(`${GITHUB}/runs/${run.id}/approve`, body);
+    expect(runs().at(-1)).toMatchObject({ status: 'published', base_version_id: live.id });
+    expect(liveHotfix()).toEqual({ disabledKillers: ['the_oni', 'the_wraith'], disabledKillerReasons: { the_oni: 'Exploit' } });
+  });
+
+  it('waits when the files allow what a ruling decides already', async () => {
+    const { owner } = await linkedOrg();
+    const allow = { change: { apply: [{ category: 'survivor_perks', slug: 'lithe', verdict: 'allowed' }] } };
+    const { review } = await owner.post(`${MAIN}/hotfix`, allow, 409);
+    await owner.post(`${MAIN}/hotfix`, { ...allow, acknowledgeNewlyAllowed: review.acknowledgement.token });
+    await deliver('push', push(github.commit(repository(bundle('v1.1.0', { banned: [] })))));
+    await drain();
+    const run = runs().at(-1);
+    expect(run).toMatchObject({ status: 'awaiting_approval' });
+    const { run: detail } = await owner.get(`${GITHUB}/runs/${run.id}`);
+    expect(detail.review).toMatchObject({ newlyAllowed: [], relaxedByFiles: [{ slug: 'lithe' }] });
+    await owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: detail.review.acknowledgement.token });
   });
 
   it('retries transient GitHub errors and fails permanent ones with their reason', async () => {
@@ -1395,6 +1450,54 @@ describe('sync processing', () => {
     await drain();
     expect(runs().at(-1)).toMatchObject({ status: 'cancelled', error_code: 'link_paused' });
     expect(versions()).toHaveLength(2);
+  });
+
+  it('never turns automatic publication or a paused link on again from a page that is out of date', async () => {
+    const { owner } = await linkedOrg();
+    const admin = await joinAs(owner, 'admin', 'ada');
+    await authorize(admin);
+    await owner.patch(GITHUB, { publishMode: 'push' });
+    const seen = (await admin.get(GITHUB)).link;
+    const stale = { expectedSettingsVersion: seen.settingsVersion };
+    const audits = () => sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action LIKE 'github.link.%'").get()!.n;
+
+    await owner.patch(GITHUB, { publishMode: 'manual' });
+    const before = audits();
+    // The page sends both modes, whichever was changed.
+    const refused = await admin.patch(GITHUB, { syncMode: 'push', publishMode: 'push', ...stale }, 409);
+    expect(refused.error).toBe('settings_changed');
+    expect((await admin.patch(GITHUB, { syncMode: 'manual', expectedSettingsVersion: undefined }, 428)).error).toBe('settings_version_required');
+    expect(linkRow()).toMatchObject({ publish_mode: 'manual', sync_mode: 'push', responsible_user_id: owner.userId });
+
+    // Pausing works from any page, also at the moment when somebody else saves.
+    const mode = beforeBatch(/UPDATE github_project_links SET sync_mode/, () => owner.patch(GITHUB, { syncMode: 'manual' }));
+    await admin.patch(GITHUB, { enabled: false, expectedSettingsVersion: undefined });
+    mode();
+    expect(linkRow()).toMatchObject({ enabled: 0, sync_mode: 'manual', publish_mode: 'manual' });
+
+    await owner.patch(GITHUB, { enabled: true });
+    const pause = beforeBatch(/UPDATE github_project_links SET sync_mode/, () => owner.patch(GITHUB, { enabled: false }));
+    expect((await admin.patch(GITHUB, { syncMode: 'push' }, 409)).error).toBe('settings_changed');
+    pause();
+    expect(linkRow()).toMatchObject({ enabled: 0, sync_mode: 'manual', responsible_user_id: owner.userId });
+    // One change of modes, two pauses and one resumption; nothing that was refused.
+    expect(audits()).toBe(Number(before) + 4);
+    await admin.patch(GITHUB, { syncMode: 'push' });
+    expect(linkRow()).toMatchObject({ enabled: 0, sync_mode: 'push', responsible_user_id: admin.userId });
+  });
+
+  it('saves modes from a page that was loaded before a sync', async () => {
+    const { owner } = await linkedOrg();
+    const { settingsVersion } = (await owner.get(GITHUB)).link;
+    clock += 60_000;
+    await deliver('push', push(github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] })))));
+    const before = linkRow().last_synced_sha;
+    await drain();
+    expect(linkRow().last_synced_sha).not.toBe(before);
+    // Pausing together with anything else is no withdrawal.
+    await owner.patch(GITHUB, { enabled: false, publishMode: 'push', expectedSettingsVersion: undefined }, 428);
+    await owner.patch(GITHUB, { syncMode: 'manual', publishMode: 'manual', expectedSettingsVersion: settingsVersion });
+    expect(linkRow()).toMatchObject({ enabled: 1, sync_mode: 'manual', publish_mode: 'manual' });
   });
 
   it('pauses links when the App loses the installation or the repository', async () => {
@@ -1928,14 +2031,22 @@ describe('syncing by hand', () => {
     await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 202);
     await drain();
     expect(versions().map((v) => v.version_tag)).toEqual(['season-0']);
-    // A live hotfix still waits for a person.
+    // A live hotfix stays in force and holds nothing up.
     await owner.post(`${MAIN}/hotfix`, { hotfix: { disabledKillers: ['the_oni'] } });
     clock += 2 * MINUTE;
     github.release('season-1', github.commit(repository(bundle('v1.1.0', { banned: ['lithe', 'dead_hard'] }))));
     await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 202);
     await drain();
-    expect(runs().at(-1)).toMatchObject({ purpose: 'release', source: 'manual', status: 'awaiting_approval' });
-    expect(versions()).toHaveLength(2);
+    expect(runs().at(-1)).toMatchObject({ purpose: 'release', source: 'manual', status: 'published' });
+    expect(versions()).toHaveLength(3);
+    expect(liveHotfix()).toEqual({ disabledKillers: ['the_oni'] });
+    // A relaxation still waits for a person.
+    clock += 2 * MINUTE;
+    github.release('season-2', github.commit(repository(bundle('v1.2.0', { general: LIFT_LITHE }))));
+    await owner.post(`${GITHUB}/publish-release`, { confirm: true }, 202);
+    await drain();
+    expect(runs().at(-1)).toMatchObject({ purpose: 'release', status: 'awaiting_approval' });
+    expect(versions()).toHaveLength(3);
   });
 });
 
@@ -1954,6 +2065,49 @@ describe('approvals of outdated drafts', () => {
       owner.post(`${GITHUB}/runs/${run.id}/approve`, { acknowledgeNewlyAllowed: detail.review.acknowledgement.token }, status);
     return { owner, sha, row, approve };
   }
+
+  it.each([
+    ['an older review without a fingerprint', null, 'new-fingerprint'],
+    ['a review with one', 'old-fingerprint', 'new-fingerprint'],
+  ])('never put %s back over a newer one', async (_name, was, now) => {
+    const { row, approve } = await waiting();
+    const review = JSON.parse(row().review_json);
+    review.acknowledgement.token = 'ack-1-1111111111111111';
+    sqlite.prepare('UPDATE github_sync_runs SET review_fingerprint = ? WHERE id = ?').run(was, row().id);
+    // Another approver gets the newer review while this request reads the files.
+    const { STORAGE } = env;
+    env.STORAGE = new Proxy(STORAGE, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key);
+        if (key !== 'get') return typeof value === 'function' ? value.bind(target) : value;
+        return (...args: unknown[]) => {
+          sqlite
+            .prepare("UPDATE github_sync_runs SET review_fingerprint = ?, review_json = ?, approval_reasons_json = '[]' WHERE id = ?")
+            .run(now, JSON.stringify(review), row().id);
+          return value.apply(target, args);
+        };
+      },
+    });
+    const refused = await approve(409);
+    env.STORAGE = STORAGE;
+    expect(refused).toMatchObject({ error: 'review_changed', approvalReasons: [], review: { acknowledgement: { token: 'ack-1-1111111111111111' } } });
+    expect(row()).toMatchObject({ status: 'awaiting_approval', review_fingerprint: now, review_json: JSON.stringify(review) });
+    expect(versions()).toHaveLength(1);
+  });
+
+  it('say that somebody else decided when the staged files are gone with that decision', async () => {
+    const { owner, row, approve } = await waiting();
+    const files = stored.get(row().staging_r2_key)!;
+    stored.delete(row().staging_r2_key);
+    expect((await approve(409)).error).toBe('staging_missing');
+    stored.set(row().staging_r2_key, files);
+    const race = beforeStorageReads(env, () => owner.post(`${GITHUB}/runs/${row().id}/reject`, {}), { prefix: 'github-staging/' });
+    expect((await approve(409)).error).toBe('run_not_awaiting_approval');
+    race.restore();
+    expect(row().status).toBe('rejected');
+    expect(versions()).toHaveLength(1);
+  });
+
   const BROKEN = repository({ ...bundle('v1.2.0'), 'general.yaml': 'survivor: [' });
   const NO_MANIFEST = { 'README.md': 'x', 'balancing/general.yaml': 'survivor: {}\n' };
 

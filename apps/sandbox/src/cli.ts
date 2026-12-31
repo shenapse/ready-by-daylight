@@ -74,8 +74,8 @@ Inspect
   rbd diff <dirA> <dirB> [--locale <locale>] [--json]
   rbd review [<liveDir>] [dir] [--locale <locale>] [--json]
       What publishing <dir> over <liveDir> changes, newly allowed content first. Without <liveDir>,
-      reviews a first publication. The live version on the server, hotfix included, is what a
-      publication (Web upload or GitHub sync) compares with.
+      reviews a first publication. A publication (Web upload or GitHub sync) compares with
+      the live version on the server, and adds its temporary rulings (hotfix) to both sides.
 
 Check
   rbd check-builds <inputs...> <target> [--format text|json|markdown] [--locale <locale>]

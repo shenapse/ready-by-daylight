@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   groupChangeLabel,
+  groupRulings,
   type PublicationReview,
   type ReviewCause,
   type ReviewComboRelaxation,
@@ -15,12 +16,12 @@ import { groupCauses } from '../lib/ruleSources';
 import { useDialog } from '../lib/useDialog';
 import { Diagnostics } from './Diagnostics';
 import { EntityTag, EntityTags, entityTagName, KillerTags } from './EntityTag';
+import { COLLAPSED_ENTRIES, FoldedList } from './Folded';
+import { DisabledKillerList, HotfixRulingList } from './HotfixRulings';
 import { MoreList } from './MoreList';
 import { Rich } from './Rich';
 import { RuleSources } from './RuleSources';
 import { Badge } from './ui';
-
-const COLLAPSED_ENTRIES = 12;
 
 type Matchups = Pick<ReviewEntry, 'killers' | 'baseline' | 'details'>;
 
@@ -95,39 +96,25 @@ function Causes({ causes, locale }: { causes: readonly ReviewCause[]; locale: st
 
 function EntryList({ entries, locale, tone }: { entries: ReviewEntry[]; locale: string; tone: 'allowed' | 'prohibited' }): React.JSX.Element {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? entries : entries.slice(0, COLLAPSED_ENTRIES);
   return (
-    <>
-      <ul className="space-y-1.5">
-        {shown.map((entry) => (
-          <li key={`${entry.category}|${entry.slug}|${entry.from}|${entry.to}`}>
-            <ReviewRow
-              attention={tone === 'allowed'}
-              title={<EntityTag category={entry.category} slug={entry.slug} locale={locale} named />}
-              kind={entry.category === 'killers' || entry.category === 'maps' ? t(`review.category.${entry.category}`) : t(`explorer.category.${entry.category}`)}
-              change={
-                <>
-                  <Badge tone={STATUS_TONES[entry.from]}>{t(`review.status.${entry.from}`)}</Badge>→<Badge tone={STATUS_TONES[entry.to]}>{t(`review.status.${entry.to}`)}</Badge>
-                </>
-              }
-              matchups={entry}
-              locale={locale}
-            />
-          </li>
-        ))}
-      </ul>
-      {entries.length > COLLAPSED_ENTRIES && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-          className="text-xs font-semibold text-sky-300 hover:text-sky-200"
-        >
-          {expanded ? t('review.showLess') : t('review.showAll', { count: entries.length })}
-        </button>
+    <FoldedList items={entries} className="space-y-1.5">
+      {(entry) => (
+        <li key={`${entry.category}|${entry.slug}|${entry.from}|${entry.to}|${entry.origin ?? ''}`}>
+          <ReviewRow
+            attention={tone === 'allowed'}
+            title={<EntityTag category={entry.category} slug={entry.slug} locale={locale} named />}
+            kind={entry.category === 'killers' || entry.category === 'maps' ? t(`review.category.${entry.category}`) : t(`explorer.category.${entry.category}`)}
+            change={
+              <>
+                <Badge tone={STATUS_TONES[entry.from]}>{t(`review.status.${entry.from}`)}</Badge>→<Badge tone={STATUS_TONES[entry.to]}>{t(`review.status.${entry.to}`)}</Badge>
+              </>
+            }
+            matchups={entry}
+            locale={locale}
+          />
+        </li>
       )}
-    </>
+    </FoldedList>
   );
 }
 
@@ -135,8 +122,8 @@ function EntryList({ entries, locale, tone }: { entries: ReviewEntry[]; locale: 
 function ComboList({ combos, locale, tone = 'relaxed' }: { combos: ReviewComboRelaxation[]; locale: string; tone?: 'relaxed' | 'banned' }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <ul className="space-y-1.5">
-      {combos.map((combo) => (
+    <FoldedList items={combos} className="space-y-1.5">
+      {(combo) => (
         <li key={`${combo.kind}|${combo.perks.join('+')}`}>
           <ReviewRow
             attention={tone === 'relaxed'}
@@ -147,8 +134,8 @@ function ComboList({ combos, locale, tone = 'relaxed' }: { combos: ReviewComboRe
             locale={locale}
           />
         </li>
-      ))}
-    </ul>
+      )}
+    </FoldedList>
   );
 }
 
@@ -162,8 +149,8 @@ function LimitList({ limits, locale }: { limits: ReviewLimitRelaxation[]; locale
   };
   const value = (limit: number | null) => (limit === null ? t('review.limit.none') : String(limit));
   return (
-    <ul className="space-y-1.5">
-      {limits.map((limit) => (
+    <FoldedList items={limits} className="space-y-1.5">
+      {(limit) => (
         <li key={`${limit.limit}|${limit.key ?? ''}|${limit.from}|${limit.to}`}>
           <ReviewRow
             attention
@@ -177,8 +164,8 @@ function LimitList({ limits, locale }: { limits: ReviewLimitRelaxation[]; locale
             locale={locale}
           />
         </li>
-      ))}
-    </ul>
+      )}
+    </FoldedList>
   );
 }
 
@@ -199,8 +186,8 @@ function RequirementList({
       ? t('review.requirementNone')
       : t(category.startsWith('survivor_') ? 'review.requirementSurvivors' : 'review.requirementSlots', { count });
   return (
-    <ul className="space-y-1.5">
-      {requirements.map((req) => (
+    <FoldedList items={requirements} className="space-y-1.5">
+      {(req) => (
         <li key={`${req.category}|${req.slugs.join('/')}|${req.from}|${req.to}`}>
           <ReviewRow
             attention={tone === 'relaxed'}
@@ -220,8 +207,8 @@ function RequirementList({
             locale={locale}
           />
         </li>
-      ))}
-    </ul>
+      )}
+    </FoldedList>
   );
 }
 
@@ -287,6 +274,16 @@ export function PublicationReviewPanel({
     [t('review.hotfixWithdrawn'), review.withdrawnHotfixBans],
   ];
   const { required } = review.acknowledgement;
+  const relaxedByFiles = review.relaxedByFiles ?? [];
+  // One section unless a hotfix takes part: then what the files do and what a ruling does stand apart.
+  const byRuling = review.newlyAllowed.filter(({ origin }) => origin === 'hotfix');
+  const byFiles = review.newlyAllowed.filter(({ origin }) => origin !== 'hotfix');
+  const allowed: { key: string; note?: string; entries: ReviewEntry[] }[] = [
+    { key: byRuling.length > 0 ? 'review.newlyAllowed.files' : 'review.newlyAllowed', entries: byFiles },
+    { key: 'review.newlyAllowed.hotfix', note: 'review.newlyAllowed.hotfixNote', entries: byRuling },
+    { key: 'review.relaxedByFiles', note: 'review.relaxedByFilesNote', entries: relaxedByFiles },
+  ];
+  const isShown = ({ key, entries }: (typeof allowed)[number]) => entries.length > 0 || (key === 'review.newlyAllowed');
 
   return (
     <section aria-label={title ?? t('review.title')} className="space-y-3 rounded-xl border border-slate-800 bg-[#0b0f19] p-4">
@@ -310,16 +307,17 @@ export function PublicationReviewPanel({
         )}
       </div>
 
-      <div className="space-y-2">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-          {t('review.newlyAllowed', { count: review.newlyAllowed.length })}
-        </h4>
-        {review.newlyAllowed.length > 0 ? (
-          <EntryList entries={review.newlyAllowed} locale={locale} tone="allowed" />
-        ) : (
-          <p className="text-xs text-slate-400">{t('review.newlyAllowedNone')}</p>
-        )}
-      </div>
+      {allowed.filter(isShown).map(({ key, note, entries }) => (
+        <div key={key} className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300">{t(key, { count: entries.length })}</h4>
+          {note && <p className="text-xs text-slate-400">{t(note)}</p>}
+          {entries.length > 0 ? (
+            <EntryList entries={entries} locale={locale} tone="allowed" />
+          ) : (
+            <p className="text-xs text-slate-400">{t('review.newlyAllowedNone')}</p>
+          )}
+        </div>
+      ))}
 
       {(review.relaxedCombos ?? []).length > 0 && (
         <div className="space-y-2">
@@ -416,6 +414,26 @@ export function PublicationReviewPanel({
         </div>
       )}
 
+      {(review.hotfixRulings ?? []).length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            {t('review.hotfixRulings', { count: groupRulings(review.hotfixRulings!).length })}
+          </h4>
+          <p className="text-xs text-slate-400">{t('review.hotfixRulingsNote')}</p>
+          <HotfixRulingList rulings={review.hotfixRulings!} />
+        </div>
+      )}
+
+      {(review.hotfixKillers ?? []).length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            {t('review.hotfixKillers', { count: review.hotfixKillers!.length })}
+          </h4>
+          <p className="text-xs text-slate-400">{t('review.hotfixRulingsNote')}</p>
+          <DisabledKillerList killers={review.hotfixKillers!} />
+        </div>
+      )}
+
       {onAcknowledgedChange &&
         (required ? (
           <label className="flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-950/30 p-3 text-xs font-semibold text-amber-100">
@@ -427,7 +445,7 @@ export function PublicationReviewPanel({
             />
             <span>
               {t('review.acknowledge', {
-                count: review.newlyAllowed.length,
+                count: review.newlyAllowed.length + relaxedByFiles.length,
                 relaxed:
                   (review.relaxedCombos ?? []).length +
                   (review.relaxedLimits ?? []).length +

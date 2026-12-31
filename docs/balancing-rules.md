@@ -19,9 +19,9 @@ The same principle governs individual perks, items, add-ons and offerings. For s
 | General | What restrictions apply throughout the event? | Applies to every killer unless the restriction names an exception. |
 | Group | What additional restrictions apply to these killers? | Applies to each killer in the group, subject to any exceptions. A killer can be in several groups. |
 | Per-killer | What additional restrictions apply to this matchup? | Applies only to the named killer. |
-| Hotfix | What must be suspended immediately? | Prohibits use while the emergency ban is active. Ordinary exceptions cannot lift it. |
+| Hotfix | What has to be ruled differently for now? | Comes after everything above: a temporary ruling allows or bans one entry, against every killer or a single one, until it is withdrawn. |
 
-A killer in several groups must pass the check of every one of them. A killer without a group skips the Group check. If a scope has no rule for a category, it adds no restriction to that category. A missing rule never clears an earlier ban.
+A killer in several groups must pass the check of every one of them. A killer without a group skips the Group check. If a scope has no rule for a category, it adds no restriction to that category. A missing rule never clears an earlier ban. Only a [temporary ruling](projects.md#temporary-rulings-hotfix) replaces the outcome of these checks, and it relaxes no limit, banned combination or requirement.
 
 ## Grouping killers
 
@@ -62,7 +62,7 @@ Maps follow the same choice of list, in two places only: the Pool and each kille
 
 - **The Pool comes first.** A map outside the pool cannot be played with any killer, even if that killer’s whitelist names it or its blacklist does not.
 - **A Pool whitelist does not adopt newer maps.** A listed map that a cutoff leaves out also needs a Pool exception.
-- An emergency hotfix ban on a map overrides both lists.
+- A temporary ruling (hotfix) on a map overrides both lists.
 - Neither list takes exceptions. Change the list itself.
 
 For example, the Pool whitelists Coal Tower, Blood Lodge and Family Residence, and The Nurse blacklists Blood Lodge. The Nurse is played on Coal Tower or Family Residence, and every other killer on any of the three.
@@ -76,9 +76,9 @@ An older killer file may write its whitelist as a plain list. An *empty* plain l
 - To lift a General ban for one killer, name the killer on that General ban. To cover a whole group, name the group instead.
 - To lift a Group ban for one killer, name the killer on that Group ban. To lift it for the killers it shares with another group, name the other group. For example, a ban for high-mobility killers can spare those that are also in C-Tier.
 - If a whitelist excludes a perk, record the exception on that whitelist. Adding the perk to the main list would admit it for everyone covered by the list.
-- To remove a per-killer ban, change the individual killer’s rule. To lift an emergency ban, withdraw the hotfix.
+- To remove a per-killer ban, change the individual killer’s rule. To lift a temporary ban, withdraw that ruling.
 
-An exception removes **one reason for prohibition**. If two independent rules prohibit the same perk, both must be addressed before it can be used. Removing a hotfix likewise leaves all ordinary restrictions in place.
+An exception removes **one reason for prohibition**. If two independent rules prohibit the same perk, both must be addressed before it can be used. Withdrawing a temporary ruling likewise leaves all ordinary restrictions in place.
 
 A group exception follows the group’s membership: it covers every member, whatever other groups that killer is in. A named killer exception applies to that killer. Use the narrower exception when only one matchup has been reviewed.
 

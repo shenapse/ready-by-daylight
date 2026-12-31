@@ -326,7 +326,7 @@ const SINGLE_MUTATIONS = {
   }),
   rule_exception: define({
     description:
-      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General and group restrictions take killer or group targets; a group restriction cannot exempt its own group. Emergency hotfix bans cannot be lifted.',
+      'Record or withdraw an exception on the restriction it changes. A blacklist exception lifts the ban of one entry for the target; a whitelist exception permits one unlisted entity for the target; a rarity exception exempts one entity (for everyone, or only for the target). General and group restrictions take killer or group targets; a group restriction cannot exempt its own group.',
     schema: z.strictObject({
       scope,
       category: z.enum(RULE_CATEGORIES),

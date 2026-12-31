@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import type { RulesetSummaryItem } from '../lib/types';
 import { Notice } from './ui';
 
-const LAYERS = [
+export const LAYERS = [
   ['showGeneralRules', 'organizer.visibility.showGeneral'],
   ['showGroups', 'organizer.visibility.showGroups'],
   ['showKillerOverrides', 'organizer.visibility.showKillerOverrides'],

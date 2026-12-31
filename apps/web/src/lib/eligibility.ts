@@ -30,7 +30,7 @@ export function describeUnmetReason(
   return t(`eligibility.reason.${reason.code}`);
 }
 
-export function describeRepresentative(rep: OrgRepresentativeStatus, t: Translate): string {
+export function describeRepresentative(rep: Pick<OrgRepresentativeStatus, 'status'>, t: Translate): string {
   return t(`eligibility.representative.status.${rep.status}`);
 }
 
@@ -45,12 +45,15 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'source_invalid',
   'baseline_invalid',
   'event_conflict',
+  'settings_changed',
+  'settings_version_required',
   'event_managed_by_project',
   'event_archived',
   'event_hidden',
   'event_quota_exceeded',
   'update_too_soon',
-  'hotfix_override_required',
+  'hotfix_changed',
+  'hotfix_unchanged',
   'publish_conflict',
   'version_exists',
   'version_tag_required',
@@ -97,6 +100,7 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'gallery_changed',
   'gallery_unsupported',
   'gallery_hidden',
+  'gallery_field_not_allowed',
   'evaluation_conflict',
   'internal_error',
 ]);

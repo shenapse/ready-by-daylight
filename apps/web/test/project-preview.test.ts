@@ -501,8 +501,6 @@ describe('the preview page', () => {
     const author = page({}, { project: published, base: 'published' });
     expect(author).toContain(note);
     expect(author).toContain('Broken perk');
-    expect(author).toContain(text('studio.hotfix.compared'));
-    expect(page({}, { project: published })).not.toContain(text('studio.hotfix.compared'));
     expect(page({ mode: 'player' }, { project: published, base: 'published' })).toContain(note);
   });
 

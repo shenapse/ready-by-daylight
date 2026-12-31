@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useBlocker } from '@tanstack/react-router';
-import { CheckCircle2, ExternalLink, Eye, EyeOff, ImagePlus, LayoutGrid, RefreshCw, Trash2 } from 'lucide-react';
+import { Link, useBlocker } from '@tanstack/react-router';
+import { CheckCircle2, ExternalLink, Eye, EyeOff, LayoutGrid, RefreshCw } from 'lucide-react';
+import { PUBLISHER_NAME_MAX } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { ApiClientError, previewWatchGallery, publishWatchGallery, withdrawWatchGallery } from '../../lib/api';
 import { useApp } from '../../lib/context';
+import { describeRepresentative } from '../../lib/eligibility';
 import {
   CANDIDATE_FILTERS,
   type CandidateFilter,
@@ -19,21 +21,20 @@ import {
   initialDraft,
   INTRODUCTION_MAX,
   isDiscordInvite,
+  isPersonalName,
   isWebsiteUrl,
   matchesFilter,
-  readLogo,
   rebaseAfterWithdrawal,
-  TEAM_NAME_MAX,
 } from '../../lib/gallery';
 import { useSignOutGuard } from '../../lib/signOut';
-import type { GalleryContent, GallerySettings, GalleryViolationDisplay, PublicGallery, WatchlistDetails } from '../../lib/types';
+import type { GalleryContent, GallerySettings, GalleryViolationDisplay, PublicGallery, WatchGallery, WatchlistDetails } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
 import { useGradual } from '../../lib/useGradual';
 import { useWatchRules } from '../../lib/useWatchRules';
 import { targetName } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
 import { Dialog } from '../Dialog';
-import { GalleryEmbedFields, useGalleryEmbed } from '../gallery/GalleryEmbedFields';
+import { type EmbeddedGallery, GalleryEmbedFields, useGalleryEmbed } from '../gallery/GalleryEmbedFields';
 import { GalleryView } from '../gallery/GalleryView';
 import { KillerGroups } from '../KillerGroup';
 import { CodeBlock } from '../CodeBlock';
@@ -80,8 +81,6 @@ export function WatchGalleryTab({
   const [filter, setFilter] = useState<CandidateFilter>('all');
   /** Changed by hand since the filter was chosen. These stay, so that a click never removes what it was on. */
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
-  const [logoFailed, setLogoFailed] = useState(false);
-  const logoInput = useRef<HTMLInputElement>(null);
 
   /** The gallery's revision as last loaded, also for what goes on after a request. */
   const loadedRevision = useRef(0);
@@ -137,6 +136,9 @@ export function WatchGalleryTab({
   const rendered = new Set(blocks.flatMap(({ sections }) => sections.flatMap(({ sheets }) => sheets)).slice(0, count));
   const changed = candidates.filter(({ state }) => state === 'changed');
   const { settings } = draft;
+  /** Reviewed, so that it may show more than a person. */
+  const { org } = watchlist;
+  const nameOk = org !== null || isPersonalName(settings.teamName);
   const websiteOk = isWebsiteUrl(settings.websiteUrl);
   const discordOk = isDiscordInvite(settings.discordUrl);
 
@@ -169,7 +171,8 @@ export function WatchGalleryTab({
     }));
 
   const onChanged = (error: unknown): boolean => {
-    if (error instanceof ApiClientError && error.code === 'gallery_changed') void onReload();
+    // The second one lapsed while the page was open. After loading, the page explains it.
+    if (error instanceof ApiClientError && ['gallery_changed', 'org_representative_recheck_required'].includes(error.code ?? '')) void onReload();
     return false;
   };
   const openPreview = () => {
@@ -224,15 +227,11 @@ export function WatchGalleryTab({
       { success: t('watch.gallery.withdrawn') },
     );
   };
-  const chooseLogo = async (file: File) => {
-    setLogoFailed(false);
-    try {
-      set({ logo: await readLogo(file) });
-    } catch {
-      setLogoFailed(true);
-    }
-  };
 
+  const { representativeStatus } = watchlist;
+  const representativeNotice = canManage && representativeStatus !== null && representativeStatus !== 'verified' && (
+    <RepresentativeNotice status={representativeStatus} orgSlug={org?.slug} onReload={onReload} />
+  );
   const isPublic = gallery !== null && gallery.isPublished && !gallery.isHiddenByModerator && target.available;
   const canPublish = canManage && target.available && !gallery?.isHiddenByModerator && !isOutdated;
   const url = gallery && galleryUrl(window.location.origin, gallery.id);
@@ -265,7 +264,7 @@ export function WatchGalleryTab({
             <details>
               <summary className="cursor-pointer text-xs font-semibold text-sky-300">{t('watch.gallery.embed')}</summary>
               <div className="mt-2">
-                <GalleryEmbed galleryId={gallery.id} teamName={gallery.settings.teamName} />
+                <GalleryEmbed galleryId={gallery.id} gallery={{ teamName: gallery.settings.teamName, publisherType: gallery.publisherType }} />
               </div>
             </details>
             <div className="flex flex-wrap items-center gap-2">
@@ -293,6 +292,18 @@ export function WatchGalleryTab({
       {gallery?.isPublished && gallery.endedSheets > 0 && (
         <Notice tone="warning" title={t('watch.gallery.ended', { count: gallery.endedSheets })}>
           <p>{t('watch.gallery.endedNote')}</p>
+        </Notice>
+      )}
+
+      {representativeNotice}
+
+      {gallery && gallery.withheld.length > 0 && (
+        <Notice tone="warning" title={t('watch.gallery.withheld')}>
+          <WithheldFields fields={gallery.withheld} />
+          <p>{t(org ? 'watch.gallery.withheldNote.org' : 'watch.gallery.withheldNote.personal')}</p>
+          {org && canManage && gallery.withheld.includes('teamName') && <p>{t('watch.gallery.withheldOrgName')}</p>}
+          <p>{t(isPublic ? 'watch.gallery.withheldPublic' : 'watch.gallery.withheldPrivate')}</p>
+          <p className="font-semibold">{t('watch.gallery.withheldStored')}</p>
         </Notice>
       )}
 
@@ -350,6 +361,7 @@ export function WatchGalleryTab({
                         rules={rules}
                         target={target}
                         disabled={!canManage}
+                        allowsDescription={org !== null}
                         onChange={setSheet}
                         {...place}
                       />
@@ -361,71 +373,60 @@ export function WatchGalleryTab({
         )}
       </Panel>
 
-      <Panel title={t('watch.gallery.profile')} description={t('watch.gallery.profileNote')}>
+      <Panel title={t('watch.gallery.profile')} description={t(org ? 'watch.gallery.profileNote.org' : 'watch.gallery.profileNote.personal')}>
         <fieldset disabled={!canManage} className="grid gap-3 disabled:opacity-60 sm:grid-cols-2">
-          <TextField label={t('watch.gallery.teamName')} value={settings.teamName} max={TEAM_NAME_MAX} onChange={(teamName) => set({ teamName })} />
-          <div className="space-y-1 text-xs">
-            <span className="font-semibold text-slate-400">{t('watch.gallery.logo')}</span>
-            <div className="flex items-center gap-2">
-              {settings.logo && <img src={settings.logo} alt="" className="h-10 w-10 rounded-lg object-contain" />}
-              <input
-                ref={logoInput}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                aria-label={t('watch.gallery.logo')}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) void chooseLogo(file);
-                }}
+          {org ? (
+            <>
+              <div className="text-xs sm:col-span-2">
+                <Check
+                  label={t('watch.gallery.showOrgName', { name: org.name })}
+                  note={t('watch.gallery.showOrgNameNote')}
+                  checked={settings.teamName !== null}
+                  onChange={(isNamed) => set({ teamName: isNamed ? org.name : null })}
+                />
+              </div>
+              <TextField
+                label={t('watch.gallery.website')}
+                value={settings.websiteUrl}
+                max={500}
+                placeholder="https://"
+                error={websiteOk ? null : t('watch.gallery.websiteInvalid')}
+                onChange={(websiteUrl) => set({ websiteUrl })}
               />
-              <Button icon={ImagePlus} onClick={() => logoInput.current?.click()}>
-                {t('watch.gallery.chooseLogo')}
-              </Button>
-              {settings.logo && (
-                <Button icon={Trash2} onClick={() => set({ logo: null })}>
-                  {t('common.remove')}
-                </Button>
-              )}
-            </div>
-            {logoFailed && (
-              <p role="alert" className="text-rose-300">
-                {t('watch.gallery.logoFailed')}
-              </p>
-            )}
-          </div>
-          <TextField
-            label={t('watch.gallery.website')}
-            value={settings.websiteUrl}
-            max={500}
-            placeholder="https://"
-            error={websiteOk ? null : t('watch.gallery.websiteInvalid')}
-            onChange={(websiteUrl) => set({ websiteUrl })}
-          />
-          <TextField
-            label={t('watch.gallery.discord')}
-            value={settings.discordUrl}
-            max={500}
-            placeholder="https://discord.gg/"
-            error={discordOk ? null : t('watch.gallery.discordInvalid')}
-            onChange={(discordUrl) => set({ discordUrl })}
-          />
-          <div className="sm:col-span-2">
+              <TextField
+                label={t('watch.gallery.discord')}
+                value={settings.discordUrl}
+                max={500}
+                placeholder="https://discord.gg/"
+                error={discordOk ? null : t('watch.gallery.discordInvalid')}
+                onChange={(discordUrl) => set({ discordUrl })}
+              />
+              <div className="sm:col-span-2">
+                <TextField
+                  label={t('watch.gallery.introduction')}
+                  value={settings.introduction}
+                  max={INTRODUCTION_MAX}
+                  multiline
+                  onChange={(introduction) => set({ introduction })}
+                />
+              </div>
+            </>
+          ) : (
             <TextField
-              label={t('watch.gallery.introduction')}
-              value={settings.introduction}
-              max={INTRODUCTION_MAX}
-              multiline
-              onChange={(introduction) => set({ introduction })}
+              label={t('watch.gallery.publisherName')}
+              value={settings.teamName}
+              // More than allowed, because the browser counts otherwise: the limit is in code points.
+              max={2 * PUBLISHER_NAME_MAX}
+              error={nameOk ? null : t('watch.gallery.publisherNameInvalid')}
+              onChange={(teamName) => set({ teamName })}
             />
-          </div>
+          )}
         </fieldset>
       </Panel>
 
       <Panel title={t('watch.gallery.display')}>
         <fieldset disabled={!canManage} className="space-y-4 text-xs disabled:opacity-60">
-          <Check label={t('watch.gallery.showPlayerNames')} note={t('watch.gallery.showPlayerNamesNote')} checked={settings.showPlayerNames} onChange={(showPlayerNames) => set({ showPlayerNames })} />
+          <Check label={t('watch.gallery.showPlayerNames')} note={t(org ? 'watch.gallery.showPlayerNamesNote.org' : 'watch.gallery.showPlayerNamesNote')} checked={settings.showPlayerNames} onChange={(showPlayerNames) => set({ showPlayerNames })} />
           <Check label={t('watch.gallery.showDates')} note={t('watch.gallery.showDatesNote')} checked={settings.showDates} onChange={(showDates) => set({ showDates })} />
           <Choice
             label={t('watch.gallery.violations')}
@@ -451,7 +452,7 @@ export function WatchGalleryTab({
             tone="primary"
             icon={Eye}
             busy={busy === 'preview'}
-            disabled={!canPublish || busy !== null || chosen.length === 0 || !websiteOk || !discordOk || (isPublic && !isDirty && gallery.endedSheets === 0)}
+            disabled={!canPublish || busy !== null || chosen.length === 0 || !nameOk || !websiteOk || !discordOk || (isPublic && !isDirty && gallery.endedSheets === 0 && gallery.withheld.length === 0)}
             onClick={openPreview}
           >
             {t('watch.gallery.preview')}
@@ -466,6 +467,8 @@ export function WatchGalleryTab({
           rulesetName={targetName(t, target, gameLocale)}
           isUnlisted={target.isUnlisted}
           isUpdate={gallery?.isPublished ?? false}
+          withheld={gallery?.withheld ?? []}
+          representativeNotice={representativeNotice}
           busy={busy === 'publish'}
           onClose={() => setReview(null)}
           onPublish={publish}
@@ -475,11 +478,51 @@ export function WatchGalleryTab({
   );
 }
 
-function PreviewDialog({
+/** Why the organization cannot publish, and where its owner renews the check. */
+function RepresentativeNotice({
+  status,
+  orgSlug,
+  onReload,
+}: {
+  status: NonNullable<WatchlistDetails['watchlist']['representativeStatus']>;
+  orgSlug: string | undefined;
+  onReload: () => Promise<void>;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const { auth } = useApp();
+  const isOwner = auth.memberships.some((membership) => membership.orgSlug === orgSlug && membership.role === 'owner');
+  return (
+    <Notice tone="warning" title={t('watch.gallery.representative')}>
+      <p>{describeRepresentative({ status }, t)}</p>
+      <p>{t('watch.gallery.representativeNote')}</p>
+      {!isOwner && <p>{t('eligibility.representative.askOwner')}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* In a new tab, so that what is not published yet stays here. */}
+        <Link to="/organizer" target="_blank" rel="noopener noreferrer" className={buttonClass('info')}>
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          {t(isOwner ? 'eligibility.representative.recheckButton' : 'watch.gallery.representativeOpen')}
+        </Link>
+        <Button icon={RefreshCw} onClick={() => void onReload()}>
+          {t('common.refresh')}
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
+function WithheldFields({ fields }: { fields: WatchGallery['withheld'] }): React.JSX.Element {
+  const { t } = useI18n();
+  return <p>{fields.map((field) => t(`watch.gallery.withheld.${field}`)).join(t('common.listSeparator'))}</p>;
+}
+
+/** The last step before anything is published. */
+export function PreviewDialog({
   review: { preview, hiddenSheets },
   rulesetName,
   isUnlisted,
   isUpdate,
+  withheld,
+  representativeNotice,
   busy,
   onClose,
   onPublish,
@@ -488,6 +531,10 @@ function PreviewDialog({
   rulesetName: string;
   isUnlisted: boolean;
   isUpdate: boolean;
+  /** What this publication deletes from what is stored. */
+  withheld: WatchGallery['withheld'];
+  /** What keeps the organization from publishing. The preview itself does not depend on it. */
+  representativeNotice: React.ReactNode;
   busy: boolean;
   onClose: () => void;
   onPublish: () => void;
@@ -503,15 +550,22 @@ function PreviewDialog({
       footer={
         <>
           <Button onClick={onClose}>{t('watch.gallery.back')}</Button>
-          <Button tone="primary" busy={busy} onClick={onPublish}>
+          <Button tone="primary" busy={busy} disabled={Boolean(representativeNotice)} onClick={onPublish}>
             {t(isUpdate ? 'watch.gallery.update' : 'watch.gallery.publish')}
           </Button>
         </>
       }
     >
+      {representativeNotice}
       {isUnlisted && (
         <Notice tone="warning" title={t('watch.gallery.unlisted')}>
           <p>{t('watch.gallery.unlistedNote', { name: rulesetName, path: preview.ruleset.path })}</p>
+        </Notice>
+      )}
+      {withheld.length > 0 && (
+        <Notice tone="warning" title={t('watch.gallery.withheldDelete')}>
+          <WithheldFields fields={withheld} />
+          <p>{t('watch.gallery.withheldDeleteNote')}</p>
         </Notice>
       )}
       <Notice>
@@ -527,9 +581,9 @@ function PreviewDialog({
 }
 
 /** The whole gallery for another website. Parts of it are made on the public page, where the filters are. */
-function GalleryEmbed({ galleryId, teamName }: { galleryId: string; teamName: string | null }): React.JSX.Element {
+function GalleryEmbed({ galleryId, gallery }: { galleryId: string; gallery: EmbeddedGallery }): React.JSX.Element {
   const { t } = useI18n();
-  const embed = useGalleryEmbed(galleryId, teamName, WHOLE_GALLERY);
+  const embed = useGalleryEmbed(galleryId, gallery, WHOLE_GALLERY);
   return (
     <div className="space-y-2">
       <p className="text-xs text-slate-400">{t('watch.gallery.embedNote')}</p>

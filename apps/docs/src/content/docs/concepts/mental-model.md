@@ -7,13 +7,13 @@ Ready by Daylight resolves every perk, item, add-on, offering, map, combination,
 
 > **Every applicable restriction must pass. A single active ban is enough to prohibit an entry.**
 
-![Two entries go through the six gates in order: catalog, pool, general, groups, killer, hotfix. One passes every gate and is allowed. The other is stopped at a single closed gate and is banned.](../../../assets/mental-model/01-overview.svg)
+![Two entries go through five gates in order: catalog, pool, general, groups, killer. One passes every gate and is allowed. The other is stopped at a single closed gate and is banned. Behind the gates is a separate hotfix layer, which has no ruling for either entry, so both results stay as they are.](../../../assets/mental-model/01-overview.svg)
 
 A missing rule or a later whitelist never lifts an earlier ban. To lift a restriction for a specific killer or group, record an exception (`except`) directly on that restriction.
 
 ## Evaluation pipeline
 
-For any matchup involving killer $K$ (belonging to groups $G_1, \dots, G_n$, if any), an entity passes through six stages:
+For any matchup involving killer $K$ (belonging to groups $G_1, \dots, G_n$, if any), an entity passes through five stages. Temporary rulings (hotfixes), if there are any, then act on the result:
 
 ```text
 Locked Catalog -> Pool -> General -> Every Group of K -> Killer K -> Hotfix
@@ -26,11 +26,11 @@ Locked Catalog -> Pool -> General -> Every Group of K -> Killer K -> Hotfix
 | **General** | `general.yaml` | Restrictions, combination bans, and team limits that apply to every match unless an exception is recorded on the restriction. |
 | **Group** | `groups/<group>.yaml` (for every group of $K$) | Additional restrictions for every killer in that group, subject to exceptions on the group's restrictions. Killers with no group skip this stage. |
 | **Killer** | `killers/<killer>.yaml` | Additional restrictions, maps, power add-ons, and match flags for killer $K$ alone. Takes no exceptions. |
-| **Hotfix** | Production hotfix overlay | Emergency bans applied on top of the published ruleset. Ordinary exceptions cannot lift a hotfix ban. |
+| **Hotfix** | Temporary rulings on the published version | Not a rule file: once everything above is evaluated, a ruling replaces the result for the entry it names, whether to ban or to allow it. |
 
 The locked catalog and the pool are boundaries rather than rules. The catalog holds every entry and every killer; the pool is the part of it that the event adopted. Only entries inside the pool go on to the stages that follow.
 
-![The pool is a box inside the catalog box. Entries and killers inside the pool go on to the general, groups, killer and hotfix gates. Entries and killers that are in the catalog but outside the pool go nowhere.](../../../assets/mental-model/02-catalog-pool.svg)
+![The pool is a box inside the catalog box. Entries and killers inside the pool go on to the general, groups and killer gates. Entries and killers that are in the catalog but outside the pool do not reach them.](../../../assets/mental-model/02-catalog-pool.svg)
 
 ### Which killer applies?
 
@@ -70,7 +70,7 @@ Each restriction block in a file answers one question for **its own scope and ca
 | `general.yaml` | `killer`, `group` | Lifts the general restriction for one killer or every member of one group. |
 | `groups/<group>.yaml` | `killer`, another `group` | Lifts the group restriction for one killer, or for killers shared with another group. Naming its own group is an `invalid_exception` error. |
 | `killers/<killer>.yaml` | None | Edit the killer's own rule directly instead. |
-| Hotfix overlay | None | Withdraw the hotfix to lift an emergency ban. |
+| Hotfix | None | Withdraw the temporary ruling. |
 
 Key rules for exceptions:
 
@@ -80,9 +80,11 @@ Key rules for exceptions:
 
 ## Hotfixes
 
-A hotfix is an emergency list of bans that an organizer applies on top of the published ruleset. It names the entries, killers, or maps to stop, applies in every match, and takes no `except`: an entry that an exception lets through an earlier restriction is still stopped by the hotfix. Entries that the hotfix does not name are unaffected. To lift the ban, withdraw the hotfix. See [Emergency Hotfixes](/guides/workflows/#emergency-hotfixes) for how to apply one.
+A hotfix is a set of temporary rulings on the published ruleset. It comes **after** the evaluation above instead of being one more check: the result of the files is kept, and each ruling replaces it for the one entry it names. So a ruling can ban an entry that passes every check, and it can allow one that is banned, as in the picture, or outside the pool.
 
-![Two entries are checked against killer X. The first goes through an exception on the general gate and passes the group gate and the gate of killer X, but the hotfix gate carries a list that names it and stops it. The second entry is not on that list and passes every gate.](../../../assets/mental-model/06-hotfix.svg)
+A ruling applies against every killer or against a single one, and the more specific ruling goes first: single killer, then all killers, then the files. It takes no `except`, never affects other entries, and relaxes no limit, banned combination, or requirement. Withdraw it, and the next level decides again. See [Temporary Rulings](/guides/workflows/#temporary-rulings-hotfix) for how to manage them.
+
+![Two entries are checked against killer X. The first passes the general gate, the group gate and the gate of killer X, so its normal result is allowed; a ruling in the hotfix layer replaces it with banned. The second is stopped at the general gate, so its normal result is banned; another ruling replaces it with allowed.](../../../assets/mental-model/06-hotfix.svg)
 
 ## Killer groups
 
@@ -128,7 +130,7 @@ Maps are configured in **two places only**: [`pool.yaml`](/schema/pool/#maps) an
 
 - **Pool comes first.** A map outside the pool is `out_of_pool` for every killer, even if a killer file lists it.
 - **No exceptions.** Neither `pool.yaml` nor `killers/<killer>.yaml` takes `except` on maps; edit the map list directly.
-- **Hotfix applies on top.** A hotfix `bannedMaps` entry bans the map regardless of pool or killer lists.
+- **Hotfix applies on top.** A temporary ruling bans or allows a map regardless of pool or killer lists.
 
 ## Worked example: The Nurse in S-Tier
 

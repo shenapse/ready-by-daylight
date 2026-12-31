@@ -1,7 +1,6 @@
 import {
   compileFor,
   diffCompiledRulesets,
-  type HotfixOverlay,
   localizedDescriptionSchema,
   localizedNameSchema,
   normalizeFileMap,
@@ -26,6 +25,7 @@ import {
   ephemeralLimits,
   loadEphemeralCompiled,
   loadEphemeralSourceZip,
+  readCurrentEvent,
   requireWritableEvent,
   UPDATE_INTERVAL_MS,
   updateEvent,
@@ -44,6 +44,7 @@ import {
   stillOwner,
 } from '../github/access.js';
 import { githubConfig } from '../github/client.js';
+import { parseHotfix } from '../hotfixes.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import {
   accountRateLimit,
@@ -61,8 +62,9 @@ import {
   INACTIVE_GRACE_MS,
   isInactive,
   liveState,
+  publishedFiles,
   loadSnapshotFiles,
-  loadStoredZip,
+  loadSnapshotZip,
   maxProjectBytes,
   type NewProject,
   onlyFilesDiffer,
@@ -97,6 +99,7 @@ import {
   findRuleset,
   getVersion,
   hotfixResolutionSchema,
+  refuseHotfixDiscard,
   loadSourceZip,
   publishVersion,
   readBundleUpload,
@@ -195,6 +198,33 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
           .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
   ]);
   const onlyFilesChanged = fileOnlyChanges(c, project, source);
+  /** One event with its comparison, both of the same revision; `null` when it was deleted meanwhile. */
+  const eventJson = async (listed: EphemeralRulesetRow) => {
+    let event: EphemeralRulesetRow | null = listed;
+    const onlyFiles = await orFalse(project, () =>
+      readCurrentEvent(
+        () =>
+          db.prepare('SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?')
+            .bind(listed.id, project.id, now).first<EphemeralRulesetRow>(),
+        async (current) => {
+          event = current;
+          if (!current || ephemeralEffectiveStatus(current, now) !== 'active') return false;
+          return onlyFilesChanged(
+            current.source_hash,
+            () => loadEphemeralSourceZip(c.env.STORAGE, current),
+            async () => effectiveEphemeralVisibility(current),
+          );
+        },
+        listed,
+      ),
+    );
+    return event && {
+      ...ephemeralEventAdminJson(event, now),
+      nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+      hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
+      onlyFilesChanged: onlyFiles,
+    };
+  };
   return {
     ...projectBaseJson(project, org && role && { org, role }, now, isGuest ? { ownerSuspended } : null),
     /** The newest files, which may have errors. */
@@ -210,33 +240,28 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
       version: versionJson(live),
       hasUnpublishedChanges: source !== null && source.content_hash !== live.source_hash,
       /** The unpublished changes make no difference to the rules or to what players see. */
-      onlyFilesChanged: await onlyFilesChanged(
-        live.source_hash,
-        () => loadSourceZip(c.env.STORAGE, live),
-        () => publishedVisibility(c, project),
+      onlyFilesChanged: await orFalse(project, () =>
+        onlyFilesChanged(
+          live.source_hash,
+          () => loadSourceZip(c.env.STORAGE, live),
+          () => publishedVisibility(c, project),
+        ),
       ),
       /** Something else became live after the draft started from (or was published as) its base. */
       behindLive: project.base_version_id !== live.id,
     },
-    events: await Promise.all(events.map(async (event) => ({
-      ...ephemeralEventAdminJson(event, now),
-      nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
-      hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
-      onlyFilesChanged:
-        ephemeralEffectiveStatus(event, now) === 'active' &&
-        (await onlyFilesChanged(
-          event.source_hash,
-          () => loadEphemeralSourceZip(c.env.STORAGE, event),
-          async () => effectiveEphemeralVisibility(event),
-        )),
-    }))),
+    events: (await Promise.all(events.map(eventJson))).filter((event) => event !== null),
   };
 }
 
-/**
- * Compares the newest files with published ones, compiling only when they differ. `false` also when
- * that cannot be told: the changes are then shown as ordinary ones.
- */
+/** `false` also when a comparison cannot be made: the changes are then shown as ordinary ones. */
+const orFalse = (project: ProjectRow, compare: () => Promise<boolean>): Promise<boolean> =>
+  compare().catch((error: unknown) => {
+    console.error('Could not compare a project with its published files', project.id, error);
+    return false;
+  });
+
+/** Compares the newest files with published ones, compiling only when they differ. */
 function fileOnlyChanges(c: ServiceContext, project: ProjectRow, source: SnapshotRow | null) {
   let compiled: ReturnType<typeof compileSnapshot> | undefined;
   return async (
@@ -245,14 +270,9 @@ function fileOnlyChanges(c: ServiceContext, project: ProjectRow, source: Snapsho
     loadVisibility: () => Promise<VisibilityPolicy | null>,
   ): Promise<boolean> => {
     if (!source || source.valid !== 1 || source.content_hash === publishedHash) return false;
-    try {
-      compiled ??= compileSnapshot(c, project, source);
-      const [{ ruleset }, zip, visibility] = await Promise.all([compiled, loadPublished(), loadVisibility()]);
-      return ruleset !== null && visibility !== null && onlyFilesDiffer(project, zip, ruleset, visibility);
-    } catch (error) {
-      console.error('Could not compare a project with its published files', project.id, error);
-      return false;
-    }
+    compiled ??= compileSnapshot(c, project, source);
+    const [{ ruleset }, zip, visibility] = await Promise.all([compiled, loadPublished(), loadVisibility()]);
+    return ruleset !== null && visibility !== null && onlyFilesDiffer(project, zip, ruleset, visibility);
   };
 }
 
@@ -872,7 +892,7 @@ export const projectRoutes = new Hono<AppEnv>()
     await touchProject(c, project);
     const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('source') }), c.req.query());
     const snapshot = await requireSnapshot(c, project, name);
-    return c.body(await loadStoredZip(c, snapshot.source_r2_key), 200, {
+    return c.body(await loadSnapshotZip(c, snapshot), 200, {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="${project.slug}-r${snapshot.revision}.zip"`,
     });
@@ -928,7 +948,7 @@ export const projectRoutes = new Hono<AppEnv>()
     const { ruleset: next, diagnostics } = await compileSnapshot(c, project, snapshot);
     let before;
     if (base === 'published') {
-      before = project.org_id === null ? null : (await liveState(c, project.org_id, project.slug)).compiled;
+      before = await publishedFiles(c, project);
     } else {
       before = (await compileSnapshot(c, project, await requireSnapshot(c, project, base))).ruleset;
     }
@@ -958,16 +978,20 @@ export const projectRoutes = new Hono<AppEnv>()
         actorUserId: user.id,
       });
     } else {
-      const event = await c.env.DB.prepare(
-        'SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?',
-      )
-        .bind(input.eventId, project.id, c.var.deps.now())
-        .first<EphemeralRulesetRow>();
-      if (!event) throw notFound('Event');
-      updated = await writeBaseline(c, project, unpackBundleZip(await loadEphemeralSourceZip(c.env.STORAGE, event)), {
+      const find = async () => {
+        const event = await c.env.DB.prepare(
+          'SELECT * FROM ephemeral_rulesets WHERE id = ? AND project_id = ? AND purge_at > ?',
+        )
+          .bind(input.eventId, project.id, c.var.deps.now())
+          .first<EphemeralRulesetRow>();
+        if (!event) throw notFound('Event');
+        return event;
+      };
+      const { zip, label } = await readCurrentEvent(find, async (event) => ({
+        zip: await loadEphemeralSourceZip(c.env.STORAGE, event),
         label: `${event.id} rev-${event.revision}`,
-        actorUserId: user.id,
-      });
+      }));
+      updated = await writeBaseline(c, project, unpackBundleZip(zip), { label, actorUserId: user.id });
     }
     if (!updated) throw projectConflict();
     return respond(c, access, updated);
@@ -992,6 +1016,7 @@ export const projectRoutes = new Hono<AppEnv>()
     await touchProject(c, project);
     await accountRateLimit(c, 'project-review', user.id, 240);
     const { target, hotfixResolution } = await readJson(c, reviewSchema);
+    refuseHotfixDiscard(hotfixResolution);
     requireTargetOwner(project, target.kind);
     const snapshot = await publishableSnapshot(c, project);
     const files = await loadSnapshotFiles(c, snapshot);
@@ -999,42 +1024,43 @@ export const projectRoutes = new Hono<AppEnv>()
 
     if (target.kind === 'ruleset') {
       const live = await liveState(c, org!.id, project.slug);
-      const hotfixJson = live.version?.hotfix_json ?? null;
-      const overlay = hotfixJson && hotfixResolution === 'keep' ? (JSON.parse(hotfixJson) as HotfixOverlay) : undefined;
-      const { ruleset, diagnostics } = compileFor(project.slug, files, overlay);
+      const hotfix = parseHotfix(live.version?.hotfix_json);
+      const { ruleset, diagnostics } = compileFor(project.slug, files, hotfix ?? undefined);
       if (!ruleset) throw new ApiError(400, 'invalid_ruleset', 'The ruleset has errors', { diagnostics });
       return c.json({
         ...pinned,
         expectedVersionId: live.version?.id ?? null,
         liveVersionTag: live.version?.version_tag ?? null,
         suggestedVersionTag: ruleset.version ?? null,
-        hotfix: hotfixJson && (JSON.parse(hotfixJson) as unknown),
+        hotfix,
         diagnostics,
         diff: live.compiled && diffCompiledRulesets(live.compiled, ruleset),
         review: reviewPublication(live.compiled, ruleset, { diagnostics }),
       });
     }
-    const event = target.kind === 'event' ? await requireProjectEvent(c, access, target.eventId) : null;
-    const hotfixJson = event?.hotfix_json ?? null;
-    const overlay = hotfixJson && hotfixResolution === 'keep' ? (JSON.parse(hotfixJson) as HotfixOverlay) : undefined;
-    const { compiled, diagnostics } = await compileAndPackEphemeral(
-      files,
-      event?.id ?? 'preview',
-      (event?.revision ?? 0) + 1,
-      ephemeralLimits(c.env).maxBytes,
-      overlay,
-    );
-    const live = event && (await loadEphemeralCompiled(c.env.STORAGE, event));
-    return c.json({
-      ...pinned,
-      expectedRevision: event?.revision ?? null,
-      nextUpdateAt: event?.last_formal_update_at == null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
-      hotfix: hotfixJson && (JSON.parse(hotfixJson) as unknown),
-      diagnostics,
-      diff: live && diffCompiledRulesets(live, compiled),
-      review: reviewPublication(live, compiled, { diagnostics }),
-      /** What a new event shows unless its settings say otherwise. */
-      visibility: compiled.visibility,
+    const find = async () => (target.kind === 'event' ? requireProjectEvent(c, access, target.eventId) : null);
+    // The revision, its rulings and the review must belong together: the publication relies on it.
+    return readCurrentEvent(find, async (event) => {
+      const live = event && (await loadEphemeralCompiled(c.env.STORAGE, event));
+      const hotfix = parseHotfix(event?.hotfix_json);
+      const { compiled, diagnostics } = await compileAndPackEphemeral(
+        files,
+        event?.id ?? 'preview',
+        (event?.revision ?? 0) + 1,
+        ephemeralLimits(c.env).maxBytes,
+        hotfix ?? undefined,
+      );
+      return c.json({
+        ...pinned,
+        expectedRevision: event?.revision ?? null,
+        nextUpdateAt: event?.last_formal_update_at == null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+        hotfix,
+        diagnostics,
+        diff: live && diffCompiledRulesets(live, compiled),
+        review: reviewPublication(live, compiled, { diagnostics }),
+        /** What a new event shows unless its settings say otherwise. */
+        visibility: compiled.visibility,
+      });
     });
   })
 
@@ -1045,6 +1071,7 @@ export const projectRoutes = new Hono<AppEnv>()
     await requireAuthoring(c, access, { publishes: true });
     await accountRateLimit(c, 'project-publish', user.id, 60);
     const input = await readJson(c, publishSchema);
+    refuseHotfixDiscard(input.hotfixResolution);
     const { target } = input;
     requireTargetOwner(project, target.kind);
     const snapshot = await publishableSnapshot(c, project);
@@ -1068,7 +1095,6 @@ export const projectRoutes = new Hono<AppEnv>()
         changelogMd: target.changelogMd,
         expectedLiveVersionId: target.expectedVersionId,
         acknowledgeNewlyAllowed: input.acknowledgeNewlyAllowed,
-        hotfixResolution: input.hotfixResolution,
         guard: {
           sql: 'EXISTS (SELECT 1 FROM projects WHERE id = ? AND source_snapshot_id = ? AND good_snapshot_id = source_snapshot_id)',
           params: [project.id, snapshot.id],
@@ -1092,7 +1118,6 @@ export const projectRoutes = new Hono<AppEnv>()
         const { event, ...rest } = await updateEvent(c, user, existing, {
           ...common,
           expectedRevision: target.expectedRevision,
-          hotfixResolution: input.hotfixResolution,
         });
         result = { ok: true, event: ephemeralEventAdminJson(event, c.var.deps.now()), ...rest };
       }

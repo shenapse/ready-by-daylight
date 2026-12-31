@@ -70,12 +70,35 @@ Every write is conditional on the `revision` and `management_epoch` that the wri
 
 Newly allowed content and relaxed restrictions need the usual acknowledgement ([architecture §5.2](architecture.md#52-publication-review)).
 
-If a **hotfix** is live on the target, the publisher must choose (`409 hotfix_override_required` otherwise):
+### Temporary rulings (Hotfix)
 
-- `keep`: the same bans also apply to the new version;
-- `discard`: the hotfix ends, because the new version includes it or it is no longer needed.
+A hotfix is a set of temporary rulings on what is published. It sits **outside the evaluation of the YAML files**: the files are evaluated as usual, then each ruling replaces the result for the one entity it names, and nothing else.
 
-A hotfix only ever changes the published version. Projects and repositories stay as they are, so a lasting ban has to be added there too.
+- **What:** survivor and killer perks, items, item and power add-ons, offerings of each side, and maps. A ruling allows or bans. A permission works whatever bans the entity, also outside the pool, as long as the locked or bundled catalog has it. Killers can be disabled, never newly allowed.
+- **Against whom:** every killer, or single killers. A ruling for a killer goes before one for every killer, which goes before the files. A ruling for a killer never reaches other killers, or builds without an opponent.
+- **What it never relaxes:** duplicates, limits (0 included), banned combinations, requirements and the rules of the game. Builds are checked against the result after the rulings.
+- **Replacing:** a new ruling for the same entity and killer replaces the old one. A new one for every killer withdraws those for single killers, unless the person keeps them. That includes those waiting for the same save.
+- **Lifetime:** until somebody withdraws it, one by one or all at once. Publishing, GitHub sync and files that come to the same result never end it. The publication review lists the rulings and the disabled killers for information: whether the files agree by now, and which ones fall dormant or apply again.
+- **Dormant:** while its killer (for a power add-on, its owner) is not playable, a ruling waits. That includes a killer that the locked catalog does not have yet: the files allow nothing for it, so a ban matches them and an allowance differs. Organizers see it; players, exports and public data do not. A change that only touches dormant rulings still makes a version, whose tag and time are public like those of any other, but not what it is about.
+- **Reasons** are optional and can be added, edited or removed later, for each ruling and each disabled killer. They are public while the ruling is in force. The management page marks what has none. Applying the same verdict again without a reason keeps the one there is; only an explicit edit removes it. If somebody else changed a reason while it was being edited, the page asks which one to keep before it saves.
+- **Replacement notes** (`globalNotesOverride`) can be withdrawn alone, and their reason edited like any other.
+- **Several killers:** rulings on one entity with the same verdict and reason are shown as one entry, whose reason can be edited or which can be withdrawn as a whole or killer by killer. More than ten killers are counted, and their names unfold.
+- **Saving:** the page collects withdrawals, reasons and new rulings, and saves them together as one version or revision. Withdrawing everything is the exception: it takes effect once confirmed, and leaves rulings that are still being prepared on the page, unsaved. While a ruling is prepared, it shows what the files say, which rulings exist already and which killers are away. Allowing an item does not allow its add-ons.
+- **Changelog:** a hotfix version of a ruleset gets a generated English and Japanese changelog of what players notice, unless the request brings one. Reasons are left out, because the changelog stays public after the ruling ends, and so is everything dormant.
+- **History:** who applied, changed or withdrew what, and when, is shown to the people who manage the target and never published. For rulesets it comes from the versions, for events from the audit log.
+
+Projects and repositories stay as they are, so what should last has to be added there too.
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/orgs/:org/rulesets/:slug/hotfix`, `GET /api/events/:id/hotfix` | The rulings with their state, who applied them, what the files alone say (`normal`), and the history. Members of the organization, or the event's creator. |
+| `POST` on the same paths | `{ "change": { "apply": […], "withdraw": […], "reasons": […], "disableKillers": [{ "killer": …, "reason": … }], "restoreKillers": […], "killerReasons": [{ "killer": …, "reason": … }], "withdrawNotes": true, "notesReason": … } }`, or `{ "hotfix": null }` to withdraw everything. `expectedVersionId` or `expectedRevision` refuses the request when somebody else was faster. A request holds at most 1,000 rulings, counting each entry once per named killer. |
+
+Whatever a change newly allows needs the usual acknowledgement (`409 review_acknowledgement_required`), also when a ban is withdrawn. The same goes for files that newly allow something under a ruling: nothing changes for players yet, but it would stay allowed after the withdrawal, so it is approved when the files are published (`relaxedByFiles`). Other refusals: `409 hotfix_changed` (the ruling is gone), `hotfix_unchanged` and `no_hotfix`.
+
+The older request `{ "hotfix": { "bannedSurvivorPerks": […], … } }` still adds bans. Overlays of that form are evaluated together with the files, as before, until the first `change` turns their bans into rulings for every killer. A reason belongs to what the same request adds: one given with new notes is not shown for killers or bans that are in force already. Its caller is not told about rulings for single killers, so it never withdraws them; only a `change` does.
+
+A publication never withdraws a hotfix. `hotfixResolution: "discard"` is refused with `400 hotfix_discard_unsupported` wherever something is reviewed or published; withdraw the hotfix with the endpoint above. `"keep"` is accepted and changes nothing.
 
 ## 4. Previews
 
@@ -83,7 +106,7 @@ A hotfix only ever changes the published version. Projects and repositories stay
 
 - **Author view** (*Edit rules* while editing) is for everyone who may see the project. Its menu is arranged by purpose, beside the content on a wide screen and behind a button that names the open place on a narrow one. *Overview* shows what needs attention and leads to the rest. Under *The rules* (*Edit the rules* while editing), *General rules*, *Rules by killer*, *Groups*, *Find a perk or item* and *Pool* show each ruling with the rule behind it, hidden groups included. *Groups* shows a group as written, by its changes from the General rules, or as the General rules and the group together; while editing, its *Result* section shows the latter two for the draft. Under *Check*, *Errors and warnings* lists the problems, and can leave out severities and single kinds of findings (the counts elsewhere still cover all of them); *Changes* compares the version with the previous one without errors, the baseline or the published version, chosen there: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect; *Try a build* checks a loadout or a team against one killer, which also shows mistakes in the rules; *Compare killers and groups* sets killers or group combinations of this version side by side, without power add-ons and maps, which are chosen for each killer.
 - **Player preview** is what the published page would show, under the same visibility settings. *Try a build* checks a build under the rules as players would get them.
-- A live hotfix is never part of the preview, which shows the rules as if the next publication discarded it. The page says so while one is live.
+- A live hotfix is never part of the preview, nor of a comparison with the published version: both show what the files say. The page lists the rulings that stay in force on top.
 - Group combinations no killer has are marked *hypothetical*. Exceptions that name a killer are not applied to a combination.
 - The open place, killer, group and equipment are part of the address. Refreshing loads newer files and keeps them.
 
@@ -167,7 +190,7 @@ The Web Editor at `/editor` (formerly `/try`, which redirects to it) is the same
 
 - At most 3 at once per person, 14 days by default, 30 at most, then 14 days read-only before deletion; 2 MiB (`EPHEMERAL_*` settings).
 - There is no limit on the number of updates. Formal updates of one event are at least **5 minutes** apart (`429 update_too_soon` with `nextUpdateAt`). The first update after creation does not wait.
-- **Hotfixes** do not wait for that interval. They have their own limit of 20 per hour and person.
+- **Hotfixes** do not wait for that interval. They have their own limit of 60 requests per hour and person. A ruling that newly allows something takes two: the first is answered with the review to acknowledge.
 - An event published from a project is updated from that project. An event uploaded directly, or whose project was deleted, can still be updated by upload.
 
 ## 7. Inactive personal projects

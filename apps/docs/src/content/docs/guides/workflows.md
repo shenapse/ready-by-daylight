@@ -54,7 +54,7 @@ For teams that keep their ruleset in Git, connect a repository through Ready by 
   - `manual` (default, and the only mode for personal projects): syncs update the draft; a human publishes on the web.
   - `push` (organizations only, requires sync mode `push`): automatically publishes each synced push. Changes without any effect on the rules or on what players see, such as plain YAML comments, are synced but not published.
   - `release` (organizations only): publishes each non-draft, non-prerelease GitHub Release from its own commit without touching newer draft commits.
-- **Safety gate:** Automatic publications that **newly allow** content, **relax** a restriction, or conflict with a live hotfix pause as `awaiting_approval` until an organization owner or manager reviews and approves them on the GitHub tab.
+- **Safety gate:** Automatic publications that **newly allow** content or **relax** a restriction pause as `awaiting_approval` until an organization owner or manager reviews and approves them on the GitHub tab. A live hotfix does not hold up a sync: it stays in force on the new version. If the rulings change while an approval waits, the review is renewed and you look at it once more; edited reasons alone do not matter.
 - **Returning to Ready by Daylight:** Pausing or deleting a link does not unlock web editing. Use **Return to Ready by Daylight** explicitly to switch management back; files remain at the last synced state.
 
 > **Important:** Switching a project to GitHub, changing its repository/branch/directory, or returning it to Ready by Daylight **immediately revokes its preview link and all MCP tokens and OAuth connections** (including read-only ones). Issue a new preview link and re-authorize agents afterward.
@@ -211,7 +211,7 @@ Open **Preview** on any project (`/workspace/<project>/preview`) to inspect `goo
 - **Author view:** A menu arranged by purpose. *Overview* comes first; the rules are under *General rules*, *Rules by killer*, *Groups*, *Find a perk or item* and *Pool*; the checks are under *Errors and warnings* (which can leave out severities and single kinds of findings), *Changes* (diff against `previousGood`, `baseline`, or live), *Try a build* and *Compare killers and groups* (side-by-side killers or hypothetical group combinations). Reveals every rule layer and hidden groups. *Groups* shows a group as written, by its changes from the General rules, or as General + group; while editing, the *Result* section does so for the draft.
 - **Player preview:** Renders the exact public projection players will see under your `manifest.yaml` `visibility` settings.
 - **Try a build:** Available in both views. Building a loadout under the unpublished rules is a good way to find mistakes in them.
-- **Note on live hotfixes:** Previews never include an active production hotfix—they show the rules as if the next publication discards it.
+- **Note on live hotfixes:** Previews never include an active hotfix—they show what the files say. The temporary rulings stay in force on top of whatever you publish.
 
 ### 7-Day Preview Links
 
@@ -228,24 +228,31 @@ To share a draft with staff or captains who do not have an account, issue a **Pr
 
 Whenever you publish from a project (or an automatic GitHub sync runs), the server compares your candidate version against the currently live version **including any active hotfix**:
 
-1. **Newly allowed content (shown first):** Every entity transitioning from `banned` or `out_of_pool` to `allowed`, per matchup, along with the exception, pool inclusion, or withdrawn hotfix that unlocks it.
-2. **Relaxed restrictions:** Combination bans lifted for some matchups and team limits loosened (`max_perk_repetition`, per-perk overrides, item type caps).
-3. **Other changes & warnings:** Newly prohibited content, added/removed exceptions, group membership changes, pool/catalog changes, and compiler warnings.
+1. **Newly allowed content (shown first):** Every entity transitioning from `banned` or `out_of_pool` to `allowed`, per matchup, along with the exception, pool inclusion, or temporary ruling that unlocks it.
+2. **Usual rules relaxed under a temporary ruling:** What the files newly allow while a ruling still decides the outcome. It stays allowed once the ruling is withdrawn, so it is approved now.
+3. **Relaxed restrictions:** Combination bans lifted for some matchups and team limits loosened (`max_perk_repetition`, per-perk overrides, item type caps).
+4. **Other changes & warnings:** Newly prohibited content, added/removed exceptions, group membership changes, pool/catalog changes, and compiler warnings.
 
-If anything becomes newly allowed or any restriction is relaxed, publishing requires **one explicit acknowledgement token** (`acknowledgeNewlyAllowed`) covering both lists. If either the draft or the live target changes before you confirm, the token is invalidated and you must review again.
+If anything becomes newly allowed or any restriction is relaxed, publishing requires **one explicit acknowledgement token** (`acknowledgeNewlyAllowed`) covering all of these lists. If either the draft or the live target changes before you confirm, the token is invalidated and you must review again.
 
 **Why MCP and CLI never publish:** Keeping publication on the web with a human-confirmed review token ensures that neither a misconfigured script nor an LLM steered by untrusted text inside workspace files can silently unlock banned content in a live tournament.
 
 ---
 
-## Emergency Hotfixes
+## Temporary Rulings (Hotfix)
 
-An **Emergency Hotfix** is a fast production overlay applied on top of a live published version (for example, killswitching a bugged perk or killer mid-tournament).
+A **hotfix** is a set of temporary rulings on a published version, for example to stop a bugged perk mid-tournament, or to try out one that the rules ban.
 
-- **Effect:** Hotfix bans (`disabledKillers`, `bannedSurvivorPerks`, `bannedKillerPerks`, `bannedItems`, `bannedAddons`, `bannedOfferings`, `bannedMaps`) prohibit use immediately. Ordinary rule exceptions cannot lift a hotfix ban. Hotfix reasons and `globalNotesOverride` are always public.
-- **Scope:** A hotfix modifies **only** the live published version—it never edits your project files or GitHub repository.
-- **On your next publication:** If a hotfix is active when you publish a new version, you must explicitly choose:
-  - **`keep`:** Carry the active hotfix bans forward onto the newly published version.
-  - **`discard`:** End the hotfix (use this once you have added the lasting ban into your project files or Git repository, or when the emergency is over).
+- **Effect:** Each ruling **allows** or **bans** one perk, item, add-on, offering, or map. The YAML files are evaluated as usual, then the ruling replaces the result for that entry. A permission works whatever bans the entry, even from outside the pool. Killers can only be disabled.
+- **Several at once:** Withdrawals, reasons, and new rulings are collected on the page and go live together when you save. One save holds up to 1,000 rulings, counting each entry once per chosen killer. While you prepare a ruling, you see what the usual rules say, which rulings exist already, and which killers are not available.
+- **Scope:** Against every killer, or against single killers. A ruling for a single killer goes before one for all killers, which goes before the files. When you rule for all killers, existing rulings for single killers on the same entry, including those you have not saved yet, are listed and withdrawn unless you tick them.
+- **Unchanged:** Duplicates, limits (including `0`), banned combinations, and requirements still apply. An item whose type has a limit of `0` stays unusable even if a ruling allows it. Allowing an item does not allow its add-ons: allow banned ones separately.
+- **Until withdrawn:** Rulings stay in force across new versions and GitHub syncs, even when the files come to agree with them. The publication review shows them, disabled killers included, for information; there is nothing to choose. Withdraw rulings one at a time or all at once. **Withdraw everything** takes effect as soon as you confirm it; rulings you are still preparing stay on the page, unsaved.
+- **Many killers:** Rulings with the same entry, verdict, and reason are shown as one. Edit the reason or withdraw them together, or open the list to handle single killers. Reasons you are editing one by one stay until you type a reason for all of them.
+- **Dormant rulings:** While its killer is not available, a ruling waits and players do not see it. It applies again when the killer returns. A killer newer than your `catalog_version` counts as out of the pool, together with its add-ons, until you update the version. If you change only dormant rulings, the new version's number and time are public, but not what changed.
+- **Reasons and history:** A reason is optional, can be added, edited, or removed later for each ruling and each disabled killer, and is public while the ruling is in force. Applying the same ruling again without a reason keeps the existing one. If someone else changed a reason while you were editing it, you choose which one to keep; the page opens the entry in question. Replacement notes can be withdrawn on their own. The changelog of an organization's hotfix version is written for you, without reasons and dormant rulings. Who applied what and when is shown only to organizers.
+- **Acknowledgement:** Whatever a change newly allows, including by withdrawing a ban, has to be acknowledged first, as in any publication.
 
-Always mirror any lasting hotfix ban into your project or repository before choosing `discard` on the next release.
+Rulings change **only** what is published, never your project files or GitHub repository. Add whatever should last to the files as well.
+
+Organizations manage them on the organizer page under **Hotfix**, and creators of temporary events on the event's card under **Temporary rulings**.

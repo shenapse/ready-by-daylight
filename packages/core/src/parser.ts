@@ -1,5 +1,6 @@
 import { type GameCatalog, getCatalog, ITEM_TYPES, type LocalizedText } from '@rbd/catalog';
 import { z } from 'zod';
+import { hotfixKey } from './hotfix.js';
 import {
   admittingRarity,
   checkEntity,
@@ -54,6 +55,7 @@ import {
   type BalancingFileMap,
   type ChangelogEntry,
   type DiagnosticSubject,
+  type DiagnosticCode,
   type HotfixOverlay,
   POOL_CATEGORIES,
   RULE_CATEGORIES,
@@ -379,6 +381,39 @@ export function validateHotfix(
         ...(suggestions.length > 0 && { suggestions }),
       });
     }
+  }
+  const report = (code: DiagnosticCode, message: string, suggestions: string[] = []) => {
+    if (diagnostics.canEmitError(HOTFIX_FILE)) {
+      diagnostics.add({ severity: 'error', code, file: HOTFIX_FILE, message: `${message}${didYouMean(suggestions)}`, ...(suggestions.length > 0 && { suggestions }) });
+    } else diagnostics.recordOmittedErrors(HOTFIX_FILE, 1, true);
+  };
+  const suggest = (of: EntityKind, value: string) => (diagnostics.consumeSuggestion(HOTFIX_FILE) ? suggestEntitySlugs(catalog, of, value) : []);
+  // A reason that belongs to nothing would vanish on the next edit, or show up once the killer is disabled.
+  const disabled = new Set(parsed.data.disabledKillers);
+  for (const killer of Object.keys(parsed.data.disabledKillerReasons ?? {})) {
+    if (!checkEntity(catalog, 'killer', killer, {}, false).ok) {
+      report('unknown_slug', `"${killer}" in disabledKillerReasons is not a killer.`, suggest('killer', killer));
+    } else if (!disabled.has(killer)) {
+      report('schema_violation', `"${killer}" in disabledKillerReasons is not among disabledKillers.`);
+    }
+  }
+  const targets = new Set<string>();
+  for (const [index, ruling] of (parsed.data.rulings ?? []).entries()) {
+    const { category, slug, killer } = ruling;
+    const where = `rulings.${index}`;
+    const kind: EntityKind = category === 'maps' ? 'map' : category;
+    if (killer !== undefined && !checkEntity(catalog, 'killer', killer, {}, false).ok) {
+      report('unknown_slug', `"${killer}" in ${where} is not a killer.`, suggest('killer', killer));
+      continue;
+    }
+    const check = checkEntity(catalog, kind, slug, killer === undefined ? {} : { killerSlug: killer }, false);
+    if (!check.ok) {
+      if (check.problem === 'wrong_killer') report('wrong_killer_addon', `"${slug}" in ${where} is not a power add-on of ${killer}.`);
+      else report(check.problem === 'unknown' ? 'unknown_slug' : 'wrong_role', `"${slug}" in ${where} is not a ${entityLabel(kind)}.`, check.problem === 'unknown' ? suggest(kind, slug) : []);
+      continue;
+    }
+    if (targets.has(hotfixKey(ruling))) report('duplicate_entry', `${where} rules on "${slug}" for the same killers as another entry.`);
+    targets.add(hotfixKey(ruling));
   }
   return diagnostics.finalize();
 }

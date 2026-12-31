@@ -175,6 +175,19 @@ export interface ReviewTextOptions {
   acknowledgementToken?: boolean;
 }
 
+/** Rulings for single killers that say the same, and are in the same state, on one line. */
+function groupStates(rulings: NonNullable<PublicationReview['hotfixRulings']>) {
+  const groups = new Map<string, (typeof rulings)[number] & { killers: string[] }>();
+  for (const ruling of rulings) {
+    const { category, slug, killer, verdict, dormant, transition, normal } = ruling;
+    const key = JSON.stringify([category, slug, verdict, dormant, transition, normal, killer === undefined]);
+    const group = groups.get(key) ?? { ...ruling, killers: [] };
+    if (killer !== undefined) group.killers.push(killer);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 /**
  * The publication review as plain text: newly allowed content first, since publishing it needs an
  * acknowledgement, then what becomes prohibited and how exceptions and inclusions changed.
@@ -186,14 +199,14 @@ export function formatPublicationReview(
 ): string {
   const section = (key: ReviewEntry['category']): CatalogSection[] =>
     key === 'killers' ? ['killers'] : key === 'maps' ? ['maps'] : [CATEGORIES[key].section];
-  const entry = ({ category, slug, from, to, killers, baseline, causes }: ReviewEntry): string[] => {
+  const entry = ({ category, slug, from, to, killers, baseline, causes, origin }: ReviewEntry): string[] => {
     const label = category === 'killers' ? 'Killer' : CATEGORIES[category].label;
     const where = [
       ...(killers.length > 0 ? [`against ${killers.map((killer) => entityName(killer, locale, 'killers')).join(', ')}`] : []),
       ...(baseline ? ['without an opponent'] : []),
     ].join('; ');
     return [
-      `${label}: ${entityName(slug, locale, ...section(category))} [${slug}] ${from} -> ${to}${where ? ` (${where})` : ''}`,
+      `${label}: ${entityName(slug, locale, ...section(category))} [${slug}] ${from} -> ${to}${where ? ` (${where})` : ''}${origin === 'hotfix' ? ' by a hotfix ruling' : ''}`,
       ...causes.map((cause) => `    ${cause}`),
     ];
   };
@@ -208,6 +221,10 @@ export function formatPublicationReview(
     '',
   );
   block(`Newly allowed (${review.newlyAllowed.length})`, review.newlyAllowed.flatMap(entry));
+  block(
+    `Newly allowed by the files, while a hotfix still decides the outcome (${(review.relaxedByFiles ?? []).length})`,
+    (review.relaxedByFiles ?? []).flatMap(entry),
+  );
   const COMBO_LABELS = { survivor: 'Survivor combination', survivor_team: 'Survivor team combination', killer: 'Killer combination' } as const;
   const combo = ({ kind, perks, killers, baseline, causes }: PublicationReview['relaxedCombos'][number]): string[] => {
     const where = [
@@ -287,6 +304,21 @@ export function formatPublicationReview(
     review.groupChanges.map(
       (move) =>
         `${entityName(move.killerSlug, locale, 'killers')}: ${groupChangeLabel(move)} (${move.newlyAllowed} newly allowed, ${move.newlyProhibited} newly prohibited${move.relaxedRestrictions > 0 ? `, ${move.relaxedRestrictions} restrictions relaxed` : ''})`,
+    ),
+  );
+  block(
+    'Temporary rulings that stay in force until an organizer withdraws them on the website',
+    groupStates(review.hotfixRulings ?? []).map(({ category, slug, killers, verdict, dormant, transition, normal }) => {
+      const name = category === 'maps' ? entityName(slug, locale, 'maps') : entityName(slug, locale, CATEGORIES[category].section);
+      const state = dormant ? `dormant${transition ? ' from now on' : ''}: the killer is not playable` : transition ? 'in force again' : 'in force';
+      const files = { matches: 'the files say the same', differs: 'the files say otherwise', mixed: 'the files say otherwise for some killers', none: 'no killer meets it now' }[normal];
+      return `${name} [${slug}] ${verdict} against ${killers.length > 0 ? killers.map((killer) => entityName(killer, locale, 'killers')).join(', ') : 'every killer'} (${state}; ${files})`;
+    }),
+  );
+  block(
+    'Killers that the hotfix disables until an organizer withdraws it on the website',
+    (review.hotfixKillers ?? []).map(({ killer, dormant, normal }) =>
+      `${entityName(killer, locale, 'killers')} [${killer}] (${dormant ? 'out of the pool anyway' : normal === 'matches' ? 'the files disable it too' : 'the files allow it'})`,
     ),
   );
   block('Hotfix bans withdrawn', review.withdrawnHotfixBans);

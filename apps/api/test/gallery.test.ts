@@ -175,7 +175,7 @@ describe('publishing', () => {
       externalUrl: 'https://example.com/SECRET-URL',
     });
     await addBuild('SECRET-BUILD', killer);
-    const { gallery } = await put({ sheets: [sheetOf(build, { description: 'Fast' })] });
+    const { gallery } = await put({ sheets: [sheetOf(build)] });
     expect(gallery.path).toBe(`/gallery/${gallery.id}`);
     expect(gallery.id.length).toBeGreaterThanOrEqual(22);
 
@@ -187,12 +187,12 @@ describe('publishing', () => {
     for (const id of [list, build.id, player.userId]) expect(text).not.toContain(id);
     const body = JSON.parse(text);
     expect(body.ruleset).toMatchObject({ orgName: 'Night League', path: '/rules/night-league/main', versionLabel: 'v1' });
-    expect(body.gallery).toMatchObject({ teamName: null, updatedAt: null });
+    expect(body.gallery).toMatchObject({ teamName: null, publisherType: 'anonymous', updatedAt: null });
     expect(body.sheets).toEqual([
       {
         id: expect.any(String),
         title: 'Runner',
-        description: 'Fast',
+        description: null,
         build: {
           mode: 'solo_survivor',
           againstKillerSlug: null,
@@ -206,15 +206,11 @@ describe('publishing', () => {
     ]);
   });
 
-  it('shows the profile, player names and dates when asked to', async () => {
+  it('shows the name of the publisher, player names and dates when asked to', async () => {
     const build = await addBuild('Runner', solo('dead_hard', 'Meg'));
     const settings = {
       ...SETTINGS,
       teamName: ' Fog Squad ',
-      logo: PIXEL,
-      introduction: 'Hello',
-      websiteUrl: 'https://example.com',
-      discordUrl: 'https://discord.gg/fog',
       showPlayerNames: true,
       showDates: true,
     };
@@ -222,7 +218,7 @@ describe('publishing', () => {
     expect(row('SELECT COUNT(*) AS n FROM watch_galleries').n).toBe(0);
     const { gallery } = await put({ settings, sheets: [sheetOf(build)] });
     const shown = await view(gallery.id);
-    expect(shown.gallery).toMatchObject({ teamName: 'Fog Squad', logo: PIXEL, introduction: 'Hello', updatedAt: clock });
+    expect(shown.gallery).toMatchObject({ teamName: 'Fog Squad', publisherType: 'unverified', updatedAt: clock });
     expect(shown.sheets[0].build.survivor.playerLabel).toBe('Meg');
     expect(shown.sheets[0].dates).toEqual({ publishedAt: clock, updatedAt: clock, checkedAt: clock });
     // The preview is what visitors get, apart from the addresses that did not exist yet.
@@ -245,18 +241,16 @@ describe('publishing', () => {
     expect(again.gallery.settings).toEqual(SETTINGS);
   });
 
-  it('refuses unsafe links and images', async () => {
+  it('refuses unsafe links, and every logo', async () => {
     const sheets = [sheetOf(await addBuild('Runner', solo('dead_hard')))];
     for (const settings of [
       { websiteUrl: 'http://example.com' },
       { websiteUrl: 'javascript:alert(1)' },
       { discordUrl: 'https://discord.gg.example.com/fog' },
       { discordUrl: 'https://example.com/invite/fog' },
-      { logo: 'https://example.com/logo.png' },
-      { logo: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
-      { logo: 'data:image/png;base64,PHN2Zz48L3N2Zz4=' },
+      { logo: PIXEL },
     ]) {
-      await put({ settings: { ...SETTINGS, ...settings }, sheets }, 400);
+      expect((await put({ settings: { ...SETTINGS, ...settings }, sheets }, 400)).error).toBe('invalid_request');
     }
   });
 
@@ -332,6 +326,175 @@ describe('publishing', () => {
     const details = await put({ sheets: [sheetOf(build)] });
     expect(details.target.isUnlisted).toBe(true);
     expect((await view(details.gallery.id)).ruleset.path).toBe('/rules/night-league/main');
+  });
+});
+
+describe('what a publisher may show', () => {
+  const PROFILE = { introduction: 'SECRET-INTRO', websiteUrl: 'https://example.com/SECRET', discordUrl: 'https://discord.gg/SECRET' };
+  const store = (settings: Json) => sqlite.prepare('UPDATE watch_galleries SET settings_json = ?').run(JSON.stringify({ ...SETTINGS, ...settings }));
+  const describeSheets = (description: string) => sqlite.prepare('UPDATE watch_gallery_sheets SET description = ?').run(description);
+  /** From here on the organizer's own list is used. */
+  const asOrganization = async () => {
+    list = (await organizer.post(LISTS, { name: 'Org', orgSlug: 'night-league', target: RULESET }, 201)).watchlist.id;
+    const { builds } = await organizer.post(`${LISTS}/${list}/builds`, { title: 'Nurse', build: killer }, 201);
+    return builds[0];
+  };
+
+  it('is only a short name for a person, in the preview as well', async () => {
+    const build = await addBuild('Runner', solo('lithe'));
+    const refused = async (body: Json, fields: string[]) => {
+      const content = { settings: SETTINGS, sheets: [sheetOf(build)], ...body };
+      const preview = await player.post(`${LISTS}/${list}/gallery/preview`, content, 400);
+      for (const answer of [preview, await put(content, 400)]) expect(answer).toMatchObject({ error: 'gallery_field_not_allowed', fields });
+    };
+    for (const [field, value] of Object.entries(PROFILE)) await refused({ settings: { ...SETTINGS, [field]: value } }, [field]);
+    await refused({ sheets: [sheetOf(build, { description: 'Fast' })] }, ['description']);
+    for (const teamName of ['x'.repeat(41), 'Fog\nSquad', 'Fog\u202eSquad', 'https://a.test', 'www.a.test', 'ｄｉｓｃｏｒｄ．ｇｇ／ｆｏｇ', '\u200b\u3164', '😀'.repeat(41)]) {
+      await refused({ settings: { ...SETTINGS, teamName } }, ['teamName']);
+    }
+    expect(row('SELECT COUNT(*) AS n FROM watch_galleries').n).toBe(0);
+    for (const [revision, teamName] of ['😀'.repeat(40), 'チーム霧 / Fog.gg', 'Night League'].entries()) {
+      const { gallery } = await put({ expectedRevision: revision, settings: { ...SETTINGS, teamName }, sheets: [sheetOf(build)] });
+      // Also with the name of the organizer: nobody has verified it.
+      expect((await view(gallery.id)).gallery).toMatchObject({ teamName, publisherType: 'unverified' });
+    }
+  });
+
+  it('is everything but a logo or another name for an organization', async () => {
+    const build = await asOrganization();
+    const publish = (settings: Json, revision: number, status?: number) =>
+      put({ expectedRevision: revision, settings: { ...SETTINGS, ...settings }, sheets: [sheetOf(build, { description: 'Fast' })] }, status, organizer);
+    for (const teamName of ['Fog', 'night league']) expect((await publish({ teamName }, 0, 400)).fields).toEqual(['teamName']);
+    await publish({ logo: PIXEL }, 0, 400);
+
+    const anonymous = await publish(PROFILE, 0);
+    expect(anonymous.gallery).toMatchObject({ publisherType: 'anonymous', withheld: [] });
+    const { id } = anonymous.gallery;
+    expect(await view(id)).toMatchObject({
+      gallery: { ...PROFILE, teamName: null, publisherType: 'anonymous', logo: null },
+      sheets: [{ description: 'Fast' }],
+    });
+    await publish({ teamName: 'Night League' }, 1);
+    expect((await view(id)).gallery).toMatchObject({ teamName: 'Night League', publisherType: 'organization' });
+  });
+
+  it('holds for what a person published before, without changing what is stored', async () => {
+    const build = await addBuild('Runner', solo('lithe'));
+    const { gallery } = await put({ settings: { ...SETTINGS, showDates: true }, sheets: [sheetOf(build)] });
+    store({ ...PROFILE, teamName: 'SECRET '.repeat(7), logo: PIXEL, showDates: true });
+    describeSheets('SECRET-TEXT');
+    const stored = row('SELECT settings_json FROM watch_galleries');
+
+    const shown = await view(gallery.id);
+    expect(JSON.stringify(shown)).not.toMatch(/SECRET|data:image/);
+    expect(shown.gallery).toMatchObject({ teamName: null, publisherType: 'anonymous', logo: null, introduction: null, websiteUrl: null, discordUrl: null });
+    expect(shown.sheets).toMatchObject([{ title: 'Runner', description: null }]);
+    const loaded = (await player.get(`${LISTS}/${list}`)).gallery;
+    expect(JSON.stringify(loaded)).not.toMatch(/SECRET|data:image/);
+    expect(loaded.withheld).toEqual(['teamName', 'logo', 'introduction', 'websiteUrl', 'discordUrl', 'description']);
+    expect(row('SELECT settings_json FROM watch_galleries')).toEqual(stored);
+
+    // What was loaded can be published as it is. Visitors see no change, so the sheet has no newer date.
+    const publishedAt = clock;
+    clock += HOUR;
+    const again = await put({ expectedRevision: 1, settings: loaded.settings, sheets: [sheetOf(build)] });
+    expect(again.gallery.withheld).toEqual([]);
+    expect((await view(gallery.id)).sheets[0].dates.updatedAt).toBe(publishedAt);
+    expect(JSON.stringify([row('SELECT settings_json FROM watch_galleries'), row('SELECT description FROM watch_gallery_sheets')])).not.toContain('SECRET');
+  });
+
+  it('keeps a short name that a person already had', async () => {
+    const { gallery } = await put({ sheets: [sheetOf(await addBuild('Runner', solo('lithe')))] });
+    store({ ...PROFILE, teamName: 'Fog Squad' });
+    expect((await view(gallery.id)).gallery).toMatchObject({ teamName: 'Fog Squad', publisherType: 'unverified', introduction: null });
+    expect((await player.get(`${LISTS}/${list}`)).gallery.withheld).toEqual(['introduction', 'websiteUrl', 'discordUrl']);
+  });
+
+  it('takes only the logo from an organization, for good with the next publication', async () => {
+    const build = await asOrganization();
+    const { gallery } = await put({ sheets: [sheetOf(build, { description: 'Fast' })] }, 200, organizer);
+    store({ ...PROFILE, teamName: 'Night League', logo: PIXEL });
+    const expected = { gallery: { ...PROFILE, teamName: 'Night League', publisherType: 'organization', logo: null }, sheets: [{ description: 'Fast' }] };
+    expect(await view(gallery.id)).toMatchObject(expected);
+    const loaded = (await organizer.get(`${LISTS}/${list}`)).gallery;
+    expect(loaded.withheld).toEqual(['logo']);
+    expect(row('SELECT settings_json AS s FROM watch_galleries').s).toContain(PIXEL);
+    const sheets = [sheetOf(build, { description: loaded.sheets[0].description })];
+    await put({ expectedRevision: 1, settings: loaded.settings, sheets }, 200, organizer);
+    expect(row('SELECT settings_json AS s FROM watch_galleries').s).not.toContain('data:image');
+    expect(await view(gallery.id)).toMatchObject(expected);
+  });
+
+  it('refuses the same in the preview of an organization, whose registered name can be long', async () => {
+    const build = await asOrganization();
+    const preview = (settings: Json, status?: number) =>
+      organizer.post(`${LISTS}/${list}/gallery/preview`, { settings: { ...SETTINGS, ...settings }, sheets: [sheetOf(build)] }, status);
+    expect(await preview({ teamName: 'Fog' }, 400)).toMatchObject({ error: 'gallery_field_not_allowed', fields: ['teamName'] });
+    expect((await preview({ logo: PIXEL }, 400)).error).toBe('invalid_request');
+    // As long as an application allows.
+    const teamName = 'Night League '.repeat(8).slice(0, 100);
+    sqlite.prepare('UPDATE organizations SET name = ?').run(teamName);
+    expect((await preview({ teamName })).preview.gallery).toMatchObject({ teamName, publisherType: 'organization' });
+    const { gallery } = await put({ settings: { ...SETTINGS, teamName }, sheets: [sheetOf(build)] }, 200, organizer);
+    expect((await view(gallery.id)).gallery.teamName).toBe(teamName);
+  });
+
+  it('needs a current representative check of an organization to publish, and for nothing else', async () => {
+    const own = await addBuild('Runner', solo('lithe'));
+    const personal = list;
+    const build = await asOrganization();
+    const verified = row('SELECT * FROM organizations');
+    const change = (sql: string) => sqlite.prepare(`UPDATE organizations SET ${sql}`).run();
+    const restore = () =>
+      sqlite
+        .prepare('UPDATE organizations SET representative_method = ?, representative_verified_at = ?, representative_verified_user_id = ?')
+        .run(verified.representative_method, verified.representative_verified_at, verified.representative_verified_user_id);
+    const statusOf = async (client: Client) => (await client.get(`${LISTS}/${list}`)).watchlist.representativeStatus;
+    const LAPSES = {
+      missing: 'representative_method = NULL, representative_verified_at = NULL, representative_verified_user_id = NULL',
+      expired: 'representative_verified_at = 1',
+      owner_changed: `representative_verified_user_id = '${player.userId}'`,
+    };
+    const refused = async (body: Json) => {
+      for (const [status, sql] of Object.entries(LAPSES)) {
+        change(sql);
+        expect(await put(body, 403, organizer)).toMatchObject({ error: 'org_representative_recheck_required', representative: { status } });
+        expect(await statusOf(organizer)).toBe(status);
+        restore();
+      }
+    };
+    await refused({ sheets: [sheetOf(build)] });
+    expect(row('SELECT COUNT(*) AS n FROM watch_galleries').n).toBe(0);
+    const { gallery } = await put({ settings: { ...SETTINGS, teamName: 'Night League' }, sheets: [sheetOf(build)] }, 200, organizer);
+    await refused({ expectedRevision: 1, sheets: [sheetOf(build)] });
+
+    change(LAPSES.expired);
+    expect((await view(gallery.id)).gallery.publisherType).toBe('organization');
+    await organizer.post(`${LISTS}/${list}/gallery/preview`, { settings: SETTINGS, sheets: [sheetOf(build)] });
+    await organizer.post(`${LISTS}/${list}/builds`, { title: 'Another', build: killer }, 201);
+    await organizer.patch(`${LISTS}/${list}`, { name: 'Renamed' });
+    // Whoever only edits does not learn about it.
+    const { inviteToken } = await organizer.post(`${LISTS}/${list}/invites`, {}, 201);
+    await player.post(`/api/watch/invites/${inviteToken}/accept`);
+    expect(await statusOf(player)).toBeNull();
+    expect((await organizer.delete(`${LISTS}/${list}/gallery`)).gallery.isPublished).toBe(false);
+    // A person publishes for themselves, also by the rules of this organization.
+    list = personal;
+    await put({ sheets: [sheetOf(own)] });
+    expect(await statusOf(player)).toBeNull();
+  });
+
+  it('never names an organization that was anonymous or had another name', async () => {
+    const build = await asOrganization();
+    const { gallery } = await put({ sheets: [sheetOf(build)] }, 200, organizer);
+    describeSheets('Fast');
+    for (const [teamName, withheld] of [[null, []], ['Fog', ['teamName']]] as const) {
+      store({ ...PROFILE, teamName });
+      const shown = await view(gallery.id);
+      expect(shown.gallery).toMatchObject({ ...PROFILE, teamName: null, publisherType: 'anonymous' });
+      expect(shown.sheets[0].description).toBe('Fast');
+      expect((await organizer.get(`${LISTS}/${list}`)).gallery).toMatchObject({ settings: { teamName: null }, withheld });
+    }
   });
 });
 

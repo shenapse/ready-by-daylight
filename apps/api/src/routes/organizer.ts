@@ -1,7 +1,6 @@
 import {
   compileFor,
   diffCompiledRulesets,
-  type HotfixOverlay,
   localizedDescriptionSchema,
   localizedNameSchema,
   reviewPublication,
@@ -24,6 +23,15 @@ import {
   userJson,
   versionJson,
 } from '../db.js';
+import {
+  hasOneHotfixInput,
+  hotfixInputSchema,
+  hotfixManagementJson,
+  ONE_HOTFIX_INPUT,
+  parseHotfix,
+  requestedHotfix,
+  rulesetHotfixSteps,
+} from '../hotfixes.js';
 import { ApiError, notFound, parseWith, readJson } from '../http.js';
 import { pauseLinks } from '../github/sync.js';
 import { publishUpload, revokeMemberAccessStatements } from '../projects.js';
@@ -47,7 +55,6 @@ import {
 import {
   acknowledgementSchema,
   changelogSchema,
-  effectiveHotfixSchema,
   exportResponse,
   findRuleset,
   getVersion,
@@ -55,14 +62,23 @@ import {
   listVersions,
   loadCompiled,
   loadSourceZip,
-  mergeHotfixes,
   nextHotfixTag,
+  publishConflict,
   publishVersion,
   readBundleUpload,
   readDumpAudience,
   readExportQuery,
   versionTagSchema,
 } from '../rulesets.js';
+import {
+  expectedSettings,
+  requireSameSettings,
+  requireSettingsVersion,
+  rulesetSettingsVersion,
+  untilWritten,
+  updateColumns,
+  writeIfUnchanged,
+} from '../settings.js';
 import type {
   AppContext,
   AppEnv,
@@ -641,15 +657,19 @@ const inviteRoutes = new Hono<AppEnv>().post('/:token/accept', async (c) =>
 // Rulesets
 // ---------------------------------------------------------------------------
 
-const hotfixSchema = z.object({
-  versionTag: versionTagSchema.optional(),
-  hotfix: effectiveHotfixSchema,
-  changelogMd: changelogSchema.optional(),
-  acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
-});
+const hotfixSchema = hotfixInputSchema
+  .extend({
+    versionTag: versionTagSchema.optional(),
+    changelogMd: changelogSchema.optional(),
+    acknowledgeNewlyAllowed: acknowledgementSchema.optional(),
+    /** The live version whose rulings the person saw. Any other one is a conflict. */
+    expectedVersionId: z.string().max(64).optional(),
+  })
+  .refine(hasOneHotfixInput, ONE_HOTFIX_INPUT);
 
 const settingsSchema = z
   .object({
+    ...expectedSettings,
     visibility: z
       .object({
         showGeneralRules: z.boolean(),
@@ -673,7 +693,7 @@ const settingsSchema = z
   .strict();
 
 /** Settings changes that only reduce what is public. */
-function isRemediationOnly(input: z.infer<typeof settingsSchema>): boolean {
+function isRemediationOnly(input: Omit<z.infer<typeof settingsSchema>, 'expectedSettingsVersion'>): boolean {
   const { archived, isListed, allowDataDownload, visibility, ...rest } = input;
   return (
     Object.keys(rest).length === 0 &&
@@ -691,11 +711,11 @@ const rulesetRoutes = new Hono<AppEnv>()
     const upload = await readBundleUpload(c);
     const existing = await findRuleset(c.env.DB, org.id, rulesetSlug);
     const liveRow = existing && (await latestVersion(c.env.DB, existing));
-    const hotfix = liveRow?.hotfix_json ? (JSON.parse(liveRow.hotfix_json) as HotfixOverlay) : null;
+    const hotfix = parseHotfix(liveRow?.hotfix_json);
     const { ok, ruleset: compiled, diagnostics } = compileFor(
       rulesetSlug,
       upload.files,
-      upload.hotfixResolution === 'keep' ? (hotfix ?? undefined) : undefined,
+      hotfix ?? undefined,
     );
     if (!compiled) return c.json({ ok, diagnostics, summary: null, hotfix, diff: null, review: null });
 
@@ -716,7 +736,7 @@ const rulesetRoutes = new Hono<AppEnv>()
         groups: next.groups.length,
         changedKillers: diff?.killers.length ?? 0,
       },
-      /** Publishing has to say whether this live hotfix ends or is carried over. */
+      /** The live hotfix, which stays in force on the new version. */
       hotfix,
       diff,
       review,
@@ -741,6 +761,16 @@ const rulesetRoutes = new Hono<AppEnv>()
     );
   })
 
+  /** The temporary rulings in force, what they change, and their history. For members only. */
+  .get('/:orgSlug/rulesets/:rulesetSlug/hotfix', async (c) => {
+    const { orgSlug, rulesetSlug } = c.req.param();
+    const { org } = await requireOrgRole(c, orgSlug, ANY_MEMBER);
+    const ruleset = await requireRuleset(c, org, rulesetSlug);
+    const live = await getVersion(c.env.DB, ruleset);
+    const [compiled, steps] = await Promise.all([loadCompiled(c.env.STORAGE, live), rulesetHotfixSteps(c.env.DB, ruleset)]);
+    return c.json({ versionId: live.id, versionTag: live.version_tag, ...hotfixManagementJson(compiled, parseHotfix(live.hotfix_json), steps) });
+  })
+
   .post('/:orgSlug/rulesets/:rulesetSlug/hotfix', async (c) => {
     const { orgSlug, rulesetSlug } = c.req.param();
     const access = await requireOrgRole(c, orgSlug, ANY_MEMBER);
@@ -751,20 +781,20 @@ const rulesetRoutes = new Hono<AppEnv>()
     const input = await readJson(c, hotfixSchema);
     const versions = await listVersions(c.env.DB, ruleset.id);
     const live = await getVersion(c.env.DB, ruleset);
-    const hotfix = live.hotfix_json
-      ? mergeHotfixes(JSON.parse(live.hotfix_json) as HotfixOverlay, input.hotfix)
-      : input.hotfix;
+    if (input.expectedVersionId !== undefined && input.expectedVersionId !== live.id) throw publishConflict();
+    const hotfix = requestedHotfix(parseHotfix(live.hotfix_json), input);
     return c.json(
       await publishVersion(c, {
         files: unpackBundleZip(await loadSourceZip(c.env.STORAGE, live)),
-        hotfix,
+        hotfix: hotfix ?? undefined,
         versionTag:
           input.versionTag ??
           nextHotfixTag(
             live.version_tag,
             versions.map((version) => version.version_tag),
           ),
-        changelogMd: input.changelogMd ?? input.hotfix.reason ?? '',
+        changelogMd: input.changelogMd,
+        hotfixReason: input.hotfix?.reason,
         acknowledgeNewlyAllowed: input.acknowledgeNewlyAllowed,
         // A hotfix republishes the files it was read from: a version published meanwhile must win.
         expectedLiveVersionId: live.id,
@@ -781,67 +811,69 @@ const rulesetRoutes = new Hono<AppEnv>()
     const access = await requireOrgRole(c, orgSlug, ANY_MEMBER);
     const { org, user } = access;
     requireActiveOrg(org);
-    const ruleset = await requireRuleset(c, org, rulesetSlug);
-    const input = await readJson(c, settingsSchema);
-    // Unlisting, archiving and withdrawing downloads stay available to fix problems.
-    if (!isRemediationOnly(input)) {
-      await requireOrgWriteEligible(c, access, { publishes: true });
-    }
+    await requireRuleset(c, org, rulesetSlug);
+    const { expectedSettingsVersion, ...input } = await readJson(c, settingsSchema);
+    // Unlisting, archiving and withdrawing downloads stay available to fix problems. They never bring back what
+    // somebody else withdrew, so they build on whatever the settings are by now.
+    const withdraws = isRemediationOnly(input);
+    if (!withdraws) await requireOrgWriteEligible(c, access, { publishes: true });
+    const db = c.env.DB;
     const now = c.var.deps.now();
-    const visibility = changeVisibility(effectiveVisibility(ruleset), input.visibility, input.allowDataDownload);
-    const nextLifecycleMode = input.lifecycleMode ?? ruleset.lifecycle_mode;
-    const nextEndsAt =
-      nextLifecycleMode === 'permanent'
-        ? null
-        : input.endsAt !== undefined
-          ? input.endsAt
-          : ruleset.ends_at;
-    if (nextLifecycleMode === 'event' && nextEndsAt === null) {
-      throw new ApiError(
-        400,
-        'ends_at_required',
-        'Event rulesets must specify an end date and time',
-      );
-    }
-    const nextArchivedAt =
-      input.archived === undefined
-        ? ruleset.archived_at
-        : input.archived
-          ? (ruleset.archived_at ?? now)
-          : null;
+    const setsTexts = input.name !== undefined || input.description !== undefined;
 
-    const [updated] = await c.env.DB.batch<RulesetRow>([
-      c.env.DB.prepare(
-        `UPDATE rulesets SET visibility_config_json = ?, allow_data_download = ?, is_listed = ?,
-           lifecycle_mode = ?, ends_at = ?, archived_at = ?,
-           name_json = ?, description_json = ?, updated_at = ?
-         WHERE id = ? RETURNING *`,
-      ).bind(
-        JSON.stringify(visibility),
-        Number(visibility.allowDataDownload),
-        input.isListed === undefined ? ruleset.is_listed : Number(input.isListed),
-        nextLifecycleMode,
-        nextEndsAt,
-        nextArchivedAt,
-        input.name === undefined ? ruleset.name_json : JSON.stringify(input.name),
-        input.description === undefined
-          ? ruleset.description_json
-          : JSON.stringify(input.description),
-        now,
-        ruleset.id,
-      ),
-      auditStatement(c.env.DB, {
-        actorUserId: user.id,
-        action: 'ruleset.settings',
-        targetType: 'ruleset',
-        targetId: ruleset.id,
-        metadata: { orgSlug, rulesetSlug, changes: input },
-        now,
-      }),
-    ]);
+    const updated = await untilWritten(async () => {
+      const row = await requireRuleset(c, org, rulesetSlug);
+      if (!withdraws) requireSameSettings(rulesetSettingsVersion(row), expectedSettingsVersion, { texts: setsTexts });
+      const visibility = changeVisibility(effectiveVisibility(row), input.visibility, input.allowDataDownload);
+      if (!withdraws) requireSettingsVersion(expectedSettingsVersion);
+      const lifecycleMode = input.lifecycleMode ?? row.lifecycle_mode;
+      const endsAt = lifecycleMode === 'permanent' ? null : input.endsAt !== undefined ? input.endsAt : row.ends_at;
+      if (lifecycleMode === 'event' && endsAt === null) {
+        throw new ApiError(
+          400,
+          'ends_at_required',
+          'Event rulesets must specify an end date and time',
+        );
+      }
+      const values: Partial<RulesetRow> = {
+        visibility_config_json: JSON.stringify(visibility),
+        allow_data_download: Number(visibility.allowDataDownload),
+        ...(input.isListed !== undefined && { is_listed: Number(input.isListed) }),
+        lifecycle_mode: lifecycleMode,
+        ends_at: endsAt,
+        ...(input.archived !== undefined && { archived_at: input.archived ? (row.archived_at ?? now) : null }),
+        // Left alone otherwise: a version published meanwhile may have changed them.
+        ...(input.name !== undefined && { name_json: JSON.stringify(input.name) }),
+        ...(input.description !== undefined && { description_json: JSON.stringify(input.description) }),
+        updated_at: now,
+      };
+      return writeIfUnchanged(
+        db,
+        'rulesets',
+        row,
+        [
+          'visibility_config_json',
+          'allow_data_download',
+          'is_listed',
+          'lifecycle_mode',
+          'ends_at',
+          'archived_at',
+          ...(setsTexts ? (['name_json', 'description_json'] as const) : []),
+        ],
+        {
+          actorUserId: user.id,
+          action: 'ruleset.settings',
+          targetType: 'ruleset',
+          targetId: row.id,
+          metadata: { orgSlug, rulesetSlug, changes: input },
+          now,
+        },
+        (onlyIf) => [updateColumns<RulesetRow>(db, 'rulesets', row.id, values, onlyIf)],
+      );
+    });
     // What is visible, or whether the ruleset is archived, may differ now.
-    await watchTargetChanged(c, 'ruleset', ruleset.id);
-    return c.json({ ruleset: rulesetModerationJson(updated!.results[0]!, now) });
+    await watchTargetChanged(c, 'ruleset', updated.id);
+    return c.json({ ruleset: rulesetModerationJson(updated, now) });
   })
 
   .get('/:orgSlug/rulesets/:rulesetSlug/versions', async (c) => {

@@ -30,6 +30,7 @@ import { SheetGrid } from '../SheetGrid';
 import { Button, buttonClass, SELECTED_SEGMENT } from '../ui';
 import { RelativeTime } from '../watch/WatchStatus';
 import { FixedEmbedHeader, OpenWholeGallery } from './FixedEmbedHeader';
+import { GalleryAbout, GalleryPublisher } from './GalleryPublisher';
 import { GalleryShareDialog } from './GalleryShareDialog';
 import { GallerySheetCard } from './GallerySheetCard';
 import { KillerFilter } from './KillerFilter';
@@ -39,7 +40,7 @@ const SEGMENTS = 'inline-flex rounded-xl border border-slate-800 bg-[#111623] p-
 const segmentClass = (isSelected: boolean) =>
   `rounded-lg px-3 py-2 ${isSelected ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'}`;
 const NO_LOCKS: GalleryLocks = {};
-/** The preview stands in a dialog, whose title is above the name of the gallery. */
+/** The preview stands in a dialog, whose title is above that of the gallery. */
 const HEADINGS = {
   page: { title: 'h1', groups: ['h2', 'h3', 'h4'] },
   preview: { title: 'h3', groups: ['h4', 'h5', 'h6'] },
@@ -142,7 +143,9 @@ export function GalleryView({
       <a href={ruleset.path} {...NEW_TAB} className="font-semibold text-sky-300 underline underline-offset-2">
         {rulesetName}
       </a>{' '}
-      <span className="font-mono">{ruleset.versionLabel}</span> · {ruleset.orgName}
+      <span className="font-mono">{ruleset.versionLabel}</span>
+      {' · '}
+      <span className="text-slate-400">{t('gallery.organizer')}</span> {ruleset.orgName}
       {gallery.updatedAt !== null && (
         <span className="text-slate-400">
           {' · '}
@@ -159,12 +162,10 @@ export function GalleryView({
       ) : (
         <header className="space-y-2 rounded-2xl border border-slate-800 bg-[#111623] p-3 sm:px-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div className="flex min-w-0 flex-[1_1_18rem] items-center gap-3">
-              {gallery.logo && <img src={gallery.logo} alt="" className="h-11 w-11 shrink-0 rounded-lg object-contain" />}
-              <div className="min-w-0">
-                <Title className="wrap-anywhere text-base font-bold text-slate-100">{gallery.teamName ?? t('gallery.title')}</Title>
-                {rulesLine}
-              </div>
+            <div className="min-w-0 flex-[1_1_18rem]">
+              <Title className="text-base font-bold text-slate-100">{t('gallery.title')}</Title>
+              <GalleryPublisher gallery={gallery} />
+              {rulesLine}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {gallery.websiteUrl && (
@@ -211,13 +212,9 @@ export function GalleryView({
             </div>
           </div>
           <details className="text-xs text-slate-400">
-            {/* Who publishes is unknown to RBD. That has to be in view also while the rest is folded. */}
-            <summary className="w-fit cursor-pointer py-1 hover:text-slate-200">
-              {t('gallery.about')} · {t('gallery.unverified')}
-            </summary>
+            <summary className="w-fit cursor-pointer py-1 hover:text-slate-200">{t('gallery.about')}</summary>
             <div className="space-y-2 pt-1 leading-relaxed">
-              {gallery.introduction && <p className="wrap-anywhere whitespace-pre-line text-sm text-slate-300">{gallery.introduction}</p>}
-              <p>{t('gallery.publisherNote')}</p>
+              <GalleryAbout gallery={gallery} />
             </div>
           </details>
         </header>
@@ -310,7 +307,7 @@ export function GalleryView({
       {isSharing && gallery.id !== null && (
         <GalleryShareDialog
           galleryId={gallery.id}
-          teamName={gallery.teamName}
+          gallery={gallery}
           sheets={sheets}
           view={view}
           onClose={() => setIsSharing(false)}

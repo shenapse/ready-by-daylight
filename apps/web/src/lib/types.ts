@@ -3,7 +3,11 @@ import type {
   BuildLoadout,
   BuildViolation,
   CompiledRuleset,
+  HotfixKillerState,
+  HotfixLogEntry,
   HotfixOverlay,
+  HotfixRulingState,
+  NormalOverview,
   PublicationReview,
   PublicRulesetProjection,
   RulesetDiff,
@@ -255,6 +259,8 @@ export interface RulesetSummaryItem {
   moderationStatus?: RulesetModerationStatus;
   moderationReason?: string | null;
   moderatedAt?: number | null;
+  /** To quote when saving. Only for those who manage the ruleset. */
+  settingsVersion?: string;
   createdAt: number;
   updatedAt: number;
   latestVersionTag: string | null;
@@ -341,7 +347,7 @@ export interface PreviewBundleResponse {
   diff: RulesetDiff | null;
   /** Compared with the live version, hotfix included. `null` when the bundle does not compile. */
   review: PublicationReview | null;
-  /** The live hotfix, about which the publication has to decide. */
+  /** The live hotfix, which stays in force on the new version. */
   hotfix: HotfixOverlay | null;
 }
 
@@ -459,8 +465,10 @@ export interface EphemeralEventItem {
   purgeAt: number;
   archivedAt: number | null;
   effectiveStatus: RulesetEffectiveStatus;
-  /** When an emergency hotfix went live on the current revision. */
+  /** When temporary rulings were last changed, while any is in force. */
   hotfixAt: number | null;
+  /** To quote when saving settings. Only for the event's owner and platform admins. */
+  settingsVersion?: string;
   /** The project that publishes the event. Only for the event's owner and platform admins. */
   projectId?: string | null;
   projectRevision?: number | null;
@@ -517,7 +525,35 @@ export type BalancingSelection =
 // ---------------------------------------------------------------------------
 
 export type ProjectManagement = 'rbd' | 'github';
-export type HotfixResolution = 'discard' | 'keep';
+/** Who did something to a temporary ruling, and when. `by` is `null` for a deleted account. */
+export interface HotfixAct {
+  at: number;
+  by: { username: string; displayName: string | null } | null;
+}
+
+export interface HotfixOrigin {
+  /** `null` when it was applied before changes were recorded. */
+  applied: HotfixAct | null;
+  reasonEdited: HotfixAct | null;
+}
+
+/** The temporary rulings of a ruleset or event, for the people who manage it. */
+export interface HotfixManagement {
+  /** For an organization's ruleset: the live version. */
+  versionId?: string;
+  versionTag?: string;
+  /** For an event. */
+  revision?: number;
+  rulings: (HotfixRulingState & HotfixOrigin)[];
+  disabledKillers: (HotfixKillerState & HotfixOrigin)[];
+  /** The replacement notes for the whole ruleset, with their reason. */
+  notes: ({ text: LocalizedText; reason?: string } & HotfixOrigin) | null;
+  /** What the files alone say. What is not listed is allowed everywhere. */
+  normal: NormalOverview;
+  legacy: boolean;
+  /** Newest first. */
+  history: (HotfixAct & { versionLabel: string | null; changes: HotfixLogEntry[] })[];
+}
 export type SnapshotName = 'source' | 'good' | 'previous_good' | 'baseline';
 export type CompareBase = 'previous_good' | 'baseline' | 'published';
 
@@ -696,7 +732,7 @@ export interface ProjectReview {
   liveVersionTag?: string | null;
   suggestedVersionTag?: string | null;
   nextUpdateAt?: number | null;
-  /** The live hotfix, about which the publication has to decide. */
+  /** The live hotfix, which stays in force on the new version. */
   hotfix: HotfixOverlay | null;
   diagnostics: ValidationDiagnostic[];
   diff: RulesetDiff | null;
@@ -724,6 +760,7 @@ export type GitHubRunStatus =
   | 'failed'
   | 'rejected'
   | 'cancelled';
+/** `hotfix_conflict` is only found on older runs. */
 export type GitHubApprovalReason = 'review_acknowledgement' | 'hotfix_conflict';
 
 export interface GitHubSyncRun {
@@ -768,6 +805,8 @@ export interface GitHubLink {
   syncMode: GitHubSyncMode;
   publishMode: GitHubPublishMode;
   enabled: boolean;
+  /** To quote when saving modes or resuming. */
+  settingsVersion: string;
   pausedReason: string | null;
   pausedAt: number | null;
   responsibleUserId: string | null;
@@ -1076,7 +1115,12 @@ export interface WatchInvitePreview {
 }
 
 export interface WatchlistDetails {
-  watchlist: WatchlistBase & { validBuilds: number; uncheckedBuilds: number };
+  watchlist: WatchlistBase & {
+    validBuilds: number;
+    uncheckedBuilds: number;
+    /** Of the organization that owns the list. Null for personal lists, and for those who only edit. */
+    representativeStatus: OrgRepresentativeStatus['status'] | null;
+  };
   target: {
     type: WatchTargetType;
     id: string | null;
@@ -1128,11 +1172,16 @@ export interface CreatedWatchToken {
 /** What visitors see of a sheet that breaks the current rules. */
 export type GalleryViolationDisplay = 'warn' | 'collapse' | 'hide';
 
+/** How far the publisher's name can be trusted. An organization has been reviewed, a person has not. */
+export type GalleryPublisherType = 'anonymous' | 'unverified' | 'organization';
+
 /** What the publisher chose to show. Everything about themselves is optional. */
 export interface GallerySettings {
+  /** A person's choice, or the registered name of the organization. */
   teamName: string | null;
-  /** A PNG or WebP image as a data URL. */
-  logo: string | null;
+  /** No longer supported. */
+  logo: null;
+  /** This and the links are for organizations only, as are the descriptions of sheets. */
   introduction: string | null;
   websiteUrl: string | null;
   discordUrl: string | null;
@@ -1167,6 +1216,9 @@ export interface WatchGallery {
   isHiddenByModerator: boolean;
   moderationReason: string | null;
   settings: GallerySettings;
+  publisherType: GalleryPublisherType;
+  /** Still stored from before it was ruled out, but shown to nobody. The next publication removes it. */
+  withheld: Array<'teamName' | 'logo' | 'introduction' | 'websiteUrl' | 'discordUrl' | 'description'>;
   publishedAt: number;
   updatedAt: number;
   sheets: WatchGallerySheet[];
@@ -1196,7 +1248,8 @@ export interface PublicGallery {
     /** Null in the preview of a gallery that was never published. */
     id: string | null;
     teamName: string | null;
-    logo: string | null;
+    publisherType: GalleryPublisherType;
+    logo: null;
     introduction: string | null;
     websiteUrl: string | null;
     discordUrl: string | null;

@@ -1,5 +1,6 @@
 import { type GameCatalog, getCatalog, type LocalizedText } from '@rbd/catalog';
 import { composeGroupEffect } from './group-effects.js';
+import { disabledKillerEntries, normalStatus, withoutDormantRulings } from './hotfix.js';
 import type {
   ComboBan,
   ComboRule,
@@ -62,10 +63,12 @@ export const exportFlags = (policy: ExportPolicy): ExportFlags => ({
  * flattened effective rules, which players need in order to check a build.
  */
 export function projectPublicRuleset(
-  compiled: CompiledRuleset,
+  source: CompiledRuleset,
   policyOverride: Partial<VisibilityPolicy> = {},
   catalog: GameCatalog = getCatalog(),
 ): PublicRulesetProjection {
+  // A dormant ruling is not in force, so players do not see it, neither here nor in the rules of its killer.
+  const compiled = withoutDormantRulings(source, catalog);
   const visibility = completeVisibility({ ...compiled.visibility, ...policyOverride });
   const { showGroups } = visibility;
   const showAllLayers =
@@ -87,10 +90,14 @@ export function projectPublicRuleset(
   const provenance = (entry: RuleProvenance | undefined): RuleProvenance | undefined => {
     if (!entry) return undefined;
     if (!showAllLayers && entry.layer !== 'pool' && entry.layer !== 'hotfix') return undefined;
-    const { reason, checks, ...rest } = entry;
+    const { reason, checks, normal, ...rest } = entry;
+    // What a temporary ruling replaced follows the same rules as any other provenance.
+    const replaced = provenance(normal);
+    // Where that hides a rule, its result stays: it is one of the effective rules that players are given.
+    const result = normal && !replaced && { normalStatus: normalStatus(normal.status, normal) };
     // Every check names its rule's layer, so they are shown only when no layer is hidden.
     const visibleChecks = showAllLayers && checks ? { checks: checks.map(check) } : {};
-    if (entry.layer === 'hotfix') return { ...rest, reason: text(reason), ...visibleChecks };
+    if (entry.layer === 'hotfix') return { ...rest, reason: text(reason), ...visibleChecks, ...(replaced && { normal: replaced }), ...result };
     return visibility.allowDataDownload ? { ...rest, reason, ...visibleChecks } : { ...rest, ...visibleChecks };
   };
 
@@ -225,6 +232,18 @@ export function projectPublicRuleset(
     ...(showGroups && visibility.showKillerOverrides && { overrides: source.overrides }),
   });
 
+  // Each ruling shows in the rules of its killers anyway.
+  const { hotfix } = compiled;
+  const rulings = (hotfix?.rulings ?? [])
+    .map(({ category, slug, killer: against, verdict, reason }) => ({
+      category,
+      slug,
+      ...(against !== undefined && { killer: against }),
+      verdict,
+      ...(reason && { reason: text(reason) }),
+    }));
+  const killerBans = disabledKillerEntries(hotfix).map((entry) => ({ killer: entry.killer, ...(entry.reason && { reason: text(entry.reason) }) }));
+
   return {
     kind: 'public',
     schemaVersion: compiled.schemaVersion,
@@ -255,10 +274,12 @@ export function projectPublicRuleset(
       title: text(entry.title),
       body: text(entry.body),
     })),
-    ...(compiled.hotfix && {
+    ...(hotfix && {
       hotfix: {
-        reason: text(compiled.hotfix.reason),
-        notes: text(compiled.hotfix.globalNotesOverride),
+        reason: text(hotfix.reason),
+        notes: text(hotfix.globalNotesOverride),
+        ...(rulings.length > 0 && { rulings }),
+        ...(killerBans.length > 0 && { killerBans }),
       },
     }),
   };

@@ -1,6 +1,7 @@
 import { type GameCatalog, getCatalog, type ItemType, type Rarity } from '@rbd/catalog';
 import { admittingRarity, belongsTo, type EntityKind, entitiesOf, entityPool } from './entities.js';
 import { killerMapList } from './map-list.js';
+import { applyRulings, disabledKillerEntries } from './hotfix.js';
 import { currentHotfix } from './renamed-perks.js';
 import { CATALOG_FILE, HOTFIX_FILE, killerPath, WORKSPACE_FILE } from './paths.js';
 import { compareSeverity, hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
@@ -58,8 +59,10 @@ export const UNRESTRICTED_KILLER_ADDONS = 2;
  *
  * An entity is allowed in a matchup when it is in the locked catalog and the pool and passes every
  * restriction that applies: `general.yaml`, the file of every group the killer belongs to, the
- * killer file and the hotfix. The order of groups never matters. A single active ban prohibits it.
+ * killer file and the bans of a hotfix. The order of groups never matters. A single active ban prohibits it.
  * An exception lifts only the restriction it is recorded on, and nothing lifts a hotfix ban.
+ *
+ * The rulings of a hotfix then replace the result for the entities they name: see `applyRulings`.
  */
 export function compileRuleset(
   files: BalancingFileMap,
@@ -74,7 +77,12 @@ export function compileRuleset(
   }
   const compiler = new Compiler(workspace.catalog, workspace, hotfix);
   const ruleset = compiler.compile(manifest.data, general);
-  return { ok: true, ruleset, diagnostics: [...diagnostics, ...compiler.analyze(ruleset)].sort(compareSeverity) };
+  // The rulings of a hotfix come last and replace results only, so the analysis is about the files alone.
+  return {
+    ok: true,
+    ruleset: applyRulings(ruleset, catalog),
+    diagnostics: [...diagnostics, ...compiler.analyze(ruleset)].sort(compareSeverity),
+  };
 }
 
 const HOTFIX_BANS: Record<RuleCategory, keyof HotfixOverlay> = {
@@ -233,7 +241,7 @@ export class Compiler {
         reason: doc.source.commentAt(['disabled']) ?? 'Killer is disabled',
       });
     }
-    if (this.hotfix?.disabledKillers?.includes(slug)) checks.push(this.#hotfixCheck('disabledKillers'));
+    if (this.hotfix?.disabledKillers?.includes(slug)) checks.push(this.#hotfixCheck('disabledKillers', disabledKillerEntries(this.hotfix).find(({ killer }) => killer === slug)?.reason));
     return checks.length > 0 ? verdict(checks) : catalogDefault();
   }
 
@@ -592,13 +600,13 @@ export class Compiler {
 
   readonly #entities = new Map<EntityKind, ReturnType<typeof entitiesOf>>();
 
-  #hotfixCheck(key: keyof HotfixOverlay): RestrictionCheck {
+  #hotfixCheck(key: keyof HotfixOverlay, reason = this.hotfix?.reason): RestrictionCheck {
     return {
       kind: 'hotfix',
       outcome: 'banned',
       layer: 'hotfix',
       file: HOTFIX_FILE,
-      reason: this.hotfix?.reason || `Emergency hotfix (${key})`,
+      reason: reason || `Emergency hotfix (${key})`,
     };
   }
 

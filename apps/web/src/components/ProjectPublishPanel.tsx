@@ -3,18 +3,17 @@ import { resolveLocalizedText } from '@rbd/catalog';
 import { type ExportPolicy, exportPolicyOf } from '@rbd/core';
 import { Eye, RefreshCw, Send } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { ApiClientError, hotfixToResolve, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
+import { ApiClientError, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { newEventVisibility } from '../lib/rulesetSettings';
 import { shareUrl } from '../lib/shareLinks';
-import type { HotfixResolution, ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
+import type { ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useUnsavedInput } from '../lib/useUnsavedInput';
 import { ChangelogEditor } from './ChangelogEditor';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
-import { HotfixResolutionChoice } from './Hotfix';
 import { PublicationSettings } from './PublicationSettings';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
@@ -61,7 +60,6 @@ export function ProjectPublishPanel({
   const { gameLocale, showToast, refreshPublicRulesets } = useApp();
   const { busy, run } = useAction();
   const [reviewed, setReviewed] = useState<{ data: ProjectReview; target: string } | null>(null);
-  const [resolution, setResolution] = useState<HotfixResolution | null>(null);
   const [versionTag, setVersionTag] = useState('');
   const [changelog, setChangelog] = useState<Record<string, string>>({});
   const [eventName, setEventName] = useState('');
@@ -89,12 +87,11 @@ export function ProjectPublishPanel({
     return () => window.clearInterval(timer);
   }, [waiting]);
 
-  const review = (hotfixResolution: HotfixResolution | null = null) => {
-    setResolution(hotfixResolution);
-    return run(
+  const review = () =>
+    run(
       'review',
       async () => {
-        const next = await reviewProject(project.id, { target, ...(hotfixResolution && { hotfixResolution }) });
+        const next = await reviewProject(project.id, { target });
         setNow(Date.now());
         setReviewed({ data: next, target: targetKey });
         if (next.snapshotId !== project.source?.id) await onReload();
@@ -106,7 +103,6 @@ export function ProjectPublishPanel({
         },
       },
     );
-  };
 
   const publish = () => {
     if (!data) return;
@@ -117,7 +113,6 @@ export function ProjectPublishPanel({
         const result = await publishProject(project.id, {
           snapshotId: data.snapshotId,
           ...(acknowledgement && { acknowledgeNewlyAllowed: acknowledgement }),
-          ...(data.hotfix && resolution && { hotfixResolution: resolution }),
           target:
             target.kind === 'ruleset'
               ? {
@@ -136,7 +131,6 @@ export function ProjectPublishPanel({
                   },
         });
         setReviewed(null);
-        setResolution(null);
         setVersionTag('');
         setChangelog({});
         setEventName('');
@@ -156,7 +150,7 @@ export function ProjectPublishPanel({
       },
       {
         onError: (error) => {
-          if (reviewToAcknowledge(error) || hotfixToResolve(error)) {
+          if (reviewToAcknowledge(error)) {
             // The destination differs from what was reviewed: show it again instead of overwriting it.
             showToast(t('workspace.publish.changed'), 'error');
             void review();
@@ -224,14 +218,6 @@ export function ProjectPublishPanel({
         <div className="space-y-4 border-t border-slate-800 pt-4">
           <p className="text-xs text-slate-300">{t('workspace.publish.pinned', { revision: data.revision })}</p>
           {outdated && <Notice tone="warning">{t('workspace.publish.outdated')}</Notice>}
-          {data.hotfix && (
-            <HotfixResolutionChoice
-              hotfix={data.hotfix}
-              value={resolution}
-              disabled={busy !== null}
-              onChange={(next) => void review(next)}
-            />
-          )}
           <Diagnostics items={data.diagnostics} locale={gameLocale} />
           <PublicationReviewPanel
             review={data.review}
@@ -298,9 +284,7 @@ export function ProjectPublishPanel({
             tone="primary"
             icon={Send}
             busy={busy === 'publish'}
-            disabled={
-              busy !== null || !canPublish || outdated || !ready || waiting || (data.hotfix !== null && resolution === null)
-            }
+            disabled={busy !== null || !canPublish || outdated || !ready || waiting}
             onClick={publish}
           >
             {t(target.kind === 'event' ? 'workspace.publish.update' : 'workspace.publish.publish')}

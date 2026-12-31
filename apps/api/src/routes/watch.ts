@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement, avatarUrl, isUniqueViolation } from '../db.js';
-import { type Capability, capabilityForRole, DAY_MS, requireEligible } from '../eligibility.js';
+import { type Capability, capabilityForRole, DAY_MS, representativeJson, requireEligible, requireOrgRepresentative } from '../eligibility.js';
 import {
   findGalleryWatchlist,
   galleryContentSchema,
@@ -256,8 +256,8 @@ async function requireManager(c: AppContext): Promise<WatchAccess> {
 }
 
 /**
- * Anything that adds or changes settings also needs the account requirements. An organization's
- * representative check is not needed: a gallery names its publisher only as they wish, unverified.
+ * Anything that adds or changes settings also needs the account requirements. Only the publication of
+ * a gallery asks for the organization's representative check as well.
  */
 async function requireManagerWrite(c: AppContext): Promise<WatchAccess> {
   const access = await requireManager(c);
@@ -466,7 +466,7 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
   const list = (await findList(db, access.list.id)) ?? access.list;
   const [builds, gallery, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
     listBuilds(db, list.id),
-    galleryJson(db, list.id),
+    galleryJson(db, list),
     findTarget(c, list),
     membersOf(db, access),
     db
@@ -502,6 +502,8 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
         name: access.org.name,
         isSuspended: access.org.suspended_at !== null,
       },
+      /** Without `verified`, the organization cannot publish a gallery. For those who could. */
+      representativeStatus: canManage && access.org ? representativeJson(access.org, now).status : null,
       ...summaryOf(builds),
     },
     target: await targetJson(c, list, target),
@@ -920,6 +922,8 @@ const listRoutes = new Hono<AppEnv>()
   /** Publishes the reviewed revisions, and withdraws the sheets that are left out. */
   .put('/:id/gallery', async (c) => {
     const access = await requireManagerWrite(c);
+    // Visitors see that the organization was reviewed, and its links. Somebody has to answer for that.
+    if (access.org) requireOrgRepresentative(access.org, c.var.deps.now());
     const input = await readJson(c, publishGallerySchema);
     await accountRateLimit(c, 'watch-gallery', access.user.id, 60);
     await publishGallery(c, access.list, input, access.user);

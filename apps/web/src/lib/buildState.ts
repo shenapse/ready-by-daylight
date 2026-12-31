@@ -504,7 +504,13 @@ export function getEntityRuleStatus(
   }
 
   const scope = resolveEffectiveScope(ruleset, killerSlug);
-  if (!scope) return { status: 'allowed' };
+  if (!scope) {
+    // The general rules are hidden, but temporary rulings for every killer are public.
+    const ruling = ruleset.hotfix?.rulings?.find((each) => each.category === category && each.slug === slug && each.killer === undefined);
+    if (!ruling) return { status: 'allowed' };
+    const { verdict: status, reason } = ruling;
+    return { status, provenance: { status, layer: 'hotfix', file: 'hotfix', ...(reason && { reason }) } };
+  }
   const effective: EffectiveRules | undefined = scope.rules[category];
   if (!effective) return { status: 'allowed' };
 

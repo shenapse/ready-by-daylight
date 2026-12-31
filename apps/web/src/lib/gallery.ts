@@ -1,5 +1,5 @@
 import { compareNames, getCatalog, normalizeSearchText, resolveEntityName, searchCatalog } from '@rbd/catalog';
-import type { BuildLoadout, BuildViolation } from '@rbd/core';
+import { type BuildLoadout, type BuildViolation, isPublisherName } from '@rbd/core';
 import type { ExportSheetDialogProps } from '../components/ExportSheetDialog';
 import { getBuildSide, localizeViolation } from './buildState';
 import { getPlayer, getRuleKillerSlug, getSlotContent, listLoadoutSlots } from './loadout';
@@ -17,11 +17,8 @@ import { isWebhookPaused, listPlayers, parseTargetPath, sameBuild, withoutPlayer
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 /** Limits of the API: longer texts are refused. */
-export const TEAM_NAME_MAX = 80;
 export const INTRODUCTION_MAX = 1_000;
 export const DESCRIPTION_MAX = 500;
-const LOGO_MAX_LENGTH = 280_000;
-const LOGO_SIZE = 256;
 
 // ---------------------------------------------------------------------------
 // What the visitor looks at. It is in the address, so that a view can be shared.
@@ -256,6 +253,15 @@ export function viewSummary(t: Translate, { kind, killer, q }: GallerySearch, ga
 export const lockNames = (t: Translate, { killer, kind }: GalleryLocks, gameLocale: string): string =>
   [killer && headingName(t, { killer }, gameLocale), kind && t(`crafter.role.${kind}`)].filter(Boolean).join(t('common.listSeparator'));
 
+type Published = Pick<PublicGallery['gallery'], 'teamName' | 'publisherType'>;
+
+/**
+ * For a frame or a report, which only have text. What is known about the name comes before it, and the name
+ * at the very end, so that nothing in it can pass for a word of RBD.
+ */
+export const galleryName = (t: Translate, { teamName, publisherType }: Published, part?: string): string =>
+  [t('gallery.title'), part, teamName !== null && t(`gallery.publisher.${publisherType}`, { name: teamName })].filter(Boolean).join(' — ');
+
 // ---------------------------------------------------------------------------
 // The PNG of a published sheet
 // ---------------------------------------------------------------------------
@@ -477,6 +483,9 @@ const parseHttps = (value: string): URL | null => {
   return url.protocol === 'https:' && !url.username && !url.password ? url : null;
 };
 
+/** Empty for an anonymous gallery. */
+export const isPersonalName = (value: string | null): boolean => !value?.trim() || isPublisherName(value.trim());
+
 export const isWebsiteUrl = (value: string | null): boolean => !value?.trim() || parseHttps(value.trim()) !== null;
 
 export function isDiscordInvite(value: string | null): boolean {
@@ -486,25 +495,4 @@ export function isDiscordInvite(value: string | null): boolean {
   return url.hostname === 'discord.gg'
     ? /^\/[\w-]+\/?$/.test(url.pathname)
     : /^(?:www\.)?discord(?:app)?\.com$/.test(url.hostname) && /^\/invite\/[\w-]+\/?$/.test(url.pathname);
-}
-
-/** Draws the image anew: small enough to store, and without the camera data that a photo may carry. */
-export async function readLogo(file: Blob): Promise<string> {
-  const image = await createImageBitmap(file);
-  try {
-    for (let size = LOGO_SIZE; size >= 64; size /= 2) {
-      const scale = Math.min(1, size / Math.max(image.width, image.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) break;
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const url = canvas.toDataURL('image/png');
-      if (url.length <= LOGO_MAX_LENGTH) return url;
-    }
-  } finally {
-    image.close();
-  }
-  throw new Error('The image cannot be used as a logo');
 }

@@ -1,21 +1,24 @@
 import type { BuildLoadout, BuildViolation } from '@rbd/core';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GalleryCandidateCard } from '../src/components/watch/GalleryCandidateCard.js';
 import { WatchBuildsTab } from '../src/components/watch/WatchBuildsTab.js';
+import { PreviewDialog, WatchGalleryTab } from '../src/components/watch/WatchGalleryTab.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import type { GalleryCandidate } from '../src/lib/gallery.js';
 import { rulesOfCheck, type WatchRules } from '../src/lib/useWatchRules.js';
 import type { WatchBuild, WatchGallerySheet, WatchlistDetails } from '../src/lib/types.js';
 
-vi.mock('../src/lib/context', () => ({ useApp: () => ({ gameLocale: 'en', showToast: () => undefined }) }));
+vi.mock('../src/lib/context', () => ({ useApp: () => ({ gameLocale: 'en', showToast: () => undefined, auth: { memberships: [{ orgSlug: 'mine', role: 'owner' }] } }) }));
 vi.mock('../src/components/ConfirmDialog', () => ({ useConfirm: () => async () => false }));
+vi.mock('../src/lib/signOut', () => ({ useSignOutGuard: () => undefined }));
 vi.mock('../src/lib/useUnsavedInput', () => ({ useUnsavedInput: () => undefined }));
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
   Link: ({ children }: { children: React.ReactNode }) => createElement('a', null, children),
   useNavigate: () => () => undefined,
+  useBlocker: () => undefined,
 }));
 
 const text = (key: string, params?: Record<string, string | number>) => formatMessage('en', key, params);
@@ -99,6 +102,118 @@ describe('the Builds tab', () => {
   });
 });
 
+describe('the Gallery tab', () => {
+  const settings = { teamName: null, logo: null, introduction: null, websiteUrl: null, discordUrl: null, showPlayerNames: false, showDates: false, violationDisplay: 'warn' };
+  beforeEach(() => vi.stubGlobal('window', { location: { origin: 'https://x.test' } }));
+  afterEach(() => vi.unstubAllGlobals());
+  const render = (org: { name: string; slug?: string } | null, gallery: object | null = null, canManage = true, representativeStatus: string | null = org && 'verified') =>
+    page(
+      createElement(WatchGalleryTab, {
+        details: {
+          watchlist: { id: 'l', org, canManage, representativeStatus },
+          target: { type: 'ruleset', path: null, versionKey: 'v1', available: true },
+          builds: [watched('One', killer('the_trapper'))],
+          gallery: gallery && { id: 'g', path: '/gallery/g', revision: 1, isPublished: true, endedSheets: 0, settings, publisherType: 'anonymous', sheets: [], withheld: [], updatedAt: 0, ...gallery },
+        } as unknown as WatchlistDetails,
+        canManage,
+        onDetails: () => undefined,
+        onReload: async () => undefined,
+      }),
+    );
+  const button = (html: string, key: string) => html.match(/<button.*?<\/button>/gs)!.find((part) => part.includes(`<span>${text(key)}</span>`));
+  const ORGANIZATION_ONLY = ['introduction', 'website', 'discord'].map((field) => text(`watch.gallery.${field}`));
+  const label = (words: string) => `<label class="block font-semibold text-slate-400">${words}<`;
+
+  it('asks a person for a name only', () => {
+    const html = render(null);
+    expect(html).toContain(label(text('watch.gallery.publisherName')));
+    for (const words of ORGANIZATION_ONLY) expect(html).not.toContain(label(words));
+  });
+
+  it('asks an organization whether to be named, which it is not at first', () => {
+    const html = render({ name: 'League' });
+    expect(html).not.toContain(label(text('watch.gallery.publisherName')));
+    for (const words of ORGANIZATION_ONLY) expect(html).toContain(label(words));
+    const [before] = html.split(text('watch.gallery.showOrgName', { name: 'League' }));
+    expect(before!.slice(before!.lastIndexOf('<input'))).not.toContain('checked');
+  });
+
+  it('says what visitors no longer see', () => {
+    const title = text('watch.gallery.withheld');
+    expect(render(null, { withheld: [] })).not.toContain(title);
+    const html = render(null, { withheld: ['logo', 'description'] });
+    for (const words of [title, 'Logo, Descriptions of builds', text('watch.gallery.withheldNote.personal'), text('watch.gallery.withheldStored')]) {
+      expect(html).toContain(words);
+    }
+  });
+
+  it('says it as fits a gallery that is withdrawn, and people who cannot publish', () => {
+    const [shown, notShown, turnOn] = ['Public', 'Private', 'OrgName'].map((key) => text(`watch.gallery.withheld${key}`)) as [string, string, string];
+    const fields = { withheld: ['teamName'] };
+    expect(render({ name: 'League' }, fields)).toContain(shown);
+    expect(render({ name: 'League' }, fields)).toContain(turnOn);
+    const withdrawn = render({ name: 'League' }, { ...fields, isPublished: false });
+    expect(withdrawn).toContain(notShown);
+    expect(withdrawn).not.toContain(shown);
+    const editor = render({ name: 'League' }, fields, false);
+    expect(editor).not.toContain(turnOn);
+    expect(editor).toContain(text('watch.gallery.withheldStored'));
+  });
+
+  it('says before a publication what it deletes', () => {
+    const preview = {
+      gallery: { id: 'g', ...settings, publisherType: 'anonymous', collapseViolations: false, updatedAt: null },
+      ruleset: { name: { en: 'Main' }, orgName: 'League', path: '/rules/league/main', versionLabel: 'v1' },
+      sheets: [],
+    };
+    const dialog = (withheld: string[], representativeNotice: string | false = false) =>
+      page(
+        createElement(PreviewDialog, {
+          review: { expectedRevision: 1, content: { settings, sheets: [] }, preview, hiddenSheets: 0 },
+          rulesetName: 'Main', isUnlisted: false, isUpdate: true, withheld, representativeNotice, busy: false, onClose: () => undefined, onPublish: () => undefined,
+        } as unknown as React.ComponentProps<typeof PreviewDialog>),
+      );
+    expect(dialog([])).not.toContain(text('watch.gallery.withheldDelete'));
+    for (const words of [text('watch.gallery.withheldDelete'), 'Introduction, Website', text('watch.gallery.withheldDeleteNote')]) {
+      expect(dialog(['introduction', 'websiteUrl'])).toContain(words);
+    }
+    // The preview stays open to an organization that cannot publish now, and says why.
+    expect(button(dialog([]), 'watch.gallery.update')).not.toContain('disabled=""');
+    expect(dialog([], 'REASON')).toContain('REASON');
+    expect(button(dialog([], 'REASON'), 'watch.gallery.update')).toContain('disabled=""');
+  });
+
+  it('can publish again only to delete what is withheld', () => {
+    const one = watched('One', killer('the_trapper'));
+    const sheets = [{ ...one, buildId: 'One', description: null }];
+    expect(button(render(null, { sheets }), 'watch.gallery.preview')).toContain('disabled=""');
+    expect(button(render(null, { sheets, withheld: ['logo'] }), 'watch.gallery.preview')).not.toContain('disabled=""');
+  });
+
+  it('says why an organization cannot publish, and who can change that', () => {
+    const title = text('watch.gallery.representative');
+    expect(render({ name: 'League', slug: 'mine' })).not.toContain(title);
+    for (const status of ['missing', 'expired', 'owner_changed']) {
+      const html = render({ name: 'League', slug: 'mine' }, null, true, status);
+      for (const words of [title, text(`eligibility.representative.status.${status}`), text('eligibility.representative.recheckButton')]) expect(html).toContain(words);
+      expect(html).not.toContain(text('eligibility.representative.askOwner'));
+      expect(render({ name: 'League', slug: 'other' }, null, true, status)).toContain(text('eligibility.representative.askOwner'));
+    }
+    expect(render({ name: 'League', slug: 'mine' }, null, false, null)).not.toContain(title);
+  });
+
+  it('gives the frame of an embed a title that says what is known about the name', () => {
+    const embed = { settings: { ...settings, teamName: 'Fog' } };
+    expect(render(null, { ...embed, publisherType: 'unverified' })).toContain('title=&quot;Build Gallery — Unverified publisher: Fog&quot;');
+    expect(render({ name: 'Fog' }, { ...embed, publisherType: 'organization' })).toContain('title=&quot;Build Gallery — Reviewed organization: Fog&quot;');
+  });
+
+  it('reminds an organization that its texts can hold names of players', () => {
+    expect(render({ name: 'League' })).toContain(text('watch.gallery.showPlayerNamesNote.org'));
+    expect(render(null)).toContain(text('watch.gallery.showPlayerNamesNote'));
+  });
+});
+
 describe('the rules that explain a result', () => {
   const rules = { selection: { kind: 'public', versionTag: '2.0' } } as unknown as WatchRules;
   const target = { versionKey: 'v2', versionLabel: '2.0', checkedVersionKey: 'v1', checkedVersionLabel: '1.0' } as WatchlistDetails['target'];
@@ -115,7 +230,7 @@ describe('a candidate for the gallery', () => {
   const build = watched('Now', solo('the_trapper'));
   const published = { ...build, ...invalid, buildId: 'Now', title: 'Before', build: solo('the_nurse'), description: null } as unknown as WatchGallerySheet;
   const candidate: GalleryCandidate = { build, published, state: 'changed', defaultRevision: 1, isLive: true };
-  const render = (update: boolean, description = '', of = candidate) =>
+  const render = (update: boolean, description = '', of = candidate, allowsDescription = true) =>
     page(
       createElement(GalleryCandidateCard, {
         candidate: of,
@@ -123,6 +238,7 @@ describe('a candidate for the gallery', () => {
         rules: null,
         target: { versionKey: 'v1' } as WatchlistDetails['target'],
         disabled: false,
+        allowsDescription,
         underKiller: true,
         heading: 'h5',
         onChange: () => undefined,
@@ -160,5 +276,10 @@ describe('a candidate for the gallery', () => {
   it('sums up the description in its first line', () => {
     expect(render(false)).toContain(text('watch.gallery.sheet.noDescription'));
     expect(render(false, 'One\nTwo')).toContain(`>${text('watch.gallery.sheet.descriptionLine', { text: 'One' })}</summary>`);
+  });
+
+  it('has no field for a description that may not be published', () => {
+    expect(render(false, '', candidate, false)).not.toContain('<textarea');
+    expect(render(false, '', candidate, false)).not.toContain(text('watch.gallery.sheet.noDescription'));
   });
 });

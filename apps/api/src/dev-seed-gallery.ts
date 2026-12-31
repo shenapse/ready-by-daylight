@@ -1,11 +1,11 @@
 /**
  * Two galleries for reviewing how Build Gallery looks and behaves, at addresses that stay the same:
- * `/gallery/dev-showcase` has everything a publisher can show, `/gallery/dev-anonymous` nothing about
- * the publisher and its violations collapsed. Part of the data in `dev-seed-watch.ts`.
+ * `/gallery/dev-showcase` has everything that an organization can show, `/gallery/dev-anonymous` is a
+ * person's, with nothing about the publisher and its violations collapsed. Part of the data in `dev-seed-watch.ts`.
  */
 import type { BuildLoadout, KillerBuildSlot, SurvivorBuildSlot } from '@rbd/core';
 import { type GallerySettings, publishGallery } from './gallery.js';
-import type { AppContext, UserRow, WatchlistRow } from './types.js';
+import type { AppContext, OrgRow, UserRow, WatchlistRow } from './types.js';
 import { type BuildInput, listBuilds, writeBuilds } from './watch.js';
 
 const slots = (size: number, slugs: string[]) => Array.from({ length: size }, (_, i) => slugs[i] ?? null);
@@ -117,10 +117,6 @@ const ANONYMOUS: Sample[] = [
   ]),
 ];
 
-/** A small drawn mark, as the website would upload it. */
-const LOGO =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAA6ElEQVR42u3avQ0CMRBE4ZcTkZBdRKF0QpfknEQJ7MzqRiO5gPdJ/Nhrc388L70ooIACCiigANl6Hce5rgr41asNGOqlBjz1OgO2epEBZ73CgLl+3IC/ftbASv2gga36KQPS+s/7di6pAXW92oChXmrAU68zYKsXGXDWKwyY68cN+OtnDazUDxrYqp8ysFg/YmC3/n8D6/V/GqIBl/8IJXyJE35GE/7IErYSCZu5hO10woEm4UiZcKhPGKskDLYSRosJw92E8XrCBUfCFVPCJV/CNWvCRXfCU4OExx59L1RAAQUUUIB+fQFqtMS2BfXafAAAAABJRU5ErkJggg==';
-
 const PRIVATE: GallerySettings = {
   teamName: null,
   logo: null,
@@ -165,18 +161,19 @@ async function publishSamples(
   await c.env.DB.prepare('UPDATE watch_galleries SET public_id = ? WHERE watchlist_id = ?').bind(publicId, list.id).run();
 }
 
-export async function fillShowcase(c: AppContext, list: WatchlistRow, publisher: Pick<UserRow, 'id'>): Promise<void> {
+export async function fillShowcase(c: AppContext, list: WatchlistRow, org: OrgRow): Promise<void> {
+  const publisher = { id: org.owner_user_id };
   await publishSamples(
     c,
     list,
     publisher,
     'dev-showcase',
     {
-      teamName: 'Midnight Lanterns',
-      logo: LOGO,
+      teamName: org.name,
+      logo: null,
       introduction:
         'Every build we bring to Season 1, Killer and Survivor.\n日本語の紹介文も混ぜています。大会ルールに合わせて随時更新します。',
-      websiteUrl: 'https://example.com/midnight-lanterns',
+      websiteUrl: 'https://example.com/league',
       discordUrl: 'https://discord.gg/example',
       showPlayerNames: true,
       showDates: true,
