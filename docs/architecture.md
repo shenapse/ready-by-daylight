@@ -195,10 +195,9 @@ Locally, edits come from MCP (or an editor or Git) and people review them in the
 ### Capabilities:
 1. **Live Watcher & WebSocket Push:** Watches the workspace's `**/*.yaml` and `**/*.md`, recompiles on every save in `<20ms`, and broadcasts diagnostics + compiled IR to connected browser tabs.
 2. **Sandbox Browser Studio (`http://localhost:4321`):**
-   - Live YAML validation diagnostics with file path, line/column, and fuzzy slug suggestions.
-   - **Rules & Exceptions (review-only):** For a killer's matchup, every restriction on each entity and the exceptions that lift it, every combination ban with its exceptions, and the locked catalog, pool cutoffs, inclusions and removals. It has no editing controls.
-   - **Rule Provenance Inspector:** Click any Killer and entity to trace which YAML file (`pool.yaml`, `general.yaml`, `groups/<group>.yaml`, or `killers/<killer>.yaml`) decided it, with every applicable restriction listed.
-   - **Visual Structural Diff:** Compare the workspace against a baseline snapshot or uploaded JSON/zip, with the publication review (newly allowed first) of that change.
+   - **Review:** The same views as the preview of a project (`LoadedPreview` with `local`), read-only: overview, rules by killer and group, lookup, pool, errors and warnings, changes since the in-memory baseline, build check, comparison and player preview. While the files have errors, it shows the last valid version, says so in every place and lists the errors. `/api/sandbox/state` returns everything it needs.
+   - **Files:** The content of each file with its findings. A finding in the review leads to its line.
+   - **Where rules come from:** For a killer, trace which YAML file (`pool.yaml`, `general.yaml`, `groups/<group>.yaml`, or `killers/<killer>.yaml`) decided it, with every applicable restriction listed.
    - **Embedded Build Crafter Preview:** Full player build crafter & PNG Build Sheet generator running live against the workspace.
    - **Exports:** Localized Discord Markdown rulebook, limited to what `visibility` makes public. The `.zip` source bundle for Production comes from `rbd export`.
 3. **MCP Tools (Remote `POST /api/mcp`, local `rbd mcp` on `stdio`, and `POST /mcp` of `rbd serve`):**

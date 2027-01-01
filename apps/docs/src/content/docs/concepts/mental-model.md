@@ -157,7 +157,7 @@ Every compiled ruling (`allowed`, `banned`, or `out_of_pool`) stores full proven
 - The deciding layer, source file, and `reason` (from inline `# YAML comments`).
 - `checks`: the complete list of every applicable restriction and its outcome (`banned`, `exempt` with the matching exception, or `listed` on a whitelist).
 
-Use the Studio's **Rules & Exceptions** tab, `rbd explain`, or the MCP `explain_killer_rules` tool to inspect `checks` and settle any disputed ruling. Inline YAML comments are shown publicly only when `visibility.allow_data_download` is `true`; hotfix reasons are always public.
+In the Studio, use the rulings listed under **Rules by killer** or the **Where rules come from**. You can also use `rbd explain` or the MCP `explain_killer_rules` tool to inspect `checks` and settle any disputed ruling. Inline YAML comments are shown publicly only when `visibility.allow_data_download` is `true`; hotfix reasons are always public.
 
 ## Next steps
 

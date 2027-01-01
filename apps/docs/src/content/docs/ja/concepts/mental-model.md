@@ -157,7 +157,7 @@ Ready by Daylight では、パーク・アイテム・アドオン・オファ�
 - 最終決定したレイヤー、元ファイル、および `reason`（YAML のインライン `# コメント` から抽出）。
 - `checks`：その項目に適用された全制限とそれぞれの結果（`banned`、該当例外付きの `exempt`、ホワイトリスト上の `listed`）。
 
-判定に疑問があるときは、レビュースタジオの **ルールと例外** タブ、`rbd explain` コマンド、または MCP の `explain_killer_rules` ツールで `checks` を確認できます。なお、YAML のインラインコメントは `visibility.allow_data_download` が `true` のときのみ公開出力に含まれます（ホットフィックスの理由は常に公開されます）。
+判定に疑問があるときは、レビュースタジオの **キラー別ルール** や **ルールの適用元**、`rbd explain` コマンド、または MCP の `explain_killer_rules` ツールで `checks` を確認できます。なお、YAML のインラインコメントは `visibility.allow_data_download` が `true` のときのみ公開出力に含まれます（ホットフィックスの理由は常に公開されます）。
 
 ## 次のステップ
 
