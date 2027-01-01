@@ -93,6 +93,8 @@ export function useSlotPicker({
     const heading = playerHeading(activeSlot);
     const name = player.playerLabel?.trim();
     const selectedSlug = getSlotSlug(build, activeSlot);
+    const slotLabel = getSlotLabel(t, activeSlot);
+    const content = getSlotContent(build, activeSlot, gameLocale);
 
     const teammates = getTeammateSelections(build, activeSlot);
     const survivors = getSurvivors(build);
@@ -115,7 +117,8 @@ export function useSlotPicker({
     const base: SlotPickerConfig = {
       ...getSlotKind(activeSlot),
       title: name ? t('crafter.survivor.named', { player: heading, name }) : heading,
-      subtitle: getSlotLabel(t, activeSlot),
+      subtitle: content?.name,
+      announcement: content ? `${slotLabel}: ${content.name}` : slotLabel,
       role: activeSlot.role,
       ruleKillerSlug: getRuleKillerSlug(build),
       selectedSlug,
@@ -131,13 +134,11 @@ export function useSlotPicker({
       setActiveSlot(result.activeSlot);
     };
     const beforePick = lastPick && revertStep(lastPick, { build, activeSlot });
-    const content = getSlotContent(build, activeSlot, gameLocale);
     const itemSlot: BuildSlotRef = { ...getPlayerRef(activeSlot), slotType: 'item' };
     const itemSlug = getSlotSlug(build, itemSlot);
     const addons = getAddonAvailability(build, activeSlot);
     return {
       ...base,
-      subtitle: content ? `${base.subtitle}: ${content.name}` : base.subtitle,
       killerSlug: getRuleKillerSlug(build),
       itemType: itemSlug ? catalog.items[itemSlug]?.itemType : undefined,
       equippedSlugs: getEquippedSlugs(build, activeSlot),

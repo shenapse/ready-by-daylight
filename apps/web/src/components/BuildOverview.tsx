@@ -143,7 +143,7 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
   const { key, slot, column, content, violations } = entry;
   const broken = violations.length > 0;
   const label = getSlotLabel(t, slot);
-  const name = content?.name ?? t('crafter.slot.empty');
+  const reasons = violations.map((violation) => localizeViolation(t, violation)).join('\n');
   const kind = slot.slotType;
   // The game's icons have a frame of their own, so the slot adds none.
   // The add-ons of a power are peers of their own size, those of an item follow it.
@@ -176,13 +176,14 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
           {picture}
           {broken && <ViolationBadge kind={kind} label={t('crafter.slot.violation')} />}
         </span>
-        <span className={`wrap-anywhere min-w-0 ${broken ? 'text-rose-300' : content ? 'text-slate-200' : 'text-slate-400'}`}>
+        <span className={`wrap-anywhere min-w-0 ${broken ? 'text-rose-300' : 'text-slate-200'}`}>
           <span className="sr-only">{label}: </span>
-          {name}
+          {content?.name ?? <span className="whitespace-pre-line">{reasons}</span>}
         </span>
       </li>
     );
   }
+  const name = content?.name ?? t('crafter.slot.empty');
   // An empty slot has nothing to tell beyond its shape, so the keyboard skips it.
   if (!content && !broken) {
     return (
@@ -191,7 +192,6 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
       </li>
     );
   }
-  const reasons = violations.map((violation) => localizeViolation(t, violation)).join('\n');
   return (
     <li className={lead || undefined}>
       <IconButton
@@ -200,8 +200,8 @@ function Slot({ entry, view, stop }: { entry: SlotEntry; view: EntityView; stop:
         label={`${label}: ${name}${broken ? `\n${reasons}` : ''}`}
         tooltip={
           <>
-            <span className="block">{name}</span>
-            {broken && <span className="mt-1 block text-xs font-medium text-rose-300">{reasons}</span>}
+            {content && <span className="block">{name}</span>}
+            {broken && <span className={`block text-xs font-medium text-rose-300 ${content ? 'mt-1' : ''}`}>{reasons}</span>}
           </>
         }
       >
