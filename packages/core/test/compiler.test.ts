@@ -553,6 +553,37 @@ describe('review warnings', () => {
       ]);
     });
 
+    it('notes rarities and combinations that a broader file already bans', () => {
+      const redundant = (general: string, group: string) =>
+        found({ 'groups/assignment.yaml': 'groups: [{ slug: a }]\nassignments:\n  a: [the_nurse, the_wraith]\n', 'general.yaml': general, 'groups/a.yaml': group }).filter(({ code }) => code === 'redundant_ban');
+      const rarity = (entry: string) => `survivor:\n  item_addons:\n    ban_rarities: [${entry}]\n`;
+      expect(redundant(rarity('rare'), rarity('rare'))).toMatchObject([
+        {
+          severity: 'info',
+          file: 'groups/a.yaml',
+          line: 3,
+          message: expect.stringContaining('Every add-on of rarity rare is already banned'),
+          affected: { killers: ['the_nurse', 'the_wraith'], category: 'survivor_item_addons', blockedBy: ['general.yaml survivor.item_addons.ban_rarities'] },
+        },
+      ]);
+      // The group still bans the add-on that the General rules let through.
+      expect(redundant(rarity('{ rarity: ultra_rare, except: [{ slug: gel_dressings }] }'), rarity('ultra_rare'))).toEqual([]);
+      expect(redundant(rarity('rare'), rarity('uncommon'))).toEqual([]);
+
+      for (const [side, key, perks] of [
+        ['survivor', 'combo_perks_ban', ['lithe', 'kindred']],
+        ['survivor', 'team_combo_perks_ban', ['lithe', 'kindred']],
+        ['killer', 'combo_perks_ban', ['hex_ruin', 'hex_undying']],
+      ] as const) {
+        const combo = (entry: string) => `${side}:\n  ${key}: [${entry}]\n`;
+        const reversed = [...perks].reverse();
+        expect(redundant(combo(`[${perks.join(', ')}]`), combo(`[${reversed.join(', ')}]`))).toMatchObject([
+          { severity: 'info', file: 'groups/a.yaml', line: 2, affected: { entities: reversed, blockedBy: [`general.yaml ${side}.${key}`] } },
+        ]);
+        expect(redundant(combo(`{ perks: [${perks.join(', ')}], except: [{ killer: the_nurse }] }`), combo(`[${perks.join(', ')}]`))).toEqual([]);
+      }
+    });
+
     it('keeps quiet while a ban still decides something', () => {
       const redundant = (files: Record<string, string>) => found(files).filter(({ code }) => code === 'redundant_ban');
       const ban = 'survivor:\n  perks:\n    blacklist: [lithe]\n';

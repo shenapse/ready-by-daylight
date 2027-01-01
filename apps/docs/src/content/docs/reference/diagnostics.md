@@ -349,7 +349,7 @@ These entries need no action. They have `severity: info` in the CLI, the MCP too
 ### `redundant_ban`
 
 - **Severity:** Information
-- **When it triggers:** A `blacklist` entry in a group or killer file is already banned by a broader file (`general.yaml`, or a group for a killer file) for every killer it affects. Entries with an `except` and bans repeated between two groups are not reported.
+- **When it triggers:** A `blacklist` entry, a rarity in `ban_rarities` or a combination ban in a group or killer file is already banned by a broader file (`general.yaml`, or a group for a killer file) for every killer it affects. A rarity counts when all of its add-ons are banned already, a combination when a broader file bans the same one. Entries with an `except` and bans repeated between two groups are not reported.
 - **Effect:** The entry changes nothing today. It would take effect if the broader ban were removed.
 - **What to do:** Delete the entry, or keep it if the ban should survive a change to the broader file.
 

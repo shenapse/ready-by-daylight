@@ -5,7 +5,7 @@ import { applyRulings, disabledKillerEntries } from './hotfix.js';
 import { currentHotfix } from './renamed-perks.js';
 import { CATALOG_FILE, HOTFIX_FILE, killerPath, WORKSPACE_FILE } from './paths.js';
 import { compareSeverity, hasErrors, type ParsedWorkspace, parseWorkspace, validateHotfix } from './parser.js';
-import { type AuthoredScope, COMBO_CATEGORIES, type ComboKind, listedSlugPositions } from './scope.js';
+import { type AuthoredScope, COMBO_CATEGORIES, COMBO_KINDS, type ComboKind, listedSlugPositions } from './scope.js';
 import type { YamlPath, YamlSource } from './source.js';
 import {
   type AppliedException,
@@ -703,7 +703,8 @@ export class Compiler {
     /** Whitelist entry -> the playable killers it is meant for. */
     const listedFor = new Map<string, Set<string>>();
     const redundant = new Map<string, Finding>();
-    /** Blacklist entries that decide something for a killer. */
+    const redundantRarities = new Map<string, Finding>();
+    /** Blacklist entries and banned rarities that decide something for a killer. */
     const effective = new Set<string>();
     const emptied = new Map<string, EmptiedCategory>();
     /** Entries that allow an add-on for which no item is allowed. */
@@ -775,6 +776,11 @@ export class Compiler {
                 const broader = banning.filter(({ layer }) => LAYER_RANK[layer]! < LAYER_RANK[check.layer]!);
                 if (broader.length > 0) note(redundant, check.file, check.path, slug, category, killer.killerSlug, broader);
                 else effective.add(key);
+              } else if (check.outcome === 'banned' && check.kind === 'rarity') {
+                // One entry for many add-ons: it repeats other bans only if they cover every one of them.
+                const broader = banning.filter(({ layer }) => LAYER_RANK[layer]! < LAYER_RANK[check.layer]!);
+                if (broader.length > 0) note(redundantRarities, check.file, check.path, '', category, killer.killerSlug, broader);
+                else effective.add(findingKey(check.file, check.path, ''));
               }
             }
           }
@@ -904,6 +910,15 @@ export class Compiler {
       // Its exceptions may be the point of such an entry.
       if (block.blacklist[Number(finding.path.at(-1))]!.except.length > 0) continue;
       push(finding.file, finding.path, 'redundant_ban', `"${finding.slug}" is already banned for ${killerNames(finding.killers)} by ${[...finding.remaining].join('; ')}. This entry has no effect.`, subject(finding), 'info');
+    }
+    for (const [key, { file, path, category, killers, remaining }] of redundantRarities) {
+      if (effective.has(key)) continue;
+      const ban = scopes.find((scope) => scope.file === file)!.rules.rules[category]!.banRarities[Number(path.at(-1))]!;
+      if (ban.except.length > 0) continue;
+      push(file, path, 'redundant_ban', `Every add-on of rarity ${ban.rarity} is already banned for ${killerNames(killers)} by ${[...remaining].join('; ')}. This entry has no effect.`, { killers: sorted(killers), category, blockedBy: [...remaining] }, 'info');
+    }
+    for (const { file, path, category, perks, killers, blockedBy } of this.#repeatedCombos(ruleset, scopes)) {
+      push(file, path, 'redundant_ban', `The combination ${perks.map((slug) => `"${slug}"`).join(' + ')} is already banned for ${killerNames(killers)} by ${[...blockedBy].join('; ')}. This entry has no effect.`, { killers: sorted(killers), entities: perks, category, blockedBy: [...blockedBy] }, 'info');
     }
 
     // Whitelists of several scopes intersect, so together they can leave nothing to choose from.
@@ -1055,10 +1070,7 @@ export class Compiler {
   #idleAllowances(ruleset: CompiledRuleset, scopes: readonly AuthoredScope[]) {
     const killers = Object.values(ruleset.killers).filter(({ status }) => status === 'allowed');
     return scopes.flatMap((scope) => {
-      const covered = killers.filter(
-        ({ killerSlug, groupSlugs }) =>
-          scope.layer === 'general' || (scope.layer === 'group' ? groupSlugs?.includes(scope.group!) : scope.file === killerPath(killerSlug)),
-      );
+      const covered = killers.filter((killer) => coversKiller(scope, killer));
       if (covered.length === 0) return [];
       return RARITY_CATEGORIES.flatMap((category) =>
         (scope.rules.rules[category]?.whitelistRarities ?? []).flatMap((allowance) => {
@@ -1080,6 +1092,36 @@ export class Compiler {
           }
           const path: YamlPath = [...scope.blockPaths[category]!, 'whitelist', allowance.index];
           return [{ scope, path, category, allowance, killers: new Set(covered.map(({ killerSlug }) => killerSlug)), blockedBy, itemless }];
+        }),
+      );
+    });
+  }
+
+  /** Combination bans that broader files already make for every playable killer the file covers. */
+  #repeatedCombos(ruleset: CompiledRuleset, scopes: readonly AuthoredScope[]) {
+    const killers = Object.values(ruleset.killers).filter(({ status }) => status === 'allowed');
+    return scopes.flatMap((scope) => {
+      const covered = killers.filter((killer) => coversKiller(scope, killer));
+      const broader = scopes.filter(({ layer }) => LAYER_RANK[layer]! < LAYER_RANK[scope.layer]!);
+      if (covered.length === 0 || broader.length === 0) return [];
+      return COMBO_KINDS.flatMap((kind) =>
+        scope.rules[kind].flatMap((combo, index) => {
+          // Its exceptions may be the point of such an entry.
+          if (combo.except.length > 0) return [];
+          const key = comboKey(combo.perks);
+          const blockedBy = new Set<string>();
+          for (const killer of covered) {
+            const matchup: Matchup = { killer: killer.killerSlug, groups: killer.groupSlugs ?? [] };
+            const bans = broader.filter(
+              (other) =>
+                coversKiller(other, killer) &&
+                other.rules[kind].some(({ perks, except }) => comboKey(perks) === key && !except.some((exception) => coversMatchup(exception, matchup))),
+            );
+            if (bans.length === 0) return [];
+            for (const { file, comboPaths } of bans) blockedBy.add(`${file} ${comboPaths[kind].join('.')}`);
+          }
+          const path: YamlPath = [...scope.comboPaths[kind], index];
+          return [{ file: scope.file, path, category: COMBO_CATEGORIES[kind], perks: [...new Set(combo.perks)], killers: new Set(covered.map(({ killerSlug }) => killerSlug)), blockedBy }];
         }),
       );
     });
@@ -1470,6 +1512,10 @@ export function describeCheck(check: RestrictionCheck): string {
  * of lists, which is what most findings are about: a limit of 0 is deliberate, and add-ons follow their items.
  */
 export const isDerived = ({ kind }: RestrictionCheck): boolean => kind === 'item_type_cap' || kind === 'no_item';
+
+/** Whether the file has rules for the killer. */
+const coversKiller = (scope: AuthoredScope, { killerSlug, groupSlugs }: Pick<CompiledKiller, 'killerSlug' | 'groupSlugs'>): boolean =>
+  scope.layer === 'general' || (scope.layer === 'group' ? !!groupSlugs?.includes(scope.group!) : scope.file === killerPath(killerSlug));
 
 const bansItemType = ({ rules }: AuthoredScope): boolean => Object.values(rules.teamConstraints?.itemTypeCaps ?? {}).includes(0);
 
