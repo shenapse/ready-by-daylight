@@ -17,6 +17,7 @@ import {
   formatTargetComparison,
   groupDetail,
   killerDelta,
+  groupHealth,
   killerHealth,
   listExceptions,
   lookupEntity,
@@ -293,6 +294,9 @@ describe('buildHealthReport', () => {
     expect(report.entries.find(({ code }) => code === 'out_of_pool_reference')).toMatchObject({ items: [{ entities: ['eruption'], category: 'killer_perks' }] });
     expect(report.entries.find(({ code }) => code === 'out_of_pool_reference')!.killers).toHaveLength(Object.keys(catalog.killers).length);
     expect(killerHealth(report, 'the_nurse').map(({ code }) => code)).toEqual(['ineffective_exception', 'out_of_pool_reference']);
+    // Only what its own file causes, not what the General rules do for its killers.
+    expect(groupHealth(report, 'strong').map(({ code }) => code)).toEqual(['ineffective_exception']);
+    expect(groupHealth(report, 'mobile')).toEqual([]);
   });
 
   it('names the perks of a combination whose exception does nothing', () => {

@@ -168,8 +168,17 @@ function* notices(
 
 /** The entries of a report that concern one killer, with only the items that do. */
 export function killerHealth(report: HealthReport, killerSlug: string): HealthEntry[] {
+  return entriesWith(report, ({ killers }) => killers.includes(killerSlug)).map((entry) => ({ ...entry, killers: [killerSlug] }));
+}
+
+/** The entries of a report about the file of one group, with only the items that are. */
+export function groupHealth(report: HealthReport, groupSlug: string): HealthEntry[] {
+  return entriesWith(report, ({ scope }) => scope?.kind === 'group' && scope.slug === groupSlug);
+}
+
+function entriesWith(report: HealthReport, concerns: (item: HealthItem) => boolean): HealthEntry[] {
   return report.entries.flatMap((entry) => {
-    const items = entry.items.filter(({ killers }) => killers.includes(killerSlug));
-    return items.length > 0 ? [{ ...entry, items, killers: [killerSlug] }] : [];
+    const items = entry.items.filter(concerns);
+    return items.length > 0 ? [{ ...entry, items, killers: [...new Set(items.flatMap(({ killers }) => killers))].sort(compareStrings) }] : [];
   });
 }

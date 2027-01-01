@@ -893,6 +893,7 @@
   "studio.rule.perk_repetition": "Perk repetition limit: {{name}}",
   "studio.card.required": "{{count}} required",
   "studio.killerLimits": "Killer slot limits",
+  "studio.groups.health": "Findings about this group's rules ({{count}})",
   "studio.groups.repetitionExempted": "{{name}}: up to {{limit}}",
   "studio.edit.require.heading": "Required equipment",
   "studio.edit.require.addSingle": "Require {{category}}",

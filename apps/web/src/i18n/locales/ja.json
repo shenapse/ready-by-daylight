@@ -893,6 +893,7 @@
   "studio.rule.perk_repetition": "パーク重複上限：{{name}}",
   "studio.card.required": "必須 {{count}} 件",
   "studio.killerLimits": "キラーのスロット上限",
+  "studio.groups.health": "このグループのルールに関する指摘（{{count}} 件）",
   "studio.groups.repetitionExempted": "{{name}}：最大 {{limit}}",
   "studio.edit.require.heading": "必須装備",
   "studio.edit.require.addSingle": "必須の{{category}}を追加",

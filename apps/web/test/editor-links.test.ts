@@ -16,6 +16,7 @@ import { type PreviewInput, PreviewContext, usePreviewModel } from '../src/compo
 import { ChangeList, ChangesDialog, Unsaved } from '../src/components/preview/edit/DraftChanges.js';
 import { ReviewLink } from '../src/components/preview/edit/DraftNotice.js';
 import { createPendingInputs } from '../src/components/preview/edit/pending.js';
+import { GroupsTab } from '../src/components/preview/GroupsTab.js';
 import { HealthTab } from '../src/components/preview/HealthTab.js';
 import { KillersTab } from '../src/components/preview/KillersTab.js';
 import { createViewMemory, type ViewMemory, ViewMemoryContext } from '../src/components/preview/memory.js';
@@ -285,6 +286,15 @@ describe('the findings', () => {
     const html = show(HealthTab, {}, { tab: 'health' });
     expect(html).toContain(text('studio.code.redundant_ban'));
     expect(html).toContain('#redundant_ban');
+  });
+
+  it('about the rules of a group are on its page', () => {
+    for (const editing of [true, false]) {
+      const page = (group: string) => show(GroupsTab, {}, { tab: 'groups', group }, { editing });
+      expect(page('tier-5')).toContain(text('studio.groups.health', { count: 1 }));
+      expect(page('tier-5')).toContain(text('studio.code.redundant_ban'));
+      expect(page('tier-1')).not.toContain(text('studio.code.redundant_ban'));
+    }
   });
 
   it('that no place is about show their file once, in front', () => {

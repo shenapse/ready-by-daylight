@@ -4,7 +4,6 @@ import {
   COMPARE_CATEGORIES,
   type CompiledKiller,
   groupPath,
-  type HealthEntry,
   killerDelta,
   killerHealth,
   limitValues,
@@ -35,7 +34,7 @@ import { EntityIcon } from '../EntityIcon';
 import { RuleChecks, StatusBadge } from '../RuleChecks';
 import { ComboSection } from '../RuleReviewSections';
 import { SearchInput } from '../SearchInput';
-import { Badge, Button, Notice, Panel, SEVERITY_STYLE } from '../ui';
+import { Badge, Button, Notice, Panel } from '../ui';
 import { AuthoredBlock } from './AuthoredRules';
 import { DifferenceList } from './CompareTab';
 import { usePreview } from './context';
@@ -45,7 +44,7 @@ import { isKillerMapChange, KillerBasicsEditor, KillerMapActions, KillerMaps } f
 import { LimitsEditor } from './edit/LimitsEditor';
 import { NotesEditor } from './edit/NotesEditor';
 import { isRuleView, SideRulesEditor, useRuleEdits } from './edit/RuleEditor';
-import { HealthCard } from './HealthTab';
+import { FoldedFindings } from './HealthTab';
 import { KeptDetails, useKept } from './memory';
 import { EntityChip, entityCategoryOf, GroupChip, GroupChips, KillerSelect, selectClass, useLimitLabel, useOfferingUser } from './parts';
 import { CategoryCard, RuleCard, SideSection, useBlockSummary } from './RuleCard';
@@ -114,7 +113,7 @@ export function KillersTab(): React.JSX.Element {
             {killer.notes && <CollapsibleNotes key={slug} text={resolveLocalizedText(killer.notes, gameLocale)} />}
           </>
         )}
-        {diagnostics.length > 0 && <Findings key={`${slug}-findings`} id={`findings:${slug}`} entries={diagnostics} />}
+        {diagnostics.length > 0 && <FoldedFindings key={`${slug}-findings`} id={`findings:${slug}`} title="studio.killers.health" entries={diagnostics} killers={false} />}
       </section>
 
       <SectionNav
@@ -166,26 +165,6 @@ export function KillersTab(): React.JSX.Element {
         )}
       </div>
     </div>
-  );
-}
-
-/** What the health report says about the killer, folded: the summary tells how bad it is. */
-function Findings({ id, entries }: { id: string; entries: HealthEntry[] }): React.JSX.Element {
-  const { t } = useI18n();
-  const worst = (['error', 'warning', 'notice'] as const).find((severity) => entries.some((entry) => entry.severity === severity))!;
-  const { icon: Icon, text } = SEVERITY_STYLE[worst];
-  return (
-    <KeptDetails id={id}>
-      <summary className="cursor-pointer text-xs font-semibold text-slate-200">
-        <Icon className={`mr-1.5 inline h-4 w-4 align-text-bottom ${text}`} aria-label={t(`studio.severity.${worst}`)} />
-        {t('studio.killers.health', { count: entries.reduce((sum, { items }) => sum + items.length, 0) })}
-      </summary>
-      <div className="space-y-3 pt-3">
-        {entries.map((entry) => (
-          <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} killers={false} />
-        ))}
-      </div>
-    </KeptDetails>
   );
 }
 
