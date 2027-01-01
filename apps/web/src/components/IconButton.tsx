@@ -18,8 +18,11 @@ export interface IconButtonProps
   'data-slot'?: string;
   'data-picker-option'?: string;
   'data-stop'?: string;
-  /** Names the icon: shown on hover, keyboard focus and long press, and read by screen readers without a `label`. */
-  tooltip: React.ReactNode;
+  /**
+   * Names the icon: shown on hover, keyboard focus and long press, and read by screen readers without a `label`.
+   * Left out where the icon says it all. The button then needs a `label`.
+   */
+  tooltip?: React.ReactNode;
   /** For screen readers in place of the tooltip, and with more than it where the place of an icon says something. */
   label?: string;
   /** Without an action, a tap shows the tooltip too. */
@@ -37,6 +40,7 @@ export function IconButton({
 }: IconButtonProps): React.JSX.Element {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const hasTooltip = Boolean(tooltip);
   const press = useRef({ isTouch: false, isLong: false, x: 0, y: 0, timer: 0 });
 
   const cancelLongPress = () => window.clearTimeout(press.current.timer);
@@ -51,7 +55,7 @@ export function IconButton({
       aria-label={label}
       className={`icon-button relative shrink-0 ${className}`}
       onPointerEnter={(e) => {
-        if (e.pointerType !== 'touch') setIsOpen(true);
+        if (e.pointerType !== 'touch') setIsOpen(hasTooltip);
       }}
       onPointerLeave={(e) => {
         cancelLongPress();
@@ -61,7 +65,8 @@ export function IconButton({
         cancelLongPress();
         const isTouch = e.pointerType === 'touch';
         press.current = { isTouch, isLong: false, x: e.clientX, y: e.clientY, timer: 0 };
-        if (!isTouch) return;
+        // Without a tooltip to show, a long press is a tap like any other.
+        if (!isTouch || !hasTooltip) return;
         press.current.timer = window.setTimeout(() => {
           press.current.isLong = true;
           setIsOpen(true);
@@ -78,7 +83,7 @@ export function IconButton({
         if (press.current.isTouch) e.preventDefault();
       }}
       onFocus={(e) => {
-        if (e.currentTarget.matches(':focus-visible')) setIsOpen(true);
+        if (e.currentTarget.matches(':focus-visible')) setIsOpen(hasTooltip);
       }}
       onBlur={() => setIsOpen(false)}
       onClick={(e) => {
@@ -90,13 +95,13 @@ export function IconButton({
           setIsOpen(false);
           onClick();
         } else {
-          setIsOpen((open) => !isTouch || isKeyboard || !open);
+          setIsOpen((open) => hasTooltip && (!isTouch || isKeyboard || !open));
         }
       }}
     >
       {children}
-      {label === undefined && <span className="sr-only">{tooltip}</span>}
-      {isOpen && (
+      {label === undefined && hasTooltip && <span className="sr-only">{tooltip}</span>}
+      {isOpen && hasTooltip && (
         <Tooltip anchorRef={buttonRef} onDismiss={dismiss}>
           {tooltip}
         </Tooltip>

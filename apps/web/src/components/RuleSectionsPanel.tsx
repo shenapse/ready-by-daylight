@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getCatalog, ITEM_TYPES, resolveEntityName, type EntityCategory, type ItemType } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
-import { Gift, Link2, Skull, Undo2, User, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Gift, Link2, Skull, Undo2, User, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
 import type { EntityView } from '../lib/entityView';
@@ -32,7 +32,7 @@ import { FormerNames } from './FormerNames';
 import { GroupDeltaSummary } from './GroupDeltaSummary';
 import { IconButton } from './IconButton';
 import { SearchInput } from './SearchInput';
-import { SELECTED_SEGMENT, SELECTED_TAB } from './ui';
+import { FOCUS_OUTLINE, SELECTED_SEGMENT, SELECTED_TAB } from './ui';
 
 export interface RuleSectionsPanelProps {
   scope: EffectiveScope;
@@ -110,6 +110,12 @@ export function RuleSectionsPanel({
 }: RuleSectionsPanelProps): React.JSX.Element {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** The list unfolded last. Its first new entry takes the focus from the button, which is gone. */
+  const [unfolded, setUnfolded] = useState<string | null>(null);
+  const firstRevealed = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (unfolded !== null) firstRevealed.current?.focus();
+  }, [unfolded]);
   /** The one section a reader went for, per view. Without one, the view shows all of its sections. */
   const [picked, setPicked] = useState<Partial<Record<RuleView, string>>>({});
   const [itemType, setItemType] = useState<ItemType | 'all'>('all');
@@ -219,7 +225,9 @@ export function RuleSectionsPanel({
     return (
       <>
         <ul className={iconsOnly ? 'rule-icon-grid' : 'rule-grid'}>
-          {shown.map(({ category, slug }) => {
+          {shown.map(({ category, slug }, index) => {
+            const isFirstRevealed = key === unfolded && index === FOLDED_LENGTH;
+            const focusTarget = isFirstRevealed ? { ref: firstRevealed, tabIndex: -1 } : {};
             const { entityCategory, role } = RULE_CATEGORY_INFO[category];
             const entity = resolveRuleEntity(category, slug);
             const name = entityName(category, slug);
@@ -238,7 +246,7 @@ export function RuleSectionsPanel({
             );
             if (iconsOnly) {
               return (
-                <li key={`${category}-${slug}`} className="flex">
+                <li key={`${category}-${slug}`} {...focusTarget} className={`flex rounded-lg ${FOCUS_OUTLINE}`}>
                   <IconButton
                     tooltip={nameTooltip(category, entityCategory, slug, change)}
                     className={`flex flex-1 justify-center rounded-lg border p-1 hover:border-slate-400 ${box}`}
@@ -267,8 +275,9 @@ export function RuleSectionsPanel({
             return (
               <li
                 key={`${category}-${slug}`}
+                {...focusTarget}
                 title={change}
-                className={`flex items-center gap-2.5 rounded-xl border p-2 ${box}`}
+                className={`flex items-center gap-2.5 rounded-xl border p-2 ${FOCUS_OUTLINE} ${box}`}
               >
                 {icon}
                 <div className="min-w-0">
@@ -295,9 +304,13 @@ export function RuleSectionsPanel({
         {folded && (
           <button
             type="button"
-            onClick={() => setExpanded(new Set([...expanded, key]))}
-            className="mt-2 rounded-lg border border-slate-700 bg-[#0b0f19] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500"
+            onClick={() => {
+              setExpanded(new Set([...expanded, key]));
+              setUnfolded(key);
+            }}
+            className={`mt-2 flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-[#161c2c] px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-sky-500/50 hover:bg-sky-950/40 hover:text-sky-100 focus-visible:border-sky-500/50 focus-visible:bg-sky-950/40 focus-visible:text-sky-100 ${FOCUS_OUTLINE}`}
           >
+            <ChevronDown className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
             {t('explorer.rules.showAll', { count: entries.length - shown.length })}
           </button>
         )}

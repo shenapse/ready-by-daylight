@@ -1,6 +1,6 @@
 import React from 'react';
 import type { BuildLoadout, BuildSlotRef, BuildViolation } from '@rbd/core';
-import { AlertTriangle, Plus, X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import {
   getSlotViolations,
@@ -9,6 +9,7 @@ import {
 } from '../lib/buildState';
 import { getPlayerRef, getSlotContent, getSlotKey, listLoadoutSlots } from '../lib/loadout';
 import { EntityIcon } from './EntityIcon';
+import { EmptySlotShape } from './LoadoutCard';
 
 export interface LoadoutTrayProps {
   build: BuildLoadout;
@@ -51,7 +52,7 @@ export function LoadoutTray({
         const slotViolations = getSlotViolations(violations, slotRef);
         const violationText = slotViolations.map((v) => localizeViolation(t, v)).join('\n');
         const isActive = matchesSlotRef(slotRef, activeSlot);
-        const label = getSlotLabel(t, slotRef);
+        const name = `${getSlotLabel(t, slotRef)}: ${content?.name ?? t('crafter.slot.empty')}`;
         return (
           <div
             key={`${slotRef.slotType}-${slotRef.slotIndex ?? 0}`}
@@ -63,16 +64,17 @@ export function LoadoutTray({
               data-tray-slot=""
               aria-current={isActive ? 'true' : undefined}
               onClick={() => onActivate(slotRef)}
-              title={violationText || content?.name || label}
-              className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg border p-1 text-left transition ${
+              aria-label={violationText ? `${name}\n${violationText}` : name}
+              title={violationText || content?.name || undefined}
+              className={`group flex min-w-0 flex-1 items-center gap-2 rounded-lg border p-1 text-left transition ${
                 slotViolations.length > 0
                   ? 'border-rose-500/85 bg-rose-950/40'
                   : content
                     ? 'border-slate-700/80 bg-[#141a2b] hover:bg-[#192136]'
                     : 'border-dashed border-slate-700 bg-[#0c101b] hover:bg-[#121828]'
-              } ${content && !isCompact ? 'sm:pr-7' : ''} ${isActive ? 'ring-2 ring-white' : ''}`}
+              } ${content ? (isCompact ? '' : 'sm:pr-7') : 'justify-center'} ${isActive ? 'ring-2 ring-white' : ''}`}
             >
-              <span className={`relative shrink-0 ${content ? '' : 'max-sm:hidden'}`}>
+              <span className="relative shrink-0">
                 {content ? (
                   <EntityIcon
                     category={content.category}
@@ -85,9 +87,7 @@ export function LoadoutTray({
                     className="h-9 w-9"
                   />
                 ) : (
-                  <span className="flex h-9 w-6 items-center justify-center text-slate-400">
-                    <Plus className="h-4 w-4" />
-                  </span>
+                  <EmptySlotShape kind={slotRef.slotType} hasViolation={slotViolations.length > 0} className="h-8 w-8" />
                 )}
                 {slotViolations.length > 0 && (
                   <span className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-white">
@@ -96,19 +96,13 @@ export function LoadoutTray({
                 )}
               </span>
               {/* Phones (in either orientation) only have room for the icon of a filled slot. */}
-              <span className={`min-w-0 flex-1 ${content ? 'max-sm:sr-only short:sr-only' : ''}`}>
-                <span
-                  className={`block text-xs font-semibold leading-tight text-slate-400 ${content ? '' : 'max-sm:text-center'}`}
-                >
-                  {label}
-                </span>
-                {content && (
+              {content && (
+                <span className="min-w-0 flex-1 max-sm:hidden short:hidden">
                   <span className="line-clamp-2 text-xs font-semibold leading-tight text-slate-100">
                     {content.name}
                   </span>
-                )}
-                {violationText && <span className="sr-only">{violationText}</span>}
-              </span>
+                </span>
+              )}
             </button>
             {content && !isCompact && (
               <button
