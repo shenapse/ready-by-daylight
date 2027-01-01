@@ -11,6 +11,13 @@ const question = (t: (key: string) => string): ConfirmRequest => ({
   danger: true,
 });
 
+/** Asks whether input may be lost. */
+export function useConfirmLoss(): () => Promise<boolean> {
+  const { t } = useI18n();
+  const confirm = useConfirm();
+  return () => confirm(question(t));
+}
+
 /** Closes a dialog, whichever way it is asked to, but only after a question while there is something to lose. */
 export function useConfirmedClose(isAtRisk: boolean, onClose: () => void): () => void {
   const { t } = useI18n();

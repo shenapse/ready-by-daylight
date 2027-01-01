@@ -44,6 +44,9 @@ export const RULE_CATEGORY_INFO: Record<
   killer_offerings: { entityCategory: 'offering', role: 'killer' },
 };
 
+export const entityCategoryOf = (category: RuledCategory): EntityCategory =>
+  category === 'maps' ? 'map' : RULE_CATEGORY_INFO[category].entityCategory;
+
 /** What a page opens with: the first category, so the first tab is the selected one. */
 export const DEFAULT_RULE_CATEGORY: RuleCategory = RULE_CATEGORIES[0];
 

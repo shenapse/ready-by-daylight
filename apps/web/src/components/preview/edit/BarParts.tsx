@@ -8,8 +8,10 @@ import { buttonClass, type ButtonTone } from '../../ui';
  * takes one row on phones, upright (`max-sm`) or on their side (`short`); `--editor-bottom` allows for it.
  */
 
-export const BAR_CLASS =
-  'sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 space-y-2.5 rounded-2xl border p-2 shadow-xl shadow-black/50 backdrop-blur-md max-sm:space-y-1 max-sm:p-1 sm:px-4 lg:bottom-3 short:space-y-1 short:p-1';
+/** The bar where it rests in the page. */
+export const BAR_BOX_CLASS = 'space-y-2.5 rounded-2xl border p-2 max-sm:space-y-1 max-sm:p-1 sm:px-4 short:space-y-1 short:p-1';
+
+export const BAR_CLASS = `sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 shadow-xl shadow-black/50 backdrop-blur-md lg:bottom-3 ${BAR_BOX_CLASS}`;
 
 export const BAR_ROW_CLASS = 'flex flex-wrap items-center gap-2 max-sm:gap-1';
 
