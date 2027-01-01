@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { groupDetail } from '@rbd/core';
+import { groupDetail, groupHealth } from '@rbd/core';
 import { GitCompareArrows, Plus } from 'lucide-react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import { useI18n } from '../../i18n';
@@ -12,6 +12,7 @@ import { NotesEditor } from './edit/NotesEditor';
 import { isRuleView, ScopeRulesEditor } from './edit/RuleEditor';
 import { AuthoredRules } from './AuthoredRules';
 import { GROUP_RESULTS, GroupEffectPanel, type GroupResult } from './GroupEffectPanel';
+import { FoldedFindings } from './HealthTab';
 import { useKept } from './memory';
 import { GroupChip, GroupChips, KillerChips, Segmented, useRestrictionLabel } from './parts';
 import { SectionNav, UnsavedCount } from './SectionNav';
@@ -89,9 +90,11 @@ type GroupViewMode = (typeof GROUP_VIEWS)[number];
 
 function GroupView({ slug }: { slug: string }): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, search, groupName, gameLocale, go, editing } = usePreview();
+  const { ruleset, search, groupName, gameLocale, go, health, editing } = usePreview();
   const detail = useMemo(() => groupDetail(ruleset, slug), [ruleset, slug]);
   const { group, exclusive } = detail;
+  const diagnostics = useMemo(() => groupHealth(health, slug), [health, slug]);
+  const findings = diagnostics.length > 0 && <FoldedFindings id={`findings:group:${slug}`} title="studio.groups.health" entries={diagnostics} />;
   // Kept while the author moves between groups, to compare them in the same view.
   const [view, setView] = useKept<GroupViewMode>('groups:view', 'written');
   const [result, setResult] = useKept<GroupResult>('groups:result', 'changes');
@@ -110,6 +113,7 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
       <div className="space-y-4">
         <Panel {...heading} description={notes || undefined}>
           <GroupFacts detail={detail} />
+          {findings}
         </Panel>
         <Segmented
           label={t('studio.groups.view')}
@@ -131,7 +135,9 @@ function GroupView({ slug }: { slug: string }): React.JSX.Element {
   const section = search.groupSection ?? 'basics';
   return (
     <div className="space-y-4">
-      <Panel {...heading} description={section === 'result' ? t('studio.groups.resultNote') : rulesNote} />
+      <Panel {...heading} description={section === 'result' ? t('studio.groups.resultNote') : rulesNote}>
+        {findings}
+      </Panel>
       <SectionNav
         place={{ kind: 'group', groupSlug: slug }}
         sections={GROUP_SECTIONS}

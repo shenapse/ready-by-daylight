@@ -168,6 +168,26 @@ export function HealthCard({
   );
 }
 
+/** What the health report says about one killer or group, folded: the summary tells how bad it is. `title` is the key of a text with a `count`. */
+export function FoldedFindings({ id, title, entries, killers }: { id: string; title: string; entries: HealthEntry[]; killers?: boolean }): React.JSX.Element {
+  const { t } = useI18n();
+  const worst = SEVERITIES.find((severity) => entries.some((entry) => entry.severity === severity))!;
+  const { icon: Icon, text } = SEVERITY_STYLE[worst];
+  return (
+    <KeptDetails id={id}>
+      <summary className="cursor-pointer text-xs font-semibold text-slate-200">
+        <Icon className={`mr-1.5 inline h-4 w-4 align-text-bottom ${text}`} aria-label={t(`studio.severity.${worst}`)} />
+        {t(title, { count: countItems(entries) })}
+      </summary>
+      <div className="space-y-3 pt-3">
+        {entries.map((entry) => (
+          <HealthCard key={`${entry.severity}-${entry.code}`} entry={entry} killers={killers} />
+        ))}
+      </div>
+    </KeptDetails>
+  );
+}
+
 interface HealthRowProps {
   id: string;
   code: HealthEntry['code'];
