@@ -66,6 +66,8 @@ export function auditPackage(
       problems.push(`${path} is not on the list of allowed files`);
       continue;
     }
+    // The sample league adapts another league's rules. Its description names that league.
+    if (Buffer.from(bytes).toString('utf8').includes('DBD League')) problems.push(`${path} includes the sample league`);
     const format = imageFormat(bytes);
     if (format) problems.push(`${path} is a ${format} image`);
     const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1');
