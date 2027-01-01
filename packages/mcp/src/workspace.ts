@@ -1,4 +1,4 @@
-import type { BalancingFileMap, CompiledRuleset, CompileResult, VisibilityPolicy } from '@rbd/core';
+import type { BalancingFileMap, CompiledRuleset, CompileResult, ValidationDiagnostic, VisibilityPolicy } from '@rbd/core';
 
 /** A compiled view of a ruleset's files, wherever they are stored. */
 export interface WorkspaceSnapshot {
@@ -11,11 +11,16 @@ export interface WorkspaceSnapshot {
   compileResult: CompileResult;
   /** The newest ruleset that compiled, kept while the files have errors. */
   lastGoodRuleset: CompiledRuleset | null;
+  /** The findings of that version, where the host keeps them. */
+  lastGoodDiagnostics?: ValidationDiagnostic[];
   /**
    * What diffs compare against: locally the first ruleset that compiled (or the latest manual
    * snapshot); for a project on the server, the live published version, or for a personal one its baseline.
    */
   baselineRuleset: CompiledRuleset | null;
+  /** ISO 8601, where the host keeps it: when the baseline was taken, and whether somebody asked for it. */
+  baselineAt?: string;
+  baselineChosen?: boolean;
   /**
    * What players may see, where the manifest does not decide it: a published ruleset has settings of
    * its own.

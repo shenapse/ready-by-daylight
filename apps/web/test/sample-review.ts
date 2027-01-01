@@ -1,4 +1,4 @@
-import { type BalancingFileMap, compileRuleset, diffCompiledRulesets, reviewPublication } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, diffCompiledRulesets, reviewPublication, withoutProvenance } from '@rbd/core';
 import { runOperations } from '../src/lib/draftOperations.js';
 import { SAMPLE_LEAGUE_FILES } from '../src/lib/sampleLeagueFiles.js';
 import type { SandboxStateResponse } from '../src/lib/types.js';
@@ -43,6 +43,7 @@ export function sampleSandboxState(): SandboxStateResponse {
     files: Object.keys(after),
     ruleset,
     diagnostics,
+    baseline: withoutProvenance(baseline),
     diff: diffCompiledRulesets(baseline, ruleset!),
     review: reviewPublication(baseline, ruleset!, { diagnostics }),
     rawFiles: { ...after },

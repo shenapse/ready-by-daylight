@@ -111,6 +111,10 @@ export interface PreviewContextValue {
   editBlocker: EditBlocker | null;
   /** Editing without an account: there is no project, and so no revision, behind the files. */
   trial: boolean;
+  /** The folder of a local `rbd serve`: it is only reviewed here, and has no project either. */
+  local: boolean;
+  /** Opens a line of the files, where they can be seen. */
+  openFile: ((file: string, line?: number) => void) | null;
   killerName: (slug: string) => string;
   groupName: (slug: string) => string;
   groupColor: (slug: string) => string | undefined;
@@ -121,7 +125,7 @@ export type PreviewInput = Pick<
   PreviewContextValue,
   'project' | 'preview' | 'search' | 'base' | 'comparison' | 'comparisonError' | 'gameLocale' | 'go'
 > &
-  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker' | 'trial'>>;
+  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker' | 'trial' | 'local' | 'openFile'>>;
 
 /** Derives everything the tabs share. */
 export function usePreviewModel(input: PreviewInput): PreviewContextValue {
@@ -145,7 +149,7 @@ export function usePreviewModel(input: PreviewInput): PreviewContextValue {
         entityName(catalog, category === 'maps' ? 'map' : category, slug, gameLocale),
     };
   }, [ruleset, gameLocale]);
-  return { ...input, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, trial: input.trial ?? false, ruleset, health, sourceHealth, membership, changes, ...names };
+  return { ...input, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, trial: input.trial ?? false, local: input.local ?? false, openFile: input.openFile ?? null, ruleset, health, sourceHealth, membership, changes, ...names };
 }
 
 export const PreviewContext = createContext<PreviewContextValue | null>(null);

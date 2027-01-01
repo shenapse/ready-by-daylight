@@ -359,6 +359,11 @@ export interface LoadedPreviewProps {
   /** The references on offer; defaults to those of the server. */
   compareBases?: readonly PreviewBase[];
   editBar?: React.ReactNode;
+  /**
+   * In the Studio, whose page has the header: what stays in view in the rail, what stands in place of the choice
+   * of a reference, and above the build check. The places are left and come back to, so the page keeps the memory.
+   */
+  studio?: { status: React.ReactNode; baseline: React.ReactNode; build: React.ReactNode; memory: Map<string, unknown> };
   /** In the Web Editor: what can be done with the files as a whole. */
   headerActions?: React.ReactNode;
   /** In the Web Editor: its guide, and the button for it in the rail. */
@@ -384,14 +389,15 @@ const EDITOR_CLASS =
   'scroll-mt-24 space-y-4 [--editor-bottom:4.75rem] [--editor-top:8.75rem] sm:scroll-mt-16 sm:[--editor-top:6.75rem] lg:[--editor-bottom:5.5rem]';
 
 /** The page once everything it shows has arrived. */
-export function LoadedPreview({ input, compareBases, editBar, headerActions, guide, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
+export function LoadedPreview({ input, compareBases, studio, editBar, headerActions, guide, stored = true, loading, onRefresh, selection, onSelection, build, onBuild, session }: LoadedPreviewProps): React.JSX.Element {
   const model = usePreviewModel(input);
   const { ruleset, search } = model;
   const kept = useMemo(() => pruneCompareSelection(ruleset, selection), [ruleset, selection]);
   const { scale } = usePreviewDisplay();
   const tab = search.tab ?? 'overview';
   const root = useRef<HTMLDivElement>(null);
-  const memory = useMemo(createViewMemory, [session]);
+  const ownMemory = useMemo(createViewMemory, [session]);
+  const memory = studio?.memory ?? ownMemory;
   usePlaceScroll(root, search, memory);
   // The player view opens on what was just edited, as long as the author has not moved on.
   const recent = useRef<RecentEdit | null>(null);
@@ -403,8 +409,8 @@ export function LoadedPreview({ input, compareBases, editBar, headerActions, gui
     <PreviewContext.Provider value={model}>
       <ViewMemoryContext.Provider value={memory}>
       <div ref={root} className={EDITOR_CLASS} style={{ '--chip-scale': scale / 100 } as React.CSSProperties}>
-        <PreviewHeader loading={loading} onRefresh={onRefresh} actions={headerActions} stored={stored} />
-        <EditorRail>{guide?.button}</EditorRail>
+        {!studio && <PreviewHeader loading={loading} onRefresh={onRefresh} actions={headerActions} stored={stored} />}
+        <EditorRail>{studio?.status ?? guide?.button}</EditorRail>
         {guide?.panel}
         {search.edit === 1 && model.editBlocker && <EditBlocked blocker={model.editBlocker} />}
         <LiveHotfixes />
@@ -428,7 +434,8 @@ export function LoadedPreview({ input, compareBases, editBar, headerActions, gui
               {tab === 'equipment' && <EquipmentTab />}
               {tab === 'pool' && <PoolTab />}
               {tab === 'health' && <HealthTab />}
-              {tab === 'changes' && <ChangesTab bases={bases} />}
+              {tab === 'changes' && <ChangesTab bases={bases} baseControl={studio?.baseline} />}
+              {tab === 'build' && studio?.build}
               {tab === 'build' && <BuildTab build={build} onBuild={onBuild} />}
               {tab === 'compare' && <CompareTab selection={kept} onSelection={onSelection} />}
             </div>

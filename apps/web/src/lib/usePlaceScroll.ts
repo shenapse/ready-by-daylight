@@ -83,7 +83,14 @@ export function usePlaceScroll(root: RefObject<HTMLElement | null>, search: Prev
     const from = last.current;
     const to = { search, entry: historyEntry() };
     last.current = to;
-    if (!from) return;
+    if (!from) {
+      // The page left the editor for something else of its own, and now comes back to it.
+      if (!player && memory.has(`scroll:${place}`)) {
+        arrive.current();
+        settled.current = window.scrollY;
+      }
+      return;
+    }
     const move = scrollMove(from, to);
     if (latest.current.revealed !== null || move === 'return' || move === 'top' || (move === 'part' && memory.has(`scroll:${place}`))) arrive.current();
     else if (move !== 'stay') {

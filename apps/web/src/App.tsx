@@ -37,6 +37,7 @@ import { AppProvider, useApp } from './lib/context';
 import { dialogHistory } from './lib/dialogHistory';
 import { isEmbedPath, parseEmbedSearch } from './lib/embed';
 import { parseGalleryEmbedSearch, parseGallerySearch } from './lib/gallery';
+import { parseStudioSearch } from './lib/studio';
 import { parseEditorSearch, parsePreviewSearch } from './lib/projectPreview';
 import { SignOutProvider } from './lib/signOut';
 import { docsUrl } from './lib/site';
@@ -490,6 +491,7 @@ const explorerPermalinkRoute = createRoute({
 const sandboxRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sandbox',
+  validateSearch: parseStudioSearch,
   component: SandboxStudioPage,
 });
 

@@ -222,7 +222,7 @@ function HealthRow({ id, code, item, killers, locate }: HealthRowProps): React.J
       {locate && item.file && placeKind(item) !== null && (
         <p className="wrap-anywhere text-slate-400">
           {t('studio.health.file')}
-          <span className="font-mono text-xs text-slate-400">{positionOf(item)}</span>
+          <Position item={item} />
         </p>
       )}
     </div>
@@ -230,6 +230,19 @@ function HealthRow({ id, code, item, killers, locate }: HealthRowProps): React.J
 }
 
 const positionOf = ({ file, line, column }: HealthItem): string => [file, line, column].filter((part) => part !== undefined).join(':');
+
+/** Where a finding is, as a link where the files can be seen. Lines of an older version than the files (`newest`) may have moved. */
+function Position({ item, newest = false }: { item: HealthItem; newest?: boolean }): React.JSX.Element {
+  const { openFile, sourceHealth } = usePreview();
+  const { file, line } = item;
+  const className = 'wrap-anywhere text-left font-mono text-xs';
+  if (!openFile || file === undefined || (sourceHealth && !newest)) return <span className={`${className} text-slate-400`}>{positionOf(item)}</span>;
+  return (
+    <button type="button" onClick={() => openFile(file, line)} className={`${className} text-sky-300 underline decoration-dotted underline-offset-2 hover:text-sky-200`}>
+      {positionOf(item)}
+    </button>
+  );
+}
 
 /** What a finding is about, to be named by its place; `null` when only its file can name it. */
 function placeKind({ scope, file }: HealthItem): 'general' | 'group' | 'killer' | 'pool' | 'groups' | null {
@@ -261,7 +274,7 @@ function FileLine({ id, item }: { id: string; item: HealthItem }): React.JSX.Ele
   if (!file && !category) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {file && <span className="font-mono text-xs text-slate-400">{positionOf(item)}</span>}
+      {file && <Position item={item} newest />}
       {groupOfFile && <GroupChip slug={groupOfFile} />}
       <Entities id={id} item={item} />
     </div>
@@ -293,7 +306,7 @@ function Located({ id, code, item }: Pick<HealthRowProps, 'id' | 'code' | 'item'
         ) : kind ? (
           <span className="font-semibold text-slate-200">{place}</span>
         ) : (
-          file && <span className="wrap-anywhere font-mono text-xs text-slate-400">{positionOf(item)}</span>
+          file && <Position item={item} />
         )}
         <Entities id={id} item={item} />
       </div>

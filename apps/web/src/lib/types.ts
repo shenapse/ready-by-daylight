@@ -427,20 +427,25 @@ export interface SandboxStateResponse {
   ok: boolean;
   workspaceDir?: string;
   files: string[];
-  /** File contents, when the sandbox sends them. */
+  /** File contents by path. */
   rawFiles?: Record<string, string>;
   ruleset: CompiledRuleset | null;
+  /** Of the newest files, also when `ruleset` is the last valid version. */
   diagnostics: ValidationDiagnostic[];
+  /** Of the last valid version. */
+  lastGoodDiagnostics?: ValidationDiagnostic[];
+  /** What `diff` and `review` compare with, without the reasons behind its rulings. */
+  baseline?: CompiledRuleset | null;
+  /** ISO 8601. */
+  baselineAt?: string;
+  /** Somebody set the baseline; otherwise it is what the server read first. */
+  baselineChosen?: boolean;
+  revision?: number;
   diff: RulesetDiff | null;
   /** What publishing over the baseline would newly allow or prohibit. */
   review?: PublicationReview | null;
   updatedAt?: number | string;
   snapshotAt?: number | string | null;
-}
-
-export interface SandboxFileResponse {
-  path: string;
-  content: string;
 }
 
 export interface EphemeralEventLimits {

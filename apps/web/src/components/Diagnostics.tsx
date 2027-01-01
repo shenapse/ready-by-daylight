@@ -45,7 +45,7 @@ export function DiagnosticCodeLink({
  * Validation errors, warnings and notes: what is wrong, where, and which rules cause it. `locale` is that of
  * the names of perks and the like, by default the language of the page.
  */
-export function Diagnostics({ items, locale: gameLocale }: { items: readonly ValidationDiagnostic[]; locale?: string }): React.JSX.Element | null {
+export function Diagnostics({ items, locale: gameLocale, onOpen }: { items: readonly ValidationDiagnostic[]; locale?: string; /** Makes the position a link to the line. */ onOpen?: (file: string, line?: number) => void }): React.JSX.Element | null {
   const { t, locale: pageLocale } = useI18n();
   const locale = gameLocale ?? pageLocale;
   if (items.length === 0) return null;
@@ -67,8 +67,16 @@ export function Diagnostics({ items, locale: gameLocale }: { items: readonly Val
               <DiagnosticCodeLink code={code} className="text-slate-300" />
             </div>
             <p className="wrap-anywhere font-mono text-slate-400">
-              {file}
-              {line ? `:${line}` : ''}
+              {onOpen && file ? (
+                <button type="button" onClick={() => onOpen(file, line)} className="text-left text-sky-300 underline decoration-dotted underline-offset-2 hover:text-sky-200">
+                  {line ? `${file}:${line}` : file}
+                </button>
+              ) : (
+                <>
+                  {file}
+                  {line ? `:${line}` : ''}
+                </>
+              )}
             </p>
             <FindingOutcome code={code} item={item} />
             {structured && category && entities.length > 0 && (

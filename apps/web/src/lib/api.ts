@@ -70,7 +70,6 @@ import type {
   RulesetLifecycleMode,
   RulesetModerationStatus,
   RulesetSummaryItem,
-  SandboxFileResponse,
   SandboxStateResponse,
   CreatedWatchToken,
   WatchBuild,
@@ -1098,6 +1097,11 @@ export function normalizeSandboxState(raw: unknown): SandboxStateResponse {
     diagnostics: Array.isArray(obj.diagnostics)
       ? (obj.diagnostics as ValidationDiagnostic[])
       : [],
+    lastGoodDiagnostics: Array.isArray(obj.lastGoodDiagnostics) ? (obj.lastGoodDiagnostics as ValidationDiagnostic[]) : undefined,
+    baseline: (obj.baseline as SandboxStateResponse['baseline']) ?? null,
+    baselineAt: typeof obj.baselineAt === 'string' ? obj.baselineAt : undefined,
+    baselineChosen: obj.baselineChosen === true,
+    revision: typeof obj.revision === 'number' ? obj.revision : undefined,
     diff: (obj.diff as SandboxStateResponse['diff']) ?? null,
     review: (obj.review as SandboxStateResponse['review']) ?? null,
     rawFiles:
@@ -1122,28 +1126,6 @@ export function normalizeSandboxState(raw: unknown): SandboxStateResponse {
 export async function getSandboxState(): Promise<SandboxStateResponse> {
   const raw = await requestJson<unknown>('/api/sandbox/state');
   return normalizeSandboxState(raw);
-}
-
-export async function getSandboxFile(path: string): Promise<SandboxFileResponse> {
-  const response = await fetch(`/api/sandbox/file?path=${encodeURIComponent(path)}`, {
-    credentials: 'same-origin',
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new ApiClientError(response.status, `http_${response.status}`, text || 'Failed to read file');
-  }
-  try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    if (typeof parsed.content === 'string') {
-      return {
-        path: typeof parsed.path === 'string' ? parsed.path : path,
-        content: parsed.content,
-      };
-    }
-  } catch {
-    // plain YAML/Markdown text response
-  }
-  return { path, content: text };
 }
 
 export async function resetSandboxSnapshot(): Promise<SandboxStateResponse | { ok: true }> {

@@ -60,7 +60,8 @@ export interface AppContextValue {
   signOut: () => Promise<void>;
   /** The workspace of a local sandbox server (`rbd serve`). The public site has none, so there it is never `active`. */
   sandbox: SandboxStatus;
-  refreshSandbox: () => Promise<void>;
+  /** Says whether the server answered. */
+  refreshSandbox: () => Promise<boolean>;
   publicRulesets: PublicRulesetListItem[];
   publicOrgs: PublicOrgFilterItem[];
   publicRulesetsLoading: boolean;
@@ -80,6 +81,10 @@ export interface SandboxStatus {
   state: SandboxStateResponse | null;
   error: string | null;
 }
+
+/** A server that answered before is only away: what it sent stays, and the page goes on trying to reach it. */
+export const withoutAnswer = (status: SandboxStatus): SandboxStatus =>
+  status.state ? { ...status, loading: false } : { ...status, active: false, loading: false };
 
 const AppContext = createContext<AppContextValue | null>(null);
 
@@ -249,13 +254,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         state,
         error: null,
       }));
+      return true;
     } catch {
-      setSandbox((prev) => ({
-        ...prev,
-        active: false,
-        loading: false,
-        state: null,
-      }));
+      setSandbox(withoutAnswer);
+      return false;
     }
   }, []);
 

@@ -181,7 +181,9 @@ export class SandboxWorkspaceManager implements McpWorkspace {
       files,
       compileResult,
       lastGoodRuleset: compileResult.ruleset,
+      lastGoodDiagnostics: compileResult.ruleset ? compileResult.diagnostics : [],
       baselineRuleset: compileResult.ruleset,
+      baselineAt: new Date().toISOString(),
       revision: 1,
       updatedAt: new Date().toISOString(),
     };
@@ -233,7 +235,7 @@ export class SandboxWorkspaceManager implements McpWorkspace {
           diagnostics,
         });
       }
-      this.#publish({ baselineRuleset: ruleset });
+      this.#publish({ baselineRuleset: ruleset, baselineAt: new Date().toISOString(), baselineChosen: true });
       return this.#snapshot;
     });
   }
@@ -287,7 +289,9 @@ export class SandboxWorkspaceManager implements McpWorkspace {
       files,
       compileResult,
       lastGoodRuleset: ruleset ?? this.#snapshot.lastGoodRuleset,
-      baselineRuleset: this.#snapshot.baselineRuleset ?? ruleset,
+      lastGoodDiagnostics: ruleset ? compileResult.diagnostics : this.#snapshot.lastGoodDiagnostics,
+      // The first version without errors, when the server started on files with some.
+      ...(!this.#snapshot.baselineRuleset && { baselineRuleset: ruleset, baselineAt: new Date().toISOString() }),
     });
   }
 
