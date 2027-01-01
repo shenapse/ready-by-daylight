@@ -44,6 +44,13 @@ describe('auditPackage', () => {
     ]);
   });
 
+  it('refuses the sample league', () => {
+    const path = 'dist/studio/assets/chunk.js';
+    expect(auditPackage(complete({ [path]: 'Adapted from the rules of DBD League S11.' }), brand)).toEqual([
+      `${path} includes the sample league`,
+    ]);
+  });
+
   it('refuses an incomplete package', () => {
     const files = complete();
     files.delete('LICENSE');

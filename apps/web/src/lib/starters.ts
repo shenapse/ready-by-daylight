@@ -1,6 +1,9 @@
 import { type BalancingFileMap, mutateManifest, SAFE_SLUG } from '@rbd/core';
 import { slugFromName } from './projects';
 
+/** The npm package has no sample league, so its Studio offers none. */
+export const HAS_SAMPLE = import.meta.env.VITE_RBD_PACKAGED !== '1';
+
 /** `live` is the published version of the ruleset with the project's slug, `published` any other ruleset. */
 export type StarterTemplate = 'live' | 'empty' | 'published' | 'sample' | 'zip' | 'github';
 
@@ -12,7 +15,7 @@ export const starterTemplates = (isLive: boolean, hasGitHub = false): readonly S
   ...(isLive ? (['live'] as const) : []),
   'empty',
   'published',
-  'sample',
+  ...(HAS_SAMPLE ? (['sample'] as const) : []),
   'zip',
   ...(hasGitHub ? (['github'] as const) : []),
 ];
@@ -31,6 +34,8 @@ export function effectiveTemplate(chosen: StarterTemplate | null, isLive: boolea
  * behind: its description, and that anyone may download the files. Loaded only when somebody chooses it.
  */
 export async function sampleStarterFiles(name: string, slug?: string): Promise<BalancingFileMap> {
+  // Written out, not `HAS_SAMPLE`: the build then drops the import below, and the files with it.
+  if (import.meta.env.VITE_RBD_PACKAGED === '1') throw new Error('This build has no sample league');
   const { SAMPLE_LEAGUE_FILES } = await import('./sampleLeagueFiles');
   const own = slug ?? slugFromName(name);
   return mutateManifest(
