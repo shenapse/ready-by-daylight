@@ -609,10 +609,17 @@ describe('HTTP server', () => {
       diagnostics: [],
       ruleset: { slug: 'sample-league' },
       usingLastGood: false,
+      lastGoodDiagnostics: [],
+      baseline: { slug: 'sample-league' },
+      baselineAt: expect.any(String),
+      baselineChosen: false,
       diff: { hasChanges: false },
     });
+    expect(JSON.stringify((await state()).baseline.killers)).not.toContain('"checks"');
     await breakGeneral();
-    expect(await state()).toMatchObject({ ok: false, usingLastGood: true, revision: 2, ruleset: { slug: 'sample-league' } });
+    const broken = await state();
+    expect(broken).toMatchObject({ ok: false, usingLastGood: true, revision: 2, ruleset: { slug: 'sample-league' }, lastGoodDiagnostics: [] });
+    expect(broken.diagnostics).not.toEqual([]);
   });
 
   it('serves files, explanations and build checks', async () => {
@@ -658,6 +665,7 @@ describe('HTTP server', () => {
     expect(await diff(post({ zipBase64: zip.toString('base64') }))).toMatchObject({ against: 'upload', diff: { groupChanges } });
 
     expect((await app.request('/api/sandbox/snapshot', { method: 'POST' })).status).toBe(200);
+    expect(await (await app.request('/api/sandbox/state')).json()).toMatchObject({ baselineChosen: true });
     expect(await diff({ method: 'POST' })).toMatchObject({ hasChanges: false });
 
     expect((await app.request('/api/sandbox/diff', post({ files: {} }))).status).toBe(422);

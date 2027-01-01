@@ -503,10 +503,10 @@ export function checkBuild(
 
 /** What publishing over the baseline would newly allow or prohibit. `null` until it compiles once. */
 export function reviewFromBaseline(snapshot: WorkspaceSnapshot): PublicationReview | null {
-  const { baselineRuleset, compileResult, lastGoodRuleset } = snapshot;
+  const { baselineRuleset, compileResult, lastGoodRuleset, lastGoodDiagnostics } = snapshot;
   const current = compileResult.ruleset ?? lastGoodRuleset;
   return baselineRuleset && current
-    ? reviewPublication(baselineRuleset, current, { diagnostics: compileResult.diagnostics })
+    ? reviewPublication(baselineRuleset, current, { diagnostics: (compileResult.ruleset ? undefined : lastGoodDiagnostics) ?? compileResult.diagnostics })
     : null;
 }
 

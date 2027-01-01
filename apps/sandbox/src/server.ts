@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { isIP } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BalancingFileMap, compileRuleset, normalizeWorkspacePath, packBundleZip, runtimeEnvironment, unpackBundleZip } from '@rbd/core';
+import { type BalancingFileMap, compileRuleset, normalizeWorkspacePath, packBundleZip, runtimeEnvironment, unpackBundleZip, withoutProvenance } from '@rbd/core';
 import { serve } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { type Context, Hono } from 'hono';
@@ -161,8 +161,10 @@ export function createSandboxApp(
     })
     .get('/export/markdown', async (c) => {
       const locale = parseInput(localeSchema, c.req.query('locale'));
-      return c.body(exportRulebook(await manager.refresh(), { locale }), 200, {
+      const snapshot = await manager.refresh();
+      return c.body(exportRulebook(snapshot, { locale }), 200, {
         'Content-Type': 'text/markdown; charset=utf-8',
+        'Content-Disposition': attachment(snapshot, 'md'),
       });
     });
 
@@ -375,7 +377,7 @@ function compileUpload(files: BalancingFileMap) {
 }
 
 function sandboxState(snapshot: WorkspaceSnapshot) {
-  const { revision, updatedAt, dirPath, files, compileResult, lastGoodRuleset } = snapshot;
+  const { revision, updatedAt, dirPath, files, compileResult, lastGoodRuleset, lastGoodDiagnostics, baselineRuleset, baselineAt, baselineChosen = false } = snapshot;
   return {
     mode: 'sandbox',
     revision,
@@ -387,6 +389,12 @@ function sandboxState(snapshot: WorkspaceSnapshot) {
     diagnostics: compileResult.diagnostics,
     ruleset: compileResult.ruleset ?? lastGoodRuleset,
     usingLastGood: isUsingLastGood(snapshot),
+    /** Of `ruleset`, while `diagnostics` are about newer files with errors. */
+    lastGoodDiagnostics,
+    /** What `diff` and `review` compare with. The reasons behind its rulings would double the response. */
+    baseline: baselineRuleset && withoutProvenance(baselineRuleset),
+    baselineAt,
+    baselineChosen,
     diff: diffFromBaseline(snapshot),
     review: reviewFromBaseline(snapshot),
   };
