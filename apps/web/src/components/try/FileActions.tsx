@@ -8,7 +8,8 @@ import { Button, useZipPicker, ZipButton } from '../ui';
 
 export interface FileActionsProps {
   onNew: () => void;
-  onSample: () => void;
+  /** Left out where there is no sample league. */
+  onSample?: () => void;
   onOpen: (file: File) => void;
 }
 
@@ -23,9 +24,11 @@ export function FileActions({ onNew, onSample, onOpen }: FileActionsProps): Reac
         <Button icon={FilePlus2} title={t('editor.newNote')} onClick={onNew}>
           {t('editor.new')}
         </Button>
-        <Button icon={BookOpen} title={t('editor.sampleNote')} onClick={onSample}>
-          {t('editor.sample')}
-        </Button>
+        {onSample && (
+          <Button icon={BookOpen} title={t('editor.sampleNote')} onClick={onSample}>
+            {t('editor.sample')}
+          </Button>
+        )}
         <ZipButton tone="plain" icon={Upload} label={t('editor.open')} onFile={onOpen} />
         <DocsLink page={TUTORIAL_PAGE} label={t('editor.tutorial')} className="ml-1" />
       </div>
@@ -38,7 +41,7 @@ export function FileActions({ onNew, onSample, onOpen }: FileActionsProps): Reac
           listClass="right-0 z-[36] w-60"
           items={[
             { key: 'new', label: t('editor.new'), icon: FilePlus2, onSelect: onNew },
-            { key: 'sample', label: t('editor.sample'), icon: BookOpen, onSelect: onSample },
+            ...(onSample ? [{ key: 'sample', label: t('editor.sample'), icon: BookOpen, onSelect: onSample }] : []),
             { key: 'open', label: t('editor.open'), icon: Upload, onSelect: pick },
             { key: 'tutorial', label: t('editor.tutorial'), icon: CircleHelp, href: docsUrl(TUTORIAL_PAGE, locale), external: true, divided: true },
           ]}

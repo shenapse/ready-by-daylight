@@ -44,6 +44,7 @@ import {
   TRIAL_STORAGE_KEY,
   trialPreview,
 } from '../lib/trial';
+import { HAS_SAMPLE } from '../lib/starters';
 import { LoadedPreview } from './ProjectPreviewPage';
 
 /** The keyboard goes on from the heading of the place that a step of the guide leads to. */
@@ -89,11 +90,11 @@ export function EditorPage(): React.JSX.Element {
   );
 
   const defaultName = t('editor.defaultName');
-  /** The sample, while there is nothing else to show. */
-  const startSample = useCallback(async () => {
+  /** The sample, or else an empty ruleset, while there is nothing else to show. */
+  const startFresh = useCallback(async () => {
     setLoadFailed(false);
     try {
-      change(await sampleTrial(defaultName));
+      change(HAS_SAMPLE ? await sampleTrial(defaultName) : blankTrial(defaultName));
       setEarlier(null);
       setRound((current) => current + 1);
       setRejected(null);
@@ -114,16 +115,16 @@ export function EditorPage(): React.JSX.Element {
       // Files that no longer compile get a page of their own, which says so.
       if (compileDraft(TRIAL_PROJECT, kept.draft.base).ruleset) showToast(t('editor.restored'));
     } else {
-      void startSample();
+      void startFresh();
     }
-  }, [show, startSample, showToast, t]);
+  }, [show, startFresh, showToast, t]);
 
   // A second tab shows the same draft instead of overwriting it with an older one.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== TRIAL_STORAGE_KEY) return;
       const next = loadTrial();
-      if (!next) return void startSample();
+      if (!next) return void startFresh();
       const current = latest.current;
       setEarlier((last) => earlierEditsAfterSync(current, last, next));
       if (!startsFromSameFiles(current, next)) setRound((last) => last + 1);
@@ -131,7 +132,7 @@ export function EditorPage(): React.JSX.Element {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [show, startSample]);
+  }, [show, startFresh]);
 
   const draft = trial?.draft ?? null;
   const base = draft?.base;
@@ -325,7 +326,7 @@ export function EditorPage(): React.JSX.Element {
     return loadFailed ? (
       <Notice tone="error">
         <p>{t('editor.sampleFailed')}</p>
-        <Button icon={RefreshCw} onClick={() => void startSample()}>
+        <Button icon={RefreshCw} onClick={() => void startFresh()}>
           {t('common.refresh')}
         </Button>
       </Notice>
@@ -381,9 +382,11 @@ export function EditorPage(): React.JSX.Element {
               <Button icon={FilePlus2} title={t('editor.newNote')} onClick={() => void openNew()}>
                 {t('editor.new')}
               </Button>
-              <Button icon={BookOpen} title={t('editor.sampleNote')} onClick={() => void openSample()}>
-                {t('editor.sample')}
-              </Button>
+              {HAS_SAMPLE && (
+                <Button icon={BookOpen} title={t('editor.sampleNote')} onClick={() => void openSample()}>
+                  {t('editor.sample')}
+                </Button>
+              )}
             </div>
           </Notice>
           <Diagnostics items={compileDraft(TRIAL_PROJECT, draftFiles(draft)).diagnostics} locale={gameLocale} />
@@ -417,7 +420,7 @@ export function EditorPage(): React.JSX.Element {
         }}
         compareBases={['start']}
         editBar={bar}
-        headerActions={<FileActions onNew={() => void openNew()} onSample={() => void openSample()} onOpen={(file) => void openZip(file)} />}
+        headerActions={<FileActions onNew={() => void openNew()} onSample={HAS_SAMPLE ? () => void openSample() : undefined} onOpen={(file) => void openZip(file)} />}
         guide={{
           button: (
             <GuideButton
