@@ -14,7 +14,7 @@ import { UnsavedCount } from './SectionNav';
 /** Where to start: what is wrong, what can be done here, what changed, and which killers share which groups. */
 export function OverviewTab(): React.JSX.Element {
   const { t } = useI18n();
-  const { go, health, editing, editBlocker, trial } = usePreview();
+  const { go, health, editing, editBlocker, trial, local } = usePreview();
   const problems = health.errors + health.warnings > 0;
   const changes = useChangeStatus();
   // Two lines share a row; anything taller has its own.
@@ -29,6 +29,7 @@ export function OverviewTab(): React.JSX.Element {
         </Panel>
       ) : (
         !trial &&
+        !local &&
         !editBlocker && (
           <Notice>
             <p>{t('studio.overview.readOnly')}</p>
@@ -105,14 +106,14 @@ function PlaceCards(): React.JSX.Element {
 /** The newest files cannot be shown: what is on display is an older version. */
 export function SourceError({ link = true }: { link?: boolean }): React.JSX.Element | null {
   const { t } = useI18n();
-  const { project, preview, sourceHealth, go, editing, trial } = usePreview();
+  const { project, preview, sourceHealth, go, editing, trial, local } = usePreview();
   const { snapshot, sourceSnapshot } = preview;
   if (!sourceHealth && !project.sourceErrorCode) return null;
   return (
     <Notice tone="error" title={t(!sourceHealth ? 'workspace.sourceUnreadable' : editing ? 'studio.edit.invalid' : 'workspace.sourceInvalid')}>
       {sourceHealth && sourceSnapshot && (
         <p>
-          {t(trial ? 'editor.invalidNote' : editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
+          {t(local ? 'sandbox.invalidNote' : trial ? 'editor.invalidNote' : editing ? 'studio.edit.invalidNote' : 'studio.source.invalid', {
             newest: sourceSnapshot.revision,
             count: sourceSnapshot.errorCount,
             shown: snapshot.revision,

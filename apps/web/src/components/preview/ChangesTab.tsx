@@ -18,12 +18,12 @@ const SHOWN = 30;
 const LISTED = 24;
 
 /** What the files changed since the reference, and what that amounts to for each killer. */
-export function ChangesTab({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Element {
+export function ChangesTab({ bases, baseControl }: { bases: readonly PreviewBase[]; /** In place of the choice of a reference. */ baseControl?: React.ReactNode }): React.JSX.Element {
   const { trial } = usePreview();
   return (
     <div className="space-y-4">
       {/* Without an account there is one reference: what the visitor started from. */}
-      {!trial && <BaseSelect bases={bases} />}
+      {baseControl ?? (!trial && <BaseSelect bases={bases} />)}
       <Changes />
     </div>
   );
@@ -55,7 +55,7 @@ function BaseSelect({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Ele
 
 function Changes(): React.JSX.Element {
   const { t } = useI18n();
-  const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial, editing } = usePreview();
+  const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial, local, editing } = usePreview();
   const authored = useMemo(() => (comparison ? analyzeChangeImpact(comparison.before, ruleset) : []), [comparison, ruleset]);
   const impact = useMemo(() => comparison && summarizeImpact(comparison.diff, comparison.before, ruleset), [comparison, ruleset]);
   if (!base) return <Notice>{t('workspace.compare.none')}</Notice>;
@@ -67,7 +67,8 @@ function Changes(): React.JSX.Element {
   const explanations = ownBase ? (editing?.changes.filter(isExplanationOnly) ?? []) : [];
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-400">{t('studio.changes.against', { base: name })}</p>
+      {/* The Studio says above what the baseline is. */}
+      {!local && <p className="text-xs text-slate-400">{t('studio.changes.against', { base: name })}</p>}
       <Panel title={t('studio.changes.authored', { count: authored.length })} description={t('studio.changes.authoredNote')}>
         <AuthoredChanges changes={authored} />
       </Panel>
@@ -96,7 +97,7 @@ function Changes(): React.JSX.Element {
           review={comparison.review}
           locale={gameLocale}
           title={t('workspace.compare.title', { base: name })}
-          description={t(trial ? 'editor.compareNote' : 'workspace.compare.note', { revision: preview.snapshot.revision })}
+          description={t(local ? 'sandbox.effectNote' : trial ? 'editor.compareNote' : 'workspace.compare.note', { revision: preview.snapshot.revision })}
         />
         <RulesetDiffView diff={comparison.diff} locale={gameLocale} unavailable={impact.unavailable} />
       </Panel>

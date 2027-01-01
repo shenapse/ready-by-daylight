@@ -1,18 +1,20 @@
-import { createElement, useState } from 'react';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { diffCompiledRulesets } from '@rbd/core';
-import { RuleReview } from '../src/components/RuleReview.js';
 import { RulesetDiffView } from '../src/components/RulesetDiffView.js';
 import { ComboSection, PoolSection } from '../src/components/RuleReviewSections.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { comboEntries } from '../src/lib/comboRules.js';
+import { withoutAnswer } from '../src/lib/context.js';
+import { normalizeSandboxState } from '../src/lib/api.js';
+import { parseStudioSearch } from '../src/lib/studio.js';
 import { SandboxStudioPage } from '../src/pages/SandboxStudioPage.js';
 import { sampleSandboxState } from './sample-review.js';
 
-const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
-vi.mock('../src/lib/context', () => ({ useApp }));
-vi.mock('@tanstack/react-router', () => ({ Link: () => null, Navigate: ({ to, search }: { to: string; search: object }) => `${to} ${JSON.stringify(search)}`, useNavigate: () => () => undefined, useSearch: () => ({}) }));
+const { useApp, useSearch } = vi.hoisted(() => ({ useApp: vi.fn(), useSearch: vi.fn((): Record<string, unknown> => ({})) }));
+vi.mock('../src/lib/context', async (original) => ({ ...(await original<typeof import('../src/lib/context.js')>()), useApp }));
+vi.mock('@tanstack/react-router', () => ({ Link: () => null, Navigate: ({ to, search }: { to: string; search: object }) => `${to} ${JSON.stringify(search)}`, useNavigate: () => () => undefined, useParams: () => ({}), useRouter: () => null, useSearch }));
 
 const state = sampleSandboxState();
 const ruleset = state.ruleset!;
@@ -21,7 +23,8 @@ const escape = (text: string) => text.replaceAll('&', '&amp;');
 const en = (key: string, params?: Record<string, string>) => escape(formatMessage('en', key, params));
 
 describe('Studio page', () => {
-  const page = (status: { active?: boolean; loading?: boolean } = {}) => {
+  const page = (status: Partial<{ active: boolean; loading: boolean; state: unknown }> = {}, search: Record<string, unknown> = {}) => {
+    useSearch.mockReturnValue(search);
     useApp.mockReset().mockReturnValue({ gameLocale: 'en', sandbox: { active: true, loading: false, wsConnected: true, state, ...status } });
     return render(createElement(SandboxStudioPage));
   };
@@ -29,15 +32,11 @@ describe('Studio page', () => {
   it('reviews the folder of a local server without editing or publishing it, and points to MCP', () => {
     const html = page();
     for (const key of [
-      'sandbox.tab.diagnostics',
-      'sandbox.tab.rules',
+      'sandbox.view.review',
+      'sandbox.view.files',
       'sandbox.tab.provenance',
-      'sandbox.tab.diff',
       'sandbox.tab.mcp',
       'sandbox.exportMarkdown',
-      'explorer.export.craftWithThis',
-      'sandbox.review.title',
-      'sandbox.review.body',
       'sandbox.liveConnected',
       'common.refresh',
     ]) {
@@ -46,18 +45,85 @@ describe('Studio page', () => {
     expect(html).not.toMatch(/<textarea|\.zip|Publish Temporary|Validate &amp; Apply|Rule Manager/);
   });
 
-  it('stays when the local server stops answering, rather than leading away from the review', () => {
-    const live = { active: true, loading: false, wsConnected: true, state };
-    const gone = { active: false, loading: false, wsConnected: false, state: null };
-    // The page asks once while the server is there, and again after it has gone.
-    useApp.mockImplementation(() => {
-      const [asked, setAsked] = useState(false);
-      if (!asked) setAsked(true);
-      return { gameLocale: 'en', sandbox: asked ? gone : live };
-    });
-    const html = render(createElement(SandboxStudioPage));
-    expect(html).not.toContain('/editor');
-    expect(html).toContain(en('sandbox.liveDisconnected'));
+  it('has the review tools of the Web Editor, but nothing to edit with', () => {
+    const overview = page();
+    for (const place of ['overview', 'general', 'killers', 'groups', 'equipment', 'pool', 'health', 'changes', 'build', 'compare']) {
+      expect(overview, place).toContain(en(`studio.place.${place}`));
+    }
+    for (const key of ['studio.mode.player', 'studio.display.open']) expect(overview, key).toContain(en(key));
+    expect(overview).not.toContain(`<span>${en('studio.edit.start')}</span>`);
+    for (const key of ['studio.overview.readOnly', 'preview.back']) expect(overview, key).not.toContain(en(key));
+    expect(page({}, { mode: 'player' })).toContain(en('studio.player.note'));
+    expect(page({}, { tab: 'compare' })).toContain(en('studio.compare.heading'));
+  });
+
+  it('measures changes from the baseline, which can be reset there', () => {
+    const html = page({}, { tab: 'changes' });
+    for (const key of ['sandbox.resetBaseline', 'sandbox.effectNote', 'studio.changes.effective']) expect(html, key).toContain(en(key));
+    expect(html).toContain('Iron Will');
+    expect(html).not.toContain(en('studio.base'));
+    expect(html).toContain('when rbd serve first read');
+    expect(page({ state: { ...state, baselineChosen: true } }, { tab: 'changes' })).toContain('Changes since the baseline set at');
+  });
+
+  it('shows the last valid version and the errors of the newest files', () => {
+    const error = { severity: 'error', code: 'yaml_syntax', message: 'Broken', file: 'general.yaml', line: 3 };
+    const broken = { ...state, ok: false, diagnostics: [error], lastGoodDiagnostics: [] };
+    expect(page({ state: broken })).toContain(en('sandbox.invalidNote', { count: '1' }));
+    // The rail says so in every place, for players too.
+    for (const search of [{ tab: 'killers' }, { tab: 'changes' }, { mode: 'player' }]) expect(page({ state: broken }, search)).toContain(en('sandbox.stale'));
+    expect(page()).not.toContain(en('sandbox.stale'));
+    expect(page({ state: broken }, { tab: 'changes' })).toContain(en('sandbox.resetBlocked'));
+    const health = page({ state: broken }, { tab: 'health' });
+    // The server exports nothing while there are errors.
+    expect(health).toContain(en('sandbox.exportBlocked'));
+    expect(health).not.toContain('/export/markdown');
+    expect(health).toContain('general.yaml:3');
+    expect(health).toContain(en('studio.health.shownHeading'));
+    // Never valid: there is nothing to review yet, only what to fix.
+    const none = page({ state: { ...broken, ruleset: null, baseline: null, diff: null, review: null } });
+    expect(none).toContain(en('studio.noGood'));
+    expect(none).toContain('general.yaml');
+    expect(none).toContain(en('sandbox.neverValid'));
+    expect(page({ state: { ...broken, ruleset: null } }, { view: 'provenance' })).toContain(en('sandbox.neverValid'));
+  });
+
+  it('keeps its own tools, and finds them from old links', () => {
+    expect(page({}, { view: 'files' })).toContain(en('sandbox.review.inspectorHeading'));
+    expect(page({}, { view: 'provenance', killer: 'the_nurse' })).toContain('The Nurse');
+    expect(page({}, { view: 'mcp' })).toContain('claude mcp add');
+    const places = { diagnostics: { tab: 'health' }, rules: { tab: 'killers' }, diff: { tab: 'changes' }, provenance: { view: 'provenance' }, mcp: { view: 'mcp' } };
+    for (const [tab, place] of Object.entries(places)) {
+      const parsed = parseStudioSearch({ tab });
+      expect(parsed, tab).toMatchObject(place);
+      expect(parseStudioSearch({ ...parsed }), tab).toEqual(parsed);
+    }
+    expect(parseStudioSearch({ snapshot: 'good', base: 'published', edit: 1, view: 'x' })).not.toHaveProperty('edit');
+  });
+
+  it('opens a file at the line of a finding', () => {
+    const found = { severity: 'warning', code: 'redundant_ban', message: 'Twice', file: 'general.yaml', line: 3 };
+    const html = page({ state: { ...state, diagnostics: [found] } }, { view: 'files', file: 'general.yaml', line: 3 });
+    expect(html).toMatch(/data-line="3" aria-current="true"/);
+    expect(html).toContain('general.yaml (1)');
+    // A file that is gone by now.
+    const gone = page({}, { view: 'files', file: 'gone.yaml', line: 3 });
+    expect(gone).not.toContain('aria-current="true"');
+    expect(gone).toContain(en('sandbox.files.gone', { file: 'gone.yaml' }));
+    expect(parseStudioSearch({ view: 'files', file: 'general.yaml', line: '3' })).toMatchObject({ file: 'general.yaml', line: 3 });
+    expect(parseStudioSearch({ line: 3 }).line).toBeUndefined();
+  });
+
+  it('reads the baseline and the findings of the last valid version from the server', () => {
+    const read = normalizeSandboxState({ ...state, revision: 4, lastGoodDiagnostics: [] });
+    expect(read).toMatchObject({ revision: 4, lastGoodDiagnostics: [], baseline: { slug: ruleset.slug } });
+  });
+
+  it('keeps what a server sent that stops answering, and goes on trying to reach it', () => {
+    const live = { active: true, loading: false, wsConnected: false, state, error: null };
+    expect(withoutAnswer(live)).toMatchObject({ active: true, state });
+    // Nothing ever answered on the public site.
+    expect(withoutAnswer({ ...live, loading: true, state: null })).toMatchObject({ active: false, loading: false });
   });
 
   it('leads old links on the public site to the Web Editor with its guide, once it is known that there is no server', () => {
@@ -102,14 +168,6 @@ describe('rule views', () => {
     const text = render(createElement(RulesetDiffView, { diff, locale: 'en' })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     expect(text).toContain('Copies of Borrowed Time per team: 2 1');
     expect(text).toContain('Med-Kit per team: 1 no limit');
-  });
-
-  it('shows entity restrictions without editing controls', () => {
-    const html = render(createElement(RuleReview, { ruleset, locale: 'en' }));
-    expect(html).toContain('general.yaml');
-    expect(html).toContain(en('manage.review.intro'));
-    // Only the three section tabs and nothing else to press.
-    expect(html.match(/<button/g)).toHaveLength(3);
   });
 
   it('shows combination bans and the pool without controls', () => {

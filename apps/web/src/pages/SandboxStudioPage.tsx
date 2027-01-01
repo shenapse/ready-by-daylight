@@ -7,10 +7,9 @@ import {
   type RuleLayer,
   type RuleStatus,
 } from '@rbd/core';
-import { Navigate, useNavigate } from '@tanstack/react-router';
+import { Navigate, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   AlertCircle,
-  AlertTriangle,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -18,42 +17,43 @@ import {
   Eye,
   FileCode2,
   FileText,
-  GitCompare,
   Layers,
-  Loader2,
+  Flag,
   Radio,
   RefreshCw,
-  SlidersHorizontal,
   Terminal,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
-import { PublicationReviewPanel } from '../components/PublicationReview';
-import { DiagnosticCodeLink } from '../components/Diagnostics';
-import { RuleReview } from '../components/RuleReview';
-import { RulesetDiffView } from '../components/RulesetDiffView';
+import { useConfirm } from '../components/ConfirmDialog';
+import { Diagnostics } from '../components/Diagnostics';
+import { createTestBuild, type TestBuild } from '../components/preview/BuildTester';
+import { previewNavigation } from '../components/preview/context';
+import { RAIL_BUTTON } from '../components/preview/EditorRail';
+import { createViewMemory } from '../components/preview/memory';
 import { SearchInput } from '../components/SearchInput';
 import { SlotPickerModal, type SlotPickerConfig } from '../components/SlotPickerModal';
+import { StudioFiles } from '../components/StudioFiles';
 import { useI18n } from '../i18n';
 import {
-  getSandboxFile,
   resetSandboxSnapshot,
   sandboxExportMarkdownUrl,
 } from '../lib/api';
-import { defaultKillerSlug } from '../lib/buildState';
+import { DEFAULT_KILLER_SLUG, defaultKillerSlug, replaceDefaultKiller } from '../lib/buildState';
 import { chooseSelection } from '../lib/crafterStorage';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
-import { usePageParams } from '../lib/usePageParams';
+import { compareFromTarget, type CompareSelection, GENERAL_ONLY } from '../lib/projectPreview';
+import { parseStudioSearch, STUDIO_PROJECT, studioComparison, studioPreview, type StudioSearch } from '../lib/studio';
 import { createSlugFilter } from '../lib/entitySearch';
-import { Loading, SELECTED_TAB } from '../components/ui';
+import { Badge, Button, buttonClass, Loading, Notice, Panel, SELECTED_TAB } from '../components/ui';
 import { DEFAULT_RULE_CATEGORY, sortRuleSlugs } from '../lib/ruleCategories';
+import { LoadedPreview } from './ProjectPreviewPage';
 
 /** In the npm package the visitor has the `rbd` command. Everywhere else it runs from a checkout. */
 const HAS_RBD_COMMAND = import.meta.env.VITE_RBD_PACKAGED === '1';
 const RBD = HAS_RBD_COMMAND ? 'rbd' : 'pnpm rbd';
 
-const TABS = ['diagnostics', 'rules', 'provenance', 'diff', 'mcp'] as const;
-type SandboxTab = (typeof TABS)[number];
 type ProvenanceCategory = RuleCategory | 'maps';
 
 const LAYER_BADGE: Record<RuleLayer, string> = {
@@ -111,7 +111,7 @@ function CopyCodeBlock({
 }
 
 export function SandboxStudioPage(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const {
@@ -122,65 +122,50 @@ export function SandboxStudioPage(): React.JSX.Element {
     showToast,
   } = useApp();
   const catalog = getCatalog();
-  const [params, setParams] = usePageParams();
-  const setActiveTab = (tab: SandboxTab) => setParams({ tab });
-  const activeTab = TABS.find((tab) => tab === params.tab) ?? 'diagnostics';
-  const [selectedFile, setSelectedFile] = useState<string>('');
-  const [fileContent, setFileContent] = useState<string>('');
-  const [fileLoading, setFileLoading] = useState(false);
-
-  const [selectedKillerSlug, setSelectedKillerSlug] = useState<string | null>(null);
+  const rawSearch = useSearch({ strict: false }) as Record<string, unknown>;
+  const search = useMemo(() => parseStudioSearch(rawSearch), [rawSearch]);
+  const update = useCallback(
+    (next: Partial<StudioSearch>, options: { replace: boolean; resetScroll: boolean }) =>
+      void navigate({ to: '/sandbox', search: (previous: Record<string, unknown>) => ({ ...parseStudioSearch(previous), ...next }), ...options }),
+    [navigate],
+  );
+  const [selection, setSelection] = useState<CompareSelection>({ base: GENERAL_ONLY, targets: [] });
+  const [build, setBuild] = useState<TestBuild>(createTestBuild);
+  const go = useMemo(() => previewNavigation(update, (target) => setSelection((current) => compareFromTarget(current, target))), [update]);
   const [selectedCategory, setSelectedCategory] = useState<ProvenanceCategory>(DEFAULT_RULE_CATEGORY);
   const [killerPickerOpen, setKillerPickerOpen] = useState(false);
   const [hideBannedKillers, setHideBannedKillers] = useState(false);
   const [provQuery, setProvQuery] = useState('');
   const [provStatusFilter, setProvStatusFilter] = useState<'all' | RuleStatus>('all');
-  const [resettingBaseline, setResettingBaseline] = useState(false);
+  const memory = useMemo(createViewMemory, []);
+  const confirm = useConfirm();
+  const resetting = useRef(false);
 
   const state = sandbox.state;
   const ruleset = state?.ruleset ?? null;
+  const preview = useMemo(() => state && studioPreview(state), [state]);
+  const comparison = useMemo(() => state && preview && studioComparison(state, preview), [state, preview]);
 
-  const errorCount = useMemo(
-    () => (state?.diagnostics ?? []).filter((d) => d.severity === 'error').length,
-    [state?.diagnostics],
-  );
-  const warningCount = useMemo(
-    () => (state?.diagnostics ?? []).filter((d) => d.severity === 'warning').length,
-    [state?.diagnostics],
-  );
-
-  // A server that stops answering later on leaves the page as it is, to be refreshed.
-  const wasActive = useRef(false);
-  if (sandbox.active) wasActive.current = true;
-
-  // Auto-select first YAML file for inspector
+  // The killer that the build check starts with has to be one the rules allow.
   useEffect(() => {
-    if (!selectedFile && state?.files.length) {
-      setSelectedFile(state.files.includes('manifest.yaml') ? 'manifest.yaml' : state.files[0]!);
-    }
-  }, [state?.files, selectedFile]);
+    if (!ruleset) return;
+    setBuild((current) => ({ ...current, build: replaceDefaultKiller(current.build, DEFAULT_KILLER_SLUG, ruleset) }));
+  }, [ruleset]);
 
-  // Fetch selected raw file content whenever file or workspace updates
+  // A moment without a connection is normal, such as while the page loads.
+  const [lost, setLost] = useState(false);
   useEffect(() => {
-    if (!sandbox.active || !selectedFile) return;
-    let cancelled = false;
-    setFileLoading(true);
-    void getSandboxFile(selectedFile)
-      .then((res) => {
-        if (!cancelled) setFileContent(res.content);
-      })
-      .catch(() => {
-        if (!cancelled) setFileContent('# Failed to load file');
-      })
-      .finally(() => {
-        if (!cancelled) setFileLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sandbox.active, selectedFile, state?.updatedAt]);
+    if (sandbox.wsConnected) return setLost(false);
+    const timer = window.setTimeout(() => setLost(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [sandbox.wsConnected]);
+  const openFile = useCallback((file: string, line?: number) => update({ view: 'files', file, line }, { replace: false, resetScroll: false }), [update]);
+  const toFindings = () => update({ view: undefined, tab: 'health', mode: undefined, line: undefined }, { replace: false, resetScroll: false });
+  const refresh = async () => {
+    if (!(await refreshSandbox())) showToast(t('sandbox.lost'), 'error');
+  };
 
-  const wantedKillerSlug = selectedKillerSlug ?? defaultKillerSlug(ruleset);
+  const wantedKillerSlug = search.killer ?? defaultKillerSlug(ruleset);
   const shownKiller = ruleset?.killers[wantedKillerSlug] ?? Object.values(ruleset?.killers ?? {})[0];
   const shownKillerSlug = shownKiller?.killerSlug ?? wantedKillerSlug;
   const killerEntity = catalog.killers[shownKillerSlug];
@@ -200,11 +185,11 @@ export function SandboxStudioPage(): React.JSX.Element {
             allowClear: false,
             allowedSlugs: new Set(Object.keys(ruleset.killers)),
             onSelect: (slug) => {
-              if (slug) setSelectedKillerSlug(slug);
+              if (slug) go.select({ killer: slug });
             },
           }
         : null,
-    [killerPickerOpen, ruleset, shownKillerSlug, t],
+    [killerPickerOpen, ruleset, shownKillerSlug, go, t],
   );
   const closeKillerPicker = useCallback(() => setKillerPickerOpen(false), []);
 
@@ -262,15 +247,19 @@ export function SandboxStudioPage(): React.JSX.Element {
   }, [shownKiller, selectedCategory, provQuery, provStatusFilter, catalog, gameLocale]);
 
   const handleResetBaseline = async () => {
-    setResettingBaseline(true);
+    if (resetting.current) return;
+    resetting.current = true;
     try {
+      const agreed =
+        !state?.diff?.hasChanges || (await confirm({ title: t('sandbox.resetConfirm'), body: t('sandbox.resetNote'), confirm: t('sandbox.resetBaseline') }));
+      if (!agreed) return;
       await resetSandboxSnapshot();
       await refreshSandbox();
       showToast(t('sandbox.baselineReset'), 'success');
     } catch (err) {
       showToast(errorMessage(err, t('common.actionFailed')), 'error');
     } finally {
-      setResettingBaseline(false);
+      resetting.current = false;
     }
   };
 
@@ -356,267 +345,201 @@ ${RBD} export ./my-balancing --format markdown --locale ja
   );
 
   // Only `rbd serve` has a workspace. Old links to the demo that the public site had here lead to the Web Editor.
-  if (!sandbox.active && !wasActive.current) {
+  if (!sandbox.active) {
     return sandbox.loading ? <Loading label={t('common.loading')} /> : <Navigate to="/editor" search={{ guide: 1 }} replace />;
   }
 
-  return (
-    <div className="space-y-5">
-      {/* Header Banner */}
-      <section className="rounded-2xl border border-slate-800/90 bg-[#111623] p-4 shadow-lg shadow-black/30 sm:p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Terminal className="h-5 w-5 text-emerald-400" />
-              <h1 className="text-lg font-bold text-slate-100 sm:text-xl">
-                {t('sandbox.title')}
-              </h1>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                  sandbox.active && sandbox.wsConnected
-                    ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
-                    : 'border-amber-500/40 bg-amber-950/40 text-amber-300'
-                }`}
-              >
-                <Radio
-                  className={`h-3 w-3 ${sandbox.wsConnected ? 'animate-pulse text-emerald-400' : ''}`}
-                />
-                {sandbox.active && sandbox.wsConnected
-                  ? t('sandbox.liveConnected')
-                  : t('sandbox.liveDisconnected')}
-              </span>
-            </div>
-            {ruleset && (
-              <p className="mt-1 text-xs text-slate-400">
-                {resolveLocalizedText(ruleset.name, gameLocale)} •{' '}
-                <span className="font-mono text-slate-300">{ruleset.slug}</span>
-                {state?.workspaceDir ? ` • ${state.workspaceDir}` : ''}
-              </p>
-            )}
-          </div>
+  const invalid = state?.ok === false;
+  const invalidNote = state && t('sandbox.invalidNote', { count: state.diagnostics.filter(({ severity }) => severity === 'error').length });
+  const folder = state?.workspaceDir;
+  const baselineAt = state?.baselineAt && new Date(state.baselineAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  /** Tells that a save was read, also when it changes nothing on display. */
+  const updated = state?.updatedAt ? t('sandbox.updated', { time: new Date(state.updatedAt).toLocaleTimeString(locale) }) : '';
+  const railLabel = (long: string, short: string) => (
+    <>
+      <span className="sm:hidden">{short}</span>
+      <span className="hidden sm:inline">{long}</span>
+    </>
+  );
 
-          <div className="flex flex-wrap items-center gap-2">
-            {ruleset && sandbox.active && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    chooseSelection({ kind: 'sandbox' });
-                    setCraftTarget({ kind: 'sandbox' });
-                    void navigate({ to: '/', search: {} });
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-600"
-                >
-                  <Wrench className="h-4 w-4" />
-                  <span>{t('explorer.export.craftWithThis')}</span>
-                </button>
-                <a
-                  href={sandboxExportMarkdownUrl(gameLocale)}
-                  download
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500"
-                >
-                  <FileText className="h-4 w-4" />
-                  <span>{t('sandbox.exportMarkdown')}</span>
-                </a>
-              </>
+  return (
+    <div className="space-y-4">
+      <p role="status" className="sr-only">
+        {invalid ? (preview ? invalidNote : t('studio.noGood')) : t('sandbox.compile.ok')} {updated}
+      </p>
+      <section className="space-y-2.5 rounded-2xl border border-slate-800/90 bg-[#111623] p-3 sm:px-4">
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="flex items-center gap-2 text-base font-bold text-slate-100">
+              <Terminal className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              {t('sandbox.title')}
+            </h1>
+            <Badge tone={lost ? 'warning' : 'good'}>
+              {lost ? <WifiOff className="h-3 w-3" /> : <Radio className="h-3 w-3" />}
+              {t(lost ? 'sandbox.liveDisconnected' : 'sandbox.liveConnected')}
+            </Badge>
+            <Badge tone={invalid ? 'bad' : 'good'}>
+              {invalid ? <AlertCircle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+              {t(invalid ? 'sandbox.compile.failed' : 'sandbox.compile.ok')}
+            </Badge>
+            <span className="text-xs tabular-nums text-slate-400">{updated}</span>
+            <span title={folder} className="min-w-0 truncate text-xs text-slate-400">
+              {ruleset && resolveLocalizedText(ruleset.name, gameLocale)}
+              {ruleset && folder && ' • '}
+              {folder && <span className="font-mono">{folder.split(/[\\/]/).filter(Boolean).at(-1)}</span>}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 self-start">
+            {ruleset && (
+              // A link cannot be disabled, and the server exports nothing while the files have errors.
+              <a
+                {...(invalid ? { role: 'link', 'aria-disabled': true } : { href: sandboxExportMarkdownUrl(gameLocale), download: true })}
+                aria-label={invalid ? `${t('sandbox.exportMarkdown')}: ${t('sandbox.exportBlocked')}` : t('sandbox.exportMarkdown')}
+                title={t(invalid ? 'sandbox.exportBlocked' : 'sandbox.exportMarkdown')}
+                className={`${buttonClass()} ${invalid ? 'cursor-not-allowed opacity-50' : ''}`}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">{t('sandbox.exportMarkdown')}</span>
+              </a>
             )}
-            <button
-              type="button"
-              onClick={() => void refreshSandbox()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b0f19] px-3 py-2 text-xs text-slate-300 hover:border-slate-600"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>{t('common.refresh')}</span>
+            <button type="button" aria-label={t('common.refresh')} title={t('common.refresh')} onClick={() => void refresh()} className={buttonClass()}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">{t('common.refresh')}</span>
             </button>
           </div>
         </div>
-
-        {/* Status Pills */}
-        {state && (
-          <div className="mt-4 flex flex-wrap gap-2 text-xs">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold ${
-                state.ok
-                  ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300'
-                  : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
-              }`}
-            >
-              {state.ok ? (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              ) : (
-                <AlertCircle className="h-3.5 w-3.5" />
-              )}
-              {t(state.ok ? 'sandbox.compile.ok' : 'sandbox.compile.failed')}
-            </span>
-            <span className={`rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono ${errorCount > 0 ? 'text-rose-300' : 'text-slate-300'}`}>
-              {t('sandbox.count.errors', { count: errorCount })}
-            </span>
-            <span className={`rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono ${warningCount > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
-              {t('sandbox.count.warnings', { count: warningCount })}
-            </span>
-            <span className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 font-mono text-slate-300">
-              {t('sandbox.count.files', { count: state.files.length })}
-            </span>
-          </div>
-        )}
-      </section>
-
-      {sandbox.active && (
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-950/20 p-4 text-emerald-100">
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <Eye className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
-            <div>
-              <p className="text-sm font-semibold">{t('sandbox.review.title')}</p>
-              <p className="mt-1 text-xs leading-relaxed text-emerald-100/85">{t('sandbox.review.body')}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('mcp')}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/40 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/40"
-          >
-            <Terminal className="h-4 w-4" />
-            <span>{t('sandbox.review.connect')}</span>
-          </button>
-        </section>
-      )}
-
-      {/* Navigation Tabs */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
+      <nav aria-label={t('sandbox.views')} className="flex gap-1.5 overflow-x-auto">
         {(
           [
-            { id: 'diagnostics', icon: AlertTriangle, label: t('sandbox.tab.diagnostics') },
-            { id: 'rules', icon: SlidersHorizontal, label: t('sandbox.tab.rules') },
-            { id: 'provenance', icon: Layers, label: t('sandbox.tab.provenance') },
-            { id: 'diff', icon: GitCompare, label: t('sandbox.tab.diff') },
-            { id: 'mcp', icon: Terminal, label: t('sandbox.tab.mcp') },
+            { view: undefined, icon: Eye, label: t('sandbox.view.review') },
+            { view: 'files', icon: FileCode2, label: t('sandbox.view.files') },
+            { view: 'provenance', icon: Layers, label: t('sandbox.tab.provenance') },
+            { view: 'mcp', icon: Terminal, label: t('sandbox.tab.mcp') },
           ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
+        ).map(({ view, icon: Icon, label }) => {
+          const active = search.view === view;
           return (
             <button
-              key={tab.id}
+              key={view ?? 'review'}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold sm:text-sm ${
-                active
-                  ? SELECTED_TAB
-                  : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
+              aria-current={active ? 'page' : undefined}
+              onClick={() => update({ view, line: undefined }, { replace: false, resetScroll: false })}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                active ? SELECTED_TAB : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-700'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              {tab.label}
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {label}
             </button>
           );
         })}
-      </div>
+      </nav>
+      </section>
+      {lost && <Notice tone="warning">{t('sandbox.lostNote')}</Notice>}
 
-      {/* DIAGNOSTICS + RAW YAML INSPECTOR */}
-      {activeTab === 'diagnostics' && (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <div className="space-y-3 lg:col-span-5">
-            <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4">
-              <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-                {t('sandbox.tab.diagnostics')} ({state?.diagnostics.length ?? 0})
-              </h2>
-              {!state || state.diagnostics.length === 0 ? (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3 text-xs text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{t('sandbox.diagnostics.none')}</span>
+      {/* THE REVIEW, as in the editors */}
+      {search.view === undefined &&
+        (preview ? (
+          <LoadedPreview
+            input={{
+              project: STUDIO_PROJECT,
+              preview,
+              search,
+              base: comparison ? 'baseline' : null,
+              comparison,
+              comparisonError: null,
+              gameLocale,
+              go,
+              local: true,
+              openFile,
+            }}
+            studio={{
+              memory,
+              status: (
+                <>
+                  {lost && (
+                    <span title={t('sandbox.lostNote')} className={`${RAIL_BUTTON} border-amber-500/50 bg-amber-950/40 text-amber-200`}>
+                      <WifiOff className="h-3.5 w-3.5" aria-label={t('sandbox.liveDisconnected')} />
+                      <span className="hidden sm:inline">{t('sandbox.liveDisconnected')}</span>
+                    </span>
+                  )}
+                  {invalid && (
+                    <button type="button" title={invalidNote ?? undefined} onClick={toFindings} className={`${RAIL_BUTTON} border-rose-500/50 bg-rose-950/50 text-rose-100 hover:bg-rose-900/60`}>
+                      <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      {railLabel(t('sandbox.stale'), t('sandbox.staleShort'))}
+                    </button>
+                  )}
+                </>
+              ),
+              baseline: (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-[#111623] p-3">
+                  <p className="min-w-0 flex-1 basis-60 text-xs text-slate-300">
+                    {t(state?.baselineChosen ? 'sandbox.baseline.chosen' : 'sandbox.baseline.start', { time: baselineAt ?? '—' })}
+                    {invalid && ` ${t('sandbox.resetBlocked')}`}
+                  </p>
+                  <Button icon={Flag} disabled={invalid} onClick={() => void handleResetBaseline()}>
+                    {t('sandbox.resetBaseline')}
+                  </Button>
                 </div>
-              ) : (
-                <ul className="space-y-2">
-                  {state.diagnostics.map((diag, idx) => (
-                    <li
-                      key={`${diag.file}-${diag.code}-${idx}`}
-                      className={`rounded-xl border p-3 text-xs ${
-                        diag.severity === 'error'
-                          ? 'border-rose-500/40 bg-rose-950/25 text-rose-100'
-                          : diag.severity === 'warning'
-                            ? 'border-amber-500/40 bg-amber-950/20 text-amber-100'
-                            : 'border-sky-500/40 bg-sky-950/20 text-sky-100'
-                      }`}
-                    >
-                      <div className="mb-1 flex flex-wrap items-center justify-between gap-1 font-mono text-xs">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedFile(diag.file)}
-                          className="underline decoration-dotted hover:text-white"
-                        >
-                          {diag.file}
-                          {diag.line ? `:${diag.line}` : ''}
-                          {diag.column ? `:${diag.column}` : ''}
-                        </button>
-                        <DiagnosticCodeLink code={diag.code} />
-                      </div>
-                      <p className="leading-relaxed">{diag.message}</p>
-                      {diag.suggestions && diag.suggestions.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1">
-                          <span className="text-xs text-slate-400">{t('sandbox.diagnostics.didYouMean')}</span>
-                          {diag.suggestions.map((sug) => (
-                            <span
-                              key={sug}
-                              className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-xs text-sky-300"
-                            >
-                              {sug}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
+              ),
+              build: (
+                <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                  {t('sandbox.crafterNote')}
+                  <Button
+                    icon={Wrench}
+                    onClick={() => {
+                      chooseSelection({ kind: 'sandbox' });
+                      setCraftTarget({ kind: 'sandbox' });
+                      void navigate({ to: '/', search: {} });
+                    }}
+                  >
+                    {t('sandbox.openCrafter')}
+                  </Button>
+                </p>
+              ),
+            }}
+            loading={false}
+            onRefresh={() => void refresh()}
+            selection={selection}
+            onSelection={setSelection}
+            build={build}
+            onBuild={setBuild}
+          />
+        ) : (
+          state && (
+            <Panel title={t('studio.noGood')} icon={AlertCircle}>
+              <p className="text-xs text-slate-300">{t('sandbox.neverValid')}</p>
+              <Diagnostics items={state.diagnostics} locale={gameLocale} onOpen={openFile} />
+            </Panel>
+          )
+        ))}
 
-          <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 lg:col-span-7">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
-                <FileCode2 className="h-4 w-4 text-sky-400" />
-                {t('sandbox.review.inspectorHeading')}
-              </h2>
-              <select
-                value={selectedFile}
-                onChange={(e) => setSelectedFile(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1.5 font-mono text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
-              >
-                {(state?.files ?? []).map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {fileLoading ? (
-              <div className="flex items-center justify-center py-12 text-xs text-slate-400">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                {t('common.loading')}
-              </div>
-            ) : (
-              <pre className="max-h-[60vh] overflow-auto rounded-xl border border-slate-800 bg-[#070a10] p-3.5 font-mono text-xs leading-relaxed text-slate-200">
-                {fileContent || '# Select a file to inspect its YAML contents'}
-              </pre>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* RULES & EXCEPTIONS */}
-      {activeTab === 'rules' && (
-        <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-          {ruleset ? (
-            <RuleReview ruleset={ruleset} locale={gameLocale} />
-          ) : (
-            <p className="text-sm text-slate-400">{t('common.none')}</p>
-          )}
-        </div>
+      {search.view === 'files' && state && (
+        <StudioFiles
+          files={state.files}
+          contents={state.rawFiles ?? {}}
+          diagnostics={state.diagnostics}
+          gameLocale={gameLocale}
+          file={search.file}
+          line={search.line}
+          onOpen={openFile}
+          onAll={toFindings}
+        />
       )}
 
       {/* PROVENANCE INSPECTOR */}
-      {activeTab === 'provenance' && (
-        <div className="rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5 space-y-4">
+      {search.view === 'provenance' && (
+        <Panel title={t('sandbox.tab.provenance')} icon={Layers} description={t('sandbox.provenance.note')}>
+          {invalid && (
+            <div className="sticky top-[5.75rem] z-10 sm:top-[3.75rem] rounded-xl bg-[#111623]">
+            <Notice tone="error">
+              <p>{preview ? invalidNote : `${t('studio.noGood')}. ${t('sandbox.neverValid')}`}</p>
+              <Button onClick={toFindings}>{t('studio.source.show')}</Button>
+            </Notice>
+            </div>
+          )}
+          {ruleset && (
+          <>
           <div className="grid gap-3 md:grid-cols-4">
             <button
               type="button"
@@ -630,6 +553,7 @@ ${RBD} export ./my-balancing --format markdown --locale ja
             </button>
 
             <select
+              aria-label={t('sandbox.provenance.category')}
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value as ProvenanceCategory)}
               className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
@@ -642,6 +566,7 @@ ${RBD} export ./my-balancing --format markdown --locale ja
             </select>
 
             <select
+              aria-label={t('manage.col.status')}
               value={provStatusFilter}
               onChange={(e) => setProvStatusFilter(e.target.value as 'all' | RuleStatus)}
               className="rounded-xl border border-slate-700 bg-[#0b0f19] px-3 py-2 text-xs text-slate-100"
@@ -694,7 +619,15 @@ ${RBD} export ./my-balancing --format markdown --locale ja
                         {t(`sandbox.layer.${row.layer}`)}
                       </span>
                     </td>
-                    <td className="px-3 py-2 font-mono text-slate-300">{row.file}</td>
+                    <td className="px-3 py-2 font-mono text-slate-300">
+                      {state?.files.includes(row.file) ? (
+                        <button type="button" onClick={() => openFile(row.file)} className="text-left text-sky-300 underline decoration-dotted underline-offset-2 hover:text-sky-200">
+                          {row.file}
+                        </button>
+                      ) : (
+                        row.file
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-slate-400">{row.reason || '—'}</td>
                     <td className="px-3 py-2">
                       {row.checks.length === 0 ? (
@@ -742,44 +675,14 @@ ${RBD} export ./my-balancing --format markdown --locale ja
             onToggleHideBanned={setHideBannedKillers}
             onClose={closeKillerPicker}
           />
-        </div>
-      )}
-
-      {/* WORKSPACE DIFF */}
-      {activeTab === 'diff' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-[#111623] p-4">
-            <div className="text-xs text-slate-300">
-              {t('sandbox.review.diffIntro')}
-            </div>
-            <button
-              type="button"
-              disabled={!sandbox.active || resettingBaseline}
-              onClick={() => void handleResetBaseline()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-900/40 disabled:opacity-50"
-            >
-              {resettingBaseline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              <span>{t('sandbox.resetBaseline')}</span>
-            </button>
-          </div>
-          {state?.review && (
-            <PublicationReviewPanel
-              review={state.review}
-              locale={gameLocale}
-              title={t('review.baselineTitle')}
-              description={t('review.comparedWithBaseline')}
-            />
+          </>
           )}
-          <RulesetDiffView diff={state?.diff} locale={gameLocale} />
-        </div>
+        </Panel>
       )}
 
       {/* LLM & MCP SETUP */}
-      {activeTab === 'mcp' && (
-        <div className="space-y-4">
-          <p className="text-xs leading-relaxed text-slate-400">
-            {t('sandbox.mcp.localBody')}
-          </p>
+      {search.view === 'mcp' && (
+        <Panel title={t('sandbox.tab.mcp')} icon={Terminal} description={t('sandbox.mcp.localBody')}>
           {httpMcpBlock}
           <CopyCodeBlock
             title={t('sandbox.mcp.claudeStdio')}
@@ -807,7 +710,7 @@ ${RBD} export ./my-balancing --format markdown --locale ja
             onCopied={() => showToast(t('common.copied'), 'success')}
           />
           {remoteMcpPanel}
-        </div>
+        </Panel>
       )}
 
     </div>
