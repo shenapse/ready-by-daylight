@@ -1,5 +1,5 @@
 import React from 'react';
-import { compareNames, type EntityCategory } from '@rbd/catalog';
+import { compareNames } from '@rbd/catalog';
 import {
   type AuthoredRestriction,
   COMBO_CATEGORIES,
@@ -15,10 +15,11 @@ import { sortKillerSlugs } from '../../lib/entityOrder';
 import { findLookupEntry, isOffering, type LookupFilter } from '../../lib/lookup';
 import type { GroupSection } from '../../lib/projectPreview';
 import { usePreviewDisplay } from '../../lib/previewDisplay';
-import { RULE_CATEGORY_INFO, resolveRuleEntity } from '../../lib/ruleCategories';
+import { entityCategoryOf } from '../../lib/ruleCategories';
 import { ColorBadge } from '../ColorBadge';
 import { EntityIcon } from '../EntityIcon';
 import { IconButton } from '../IconButton';
+import { RuledIcon } from '../RuledIcon';
 import { usePreview } from './context';
 import { KeptDetails } from './memory';
 import { SELECTED_SEGMENT } from '../ui';
@@ -34,8 +35,7 @@ export function useLookupLabel(): (filter: LookupFilter) => string {
   return (filter) => (filter === 'all' ? t('common.all') : filter === 'offerings' ? t('explorer.view.offerings') : categoryLabel(t, filter));
 }
 
-export const entityCategoryOf = (category: RuledCategory): EntityCategory =>
-  category === 'maps' ? 'map' : RULE_CATEGORY_INFO[category].entityCategory;
+export { entityCategoryOf };
 
 const COMBO_LABELS: Record<ComboKind, string> = {
   survivorCombos: 'review.comboKind.survivor',
@@ -165,19 +165,7 @@ export interface EntityChipProps {
 /** The icon of anything but a map, which has none. */
 export function RuledEntityIcon({ category, slug, className }: { category: Exclude<RuledCategory, 'maps'>; slug: string; className: string }): React.JSX.Element {
   const { nameOf } = usePreview();
-  const entity = resolveRuleEntity(category, slug);
-  return (
-    <EntityIcon
-      category={entityCategoryOf(category)}
-      slug={slug}
-      role={RULE_CATEGORY_INFO[category].role}
-      rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
-      itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
-      label={nameOf(category, slug)}
-      alt=""
-      className={className}
-    />
-  );
+  return <RuledIcon category={category} slug={slug} label={nameOf(category, slug)} className={className} />;
 }
 
 /** An entity, shown as the person chose: icon, name or both. Maps have only a name. */
