@@ -50,6 +50,7 @@ import {
   deleteProject,
   deleteProjectSnapshot,
   getProject,
+  isUnanswered,
   listMyEphemeralEvents,
   projectExportUrl,
   reactivateProject,
@@ -64,7 +65,7 @@ import { loadProjectDraft, storeProjectDraft } from '../lib/draftStorage';
 import { formatDate, formatDateTime, useErrorMessage } from '../lib/eligibility';
 import { clearProjectFormDrafts, loadSettingsDraft, settingsTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
 import { isSnapshotId } from '../lib/projectPreview';
-import { type EditBlocker, editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
+import { type EditBlocker, editBlocker, keepComparisons, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, CompareRef, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotId, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { usePageParams } from '../lib/usePageParams';
@@ -129,7 +130,7 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const sequence = useRef(0);
   const update = useCallback((next: ProjectDetail) => {
     sequence.current += 1;
-    setProject(next);
+    setProject((previous) => keepComparisons(next, previous));
   }, []);
   const load = useCallback(async () => {
     const own = ++sequence.current;
@@ -389,9 +390,9 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
   const writable = canAuthor && project.management === 'rbd';
   const shownComparison = comparison?.revision === project.revision ? comparison : null;
 
-  /** Somebody else wrote first: show the newest state instead of overwriting it. */
+  /** Somebody else wrote first, or nobody knows what was written: show the newest state. */
   const onConflict = (error: unknown) => {
-    if (error instanceof ApiClientError && error.status === 409) void onReload();
+    if (isUnanswered(error) || (error instanceof ApiClientError && error.status === 409)) void onReload();
   };
   /** The server stores nothing when the files are those of the newest version. */
   const write = (request: () => Promise<ProjectDetail>, done: string) =>
@@ -421,6 +422,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
     const chosen = isSnapshotId(from) ? { from: 'snapshot' as const, snapshotId: from } : { from };
     void run('baseline', async () => onProject(await setProjectBaseline(project.id, chosen)), {
       success: t('workspace.baselineSet'),
+      onError: onConflict,
     });
   };
   const deleteVersion = (id: SnapshotId) =>
@@ -513,7 +515,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                     <Button
                       icon={Trash2}
                       disabled={busy !== null || !canAuthor}
-                      onClick={() => void run('baseline', async () => onProject(await clearProjectBaseline(project.id)))}
+                      onClick={() => void run('baseline', async () => onProject(await clearProjectBaseline(project.id)), { onError: onConflict })}
                     >
                       {t('workspace.clearBaseline')}
                     </Button>
@@ -747,7 +749,12 @@ function EventsTab({
                 void run(
                   'baseline',
                   async () => onProject(await setProjectBaseline(project.id, { from: 'event', eventId: event.id })),
-                  { success: t('workspace.baselineSet') },
+                  {
+                    success: t('workspace.baselineSet'),
+                    onError: (error) => {
+                      if (isUnanswered(error)) void onReload();
+                    },
+                  },
                 )
               }
             >

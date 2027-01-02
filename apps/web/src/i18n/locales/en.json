@@ -2393,6 +2393,7 @@
   "error.already_member": "You are already a member of this organization.",
   "error.internal_error": "Something went wrong on the server. Please try again later.",
   "error.network": "Could not reach the server. Check your connection.",
+  "error.unanswered": "The server stopped before it answered. Check whether the change was made before you try again.",
   "editor.defaultName": "My League",
   "editor.badge.stored": "Kept in this browser",
   "editor.badge.notStored": "Not saved",

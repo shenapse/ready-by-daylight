@@ -188,7 +188,11 @@ const projectBaseJson = (project: ProjectRow, owner: Owner, now: number, guest: 
   };
 };
 
-export async function projectDetailJson(c: ServiceContext, access: ProjectAccess) {
+/**
+ * `compare: false` answers `onlyFilesChanged: null` instead of compiling both sides. For writes that leave
+ * the newest files alone: the page already has the comparison, and the Worker's CPU time is limited.
+ */
+export async function projectDetailJson(c: ServiceContext, access: ProjectAccess, { compare = true } = {}) {
   const { project, org, role, isGuest = false, ownerSuspended = false } = access;
   const db = c.env.DB;
   const now = c.var.deps.now();
@@ -207,7 +211,7 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
       : db.prepare('SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY created_at DESC')
           .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
   ]);
-  const onlyFilesChanged = fileOnlyChanges(c, project, source);
+  const onlyFilesChanged = fileOnlyChanges(c, project, source, compare);
   /** One event with its comparison, both of the same revision; `null` when it was deleted meanwhile. */
   const compareEvent = async (listed: EphemeralRulesetRow) => {
     let event: EphemeralRulesetRow | null = listed;
@@ -286,21 +290,22 @@ const isLiveEvent = (event: EphemeralRulesetRow, now: number): boolean =>
   ephemeralEffectiveStatus(event, now) === 'active' && event.moderation_status !== 'hidden';
 
 /** `false` also when a comparison cannot be made: the changes are then shown as ordinary ones. */
-const orFalse = (project: ProjectRow, compare: () => Promise<boolean>): Promise<boolean> =>
+const orFalse = (project: ProjectRow, compare: () => Promise<boolean | null>): Promise<boolean | null> =>
   compare().catch((error: unknown) => {
     console.error('Could not compare a project with its published files', project.id, error);
     return false;
   });
 
 /** Compares the newest files with published ones, compiling only when they differ. */
-function fileOnlyChanges(c: ServiceContext, project: ProjectRow, source: SnapshotRow | null) {
+function fileOnlyChanges(c: ServiceContext, project: ProjectRow, source: SnapshotRow | null, compare: boolean) {
   let compiled: ReturnType<typeof compileSnapshot> | undefined;
   return async (
     publishedHash: string,
     loadPublished: () => Promise<Uint8Array<ArrayBuffer>>,
     loadVisibility: () => Promise<VisibilityPolicy | null>,
-  ): Promise<boolean> => {
+  ): Promise<boolean | null> => {
     if (!source || source.valid !== 1 || source.content_hash === publishedHash) return false;
+    if (!compare) return null;
     compiled ??= compileSnapshot(c, project, source);
     const [{ ruleset }, zip, visibility] = await Promise.all([compiled, loadPublished(), loadVisibility()]);
     return ruleset !== null && visibility !== null && onlyFilesDiffer(project, zip, ruleset, visibility);
@@ -1092,7 +1097,7 @@ export const projectRoutes = new Hono<AppEnv>()
       updated = await writeBaseline(c, project, unpackBundleZip(zip), { label, actorUserId: user.id });
     }
     if (!updated) throw projectConflict();
-    return respond(c, access, updated);
+    return c.json({ project: await projectDetailJson(c, { ...access, project: updated }, { compare: false }) });
   })
 
   .delete('/:projectId/baseline', async (c) => {
@@ -1100,7 +1105,7 @@ export const projectRoutes = new Hono<AppEnv>()
     await requireAuthoring(c, access);
     const updated = await pointBaseline(c, access.project, null);
     if (!updated) throw notFound('Project');
-    return respond(c, access, updated);
+    return c.json({ project: await projectDetailJson(c, { ...access, project: updated }, { compare: false }) });
   })
 
   // --- Publishing --------------------------------------------------------------
@@ -1222,7 +1227,7 @@ export const projectRoutes = new Hono<AppEnv>()
     }
     await touchProject(c, project);
     const latest = (await findProject(c.env.DB, project.id)) ?? project;
-    return c.json({ ...result, project: await projectDetailJson(c, { ...access, project: latest }) });
+    return c.json({ ...result, project: await projectDetailJson(c, { ...access, project: latest }, { compare: false }) });
   })
 
   /** Copies a personal project's source, and nothing else, into a new organization project. */

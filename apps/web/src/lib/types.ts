@@ -621,7 +621,8 @@ export interface ProjectHistoryResponse {
 export interface ProjectEvent extends EphemeralEventItem {
   nextUpdateAt: number | null;
   hasUnpublishedChanges: boolean;
-  onlyFilesChanged: boolean;
+  /** `null`: not compared. */
+  onlyFilesChanged: boolean | null;
 }
 
 /** An event that players can open now. Invited editors get no more than this about the owner's events. */
@@ -638,8 +639,8 @@ export interface ProjectDetail extends ProjectSummary {
   published: {
     version: OrgVersionItem;
     hasUnpublishedChanges: boolean;
-    /** The unpublished changes make no difference to the rules or to what players see. */
-    onlyFilesChanged: boolean;
+    /** The unpublished changes make no difference to the rules or to what players see. `null`: not compared. */
+    onlyFilesChanged: boolean | null;
     behindLive: boolean;
   } | null;
   /** Empty for invited editors, who do not manage them. */

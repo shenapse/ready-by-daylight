@@ -3,7 +3,9 @@ import { defaultPublishTarget, publishBlocker } from '../src/components/ProjectP
 import { toLocalInput } from '../src/lib/rulesetSettings.js';
 import { UI_LOCALES } from '../src/i18n/index.js';
 import {
+  ApiClientError,
   githubConnectUrl,
+  isUnanswered,
   projectExportUrl,
   publishLatestRelease,
   publishProject,
@@ -12,6 +14,7 @@ import {
 } from '../src/lib/api.js';
 import { LOCALIZED_ERRORS } from '../src/lib/eligibility.js';
 import {
+  keepComparisons,
   PROJECT_SLUG,
   projectState,
   slugFromName,
@@ -207,5 +210,46 @@ describe('texts for values from the server', () => {
   ];
   it.each(UI_LOCALES.map((locale) => [locale.code, locale.messages] as const))('has them all in %s', (_code, messages) => {
     expect(keys.filter((key) => !messages[key])).toEqual([]);
+  });
+});
+
+describe('a request that the host ended', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const failure = async (response: Response) => {
+    vi.stubGlobal('fetch', async () => response);
+    return publishProject('p', { snapshotId: 's', target: { kind: 'new_event' } }).catch((error: unknown) => error);
+  };
+
+  it('never shows the HTML of an error page', async () => {
+    const page = '<!DOCTYPE html><html><body>Error 1102: Worker exceeded resource limits</body></html>';
+    const error = await failure(new Response(page, { status: 503, headers: { 'Content-Type': 'text/html' } }));
+    expect(error).toBeInstanceOf(ApiClientError);
+    expect(error).toMatchObject({ code: 'http_503', message: 'Request failed with status 503' });
+    expect(isUnanswered(error)).toBe(true);
+  });
+
+  it('is told apart from an error of the API', async () => {
+    const error = await failure(Response.json({ error: 'internal_error', message: 'Something went wrong' }, { status: 500 }));
+    expect(error).toMatchObject({ code: 'internal_error', message: 'Something went wrong' });
+    expect(isUnanswered(error)).toBe(false);
+  });
+});
+
+describe('keepComparisons', () => {
+  const detail = (onlyFilesChanged: boolean | null, source = 's1', version = 'v1') =>
+    ({
+      id: 'p',
+      source: { id: source },
+      published: { version: { id: version }, onlyFilesChanged },
+      events: [{ id: 'e', onlyFilesChanged }],
+      liveEvents: [{ id: 'e', onlyFilesChanged }],
+    }) as unknown as ProjectDetail;
+
+  it('fills in what the server did not compare while the files are the same', () => {
+    expect(keepComparisons(detail(null), detail(true))).toEqual(detail(true));
+    expect(keepComparisons(detail(false), detail(true))).toEqual(detail(false));
+    expect(keepComparisons(detail(null, 's2'), detail(true))).toEqual(detail(null, 's2'));
+    expect(keepComparisons(detail(null, 's1', 'v2'), detail(true)).published!.onlyFilesChanged).toBeNull();
+    expect(keepComparisons(detail(null), null)).toEqual(detail(null));
   });
 });
