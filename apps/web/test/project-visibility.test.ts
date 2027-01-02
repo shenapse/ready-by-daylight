@@ -2,7 +2,7 @@ import { DEFAULT_VISIBILITY, exportFlags } from '@rbd/core';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary } from '../src/components/ProjectVisibility.js';
+import { type LiveSettings, ProjectVisibilityPanel } from '../src/components/ProjectVisibility.js';
 import { formatMessage, I18nProvider, UI_LOCALES } from '../src/i18n/index.js';
 import { SettingsChangedNotice } from '../src/components/SettingsChangedNotice.js';
 import {
@@ -48,29 +48,8 @@ const ruleset = (overrides: object = {}) =>
 const live = (of: RulesetSummaryItem | null, failed = false): LiveSettings => ({ ruleset: of, failed, reload: vi.fn(), onSaved: vi.fn() });
 const render = (component: React.FC<{ project: ProjectDetail; live: LiveSettings }>, of: ProjectDetail, settings: LiveSettings) =>
   renderToStaticMarkup(createElement(I18nProvider, null, createElement(component, { project: of, live: settings }))).replaceAll('&amp;', '&').replaceAll('&#x27;', "'");
-const summary = (of: ProjectDetail, settings = live(null)) => render(ProjectVisibilitySummary, of, settings);
 const panel = (of: ProjectDetail, settings = live(null)) => render(ProjectVisibilityPanel, of, settings);
 const checked = (html: string) => [...html.matchAll(/<input[^>]*>/g)].filter(([tag]) => tag.includes('checked')).length;
-
-describe('the summary at the head of a project', () => {
-  it('only tells the live settings, and leads nowhere', () => {
-    const html = summary(project(), live(ruleset()));
-    expect(html).toContain(summarizeSettings(ruleset(), text).join(' · '));
-    expect(html).not.toMatch(/<(a|button|input)/);
-  });
-
-  it('shows no settings that may be wrong', () => {
-    expect(summary(project())).toContain(text('common.loading'));
-    const html = summary(project(), live(ruleset(), true));
-    expect(html).toContain(text('workspace.visibility.unknown'));
-    expect(html).not.toContain('Listed');
-  });
-
-  it('is missing before the first publication and in a personal project', () => {
-    expect(summary(project({ published: null }))).toBe('');
-    expect(summary(project({ owner: { kind: 'personal' }, published: null }))).toBe('');
-  });
-});
 
 describe('the live settings in the project', () => {
   it('start from what is live and say that saving reaches the published ruleset', () => {
@@ -81,6 +60,13 @@ describe('the live settings in the project', () => {
     expect(checked(panel(project(), live(ruleset({ isListed: false }))))).toBe(4);
     expect(html).toContain(text('organizer.visibility.save'));
     expect(html).not.toContain(text('workspace.visibility.unsaved'));
+  });
+
+  it('have the links for players beside them, as on the organizer page', () => {
+    for (const destination of ['rules', 'craft']) {
+      expect(panel(project(), live(ruleset()))).toContain(text(`share.copy.${destination}`));
+      expect(panel(project({ published: null }))).not.toContain(text(`share.copy.${destination}`));
+    }
   });
 
   it('leave out the lifecycle, which belongs to the organizer page', () => {

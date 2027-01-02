@@ -7,13 +7,14 @@ import { ApiClientError, publishProject, reviewProject, reviewToAcknowledge } fr
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { newEventVisibility } from '../lib/rulesetSettings';
-import { shareUrl } from '../lib/shareLinks';
+import type { ShareTarget } from '../lib/shareLinks';
 import type { ProjectDetail, ProjectReview, PublishTarget } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useUnsavedInput } from '../lib/useUnsavedInput';
 import { ChangelogEditor } from './ChangelogEditor';
 import { Diagnostics } from './Diagnostics';
 import { DocsLink } from './DocsLink';
+import { PlayerLinks } from './ProjectLive';
 import { PublicationSettings } from './PublicationSettings';
 import { PublicationReviewPanel, useReviewAcknowledgement } from './PublicationReview';
 import { RulesetDiffView } from './RulesetDiffView';
@@ -39,6 +40,23 @@ export const defaultPublishTarget = (project: ProjectDetail): PublishTarget => {
   const event = project.events.find((item) => item.effectiveStatus === 'active');
   return event ? { kind: 'event', eventId: event.id } : { kind: 'new_event' };
 };
+
+/** What was just published, and the message about it. */
+export interface Published {
+  message: string;
+  target: ShareTarget;
+}
+
+/** Stands in for copying the link unasked, which browsers may refuse. */
+export function PublishedNotice({ published }: { published: Published }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <Notice title={published.message}>
+      <p>{t('workspace.publish.shareNote')}</p>
+      <PlayerLinks target={published.target} />
+    </Notice>
+  );
+}
 
 /** Reviews the newest version against its destination, then publishes exactly what was reviewed. */
 export function ProjectPublishPanel({
@@ -67,6 +85,7 @@ export function ProjectPublishPanel({
   const [showGroups, setShowGroups] = useState(false);
   const [exportPolicy, setExportPolicy] = useState<ExportPolicy | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [published, setPublished] = useState<Published | null>(null);
 
   const hasInput = [versionTag, eventName, ...Object.values(changelog)].some((text) => text.trim() !== '');
   useUnsavedInput({ label: hasInput ? t('workspace.publish.heading') : null, parts: ['tab'] });
@@ -91,6 +110,7 @@ export function ProjectPublishPanel({
     run(
       'review',
       async () => {
+        setPublished(null);
         const next = await reviewProject(project.id, { target });
         setNow(Date.now());
         setReviewed({ data: next, target: targetKey });
@@ -140,11 +160,18 @@ export function ProjectPublishPanel({
         onProject(result.project);
         if (result.event) {
           onTarget({ kind: 'event', eventId: result.event.id });
-          const url = shareUrl(window.location.origin, { kind: 'event', eventId: result.event.id }, 'rules');
-          if (target.kind === 'new_event') void navigator.clipboard?.writeText(url).catch(() => undefined);
-          showToast(t(target.kind === 'new_event' ? 'events.manager.created' : 'events.manager.updated', { rev: result.event.revision }), 'success');
+          const message = t(target.kind === 'new_event' ? 'workspace.publish.eventDone' : 'workspace.publish.eventUpdated', {
+            name: resolveLocalizedText(result.event.name, gameLocale) || result.event.id,
+            revision: result.event.revision,
+          });
+          setPublished({ message, target: { kind: 'event', eventId: result.event.id } });
+          showToast(message, 'success');
         } else if (result.version) {
-          showToast(t('workspace.publish.done', { version: result.version.versionTag }), 'success');
+          const message = t('workspace.publish.done', { version: result.version.versionTag });
+          if (project.owner.kind === 'org') {
+            setPublished({ message, target: { kind: 'public', orgSlug: project.owner.orgSlug, rulesetSlug: project.slug } });
+          }
+          showToast(message, 'success');
           await refreshPublicRulesets();
         }
       },
@@ -173,6 +200,7 @@ export function ProjectPublishPanel({
       description={t('workspace.publish.description')}
       actions={<DocsLink page="guides/workflows/" label={t('docs.workflowsLink')} />}
     >
+      {published && <PublishedNotice published={published} />}
       {project.owner.kind === 'personal' && (
         <label className="block text-xs font-semibold text-slate-400">
           {t('workspace.publish.target')}
@@ -181,6 +209,7 @@ export function ProjectPublishPanel({
             disabled={busy !== null}
             onChange={(e) => {
               const value = e.target.value;
+              setPublished(null);
               onTarget(value === 'new_event' ? { kind: 'new_event' } : { kind: 'event', eventId: value.slice('event:'.length) });
             }}
             className={`mt-1 ${inputClass}`}

@@ -206,7 +206,7 @@ Publishing always requires `source` (the newest files) to be valid (`409 source_
 
 ## Previewing & Preview Links
 
-Open **Preview** on any project (`/workspace/<project>/preview`) to inspect `good` before publishing:
+On the project page, **Edit rules** (**View rules** for a project you cannot edit) and **Player preview** open `/workspace/<project>/preview`, where you inspect `good` before publishing. The switch at the top changes between the two views:
 
 - **Author view:** A menu arranged by purpose. *Overview* comes first; the rules are under *General rules*, *Rules by killer*, *Groups*, *Find a perk or item* and *Pool*; the checks are under *Errors and warnings* (which can leave out severities and single kinds of findings), *Changes* (diff against `previousGood`, `baseline`, or live), *Try a build* and *Compare killers and groups* (side-by-side killers or hypothetical group combinations). Reveals every rule layer and hidden groups. *Groups* shows a group as written, by its changes from the General rules, or as General + group; while editing, the *Result* section does so for the draft.
 - **Player preview:** Renders the exact public projection players will see under your `manifest.yaml` `visibility` settings.
@@ -215,7 +215,7 @@ Open **Preview** on any project (`/workspace/<project>/preview`) to inspect `goo
 
 ### 7-Day Preview Links
 
-To share a draft with staff or captains who do not have an account, issue a **Preview Link** (`/preview/<token>`):
+To share a draft with staff or captains who do not have an account, issue a **Preview Link** (`/preview/<token>`) on the **Publish** tab. It is for feedback before the release. To tell players about published rules, use **Copy rules link** at the top of the project page instead.
 
 - Valid for **7 days** (non-extendable; issuing a new link invalidates the previous one; revocable anytime).
 - Always follows `good`, displays a banner indicating it is an unpublished preview, and respects your public `visibility` settings (no raw files, downloads, or edit history are exposed).

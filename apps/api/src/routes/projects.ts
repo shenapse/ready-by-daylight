@@ -191,15 +191,14 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
     db.prepare('SELECT * FROM github_project_links WHERE project_id = ? AND deleted_at IS NULL')
       .bind(project.id).first<GitHubLinkRow>(),
     org ? publishedVersion(c, org, project.slug) : null,
-    // The events belong to the project's owner alone.
-    org || isGuest
+    org
       ? []
       : db.prepare('SELECT * FROM ephemeral_rulesets WHERE project_id = ? AND purge_at > ? ORDER BY created_at DESC')
           .bind(project.id, now).all<EphemeralRulesetRow>().then(({ results }) => results),
   ]);
   const onlyFilesChanged = fileOnlyChanges(c, project, source);
   /** One event with its comparison, both of the same revision; `null` when it was deleted meanwhile. */
-  const eventJson = async (listed: EphemeralRulesetRow) => {
+  const compareEvent = async (listed: EphemeralRulesetRow) => {
     let event: EphemeralRulesetRow | null = listed;
     const onlyFiles = await orFalse(project, () =>
       readCurrentEvent(
@@ -219,12 +218,14 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
       ),
     );
     return event && {
-      ...ephemeralEventAdminJson(event, now),
-      nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
-      hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
-      onlyFilesChanged: onlyFiles,
+      event,
+      changes: {
+        hasUnpublishedChanges: source !== null && source.content_hash !== event.source_hash,
+        onlyFilesChanged: onlyFiles,
+      },
     };
   };
+  const compared = (await Promise.all(events.map(compareEvent))).filter((item) => item !== null);
   return {
     ...projectBaseJson(project, org && role && { org, role }, now, isGuest ? { ownerSuspended } : null),
     /** The newest files, which may have errors. */
@@ -250,9 +251,28 @@ export async function projectDetailJson(c: ServiceContext, access: ProjectAccess
       /** Something else became live after the draft started from (or was published as) its base. */
       behindLive: project.base_version_id !== live.id,
     },
-    events: (await Promise.all(events.map(eventJson))).filter((event) => event !== null),
+    /** To manage them. They belong to the project's owner alone. */
+    events: isGuest
+      ? []
+      : compared.map(({ event, changes }) => ({
+          ...ephemeralEventAdminJson(event, now),
+          nextUpdateAt: event.last_formal_update_at === null ? null : event.last_formal_update_at + UPDATE_INTERVAL_MS,
+          ...changes,
+        })),
+    /** The events that players can open now, also for invited editors: only what a link to them needs. */
+    liveEvents: compared
+      .filter(({ event }) => isLiveEvent(event, now))
+      .map(({ event, changes }) => ({
+        id: event.id,
+        name: JSON.parse(event.name_json) as LocalizedText,
+        endsAt: event.ends_at,
+        ...changes,
+      })),
   };
 }
+
+const isLiveEvent = (event: EphemeralRulesetRow, now: number): boolean =>
+  ephemeralEffectiveStatus(event, now) === 'active' && event.moderation_status !== 'hidden';
 
 /** `false` also when a comparison cannot be made: the changes are then shown as ordinary ones. */
 const orFalse = (project: ProjectRow, compare: () => Promise<boolean>): Promise<boolean> =>

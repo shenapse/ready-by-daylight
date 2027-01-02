@@ -606,6 +606,9 @@ export interface ProjectEvent extends EphemeralEventItem {
   onlyFilesChanged: boolean;
 }
 
+/** An event that players can open now. Invited editors get no more than this about the owner's events. */
+export type LiveProjectEvent = Pick<ProjectEvent, 'id' | 'name' | 'endsAt' | 'hasUnpublishedChanges' | 'onlyFilesChanged'>;
+
 export interface ProjectDetail extends ProjectSummary {
   source: ProjectSnapshot | null;
   good: ProjectSnapshot | null;
@@ -621,7 +624,9 @@ export interface ProjectDetail extends ProjectSummary {
     onlyFilesChanged: boolean;
     behindLive: boolean;
   } | null;
+  /** Empty for invited editors, who do not manage them. */
   events: ProjectEvent[];
+  liveEvents: LiveProjectEvent[];
 }
 
 export interface ProjectInvite {

@@ -75,7 +75,7 @@ export function ProjectPreviewPage(): React.JSX.Element {
   if (auth.loading) return <Loading label={t('common.loading')} />;
   if (!auth.authenticated) {
     return (
-      <Panel title={t('preview.badge')}>
+      <Panel title={t('workspace.heading')}>
         <LoginPrompt message={t('workspace.loginFirst')} />
       </Panel>
     );

@@ -130,10 +130,10 @@ These steps need a project. Use your own rules for them rather than the sample.
 
 The tabs below are on the project's page. Right after saving, you are in the rule editor instead: click **Back to the project** at the top first. It opens the **Files & versions** tab.
 
-1. **Ask for feedback first.** On the project's **Files & versions** tab, **Create preview link** gives you a link that works for 7 days. Your staff and captains can read the rules and try builds without an account.
+1. **Ask for feedback first.** On the project's **Publish** tab, **Create preview link** gives you a link that works for 7 days. Your staff and captains can read the rules and try builds without an account.
 2. **Review.** On the **Publish** tab, choose the destination and click **Review changes**. Newly allowed things come first, because they are the easiest to miss.
 3. **Publish.** Click **Publish this version**. A personal project publishes temporary events: 14 days unless you choose otherwise, 30 at most. An approved organization publishes a permanent ruleset.
-4. **Tell the players.** On the **Events** tab, **Copy rules link** copies the address of the published rules.
+4. **Tell the players.** At the top of the project's page, **Copy rules link** copies the address of the published rules.
 
 Editing the project later does not change what players see until you publish again. [Editing Workflows & Publishing](/guides/workflows/) covers the review, updates and emergency hotfixes in detail.
 

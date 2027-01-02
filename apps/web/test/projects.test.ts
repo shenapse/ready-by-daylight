@@ -50,6 +50,7 @@ const project = (overrides: Partial<ProjectDetail> = {}): ProjectDetail => ({
   share: null,
   published: null,
   events: [],
+  liveEvents: [],
   ...overrides,
 });
 

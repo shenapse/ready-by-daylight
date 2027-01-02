@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import {
   ArrowLeft,
   Bookmark,
+  BookOpen,
   Bot,
   CalendarClock,
   Copy,
@@ -29,10 +30,11 @@ import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '.
 import { HotfixSummary } from '../components/HotfixRulings';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
+import { OpenLivePage, ProjectLiveSummary, UnpublishedBadge } from '../components/ProjectLive';
 import { ProjectMembersPanel } from '../components/ProjectMembersPanel';
 import { ProjectMcpPanel } from '../components/ProjectMcpPanel';
 import { defaultPublishTarget, ProjectPublishPanel, publishBlocker } from '../components/ProjectPublishPanel';
-import { type LiveSettings, ProjectVisibilityPanel, ProjectVisibilitySummary, useLiveSettings } from '../components/ProjectVisibility';
+import { type LiveSettings, ProjectVisibilityPanel, useLiveSettings } from '../components/ProjectVisibility';
 import { PublicationReviewPanel } from '../components/PublicationReview';
 import { RulesetDiffView } from '../components/RulesetDiffView';
 import { TemporaryEventCard } from '../components/TemporaryEventCard';
@@ -59,7 +61,7 @@ import { useApp } from '../lib/context';
 import { loadProjectDraft, storeProjectDraft } from '../lib/draftStorage';
 import { formatDate, useErrorMessage } from '../lib/eligibility';
 import { clearProjectFormDrafts, loadSettingsDraft, settingsTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
-import { editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
+import { type EditBlocker, editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
 import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { usePageParams } from '../lib/usePageParams';
@@ -113,7 +115,6 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
   const [params, setParams] = usePageParams();
   const [firstTab] = useState<ProjectTab>(() => (new URLSearchParams(window.location.search).has('github') ? 'github' : 'files'));
   const setTab = (id: ProjectTab) => setParams({ tab: id });
-  const onReturn = useReturnClick();
   const [target, setTarget] = useState<PublishTarget | null>(null);
   useGitHubRedirectNotice();
   const userId = auth.user?.id ?? '';
@@ -178,70 +179,17 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
     project.isGuest ? GUEST_TABS.includes(id) : id !== 'events' || project.owner.kind === 'personal',
   );
   const tab = (tabs.find(({ id }) => id === params.tab) ?? tabs.find(({ id }) => id === firstTab))?.id ?? 'files';
-  const targets =
-    project.owner.kind === 'org'
-      ? [project.published ?? { hasUnpublishedChanges: true, onlyFilesChanged: false }]
-      : project.events.filter((event) => event.effectiveStatus === 'active');
-  const changed = targets.filter((target) => target.hasUnpublishedChanges);
 
   return (
     <div className="space-y-4">
-      <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
-        <Link to="/workspace" onClick={onReturn} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
-          <ArrowLeft className="h-3.5 w-3.5" />
-          {t('workspace.back')}
-        </Link>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1.5">
-            <h1 className="break-words text-lg font-bold text-slate-100">{project.name}</h1>
-            <p className="text-xs text-slate-400">
-              {project.owner.kind === 'org' ? project.owner.orgName : t(project.isGuest ? 'workspace.shared' : 'workspace.personal')} ·{' '}
-              <span className="font-mono">{project.slug}</span> · {t('workspace.revision', { revision: project.revision })}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              <Badge tone={project.management === 'github' ? 'info' : 'neutral'}>
-                {t(`workspace.management.${project.management}`)}
-              </Badge>
-              {publishBlocker(project) && <Badge tone="bad">{t('workspace.state.invalid')}</Badge>}
-              {changed.length > 0 && <UnpublishedBadge onlyFiles={changed.every((target) => target.onlyFilesChanged)} />}
-              {project.owner.kind === 'org' && (
-                <Badge tone={project.published ? 'good' : 'neutral'}>
-                  {project.published ? project.published.version.versionTag : t('workspace.unpublished')}
-                </Badge>
-              )}
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {project.good && (
-              <Link to="/workspace/$projectId/preview" params={{ projectId: project.id }} search={{}} className={buttonClass('info')}>
-                <Eye className="h-3.5 w-3.5" />
-                {t('workspace.preview')}
-              </Link>
-            )}
-            {project.good && !blocker && (
-              <Link to="/workspace/$projectId/preview" params={{ projectId: project.id }} search={{ edit: 1 }} className={buttonClass('primary')}>
-                <FilePenLine className="h-3.5 w-3.5" />
-                {t('studio.edit.open')}
-              </Link>
-            )}
-            <Button icon={RefreshCw} onClick={() => void load()}>
-              {t('common.refresh')}
-            </Button>
-          </div>
-        </div>
-        <ProjectVisibilitySummary project={project} live={live} />
-        {/* The badge above says that GitHub manages the files. */}
-        {blocker && blocker !== 'github' && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
-        {unsaved && project.good && (
-          <Notice tone="warning" title={t('workspace.keptDraft')}>
-            <p>{t('workspace.keptDraftNote', { count: unsaved.draft.steps.length })}</p>
-            <Link to="/workspace/$projectId/preview" params={{ projectId: project.id }} search={blocker ? {} : { edit: 1 }} className={buttonClass('info')}>
-              <FilePenLine className="h-3.5 w-3.5" />
-              {t(blocker ? 'workspace.preview' : 'studio.edit.resume')}
-            </Link>
-          </Notice>
-        )}
-      </section>
+      <ProjectHeader
+        project={project}
+        live={live}
+        blocker={blocker}
+        unsavedEdits={unsaved?.draft.steps.length ?? 0}
+        onPublishTab={() => setTab('publish')}
+        onRefresh={() => void load()}
+      />
 
       {inactive && project.inactivity && (
         <Notice tone="warning" title={t('workspace.inactive.title')}>
@@ -300,14 +248,17 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
 
       {tab === 'files' && <FilesTab {...props} />}
       {tab === 'publish' && (
-        <ProjectPublishPanel
-          project={project}
-          canPublish={canAuthor}
-          target={target ?? defaultPublishTarget(project)}
-          onTarget={setTarget}
-          onProject={update}
-          onReload={load}
-        />
+        <>
+          <SharePanel project={project} canAuthor={canAuthor} onReload={load} />
+          <ProjectPublishPanel
+            project={project}
+            canPublish={canAuthor}
+            target={target ?? defaultPublishTarget(project)}
+            onTarget={setTarget}
+            onProject={update}
+            onReload={load}
+          />
+        </>
       )}
       {tab === 'events' && (
         <EventsTab
@@ -325,6 +276,100 @@ function ProjectView({ projectId }: { projectId: string }): React.JSX.Element {
       {tab === 'members' && <ProjectMembersPanel project={project} canAuthor={canAuthor} />}
       {tab === 'settings' && <SettingsTab {...props} live={live} />}
     </div>
+  );
+}
+
+/** What the project is, what players can open now, and the ways into the rules. */
+export function ProjectHeader({
+  project,
+  live,
+  blocker,
+  unsavedEdits,
+  onPublishTab,
+  onRefresh,
+}: {
+  project: ProjectDetail;
+  live: Pick<LiveSettings, 'ruleset' | 'failed'>;
+  /** Why the person cannot edit the rules here, if so. */
+  blocker: EditBlocker | null;
+  /** Edits that only this browser has. */
+  unsavedEdits: number;
+  onPublishTab: () => void;
+  onRefresh: () => void;
+}): React.JSX.Element {
+  const { t, locale } = useI18n();
+  const onReturn = useReturnClick();
+  const { published, share } = project;
+  // Each event says so itself, below.
+  const isChanged = project.owner.kind === 'org' && (published?.hasUnpublishedChanges ?? true);
+  const preview = { to: '/workspace/$projectId/preview', params: { projectId: project.id } } as const;
+  return (
+    <section className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-4 sm:p-5">
+      <Link to="/workspace" onClick={onReturn} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200">
+        <ArrowLeft className="h-3.5 w-3.5" />
+        {t('workspace.back')}
+      </Link>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1.5">
+          <h1 className="break-words text-lg font-bold text-slate-100">{project.name}</h1>
+          <p className="text-xs text-slate-400">
+            {project.owner.kind === 'org' ? project.owner.orgName : t(project.isGuest ? 'workspace.shared' : 'workspace.personal')} ·{' '}
+            <span className="font-mono">{project.slug}</span> · {t('workspace.revision', { revision: project.revision })}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <Badge tone={project.management === 'github' ? 'info' : 'neutral'}>{t(`workspace.management.${project.management}`)}</Badge>
+            {publishBlocker(project) && <Badge tone="bad">{t('workspace.state.invalid')}</Badge>}
+            {isChanged && <UnpublishedBadge onlyFiles={published?.onlyFilesChanged ?? false} />}
+            {project.owner.kind === 'org' && (
+              <Badge tone={published ? 'good' : 'neutral'}>{published ? published.version.versionTag : t('workspace.unpublished')}</Badge>
+            )}
+            {/* Invited editors have no Publish tab, where the link is managed. */}
+            {share && !project.isGuest && (
+              <button
+                type="button"
+                onClick={onPublishTab}
+                className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-950/40 px-2 py-0.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/50"
+              >
+                <Link2 className="h-3 w-3" aria-hidden="true" />
+                {t('workspace.share.badge', {
+                  date: new Date(share.expiresAt).toLocaleDateString(locale, { month: 'numeric', day: 'numeric' }),
+                })}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {project.good && (
+            <>
+              <Link {...preview} search={blocker ? {} : { edit: 1 }} className={buttonClass('primary')}>
+                {blocker ? <BookOpen className="h-3.5 w-3.5" /> : <FilePenLine className="h-3.5 w-3.5" />}
+                {t(blocker ? 'workspace.viewRules' : 'workspace.editRules')}
+              </Link>
+              {/* Only Edit Mode shows the edits that are not saved yet. */}
+              <Link {...preview} search={{ ...(unsavedEdits > 0 && !blocker && { edit: 1 }), mode: 'player' }} className={buttonClass('info')}>
+                <Eye className="h-3.5 w-3.5" />
+                {t('studio.mode.player')}
+              </Link>
+            </>
+          )}
+          <Button icon={RefreshCw} onClick={onRefresh}>
+            {t('common.refresh')}
+          </Button>
+        </div>
+      </div>
+      <ProjectLiveSummary project={project} live={live} onPublishTab={onPublishTab} />
+      {/* The badge above says that GitHub manages the files. */}
+      {blocker && blocker !== 'github' && <p className="text-xs text-slate-400">{t(`studio.edit.blocked.${blocker}`)}</p>}
+      {unsavedEdits > 0 && project.good && (
+        <Notice tone="warning" title={t('workspace.keptDraft')}>
+          <p>{t('workspace.keptDraftNote', { count: unsavedEdits })}</p>
+          <Link {...preview} search={blocker ? {} : { edit: 1 }} className={buttonClass('info')}>
+            {blocker ? <BookOpen className="h-3.5 w-3.5" /> : <FilePenLine className="h-3.5 w-3.5" />}
+            {t(blocker ? 'workspace.viewRules' : 'studio.edit.resume')}
+          </Link>
+        </Notice>
+      )}
+    </section>
   );
 }
 
@@ -426,8 +471,8 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                       search={{ snapshot: name }}
                       className={buttonClass()}
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                      {t('workspace.preview')}
+                      <BookOpen className="h-3.5 w-3.5" />
+                      {t('workspace.viewVersion')}
                     </Link>
                   )}
                   <a href={projectExportUrl(project.id, name)} download className={buttonClass()}>
@@ -477,17 +522,7 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                 )}
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {project.owner.kind === 'org' && (
-                  <Link
-                    to="/rules/$orgSlug/$rulesetSlug"
-                    params={{ orgSlug: project.owner.orgSlug, rulesetSlug: project.slug }}
-                    search={{}}
-                    className={buttonClass()}
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    {t('events.manager.open')}
-                  </Link>
-                )}
+                {project.owner.kind === 'org' && <OpenLivePage orgSlug={project.owner.orgSlug} rulesetSlug={project.slug} />}
                 {project.management === 'rbd' && (
                   <Button icon={RotateCcw} disabled={busy !== null || !writable} onClick={() => restore('published')}>
                     {t('workspace.restore')}
@@ -533,8 +568,6 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
           </div>
         )}
       </Panel>
-
-      {!project.isGuest && <SharePanel project={project} canAuthor={canAuthor} onReload={onReload} />}
     </div>
   );
 }
@@ -898,15 +931,5 @@ function SettingsTab({ project, canAuthor, onProject, live }: PanelProps & { liv
         </Button>
       </Panel>
     </div>
-  );
-}
-
-/** `onlyFiles`: the files differ from the published ones, but publishing them would change nothing. */
-function UnpublishedBadge({ onlyFiles }: { onlyFiles: boolean }): React.JSX.Element {
-  const { t } = useI18n();
-  return (
-    <Badge tone={onlyFiles ? 'neutral' : 'warning'}>
-      {t(onlyFiles ? 'workspace.onlyFilesChanged' : 'workspace.unpublishedChanges')}
-    </Badge>
   );
 }
