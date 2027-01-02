@@ -86,7 +86,8 @@ function keepFocusInside(e: KeyboardEvent, panel: HTMLElement): void {
       'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary',
     ),
     // What a closed `details` holds cannot take the focus, so it is neither the first nor the last stop.
-  ].filter((element) => element.checkVisibility?.() ?? true);
+    // Neither is what only a pointer is to reach.
+  ].filter((element) => element.tabIndex >= 0 && (element.checkVisibility?.() ?? true));
   const first = focusable[0];
   const last = focusable.at(-1);
   const current = document.activeElement;

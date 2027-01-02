@@ -24,6 +24,7 @@ import {
   setSlot,
   unequipSlot,
 } from '../lib/loadout';
+import type { BuildRequirements } from '../lib/requiredMarkers';
 import { getSlotLabel, LoadoutTray } from './LoadoutTray';
 import type { SlotPickerConfig, TeammateSelection } from './SlotPickerModal';
 
@@ -38,6 +39,8 @@ export interface UseSlotPickerOptions {
   opponentRequired?: boolean;
   /** Set to show the groups of each killer in the killer picker. */
   ruleset?: AnyRuleset | null;
+  /** What the rules require of the build, for the list only: no slot is meant for a particular entity. */
+  requirements?: BuildRequirements | null;
 }
 
 /** Fills the slots of a build with `SlotPickerModal`: which slot is open, and what it offers. */
@@ -49,6 +52,7 @@ export function useSlotPicker({
   gameLocale,
   opponentRequired = false,
   ruleset = null,
+  requirements = null,
 }: UseSlotPickerOptions) {
   const { t } = useI18n();
   const catalog = getCatalog();
@@ -135,8 +139,10 @@ export function useSlotPicker({
     const itemSlot: BuildSlotRef = { ...getPlayerRef(activeSlot), slotType: 'item' };
     const itemSlug = getSlotSlug(build, itemSlot);
     const addons = getAddonAvailability(build, activeSlot);
+    const { ruleCategory } = base;
     return {
       ...base,
+      required: ruleCategory && ruleCategory !== 'killers' ? requirements?.[ruleCategory] : undefined,
       subtitle: content ? `${base.subtitle}: ${content.name}` : base.subtitle,
       killerSlug: getRuleKillerSlug(build),
       itemType: itemSlug ? catalog.items[itemSlug]?.itemType : undefined,
@@ -178,7 +184,7 @@ export function useSlotPicker({
         },
       }),
     };
-  }, [activeSlot, lastPick, build, onBuild, onUndo, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired, ruleset]);
+  }, [activeSlot, lastPick, build, onBuild, onUndo, catalog.items, gameLocale, playerHeading, t, violations, opponentRequired, ruleset, requirements]);
 
   return { config, activeSlot, setActiveSlot, close };
 }

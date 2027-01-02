@@ -90,12 +90,12 @@ export function GroupRules({ rules, ruleset, gameLocale }: GroupRulesProps): Rea
     <>
       {required.length > 0 && (
         <div className="space-y-1.5">
-          <p className="font-semibold text-sky-300">{t('explorer.constraints.required')}</p>
+          <p className="font-semibold text-slate-100">{t('explorer.constraints.required')}</p>
           <div className="flex flex-wrap items-center gap-2">
             {required.map((req) => (
               <span key={req.slugs.join('|')} className="inline-flex flex-wrap items-center gap-1.5">
                 {req.slugs.length > 1 && (
-                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-semibold text-sky-200">{t('review.anyOf')}</span>
+                  <span className="rounded bg-teal-300/15 px-1.5 py-0.5 text-xs font-semibold text-teal-200">{t('review.anyOf')}</span>
                 )}
                 {req.slugs.map((slug, idx) => (
                   <React.Fragment key={slug}>

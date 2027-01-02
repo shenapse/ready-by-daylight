@@ -485,9 +485,12 @@ export function resolveEffectiveScope(
  * when no killer is set. Mirrors the validator, so a team size past this is what flags a violation.
  */
 export function effectiveMaxSurvivors(ruleset: AnyRuleset | null | undefined, killerSlug?: string | null): number {
-  const scope = resolveEffectiveScope(ruleset, killerSlug);
-  return Math.min(MAX_SURVIVORS, scope?.teamConstraints.maxSurvivors ?? MAX_SURVIVORS);
+  return scopeMaxSurvivors(resolveEffectiveScope(ruleset, killerSlug));
 }
+
+/** The same for one effective scope, such as that of a group. */
+export const scopeMaxSurvivors = (scope: Pick<EffectiveScope, 'teamConstraints'> | null | undefined): number =>
+  Math.min(MAX_SURVIVORS, scope?.teamConstraints.maxSurvivors ?? MAX_SURVIVORS);
 
 export function getEntityRuleStatus(
   ruleset: AnyRuleset | null | undefined,
@@ -511,6 +514,15 @@ export function getEntityRuleStatus(
     const { verdict: status, reason } = ruling;
     return { status, provenance: { status, layer: 'hotfix', file: 'hotfix', ...(reason && { reason }) } };
   }
+  return getScopeRuleStatus(scope, category, slug);
+}
+
+/** The same within one effective scope. */
+export function getScopeRuleStatus(
+  scope: EffectiveScope,
+  category: RuleCategory,
+  slug: string,
+): { status: RuleStatus; provenance?: RuleProvenance } {
   const effective: EffectiveRules | undefined = scope.rules[category];
   if (!effective) return { status: 'allowed' };
 

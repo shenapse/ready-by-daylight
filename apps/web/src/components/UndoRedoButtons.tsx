@@ -1,6 +1,7 @@
 import React from 'react';
 import { Redo2, Undo2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { isMac } from '../lib/platform';
 import { IconButton } from './IconButton';
 
 export interface UndoRedoButtonsProps {
@@ -8,8 +9,6 @@ export interface UndoRedoButtonsProps {
   onUndo: (() => void) | null;
   onRedo: (() => void) | null;
 }
-
-const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function UndoRedoButtons({ onUndo, onRedo }: UndoRedoButtonsProps): React.JSX.Element {
   const { t } = useI18n();

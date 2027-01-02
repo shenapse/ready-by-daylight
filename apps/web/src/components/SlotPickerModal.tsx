@@ -16,6 +16,8 @@ import { groupByItemType, ITEM_TYPE_ICON_SLUGS, sortPickerItems } from '../lib/e
 import { useEntityView } from '../lib/entityView';
 import { isImeKey, isPlainEnter, isTouchDevice, useCoveredArea } from '../lib/onScreenKeyboard';
 import { endsRevert, isArrowKey, isRevertKey, moveInGrid } from '../lib/pickerKeyboard';
+import { loadShortcutRail, saveShortcutRail, shortcutKeys } from '../lib/pickerShortcuts';
+import { type CategoryRequirements, requiredLegend, splitRequired } from '../lib/requiredMarkers';
 import { useDialog } from '../lib/useDialog';
 import { ColorBadge, type ColorBadgeProps } from './ColorBadge';
 import { DisplaySizeSlider } from './DisplaySizeSlider';
@@ -23,6 +25,8 @@ import { EntityIcon } from './EntityIcon';
 import { EntityViewSwitch } from './EntityViewSwitch';
 import { FormerNames } from './FormerNames';
 import { IconButton } from './IconButton';
+import { Keys, ShortcutPopover, ShortcutRail, ShortcutSheet, ShortcutWatermark } from './PickerShortcuts';
+import { RequiredCapsule, RequiredConflict, RequiredPill, RequiredTab, TIER_STYLE } from './RequiredTab';
 
 /** Moving a finger further than this over the list is scrolling, not a tap. */
 const SCROLL_TOLERANCE_PX = 10;
@@ -75,6 +79,8 @@ export interface SlotPickerConfig {
   fillsLastSlot?: boolean;
   /** Every entity of this category that the player has. Defaults to `selectedSlug`. */
   equippedSlugs?: ReadonlySet<string>;
+  /** What the rules require of this kind of slot, listed at the top. */
+  required?: CategoryRequirements;
   /** Set for team builds only. */
   getTeammates?: (slug: string) => TeammateSelection | undefined;
   /** Shown instead of the list when nothing can be chosen yet. */
@@ -88,11 +94,17 @@ export interface SlotPickerModalProps {
   hideBanned: boolean;
   onToggleHideBanned: (next: boolean) => void;
   onClose: () => void;
+  /** The page empties the active slot on Delete, which the picker then mentions: see `useEditKeys`. */
+  canClearSlot?: boolean;
+  /** The same for Undo and Redo. */
+  hasHistory?: boolean;
 }
 
 export function SlotPickerModal({
   config,
   onClose,
+  canClearSlot = false,
+  hasHistory = false,
   ...listProps
 }: SlotPickerModalProps): React.JSX.Element | null {
   const { t } = useI18n();
@@ -103,9 +115,12 @@ export function SlotPickerModal({
   const [isCompact, setIsCompact] = useState(false);
 
   const trayRef = useRef<HTMLDivElement | null>(null);
-  /** The last input was a key: only then the keys are explained. */
+  /** The last input was a key: then the keys stand out. */
   const [isUsingKeys, setIsUsingKeys] = useState(false);
   const [isTrayFocused, setIsTrayFocused] = useState(false);
+
+  const [canRevert, setCanRevert] = useState(false);
+  const [isRailOpen, setIsRailOpen] = useState(loadShortcutRail);
 
   const isOpen = config !== null;
   if (!isOpen && (isUsingKeys || isTrayFocused)) {
@@ -125,6 +140,9 @@ export function SlotPickerModal({
   if (!config) return null;
 
   const staysOpen = config.tray !== undefined;
+  const hasKeyboard = !isCompact && typeof window !== 'undefined' && !isTouchDevice();
+  const capabilities = { hasTray: staysOpen, canClearSlot, hasHistory };
+  const shortcutSheet = <ShortcutSheet capabilities={capabilities} canRevert={canRevert} isTrayFocused={isTrayFocused} />;
   const choose = (slug: string | null) => {
     config.onSelect(slug);
     if (!staysOpen) onClose();
@@ -190,7 +208,7 @@ export function SlotPickerModal({
           tabIndex={-1}
           style={{ '--picker-scale': scale / 100 } as React.CSSProperties}
           // A fixed height, so that searching and resizing the options don't move the window.
-          className={`picker-panel flex h-full max-h-full w-full flex-col overflow-hidden border-slate-700/80 bg-[#0f1420] pt-[env(safe-area-inset-top)] shadow-2xl shadow-black/80 outline-none md:rounded-2xl md:border short:h-full short:rounded-none ${
+          className={`picker-panel relative h-full max-h-full w-full outline-none short:h-full ${
             staysOpen ? 'md:h-[88dvh]' : 'md:h-[85dvh]'
           }`}
           onClick={(e) => e.stopPropagation()}
@@ -199,83 +217,100 @@ export function SlotPickerModal({
           }}
           onPointerDownCapture={() => setIsUsingKeys(false)}
         >
-          {isCompact ? (
-            <p aria-live="polite" className="sr-only">
-              {config.subtitle}
-            </p>
-          ) : (
-            <>
-              <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-2 sm:px-5 sm:py-3">
-                <div className="min-w-0">
-                  <h2 className="wrap-anywhere text-sm font-bold tracking-tight text-slate-100 sm:text-base">
-                    {config.title}
-                  </h2>
-                  {config.subtitle && (
-                    <p aria-live="polite" className="text-xs text-slate-300">
-                      {config.subtitle}
-                    </p>
-                  )}
+          <div className="flex h-full flex-col overflow-hidden border-slate-700/80 bg-[#0f1420] pt-[env(safe-area-inset-top)] shadow-2xl shadow-black/80 md:rounded-2xl md:border short:rounded-none">
+            {isCompact ? (
+              <p aria-live="polite" className="sr-only">
+                {config.subtitle}
+              </p>
+            ) : (
+              <>
+                <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-2 sm:px-5 sm:py-3">
+                  <div className="min-w-0">
+                    <h2 className="wrap-anywhere text-sm font-bold tracking-tight text-slate-100 sm:text-base">
+                      {config.title}
+                    </h2>
+                    {config.subtitle && (
+                      <p aria-live="polite" className="text-xs text-slate-300">
+                        {config.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!staysOpen && config.allowClear !== false && config.selectedSlug && (
+                      <button
+                        type="button"
+                        onClick={() => choose(null)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:text-rose-200"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {config.clearLabel ?? t('crafter.picker.clearSlot')}
+                      </button>
+                    )}
+                    {closeButton}
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {!staysOpen && config.allowClear !== false && config.selectedSlug && (
-                    <button
-                      type="button"
-                      onClick={() => choose(null)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:text-rose-200"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      {config.clearLabel ?? t('crafter.picker.clearSlot')}
-                    </button>
-                  )}
-                  {closeButton}
-                </div>
-              </div>
 
-              {config.tray && (
-                <div
-                  ref={trayRef}
-                  onKeyDown={onTrayKeyDown}
-                  onFocus={() => setIsTrayFocused(true)}
-                  onBlur={() => setIsTrayFocused(false)}
-                  className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5"
-                >
-                  {config.tray(false)}
-                </div>
-              )}
-              {config.extra && <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.extra}</div>}
-            </>
+                {config.tray && (
+                  <div
+                    ref={trayRef}
+                    onKeyDown={onTrayKeyDown}
+                    onFocus={() => setIsTrayFocused(true)}
+                    onBlur={() => setIsTrayFocused(false)}
+                    className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5"
+                  >
+                    {config.tray(false)}
+                  </div>
+                )}
+                {config.extra && <div className="shrink-0 px-3 pb-2.5 pt-0.5 sm:px-5">{config.extra}</div>}
+              </>
+            )}
+
+            {/* The key starts another category with an empty search, scrolled to the top. */}
+            <PickerList
+              key={config.category}
+              {...listProps}
+              config={config}
+              onChoose={choose}
+              isCompact={isCompact}
+              onChangeCompact={setIsCompact}
+              isKeyboardOpen={covered.isKeyboardOpen}
+              closeButton={closeButton}
+              isUsingKeys={isUsingKeys}
+              isTrayFocused={isTrayFocused}
+              onChangeCanRevert={setCanRevert}
+              shortcutSheet={hasKeyboard ? shortcutSheet : null}
+              shortcutWatermark={hasKeyboard ? <ShortcutSheet variant="watermark" capabilities={capabilities} /> : null}
+              isRailOpen={isRailOpen}
+              onFocusTray={() => {
+                const slot = trayRef.current?.querySelector<HTMLElement>('[data-tray-slot][aria-current]');
+                slot?.focus();
+                return !!slot;
+              }}
+              scale={scale}
+              onChangeScale={(next) => {
+                setScale(next);
+                saveDisplayScale('picker', next);
+              }}
+            />
+          </div>
+          {hasKeyboard && (
+            <ShortcutRail
+              isOpen={isRailOpen}
+              onToggle={() => {
+                setIsRailOpen(!isRailOpen);
+                saveShortcutRail(!isRailOpen);
+              }}
+            >
+              {shortcutSheet}
+            </ShortcutRail>
           )}
-
-          {/* The key starts another category with an empty search, scrolled to the top. */}
-          <PickerList
-            key={config.category}
-            {...listProps}
-            config={config}
-            onChoose={choose}
-            isCompact={isCompact}
-            onChangeCompact={setIsCompact}
-            isKeyboardOpen={covered.isKeyboardOpen}
-            closeButton={closeButton}
-            isUsingKeys={isUsingKeys}
-            isTrayFocused={isTrayFocused}
-            onFocusTray={() => {
-              const slot = trayRef.current?.querySelector<HTMLElement>('[data-tray-slot][aria-current]');
-              slot?.focus();
-              return !!slot;
-            }}
-            scale={scale}
-            onChangeScale={(next) => {
-              setScale(next);
-              saveDisplayScale('picker', next);
-            }}
-          />
         </div>
       </div>
     </div>
   );
 }
 
-interface PickerListProps extends Omit<SlotPickerModalProps, 'config' | 'onClose'> {
+interface PickerListProps extends Omit<SlotPickerModalProps, 'config' | 'onClose' | 'canClearSlot' | 'hasHistory'> {
   config: SlotPickerConfig;
   onChoose: (slug: string) => void;
   isCompact: boolean;
@@ -285,6 +320,13 @@ interface PickerListProps extends Omit<SlotPickerModalProps, 'config' | 'onClose
   closeButton: React.ReactNode;
   isUsingKeys: boolean;
   isTrayFocused: boolean;
+  onChangeCanRevert: (canRevert: boolean) => void;
+  /** Every key that works here, or null without a keyboard to speak of. */
+  shortcutSheet: React.ReactNode;
+  /** The same for the room below the results of a search. */
+  shortcutWatermark: React.ReactNode;
+  /** Whether the sheet stands beside the window, if there is room. */
+  isRailOpen: boolean;
   /** Moves the focus to the active slot. False without slots to go to. */
   onFocusTray: () => boolean;
   scale: number;
@@ -304,6 +346,10 @@ function PickerList({
   closeButton,
   isUsingKeys,
   isTrayFocused,
+  onChangeCanRevert,
+  shortcutSheet,
+  shortcutWatermark,
+  isRailOpen,
   onFocusTray,
   scale,
   onChangeScale,
@@ -314,6 +360,7 @@ function PickerList({
   const [view, setView] = useEntityView('crafter');
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const search = useTouchSearch({ searchRef, listRef, isCompact, onChangeCompact, isKeyboardOpen });
 
   /** The search that a pick has cleared, to pick more from the same results. */
@@ -331,6 +378,11 @@ function PickerList({
   /** What has just been equipped by key, and the search it was found with. Backspace goes back to before it. */
   const [keyPick, setKeyPick] = useState<{ name: string; query: string } | null>(null);
   const revertible = config.onRevertPick ? keyPick : null;
+  const canRevert = revertible !== null;
+  useEffect(() => {
+    onChangeCanRevert(canRevert);
+    return () => onChangeCanRevert(false);
+  }, [canRevert, onChangeCanRevert]);
   /** The restored search is selected, so the Backspace that restored it would delete it when held down. */
   const isHoldingRevert = useRef(false);
   const selectsSearch = useRef(false);
@@ -405,6 +457,7 @@ function PickerList({
     allowedSlugs,
     blocked,
     getTeammates,
+    required,
   } = config;
 
   // Killers always keep their names.
@@ -446,16 +499,14 @@ function PickerList({
     ? items.filter((item) => item.status === 'allowed' || keptSlugs.has(item.slug))
     : items;
 
-  const groupedByItemType = useMemo(
-    () =>
-      category === 'item' || (category === 'item_addon' && !itemType)
-        ? groupByItemType(shownItems, (item) => item.itemType)
-        : null,
-    [category, itemType, shownItems],
-  );
+  // What is required stays at the top, also once it is equipped. A search ranks by how well things match.
+  const { pinned, rest } = splitRequired(shownItems, query.trim() ? undefined : required?.groups);
+
+  const groupedByItemType =
+    category === 'item' || (category === 'item_addon' && !itemType) ? groupByItemType(rest, (item) => item.itemType) : null;
 
   // As listed, which the groups may order differently from the results.
-  const orderedItems = groupedByItemType?.flatMap((group) => group.items) ?? shownItems;
+  const orderedItems = [...pinned.flatMap((requirement) => requirement.items), ...(groupedByItemType?.flatMap((group) => group.items) ?? rest)];
   const highlighted = blocked
     ? undefined
     : (orderedItems.find((item) => item.slug === cursor) ??
@@ -550,15 +601,17 @@ function PickerList({
     onChoose(slug);
   };
 
-  const renderOption = (item: (typeof shownItems)[number]) => {
+  const renderOption = (item: (typeof shownItems)[number], inCapsule = false) => {
     const isOwn = ownSlugs.has(item.slug);
     const isRestricted = item.status !== 'allowed';
     const teammates = getTeammates?.(item.slug);
+    const marker = required?.markers.get(item.slug);
+    const tierBorder = marker && !inCapsule && !iconsOnly ? TIER_STYLE[marker.tier].border : undefined;
     const badges = config.getBadges?.(item.slug) ?? [];
     const box = `rounded-xl border outline-offset-4 transition-colors ${
       isRestricted
         ? 'border-rose-900/70 bg-rose-950/25 hover:border-rose-500/60'
-        : `border-slate-700/80 ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
+        : `${tierBorder ?? 'border-slate-700/80'} ${isOwn ? 'bg-sky-950/50' : 'bg-[#111623]'} hover:bg-[#1a2236]`
     } ${isRestricted && !isOwn && !teammates ? 'opacity-75 hover:opacity-100' : ''} ${
       isOwn ? 'picker-equipped' : ''
     } ${teammates ? 'picker-teammate' : ''} ${item.slug === highlighted?.slug ? 'picker-cursor' : ''}`;
@@ -587,6 +640,7 @@ function PickerList({
         )}
 
         <div className="picker-badge mt-1 flex flex-wrap items-center gap-1">
+          {marker && (!inCapsule || iconsOnly) && <RequiredPill marker={marker} />}
           {isOwn && (
             <span className="inline-flex items-center gap-0.5 rounded bg-sky-400 px-1.5 font-bold text-slate-950">
               <Check className="h-[1em] w-[1em]" strokeWidth={3} />
@@ -632,6 +686,7 @@ function PickerList({
             </span>
           )}
         </div>
+        {marker?.conflict && <RequiredConflict className="mt-1" />}
       </>
     );
     if (iconsOnly) {
@@ -645,6 +700,7 @@ function PickerList({
           className={`picker-option-compact ${box}`}
         >
           {icon}
+          {marker && !inCapsule && <RequiredTab marker={marker} />}
           {isRestricted && (
             <span
               aria-hidden="true"
@@ -672,6 +728,47 @@ function PickerList({
       </button>
     );
   };
+
+  const optionsClass = iconsOnly ? 'icon-row gap-2.5' : 'picker-grid';
+  const renderOptions = (options: typeof shownItems) => (
+    <div className={optionsClass}>{options.map((item) => renderOption(item))}</div>
+  );
+  const renderPinned = () => (
+    <div data-pinned="" className={iconsOnly ? 'flex flex-wrap items-end gap-2.5' : 'picker-grid'}>
+      {pinned.map(({ group, items: own, listedAbove }) =>
+        group.slugs.length === 1 ? (
+          renderOption(own[0]!)
+        ) : (
+          <RequiredCapsule
+            key={group.id}
+            marker={group.marker}
+            candidates={own.length + listedAbove.length}
+            shown={own.length}
+            scale="picker"
+            iconsOnly={iconsOnly}
+            header={
+              listedAbove.length > 0 && (
+                <span className="text-slate-300">
+                  + {listedAbove.map(({ displayName }) => displayName).join(t('common.listSeparator'))}
+                </span>
+              )
+            }
+          >
+            {own.map((item) => renderOption(item, true))}
+          </RequiredCapsule>
+        ),
+      )}
+    </div>
+  );
+
+  /** What Enter and Backspace do right now. */
+  const enterHint = blocked
+    ? blocked.actionLabel
+    : highlighted &&
+      t(config.tray && ownSlugs.has(highlighted.slug) ? 'crafter.picker.unequip' : 'crafter.picker.keys.pick', {
+        name: highlighted.displayName,
+      });
+  const revertHint = revertible && t('crafter.picker.keys.revert', { name: revertible.name });
 
   return (
     <>
@@ -751,160 +848,186 @@ function PickerList({
       </div>
 
       {/* Scrollable grid */}
-      <div
-        ref={listRef}
-        onMouseDown={search.keepFocus}
-        {...search.listProps}
-        onKeyDown={onListKeys}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2.5 sm:px-5"
-      >
-        {blocked ? (
-          <div className="flex flex-col items-center gap-4 py-12 text-center text-sm text-slate-300">
-            <p className="max-w-md">{blocked.message}</p>
-            <button
-              type="button"
-              onClick={blocked.onAction}
-              className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 font-semibold text-slate-100 transition hover:border-slate-400"
-            >
-              {blocked.actionLabel}
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
-              <span aria-live="polite">
-                {t('crafter.picker.optionCount', { count: shownItems.length })}
-              </span>
-              {clearedSearch && (
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={listRef}
+          onMouseDown={search.keepFocus}
+          {...search.listProps}
+          onKeyDown={onListKeys}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2.5 sm:px-5"
+        >
+          <div ref={contentRef}>
+            {blocked ? (
+              <div className="flex flex-col items-center gap-4 py-12 text-center text-sm text-slate-300">
+                <p className="max-w-md">{blocked.message}</p>
                 <button
                   type="button"
-                  onClick={() => {
-                    nextScrollTop.current = clearedSearch.scrollTop;
-                    setQuery(clearedSearch.query);
-                    setClearedSearch(null);
-                  }}
-                  className="inline-flex min-h-9 min-w-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 text-left font-medium text-slate-200"
+                  onClick={blocked.onAction}
+                  className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 font-semibold text-slate-100 transition hover:border-slate-400"
                 >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="wrap-anywhere">
-                    {t('crafter.picker.searchAgain', { query: clearedSearch.query.trim() })}
-                  </span>
+                  {blocked.actionLabel}
                 </button>
-              )}
-              {!isCompact && config.tray && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3.5 w-3.5 rounded border-[3px] border-sky-400" />
-                  {t('crafter.picker.legendEquipped')}
-                </span>
-              )}
-              {!isCompact && getTeammates && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3.5 w-3.5 rounded border-2 border-dashed border-fuchsia-400" />
-                  {t('crafter.picker.legendTeammate')}
-                </span>
-              )}
-            </div>
-            {shownItems.length === 0 ? (
-              <div
-                className={`flex flex-col items-center gap-3 text-center text-sm text-slate-400 ${isCompact ? 'py-4' : 'py-12'}`}
-              >
-                <p>
-                  {items.length > 0
-                    ? t('crafter.picker.allHidden', { count: items.length })
-                    : t('crafter.picker.noResults')}
-                </p>
-                {items.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onToggleHideBanned(false)}
-                    className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 font-semibold text-slate-100 transition hover:border-slate-400"
-                  >
-                    {t('crafter.picker.showHidden')}
-                  </button>
-                )}
-              </div>
-            ) : groupedByItemType ? (
-              <div className="space-y-4">
-                {groupedByItemType.map((group) => {
-                  const iconSlug = ITEM_TYPE_ICON_SLUGS[group.itemType];
-                  const iconItem = catalog.items[iconSlug];
-                  const label = t(`explorer.itemType.${group.itemType}`);
-                  return (
-                    <section key={group.itemType}>
-                      <h3 className="mb-1.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
-                        <EntityIcon
-                          category="item"
-                          slug={iconSlug}
-                          rarity={iconItem?.rarity}
-                          itemType={group.itemType}
-                          label={label}
-                          alt=""
-                          className="h-7 w-7 shrink-0"
-                        />
-                        <span>
-                          {label} ({group.items.length})
-                        </span>
-                      </h3>
-                      <div className={iconsOnly ? 'icon-row gap-2.5' : 'picker-grid'}>
-                        {group.items.map(renderOption)}
-                      </div>
-                    </section>
-                  );
-                })}
               </div>
             ) : (
-              <div className={iconsOnly ? 'icon-row gap-2.5' : 'picker-grid'}>
-                {shownItems.map(renderOption)}
-              </div>
+              <>
+                <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                  <span aria-live="polite">
+                    {t('crafter.picker.optionCount', { count: shownItems.length })}
+                  </span>
+                  {clearedSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        nextScrollTop.current = clearedSearch.scrollTop;
+                        setQuery(clearedSearch.query);
+                        setClearedSearch(null);
+                      }}
+                      className="inline-flex min-h-9 min-w-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 text-left font-medium text-slate-200"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="wrap-anywhere">
+                        {t('crafter.picker.searchAgain', { query: clearedSearch.query.trim() })}
+                      </span>
+                    </button>
+                  )}
+                  {!isCompact && config.tray && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3.5 w-3.5 rounded border-[3px] border-sky-400" />
+                      {t('crafter.picker.legendEquipped')}
+                    </span>
+                  )}
+                  {!isCompact && getTeammates && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3.5 w-3.5 rounded border-2 border-dashed border-fuchsia-400" />
+                      {t('crafter.picker.legendTeammate')}
+                    </span>
+                  )}
+                  {!isCompact &&
+                    required &&
+                    requiredLegend(t, required.groups).map(({ tier, label }) => (
+                      <span key={tier} data-legend={tier} className="inline-flex items-center gap-1.5">
+                        <span className={`h-3.5 w-3.5 rounded ${TIER_STYLE[tier].fill}`} />
+                        {label}
+                      </span>
+                    ))}
+                </div>
+                {shownItems.length === 0 ? (
+                  <div
+                    className={`flex flex-col items-center gap-3 text-center text-sm text-slate-400 ${isCompact ? 'py-4' : 'py-12'}`}
+                  >
+                    <p>
+                      {items.length > 0
+                        ? t('crafter.picker.allHidden', { count: items.length })
+                        : t('crafter.picker.noResults')}
+                    </p>
+                    {items.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleHideBanned(false)}
+                        className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 font-semibold text-slate-100 transition hover:border-slate-400"
+                      >
+                        {t('crafter.picker.showHidden')}
+                      </button>
+                    )}
+                  </div>
+                ) : groupedByItemType ? (
+                  <div className="space-y-4">
+                    {pinned.length > 0 && (
+                      <section>
+                        <h3 className="mb-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
+                          {t('explorer.constraints.requiredBadge')} ({orderedItems.length - rest.length})
+                        </h3>
+                        {renderPinned()}
+                      </section>
+                    )}
+                    {groupedByItemType.map((group) => {
+                      const iconSlug = ITEM_TYPE_ICON_SLUGS[group.itemType];
+                      const iconItem = catalog.items[iconSlug];
+                      const label = t(`explorer.itemType.${group.itemType}`);
+                      return (
+                        <section key={group.itemType}>
+                          <h3 className="mb-1.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+                            <EntityIcon
+                              category="item"
+                              slug={iconSlug}
+                              rarity={iconItem?.rarity}
+                              itemType={group.itemType}
+                              label={label}
+                              alt=""
+                              className="h-7 w-7 shrink-0"
+                            />
+                            <span>
+                              {label} ({group.items.length})
+                            </span>
+                          </h3>
+                          {renderOptions(group.items)}
+                        </section>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {pinned.length > 0 && renderPinned()}
+                    {rest.length > 0 && renderOptions(rest)}
+                  </div>
+                )}
+              </>
             )}
-          </>
+          </div>
+        </div>
+        {shortcutWatermark && query.trim() !== '' && (
+          <ShortcutWatermark
+            listRef={listRef}
+            contentRef={contentRef}
+            className={`hidden md:flex short:hidden ${isRailOpen ? 'min-[82.5rem]:hidden' : ''}`}
+          >
+            {shortcutWatermark}
+          </ShortcutWatermark>
         )}
       </div>
 
-      {isUsingKeys && !isCompact && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-800/80 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-300 sm:px-5">
-          {isTrayFocused ? (
-            <>
-              <KeyHint keys="← →">{t('crafter.picker.keys.slots')}</KeyHint>
-              <KeyHint keys="Enter">{t('crafter.picker.keys.search')}</KeyHint>
-            </>
-          ) : (
-            <>
-              {(blocked || highlighted) && (
-                <span aria-live="polite">
-                  <KeyHint keys="Enter">
-                    {blocked?.actionLabel ??
-                      (config.tray && highlighted && ownSlugs.has(highlighted.slug)
-                        ? t('crafter.picker.unequip', { name: highlighted.displayName })
-                        : t('crafter.picker.keys.pick', { name: highlighted?.displayName ?? '' }))}
-                  </KeyHint>
-                </span>
+      {shortcutSheet && (
+        <>
+          {/* Only the keys with a name in them change, and only for those who use them. */}
+          <p aria-live="polite" className="sr-only">
+            {isUsingKeys && !isTrayFocused && [enterHint && `Enter: ${enterHint}`, revertHint && `${shortcutKeys('revert')}: ${revertHint}`].filter(Boolean).join('. ')}
+          </p>
+          <div
+            data-shortcut-footer=""
+            className={`relative hidden shrink-0 items-center gap-3 border-t border-slate-800/80 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-300 sm:px-5 md:flex short:hidden ${
+              isRailOpen ? 'min-[82.5rem]:hidden' : ''
+            }`}
+          >
+            {/* Always one line, so that a hint that comes or goes never moves the list. */}
+            <div className={`flex min-w-0 flex-1 items-center gap-x-4 overflow-hidden transition-opacity ${isUsingKeys ? 'opacity-100' : 'opacity-70'}`}>
+              {isTrayFocused ? (
+                <>
+                  <KeyHint keys={shortcutKeys('slots')}>{t('crafter.picker.keys.slots')}</KeyHint>
+                  <KeyHint keys={shortcutKeys('searchSlot')}>{t('crafter.picker.keys.search')}</KeyHint>
+                </>
+              ) : (
+                <>
+                  {enterHint && <KeyHint keys="Enter">{enterHint}</KeyHint>}
+                  {revertHint && <KeyHint keys={shortcutKeys('revert')}>{revertHint}</KeyHint>}
+                  {!blocked && <KeyHint keys={shortcutKeys('move')}>{t('crafter.picker.keys.move')}</KeyHint>}
+                  {config.tray && <KeyHint keys={shortcutKeys('tray')}>{t('crafter.picker.keys.tray')}</KeyHint>}
+                </>
               )}
-              {revertible && (
-                <span aria-live="polite">
-                  <KeyHint keys="Backspace">{t('crafter.picker.keys.revert', { name: revertible.name })}</KeyHint>
-                </span>
-              )}
-              {!blocked && <KeyHint keys="↑ ↓ ← →">{t('crafter.picker.keys.move')}</KeyHint>}
-              {config.tray && <KeyHint keys="Shift+Tab">{t('crafter.picker.keys.tray')}</KeyHint>}
-            </>
-          )}
-          <KeyHint keys="Esc">
-            {query ? t('crafter.picker.clearSearch') : t('common.close')}
-          </KeyHint>
-        </div>
+              <KeyHint keys="Esc">{query ? t('crafter.picker.clearSearch') : t('common.close')}</KeyHint>
+            </div>
+            <ShortcutPopover>{shortcutSheet}</ShortcutPopover>
+          </div>
+        </>
       )}
     </>
   );
 }
 
-function KeyHint({ keys, children }: { keys: string; children: React.ReactNode }): React.JSX.Element {
+function KeyHint({ keys, children }: { keys: string; children: string }): React.JSX.Element {
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <kbd className="whitespace-nowrap rounded border border-slate-600 bg-slate-800 px-1.5 font-sans font-semibold text-slate-100">
-        {keys}
-      </kbd>
-      <span>{children}</span>
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      <Keys>{keys}</Keys>
+      <span className="max-w-52 truncate">{children}</span>
     </span>
   );
 }

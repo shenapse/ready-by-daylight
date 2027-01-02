@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { getCatalog, ITEM_TYPES, resolveEntityName, type EntityCategory, type ItemType } from '@rbd/catalog';
 import type { EffectiveScope, RuleCategory } from '@rbd/core';
-import { Gift, Link2, Skull, Undo2, User, type LucideIcon } from 'lucide-react';
+import { Ban, Gift, Link2, Skull, Undo2, User, type LucideIcon } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { getScopeRuleStatus, scopeMaxSurvivors } from '../lib/buildState';
 import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
+import { createSlugFilter } from '../lib/entitySearch';
 import type { EntityView } from '../lib/entityView';
 import { arrangeByDelta, type DeltaItem, type GroupComparison, indexDelta } from '../lib/groupDelta';
 import { DEFAULT_GROUP_COLOR } from '../lib/killerGroups';
+import { markerIn, markersBySlug, requiredGroups, type RequiredGroup, type RequiredMarker } from '../lib/requiredMarkers';
 import {
   comboGroups,
   groupRuleSlugsByItemType,
@@ -31,6 +34,7 @@ import { EntityViewSwitch } from './EntityViewSwitch';
 import { FormerNames } from './FormerNames';
 import { GroupDeltaSummary } from './GroupDeltaSummary';
 import { IconButton } from './IconButton';
+import { RequiredCapsule, RequiredConflict, RequiredNote, RequiredPill, RequiredTab, TIER_STYLE } from './RequiredTab';
 import { SearchInput } from './SearchInput';
 import { SELECTED_SEGMENT, SELECTED_TAB } from './ui';
 
@@ -80,6 +84,20 @@ const LIFTED_COMBO_STYLE = { box: 'border-emerald-900/50 bg-emerald-950/15', hea
 interface Entry {
   category: RuleCategory;
   slug: string;
+}
+
+/** How an entry is listed, apart from what it is. */
+interface EntryMarks {
+  /** What the group does to it, in words. */
+  changes: readonly string[];
+  /** The kind of change, for the dot. */
+  change?: RuleListMode | 'required';
+  isBanned: boolean;
+  /** Allowed by the group again. */
+  isLifted?: boolean;
+  required?: RequiredMarker;
+  /** Among the candidates of a requirement, whose capsule says what `required` means. */
+  inCapsule?: boolean;
 }
 
 const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0);
@@ -139,7 +157,10 @@ export function RuleSectionsPanel({
   const listed = pickedKey
     ? sections.filter((section) => section.key === pickedKey)
     : changesOnly
-      ? sections.filter((section) => section.categories.some(delta.touches))
+      ? // What is required is always on display, whoever asks for it.
+        sections.filter((section) =>
+          section.categories.some((category) => delta.touches(category) || scope.requirements?.[category]?.length),
+        )
       : sections;
   const shownCategories = useMemo(() => sections.flatMap((section) => section.categories), [sections]);
 
@@ -158,6 +179,28 @@ export function RuleSectionsPanel({
         : matches,
     [matches, delta, changesOnly],
   );
+
+  /** The requirements that the search leaves, whatever else narrows the lists down. */
+  const required = useMemo(
+    () =>
+      new Map(
+        shownCategories.map((category) => {
+          const groups = requiredGroups(category, scope.requirements?.[category], {
+            maxSurvivors: scopeMaxSurvivors(scope),
+            deltas: comparison?.delta.requirements[category],
+          });
+          const matches = createSlugFilter(
+            query,
+            RULE_CATEGORY_INFO[category].entityCategory,
+            groups.flatMap(({ slugs }) => slugs),
+            gameLocale,
+          );
+          return [category, matches ? groups.filter(({ slugs }) => slugs.some(matches)) : groups] as const;
+        }),
+      ),
+    [scope, shownCategories, comparison, query, gameLocale],
+  );
+  const isRestricted = (category: RuleCategory, slug: string) => getScopeRuleStatus(scope, category, slug).status !== 'allowed';
 
   const iconsOnly = entityView === 'icons';
   const searching = query.trim() !== '';
@@ -195,10 +238,20 @@ export function RuleSectionsPanel({
       ? t(mode === 'banned' ? 'explorer.diff.bannedHere' : 'explorer.diff.allowedHere', { group: comparison.name })
       : undefined;
   const groupBadge = comparison && <ColorBadge label={comparison.name} color={comparison.color} />;
-  const nameTooltip = (category: RuleCategory, entityCategory: EntityCategory, slug: string, change?: string) => (
+  const nameTooltip = (
+    category: RuleCategory,
+    entityCategory: EntityCategory,
+    slug: string,
+    { changes = [], required: marker }: Partial<EntryMarks> = {},
+  ) => (
     <>
       {entityName(category, slug)}
-      {change && <span className="block text-xs text-slate-300">{change}</span>}
+      {marker && <RequiredNote marker={marker} />}
+      {changes.map((change) => (
+        <span key={change} className="block text-xs text-slate-300">
+          {change}
+        </span>
+      ))}
       {entityCategory === 'perk' && (
         <FormerNames slug={slug} gameLocale={gameLocale} className="text-xs text-slate-300" />
       )}
@@ -211,85 +264,112 @@ export function RuleSectionsPanel({
     outOfPool.slice(0, OUT_OF_POOL_NAMES).join(t('common.listSeparator')) +
     (outOfPool.length > OUT_OF_POOL_NAMES ? '…' : '');
 
-  const renderEntries = (key: string, entries: readonly Entry[]) => {
+  /** The dot of a change, in the color of the group. */
+  const changeDot = (kind: string, place: string) => (
+    <span
+      aria-hidden="true"
+      data-change={kind}
+      className={`pointer-events-none absolute ${place} h-3 w-3 rounded-full ring-2 ring-slate-300`}
+      style={{ backgroundColor: comparison?.color ?? DEFAULT_GROUP_COLOR }}
+    />
+  );
+
+  const renderEntry = ({ category, slug }: Entry, { changes, change, isBanned, isLifted = false, required: marker, inCapsule = false }: EntryMarks) => {
+    const { entityCategory, role } = RULE_CATEGORY_INFO[category];
+    const entity = resolveRuleEntity(category, slug);
+    const name = entityName(category, slug);
+    const tierBorder = marker && !inCapsule && !iconsOnly ? TIER_STYLE[marker.tier].border : undefined;
+    const box = isBanned ? 'border-rose-900/50 bg-rose-950/15' : `${tierBorder ?? 'border-slate-800/90'} bg-[#0d1220]`;
+    const icon = (
+      <EntityIcon
+        category={entityCategory}
+        slug={slug}
+        rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
+        role={role}
+        itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
+        label={name}
+        alt=""
+        className="rule-icon"
+      />
+    );
+    // Only among the required, where the list does not say it.
+    const banBadge = marker?.conflict && (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-white"
+      >
+        <Ban className="h-3 w-3" />
+      </span>
+    );
+    if (iconsOnly) {
+      return (
+        <li key={`${category}-${slug}`} className="flex">
+          <IconButton
+            tooltip={nameTooltip(category, entityCategory, slug, { changes, required: marker })}
+            className={`flex flex-1 justify-center rounded-lg border p-1 hover:border-slate-400 ${box}`}
+          >
+            {icon}
+            {marker && !inCapsule && <RequiredTab marker={marker} />}
+            {banBadge}
+            {change && changeDot(change, banBadge ? '-bottom-1 -right-1' : '-right-1 -top-1')}
+            {isLifted && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-slate-900 p-0.5 text-slate-100 ring-1 ring-slate-400"
+              >
+                <Undo2 className="h-3 w-3" />
+              </span>
+            )}
+          </IconButton>
+        </li>
+      );
+    }
+    return (
+      <li
+        key={`${category}-${slug}`}
+        title={changes.join('\n') || undefined}
+        className={`relative flex items-center gap-2.5 rounded-xl border p-2 ${box}`}
+      >
+        {icon}
+        <div className="min-w-0">
+          <div className="rule-name font-semibold text-slate-100">{name}</div>
+          {entityCategory === 'perk' && (
+            <FormerNames slug={slug} gameLocale={gameLocale} className="rule-former-name text-slate-400" />
+          )}
+          {marker && !inCapsule && (
+            <div className="mt-1 text-xs">
+              <RequiredPill marker={marker} />
+            </div>
+          )}
+          {marker?.conflict && <RequiredConflict className="mt-1" />}
+          {changes.length > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              {groupBadge}
+              {isLifted && <Undo2 className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />}
+              <span className="sr-only">{changes.join(' ')}</span>
+            </div>
+          )}
+        </div>
+        {banBadge}
+      </li>
+    );
+  };
+
+  const renderEntries = (key: string, entries: readonly Entry[], markers?: ReadonlyMap<string, RequiredMarker>) => {
     const folded = !searching && !pickedKey && !expanded.has(key) && entries.length > FOLD_ABOVE;
     const shown = folded ? entries.slice(0, FOLDED_LENGTH) : entries;
-    const box =
-      mode === 'banned' ? 'border-rose-900/50 bg-rose-950/15' : 'border-slate-800/90 bg-[#0d1220]';
     return (
       <>
         <ul className={iconsOnly ? 'rule-icon-grid' : 'rule-grid'}>
-          {shown.map(({ category, slug }) => {
-            const { entityCategory, role } = RULE_CATEGORY_INFO[category];
-            const entity = resolveRuleEntity(category, slug);
-            const name = entityName(category, slug);
-            const change = changeText(category, slug);
-            const icon = (
-              <EntityIcon
-                category={entityCategory}
-                slug={slug}
-                rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
-                role={role}
-                itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
-                label={name}
-                alt=""
-                className="rule-icon"
-              />
-            );
-            if (iconsOnly) {
-              return (
-                <li key={`${category}-${slug}`} className="flex">
-                  <IconButton
-                    tooltip={nameTooltip(category, entityCategory, slug, change)}
-                    className={`flex flex-1 justify-center rounded-lg border p-1 hover:border-slate-400 ${box}`}
-                  >
-                    {icon}
-                    {change && (
-                      <span
-                        aria-hidden="true"
-                        data-change={mode}
-                        className="pointer-events-none absolute -right-1 -top-1 h-3 w-3 rounded-full ring-2 ring-slate-300"
-                        style={{ backgroundColor: comparison?.color ?? DEFAULT_GROUP_COLOR }}
-                      />
-                    )}
-                    {change && mode === 'allowed' && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-slate-900 p-0.5 text-slate-100 ring-1 ring-slate-400"
-                      >
-                        <Undo2 className="h-3 w-3" />
-                      </span>
-                    )}
-                  </IconButton>
-                </li>
-              );
-            }
-            return (
-              <li
-                key={`${category}-${slug}`}
-                title={change}
-                className={`flex items-center gap-2.5 rounded-xl border p-2 ${box}`}
-              >
-                {icon}
-                <div className="min-w-0">
-                  <div className="rule-name font-semibold text-slate-100">{name}</div>
-                  {entityCategory === 'perk' && (
-                    <FormerNames
-                      slug={slug}
-                      gameLocale={gameLocale}
-                      className="rule-former-name text-slate-400"
-                    />
-                  )}
-                  {change && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
-                      {groupBadge}
-                      {mode === 'allowed' && <Undo2 className="h-3.5 w-3.5 shrink-0 text-slate-300" aria-hidden="true" />}
-                      <span className="sr-only">{change}</span>
-                    </div>
-                  )}
-                </div>
-              </li>
-            );
+          {shown.map((entry) => {
+            const change = changeText(entry.category, entry.slug);
+            return renderEntry(entry, {
+              changes: change ? [change] : [],
+              change: change ? mode : undefined,
+              isBanned: mode === 'banned',
+              isLifted: change !== undefined && mode === 'allowed',
+              required: markers?.get(entry.slug),
+            });
           })}
         </ul>
         {folded && (
@@ -304,6 +384,80 @@ export function RuleSectionsPanel({
       </>
     );
   };
+
+  /** What is required, above the lists and apart from everything that narrows those down. */
+  const renderRequired = (category: RuleCategory, groups: readonly RequiredGroup[], hasMore: boolean) => {
+    if (groups.length === 0) return null;
+    const countText = (count: number) => (count === 0 ? t('explorer.diff.notRequired') : count);
+    const changeOf = ({ change }: RequiredGroup) =>
+      comparison && change
+        ? t('explorer.diff.value', { group: comparison.name, before: countText(change.before), after: countText(change.after) })
+        : undefined;
+    const strongest = markersBySlug(groups, (slug) => isRestricted(category, slug));
+    const entry = (group: RequiredGroup, slug: string) => {
+      const marker = strongest.get(slug) ?? markerIn(group, false);
+      const isBanned = isRestricted(category, slug);
+      const own = group.slugs.length === 1 ? changeOf(group) : undefined;
+      // The entry leaves the list below, and with it what the group says about it there.
+      const ruling = (['banned', 'allowed'] as const).find((list) => delta?.hasEntry(list, category, slug));
+      const changes = [
+        ...(own ? [own] : []),
+        ...(comparison && ruling
+          ? [t(ruling === 'banned' ? 'explorer.diff.bannedHere' : 'explorer.diff.allowedHere', { group: comparison.name })]
+          : []),
+      ];
+      return renderEntry(
+        { category, slug },
+        {
+          changes,
+          change: own ? 'required' : ruling,
+          isBanned,
+          required: marker,
+          // A candidate that another requirement asks for more strongly says so.
+          inCapsule: group.slugs.length > 1 && marker.groupId !== undefined,
+        },
+      );
+    };
+    return (
+      <div className="space-y-3">
+        <ul
+          aria-label={t('explorer.constraints.required')}
+          data-required-entries={category}
+          className={iconsOnly ? 'flex flex-wrap items-end gap-2' : 'rule-grid'}
+        >
+          {groups.map((group) => {
+            if (group.slugs.length === 1) return entry(group, group.slugs[0]!);
+            const change = changeOf(group);
+            return (
+              <RequiredCapsule
+                key={group.id}
+                as="li"
+                marker={group.marker}
+                candidates={group.slugs.length}
+                shown={group.slugs.length}
+                scale="rule"
+                iconsOnly={iconsOnly}
+                title={change}
+                header={
+                  change && (
+                    <>
+                      {!iconsOnly && groupBadge}
+                      <span className="sr-only">{change}</span>
+                    </>
+                  )
+                }
+                badge={change && changeDot('required', '-right-1 -top-1')}
+              >
+                {group.slugs.map((slug) => entry(group, slug))}
+              </RequiredCapsule>
+            );
+          })}
+        </ul>
+        {hasMore && <hr className="border-slate-800" />}
+      </div>
+    );
+  };
+  const slugsIn = (groups: readonly RequiredGroup[]) => new Set(groups.flatMap(({ slugs }) => slugs));
 
   const renderCombos = (category: RuleCategory, groups: readonly ComboGroup[]) =>
     groups.map(({ kind, combos }) => {
@@ -372,23 +526,27 @@ export function RuleSectionsPanel({
       );
     });
 
-  /** One category: its banned combinations, then its entries. */
+  /** One category: what is required, its banned combinations, then its entries. */
   const renderCategory = (category: RuleCategory) => {
     const { slugs, combos } = results.get(category)![mode];
+    const groups = required.get(category)!;
+    const pinned = slugsIn(groups);
+    const rest = slugs.filter((slug) => !pinned.has(slug));
     return (
       <>
+        {renderRequired(category, groups, rest.length > 0 || combos.length > 0)}
         {renderCombos(category, combos)}
         {mode === 'banned' && combos.length > 0 && (slugs.length > 0 || !searching) && (
           <h4 className="text-xs font-bold uppercase tracking-wider text-rose-300">
             {t('explorer.rules.individualBans')} ({slugs.length})
           </h4>
         )}
-        {slugs.length > 0 ? (
+        {rest.length > 0 ? (
           renderEntries(
             category,
-            slugs.map((slug) => ({ category, slug })),
+            rest.map((slug) => ({ category, slug })),
           )
-        ) : searching ? null : (
+        ) : searching || slugs.length > 0 ? null : (
           <p className="text-xs text-slate-400">
             {mode === 'banned' && !changesOnly && combos.length > 0 ? t('explorer.rules.noIndividualBans') : t('common.none')}
           </p>
@@ -415,7 +573,25 @@ export function RuleSectionsPanel({
         (group) => group.itemType,
       ),
     );
-    const types = ITEM_TYPES.filter((type) => items.has(type) || addons.has(type));
+    /** The item type that all candidates of a requirement have, which is where it stands. */
+    const typeOf = (category: RuleCategory, { slugs }: RequiredGroup): ItemType | undefined => {
+      const groups = groupRuleSlugsByItemType(category, slugs) ?? [];
+      return groups.length === 1 ? groups[0]!.itemType : undefined;
+    };
+    const requiredIn = (category: RuleCategory, type: ItemType | undefined) =>
+      (required.get(category) ?? []).filter((group) => typeOf(category, group) === type);
+    // Candidates of several types stand above them, and keep their place in the lists too.
+    const acrossTypes = (['survivor_items', 'survivor_item_addons'] as const).flatMap((category) => {
+      const groups = requiredIn(category, undefined);
+      return groups.length > 0 ? [{ category, groups }] : [];
+    });
+    const types = ITEM_TYPES.filter(
+      (type) =>
+        items.has(type) ||
+        addons.has(type) ||
+        requiredIn('survivor_items', type).length > 0 ||
+        requiredIn('survivor_item_addons', type).length > 0,
+    );
     // The type picked earlier may have no changes, and then it is not on offer either.
     const pickedType = changesOnly && itemType !== 'all' && !types.includes(itemType) ? 'all' : itemType;
     const shownTypes = types.filter((type) => pickedType === 'all' || type === pickedType);
@@ -433,23 +609,41 @@ export function RuleSectionsPanel({
         />
       );
     };
-    const part = (label: string, key: string, category: RuleCategory, slugs: readonly string[] | undefined) => (
-      <div>
-        <h5 className="mb-1.5 text-xs font-semibold text-slate-400">
-          {label} ({slugs?.length ?? 0})
-        </h5>
-        {slugs ? (
-          renderEntries(
-            key,
-            slugs.map((slug) => ({ category, slug })),
-          )
-        ) : (
-          <p className="text-xs text-slate-400">{t('common.none')}</p>
-        )}
-      </div>
-    );
+    const part = (label: string, type: ItemType, category: 'survivor_items' | 'survivor_item_addons', slugs: readonly string[] = []) => {
+      const groups = requiredIn(category, type);
+      const pinned = slugsIn(groups);
+      const rest = slugs.filter((slug) => !pinned.has(slug));
+      const markers = markersBySlug(
+        acrossTypes.filter((each) => each.category === category).flatMap((each) => each.groups),
+        (slug) => isRestricted(category, slug),
+      );
+      return (
+        <div>
+          <h5 className="mb-1.5 text-xs font-semibold text-slate-400">
+            {label} ({slugs.length})
+          </h5>
+          <div className="space-y-3">
+            {renderRequired(category, groups, rest.length > 0)}
+            {rest.length > 0 ? (
+              <div>
+                {renderEntries(
+                  `${category}-${type}`,
+                  rest.map((slug) => ({ category, slug })),
+                  markers,
+                )}
+              </div>
+            ) : (
+              slugs.length === 0 && <p className="text-xs text-slate-400">{t('common.none')}</p>
+            )}
+          </div>
+        </div>
+      );
+    };
     return (
       <>
+        {acrossTypes.map(({ category, groups }) => (
+          <React.Fragment key={category}>{renderRequired(category, groups, true)}</React.Fragment>
+        ))}
         {types.length > 1 && (
           <div
             role="group"
@@ -499,9 +693,9 @@ export function RuleSectionsPanel({
                 </span>
               )}
             </h4>
-            {part(t('explorer.equipment.items'), `items-${type}`, 'survivor_items', items.get(type))}
+            {part(t('explorer.equipment.items'), type, 'survivor_items', items.get(type))}
             <div className="border-t border-slate-800 pt-3">
-              {part(t('explorer.equipment.addons'), `addons-${type}`, 'survivor_item_addons', addons.get(type))}
+              {part(t('explorer.equipment.addons'), type, 'survivor_item_addons', addons.get(type))}
             </div>
           </div>
         ))}
@@ -721,7 +915,6 @@ export function RuleSectionsPanel({
                     key={category}
                     constraints={scope.teamConstraints}
                     killerConstraints={scope.killerConstraints}
-                    requirements={scope.requirements?.[category]}
                     category={category}
                     gameLocale={gameLocale}
                     changes={
@@ -730,7 +923,6 @@ export function RuleSectionsPanel({
                         name: comparison.name,
                         color: comparison.color,
                         limits: delta.limits,
-                        requirements: comparison.delta.requirements[category] ?? [],
                       }
                     }
                     changesOnly={changesOnly}

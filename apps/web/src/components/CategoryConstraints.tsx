@@ -1,30 +1,25 @@
 import React from 'react';
 import { getCatalog, resolveEntityName, type ItemType } from '@rbd/catalog';
 import {
-  comboKey,
   type EffectiveKillerConstraints,
-  type EffectiveRequirement,
   type EffectiveTeamConstraints,
   type LimitChange,
-  type RequirementDelta,
   type RuleCategory,
 } from '@rbd/core';
-import { Ban, CheckCircle2 } from 'lucide-react';
+import { Ban } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { ITEM_TYPE_ICON_SLUGS } from '../lib/entityOrder';
-import { RULE_CATEGORY_INFO, resolveRuleEntity } from '../lib/ruleCategories';
 import { ColorBadge } from './ColorBadge';
 import { EntityIcon } from './EntityIcon';
 
 const TEAM_SIZE = 4;
 
-/** What a group changes about the limits and requirements. */
+/** What a group changes about the limits. */
 export interface ConstraintChanges {
   name: string;
   color?: string;
   /** By YAML path, see `LimitChange`. */
   limits: ReadonlyMap<string, LimitChange>;
-  requirements: readonly RequirementDelta[];
 }
 
 /** The group behind a changed value, and the value it has in the General rules. */
@@ -115,89 +110,9 @@ function StatMetric({
   );
 }
 
-function RequiredList({
-  category,
-  requirements,
-  changes,
-  changesOnly,
-  gameLocale,
-}: {
-  category: RuleCategory;
-  requirements: readonly EffectiveRequirement[];
-  changes?: ConstraintChanges;
-  changesOnly: boolean;
-  gameLocale: string;
-}): React.JSX.Element | null {
-  const { t } = useI18n();
-  const changeOf = (slugs: readonly string[]) => changes?.requirements.find((change) => comboKey(change.slugs) === comboKey(slugs));
-  const inForce = requirements.map((entry) => ({ ...entry, change: changeOf(entry.slugs) }));
-  const rows = [
-    ...inForce.filter(({ change }) => change),
-    ...(changes?.requirements ?? []).filter(({ after }) => after === 0).map((change) => ({ slugs: change.slugs, count: 0, change })),
-    ...(changesOnly ? [] : inForce.filter(({ change }) => !change)),
-  ];
-  if (rows.length === 0) return null;
-  const countText = (count: number) => (count === 0 ? t('explorer.diff.notRequired') : count);
-  const { entityCategory, role } = RULE_CATEGORY_INFO[category];
-  const isSurvivor = category.startsWith('survivor_');
-
-  return (
-    <div className="min-w-0 basis-full">
-      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-300">
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        {t('explorer.constraints.required')}
-      </h3>
-      <ul className="flex flex-wrap gap-2">
-        {rows.map(({ slugs, count, change }) => (
-          <li
-            key={slugs.join('|')}
-            className={`inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1 text-sm ${
-              count === 0 ? 'border-slate-700 bg-slate-800/60' : 'border-sky-500/40 bg-sky-950/25'
-            }`}
-          >
-            {slugs.map((slug, index) => {
-              const entity = resolveRuleEntity(category, slug);
-              const name = entity ? resolveEntityName(entity, gameLocale) : slug;
-              return (
-                <React.Fragment key={slug}>
-                  {index > 0 && <span className="font-bold text-slate-400">/</span>}
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <EntityIcon
-                      category={entityCategory}
-                      slug={slug}
-                      rarity={entity && 'rarity' in entity ? entity.rarity : undefined}
-                      role={role}
-                      itemType={entity && 'itemType' in entity ? entity.itemType : undefined}
-                      label={name}
-                      alt=""
-                      className="h-10 w-10 shrink-0"
-                    />
-                    <span className="min-w-0 break-words font-medium text-slate-100">{name}</span>
-                  </span>
-                </React.Fragment>
-              );
-            })}
-            {count > 0 && (
-              <strong className="whitespace-nowrap rounded bg-sky-500/20 px-1.5 py-0.5 text-xs font-bold text-sky-200">
-                {isSurvivor
-                  ? t('explorer.constraints.requiredSurvivors', { count })
-                  : count > 1
-                    ? t('explorer.constraints.requiredSlots', { count })
-                    : t('explorer.constraints.requiredBadge')}
-              </strong>
-            )}
-            {changes && change && <ChangeNote changes={changes} before={countText(change.before)} after={countText(change.after)} />}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export interface CategoryConstraintsProps {
   constraints: EffectiveTeamConstraints;
   killerConstraints?: EffectiveKillerConstraints;
-  requirements?: readonly EffectiveRequirement[];
   category: RuleCategory;
   gameLocale: string;
   /** Marks what a group changes. */
@@ -206,11 +121,10 @@ export interface CategoryConstraintsProps {
   changesOnly?: boolean;
 }
 
-/** Limits on how often something may be brought and required equipment, shown with the category that they govern. */
+/** Limits on how often something may be brought, shown with the category that they govern. */
 export function CategoryConstraints({
   constraints,
   killerConstraints,
-  requirements = [],
   category,
   gameLocale,
   changes,
@@ -237,19 +151,6 @@ export function CategoryConstraints({
   };
 
   const parts: React.ReactNode[] = [];
-  if (requirements.length > 0 || (changes && changes.requirements.length > 0)) {
-    parts.push(
-      <RequiredList
-        key="required"
-        category={category}
-        requirements={requirements}
-        changes={changes}
-        changesOnly={changesOnly}
-        gameLocale={gameLocale}
-      />,
-    );
-  }
-
   if (category === 'survivor_perks') {
     const {
       maxSurvivors = TEAM_SIZE,

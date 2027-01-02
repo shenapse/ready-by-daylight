@@ -9,6 +9,7 @@ import { AlertTriangle, Info, Loader2, type LucideIcon, OctagonAlert } from 'luc
  * - emerald: allowed, valid, done, and approving a request.
  * - amber: needs attention, such as warnings, banned combinations and live hotfixes.
  * - violet: labels of temporary events and the demo. Never their controls.
+ * - orange, yellow and teal: required for all, for some Survivors, and one of several. See `TIER_STYLE`.
  * - slate: everything else.
  *
  * Group colors and rarities are data, and the logo and Discord's login button are brands.

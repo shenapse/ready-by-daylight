@@ -104,6 +104,7 @@ import {
   type SlotContent,
 } from '../lib/loadout';
 import { getOrganizerNotes, hasOrganizerNotes } from '../lib/organizerNotes';
+import { getBuildRequirements } from '../lib/requiredMarkers';
 import {
   loadRecentEvents,
   loadRecentRulesets,
@@ -499,6 +500,8 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     [build, activeRuleset, catalog, gameLocale],
   );
 
+  const requirements = useMemo(() => getBuildRequirements(build, activeRuleset), [build, activeRuleset]);
+
   // Select value string for the ruleset dropdown
   const selectValue = useMemo(() => {
     if (pending) return 'pending';
@@ -543,6 +546,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     violations: validation.violations,
     gameLocale,
     ruleset: activeRuleset,
+    requirements,
   });
 
   const { swap, step: swapStep, toggle: toggleSwap, dragging, areaProps, ghost } = useSlotSwap({
@@ -1453,6 +1457,9 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           saveHideBanned(hide);
         }}
         onClose={closePicker}
+        hasHistory
+        // A Killer build always has its Killer.
+        canClearSlot={!(build.mode === 'solo_killer' && activeSlot?.slotType === 'character')}
       />
 
       {exportSheet && (
