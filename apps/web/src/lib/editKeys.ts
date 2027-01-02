@@ -1,15 +1,18 @@
 import { useEffect, useRef } from 'react';
 import { isImeKey } from './onScreenKeyboard';
 import type { KeyPress } from './pickerKeyboard';
+import { isMac } from './platform';
 import { getTopDialog } from './useDialog';
 
 export type EditKey = 'undo' | 'redo' | 'delete';
 
 /** What a key does to the build, wherever it is pressed. */
-export function getEditKey(e: KeyPress): EditKey | null {
+export function getEditKey(e: KeyPress, mac = isMac()): EditKey | null {
   if (isImeKey(e) || e.altKey) return null;
   const hasCommand = e.ctrlKey || e.metaKey;
   if (e.key === 'Delete') return hasCommand || e.shiftKey || e.repeat ? null : 'delete';
+  // The Delete key of a Mac laptop is Backspace, which takes back a pick.
+  if (e.key === 'Backspace') return mac && e.metaKey && !e.ctrlKey && !e.shiftKey && !e.repeat ? 'delete' : null;
   const key = e.key.toLowerCase();
   if (hasCommand && key === 'z') return e.shiftKey ? 'redo' : 'undo';
   // Command+Y is the browser's own on a Mac.

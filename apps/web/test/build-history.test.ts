@@ -175,7 +175,17 @@ describe('the keys of the history', () => {
     [press('Delete', { shiftKey: true }), null],
     [press('Backspace'), null],
   ] as const)('%o: %s', (key, expected) => {
-    expect(getEditKey(key)).toBe(expected);
+    expect(getEditKey(key, false)).toBe(expected);
+  });
+
+  it('include Command and Backspace on a Mac, whose laptops have no Delete key', () => {
+    const key = press('Backspace', { metaKey: true });
+    expect(getEditKey(key, true)).toBe('delete');
+    expect(getEditKey(key, false)).toBeNull();
+    expect(getEditKey(press('Delete'), true)).toBe('delete');
+    for (const other of [press('Backspace'), { ...key, repeat: true }, { ...key, shiftKey: true }, { ...key, ctrlKey: true }, { ...key, isComposing: true }]) {
+      expect(getEditKey(other, true)).toBeNull();
+    }
   });
 
   it('are left to text fields, not to sliders and checkboxes', () => {

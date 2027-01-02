@@ -20,6 +20,7 @@ import {
 import { useApp } from '../../lib/context';
 import { useEntityView } from '../../lib/entityView';
 import { clearPlayer, getRuleKillerSlug, getSurvivors, type PlayerRef, setPlayerLabel } from '../../lib/loadout';
+import { getBuildRequirements } from '../../lib/requiredMarkers';
 import { EntityViewSwitch } from '../EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
 import { LoadoutCard } from '../LoadoutCard';
@@ -93,7 +94,8 @@ export function BuildTester({ ruleset, value, onChange, onKiller, killerRequired
     },
     [onChange, onKiller, value, build],
   );
-  const picker = useSlotPicker({ build, onBuild, violations, gameLocale, opponentRequired: killerRequired });
+  const requirements = useMemo(() => getBuildRequirements(build, ruleset), [build, ruleset]);
+  const picker = useSlotPicker({ build, onBuild, violations, gameLocale, opponentRequired: killerRequired, requirements });
   const closeExport = useCallback(() => setExporting(false), []);
 
   const sheet: ExportSheetDialogProps['sheet'] | null = useMemo(() => {

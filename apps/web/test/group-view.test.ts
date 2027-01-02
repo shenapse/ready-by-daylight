@@ -83,7 +83,7 @@ describe('the rules of a group', () => {
     const html = group('strict');
     for (const label of ['+1 banned', 'Combos: 1', 'Limits: 2', 'Required: 1', FILTER]) expect(html).toContain(label);
     expect(html).toContain(text('explorer.diff.disclaimer', { group: 'Strict' }).replace("'", '&#x27;'));
-    expect(names(html).slice(0, 3)).toEqual(['Windows of Opportunity', 'Adrenaline', 'Dead Hard']);
+    expect(names(html).slice(0, 3)).toEqual(['Kindred', 'Windows of Opportunity', 'Adrenaline']);
     expect(html).toContain(`color-mix(in srgb, ${COLOR} 25%, transparent)`);
     expect(html).toContain('General: 3 → Strict: 2');
     expect(html).toContain('General: No limit → Strict: 0');
@@ -94,7 +94,7 @@ describe('the rules of a group', () => {
   it('can be narrowed down to the changes', () => {
     const html = group('strict', { changesOnly: true });
     expect(names(html)).not.toContain('Adrenaline');
-    expect(names(html)[0]).toBe('Windows of Opportunity');
+    expect(names(html).slice(0, 2)).toEqual(['Kindred', 'Windows of Opportunity']);
     const { survivor_perks, survivor_items, survivor_item_addons } = open.groupEffects!.strict!.delta.rules;
     const count = survivor_perks!.banned.length + survivor_items!.banned.length + (survivor_item_addons?.banned.length ?? 0);
     expect(html).toContain(`>${text('explorer.killer.bannedCount', { count })}<`);

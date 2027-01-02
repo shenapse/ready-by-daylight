@@ -190,14 +190,13 @@ survivor:
         React.createElement(CategoryConstraints, {
           constraints: next.baseline.teamConstraints,
           killerConstraints: next.baseline.killerConstraints,
-          requirements: next.baseline.requirements?.survivor_perks,
           category: 'survivor_perks',
           gameLocale: 'en',
         }),
       ),
     );
-    expect(constraintsHtml).toContain('Required Equipment');
-    expect(constraintsHtml).toContain('2+ Survivors');
+    // Requirements stand with the entries of their category: see required-markers.test.ts.
+    expect(constraintsHtml).not.toContain('Borrowed Time');
     expect(constraintsHtml).toContain('3 / 4');
     expect(constraintsHtml).toContain('9 / 16');
 

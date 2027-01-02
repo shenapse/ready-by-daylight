@@ -90,6 +90,31 @@
     line-height: 1.35;
   }
 
+  /*
+   * The candidates of one requirement. Up to --choice-max wide each, they narrow down to --choice-min before they
+   * wrap. The capsule around them sets --n, and is no wider than they are at most, with its padding and border.
+   */
+  .choice-capsule {
+    max-width: calc(var(--n) * var(--choice-max) + (var(--n) - 1) * 0.5rem + 1.25rem);
+  }
+
+  .choice-capsule-rule {
+    --choice-min: calc(11rem * var(--rule-scale, 1));
+    --choice-max: calc(15.25rem * var(--rule-scale, 1));
+  }
+
+  .choice-capsule-picker {
+    --choice-min: calc(11.5rem * var(--picker-scale, 1));
+    --choice-max: calc(16.25rem * var(--picker-scale, 1));
+  }
+
+  .choice-row {
+    display: grid;
+    gap: 0.5rem;
+    /* With --choice-max in place of 1fr, the browser would count the columns by it and wrap too early. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--choice-min)), 1fr));
+  }
+
   /* Entries of the project preview. --chip-scale (1 = 100%) is set by its display size slider. */
   .chip-icon {
     flex-shrink: 0;
