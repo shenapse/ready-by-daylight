@@ -30,6 +30,7 @@ import { EligibilityReasons, ReconfirmButton, useDiscordRedirectNotice } from '.
 import { HotfixSummary } from '../components/HotfixRulings';
 import { LoginPrompt } from '../components/LoginPrompt';
 import { ProjectGitHubPanel, useGitHubRedirectNotice } from '../components/ProjectGitHubPanel';
+import { ProjectHistoryPanel, SnapshotLine } from '../components/ProjectHistory';
 import { OpenLivePage, ProjectLiveSummary, UnpublishedBadge } from '../components/ProjectLive';
 import { ProjectMembersPanel } from '../components/ProjectMembersPanel';
 import { ProjectMcpPanel } from '../components/ProjectMcpPanel';
@@ -47,6 +48,7 @@ import {
   copyProject,
   createShareLink,
   deleteProject,
+  deleteProjectSnapshot,
   getProject,
   listMyEphemeralEvents,
   projectExportUrl,
@@ -59,10 +61,11 @@ import {
 } from '../lib/api';
 import { useApp } from '../lib/context';
 import { loadProjectDraft, storeProjectDraft } from '../lib/draftStorage';
-import { formatDate, useErrorMessage } from '../lib/eligibility';
+import { formatDate, formatDateTime, useErrorMessage } from '../lib/eligibility';
 import { clearProjectFormDrafts, loadSettingsDraft, settingsTarget, storeFormDraft, useKeptInput } from '../lib/formDraft';
+import { isSnapshotId } from '../lib/projectPreview';
 import { type EditBlocker, editBlocker, PROJECT_SLUG, unmetForProject, unmetForSharing } from '../lib/projects';
-import type { CompareBase, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotName } from '../lib/types';
+import type { CompareBase, CompareRef, ProjectComparison, ProjectDetail, ProjectSnapshot, PublishTarget, SnapshotId, SnapshotName } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { usePageParams } from '../lib/usePageParams';
 import { useReturnClick, useReturnTo } from '../lib/useReturn';
@@ -379,9 +382,10 @@ export function ProjectHeader({
 
 function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): React.JSX.Element {
   const { t, locale } = useI18n();
-  const { gameLocale } = useApp();
+  const { gameLocale, showToast } = useApp();
   const { busy, run } = useAction();
-  const [comparison, setComparison] = useState<{ base: CompareBase; revision: number; data: ProjectComparison } | null>(null);
+  const comparePanel = useRef<HTMLDivElement>(null);
+  const [comparison, setComparison] = useState<{ base: CompareRef; baseName: string; revision: number; data: ProjectComparison } | null>(null);
   const writable = canAuthor && project.management === 'rbd';
   const shownComparison = comparison?.revision === project.revision ? comparison : null;
 
@@ -389,22 +393,38 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
   const onConflict = (error: unknown) => {
     if (error instanceof ApiClientError && error.status === 409) void onReload();
   };
-  const restore = (from: 'good' | 'previous_good' | 'baseline' | 'published') => {
-    if (!window.confirm(t('workspace.restoreConfirm'))) return;
+  /** The server stores nothing when the files are those of the newest version. */
+  const write = (request: () => Promise<ProjectDetail>, done: string) =>
     void run(
       'write',
-      async () => onProject(await restoreProject(project.id, { from, expectedRevision: project.revision })),
-      { success: t('workspace.restored'), onError: onConflict },
+      async () => {
+        const next = await request();
+        onProject(next);
+        showToast(next.revision === project.revision ? t('workspace.unchanged') : done, 'success');
+      },
+      { onError: onConflict },
     );
+  const restore = (from: 'good' | 'previous_good' | 'baseline' | 'published' | SnapshotId) => {
+    if (!window.confirm(t('workspace.restoreConfirm'))) return;
+    const chosen = isSnapshotId(from) ? { from: 'snapshot' as const, snapshotId: from } : { from };
+    write(() => restoreProject(project.id, { ...chosen, expectedRevision: project.revision }), t('workspace.restored'));
   };
-  const compare = (base: CompareBase) =>
-    void run('compare', async () =>
-      setComparison({ base, revision: project.revision, data: await compareProject(project.id, base) }),
-    );
-  const setBaseline = (from: 'good' | 'previous_good' | 'published') =>
-    void run('baseline', async () => onProject(await setProjectBaseline(project.id, { from })), {
+  const compare = (base: CompareRef) =>
+    void run('compare', async () => {
+      const data = await compareProject(project.id, base);
+      const baseName = base === data.base?.id ? t('workspace.revision', { revision: data.base.revision }) : t(`workspace.snapshot.${base}`);
+      setComparison({ base, baseName, revision: project.revision, data });
+      // The history may be long, and the result stands below it.
+      if (isSnapshotId(base)) requestAnimationFrame(() => comparePanel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    });
+  const setBaseline = (from: 'good' | 'previous_good' | 'published' | SnapshotId) => {
+    const chosen = isSnapshotId(from) ? { from: 'snapshot' as const, snapshotId: from } : { from };
+    void run('baseline', async () => onProject(await setProjectBaseline(project.id, chosen)), {
       success: t('workspace.baselineSet'),
     });
+  };
+  const deleteVersion = (id: SnapshotId) =>
+    run('delete', () => deleteProjectSnapshot(project.id, id), { success: t('workspace.history.deleted'), onError: onConflict });
 
   const latestIsGood = project.source !== null && project.source.id === project.good?.id;
   const rows: Array<{ name: SnapshotName; snapshot: ProjectSnapshot | null }> = [
@@ -436,14 +456,10 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
                 busy={busy === 'write'}
                 disabled={busy !== null || !writable}
                 onFile={(file) =>
-                  void run(
-                    'write',
-                    async () => {
-                      const files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
-                      onProject(await uploadProject(project.id, { files, expectedRevision: project.revision }));
-                    },
-                    { success: t('workspace.uploaded'), onError: onConflict },
-                  )
+                  write(async () => {
+                    const files = unpackBundleZip(new Uint8Array(await file.arrayBuffer()));
+                    return uploadProject(project.id, { files, expectedRevision: project.revision });
+                  }, t('workspace.uploaded'))
                 }
               />
             )}
@@ -538,57 +554,50 @@ function FilesTab({ project, canAuthor, onProject, onReload }: PanelProps): Reac
         {project.source && <Diagnostics items={project.source.diagnostics} locale={gameLocale} />}
       </Panel>
 
-      <Panel title={t('workspace.compare.heading')} icon={GitCompare}>
-        {bases.length === 0 || !project.good ? (
-          <p className="text-xs text-slate-400">{t('workspace.compare.none')}</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {bases.map((base) => (
-              <Button
-                key={base}
-                tone={shownComparison?.base === base ? 'info' : 'plain'}
-                aria-pressed={shownComparison?.base === base}
-                disabled={busy !== null}
-                onClick={() => compare(base)}
-              >
-                {t(`workspace.snapshot.${base}`)}
-              </Button>
-            ))}
-          </div>
-        )}
-        {shownComparison && (
-          <div className="space-y-3">
-            <PublicationReviewPanel
-              review={shownComparison.data.review}
-              locale={gameLocale}
-              title={t('workspace.compare.title', { base: t(`workspace.snapshot.${shownComparison.base}`) })}
-              description={t('workspace.compare.note', { revision: shownComparison.data.snapshot.revision })}
-            />
-            <RulesetDiffView diff={shownComparison.data.diff} locale={gameLocale} />
-          </div>
-        )}
-      </Panel>
+      <ProjectHistoryPanel
+        project={project}
+        busy={busy !== null}
+        canAuthor={canAuthor}
+        compared={isSnapshotId(shownComparison?.base) ? shownComparison.base : null}
+        onCompare={compare}
+        onRestore={restore}
+        onBaseline={setBaseline}
+        onDelete={deleteVersion}
+      />
+
+      <div ref={comparePanel} className="scroll-mt-20">
+        <Panel title={t('workspace.compare.heading')} icon={GitCompare}>
+          {bases.length === 0 || !project.good ? (
+            <p className="text-xs text-slate-400">{t('workspace.compare.none')}</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {bases.map((base) => (
+                <Button
+                  key={base}
+                  tone={shownComparison?.base === base ? 'info' : 'plain'}
+                  aria-pressed={shownComparison?.base === base}
+                  disabled={busy !== null}
+                  onClick={() => compare(base)}
+                >
+                  {t(`workspace.snapshot.${base}`)}
+                </Button>
+              ))}
+            </div>
+          )}
+          {shownComparison && (
+            <div className="space-y-3">
+              <PublicationReviewPanel
+                review={shownComparison.data.review}
+                locale={gameLocale}
+                title={t('workspace.compare.title', { base: shownComparison.baseName })}
+                description={t('workspace.compare.note', { revision: shownComparison.data.snapshot.revision })}
+              />
+              <RulesetDiffView diff={shownComparison.data.diff} locale={gameLocale} />
+            </div>
+          )}
+        </Panel>
+      </div>
     </div>
-  );
-}
-
-/** To the minute, in the language of the page. */
-const formatDateTime = (timestamp: number, locale: string): string =>
-  new Date(timestamp).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-
-function SnapshotLine({ snapshot }: { snapshot: ProjectSnapshot }): React.JSX.Element {
-  const { t, locale } = useI18n();
-  const webEdit = snapshot.via === 'upload' && snapshot.label === 'web_edit';
-  const via = webEdit ? 'web_edit' : snapshot.via === 'copy' && snapshot.label ? 'copy_published' : snapshot.via;
-  const label = webEdit ? null : snapshot.via === 'github' ? snapshot.label?.slice(0, 7) : snapshot.via === 'restore' ? null : snapshot.label;
-  return (
-    <p className="text-slate-400">
-      {t('workspace.revision', { revision: snapshot.revision })} · {t(`workspace.via.${via}`)}
-      {label && <span className="font-mono"> {label}</span>} · {formatDateTime(snapshot.createdAt, locale)} ·{' '}
-      <span className={snapshot.valid ? 'text-emerald-300' : 'text-rose-300'}>
-        {t('workspace.diagnostics', { errors: snapshot.errorCount, warnings: snapshot.warningCount })}
-      </span>
-    </p>
   );
 }
 

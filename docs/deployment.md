@@ -19,6 +19,8 @@ pnpm --filter @rbd/api exec wrangler d1 migrations apply DB --remote
 
 The database may be unable to serve requests while a migration runs. `wrangler d1 time-travel restore DB --bookmark=<bookmark>` returns it to the recorded state and discards everything written since.
 
+Going back to a Worker from before `0007_snapshot_history.sql` keeps working, but that version deletes a project's [history](projects.md#history) with the next write to it.
+
 ## Deploy
 
 Merging the pull request from `main` to `production` deploys the website and the API: Cloudflare Workers Builds builds every push to `production`. Its settings are in the Cloudflare dashboard. Apply the migrations before merging. The same merge starts the release of a new version, which does not deploy anything itself. See [releasing.md](releasing.md).

@@ -12,6 +12,10 @@ export const formatDate = (timestamp: number | null | undefined, locale: string)
         day: 'numeric',
       });
 
+/** To the minute, in the language of the page. */
+export const formatDateTime = (timestamp: number, locale: string): string =>
+  new Date(timestamp).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 /** One localized, actionable sentence per unmet requirement. */
@@ -44,6 +48,7 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'project_too_large',
   'source_invalid',
   'baseline_invalid',
+  'snapshot_in_use',
   'event_conflict',
   'settings_changed',
   'settings_version_required',

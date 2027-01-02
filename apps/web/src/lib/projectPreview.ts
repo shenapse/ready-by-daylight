@@ -23,7 +23,7 @@ import {
 import { type ChangeScope, type DraftChange, sameScope } from './draftChanges';
 import { LOOKUP_FILTERS, type LookupFilter } from './lookup';
 import { RULE_VIEWS, type RuleView, ruleViewOf } from './ruleViews';
-import type { CompareBase, ProjectDetail, SnapshotName } from './types';
+import type { CompareBase, CompareRef, HistorySnapshot, ProjectDetail, SnapshotId, SnapshotName, SnapshotRef } from './types';
 
 // The state and derived data of the project preview, without any rendering.
 
@@ -86,8 +86,8 @@ export const COMPARE_BASES: readonly CompareBase[] = ['previous_good', 'baseline
  * Two that exist only in the browser, while editing. `saved`: the saved files a draft started from.
  * `start`: what somebody without an account started from (`/editor`), where nothing is saved.
  */
-export type PreviewBase = CompareBase | 'saved' | 'start';
-export const PREVIEW_BASES: readonly PreviewBase[] = ['saved', ...COMPARE_BASES];
+export type PreviewBase = CompareRef | 'saved' | 'start';
+export const PREVIEW_BASES: readonly Exclude<PreviewBase, SnapshotId>[] = ['saved', ...COMPARE_BASES];
 export const RULED_CATEGORIES: readonly RuledCategory[] = [...RULE_CATEGORIES, 'maps'];
 /** What the Equipment tab looks up. A power add-on concerns a single killer, whose page has everything on it. */
 export const LOOKUP_CATEGORIES: readonly RuledCategory[] = RULED_CATEGORIES.filter((category) => category !== 'killer_power_addons');
@@ -102,6 +102,20 @@ export type GroupSection = (typeof GROUP_SECTIONS)[number];
 export const POOL_SECTIONS: readonly PoolCategory[] = ['killers', 'perks', 'items', 'addons', 'offerings', 'maps'];
 
 const SNAPSHOT_NAMES: readonly SnapshotName[] = ['source', 'good', 'previous_good', 'baseline'];
+const SNAPSHOT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const isSnapshotId = (value: unknown): value is SnapshotId => typeof value === 'string' && SNAPSHOT_ID.test(value);
+const snapshotId = (value: unknown): SnapshotId | undefined => (isSnapshotId(value) ? value : undefined);
+
+/** What a version is called: by its role, or by its revision when it was chosen from the history. */
+export function snapshotLabel(
+  t: (key: string, params?: Record<string, string | number>) => string,
+  ref: SnapshotRef | PreviewBase,
+  history: readonly Pick<HistorySnapshot, 'id' | 'revision'>[] | null | undefined,
+): string {
+  if (!isSnapshotId(ref)) return t(`workspace.snapshot.${ref}`);
+  const revision = history?.find(({ id }) => id === ref)?.revision;
+  return revision === undefined ? t('workspace.history.version') : t('workspace.revision', { revision });
+}
 
 /**
  * What the preview shows, kept in the address: reloading the page or the data, going back, and a link
@@ -109,7 +123,7 @@ const SNAPSHOT_NAMES: readonly SnapshotName[] = ['source', 'good', 'previous_goo
  */
 export interface PreviewSearch {
   /** Defaults to `good`. */
-  snapshot?: SnapshotName;
+  snapshot?: SnapshotRef;
   base?: PreviewBase;
   /** Set while the files are being edited. */
   edit?: 1;
@@ -142,8 +156,8 @@ export function parsePreviewSearch(search: Record<string, unknown>): PreviewSear
   // The build check was a part of the killer's page, and links to it are still around.
   const moved = search.tab === 'killers' && search.section === 'build';
   return {
-    snapshot: oneOf(SNAPSHOT_NAMES, search.snapshot),
-    base: oneOf(PREVIEW_BASES, search.base),
+    snapshot: oneOf(SNAPSHOT_NAMES, search.snapshot) ?? snapshotId(search.snapshot),
+    base: oneOf(PREVIEW_BASES, search.base) ?? snapshotId(search.base),
     edit: search.edit === 1 || search.edit === '1' || search.edit === true ? 1 : undefined,
     mode: search.mode === 'player' ? 'player' : undefined,
     tab: moved ? 'build' : oneOf(PREVIEW_TABS, search.tab),
@@ -342,8 +356,12 @@ export function parseEditorSearch(search: Record<string, unknown>): EditorSearch
   return { ...places, save: flag(search.save), guide: flag(search.guide) };
 }
 
-/** The reference to compare with: the chosen one if there is one, else the version that is live. */
-export function pickCompareBase<B extends PreviewBase>(chosen: PreviewBase | undefined, available: readonly B[]): B | null {
+/**
+ * The reference to compare with: the chosen one if there is one, else the version that is live. One from the
+ * history is not looked up: the server knows whether it is still there.
+ */
+export function pickCompareBase<B extends PreviewBase>(chosen: PreviewBase | undefined, available: readonly B[]): B | SnapshotId | null {
+  if (isSnapshotId(chosen)) return chosen;
   const find = (wanted: PreviewBase | undefined) => available.find((base) => base === wanted);
   return find(chosen) ?? find('start') ?? find('saved') ?? find('published') ?? find('baseline') ?? find('previous_good') ?? null;
 }

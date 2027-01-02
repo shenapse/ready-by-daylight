@@ -189,9 +189,9 @@ Projects live on <a href="/workspace">Projects</a> and hold your working files s
 
 A personal project can be **copied** to an organization where you have write access (only the newest files are copied—never events, links, or tokens). See the <a href="/organizer">Organizer Guide</a> for full eligibility and organization application steps.
 
-### The Four Snapshots
+### Snapshots and History
 
-Every edit, upload, or sync creates an immutable snapshot. A project retains pointers to at most four:
+Every edit, upload, or sync that changes the files creates an immutable snapshot. Four of them have a role:
 
 | Snapshot | Role |
 | --- | --- |
@@ -201,6 +201,12 @@ Every edit, upload, or sync creates an immutable snapshot. A project retains poi
 | `baseline` | Optional user-chosen reference (a valid snapshot, the live published version, or an event) used by diffs and *Changes*. |
 
 Publishing always requires `source` (the newest files) to be valid (`409 source_invalid`). An older `good` snapshot is never silently published in its place.
+
+Earlier versions without errors stay in the **History** on the project page: the newest 20 of a personal project, 40 of an organization project. You can view, compare, export, and restore each of them, or use it as the baseline. In *Changes*, pick one under **Compare with** → *Choose from the history…*.
+
+- **MCP edits are thinned out.** Of a series of edits by the same person less than 30 minutes apart, only the last stays once it is no longer among the 10 newest versions. Other versions are never thinned out. To keep a version for longer, make it the baseline.
+- **Deleting** single versions is up to the project's owner, and in an organization the owner and managers. Versions with one of the roles above cannot be deleted.
+- **While GitHub manages the project**, you can view, compare, and export the history, but not restore from it.
 
 ---
 

@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { analyzeChangeImpact, type AuthoredChange, type ChangeImpact, type RuledCategory } from '@rbd/core';
 import { useI18n } from '../../i18n';
 import { isExplanationOnly, summarizeImpact } from '../../lib/changeImpact';
-import { COMPARE_BASES, PREVIEW_BASES, type PreviewBase } from '../../lib/projectPreview';
+import { formatDateTime } from '../../lib/eligibility';
+import { COMPARE_BASES, isSnapshotId, PREVIEW_BASES, type PreviewBase } from '../../lib/projectPreview';
 import { PublicationReviewPanel } from '../PublicationReview';
 import { RulesetDiffView } from '../RulesetDiffView';
 import { Badge, Button, Loading, Notice, Panel } from '../ui';
@@ -29,39 +30,75 @@ export function ChangesTab({ bases, baseControl }: { bases: readonly PreviewBase
   );
 }
 
+/** Stands for the versions of the history, which have a list of their own. */
+const FROM_HISTORY = 'history';
+
 /** The reference of the comparison, which the marks of what changed follow in every place. */
 function BaseSelect({ bases }: { bases: readonly PreviewBase[] }): React.JSX.Element {
-  const { t } = useI18n();
-  const { base, go } = usePreview();
+  const { t, locale } = useI18n();
+  const { base, go, history, preview } = usePreview();
+  const [choosing, setChoosing] = useState(false);
+  const chosen = isSnapshotId(base) ? base : null;
+  const versions = history?.filter(({ id }) => id !== preview.snapshot.id) ?? [];
+  const fromHistory = choosing || chosen !== null;
   return (
-    <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-      {t('studio.base')}
-      <select
-        value={base ?? ''}
-        disabled={bases.length === 0}
-        onChange={(e) => go.select({ base: e.target.value as PreviewBase })}
-        className={`${selectClass} py-1.5 disabled:opacity-50`}
-      >
-        {!base && <option value="">{t('common.none')}</option>}
-        {(bases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
-          <option key={option} value={option} disabled={!bases.includes(option)}>
-            {t(`workspace.snapshot.${option}`)}
+    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+      <label className="flex flex-wrap items-center gap-2">
+        {t('studio.base')}
+        <select
+          value={fromHistory ? FROM_HISTORY : (base ?? '')}
+          disabled={bases.length === 0 && versions.length === 0 && !fromHistory}
+          onChange={(e) => {
+            const next = e.target.value;
+            setChoosing(next === FROM_HISTORY);
+            if (next !== FROM_HISTORY) go.select({ base: next as PreviewBase });
+          }}
+          className={`${selectClass} py-1.5 disabled:opacity-50`}
+        >
+          {!base && <option value="">{t('common.none')}</option>}
+          {(bases.includes('saved') ? PREVIEW_BASES : COMPARE_BASES).map((option) => (
+            <option key={option} value={option} disabled={!bases.includes(option)}>
+              {t(`workspace.snapshot.${option}`)}
+            </option>
+          ))}
+          <option value={FROM_HISTORY} disabled={versions.length === 0}>
+            {t('workspace.history.choose')}
           </option>
-        ))}
-      </select>
-    </label>
+        </select>
+      </label>
+      {fromHistory && (
+        <select
+          aria-label={t('workspace.history.heading')}
+          value={chosen ?? ''}
+          onChange={(e) => isSnapshotId(e.target.value) && go.select({ base: e.target.value })}
+          className={`${selectClass} py-1.5`}
+        >
+          {/* One that is not in the list was deleted, or the list has not arrived. */}
+          {!versions.some(({ id }) => id === chosen) && (
+            <option value={chosen ?? ''} disabled>
+              {t(chosen ? 'workspace.history.version' : 'workspace.history.chooseVersion')}
+            </option>
+          )}
+          {versions.map(({ id, revision, createdAt }) => (
+            <option key={id} value={id}>
+              {t('workspace.revision', { revision })} · {formatDateTime(createdAt, locale)}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }
 
 function Changes(): React.JSX.Element {
   const { t } = useI18n();
-  const { preview, base, comparison, comparisonError, gameLocale, ruleset, trial, local, editing } = usePreview();
+  const { preview, base, baseName, comparison, comparisonError, gameLocale, ruleset, trial, local, editing } = usePreview();
   const authored = useMemo(() => (comparison ? analyzeChangeImpact(comparison.before, ruleset) : []), [comparison, ruleset]);
   const impact = useMemo(() => comparison && summarizeImpact(comparison.diff, comparison.before, ruleset), [comparison, ruleset]);
   if (!base) return <Notice>{t('workspace.compare.none')}</Notice>;
   if (comparisonError) return <Notice tone="warning">{comparisonError}</Notice>;
   if (!comparison || !impact) return <Loading label={t('common.loading')} />;
-  const name = t(`workspace.snapshot.${base}`);
+  const name = baseName(base);
   // Reasons are only known for the files that the draft started from, not for those of another base.
   const ownBase = base === 'saved' || base === 'start';
   const explanations = ownBase ? (editing?.changes.filter(isExplanationOnly) ?? []) : [];

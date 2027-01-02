@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import type { HistoryState } from '@tanstack/react-router';
 import { type GameCatalog, getCatalog, resolveLocalizedText } from '@rbd/catalog';
 import {
@@ -9,6 +9,7 @@ import {
   type HealthReport,
   type RuledCategory,
 } from '@rbd/core';
+import { useI18n } from '../../i18n';
 import type { DraftChange, EntryReasons } from '../../lib/draftChanges';
 import type { DraftOperation } from '../../lib/draftOperations';
 import type { ProjectDraft } from '../../lib/projectDraft';
@@ -21,10 +22,11 @@ import {
   type PreviewBase,
   type PreviewSearch,
   type PreviewTab,
+  snapshotLabel,
 } from '../../lib/projectPreview';
 import { askReveal } from '../../lib/reveal';
 import type { EditBlocker } from '../../lib/projects';
-import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
+import type { HistorySnapshot, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../../lib/types';
 import type { PendingInputs } from './edit/pending';
 
 /** Moves around the preview. Each leads to a tab and leaves the other selections alone. */
@@ -100,6 +102,10 @@ export interface PreviewContextValue {
   sourceHealth: HealthReport | null;
   membership: MembershipMap;
   base: PreviewBase | null;
+  /** What a reference is called. */
+  baseName: (base: PreviewBase) => string;
+  /** The versions to choose a reference from; `null` where there are none, and until they are loaded. */
+  history: readonly HistorySnapshot[] | null;
   /** `null` while it loads, when it failed, and when there is nothing to compare with. */
   comparison: ProjectComparison | null;
   comparisonError: string | null;
@@ -125,7 +131,7 @@ export type PreviewInput = Pick<
   PreviewContextValue,
   'project' | 'preview' | 'search' | 'base' | 'comparison' | 'comparisonError' | 'gameLocale' | 'go'
 > &
-  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker' | 'trial' | 'local' | 'openFile'>>;
+  Partial<Pick<PreviewContextValue, 'editing' | 'editBlocker' | 'trial' | 'local' | 'openFile' | 'history'>>;
 
 /** Derives everything the tabs share. */
 export function usePreviewModel(input: PreviewInput): PreviewContextValue {
@@ -149,7 +155,10 @@ export function usePreviewModel(input: PreviewInput): PreviewContextValue {
         entityName(catalog, category === 'maps' ? 'map' : category, slug, gameLocale),
     };
   }, [ruleset, gameLocale]);
-  return { ...input, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, trial: input.trial ?? false, local: input.local ?? false, openFile: input.openFile ?? null, ruleset, health, sourceHealth, membership, changes, ...names };
+  const { t } = useI18n();
+  const history = input.history ?? null;
+  const baseName = useCallback((base: PreviewBase) => snapshotLabel(t, base, history), [t, history]);
+  return { ...input, history, baseName, editing: input.editing ?? null, editBlocker: input.editBlocker ?? null, trial: input.trial ?? false, local: input.local ?? false, openFile: input.openFile ?? null, ruleset, health, sourceHealth, membership, changes, ...names };
 }
 
 export const PreviewContext = createContext<PreviewContextValue | null>(null);
