@@ -1,6 +1,6 @@
 {
   "name": "@ready-by-daylight/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Write, check and review Dead by Daylight tournament rules locally: the rbd command, an MCP server and the Review Studio",
   "keywords": [
     "dead-by-daylight",
