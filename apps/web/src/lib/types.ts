@@ -1322,3 +1322,43 @@ export interface PublicGallery {
   ruleset: { name: LocalizedText; orgName: string; path: string; versionLabel: string };
   sheets: PublicGallerySheet[];
 }
+
+export type GalleryKind = 'killer' | 'survivor';
+
+/** Names a sheet in a list of changes. */
+export interface GallerySheetRef {
+  /** As in the preview, which lacks sheets that are hidden now. */
+  id: string;
+  title: string;
+  kind: GalleryKind;
+  /** Who is played or faced. Null for common rules only. */
+  killer: string | null;
+}
+
+type GallerySheetContent = Pick<PublicGallerySheet, 'title' | 'description' | 'build'>;
+
+/** What a publication changes for visitors. Without a public gallery, there is nothing to compare with. */
+export interface GalleryChanges {
+  /** `republish` opens a gallery that was withdrawn. */
+  mode: 'first' | 'republish' | 'update';
+  added: GallerySheetRef[];
+  updated: Array<GallerySheetRef & { before: GallerySheetContent; after: GallerySheetContent }>;
+  removed: GallerySheetRef[];
+  unchangedCount: number;
+  settings: Array<{
+    field: Exclude<keyof GallerySettings, 'logo'>;
+    before: string | boolean | null;
+    after: string | boolean | null;
+    /** Only where `showPlayerNames` is turned on: the names that become public. */
+    playerNames?: string[];
+  }>;
+  /** The ruleset is unlisted, which the gallery has not revealed yet. */
+  newlyUnlisted: boolean;
+}
+
+/** The answer to a preview. Nothing is stored. */
+export interface GalleryPreview {
+  preview: PublicGallery;
+  hiddenSheets: number;
+  changes: GalleryChanges;
+}

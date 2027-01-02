@@ -37,7 +37,7 @@ A sheet is a copy of the build, made when you publish or by [auto-publish](#auto
 | Who added or changed a build, and its history |
 | Members, notification destinations and API tokens of the watchlist |
 
-Publishing a gallery for an unlisted ruleset reveals its name and lets visitors open its rules. The preview warns you about this.
+Publishing a gallery for an unlisted ruleset reveals its name and lets visitors open its rules. The preview warns you about this unless the last publication already revealed them.
 
 ### What a publisher can show
 
@@ -61,6 +61,8 @@ These limits also apply to galleries published before they existed. Such items a
 Unless [auto-publish](#auto-publish) is on, editing or syncing a build never changes its published copy. The Gallery tab marks such a build as **Unpublished changes** and shows the differences. While **Show player names** is off, a changed nickname alone does not count, because visitors never see it. The copy changes only when a manager includes the current build and publishes again.
 
 Each build in the tab looks as the current choice would publish it: the published version, or the current build once **Publish the current build** is ticked. While the two differ, the tab names the one shown and gives the check result of both. **Needs attention** lists the builds with unpublished changes or with violations in the version shown or published.
+
+The first preview shows the whole gallery. For an update, **Review changes** lists only what will be different for visitors: settings, and the sheets added, updated or removed. **Show the whole gallery** opens the rest.
 
 What you reviewed is what gets published. Publication is refused, and the preview closes, in these cases:
 
@@ -116,11 +118,11 @@ A copy that breaks, or whose violations change, is reported through the watchlis
 
 ## How sheets are arranged
 
-Sheets are grouped by Killer, and each Killer has separate sections for the builds that play them and the Survivor builds against them. Survivor builds without an opposing Killer have a section of their own at the end, **Common rules only**. Within a section, larger teams come first, and sheets with a different number of players start a new row. The Killer's face and name stay in view while you scroll, except on low screens. Killers with a single sheet stand next to each other on wide screens.
+Sheets are grouped by Killer, and each Killer has separate sections for the builds that play them and the Survivor builds against them. Survivor builds without an opposing Killer have a section of their own at the end, **Common rules only**. Within a section, larger teams come first, and sheets with a different number of players start a new row. A Killer with a single sheet has no heading: the sheet itself shows the face and name.
 
 The two sides are never combined into one sheet, because their loadouts are chosen independently.
 
-Visitors can show one side only, choose a Killer by face or name, and search for builds, perks and items. While a search or filter is active, the page shows how many sheets match. An organization's introduction and sheet descriptions, and the dates, open on demand. The publisher, and whether the name is verified, is always visible.
+A bar at the top stays in view while you scroll, except on low screens. There visitors can show one side only, choose a Killer by face or name, and search for builds, perks and items. Until a Killer is chosen, the bar names the one whose builds are in view. While a search or filter is active, the page shows how many sheets match. The date of the last change stands beside a sheet's title. An organization's introduction and sheet descriptions, and the other dates, open on demand. The publisher, and whether the name is verified, is always visible.
 
 ## Links and embeds
 
@@ -132,7 +134,7 @@ If you are signed in and may publish the gallery, its public page also has **Ope
 
 For a website, copy the code under **Share** → **Embed**. You can preview the embed in a new tab first. The Gallery tab of the watchlist has embed code as well. The ordinary public page cannot be framed. Later publications appear in the embed by themselves.
 
-- **Fixed filters:** off at first, so visitors can change the filters. When on, they lock the chosen Killer, side or both inside the embed. Without a Killer or side there is nothing to fix. A search is never locked: visitors can always change or clear it.
+- **Fixed filters:** off at first, so visitors can change the filters. When on, they lock the chosen Killer, side or both inside the embed. A locked Killer is shown with face and name. Without a Killer or side there is nothing to fix. A search is never locked: visitors can always change or clear it.
 - **Language:** chosen with the code, which then has `lang=en` or `lang=ja` in the address. It applies to the texts and the game's names. Visitors can switch inside the embed without changing their settings on RBD.
 - **Height:** set above the code, from 320 to 2,000 pixels. It starts at 800, or 600 with fixed filters. Longer galleries scroll inside the frame. The frame does not grow by itself.
 

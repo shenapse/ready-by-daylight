@@ -651,6 +651,8 @@ export interface WatchGalleryRow {
   auto_publish_enabled_by: string | null;
   /** Counts publications, withdrawals and moderation, but not what auto-publish writes. */
   epoch: number;
+  /** Whether the ruleset was unlisted when a person last published. `null` if that was not recorded yet. */
+  published_unlisted: number | null;
   moderation_status: 'active' | 'hidden';
   moderation_reason: string | null;
   moderated_by_user_id: string | null;

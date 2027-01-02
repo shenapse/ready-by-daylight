@@ -409,7 +409,7 @@ async function prepareSheets(
   c: ServiceContext,
   list: WatchlistRow,
   content: GalleryContent,
-): Promise<{ target: AvailableTarget; publisher: Publisher; next: NextSheet[] }> {
+): Promise<{ target: AvailableTarget; publisher: Publisher; published: WatchGallerySheetRow[]; next: NextSheet[] }> {
   if (list.target_type !== 'ruleset') {
     throw new ApiError(409, 'gallery_unsupported', 'Builds for a temporary event cannot be published');
   }
@@ -422,7 +422,8 @@ async function prepareSheets(
   const publisher = await findPublisher(db, list);
   requireAllowed(content, publisher);
   const builds = new Map((await listBuilds(db, list.id)).map((row) => [row.id, row]));
-  const published = new Map((await listSheets(db, list.id)).map((row) => [row.build_id, row]));
+  const publishedRows = await listSheets(db, list.id);
+  const published = new Map(publishedRows.map((row) => [row.build_id, row]));
   const next: NextSheet[] = [];
   for (const { buildId, revision, description } of content.sheets) {
     const build = builds.get(buildId);
@@ -455,24 +456,138 @@ async function prepareSheets(
       updated_at: isSame ? before.updated_at : now,
     });
   }
-  return { target, publisher, next };
+  return { target, publisher, published: publishedRows, next };
 }
 
-/** Exactly what visitors would get, without storing anything. */
+/** Names a sheet in a list of changes. Killer and side are those that it is found under. */
+interface SheetRef {
+  /** As in the preview, which lacks sheets that are hidden now. */
+  id: string;
+  title: string;
+  kind: 'killer' | 'survivor';
+  /** Who is played or faced. `null` for common rules only. */
+  killer: string | null;
+}
+interface SheetContent {
+  title: string;
+  description: string | null;
+  build: BuildLoadout;
+}
+const SETTING_FIELDS = [
+  'teamName',
+  'introduction',
+  'websiteUrl',
+  'discordUrl',
+  'showPlayerNames',
+  'showDates',
+  'violationDisplay',
+] as const satisfies ReadonlyArray<keyof GallerySettings>;
+
+/** What a publication changes for visitors, who see nothing yet unless it is an `update`. */
+export interface GalleryChanges {
+  /** `republish` opens a gallery that was withdrawn. */
+  mode: 'first' | 'republish' | 'update';
+  added: SheetRef[];
+  updated: Array<SheetRef & { before: SheetContent; after: SheetContent }>;
+  removed: SheetRef[];
+  unchangedCount: number;
+  settings: Array<{
+    field: (typeof SETTING_FIELDS)[number];
+    before: string | boolean | null;
+    after: string | boolean | null;
+    /** Only where `showPlayerNames` is turned on: the names that become public. */
+    playerNames?: string[];
+  }>;
+  /** The ruleset is unlisted, which the gallery has not revealed yet. */
+  newlyUnlisted: boolean;
+}
+
+const playersOf = (build: BuildLoadout): Array<{ playerLabel?: string }> =>
+  build.mode === 'solo_killer' ? [build.killer] : build.mode === 'solo_survivor' ? [build.survivor] : build.survivors;
+
+function sheetRef({ public_id, title, build_json }: Pick<WatchGallerySheetRow, 'public_id' | 'title' | 'build_json'>): SheetRef {
+  const build = JSON.parse(build_json) as BuildLoadout;
+  return build.mode === 'solo_killer'
+    ? { id: public_id, title, kind: 'killer', killer: build.killer.killerSlug || null }
+    : { id: public_id, title, kind: 'survivor', killer: build.againstKillerSlug || null };
+}
+
+function describeChanges(
+  existing: WatchGalleryRow | null,
+  settings: GallerySettings,
+  { target, publisher, published, next }: Awaited<ReturnType<typeof prepareSheets>>,
+): GalleryChanges {
+  const isUnlisted = !target.owner!.isListed;
+  if (existing?.is_published !== 1) {
+    return {
+      mode: existing ? 'republish' : 'first',
+      added: next.map(sheetRef),
+      updated: [],
+      removed: [],
+      unchangedCount: 0,
+      settings: [],
+      newlyUnlisted: isUnlisted,
+    };
+  }
+  const [before, after] = [restrictSettings(settingsOf(existing), publisher), restrictSettings(settings, publisher)];
+  // Turning names on or off is one change of the settings, and not one of every sheet.
+  const comparesNames = before.showPlayerNames && after.showPlayerNames;
+  const contentOf = (row: Pick<WatchGallerySheetRow, 'title' | 'description' | 'build_json'>): SheetContent => ({
+    title: row.title,
+    description: restrictDescription(row.description, publisher),
+    build: publicBuild(JSON.parse(row.build_json) as BuildLoadout, comparesNames),
+  });
+  const old = new Map(published.map((row) => [row.build_id, row]));
+  const kept = new Set(next.map(({ build_id }) => build_id));
+  const added: GalleryChanges['added'] = [];
+  const updated: GalleryChanges['updated'] = [];
+  for (const sheet of next) {
+    const copy = old.get(sheet.build_id);
+    if (!copy) {
+      added.push(sheetRef(sheet));
+      continue;
+    }
+    const [was, is] = [contentOf(copy), contentOf(sheet)];
+    if (JSON.stringify(was) !== JSON.stringify(is)) updated.push({ ...sheetRef(sheet), before: was, after: is });
+  }
+  const playerNames = () => [
+    ...new Set(next.flatMap(({ build_json }) => playersOf(JSON.parse(build_json) as BuildLoadout).flatMap(({ playerLabel }) => playerLabel || []))),
+  ];
+  return {
+    mode: 'update',
+    added,
+    updated,
+    removed: published.filter(({ build_id }) => !kept.has(build_id)).map(sheetRef),
+    unchangedCount: next.length - added.length - updated.length,
+    settings: SETTING_FIELDS.filter((field) => before[field] !== after[field]).map((field) => ({
+      field,
+      before: before[field],
+      after: after[field],
+      ...(field === 'showPlayerNames' && after.showPlayerNames && { playerNames: playerNames() }),
+    })),
+    newlyUnlisted: isUnlisted && existing.published_unlisted !== 1,
+  };
+}
+
+/** Exactly what visitors would get and what that changes, without storing anything. */
 export async function previewGallery(
   c: ServiceContext,
   list: WatchlistRow,
   content: GalleryContent,
-): Promise<{ preview: PublicGallery; hiddenSheets: number }> {
-  const { target, publisher, next } = await prepareSheets(c, list, content);
+): Promise<{ preview: PublicGallery; hiddenSheets: number; changes: GalleryChanges }> {
+  const prepared = await prepareSheets(c, list, content);
   const existing = await findGallery(c.env.DB, list.id);
   const preview = publicGallery(
     { id: existing?.public_id ?? null, settings: content.settings, updatedAt: c.var.deps.now() },
-    publisher,
-    target,
-    next,
+    prepared.publisher,
+    prepared.target,
+    prepared.next,
   );
-  return { preview, hiddenSheets: next.length - preview.sheets.length };
+  return {
+    preview,
+    hiddenSheets: prepared.next.length - preview.sheets.length,
+    changes: describeChanges(existing, content.settings, prepared),
+  };
 }
 
 /** Replaces the gallery's settings and sheets in one transaction, and opens it. */
@@ -494,6 +609,7 @@ export async function publishGallery(
   const writeId = crypto.randomUUID();
   const mine = 'EXISTS (SELECT 1 FROM watch_galleries WHERE watchlist_id = ?1 AND write_id = ?2)';
   const settingsJson = JSON.stringify(content.settings);
+  const isUnlisted = Number(!target.owner!.isListed);
   const written = next.map((sheet, position) => ({
     buildId: sheet.build_id,
     publicId: sheet.public_id,
@@ -516,17 +632,17 @@ export async function publishGallery(
       ? db
           .prepare(
             `UPDATE watch_galleries SET settings_json = ?3, write_id = ?2, revision = revision + 1, epoch = epoch + 1, is_published = 1,
-               ended_sheets = 0,
+               ended_sheets = 0, published_unlisted = ?6,
                published_at = CASE is_published WHEN 1 THEN published_at ELSE ?4 END, updated_at = ?4
              WHERE watchlist_id = ?1 AND revision = ?5 AND moderation_status = 'active' RETURNING revision`,
           )
-          .bind(list.id, writeId, settingsJson, now, expectedRevision)
+          .bind(list.id, writeId, settingsJson, now, expectedRevision, isUnlisted)
       : db
           .prepare(
-            `INSERT INTO watch_galleries (watchlist_id, write_id, settings_json, published_at, updated_at, public_id)
-             VALUES (?1, ?2, ?3, ?4, ?4, ?5) ON CONFLICT (watchlist_id) DO NOTHING RETURNING revision`,
+            `INSERT INTO watch_galleries (watchlist_id, write_id, settings_json, published_at, updated_at, public_id, published_unlisted)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6) ON CONFLICT (watchlist_id) DO NOTHING RETURNING revision`,
           )
-          .bind(list.id, writeId, settingsJson, now, randomToken(16)),
+          .bind(list.id, writeId, settingsJson, now, randomToken(16), isUnlisted),
     db
       .prepare(
         `DELETE FROM watch_gallery_sheets WHERE watchlist_id = ?1 AND ${mine}

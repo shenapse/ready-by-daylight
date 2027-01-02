@@ -29,7 +29,8 @@ function Entity({ content }: { content: SlotContent | null }): React.JSX.Element
   );
 }
 
-function Row({ label, before, after }: { label: string; before: React.ReactNode; after: React.ReactNode }): React.JSX.Element {
+/** One thing that changed, from what to what. */
+export function DiffRow({ label, before, after }: { label: string; before: React.ReactNode; after: React.ReactNode }): React.JSX.Element {
   return (
     <li className="flex flex-wrap items-center gap-2 wrap-anywhere">
       <span className="text-slate-400">{label}</span>
@@ -43,18 +44,26 @@ function Row({ label, before, after }: { label: string; before: React.ReactNode;
 const slotKey = ({ role, survivorIndex = 0, slotType, slotIndex = 0 }: BuildDiff['slots'][number]['slot']): string =>
   `${role}-${survivorIndex}-${slotType}-${slotIndex}`;
 
-interface DiffRow {
+interface RowContent {
   key: string;
   label: string;
   before: React.ReactNode;
   after: React.ReactNode;
 }
 
-function diffRows(t: Translate, diff: BuildDiff, title?: { before: string; after: string } | null): DiffRow[] {
+interface TextChange {
+  before: string;
+  after: string;
+}
+
+function diffRows(t: Translate, diff: BuildDiff, title?: TextChange | null, description?: TextChange | null): RowContent[] {
   const none = t('common.none');
   const change = diff.mode && describeModeChange(t, diff.mode.before, diff.mode.after);
   return [
     ...(title ? [{ key: 'title', label: t('watch.build.title'), before: title.before || none, after: title.after || none }] : []),
+    ...(description
+      ? [{ key: 'description', label: t('gallery.sheet.description'), before: description.before || none, after: description.after || none }]
+      : []),
     ...(change
       ? [
           {
@@ -137,19 +146,22 @@ export function BuildComparison({
 export function BuildDiffList({
   diff,
   title,
+  description,
 }: {
   diff: BuildDiff;
-  title?: { before: string; after: string } | null;
+  title?: TextChange | null;
+  /** Of a published sheet. */
+  description?: TextChange | null;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const rows = diffRows(t, diff, title);
+  const rows = diffRows(t, diff, title, description);
   if (rows.length === 0) {
     return <p className="text-xs text-slate-400">{t('watch.history.noChanges')}</p>;
   }
   return (
     <ul className="space-y-1 text-xs">
       {rows.map(({ key, ...row }) => (
-        <Row key={key} {...row} />
+        <DiffRow key={key} {...row} />
       ))}
     </ul>
   );

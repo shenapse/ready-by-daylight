@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GalleryCandidateCard } from '../src/components/watch/GalleryCandidateCard.js';
 import { WatchFixBar } from '../src/components/watch/WatchFixBar.js';
 import { WatchBuildsTab } from '../src/components/watch/WatchBuildsTab.js';
-import { PreviewDialog, WatchGalleryTab } from '../src/components/watch/WatchGalleryTab.js';
+import { PreviewDialog } from '../src/components/watch/GalleryPreviewDialog.js';
+import { WatchGalleryTab } from '../src/components/watch/WatchGalleryTab.js';
+import { RelativeTime } from '../src/components/watch/WatchStatus.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import type { GalleryCandidate } from '../src/lib/gallery.js';
 import { rulesOfCheck, type WatchRules } from '../src/lib/useWatchRules.js';
@@ -210,19 +212,25 @@ describe('the Gallery tab', () => {
     expect(editor).toContain(text('watch.gallery.withheldStored'));
   });
 
-  it('says before a publication what it deletes', () => {
+  const CHANGES = { mode: 'update', added: [], updated: [], removed: [], unchangedCount: 0, settings: [], newlyUnlisted: false };
+  const review = (changes: object, sheets: object[] = [], hiddenSheets = 0, more: object = {}) => {
     const preview = {
       gallery: { id: 'g', ...settings, publisherType: 'anonymous', collapseViolations: false, updatedAt: null },
       ruleset: { name: { en: 'Main' }, orgName: 'League', path: '/rules/league/main', versionLabel: 'v1' },
-      sheets: [],
+      sheets,
     };
+    return page(
+      createElement(PreviewDialog, {
+        review: { version: { epoch: 0, revision: 1 }, content: { settings, sheets: [] }, preview, hiddenSheets, changes: { ...CHANGES, ...changes } },
+        rulesetName: 'Main', withheld: [], representativeNotice: false, busy: false, onClose: () => undefined, onPublish: () => undefined, ...more,
+      } as unknown as React.ComponentProps<typeof PreviewDialog>),
+    );
+  };
+  const names = (before: boolean, after: boolean, playerNames?: string[]) => ({ field: 'showPlayerNames', before, after, ...(playerNames && { playerNames }) });
+
+  it('says before a publication what it deletes', () => {
     const dialog = (withheld: string[], representativeNotice: string | false = false, resumesAutoPublish = false) =>
-      page(
-        createElement(PreviewDialog, {
-          review: { version: { epoch: 0, revision: 1 }, content: { settings, sheets: [] }, preview, hiddenSheets: 0 },
-          rulesetName: 'Main', isUnlisted: false, isUpdate: true, resumesAutoPublish, withheld, representativeNotice, busy: false, onClose: () => undefined, onPublish: () => undefined,
-        } as unknown as React.ComponentProps<typeof PreviewDialog>),
-      );
+      review({ settings: [names(true, false)] }, [], 0, { withheld, representativeNotice, resumesAutoPublish });
     expect(dialog([])).not.toContain(text('watch.gallery.withheldDelete'));
     for (const words of [text('watch.gallery.withheldDelete'), 'Introduction, Website', text('watch.gallery.withheldDeleteNote')]) {
       expect(dialog(['introduction', 'websiteUrl'])).toContain(words);
@@ -235,10 +243,86 @@ describe('the Gallery tab', () => {
     expect(button(dialog([], 'REASON'), 'watch.gallery.update')).toContain('disabled=""');
   });
 
+  it('shows a gallery that opens as a whole, with what holds for every one', () => {
+    for (const mode of ['first', 'republish']) {
+      const html = review({ mode });
+      for (const key of ['previewTitle', 'linkNote', 'pngNote']) expect(html).toContain(text(`watch.gallery.${key}`));
+      expect(html).toContain(text('gallery.publisher'));
+      expect(button(html, 'watch.gallery.publish')).not.toContain('disabled=""');
+      expect(html).not.toContain(text('watch.gallery.unlisted'));
+      expect(review({ mode, newlyUnlisted: true })).toContain(text('watch.gallery.unlisted'));
+    }
+  });
+
+  it('reviews only what an update changes', () => {
+    const ref = (id: string, title: string, more: object = {}) => ({ id, title, kind: 'survivor', killer: 'the_nurse', ...more });
+    const shown = (id: string, title: string) => ({ id, title, description: null, build: solo('the_nurse'), status: 'valid', violationCount: 0, violations: [], dates: null });
+    const content = (title: string, build = solo('the_nurse')) => ({ title, description: null, build });
+    const html = review(
+      {
+        added: [ref('a', 'New one'), ref('h', 'Hidden one')],
+        updated: [{ ...ref('u', 'After'), before: { ...content('Before'), description: 'Old words' }, after: content('After', { ...solo('the_nurse'), survivor: { ...slot, perks: ['lithe'] } } as BuildLoadout) }],
+        removed: [ref('r', 'Gone one', { kind: 'killer' })],
+        unchangedCount: 7,
+        settings: [names(false, true, ['Meg', 'Ada'])],
+      },
+      [shown('a', 'New one'), shown('u', 'After'), shown('k', 'Kept one')],
+      1,
+    );
+    expect(html).toContain('2 added · 1 updated · 1 removed · Player names on');
+    expect(html).toContain(text('watch.gallery.review.newNames', { names: 'Meg, Ada' }));
+    expect(count(html, '<article')).toBe(2);
+    for (const part of ['Playing The Nurse', 'Gone one', 'Hidden one', '<del', 'Before', 'Old words', 'Lithe']) expect(html).toContain(part);
+    expect(html).toContain(text('watch.gallery.review.unchanged', { count: 7 }));
+    expect(html).toContain(text('watch.gallery.hiddenSheets', { count: 1 }));
+    // The rest waits until somebody opens it, and nothing is said again that was said before.
+    expect(html).toContain(text('watch.gallery.review.whole'));
+    for (const words of ['Kept one', text('gallery.publisher'), text('watch.gallery.linkNote'), text('watch.gallery.pngNote'), text('watch.gallery.unlisted')]) expect(html).not.toContain(words);
+    expect(html).not.toContain('type="checkbox"');
+    expect(review({ newlyUnlisted: true })).toContain(text('watch.gallery.unlisted'));
+  });
+
+  it('has nothing to publish without a change, except what only a publication clears', () => {
+    const html = review({ unchangedCount: 3 });
+    expect(html).toContain(text('watch.gallery.review.nothing'));
+    expect(button(html, 'watch.gallery.update')).toContain('disabled=""');
+    for (const more of [{ withheld: ['logo'] }, { endedSheets: 2 }]) expect(button(review({}, [], 0, more), 'watch.gallery.update')).not.toContain('disabled=""');
+  });
+
+  it('has the settings above the builds, and the switch of auto-publish with the state', () => {
+    const html = render(null);
+    const places = [text('watch.auto.label'), text('watch.gallery.display'), text('watch.gallery.profile'), text('watch.gallery.builds'), 'data-publish-bar'].map((part) => html.indexOf(part));
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(places.every((place) => place > 0)).toBe(true);
+    // The names of Killers stick below the bar of the list.
+    expect(html).toContain(text('watch.gallery.selected', { chosen: 0, count: 1 }));
+  });
+
+  it('sums up the publisher once there is something to sum up', () => {
+    const html = render(null, { settings: { ...settings, teamName: 'Fog' } });
+    expect(html).not.toContain(label(text('watch.gallery.publisherName')));
+    expect(html).toMatch(new RegExp(`>${text('gallery.publisherStatus.unverified')}</span><bdi[^>]*>Fog</bdi>`));
+    expect(html).toContain(`<span>${text('watch.gallery.profileEdit')}</span>`);
+    expect(render(null, {})).toContain(label(text('watch.gallery.publisherName')));
+    // Something that cannot be published is never folded away.
+    expect(render(null, { settings: { ...settings, teamName: 'https://a.test' } })).toContain(text('watch.gallery.publisherNameInvalid'));
+  });
+
+  it('always offers the first publication, and an update only with a change', () => {
+    const first = render(null);
+    expect(button(first, 'watch.gallery.preview')).toContain('disabled=""');
+    expect(first).toContain(text('watch.gallery.chooseOne'));
+    const sheets = [{ ...watched('One', killer('the_trapper')), buildId: 'One', description: null }];
+    expect(button(render(null, { sheets, isPublished: false }), 'watch.gallery.preview')).not.toContain('disabled=""');
+    expect(render(null, { sheets })).not.toContain('data-publish-bar');
+    expect(button(render(null, { sheets, endedSheets: 1 }), 'watch.gallery.preview')).not.toContain('disabled=""');
+    expect(render(null, null, false)).not.toContain('data-publish-bar');
+  });
+
   it('can publish again only to delete what is withheld', () => {
     const one = watched('One', killer('the_trapper'));
     const sheets = [{ ...one, buildId: 'One', description: null }];
-    expect(button(render(null, { sheets }), 'watch.gallery.preview')).toContain('disabled=""');
+    expect(button(render(null, { sheets }), 'watch.gallery.preview')).toBeUndefined();
     expect(button(render(null, { sheets, withheld: ['logo'] }), 'watch.gallery.preview')).not.toContain('disabled=""');
   });
 
@@ -301,6 +385,36 @@ describe('the bar above a watched build', () => {
   });
 });
 
+describe('the date on a card', () => {
+  const DAY = 24 * 60 * 60_000;
+  const date = (age: number, utcDateAfterDays?: number) => page(createElement(RelativeTime, { at: Date.now() - age, utcDateAfterDays }));
+  const inWords = (html: string) => html.replace(/<[^>]+>/g, '');
+
+  it('is relative for six days, then the day in UTC', () => {
+    expect(inWords(date(7 * DAY - 60_000, 7))).toBe('6 days ago');
+    const at = new Date(Date.now() - 7 * DAY);
+    const expected = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(at);
+    expect(inWords(date(7 * DAY, 7))).toBe(expected);
+    expect(date(7 * DAY, 7)).toMatch(/title="[^"]*:\d\d/);
+    // Everywhere else it stays relative.
+    expect(inWords(date(8 * DAY))).toBe('last week');
+  });
+
+  it('follows the title outside of the heading, and leads where there is none', () => {
+    const at = Date.now() - 2 * DAY;
+    const tab = (title: string) =>
+      page(
+        createElement(WatchBuildsTab, {
+          details: { watchlist: { id: 'l', invalidBuilds: 0 }, target: { path: null, available: true }, gallery: null, builds: [watched(title, killer('the_trapper'), { updatedAt: at })], limits: { builds: 50 } } as unknown as WatchlistDetails,
+          canEdit: true, violationsOnly: false, onOpenCrafter: () => undefined, onReload: async () => undefined,
+        }),
+      );
+    expect(tab('One')).toMatch(/<\/h2><time [^>]*><span class="sr-only">Updated <\/span>2 days ago<\/time>/);
+    expect(count(tab('One'), '<time')).toBe(1);
+    expect(tab('')).toMatch(/<h2 class="sr-only">.*?<\/h2><time /s);
+  });
+});
+
 describe('the rules that explain a result', () => {
   const rules = { selection: { kind: 'public', versionTag: '2.0' } } as unknown as WatchRules;
   const target = { versionKey: 'v2', versionLabel: '2.0', checkedVersionKey: 'v1', checkedVersionLabel: '1.0' } as WatchlistDetails['target'];
@@ -331,6 +445,13 @@ describe('a candidate for the gallery', () => {
         onChange: () => undefined,
       }),
     );
+
+  it('has the date of the copy shown, outside of the label', () => {
+    const [then, now] = [Date.UTC(2020, 0, 2), Date.UTC(2021, 4, 6)];
+    const dated = { ...candidate, build: { ...build, updatedAt: now }, published: { ...published, updatedAt: then } };
+    expect(render(false, '', dated)).toMatch(/<\/label><\/h5><time [^>]*>.*?Jan 2, 2020<\/time>/);
+    expect(render(true, '', dated)).toMatch(/<\/label><\/h5><time [^>]*>.*?May 6, 2021<\/time>/);
+  });
 
   it('never hides a violation in the published copy', () => {
     for (const update of [false, true]) {

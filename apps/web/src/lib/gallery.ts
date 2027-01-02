@@ -5,6 +5,7 @@ import { getBuildSide, localizeViolation } from './buildState';
 import { getPlayer, getRuleKillerSlug, getSlotContent, listLoadoutSlots } from './loadout';
 import type {
   GalleryContent,
+  GalleryKind,
   GallerySettings,
   PublicGallery,
   PublicGallerySheet,
@@ -24,8 +25,8 @@ export const DESCRIPTION_MAX = 500;
 // What the visitor looks at. It is in the address, so that a view can be shared.
 // ---------------------------------------------------------------------------
 
-export const GALLERY_KINDS = ['killer', 'survivor'] as const;
-export type GalleryKind = (typeof GALLERY_KINDS)[number];
+export const GALLERY_KINDS = ['killer', 'survivor'] as const satisfies readonly GalleryKind[];
+export type { GalleryKind };
 
 /** In place of a Killer: Survivor builds that name no opponent. */
 export const NO_KILLER = 'none';
@@ -395,6 +396,9 @@ export const rebaseAfterWithdrawal = (base: DraftBase, before: GalleryVersion, a
     ? { ...base, epoch: after.epoch, revision: base.revision + 1 }
     : base;
 
+const sameChoice = (a?: GalleryDraft['sheets'][string], b?: GalleryDraft['sheets'][string]): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.description === b.description && a.update === b.update);
+
 /**
  * Puts what the person changed on top of the sheets that auto-publish wrote meanwhile. Settings and
  * every sheet that the person touched stay theirs; the others follow the gallery.
@@ -409,13 +413,11 @@ export function rebaseOnAutoPublish(
     galleryCandidates(details, draft.settings).flatMap(({ build, state }) => (state === 'changed' ? [build.id] : [])),
   );
   const known = new Set(details.builds.map(({ id }) => id));
-  const same = (a?: GalleryDraft['sheets'][string], b?: GalleryDraft['sheets'][string]) =>
-    a === b || (a !== undefined && b !== undefined && a.description === b.description && a.update === b.update);
   const sheets: GalleryDraft['sheets'] = {};
   // The gallery's own first, in its order, as in a draft without changes.
   for (const id of new Set([...Object.keys(next.sheets), ...Object.keys(draft.sheets)])) {
     const mine = draft.sheets[id];
-    const wanted = same(mine, base.draft.sheets[id]) ? next.sheets[id] : mine;
+    const wanted = sameChoice(mine, base.draft.sheets[id]) ? next.sheets[id] : mine;
     if (wanted && known.has(id)) sheets[id] = { ...wanted, update: wanted.update && changed.has(id) };
   }
   return { base: { ...galleryVersion(details.gallery), draft: next }, draft: { settings: draft.settings, sheets } };
@@ -440,6 +442,16 @@ export function initialDraft({ gallery }: Pick<WatchlistDetails, 'gallery'>): Ga
       (gallery?.sheets ?? []).map(({ buildId, description }) => [buildId, { description: description ?? '', update: false }]),
     ),
   };
+}
+
+/** How many things a draft changes: sheets, and settings of the gallery. The order of the sheets is not one. */
+export function countDraftChanges(base: GalleryDraft, draft: GalleryDraft): number {
+  const settings = Object.keys({ ...base.settings, ...draft.settings }) as Array<keyof GallerySettings>;
+  const sheets = new Set([...Object.keys(base.sheets), ...Object.keys(draft.sheets)]);
+  return (
+    settings.filter((key) => (base.settings[key] ?? null) !== (draft.settings[key] ?? null)).length +
+    [...sheets].filter((id) => !sameChoice(base.sheets[id], draft.sheets[id])).length
+  );
 }
 
 /** Whether the copy differs from the build as it is now. */

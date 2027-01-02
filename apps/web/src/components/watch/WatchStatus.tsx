@@ -8,15 +8,43 @@ import { targetName, watchState } from '../../lib/watch';
 import { EligibilityReasons } from '../DiscordEligibilityPanel';
 import { Badge, Notice, StateText } from '../ui';
 
+const DAY = 24 * 60 * 60_000;
+
 /** "2 hours ago", with the exact time on hover. `label` is a message with a `{{time}}` around it. */
-export function RelativeTime({ at, label }: { at: number; label?: string }): React.JSX.Element {
+export function RelativeTime({
+  at,
+  label,
+  prefix,
+  utcDateAfterDays,
+  className,
+}: {
+  at: number;
+  label?: string;
+  /** For screen readers only, where the place says it to everybody else. */
+  prefix?: string;
+  /** From this age on, the date in UTC instead: the same for every reader, and short. */
+  utcDateAfterDays?: number;
+  className?: string;
+}): React.JSX.Element {
   const { t, locale } = useI18n();
   const date = new Date(at);
-  const time = relativeTime(at, locale);
+  const time =
+    utcDateAfterDays !== undefined && Date.now() - at >= utcDateAfterDays * DAY
+      ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date)
+      : relativeTime(at, locale);
   return (
-    <time dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
+    <time dateTime={date.toISOString()} title={date.toLocaleString(locale)} className={className}>
+      {prefix && <span className="sr-only">{prefix} </span>}
       {label ? t(label, { time }) : time}
     </time>
+  );
+}
+
+/** When a build was last changed, right after the title on its card. */
+export function CardDate({ at }: { at: number }): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <RelativeTime at={at} prefix={t('watch.build.updatedPrefix')} utcDateAfterDays={7} className="shrink-0 whitespace-nowrap text-xs text-slate-400" />
   );
 }
 

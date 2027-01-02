@@ -262,7 +262,6 @@ describe('readSheets', () => {
         existing: [],
         capacity: 10,
         path: '/rules/org/cup',
-        titleFor: () => 'Suggested',
         ...over,
       },
     );
@@ -282,7 +281,7 @@ describe('readSheets', () => {
       ],
       { existing: [{ build: nurse(['lethal_pursuer']) }], capacity: 2, onProgress: progress },
     );
-    expect(result.builds.map(({ title }) => title)).toEqual(['Mine', 'Suggested']);
+    expect(result.builds.map(({ title }) => title)).toEqual(['Mine', '']);
     expect(result.skipped).toEqual([
       { file: '1.png', reason: 'duplicate' },
       { file: '2.png', reason: 'not_a_sheet' },

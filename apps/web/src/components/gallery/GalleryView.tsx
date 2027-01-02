@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { resolveLocalizedText } from '@rbd/catalog';
 import type { BuildViolation } from '@rbd/core';
 import { BellRing, BookOpen, ExternalLink, Flag, Globe, Link2, MessageCircle, Share2 } from 'lucide-react';
@@ -21,11 +21,12 @@ import {
 } from '../../lib/gallery';
 import type { PublicGallery, PublicGallerySheet } from '../../lib/types';
 import { useGradual } from '../../lib/useGradual';
+import { useListTop } from '../../lib/useStickyBar';
 import { rulesOfVersion, useWatchRules } from '../../lib/useWatchRules';
+import { ContextBar, STICKY_TOP, type Surface } from '../ContextBar';
 import { EntityViewSwitch } from '../EntityViewSwitch';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
-import { type CardPlace, KillerGroups } from '../KillerGroup';
-import { SearchInput } from '../SearchInput';
+import { type CardPlace, KillerGroups, SECTION_ICONS } from '../KillerGroup';
 import { SheetGrid } from '../SheetGrid';
 import { Button, buttonClass, SELECTED_SEGMENT } from '../ui';
 import { RelativeTime } from '../watch/WatchStatus';
@@ -33,12 +34,13 @@ import { FixedEmbedHeader, OpenWholeGallery } from './FixedEmbedHeader';
 import { GalleryAbout, GalleryPublisher } from './GalleryPublisher';
 import { GalleryShareDialog } from './GalleryShareDialog';
 import { GallerySheetCard } from './GallerySheetCard';
-import { KillerFilter } from './KillerFilter';
+import { GallerySearchField } from './GallerySearchField';
+import { KillerFilter, KillerPicker } from './KillerFilter';
 
 const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
-const SEGMENTS = 'inline-flex rounded-xl border border-slate-800 bg-[#111623] p-0.5 text-xs font-semibold';
+const SEGMENTS = 'inline-flex shrink-0 rounded-xl border border-slate-800 bg-[#0b0f19] p-0.5 text-xs font-semibold';
 const segmentClass = (isSelected: boolean) =>
-  `rounded-lg px-3 py-2 ${isSelected ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'}`;
+  `rounded-lg px-1.5 py-1.5 sm:px-3 ${isSelected ? SELECTED_SEGMENT : 'text-slate-400 hover:text-slate-200'}`;
 const NO_LOCKS: GalleryLocks = {};
 /** The preview stands in a dialog, whose title is above that of the gallery. */
 const HEADINGS = {
@@ -67,7 +69,7 @@ export function GalleryView({
   /** What a fixed embed shows for good. `view` holds it as well. */
   locks?: GalleryLocks;
   onView: (view: GallerySearch) => void;
-  surface: 'page' | 'embed' | 'preview';
+  surface: Surface;
   /** For the header of a fixed embed. */
   languageSwitch?: React.ReactNode;
   /** Of the watchlist behind the gallery, for a visitor who may manage it. */
@@ -83,6 +85,10 @@ export function GalleryView({
   const [png, setPng] = useState<ExportSheetDialogProps['sheet'] | null>(null);
   const [isSharing, setIsSharing] = useState(false);
   const closePng = useCallback(() => setPng(null), []);
+  const [isPicking, setIsPicking] = useState(false);
+  const closePicker = useCallback(() => setIsPicking(false), []);
+  const bar = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
 
   const killers = useMemo(() => listKillers(filterSheets(sheets, { kind: view.kind }, gameLocale), gameLocale), [sheets, view.kind, gameLocale]);
   // The controls answer at once, and the list follows. Text, because the view is a new object each time.
@@ -99,6 +105,9 @@ export function GalleryView({
     () => new Set(groups.flatMap(({ sections }) => sections.flatMap((section) => section.sheets)).slice(0, count)),
     [groups, count],
   );
+  const layout = useMemo(() => ({ rendered, entityView }), [rendered, entityView]);
+  const killersInList = useMemo(() => groups.map(({ key }) => key), [groups]);
+  useListTop(bar, list, JSON.stringify(listView));
   const isFixed = hasLocks(locks);
   // A fixed embed is about its own part of the gallery, and counts nothing else.
   const inScope = useMemo(() => filterSheets(sheets, locks, gameLocale), [sheets, locks, gameLocale]);
@@ -220,89 +229,107 @@ export function GalleryView({
         </header>
       )}
 
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {choosesKind && (
-            <div role="group" aria-label={t('gallery.filter.kind')} className={SEGMENTS}>
-              {([undefined, ...GALLERY_KINDS] as const).map((kind) => (
+      <ContextBar ref={bar} label={t('gallery.filter.label')} place={STICKY_TOP[surface]} className="max-sm:gap-1.5 max-[359px]:flex-wrap">
+        {choosesKind && (
+          <div role="group" aria-label={t('gallery.filter.kind')} className={SEGMENTS}>
+            {([undefined, ...GALLERY_KINDS] as const).map((kind) => {
+              const Icon = kind && SECTION_ICONS[kind];
+              const name = t(kind ? `crafter.role.${kind}` : 'gallery.filter.all');
+              return (
                 <button
                   key={kind ?? 'all'}
                   type="button"
                   aria-pressed={view.kind === kind}
+                  title={name}
                   onClick={() => onView({ ...view, kind })}
                   className={segmentClass(view.kind === kind)}
                 >
-                  {t(kind ? `crafter.role.${kind}` : 'gallery.filter.all')}
+                  {Icon && <Icon className="h-4 w-4 sm:hidden" aria-hidden="true" />}
+                  <span className={Icon ? 'max-sm:sr-only' : ''}>{name}</span>
                 </button>
-              ))}
-            </div>
-          )}
-          {!locks.killer && (
-            <KillerFilter value={view.killer} killers={killers} gameLocale={gameLocale} onChange={(killer) => onView({ ...view, killer })} />
-          )}
-          <SearchInput
-            value={view.q ?? ''}
-            onChange={(q) => onView({ ...view, q: q || undefined })}
-            placeholder={t('gallery.filter.search')}
-            className={isFixed ? 'flex-[1_1_100%] sm:flex-[1_1_14rem]' : 'flex-[1_1_14rem]'}
-          />
-          <EntityViewSwitch view={chosenEntityView} onChange={setEntityView} />
-        </div>
+              );
+            })}
+          </div>
+        )}
+        <KillerFilter
+          value={view.killer}
+          isLocked={locks.killer !== undefined}
+          gameLocale={gameLocale}
+          first={killersInList}
+          bar={bar}
+          list={list}
+          layout={layout}
+          onOpen={() => setIsPicking(true)}
+          onClear={() => onView({ ...view, killer: undefined })}
+        />
+        <GallerySearchField value={view.q ?? ''} onChange={(q) => onView({ ...view, q: q || undefined })} />
+        <EntityViewSwitch view={chosenEntityView} onChange={setEntityView} />
+      </ContextBar>
+      {isPicking && (
+        <KillerPicker
+          value={view.killer}
+          killers={killers}
+          gameLocale={gameLocale}
+          onChange={(killer) => onView({ ...view, killer })}
+          onClose={closePicker}
+        />
+      )}
+
+      <div ref={list} className={isFixed ? 'space-y-3' : 'space-y-4'}>
         {/* In view only while something is filtered out. Screen readers always hear how many there are. */}
-        <p role="status" className={isFiltered ? 'text-xs text-slate-400' : 'sr-only'}>
+        <p role="status" aria-live="polite" className={isFiltered ? 'text-xs text-slate-400' : 'sr-only'}>
           {t(isFiltered ? 'gallery.count.filtered' : 'gallery.count.all', { shown: shown.length, count: inScope.length })}
           {foldedCount > 0 && ` · ${t('gallery.count.folded', { count: foldedCount })}`}
         </p>
+
+        {shown.length === 0 && (
+          <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-300">
+            {isFixed && inScope.length === 0 ? (
+              <>
+                <p>{t('gallery.fixed.empty')}</p>
+                {gallery.id !== null && <OpenWholeGallery galleryId={gallery.id} />}
+              </>
+            ) : (
+              <>
+                <p>{t(isFiltered ? 'gallery.noMatches' : 'gallery.empty')}</p>
+                {isFiltered &&
+                  (isFixed && view.q ? (
+                    <Button onClick={() => onView({ ...view, q: undefined })}>{t('gallery.filter.clearSearch')}</Button>
+                  ) : (
+                    <Button onClick={() => onView(locks)}>{t('gallery.filter.clear')}</Button>
+                  ))}
+              </>
+            )}
+          </div>
+        )}
+
+        <KillerGroups
+          blocks={headingBlocks(groups, sheets, isFolded)}
+          gameLocale={gameLocale}
+          headings={groupLevels}
+          sticky={false}
+          hideKiller={locks.killer !== undefined}
+        >
+          {({ kind, sheets: members }, place) => {
+            const folded = members.filter(isFolded);
+            return (
+              <>
+                {renderCards(members.filter((sheet) => !isFolded(sheet)), place)}
+                {folded.length > 0 && (
+                  <details className="gallery-violations">
+                    <summary className="w-fit cursor-pointer py-1 text-sm font-semibold text-rose-300">
+                      {t('gallery.folded', { count: folded.length })}
+                    </summary>
+                    <SheetGrid kind={kind} className="mt-2">
+                      {renderCards(folded, place)}
+                    </SheetGrid>
+                  </details>
+                )}
+              </>
+            );
+          }}
+        </KillerGroups>
       </div>
-
-      {shown.length === 0 && (
-        <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#111623] p-6 text-center text-sm text-slate-300">
-          {isFixed && inScope.length === 0 ? (
-            <>
-              <p>{t('gallery.fixed.empty')}</p>
-              {gallery.id !== null && <OpenWholeGallery galleryId={gallery.id} />}
-            </>
-          ) : (
-            <>
-              <p>{t(isFiltered ? 'gallery.noMatches' : 'gallery.empty')}</p>
-              {isFiltered &&
-                (isFixed && view.q ? (
-                  <Button onClick={() => onView({ ...view, q: undefined })}>{t('gallery.filter.clearSearch')}</Button>
-                ) : (
-                  <Button onClick={() => onView(locks)}>{t('gallery.filter.clear')}</Button>
-                ))}
-            </>
-          )}
-        </div>
-      )}
-
-      <KillerGroups
-        blocks={headingBlocks(groups, sheets, isFolded)}
-        gameLocale={gameLocale}
-        surface={surface}
-        headings={groupLevels}
-        prominent
-        hideKiller={locks.killer !== undefined}
-      >
-        {({ kind, sheets: members }, place) => {
-          const folded = members.filter(isFolded);
-          return (
-            <>
-              {renderCards(members.filter((sheet) => !isFolded(sheet)), place)}
-              {folded.length > 0 && (
-                <details className="gallery-violations">
-                  <summary className="w-fit cursor-pointer py-1 text-sm font-semibold text-rose-300">
-                    {t('gallery.folded', { count: folded.length })}
-                  </summary>
-                  <SheetGrid kind={kind} className="mt-2">
-                    {renderCards(folded, place)}
-                  </SheetGrid>
-                </details>
-              )}
-            </>
-          );
-        }}
-      </KillerGroups>
 
       {isSharing && gallery.id !== null && (
         <GalleryShareDialog

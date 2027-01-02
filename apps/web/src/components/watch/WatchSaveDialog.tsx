@@ -16,7 +16,6 @@ import {
   loadLastWatchlist,
   preferredWatchlist,
   saveLastWatchlist,
-  suggestBuildTitle,
   targetName,
   targetOfSelection,
   unmetForWatch,
@@ -90,7 +89,6 @@ export function WatchSaveDialog({
     };
   }, []);
 
-  const suggestedTitle = suggestBuildTitle(build, t, gameLocale);
   const target = targetOfSelection(selection);
   const isEnded = selection.kind === 'event' && selection.effectiveStatus === 'archived';
   const currentName =
@@ -126,7 +124,7 @@ export function WatchSaveDialog({
       }
       const { gallery } = await addWatchBuilds(
         destination.id,
-        [{ title: cleanTitle(title) || cleanTitle(suggestedTitle), build: canonicalBuild(build) }],
+        [{ title: cleanTitle(title), build: canonicalBuild(build) }],
         mayPublish(autoPublish, optOut),
       );
       saveLastWatchlist(destination.id);
@@ -191,7 +189,7 @@ export function WatchSaveDialog({
     >
       <label className="block text-xs font-semibold text-slate-400">
         {t('watch.build.title')}
-        <input value={title} maxLength={WATCH_TITLE_MAX} placeholder={suggestedTitle} onChange={(e) => setTitle(e.target.value)} className={`mt-1 ${inputClass}`} />
+        <input value={title} maxLength={WATCH_TITLE_MAX} placeholder={t('watch.save.titlePlaceholder')} onChange={(e) => setTitle(e.target.value)} className={`mt-1 ${inputClass}`} />
       </label>
       {failure !== null && <Notice tone="error">{errorMessage(failure, t('watch.loadFailed'))}</Notice>}
       {!data && failure === null && <Loading label={t('common.loading')} />}

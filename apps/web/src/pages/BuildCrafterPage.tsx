@@ -612,7 +612,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
     void loading.then((loaded) => setRulesFailed(!loaded));
   });
   const mine = fix.base && {
-    title: cleanTitle(title) || fix.base.title,
+    title: cleanTitle(title),
     build: canonicalBuild(build),
   };
   const isDirty =

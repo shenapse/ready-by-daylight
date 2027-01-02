@@ -513,7 +513,8 @@ describe('builds and the team', () => {
       updatedBy: { kind: 'user', user: { id: owner.userId } },
     });
     const post = (body: unknown) => owner.post(`${LISTS}/${list}/builds`, body, 400);
-    await post({ title: '', build: survivor() });
+    await post({ title: null, build: survivor() });
+    await post({ title: 'x'.repeat(121), build: survivor() });
     await post({ title: 'x', build: { mode: 'other' } });
     await post({ title: 'x', build: bothSides });
     await owner.patch(`${LISTS}/${list}/builds/${build.id}`, { expectedRevision: 1, build: bothSides }, 400);
@@ -573,7 +574,9 @@ describe('builds and the team', () => {
     }
     const { history } = await organizer.get(`${path}/history`);
     expect(history.map(({ title }: Json) => title)).toEqual(['', 'Runner', 'Runner']);
-    await organizer.post(`${LISTS}/${list}/builds`, { title: '', build }, 400);
+    // A new one needs no title either.
+    const { builds } = await organizer.post(`${LISTS}/${list}/builds`, { title: '  ', build }, 201);
+    expect(builds[0].title).toBe('');
   });
 
   it('keeps the latest 20 revisions of a build', async () => {
