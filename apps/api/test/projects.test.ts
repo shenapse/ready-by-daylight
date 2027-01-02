@@ -846,6 +846,15 @@ describe('reads and writes of an event that another request replaces meanwhile',
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM project_snapshots WHERE via = 'baseline'").get()).toEqual({ n: 1 });
   });
 
+  it('sets and clears the baseline without compiling the project to compare it', async () => {
+    await owner.post(`${path}/upload`, { files: files(['lithe'], COMMENT), expectedRevision: 1 });
+    const uncompared = [{ hasUnpublishedChanges: true, onlyFilesChanged: null }];
+    const set = (await owner.put(`${path}/baseline`, { from: 'good' })).project;
+    expect(set).toMatchObject({ baseline: { revision: 2 }, events: uncompared, liveEvents: uncompared });
+    expect((await owner.delete(`${path}/baseline`)).project).toMatchObject({ baseline: null, events: uncompared });
+    expect((await owner.get(path)).project.events).toMatchObject([{ onlyFilesChanged: true }]);
+  });
+
   it('compares the project with the revision that it lists', async () => {
     await owner.post(`${path}/upload`, { files: files(['lithe'], COMMENT), expectedRevision: 1 });
     const race = beforeStorageReads(env, save);

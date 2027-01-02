@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useI18n } from '../i18n';
-import { ApiClientError } from './api';
+import { ApiClientError, isUnanswered } from './api';
 import type { Eligibility, EligibilityUnmetReason, OrgRepresentativeStatus } from './types';
 
 export const formatDate = (timestamp: number | null | undefined, locale: string): string =>
@@ -145,6 +145,7 @@ export function useErrorMessage(): (error: unknown, fallback: string) => string 
             time: error.details?.nextUpdateAt ? new Date(error.details.nextUpdateAt).toLocaleTimeString(locale) : '—',
           });
         }
+        if (isUnanswered(error)) return t('error.unanswered');
         return error.message;
       }
       // Browsers word a failed connection differently, and always in English.

@@ -41,7 +41,7 @@ export function OpenLivePage({ orgSlug, rulesetSlug }: { orgSlug: string; rulese
 }
 
 /** `onlyFiles`: the files differ from the published ones, but publishing them would change nothing. */
-export function UnpublishedBadge({ onlyFiles }: { onlyFiles: boolean }): React.JSX.Element {
+export function UnpublishedBadge({ onlyFiles }: { onlyFiles: boolean | null }): React.JSX.Element {
   const { t } = useI18n();
   return (
     <Badge tone={onlyFiles ? 'neutral' : 'warning'}>

@@ -139,6 +139,10 @@ export function buildToReconcile(error: unknown): WatchBuild | null {
   return error instanceof ApiClientError && error.code === 'build_changed' ? (error.details?.build ?? null) : null;
 }
 
+/** The host gave up before the API could answer: whether the request took effect is unknown. */
+export const isUnanswered = (error: unknown): boolean =>
+  error instanceof ApiClientError && /^http_5\d\d$/.test(error.code);
+
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
     // A gallery on somebody else's page never acts for the person who is logged in here.
@@ -163,10 +167,8 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
     const code = typeof body.error === 'string' ? body.error : `http_${response.status}`;
-    const message =
-      typeof body.message === 'string'
-        ? body.message
-        : text.trim() || `Request failed with status ${response.status}`;
+    // Without JSON it is not the API that answered, but for example an HTML error page of the host.
+    const message = typeof body.message === 'string' ? body.message : `Request failed with status ${response.status}`;
     const retryAfterHeader = response.headers.get('Retry-After');
     const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : undefined;
 

@@ -2393,6 +2393,7 @@
   "error.already_member": "すでにこの団体のメンバーです。",
   "error.internal_error": "サーバーで問題が発生しました。時間をおいてお試しください。",
   "error.network": "サーバーに接続できませんでした。通信環境を確認してください。",
+  "error.unanswered": "サーバーの処理が途中で止まりました。変更が反映されているか確認してから、もう一度お試しください。",
   "editor.defaultName": "マイリーグ",
   "editor.badge.stored": "このブラウザに保存",
   "editor.badge.notStored": "未保存",

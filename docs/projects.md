@@ -45,7 +45,7 @@ Every write stores an immutable snapshot, except an upload, a web edit or a rest
 | The one before (`previousGood`) | To compare with or go back to. |
 | Baseline (`baseline`) | Optional, chosen by a person: a version without errors, the published version or an event. |
 
-The published version belongs to the ruleset or event, not to the project. The page shows whether the project has unpublished changes, or only changed files that would publish the same content (`onlyFilesChanged`, [what counts](github-app-sync.md#changes-without-effect)), and whether something else was published since the draft started.
+The published version belongs to the ruleset or event, not to the project. The page shows whether the project has unpublished changes, or only changed files that would publish the same content (`onlyFilesChanged`, [what counts](github-app-sync.md#changes-without-effect)), and whether something else was published since the draft started. Publishing and changing the baseline answer `onlyFilesChanged: null` where that would take another compilation; the page then keeps what it knew.
 
 ### History
 

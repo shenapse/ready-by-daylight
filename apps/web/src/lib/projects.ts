@@ -6,6 +6,7 @@ import type {
   GitHubCandidateResponse,
   GitHubSourceConfirmation,
   GitHubSyncMode,
+  ProjectDetail,
   ProjectSummary,
 } from './types';
 
@@ -99,4 +100,25 @@ export function projectState(project: ProjectSummary & { sourceErrorCode?: strin
   if (project.inactivity?.inactive) return 'inactive';
   if (project.sourceErrorCode) return 'unreadable';
   return project.sourceValid ? 'ready' : 'invalid';
+}
+
+/** Fills in the comparisons that the server left out, which hold as long as both sides are the same. */
+export function keepComparisons(next: ProjectDetail, previous: ProjectDetail | null): ProjectDetail {
+  if (!previous || previous.id !== next.id || previous.source?.id !== next.source?.id) return next;
+  const keepEvent = <T extends { id: string; onlyFilesChanged: boolean | null }>(event: T, known: readonly T[]): T => ({
+    ...event,
+    onlyFilesChanged: event.onlyFilesChanged ?? known.find(({ id }) => id === event.id)?.onlyFilesChanged ?? null,
+  });
+  const { published } = next;
+  return {
+    ...next,
+    published: published && {
+      ...published,
+      onlyFilesChanged:
+        published.onlyFilesChanged ??
+        (previous.published?.version.id === published.version.id ? previous.published.onlyFilesChanged : null),
+    },
+    events: next.events.map((event) => keepEvent(event, previous.events)),
+    liveEvents: next.liveEvents.map((event) => keepEvent(event, previous.liveEvents)),
+  };
 }

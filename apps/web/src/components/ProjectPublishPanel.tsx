@@ -3,7 +3,7 @@ import { resolveLocalizedText } from '@rbd/catalog';
 import { type ExportPolicy, exportPolicyOf } from '@rbd/core';
 import { Eye, RefreshCw, Send } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { ApiClientError, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
+import { ApiClientError, isUnanswered, publishProject, reviewProject, reviewToAcknowledge } from '../lib/api';
 import { buildChangelogPayload } from '../lib/changelog';
 import { useApp } from '../lib/context';
 import { newEventVisibility } from '../lib/rulesetSettings';
@@ -183,7 +183,8 @@ export function ProjectPublishPanel({
             void review();
             return true;
           }
-          if (error instanceof ApiClientError && STALE.has(error.code)) {
+          // Without an answer it may be published already: never offer the same publication again unchecked.
+          if (isUnanswered(error) || (error instanceof ApiClientError && STALE.has(error.code))) {
             setReviewed(null);
             void onReload();
           }
