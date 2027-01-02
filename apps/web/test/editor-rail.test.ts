@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCatalog } from '@rbd/catalog';
 import { createTestBuild } from '../src/components/preview/BuildTester.js';
+import { playerStatus } from '../src/components/preview/EditorRail.js';
 import { createPendingInputs } from '../src/components/preview/edit/pending.js';
 import { TrialBar } from '../src/components/try/TrialBar.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
@@ -81,15 +82,44 @@ describe('the rail of the editor', () => {
     expect(rest).not.toContain(text('studio.display.style'));
   });
 
-  it('leads back from the player view by the name of what it leads to', async () => {
-    const back = (mode: string) => text('studio.mode.back', { mode: text(mode) });
+  it('names both views and marks the open one', async () => {
     const [, edited] = split(await editor({ tab: 'general', mode: 'player' }));
-    expect(buttonNamed(edited, back('studio.mode.edit'))).toContain('aria-pressed="true"');
+    expect(buttonNamed(edited, text('studio.mode.player'))).toContain('aria-pressed="true"');
+    expect(buttonNamed(edited, text('studio.mode.edit'))).toContain('aria-pressed="false"');
     const [, viewed] = split(await editor({ tab: 'general', mode: 'player' }, { trial: false, editing: false }));
-    expect(buttonNamed(viewed, back('studio.mode.author'))).toContain('aria-pressed="true"');
+    expect(buttonNamed(viewed, text('studio.mode.player'))).toContain('aria-pressed="true"');
+    expect(buttonNamed(viewed, text('studio.mode.author'))).toContain('aria-pressed="false"');
+    expect(buttonNamed(viewed, text('studio.mode.edit'))).toBeUndefined();
+    // On a phone only the open view has its name in sight.
+    expect(edited).toContain(`<span>${text('studio.mode.short.player')}</span>`);
+    expect(edited).toContain(`<span class="hidden sm:inline">${text('studio.mode.short.edit')}</span>`);
     // What belongs to the author view is gone with it.
     expect(edited).not.toContain(text('studio.place.open', { trail: '' }).slice(0, -1));
     expect(buttonNamed(edited, text('studio.display.open'))).toBeUndefined();
+  });
+
+  it('says what the player view shows instead of its name again', async () => {
+    const [, trial] = split(await editor({ mode: 'player' }));
+    expect(trial).toContain(text('studio.mode.status.trial'));
+    const [, project] = split(await editor({ mode: 'player' }, { trial: false, editing: false }));
+    expect(project).toContain(text('studio.mode.status.unpublished'));
+
+    const files = (hasUnpublishedChanges: boolean) => ({ hasUnpublishedChanges });
+    const status = (input: { published?: object; liveEvents?: object[]; isLatest?: boolean; steps?: unknown[]; local?: boolean }) =>
+      playerStatus({
+        project: { published: input.published ?? null, liveEvents: input.liveEvents ?? [] },
+        preview: { isLatest: input.isLatest ?? true },
+        editing: input.steps ? { steps: input.steps } : null,
+        trial: false,
+        local: input.local ?? false,
+      } as unknown as Parameters<typeof playerStatus>[0]);
+    expect(status({ published: files(false) })).toBe('published');
+    expect(status({ published: files(true) })).toBe('unpublished');
+    expect(status({ liveEvents: [files(true), files(false)] })).toBe('published');
+    expect(status({ published: files(false), isLatest: false })).toBe('older');
+    expect(status({ published: files(false), steps: [{}] })).toBe('unsaved');
+    expect(status({ published: files(false), steps: [] })).toBe('published');
+    expect(status({ local: true, isLatest: false })).toBe('local');
   });
 
   it('keeps refreshing and editing a project in the head', async () => {

@@ -144,7 +144,7 @@ describe.each(['organization', 'personal'] as const)('an editor invited to one %
     expect(list.shared.map(({ id, isGuest }: Json) => ({ id, isGuest }))).toEqual([{ id: project.id, isGuest: true }]);
     expect([list.personal.projects, list.organizations]).toEqual([[], []]);
     expect((await guest.get('/api/auth/me')).memberships).toEqual([]);
-    expect((await guest.get(project.path)).project).toMatchObject({ isGuest: true, events: [] });
+    expect((await guest.get(project.path)).project).toMatchObject({ isGuest: true, events: [], liveEvents: [] });
     for (const path of ['', '/files', '/members', '/export']) await guest.get(`${other.path}${path}`, 404);
     if (kind === 'organization') await guest.get('/api/orgs/night-league', 403);
     expect((await owner.get(project.path)).project.isGuest).toBe(false);
@@ -201,6 +201,56 @@ describe.each(['organization', 'personal'] as const)('an editor invited to one %
     await guest.get(project.path, 404);
     // Leaving revokes nobody's link, removing somebody does.
     expect((await owner.get(`${project.path}/members`)).invites).toHaveLength(1);
+  });
+});
+
+describe('the events of a personal project, for an invited editor', () => {
+  it('are only those that players can open now, with no more than a link to them needs', async () => {
+    const owner = await login('applicant', 'owner');
+    const project = await createProject(owner);
+    const guest = await join(owner, project.path);
+    const publish = async (name: string): Promise<string> => {
+      const review = await owner.post(`${project.path}/review`, { target: { kind: 'new_event' } });
+      const { event } = await owner.post(`${project.path}/publish`, {
+        snapshotId: review.snapshotId,
+        acknowledgeNewlyAllowed: review.review.acknowledgement.token,
+        target: { kind: 'new_event', name, durationDays: 14 },
+      });
+      return event.id;
+    };
+    const detail = async (client: Client) => (await client.get(project.path)).project;
+    const names = async (client: Client) => (await detail(client)).liveEvents.map(({ name }: Json) => name).sort();
+
+    const open = await publish('Open');
+    const archived = await publish('Archived');
+    const hidden = await publish('Hidden');
+    expect(await names(guest)).toEqual(['Archived', 'Hidden', 'Open']);
+
+    await owner.call('PATCH', `/api/events/${archived}/settings`, { archived: true });
+    await (await login('admin')).call('PATCH', `/api/admin/events/${hidden}/moderation`, { status: 'hidden', reason: 'Secret reason' });
+    clock += DAY;
+    const seen = await detail(guest);
+    expect(seen.events).toEqual([]);
+    // Exactly these fields: no settings, hotfix, moderation or deletion date.
+    expect(seen.liveEvents).toEqual([
+      { id: open, name: 'Open', endsAt: clock + 13 * DAY, hasUnpublishedChanges: false, onlyFilesChanged: false },
+    ]);
+    expect(JSON.stringify(seen)).not.toMatch(/Secret reason|purgeAt|moderation|settingsVersion/);
+
+    const { revision } = await guest.get(`${project.path}/files`);
+    const { project: saved } = await guest.call('PUT', `${project.path}/files`, { files: files('sprint-burst'), expectedRevision: revision });
+    expect(saved.liveEvents).toMatchObject([{ id: open, hasUnpublishedChanges: true, onlyFilesChanged: false }]);
+
+    // The owner goes on managing all of them, and gets the same links.
+    const own = await detail(owner);
+    expect(own.events).toHaveLength(3);
+    expect(own.events[0]).toHaveProperty('settingsVersion');
+    expect(own.liveEvents).toEqual(saved.liveEvents);
+    // Seeing a link gives no right to manage the event.
+    await guest.call('PATCH', `/api/events/${open}/settings`, { archived: true }, 404);
+    clock += 13 * DAY;
+    // The session has ended by then as well.
+    expect(await names(await login('applicant', 'guest', { accountAgeDays: 30, mfaEnabled: true }))).toEqual([]);
   });
 });
 

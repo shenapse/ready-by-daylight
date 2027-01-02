@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Eye, FilePenLine, SlidersHorizontal } from 'lucide-react';
+import { BookOpen, Eye, FilePenLine, SlidersHorizontal } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import { usePreview } from './context';
+import { type PreviewContextValue, usePreview } from './context';
 import { DisplaySettings } from './DisplaySettings';
 import { PlaceButton, PlaceTrail } from './PlaceNav';
 
@@ -24,10 +24,7 @@ export function EditorRail({ children }: { /** Buttons of the page around the ed
       className="sticky top-[5.75rem] z-[35] flex h-11 items-center gap-1 rounded-xl border border-slate-800 bg-[#111623]/95 px-px shadow-lg shadow-black/30 backdrop-blur-md sm:top-[3.75rem] sm:gap-2"
     >
       {player ? (
-        <p className="flex min-w-0 flex-1 items-center gap-2 px-3 text-xs font-bold text-slate-100">
-          <Eye className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
-          <span className="truncate">{t('studio.mode.player')}</span>
-        </p>
+        <PlayerStatus />
       ) : (
         <>
           <PlaceButton />
@@ -36,39 +33,72 @@ export function EditorRail({ children }: { /** Buttons of the page around the ed
         </>
       )}
       {children}
-      <ModeButton />
+      <ModeSwitch />
     </div>
   );
 }
 
-/** Turns to the player view and back. */
-function ModeButton(): React.JSX.Element {
+/** What the player view is showing. Which view is open stands in the switch. */
+function PlayerStatus(): React.JSX.Element {
+  const { t } = useI18n();
+  const status = t(`studio.mode.status.${playerStatus(usePreview())}`);
+  return (
+    <p title={status} className="min-w-0 flex-1 truncate px-3 text-xs text-slate-300">
+      {status}
+    </p>
+  );
+}
+
+export function playerStatus({
+  project,
+  preview,
+  editing,
+  trial,
+  local,
+}: Pick<PreviewContextValue, 'project' | 'preview' | 'editing' | 'trial' | 'local'>): 'local' | 'trial' | 'unsaved' | 'older' | 'published' | 'unpublished' {
+  if (local) return 'local';
+  if (trial) return 'trial';
+  if (editing?.steps?.length) return 'unsaved';
+  // What is published is compared with the newest files only.
+  if (!preview.isLatest) return 'older';
+  const live = project.published ? [project.published] : project.liveEvents;
+  return live.some(({ hasUnpublishedChanges }) => !hasUnpublishedChanges) ? 'published' : 'unpublished';
+}
+
+/**
+ * The view of the author and that of the players, side by side. It is joined like one button of the rail, so that
+ * it does not look like the choice of a page inside the player view. On a phone only the open one has its name.
+ */
+function ModeSwitch(): React.JSX.Element {
   const { t } = useI18n();
   const { search, go, editing } = usePreview();
   const player = search.mode === 'player';
-  const author = t(editing ? 'studio.mode.edit' : 'studio.mode.author');
-  // Named after the view that it turns on; while that is on, also after where it leads back to.
-  const name = player ? t('studio.mode.back', { mode: author }) : t('studio.mode.player');
-  const Icon = player ? FilePenLine : Eye;
+  const author = editing ? 'edit' : 'author';
+  const views = [
+    { mode: undefined, id: author, icon: editing ? FilePenLine : BookOpen, active: !player },
+    { mode: 'player', id: 'player', icon: Eye, active: player },
+  ] as const;
   return (
-    <button
-      type="button"
-      aria-pressed={player}
-      aria-label={name}
-      title={name}
-      onClick={() => go.open({ mode: player ? undefined : 'player' })}
-      className={`${RAIL_BUTTON} border-sky-500/50 bg-sky-950/40 text-sky-200 hover:bg-sky-900/50`}
-    >
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      {player ? (
-        <span>{author}</span>
-      ) : (
-        <>
-          <span className="lg:hidden">{t('studio.mode.playerShort')}</span>
-          <span className="hidden lg:inline">{t('studio.mode.player')}</span>
-        </>
-      )}
-    </button>
+    <div role="group" aria-label={t('studio.mode.label')} className="flex shrink-0">
+      {views.map(({ mode, id, icon: Icon, active }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={active}
+          aria-label={t(`studio.mode.${id}`)}
+          title={t(`studio.mode.${id}`)}
+          onClick={() => {
+            if (!active) go.open({ mode });
+          }}
+          className={`${RAIL_BUTTON} first:rounded-r-none last:-ml-px last:rounded-l-none ${
+            active ? 'z-[1] border-sky-500 bg-sky-600/30 text-sky-50' : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:text-slate-50'
+          }`}
+        >
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className={active ? undefined : 'hidden sm:inline'}>{t(`studio.mode.short.${id}`)}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

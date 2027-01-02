@@ -96,4 +96,4 @@ Three different kinds of text exist in a ruleset, and they follow different visi
 | **Rulebook exports** (Discord Markdown and plain text, from the website, `rbd export`, the local Studio or MCP) | The same rules as the Rules Explorer. Organizers can ask for everything with `rbd export --author` or `audience: author`; JSON and ZIP exports for organizers always contain everything | `show_general_rules`, `show_groups`, `show_killer_overrides`; on the public page also `allow_text_export` |
 | **Preview Links (`/preview/<token>`)** | Exact Player View of the project's latest valid snapshot (`good`) | Uses the same `visibility` policy, **except** raw file downloads are always disabled on preview links |
 
-To verify exactly what players will see before publishing, switch to **Player preview** in your project's Preview page (see [Editing Workflows & Publishing](/guides/workflows/#previewing--preview-links)).
+To verify exactly what players will see before publishing, click **Player preview** on your project's page (see [Editing Workflows & Publishing](/guides/workflows/#previewing--preview-links)).

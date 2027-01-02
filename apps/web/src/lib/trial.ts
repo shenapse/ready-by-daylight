@@ -29,6 +29,7 @@ export const TRIAL_PROJECT = {
   sourceErrorCode: null,
   published: null,
   events: [],
+  liveEvents: [],
 } as unknown as ProjectDetail;
 
 export const createTrial = (origin: TrialOrigin, files: BalancingFileMap): Trial => ({ origin, draft: createDraft(files, 1) });

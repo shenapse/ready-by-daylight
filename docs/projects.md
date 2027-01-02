@@ -21,10 +21,10 @@ The owner of a personal project, and an organization's owner and managers, can i
 
 | | Invited editor |
 |---|---|
-| Sees | This project: its files, versions, previews and comparisons with the published version. It is listed under *Shared with me*. |
+| Sees | This project: its files, versions, previews and comparisons with the published version, and the links for players to what is live: the published ruleset, or the active [temporary events](#6-temporary-events) of a personal project. It is listed under *Shared with me*. |
 | Changes | The files (web edits, uploads, restoring a version) and the comparison baseline, on the website or with their own [MCP](remote-mcp.md) connection |
 | Cannot | Rename, review for publication, publish, issue or revoke preview links, use or see the GitHub link, invite or remove others, copy, reactivate or delete (`403`) |
-| Never reaches | The owner's other projects, events, rulesets' settings or organization pages |
+| Never reaches | The owner's other projects, the management of events (their settings, hotfixes, export, moderation and deletion date), rulesets' settings or organization pages. Of an event, they get its name, its end, its link and whether the project has changes that it lacks; ended and hidden events are left out. |
 | Requirements | `project_collaborator`: Discord account of 7 days, verified e-mail, confirmation within six months. An organization must be active, with a current representative. |
 
 - **Stronger access always counts.** Owners and members keep their own role, and an invite never changes it. Somebody who joins the organization later has the member's role and is no longer listed as invited.
@@ -102,7 +102,7 @@ A publication never withdraws a hotfix. `hotfixResolution: "discard"` is refused
 
 ## 4. Previews
 
-**Preview** on the project page (`/workspace/<project>/preview`) shows the newest version without errors, and says so when newer files have errors.
+The page of the rules (`/workspace/<project>/preview`) shows the newest version without errors, and says so when newer files have errors. The project page leads to it by **Edit rules**, or **View rules** where the person cannot edit, and by **Player preview**. A *preview* always means unpublished content as players would see it. A switch at the top of the page changes between the two views.
 
 - **Author view** (*Edit rules* while editing) is for everyone who may see the project. Its menu is arranged by purpose, beside the content on a wide screen and behind a button that names the open place on a narrow one. *Overview* shows what needs attention and leads to the rest. Under *The rules* (*Edit the rules* while editing), *General rules*, *Rules by killer*, *Groups*, *Find a perk or item* and *Pool* show each ruling with the rule behind it, hidden groups included. *Groups* shows a group as written, by its changes from the General rules, or as the General rules and the group together; while editing, its *Result* section shows the latter two for the draft. Under *Check*, *Errors and warnings* lists the problems, and can leave out severities and single kinds of findings (the counts elsewhere still cover all of them); *Changes* compares the version with the previous one without errors, the baseline or the published version, chosen there: first what was written differently in the rules, the group assignment, the killer files and the pool, then the effect; *Try a build* checks a loadout or a team against one killer, which also shows mistakes in the rules; *Compare killers and groups* sets killers or group combinations of this version side by side, without power add-ons and maps, which are chosen for each killer.
 - **Player preview** is what the published page would show, under the same visibility settings. *Try a build* checks a build under the rules as players would get them.
@@ -112,7 +112,7 @@ A publication never withdraws a hotfix. `hotfixResolution: "discard"` is refused
 
 ### Preview links
 
-Each project can have one preview link (`/preview/<token>`), for people without an account.
+Each project can have one preview link (`/preview/<token>`), for people without an account. It is issued on the *Publish* tab under *Pre-release preview link*, and is for feedback before the release. To tell players about published rules, use **Copy rules link** or **Copy Crafter link**: the head of the project page has them for everything that is live, and so has the message after publishing.
 
 - Issuing or replacing one needs the same requirements as publishing: organization **editors need MFA**. Revoking does not, and neither does an editor's own preview.
 - It works for 7 days and cannot be extended. A new link ends the previous one, and it can be revoked at any time. The address is shown once; only a hash is stored.
@@ -124,7 +124,7 @@ Each project can have one preview link (`/preview/<token>`), for people without 
 
 ## 5. Editing on the website
 
-**Edit rules** on the project page, or **Edit** in the preview, opens Edit Mode (`/workspace/<project>/preview?edit=1`). It is part of the author view, so each edit is made next to the rule it concerns.
+**Edit rules** on the project page, or **Edit** on the page of the rules, opens Edit Mode (`/workspace/<project>/preview?edit=1`). It is part of the author view, so each edit is made next to the rule it concerns.
 
 | Tab | Edits |
 |---|---|
@@ -206,7 +206,7 @@ All under `/api/projects`, for a logged-in person. Projects that the person cann
 | Request | Purpose |
 |---|---|
 | `GET /`, `POST /` | List; create from `files`, `zipBase64`, `base` (`empty`, `live` or `{ orgSlug, rulesetSlug }`) or `github` (`{ installationId, repositoryId, branch, directory }`), by default the live version or no rules; `orgSlug` for an organization |
-| `GET`, `PATCH`, `DELETE /:id` | Details; rename; delete (organizations: owner or manager) |
+| `GET`, `PATCH`, `DELETE /:id` | Details (`events` to manage them, for the owner only; `liveEvents` with the links' minimum, for invited editors too); rename; delete (organizations: owner or manager) |
 | `GET`, `PUT /:id/files` | The newest files with their `revision`; save web edits as one version, needs `expectedRevision` |
 | `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |
 | `GET /:id/export`, `/preview`, `/compare` | ZIP; author and player view; differences from a reference. Members only |

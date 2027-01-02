@@ -24,7 +24,7 @@ import { EligibilityReasons } from './DiscordEligibilityPanel';
 import { DocsLink } from './DocsLink';
 import { PublicationReviewDialog } from './PublicationReview';
 import { newEventVisibility } from '../lib/rulesetSettings';
-import { shareUrl } from '../lib/shareLinks';
+import { copyToClipboard, shareUrl } from '../lib/shareLinks';
 import type { EphemeralEventItem, EphemeralEventLimits } from '../lib/types';
 import { PublicationSettings } from './PublicationSettings';
 import { TemporaryEventCard } from './TemporaryEventCard';
@@ -123,13 +123,11 @@ export function TemporaryEventsPanel(): React.JSX.Element {
         ...(acknowledgeNewlyAllowed ? { acknowledgeNewlyAllowed } : {}),
       });
       setPendingReview(null);
-      showToast(t('events.manager.created'), 'success');
+      const url = shareUrl(window.location.origin, { kind: 'event', eventId: res.event.id }, 'rules');
+      // The browser may refuse to copy; the link is also in the list below.
+      void copyToClipboard(url).then((copied) => showToast(t(copied ? 'events.manager.createdCopied' : 'events.manager.created'), 'success'));
       stage(null, '', true);
       await loadEvents();
-      if (typeof window !== 'undefined') {
-        const url = shareUrl(window.location.origin, { kind: 'event', eventId: res.event.id }, 'rules');
-        void navigator.clipboard.writeText(url).catch(() => undefined);
-      }
     } catch (err) {
       const review = reviewToAcknowledge(err);
       if (review) {

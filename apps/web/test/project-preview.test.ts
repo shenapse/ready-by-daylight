@@ -343,6 +343,7 @@ const project = {
   sourceErrorCode: null,
   published: null,
   events: [],
+  liveEvents: [],
 } as unknown as ProjectDetail;
 const preview = {
   snapshot: snapshot(42),

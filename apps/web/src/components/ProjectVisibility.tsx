@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import { getOrgDetails, updateRulesetSettings } from '../lib/api';
 import { useApp } from '../lib/context';
 import { unmetForSharing } from '../lib/projects';
-import { onlyWithdraws, summarizeSettings } from '../lib/rulesetSettings';
+import { onlyWithdraws } from '../lib/rulesetSettings';
 import type { Eligibility, ProjectDetail, RulesetSummaryItem } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useSettingsEdit } from '../lib/useSettingsEdit';
@@ -13,6 +13,7 @@ import { EligibilityReasons, ReconfirmButton } from './DiscordEligibilityPanel';
 import { DocsLink } from './DocsLink';
 import { PublicationSettings, RulesetModerationNotice } from './PublicationSettings';
 import { SettingsChangedNotice } from './SettingsChangedNotice';
+import { ShareLinkButton } from './ShareLinkButton';
 import { Button, Loading, Notice, Panel } from './ui';
 
 export interface LiveSettings {
@@ -56,25 +57,6 @@ export function useLiveSettings(project: ProjectDetail | null): LiveSettings {
   }, []);
 
   return { ...state, reload, onSaved };
-}
-
-/** What the live settings are now, for the head of the project's page. They are changed in its settings. */
-export function ProjectVisibilitySummary({
-  project,
-  live: { ruleset, failed },
-}: {
-  project: ProjectDetail;
-  live: Pick<LiveSettings, 'ruleset' | 'failed'>;
-}): React.JSX.Element | null {
-  const { t } = useI18n();
-  if (!publishedOrg(project)) return null;
-  return (
-    <p className="border-t border-slate-800 pt-3 text-xs text-slate-300">
-      <span className="font-semibold">{t('workspace.visibility.heading')}</span>{' '}
-      {/* Settings that could not be read again may be wrong by now. */}
-      {failed ? t('workspace.visibility.unknown') : ruleset ? summarizeSettings(ruleset, t).join(' · ') : t('common.loading')}
-    </p>
-  );
 }
 
 /** Listing, visibility and export in the project's settings. */
@@ -193,6 +175,9 @@ function LiveSettingsForm({
             </span>
           </>
         )}
+        {(['rules', 'craft'] as const).map((destination) => (
+          <ShareLinkButton key={destination} target={{ kind: 'public', orgSlug, rulesetSlug: ruleset.slug }} destination={destination} />
+        ))}
       </div>
     </form>
   );
