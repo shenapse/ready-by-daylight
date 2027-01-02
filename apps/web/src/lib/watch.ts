@@ -420,7 +420,6 @@ export async function readSheets(
     capacity: number;
     /** `targetPath` of the watchlist, if its target can be opened. */
     path: string | null;
-    titleFor: (build: BuildLoadout) => string;
     onProgress?: (done: number) => void;
   },
 ): Promise<SheetImport> {
@@ -457,7 +456,7 @@ export async function readSheets(
         ? `/rules/${balancing.orgSlug}/${balancing.rulesetSlug}`
         : null;
     if (madeFor !== null && options.path !== null && madeFor !== options.path) result.hasOtherTarget = true;
-    result.builds.push({ title: cleanTitle(sheet.title ?? '') || options.titleFor(build), build });
+    result.builds.push({ title: cleanTitle(sheet.title ?? ''), build });
   }
   return result;
 }

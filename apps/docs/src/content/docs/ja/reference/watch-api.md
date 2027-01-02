@@ -46,7 +46,7 @@ description: 外部IDによるビルドの同期、応答の読み方、HTTPS通
 ```
 
 - `externalId` はビルドごとに固定し、重複のない1〜128文字の印字可能文字列を使います。前後に空白は入れられません。単体 PUT の場合は配列内のオブジェクトを送り、IDは本文から除いてパスに指定します。
-- `title`（1〜120文字）と `build` は必須です。サイト上でタイトルを消したビルドは、応答とWebhookの `title` が空文字列になります。`externalUrl`（HTTPS）と `note` は省略すると既存値を保持し、`null` で消去します。
+- `title`（0〜120文字）と `build` は必須です。タイトルのないビルドには `null` ではなく空文字列を送ります。応答とWebhookの `title` も空文字列になります。`externalUrl`（HTTPS）と `note` は省略すると既存値を保持し、`null` で消去します。
 - `solo_survivor` はビルド作成で[入力人数を1人にした場合の判定](/ja/concepts/build-validation/)に対応します。`survivor_squad` の `survivors` に1人だけを渡すと、チームの必須条件をその1人で満たす必要があります。
 
 ルール違反があっても同期は成功します。ビルドごとの `status` と `violations` を確認してください。一括同期の応答には `changes` 内に作成・更新・変更なし・削除・掲載終了の件数がそれぞれ `created`、`updated`、`unchanged`、`deleted`、`endedSheets` として入ります。同期したビルドは同期元で修正し、再送します。

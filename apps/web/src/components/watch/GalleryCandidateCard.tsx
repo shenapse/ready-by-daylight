@@ -19,7 +19,7 @@ import { BuildOverview } from '../BuildOverview';
 import { Badge, inputClass } from '../ui';
 import { ViolationList } from '../ViolationList';
 import { BuildDiffList } from './WatchBuildDiff';
-import { BuildStateText } from './WatchStatus';
+import { BuildStateText, CardDate } from './WatchStatus';
 
 type ChosenSheet = GalleryDraft['sheets'][string];
 
@@ -100,8 +100,8 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
 
   return (
     <article data-players={playerCount(build.build)} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <Heading className="min-w-0 flex-[1_1_12rem] text-sm font-bold text-slate-100">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <Heading className="min-w-0 text-sm font-bold text-slate-100">
           <label className="flex cursor-pointer items-center gap-2.5 py-1">
             <input
               type="checkbox"
@@ -110,19 +110,22 @@ export const GalleryCandidateCard = memo(function GalleryCandidateCard({
               onChange={(e) => onChange(build.id, e.target.checked ? { description: published?.description ?? '', update: false } : null)}
               className="h-4 w-4 shrink-0"
             />
-            <span className={shown.title ? 'wrap-anywhere min-w-0' : 'sr-only'}>{name}</span>
+            <span className={shown.title ? 'wrap-anywhere min-w-0 self-baseline' : 'sr-only'}>{name}</span>
           </label>
         </Heading>
-        {!isLive ? (
-          <Badge>
-            <CircleDashed className="h-3 w-3" aria-hidden="true" />
-            {t('watch.gallery.sheet.unpublished')}
-          </Badge>
-        ) : state === 'changed' ? (
-          <Badge tone="warning">{t('watch.gallery.sheet.changed')}</Badge>
-        ) : (
-          <Badge tone="good">{t('watch.gallery.sheet.published')}</Badge>
-        )}
+        <CardDate at={shown.updatedAt} />
+        <span className="ml-auto">
+          {!isLive ? (
+            <Badge>
+              <CircleDashed className="h-3 w-3" aria-hidden="true" />
+              {t('watch.gallery.sheet.unpublished')}
+            </Badge>
+          ) : state === 'changed' ? (
+            <Badge tone="warning">{t('watch.gallery.sheet.changed')}</Badge>
+          ) : (
+            <Badge tone="good">{t('watch.gallery.sheet.published')}</Badge>
+          )}
+        </span>
       </div>
 
       {/* The published copy is checked on its own: a fixed build does not make it valid. */}

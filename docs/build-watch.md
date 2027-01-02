@@ -53,11 +53,13 @@ Teams come to Build Watch to manage and fix builds, so the builds dominate the p
 - Cards stand in two columns at most, and only where a whole row keeps its perks at 72 px. Narrower pages have one column, where the icons of a row shrink together if they must. In a wider card the room goes to the gaps and to all icons alike, perks up to 82 px, until the row is that of the Build Sheet. No card is wider than that, so that no band runs on empty, and further room stays free at the right.
 - On the Build Sheet, the shield at the start of a Killer's row takes room, so all gaps of that row shrink alike. With the portrait beside the row there is no shield, and the row has its full gaps.
 - A filled slot has no frame, because the icon has its own and shows the rarity. A violation outlines the icon's shape in red and adds a sign. An empty slot is a dashed outline as in Build Crafter, without the plus.
-- A build without a title and a player without a nickname get neither a stand-in nor an empty line. Screen readers still hear one. A tooltip names what is in a slot, not the slot, whose place shows that already.
+- Titles are optional everywhere: when saving, on PNG import, in Crafter and in the Sync API (`""`, never `null`). Nothing makes one up. A build without a title and a player without a nickname get neither a stand-in nor an empty line. Screen readers still hear one, and so does a list where text is all that tells builds apart. A tooltip names what is in a slot, not the slot, whose place shows that already.
 - Each build's icons are one stop for the Tab key, and arrow keys move between its icons.
+- The date of the last change stands beside the title: relative for up to six days, then as a UTC date. The tooltip has the full local time. In a gallery it belongs to the dates that the publisher may switch off.
 - The title and the Survivors' nicknames can be edited on the card, all at once: one revision, one entry in the history. No rule is about them, so the check result stays. If somebody else saved first, only what the person typed goes onto the newer build, after they have seen it. Synced builds are left out, because the next sync would overwrite the names.
 - A card whose published copy differs from the build says so. The gallery itself never changes before the next publication, except by [auto-publish](#auto-publish).
 - The Gallery tab shows the copy that the current choice would publish. While it differs from the current build, both results stay visible: a fixed build must not hide a violation that visitors see. Cards stand where the current build belongs, and never move or vanish because somebody ticked them.
+- The Gallery tab is one column: the status with the address and auto-publish, notices, display, the publisher as a summary that opens for editing, and the builds. Filters, the number selected and bulk actions stick above the builds, and the heading of a Killer sticks below them. The bar that publishes sticks to the bottom, above the site's navigation, so that it is always in reach, also before the first publication.
 
 Long lists render the first screens at once and the rest right after, without a button, so that the browser's own search still finds every build.
 
@@ -71,10 +73,20 @@ Publish one sheet per selected build. Killer and Survivor loadouts are chosen in
 
 Group by Killer and then side. Nobody can choose another grouping, neither publisher nor visitor. Each combination is a section of its own, so that builds are compared only with those they could replace. Within one, larger teams come first, and builds with a different number of players never share a row. For Survivors, use the opposing Killer. Without one, label the build “common rules only” because Killer-specific restrictions have not been checked. Preserve filters in shareable links.
 
-Visitors look for a Killer first. Every Killer therefore has a heading, larger than in Build Watch and also above a single build, with the face and name at the size of the perks or above. Two Killers with one build each stand next to each other where the page is wide enough, each below its own heading. The number of builds is in view only while a filter leaves some out. Results use the words of Build Watch, plus “being checked” for a result of an earlier version. Icons or names is the only display setting, and it is always in view.
+Visitors look for a Killer first. One bar with the side, the Killer, the search and the switch between icons and names is the only thing that sticks, on the page, in embeds and in the preview. It does not stick on low screens.
+
+- Its Killer button names the Killer whose builds are at the top of the view and follows the scrolling. That is a position, not a filter: the button stays neutral, screen readers hear “All Killers, showing …”, and changes are not announced. Only a chosen Killer gives it the accent color and a separate button to clear it. Without results it shows “All Killers”.
+- With `fixed=1` and a `killer`, the name stands there as text, without a button.
+- Since the bar names the Killer, headings in the list scroll away. Only Killers with several builds have one. A single build has the face and name on its card, as in Build Watch, whose own headings still stick.
+- On phones the bar is one row. The search is an icon that opens over the row, and an active search stays visible as a chip that clears it. Only the narrowest phones get a second row, while both a Killer and a search are set.
+- A new filter brings the start of the list back below the bar if the visitor had scrolled past it.
+
+The number of builds stands below the bar, only while a filter leaves some out. Results use the words of Build Watch, plus “being checked” for a result of an earlier version. Icons or names is the only display setting, and it is always in view.
 
 ### Publication lifecycle
 
+- The first publication, and one after a withdrawal, shows the whole gallery as visitors will see it. An update shows what changes since the current public revision: settings, then added, updated and removed sheets, with the number of the others. The whole gallery opens on demand. The API compares (`changes` in the answer of `/gallery/preview`), with the public copy and not with the form.
+- Warnings in the preview are about news only: an unlisted ruleset that the last publication did not already reveal (`published_unlisted`), player names that become public, content that will be deleted. There are no checkboxes to confirm them, because pressing the button does. Without any change there is nothing to publish, unless it clears a notice.
 - Preview exactly the fields intended for public display. Allow anonymous publication and separate choices for the publisher's details, player labels and dates.
 - What a publisher may show depends on who owns the watchlist, not on who presses the button:
   - A person, also with a team: at most a name of one line, up to 40 characters, without links, always marked as unverified. No descriptions of sheets, introduction, website or Discord invite. Otherwise a gallery is free advertising space that nobody reviews.
@@ -138,7 +150,7 @@ Audit entries: `watchlist.gallery.auto_publish_setting` for the switch, `watchli
 
 - On the public page, **Share** offers the current view to any visitor as an ordinary link or as iframe code. Neither asks for a login or a role, because both only repeat what is public. Fixing the filters is off at first. The preview opens the embed's address in a new tab, never in a frame on the page, so that the site's own policy need not allow frames.
 - The address is a public contract that other sites build themselves: `killer` (a catalog slug or `none`), `kind` (`killer` or `survivor`) and `q` on `/gallery/:galleryId` and `/embed/gallery/:galleryId`, plus `lang` and `fixed` on the embed only. Do not rename them or change their meaning.
-- `fixed=1` locks `killer` and `kind`, each only if the address sets it. Without either it locks nothing. A malformed `killer` stays locked and matches nothing, so that a mistake never shows every Killer's builds. An unknown `kind` is ignored. `q` stays editable, and clearing filters keeps the locked ones. Ordinary links never carry `fixed`.
+- `fixed=1` locks `killer` and `kind`, each only if the address sets it. Without either it locks nothing. A malformed `killer` stays locked and matches nothing, so that a mistake never shows every Killer's builds. An unknown `kind` is ignored. A locked Killer is shown as face and name without controls. `q` stays editable, and clearing filters keeps the locked ones. Ordinary links never carry `fixed`.
 - A lock is presentation, not access control. The public answer still holds every visible sheet, and the address can be edited. Never describe it as a restriction.
 - No match is a normal result. Say so and keep the locked filters instead of widening the view.
 - A filtered address follows the gallery's lifecycle: later publications appear in it, and it ends with the gallery. It holds no copy and needs no record of its own.

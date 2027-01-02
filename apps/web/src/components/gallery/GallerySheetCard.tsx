@@ -3,7 +3,7 @@ import type { BuildViolation } from '@rbd/core';
 import { CircleDashed, Download, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
-import { playerCount } from '../../lib/gallery';
+import { playerCount, sheetKiller } from '../../lib/gallery';
 import type { EntityView } from '../../lib/entityView';
 import type { PublicGallerySheet } from '../../lib/types';
 import { explainViolations, type WatchRules } from '../../lib/useWatchRules';
@@ -11,7 +11,7 @@ import { buildName } from '../../lib/watch';
 import { BuildOverview } from '../BuildOverview';
 import { Button, buttonClass, StateText } from '../ui';
 import { ViolationList } from '../ViolationList';
-import { BuildStateText, RelativeTime } from '../watch/WatchStatus';
+import { BuildStateText, CardDate, RelativeTime } from '../watch/WatchStatus';
 
 function State({ sheet }: { sheet: PublicGallerySheet }): React.JSX.Element {
   const { t } = useI18n();
@@ -39,7 +39,8 @@ export const GallerySheetCard = memo(function GallerySheetCard({
   view: EntityView;
   /** Null where the sheet has no public address yet. */
   crafterHref: string | null;
-  onDownload: (sheet: PublicGallerySheet, violations: BuildViolation[]) => void;
+  /** Null where the card is only looked at. */
+  onDownload: ((sheet: PublicGallerySheet, violations: BuildViolation[]) => void) | null;
   /** A heading above names the Killer and the side. Otherwise the card does. */
   underKiller?: boolean;
   heading?: React.ElementType;
@@ -52,9 +53,15 @@ export const GallerySheetCard = memo(function GallerySheetCard({
   const details = [sheet.description && t('gallery.sheet.description'), sheet.dates && t('gallery.sheet.dates')].filter(Boolean);
 
   return (
-    <article data-players={playerCount(sheet.build)} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5">
-      <div className="flex flex-wrap items-center gap-x-3">
+    <article
+      data-players={playerCount(sheet.build)}
+      // Without a heading, the card is the Killer's whole section.
+      data-killer={underKiller ? undefined : sheetKiller(sheet)}
+      className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-2.5"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3">
         <Heading className={sheet.title ? 'wrap-anywhere min-w-0 text-sm font-bold text-slate-100' : 'sr-only'}>{name}</Heading>
+        {sheet.dates && <CardDate at={sheet.dates.updatedAt} />}
         <State sheet={sheet} />
       </div>
 
@@ -77,29 +84,29 @@ export const GallerySheetCard = memo(function GallerySheetCard({
               {sheet.description && <p className="wrap-anywhere whitespace-pre-line leading-relaxed">{sheet.description}</p>}
               {sheet.dates && (
                 <p className="text-slate-400">
-                  <RelativeTime at={sheet.dates.publishedAt} label="gallery.sheet.publishedAt" />
                   {sheet.dates.updatedAt !== sheet.dates.publishedAt && (
                     <>
+                      <RelativeTime at={sheet.dates.publishedAt} label="gallery.sheet.publishedAt" />
                       {' · '}
-                      <RelativeTime at={sheet.dates.updatedAt} label="gallery.sheet.updatedAt" />
                     </>
                   )}
-                  {' · '}
                   <RelativeTime at={sheet.dates.checkedAt} label="gallery.sheet.checkedAt" />
                 </p>
               )}
             </div>
           </details>
         )}
-        <Button
-          icon={Download}
-          disabled={sheet.status === 'checking'}
-          aria-label={t('gallery.sheet.png')}
-          title={t(sheet.status === 'checking' ? 'gallery.sheet.checkingNote' : 'gallery.sheet.png')}
-          onClick={() => onDownload(sheet, violations)}
-        >
-          PNG
-        </Button>
+        {onDownload && (
+          <Button
+            icon={Download}
+            disabled={sheet.status === 'checking'}
+            aria-label={t('gallery.sheet.png')}
+            title={t(sheet.status === 'checking' ? 'gallery.sheet.checkingNote' : 'gallery.sheet.png')}
+            onClick={() => onDownload(sheet, violations)}
+          >
+            PNG
+          </Button>
+        )}
         {crafterHref && (
           <a
             href={crafterHref}

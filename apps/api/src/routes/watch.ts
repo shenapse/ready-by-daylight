@@ -127,8 +127,8 @@ const updateListSchema = z
   .partial()
   .strict();
 
-const optionalTitleSchema = z.string().trim().max(120);
-const titleSchema = optionalTitleSchema.min(1);
+/** Empty for a build without a title. */
+const titleSchema = z.string().trim().max(120);
 const noteSchema = z.string().trim().max(1_000).nullable();
 const externalIdSchema = z
   .string()
@@ -160,8 +160,7 @@ const revisionSchema = z.number().int().positive();
 const updateBuildSchema = z
   .object({
     expectedRevision: revisionSchema,
-    /** Empty for a build without a title. A new one needs a title, so that nobody forgets it by accident. */
-    title: optionalTitleSchema.optional(),
+    title: titleSchema.optional(),
     build: buildLoadoutSchema.optional(),
     externalUrl: externalUrlSchema.optional(),
     note: noteSchema.optional(),

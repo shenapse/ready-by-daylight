@@ -16,7 +16,7 @@ import { useAction } from '../../lib/useAction';
 import { useFileDrop } from '../../lib/useFileDrop';
 import { FIRST_ENTRIES, useGradual } from '../../lib/useGradual';
 import { useWatchRules, type WatchRules } from '../../lib/useWatchRules';
-import { buildName, readSheets, type SheetImport, suggestBuildTitle, targetName } from '../../lib/watch';
+import { buildName, readSheets, type SheetImport, targetName } from '../../lib/watch';
 import { useConfirm } from '../ConfirmDialog';
 import { DropOverlay } from '../DropOverlay';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
@@ -70,7 +70,6 @@ export function WatchBuildsTab({
           existing: builds,
           capacity: Math.max(0, limits.builds - builds.length),
           path: target.path,
-          titleFor: (build) => suggestBuildTitle(build, t, gameLocale),
           onProgress: (done) => setProgress({ done, total: files.length }),
         });
         let galleryNote: string | null = null;
@@ -350,7 +349,6 @@ function BuildList({
       <KillerGroups
         blocks={headingBlocks(page, builds)}
         gameLocale={gameLocale}
-        surface="page"
         headings={['h2', 'h3', 'h4']}
         note={(members) => {
           const broken = members.filter(({ status }) => status === 'invalid').length;

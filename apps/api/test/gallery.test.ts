@@ -329,6 +329,97 @@ describe('publishing', () => {
   });
 });
 
+describe('what an update changes', () => {
+  const preview = async (body: Json) => (await player.post(`${LISTS}/${list}/gallery/preview`, { settings: SETTINGS, ...body })).changes;
+  const loaded = async () => (await player.get(`${LISTS}/${list}`)).gallery;
+  const NOTHING = { mode: 'update', added: [], updated: [], removed: [], settings: [], newlyUnlisted: false };
+
+  it('is everything in a gallery that opens', async () => {
+    const build = await addBuild('Runner', solo('lithe', 'Meg'));
+    const sheets = [sheetOf(build)];
+    const all = { added: [{ title: 'Runner', kind: 'survivor', killer: null }], updated: [], removed: [], unchangedCount: 0, settings: [] };
+    expect(await preview({ sheets })).toMatchObject({ mode: 'first', ...all });
+    await put({ sheets });
+    await player.delete(`${LISTS}/${list}/gallery`);
+    expect(await preview({ sheets })).toMatchObject({ mode: 'republish', ...all });
+  });
+
+  it('names added, updated and removed sheets, and counts the rest', async () => {
+    const [kept, edited, dropped, added] = [
+      await addBuild('Kept', solo('lithe')), await addBuild('Edited', solo('lithe')), await addBuild('Dropped', killer), await addBuild('Added', killer),
+    ];
+    const { gallery } = await put({ sheets: [kept, edited, dropped].map((build) => sheetOf(build)) });
+    const ids = (await view(gallery.id)).sheets.map(({ id }: Json) => id);
+    expect(await preview({ sheets: [kept, edited, dropped].map((build) => sheetOf(build)) })).toEqual({ ...NOTHING, unchangedCount: 3 });
+    const now = await edit(edited, { title: 'Better', build: solo('dead_hard') });
+    const answer = await player.post(`${LISTS}/${list}/gallery/preview`, { settings: SETTINGS, sheets: [sheetOf(kept), sheetOf(now), sheetOf(added)] });
+    expect(answer.changes).toMatchObject({
+      mode: 'update',
+      added: [{ id: answer.preview.sheets[2].id, title: 'Added', kind: 'killer', killer: 'the_nurse' }],
+      updated: [{ id: ids[1], title: 'Better', before: { title: 'Edited' }, after: { title: 'Better' } }],
+      removed: [{ id: ids[2], title: 'Dropped', kind: 'killer', killer: 'the_nurse' }],
+      unchangedCount: 1,
+      settings: [],
+    });
+    const [{ before, after }] = answer.changes.updated;
+    expect([before.build.survivor.perks[0], after.build.survivor.perks[0]]).toEqual(['lithe', 'dead_hard']);
+    expect(JSON.stringify(answer)).not.toContain(kept.id);
+  });
+
+  it('reports a setting once, with the names that it makes public', async () => {
+    const [one, two] = [await addBuild('One', solo('lithe', 'Meg')), await addBuild('Two', solo('lithe', 'Ada'))];
+    const sheets = [sheetOf(one), sheetOf(two)];
+    await put({ sheets });
+    const settings = { ...SETTINGS, showPlayerNames: true, showDates: true, violationDisplay: 'hide' };
+    expect(await preview({ sheets, settings })).toEqual({
+      ...NOTHING,
+      unchangedCount: 2,
+      settings: [
+        { field: 'showPlayerNames', before: false, after: true, playerNames: ['Meg', 'Ada'] },
+        { field: 'showDates', before: false, after: true },
+        { field: 'violationDisplay', before: 'warn', after: 'hide' },
+      ],
+    });
+    await put({ sheets, settings, expectedRevision: 1 });
+    expect((await preview({ sheets })).settings[0]).toEqual({ field: 'showPlayerNames', before: true, after: false });
+    expect(await preview({ sheets })).toMatchObject({ updated: [], unchangedCount: 2 });
+  });
+
+  it('counts a nickname only where visitors see it, and never reveals it otherwise', async () => {
+    const build = await addBuild('One', solo('lithe', 'Meg'));
+    await put({ sheets: [sheetOf(build)] });
+    const now = await edit(build, { build: solo('lithe', 'SECRET') });
+    const hidden = await preview({ sheets: [sheetOf(now)] });
+    expect(hidden).toEqual({ ...NOTHING, unchangedCount: 1 });
+    const settings = { ...SETTINGS, showPlayerNames: true };
+    await put({ sheets: [sheetOf(build)], settings, expectedRevision: 1 }, 200);
+    const shown = await preview({ sheets: [sheetOf(now)], settings });
+    expect(shown.updated).toMatchObject([{ before: { build: { survivor: { playerLabel: 'Meg' } } }, after: { build: { survivor: { playerLabel: 'SECRET' } } } }]);
+  });
+
+  it('warns about an unlisted ruleset until somebody published it as one', async () => {
+    const sheets = [sheetOf(await addBuild('One', solo('lithe')))];
+    const isNew = async () => (await preview({ sheets })).newlyUnlisted;
+    const list_ = (isListed: number) => sqlite.prepare('UPDATE rulesets SET is_listed = ?').run(isListed);
+    expect(await isNew()).toBe(false);
+    list_(0);
+    expect(await isNew()).toBe(true);
+    list_(1);
+    await put({ sheets });
+    list_(0);
+    expect(await isNew()).toBe(true);
+    await put({ sheets, expectedRevision: 1 });
+    expect(await isNew()).toBe(false);
+    // Published before this was recorded: once more rather than never.
+    sqlite.prepare('UPDATE watch_galleries SET published_unlisted = NULL').run();
+    expect(await isNew()).toBe(true);
+    sqlite.prepare('UPDATE watch_galleries SET published_unlisted = 1').run();
+    await player.delete(`${LISTS}/${list}/gallery`);
+    expect(await preview({ sheets })).toMatchObject({ mode: 'republish', newlyUnlisted: true });
+    expect((await loaded()).isPublished).toBe(false);
+  });
+});
+
 describe('what a publisher may show', () => {
   const PROFILE = { introduction: 'SECRET-INTRO', websiteUrl: 'https://example.com/SECRET', discordUrl: 'https://discord.gg/SECRET' };
   const store = (settings: Json) => sqlite.prepare('UPDATE watch_galleries SET settings_json = ?').run(JSON.stringify({ ...SETTINGS, ...settings }));

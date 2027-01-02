@@ -30,6 +30,7 @@ import type {
   GalleryContent,
   GalleryEditResult,
   GalleryModerationStatus,
+  GalleryPreview,
   GitHubAccess,
   GitHubLink,
   GitHubSyncRun,
@@ -1311,7 +1312,7 @@ export const getGalleryWatchlistId = async (galleryId: string): Promise<string |
 export const previewWatchGallery = (
   listId: string,
   content: GalleryContent,
-): Promise<{ preview: PublicGallery; hiddenSheets: number }> => send(`${watchBase(listId)}/gallery/preview`, 'POST', content);
+): Promise<GalleryPreview> => send(`${watchBase(listId)}/gallery/preview`, 'POST', content);
 
 /** Refused with `409 gallery_changed` when the gallery or a chosen build is no longer the one that was reviewed. */
 export const publishWatchGallery = (

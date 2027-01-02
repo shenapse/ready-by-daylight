@@ -368,9 +368,28 @@
     grid-column-start: 1;
   }
 
-  /* Whatever takes the focus scrolls clear of the site header and the sticky name of the Killer. */
+  /*
+   * Whatever takes the focus scrolls clear of the site header and of what sticks below it: the filter bar of a
+   * gallery, or in Build Watch the name of the Killer, there perhaps below a bar whose height is given.
+   */
   .gallery-sheets :is(a, button, summary, input, textarea, article) {
-    scroll-margin-top: 9.5rem;
+    scroll-margin-top: calc(9.5rem + var(--bar-height, 0px));
+  }
+
+  /* The bar that publishes a gallery stays in view at the bottom of its tab. */
+  :root:has([data-publish-bar]) {
+    scroll-padding-bottom: 6rem;
+  }
+
+  /* Below it stands the site's navigation on narrow pages. */
+  @media (width < 64rem) {
+    :root:has([data-publish-bar]) {
+      scroll-padding-bottom: calc(11rem + env(safe-area-inset-bottom));
+    }
+  }
+
+  [data-publish-bar] button {
+    scroll-margin-bottom: -11rem;
   }
 
   .gallery-sheets-survivor,

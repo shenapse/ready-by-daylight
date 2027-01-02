@@ -6,12 +6,11 @@ import { countSheets, type GalleryKind, type HeadingBlock, headingName, killerNa
 import { EntityIcon } from './EntityIcon';
 import { SheetGrid } from './SheetGrid';
 
-const SECTION_ICONS: Record<GalleryKind, LucideIcon> = { killer: Skull, survivor: Users };
+export const SECTION_ICONS: Record<GalleryKind, LucideIcon> = { killer: Skull, survivor: Users };
 const SECTION_PANEL = 'space-y-2 rounded-xl border border-slate-800 bg-[#111623] p-2 sm:p-2.5';
 
-/** Right below the site header, which has a second row on phones. The preview's dialog has a padding to make up for. */
-const STICKY_TOP = { page: 'top-[5.5rem] sm:top-14', embed: 'top-0', preview: '-top-4' } as const;
-type Surface = keyof typeof STICKY_TOP;
+/** Below the site header, and below a bar of the list that sticks there as well: see `useBarHeight`. */
+const STICKY = 'sticky top-[calc(5.5rem+var(--bar-height,0px))] z-20 shadow-lg shadow-black/40 backdrop-blur-md sm:top-[calc(3.5rem+var(--bar-height,0px))] short:static';
 type Level = 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
 
 const Count = ({ value }: { value: number }) => <span className="shrink-0 text-xs font-normal text-slate-400">({value})</span>;
@@ -22,14 +21,16 @@ function CommonRulesNote({ killer }: { killer: string }): React.JSX.Element | nu
   return killer === NO_KILLER ? <p className="px-1 text-xs text-slate-400">{t('gallery.commonRulesNote')}</p> : null;
 }
 
-/** Whose builds follow. It stays in view, because the cards show the face again only to mark a violation. */
+/**
+ * Whose builds follow. In Build Watch it stays in view, because the cards show the face again only to mark a
+ * violation. In a gallery it scrolls away: the filter bar stays there, and names the Killer whose builds are in view.
+ */
 function KillerHeading({
   killer,
   name,
   count,
   note,
-  surface,
-  prominent,
+  sticky,
   level: Level,
 }: {
   /** A Killer's slug or `NO_KILLER`. */
@@ -38,19 +39,18 @@ function KillerHeading({
   /** Left out where it can only be one. */
   count?: number;
   note?: React.ReactNode;
-  surface: Surface;
-  prominent: boolean;
+  sticky: boolean;
   level: Level;
 }): React.JSX.Element {
-  const face = `shrink-0 rounded-md ${prominent ? 'h-12 w-12 sm:h-16 sm:w-16' : 'h-10 w-10 sm:h-12 sm:w-12'}`;
+  const face = 'h-10 w-10 shrink-0 rounded-md sm:h-12 sm:w-12';
   return (
     <>
       <Level
-        className={`sticky z-20 flex items-center gap-3 rounded-lg border border-slate-700 bg-[#171d2d]/95 p-1 pr-3 font-bold text-slate-100 shadow-lg shadow-black/40 backdrop-blur-md short:static ${prominent ? 'text-xl sm:text-2xl' : 'text-base'} ${STICKY_TOP[surface]}`}
+        className={`flex items-center gap-3 rounded-lg border border-slate-700 bg-[#171d2d]/95 p-1 pr-3 text-base font-bold text-slate-100 ${sticky ? STICKY : ''}`}
       >
         {killer === NO_KILLER ? (
           <span className={`flex items-center justify-center bg-amber-950/40 text-amber-300 ${face}`}>
-            <Shield className={prominent ? 'h-8 w-8' : 'h-6 w-6'} aria-hidden="true" />
+            <Shield className="h-6 w-6" aria-hidden="true" />
           </span>
         ) : (
           <EntityIcon category="killer" slug={killer} role="killer" alt="" className={face} />
@@ -88,25 +88,22 @@ export interface CardPlace {
 
 /**
  * Builds by Killer, each side in a panel of its own. Watch and Gallery share it. Builds that are the only one
- * for their Killer share a plain grid instead: they have nothing to do with each other. If `prominent`, each
- * has its heading there.
+ * for their Killer share a plain grid instead: they have nothing to do with each other.
  */
 export function KillerGroups<T extends { build: BuildLoadout }>({
   blocks,
   gameLocale,
-  surface,
   headings: [groupLevel, sectionLevel, cardLevel],
-  prominent = false,
+  sticky = true,
   hideKiller = false,
   note,
   children,
 }: {
   blocks: readonly HeadingBlock<T>[];
   gameLocale: string;
-  surface: Surface;
   headings: HeadingLevels;
-  /** For readers who first look for a Killer: larger headings, also for a Killer with one build. */
-  prominent?: boolean;
+  /** Headings stay in view. Off where something else does and names the Killer. */
+  sticky?: boolean;
   /** All builds are for one Killer, whom the page names already. */
   hideKiller?: boolean;
   /** Stands at the end of a heading. */
@@ -122,28 +119,14 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
         if (alone) {
           return (
             // Not by its first Killer: when that build goes, the other cards keep their state and the focus.
-            <SheetGrid key={`alone-${blocks.slice(0, index).filter((block) => block.alone).length}`} kind="alone">
-              {sections.map((section) =>
-                prominent ? (
-                  <section key={section.killer} className="min-w-0 space-y-2">
-                    {hideKiller ? (
-                      <CommonRulesNote killer={section.killer} />
-                    ) : (
-                      <KillerHeading
-                        killer={section.killer}
-                        name={headingName(t, section, gameLocale)}
-                        surface={surface}
-                        prominent
-                        level={groupLevel}
-                      />
-                    )}
-                    {children(section, { underKiller: true, heading: sectionLevel })}
-                  </section>
-                ) : (
-                  <React.Fragment key={section.killer}>{children(section, { underKiller: false, heading: groupLevel })}</React.Fragment>
-                ),
-              )}
-            </SheetGrid>
+            <React.Fragment key={`alone-${blocks.slice(0, index).filter((block) => block.alone).length}`}>
+              {hideKiller && <CommonRulesNote killer={killer} />}
+              <SheetGrid kind="alone">
+                {sections.map((section) => (
+                  <React.Fragment key={section.killer}>{children(section, { underKiller: hideKiller, heading: groupLevel })}</React.Fragment>
+                ))}
+              </SheetGrid>
+            </React.Fragment>
           );
         }
         // With one side only, the heading stands for it and the panel needs no title.
@@ -155,7 +138,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
           </SheetGrid>
         );
         return (
-          <section key={killer} className="space-y-2">
+          <section key={killer} data-killer={killer} className="space-y-2">
             {hideKiller ? (
               <CommonRulesNote killer={killer} />
             ) : (
@@ -164,8 +147,7 @@ export function KillerGroups<T extends { build: BuildLoadout }>({
                 name={killer === NO_KILLER ? t('gallery.commonRules') : killerName(killer, gameLocale)}
                 count={countSheets(sections)}
                 note={note?.(sections.flatMap(({ sheets }) => sheets))}
-                surface={surface}
-                prominent={prominent}
+                sticky={sticky}
                 level={groupLevel}
               />
             )}

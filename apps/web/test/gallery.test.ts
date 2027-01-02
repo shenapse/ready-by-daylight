@@ -11,6 +11,7 @@ import { getPublicGallery, getPublicRuleset } from '../src/lib/api.js';
 import { parseEmbedSearch } from '../src/lib/embed.js';
 import {
   type CandidateFilter,
+  countDraftChanges,
   countSheets,
   draftContent,
   embedCode,
@@ -59,6 +60,7 @@ import {
   withNote,
 } from '../src/lib/autoPublish.js';
 import type { AutoPublishPause, GallerySettings, PublicGallery, PublicGallerySheet, WatchBuild, WatchGallery, WatchWebhook } from '../src/lib/types.js';
+import { topKiller } from '../src/lib/useTopKiller.js';
 import { rulesOfVersion, type WatchRules } from '../src/lib/useWatchRules.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
@@ -388,6 +390,14 @@ describe('preparing a gallery', () => {
     expect(shown(true, true)).toEqual(['build', 'copy', 'build']);
     // Copies of a withdrawn gallery are not checked again, so an equal build knows better.
     expect(shown(false, false)).toEqual(['build', 'build', 'copy']);
+  });
+
+  it('counts what a draft changes, whatever the order of its sheets', () => {
+    const settings = { showPlayerNames: false, showDates: false } as GallerySettings;
+    const one = { description: '', update: false };
+    const base = { settings, sheets: { a: one, b: one } };
+    expect(countDraftChanges(base, { settings, sheets: { b: { ...one }, a: one } })).toBe(0);
+    expect(countDraftChanges(base, { settings: { ...settings, showDates: true }, sheets: { a: { ...one, update: true }, c: one } })).toBe(4);
   });
 
   it('filters the chosen builds, and those that need attention', () => {
@@ -745,7 +755,9 @@ describe('the page', () => {
       const html = fixed({ killer: 'the_nurse' });
       expect(html.match(/<h1.*?<\/h1>/gs)).toHaveLength(1);
       expect(html).toMatch(/<h1[^>]*>The Nurse<\/h1>/);
-      expect(html).not.toMatch(/\bsticky\b/);
+      // Only the bar stays in view. It names the Killer too, without a choice.
+      expect(html.match(/class="[^"]*\bsticky\b[^"]*"/g)).toHaveLength(1);
+      expect(html).not.toContain(text('gallery.filter.clearKiller'));
       for (const part of [GALLERY.ruleset.versionLabel, GALLERY.ruleset.orgName, text('gallery.organizer'), text('gallery.publisher'), text('gallery.publisherNote.anonymous'), 'LANGUAGES']) {
         expect(html).toContain(part);
       }
@@ -842,11 +854,14 @@ describe('the page', () => {
   it('names the Killer in a heading and the side in each part below it', () => {
     const headings = (html: string, level: string) =>
       [...html.matchAll(new RegExp(`<${level}[ >].*?</${level}>`, 'gs'))].map(([heading]) => heading.replace(/<svg.*?<\/svg>/gs, '').replace(/<[^>]+>/g, ''));
-    // Killers with one build have a heading too, which needs no count.
-    expect(headings(render('page'), 'h2')).toEqual(['The Nurse(2)', 'The Trapper', text('gallery.commonRules')]);
-    expect(headings(render('page'), 'h3')).toEqual([`${text('crafter.role.killer')}(1)`, `${text('crafter.role.survivor')}(1)`, 'Title alone', 'Title general']);
-    // So the cards do not repeat it.
-    for (const card of render('page').match(/<article.*?<\/article>/gs)!) expect(card).not.toMatch(/The Nurse|The Trapper|Common rules/);
+    // As in Build Watch, a card names a Killer with one build itself.
+    expect(headings(render('page'), 'h2')).toEqual(['The Nurse(2)', 'Title alone', 'Title general']);
+    expect(headings(render('page'), 'h3')).toEqual([`${text('crafter.role.killer')}(1)`, `${text('crafter.role.survivor')}(1)`]);
+    const cards = render('page').match(/<article.*?<\/article>/gs)!;
+    for (const [index, name] of [/The Nurse/, /The Nurse/, /The Trapper/, /Common rules/].entries()) {
+      if (index < 2) expect(cards[index]).not.toMatch(name);
+      else expect(cards[index]).toMatch(name);
+    }
     expect(render('page').split('gallery-sheets-alone')).toHaveLength(2);
     // Below the title of the preview's dialog.
     expect(headings(render('preview'), 'h2')).toEqual([]);
@@ -862,22 +877,64 @@ describe('the page', () => {
     expect(html).not.toContain('<h4');
   });
 
-  it('keeps one name of a Killer in view, below the header of the site only', () => {
+  it('keeps nothing but the filter bar in view, below the header of the site only', () => {
     const data = { ...GALLERY, sheets: [...GALLERY.sheets, ...GALLERY.sheets.map((entry) => ({ ...entry, id: `${entry.id}2` }))] };
     for (const [surface, top] of [['page', ' top-[5.5rem]'], ['embed', ' top-0'], ['preview', ' -top-4']] as const) {
-      const names = render(surface, data).match(/class="[^"]*\bsticky\b[^"]*"/g)!;
-      expect(names).toHaveLength(3);
-      expect(names.every((name) => name.includes(top))).toBe(true);
+      const bars = render(surface, data).match(/class="[^"]*\bsticky\b[^"]*"/g)!;
+      expect(bars).toHaveLength(1);
+      expect(bars[0]).toContain(top);
+      expect(bars[0]).toContain('short:static');
     }
   });
 
   it('names the chosen Killer, also one from an old link without sheets', () => {
     const label = (killer?: string) => render('page', GALLERY, { killer }).match(/aria-haspopup="dialog" aria-label="([^"]+)"/)![1];
-    expect(label()).toBe(`Killer: ${text('gallery.filter.allKillers')}`);
+    // Without a choice, the one whose builds come first.
+    expect(label()).toBe(formatMessage('en', 'gallery.filter.killerInView', { killer: 'The Nurse' }));
     expect(label('the_nurse')).toBe('Killer: The Nurse');
     expect(label('none')).toBe(`Killer: ${text('gallery.commonRules')}`);
     expect(label('the_blight')).toBe('Killer: The Blight');
     expect(label('gone_killer')).toBe('Killer: gone_killer');
+  });
+
+  it('tells a chosen Killer from the one in view, and from none', () => {
+    const chip = (view: GallerySearch) => render('page', GALLERY, view).match(/<button[^>]*aria-haspopup="dialog" aria-label="(?:Killer).*?<\/button>/s)![0];
+    const clear = `aria-label="${text('gallery.filter.clearKiller')}"`;
+    expect(chip({ killer: 'the_nurse' })).toContain('border-sky-500');
+    expect(render('page', GALLERY, { killer: 'the_nurse' })).toContain(clear);
+    expect(chip({})).toContain('The Nurse');
+    expect(chip({})).not.toContain('border-sky-500');
+    expect(render('page')).not.toContain(clear);
+    // The list of Survivors without an opponent.
+    expect(chip({ q: 'Ada' })).toContain(text('gallery.commonRules'));
+    expect(chip({ q: 'zzzz' })).toContain(`aria-label="Killer: ${text('gallery.filter.allKillers')}"`);
+    expect(chip({ q: 'zzzz' })).toContain(text('gallery.filter.allKillers'));
+  });
+
+  it('marks the sections that the bar follows', () => {
+    expect([...render('page').matchAll(/data-killer="([^"]+)"/g)].map(([, killer]) => killer)).toEqual(['the_nurse', 'the_trapper', 'none']);
+  });
+
+  it('names the Killer of the first section that is not behind the bar', () => {
+    const sections = [{ killer: 'a', bottom: 50 }, { killer: 'b', bottom: 120 }, { killer: 'c', bottom: 900 }];
+    expect(topKiller(sections, 0)).toBe('a');
+    expect(topKiller(sections, 50)).toBe('b');
+    expect(topKiller(sections, 200)).toBe('c');
+    // Below the whole list, and without one.
+    expect(topKiller(sections, 1000)).toBe('c');
+    expect(topKiller([], 0)).toBeNull();
+  });
+
+  it('has the date of an update beside the title, only where dates are shown', () => {
+    const now = Date.now();
+    const dates = (publishedAt: number, updatedAt: number) => ({ publishedAt, updatedAt, checkedAt: now });
+    const only = (more: Partial<PublicGallerySheet>) => render('page', { ...GALLERY, sheets: [sheet('x', nurse(), more)] });
+    expect(only({})).not.toContain('<time');
+    const DAY = 24 * 60 * 60_000;
+    const same = only({ dates: dates(now - 2 * DAY, now - 2 * DAY) });
+    expect(same).toMatch(new RegExp(`</h2><time [^>]*><span class="sr-only">${text('watch.build.updatedPrefix')} </span>2 days ago</time>`));
+    expect(same).not.toContain('Published 2 days ago');
+    expect(only({ dates: dates(now - 3 * DAY, now - 2 * DAY) })).toContain('Published 3 days ago');
   });
 
   it('keeps the publisher apart from the organizer of the rules, and says what is known, without a click', () => {
@@ -909,7 +966,7 @@ describe('the page', () => {
   });
 
   it('shows the number of builds only while filtered, and always tells screen readers', () => {
-    const status = (view: GallerySearch) => render('page', GALLERY, view).match(/<p role="status" class="([^"]*)">([^<]*)</)!.slice(1);
+    const status = (view: GallerySearch) => render('page', GALLERY, view).match(/<p role="status" aria-live="polite" class="([^"]*)">([^<]*)</)!.slice(1);
     expect(status({})).toEqual(['sr-only', 'Builds: 4']);
     const [className, message] = status({ kind: 'killer' });
     expect(className).not.toContain('sr-only');
@@ -938,7 +995,7 @@ describe('the page', () => {
   it('leaves out the title that a build does not have', () => {
     const html = render('page', { ...GALLERY, sheets: [sheet('x', nurse(), { title: '' })] });
     // Screen readers still hear what the build is.
-    expect(html.match(/<h3 [^>]*>/g)).toEqual(['<h3 class="sr-only">']);
+    expect(html.match(/<h2 [^>]*>/g)).toEqual(['<h2 class="sr-only">']);
   });
 });
 

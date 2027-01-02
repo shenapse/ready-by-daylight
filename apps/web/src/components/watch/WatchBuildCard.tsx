@@ -16,7 +16,7 @@ import { BuildOverview } from '../BuildOverview';
 import { Badge, Button, buttonClass, inputClass, Notice } from '../ui';
 import { ViolationList } from '../ViolationList';
 import { playerName } from './WatchBuildDiff';
-import { BuildStateText, RelativeTime } from './WatchStatus';
+import { BuildStateText, CardDate } from './WatchStatus';
 
 /** Safari on iPhones zooms in on inputs with smaller text. */
 const nameInputClass = `${inputClass} min-w-0 py-1.5 max-sm:text-base`;
@@ -130,7 +130,7 @@ export function WatchBuildCard({
       data-players={playerCount(build)}
       className={`flex min-w-0 flex-col gap-2 rounded-xl border bg-[#0b0f19] p-2.5 ${broken ? 'border-rose-500/40' : 'border-slate-800'}`}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <Heading className={shown.title && !editing ? 'wrap-anywhere min-w-0 text-sm font-bold text-slate-100' : 'sr-only'}>
           {canRename && !editing ? (
             // A shortcut for the button beside it, which the keyboard reaches.
@@ -178,6 +178,7 @@ export function WatchBuildCard({
             )}
           </form>
         )}
+        <CardDate at={watched.updatedAt} />
         <BuildStateText status={shown.status} count={shown.violationCount} />
         {synced && (
           <Badge>
@@ -197,7 +198,7 @@ export function WatchBuildCard({
             aria-label={`${t('watch.names.edit')}: ${name}`}
             title={t('watch.names.edit')}
             onClick={() => names.start(watched, 'title')}
-            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+            className="ml-auto flex h-8 w-8 shrink-0 self-center items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
           >
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -235,7 +236,7 @@ export function WatchBuildCard({
           <summary className="w-fit cursor-pointer py-1 hover:text-slate-200">{t('watch.build.details')}</summary>
           <p className="wrap-anywhere pt-1">
             {t('watch.build.updatedBy', { name: actorName(watched.updatedBy) ?? t('watch.actor.deleted') })} ·{' '}
-            <RelativeTime at={watched.updatedAt} /> · {t('watch.build.revision', { revision: watched.revision })}
+            {t('watch.build.revision', { revision: watched.revision })}
             {synced && (
               <>
                 {' · '}
