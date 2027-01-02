@@ -100,10 +100,11 @@ describe('LoadoutCard slot frames', () => {
 });
 
 describe('LoadoutCard Killer slot', () => {
-  it('opens the picker in both views', () => {
+  it('opens the picker in both views, and is named for screen readers only', () => {
     for (const view of ['detailed', 'icons'] as const) {
-      const html = render([], { view });
-      expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*class="loadout-slot [^>]*>(?:(?!<\/button>).)*Select Killer/);
+      const html = render([], { view, build: { mode: 'solo_killer', killer: { killerSlug: '', perks: [], addons: [] } } });
+      expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*aria-label="Select Killer"[^>]*class="loadout-slot /);
+      expect(html).not.toContain('>Select Killer<');
     }
   });
 });

@@ -27,6 +27,7 @@ export function OpponentPicker({ build, violations, gameLocale, view, onPickSlot
         kind="character"
         slotKey={getSlotKey(KILLER_CHARACTER_SLOT)}
         label={t('crafter.context.opponent')}
+        showLabel
         emptyLabel={t('crafter.context.anyKiller')}
         content={
           slug

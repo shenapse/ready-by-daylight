@@ -113,9 +113,18 @@ export function SlotOutline({
 }
 
 /** An empty slot that can be filled. */
-function EmptySlotShape({ kind, hasViolation }: { kind: SlotKind; hasViolation: boolean }): React.JSX.Element {
+export function EmptySlotShape({
+  kind,
+  hasViolation,
+  className = 'loadout-slot-icon',
+}: {
+  kind: SlotKind;
+  hasViolation: boolean;
+  /** Sets the size. */
+  className?: string;
+}): React.JSX.Element {
   return (
-    <span aria-hidden="true" className="loadout-slot-icon relative flex items-center justify-center">
+    <span aria-hidden="true" className={`relative flex items-center justify-center ${className}`}>
       <SlotOutline kind={kind} hasViolation={hasViolation} isInteractive />
       <Plus
         strokeWidth={1.75}
@@ -137,8 +146,12 @@ interface SlotButtonProps {
   kind: SlotKind;
   /** Tells the page which slot this is: see `getSlotKey`. */
   slotKey: string;
+  /** Names the slot for screen readers. Its shape does so on the screen. */
   label: string;
-  emptyLabel: string;
+  /** What an empty slot is called after its `label`. Shown only with `showLabel`, or as the reason of a disabled slot. */
+  emptyLabel?: string;
+  /** Shows the `label` too, and the `emptyLabel`: for a slot whose shape does not tell what it is for. */
+  showLabel?: boolean;
   content: SlotContent | null;
   violations: BuildViolation[];
   disabled?: boolean;
@@ -156,6 +169,7 @@ export function SlotButton({
   slotKey,
   label,
   emptyLabel,
+  showLabel = false,
   content,
   violations,
   disabled = false,
@@ -173,6 +187,9 @@ export function SlotButton({
     : { 'aria-haspopup': 'dialog' };
 
   const violationText = violations.map((v) => localizeViolation(t, v)).join('\n');
+  const accessibleName = [[label, content?.name ?? emptyLabel].filter(Boolean).join(': '), violationText].filter(Boolean).join('\n');
+  // An empty slot only says what its shape cannot.
+  const caption = content?.name ?? (disabled || showLabel ? emptyLabel : undefined);
   const box = disabled
     ? 'cursor-not-allowed border-slate-800/60 bg-[#0b0f18] opacity-50'
     : hasViolation
@@ -204,23 +221,22 @@ export function SlotButton({
         data-slot={slotKey}
         aria-disabled={disabled || (swap?.active && swap.state === 'blocked') || undefined}
         onClick={disabled ? undefined : onClick}
+        label={accessibleName}
         tooltip={
-          <>
-            <span className="block text-xs text-slate-400">{label}</span>
-            <span className="block">{content?.name ?? emptyLabel}</span>
-            {hasViolation && (
-              <span className="mt-1 block text-xs font-medium text-rose-300">{violationText}</span>
-            )}
-          </>
+          caption || hasViolation ? (
+            <>
+              {caption && <span className="block">{caption}</span>}
+              {hasViolation && (
+                <span className={`block text-xs font-medium text-rose-300 ${caption ? 'mt-1' : ''}`}>{violationText}</span>
+              )}
+            </>
+          ) : undefined
         }
         className={`loadout-slot-compact group rounded-xl border transition ${
           secondary ? 'loadout-slot-secondary ' : ''
         }${compactBox}${swapClass}`}
       >
-        {icon ?? (
-          // The shape tells what goes in the slot, and the tooltip names it.
-          <EmptySlotShape kind={kind} hasViolation={hasViolation} />
-        )}
+        {icon ?? <EmptySlotShape kind={kind} hasViolation={hasViolation} />}
         {hasViolation && (
           <span
             aria-hidden="true"
@@ -233,15 +249,17 @@ export function SlotButton({
     );
   }
 
+  const text = caption ?? violationText;
   return (
     <button
       type="button"
       {...purpose}
       data-slot={slotKey}
+      aria-label={accessibleName}
       aria-disabled={(swap?.active && swap.state === 'blocked') || undefined}
       disabled={disabled}
       onClick={onClick}
-      title={violationText || (content?.name ?? emptyLabel)}
+      title={violationText || content?.name}
       className={`loadout-slot group relative flex min-w-0 items-center rounded-xl border text-left transition ${
         secondary ? 'loadout-slot-secondary ' : ''
       }${box}${swapClass}`}
@@ -250,23 +268,32 @@ export function SlotButton({
         <EmptySlotShape kind={kind} hasViolation={hasViolation} />
       )}
 
-      <div className="min-w-0 flex-1">
-        <div className="loadout-slot-label font-semibold uppercase tracking-wider text-slate-400">
-          {label}
+      {(showLabel || text) && (
+        <div className="min-w-0 flex-1">
+          {showLabel && (
+            <div className="loadout-slot-label font-semibold uppercase tracking-wider text-slate-400">
+              {label}
+            </div>
+          )}
+          {text && (
+            <div
+              className={`loadout-slot-name font-semibold ${
+                // Three lines of a reason are still no taller than the smallest icon.
+                caption ? 'line-clamp-2' : 'line-clamp-3 whitespace-pre-line'
+              } ${hasViolation ? 'text-rose-200' : content ? 'text-slate-100' : 'text-slate-400'}`}
+            >
+              {text}
+            </div>
+          )}
         </div>
-        <div
-          className={`loadout-slot-name font-semibold ${
-            hasViolation ? 'text-rose-200' : content ? 'text-slate-100' : 'text-slate-400'
-          }`}
-        >
-          {content?.name ?? emptyLabel}
-        </div>
-      </div>
+      )}
 
       {hasViolation && (
-        <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white shadow-md shadow-rose-950/80">
-          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-          <span className="sr-only">{t('crafter.slot.violation')}</span>
+        <span
+          aria-hidden="true"
+          className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white shadow-md shadow-rose-950/80"
+        >
+          <AlertTriangle className="h-3 w-3" />
         </span>
       )}
     </button>
@@ -355,7 +382,10 @@ export function LoadoutCard({
         kind={slotType}
         slotKey={getSlotKey(slotRef)}
         label={label}
-        emptyLabel={needsItem ? t('crafter.slot.selectItemFirst') : t('crafter.slot.empty')}
+        // The label of the Killer's slot, "Select Killer", already says that it is empty.
+        emptyLabel={
+          slotType === 'character' ? undefined : t(needsItem ? 'crafter.slot.selectItemFirst' : 'crafter.slot.empty')
+        }
         content={content}
         violations={shownViolations}
         disabled={needsItem && !content}

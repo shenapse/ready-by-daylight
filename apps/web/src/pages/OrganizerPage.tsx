@@ -1322,13 +1322,13 @@ export function OrganizerPage(): React.JSX.Element {
                       edits={hotfixEdits[hotfixEditsKey] ?? EMPTY_HOTFIX_EDITS}
                       onEditsChange={setRulesetHotfixEdits}
                     >
-                      <label className="block text-xs font-semibold text-slate-400 sm:max-w-xs">
-                        {t('organizer.publish.versionTag')}
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-400 sm:max-w-md">
+                        <span className="min-w-0">{t('organizer.publish.versionTag')}</span>
                         <input
                           value={hotfixVersionTag}
                           onChange={(e) => setHotfixVersionTag(e.target.value)}
                           placeholder={t('organizer.hotfix.tagPlaceholder')}
-                          className={`mt-1 font-mono ${inputClass}`}
+                          className={`min-w-0 flex-1 basis-32 font-mono ${inputClass}`}
                         />
                       </label>
                     </HotfixManager>

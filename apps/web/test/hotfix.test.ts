@@ -3,12 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { getCatalog } from '@rbd/catalog';
 import { changeHotfix, compileRuleset, createStarterWorkspace, diffHotfix, hotfixChangeSchema, type HotfixOverlay, type HotfixRuling, projectPublicRuleset, reviewPublication } from '@rbd/core';
-import { EntriesInForce } from '../src/components/Hotfix.js';
+import { EntityPickerDialog, type EntityPickerDialogProps } from '../src/components/EntityPickerDialog.js';
+import { EntriesInForce, HotfixForm, HotfixSaveBar } from '../src/components/Hotfix.js';
 import { HotfixRulingList, HotfixSummary } from '../src/components/HotfixRulings.js';
 import { ApprovalNotice } from '../src/components/ProjectGitHubPanel.js';
 import { PublicationReviewPanel } from '../src/components/PublicationReview.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
 import { getEntityRuleStatus } from '../src/lib/buildState.js';
+import { createPowerAddonFilter, createSlugFilter } from '../src/lib/entitySearch.js';
 import {
   afterHotfixSave,
   currentHotfixEdits,
@@ -444,5 +446,172 @@ describe('showing temporary rulings', () => {
     const hidden = projectPublicRuleset(compile({ rulings: [rulings[0]!] }), { showGeneralRules: false });
     expect(getEntityRuleStatus(hidden, 'survivor_perks', 'lithe')).toMatchObject({ status: 'banned', provenance: { layer: 'hotfix' } });
     expect(getEntityRuleStatus(hidden, 'survivor_perks', 'bond').status).toBe('allowed');
+  });
+});
+
+describe('choosing entries for a ruling', () => {
+  const { perks, powerAddons, killers, maps } = getCatalog();
+  const addons = Object.keys(powerAddons);
+  const addonsOf = (killer: string) => addons.filter((slug) => powerAddons[slug]!.killerSlug === killer).sort();
+  const pick = (props: Partial<EntityPickerDialogProps>) =>
+    render(
+      createElement(EntityPickerDialog, {
+        label: 'Choose',
+        category: 'survivor_perks',
+        slugs: ['lithe', 'bond'],
+        nameOf: (slug) => perks[slug]?.names.en ?? slug,
+        gameLocale: 'en',
+        onAdd: () => undefined,
+        onClose: () => undefined,
+        ...props,
+      }),
+    );
+  /** The button that confirms is the last one. */
+  const confirmButton = (html: string) => html.slice(html.lastIndexOf('<button'));
+  const form = (next: Partial<HotfixDraft>) => {
+    const made = { ...EMPTY_HOTFIX_DRAFT, ...next };
+    const state = inForce([]);
+    return render(
+      createElement(HotfixForm, {
+        draft: made,
+        state: { ...state, normal: {}, legacy: false, history: [] },
+        step: planHotfix(edits({ draft: made }), state).steps.at(-1)!,
+        onChange: () => undefined,
+      }),
+    );
+  };
+
+  it('needs a choice, unless one is there to be taken back', () => {
+    expect(confirmButton(pick({}))).toContain('disabled=""');
+    expect(confirmButton(pick({}))).toContain(text('studio.edit.add.nothing'));
+    const reopened = pick({ initial: ['lithe'] });
+    expect(reopened.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(confirmButton(reopened)).not.toContain('disabled=""');
+    const none = confirmButton(pick({ allowEmpty: true }));
+    expect(none).not.toContain('disabled=""');
+    expect(none).toContain(text('picker.chooseNone'));
+  });
+
+  it('puts entries with a hint last only where that is wanted', () => {
+    const hint = (slug: string) => (slug === 'bond' ? 'Banned' : undefined);
+    const isBondFirst = (html: string) => html.indexOf('>Bond') < html.indexOf('>Lithe');
+    expect(isBondFirst(pick({ hint }))).toBe(false);
+    expect(isBondFirst(pick({ hint, sortHintedLast: false }))).toBe(true);
+  });
+
+  it('stresses hints only where that is wanted', () => {
+    const hint = () => 'Banned';
+    expect(pick({ hint })).not.toContain('text-amber-200');
+    expect(pick({ hint, hintTone: 'amber' })).toContain('text-amber-200');
+  });
+
+  it('shows icons, but none for maps', () => {
+    expect(pick({}).match(/<img/g)).toHaveLength(2);
+    expect(pick({ showIcons: false })).not.toContain('<img');
+    expect(pick({ category: 'maps', slugs: Object.keys(maps).slice(0, 3) })).not.toContain('<img');
+  });
+
+  it('puts all power add-ons below their killers, in the order asked for', () => {
+    const grouped = pick({
+      category: 'killer_power_addons',
+      slugs: addons,
+      nameOf: (slug) => slug,
+      groupOf: (slug) => ({ key: powerAddons[slug]!.killerSlug, label: powerAddons[slug]!.killerSlug }),
+      groupOrder: (keys) => [...keys].sort().reverse(),
+    });
+    expect(addons.length).toBeGreaterThan(200);
+    expect(grouped.match(/aria-pressed/g)).toHaveLength(addons.length);
+    const headings = [...grouped.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map(([, label]) => label);
+    expect(headings).toEqual([...new Set(addons.map((slug) => powerAddons[slug]!.killerSlug))].sort().reverse());
+  });
+
+  it('finds power add-ons by their killer, in English and in the language of the game', () => {
+    const found = (query: string, locale: string) => addons.filter(createPowerAddonFilter(query, addons, locale)!).sort();
+    expect(found(killers.the_nurse!.names.en!, 'en')).toEqual(addonsOf('the_nurse'));
+    expect(found(killers.the_nurse!.names.ja!, 'ja')).toEqual(addonsOf('the_nurse'));
+    // The names of some add-ons have the killer's name in them: the others are found too.
+    expect(found('Trapper', 'en')).toEqual(expect.arrayContaining(addonsOf('the_trapper')));
+    expect(addons.filter(createSlugFilter('Trapper', 'power_addon', addons, 'en')!).length).toBeLessThan(addonsOf('the_trapper').length);
+    // The name of an add-on still finds it alone.
+    expect(found(powerAddons.matchbox!.names.en!, 'en')).toEqual(['matchbox']);
+    expect(createPowerAddonFilter(' ', addons, 'en')).toBeNull();
+  });
+
+  it('sums the choice up in the form, with icons and the killer of an add-on', () => {
+    const chosen = form({ slugs: ['lithe'], killers: ['the_nurse', 'the_oni'] });
+    expect(chosen).toContain(text('hotfix.choose', { category: text('explorer.category.survivor_perks') }));
+    expect(chosen.match(/<img/g)).toHaveLength(3);
+    for (const name of ['Lithe', 'The Nurse', 'The Oni']) expect(chosen).toContain(text('hotfix.remove', { name }));
+    const addon = form({ subject: 'killer_power_addons', slugs: ['matchbox'] });
+    expect(addon).toContain(killers[powerAddons.matchbox!.killerSlug]!.names.en);
+    expect(form({ subject: 'maps', slugs: [Object.keys(maps)[0]!] })).not.toContain('<img');
+  });
+
+  it('shows the icon and the killer of an add-on on a ruling', () => {
+    const html = render(createElement(HotfixRulingList, { rulings: [{ category: 'killer_power_addons', slug: 'matchbox', verdict: 'banned' }] }));
+    expect(html.match(/<img/g)).toHaveLength(1);
+    expect(html).toContain(killers[powerAddons.matchbox!.killerSlug]!.names.en);
+  });
+});
+
+describe('the bar that saves', () => {
+  const bar = (next: HotfixEdits, state: InForce, placement: 'page' | 'dialog' = 'page') =>
+    render(
+      createElement(HotfixSaveBar, {
+        plan: planHotfix(next, state),
+        hasEdits: hasHotfixEdits(next),
+        isIncomplete: false,
+        placement,
+        isLast: true,
+        busy: false,
+        disabled: false,
+        onDiscard: () => undefined,
+        onSave: () => undefined,
+      }),
+    );
+
+  it('stays in view only while there are edits', () => {
+    const withdrawn = edits({ withdraw: ['survivor_perks|lithe|'] });
+    for (const placement of ['page', 'dialog'] as const) {
+      const rest = bar(EMPTY_HOTFIX_EDITS, inForce(rulings), placement);
+      expect(rest).not.toContain('sticky');
+      expect(rest).not.toContain(text('hotfix.discard'));
+      expect(rest).toContain(text('hotfix.saveNone'));
+      const active = bar(withdrawn, inForce(rulings), placement);
+      expect(active).toContain('sticky');
+      expect(active).toContain(text('hotfix.changes', { count: 1 }));
+      expect(active).toContain(text('hotfix.saveShort', { count: 1 }));
+      expect(active).toContain(text('hotfix.discard'));
+      expect(active).not.toContain('disabled=""');
+    }
+  });
+
+  it('holds further fields for the save', () => {
+    const html = render(
+      createElement(
+        HotfixSaveBar,
+        {
+          plan: planHotfix(EMPTY_HOTFIX_EDITS, inForce(rulings)),
+          hasEdits: true,
+          isIncomplete: false,
+          placement: 'page',
+          isLast: true,
+          busy: false,
+          disabled: false,
+          onDiscard: () => undefined,
+          onSave: () => undefined,
+        },
+        createElement('input', { name: 'tag' }),
+      ),
+    );
+    expect(html).toMatch(/<section[^>]*data-save-bar="page".*<input name="tag".*<\/section>/s);
+  });
+
+  it('says why nothing can be saved', () => {
+    const conflict = bar(edits({ reasons: { 'killers|the_oni': { text: 'Mine', was: 'Bug' } } }), inForce([], [{ killer: 'the_oni', reason: 'Theirs' }]));
+    expect(conflict).toContain(text('hotfix.reasonConflicts', { count: 1 }));
+    expect(conflict).toContain('disabled=""');
+    const many = (count: number) => Array.from({ length: count }, (_, index) => `x${index}`);
+    expect(bar(edits({ draft: draft({ slugs: many(200), killers: many(40) }) }), inForce([]))).toContain('role="alert"');
   });
 });

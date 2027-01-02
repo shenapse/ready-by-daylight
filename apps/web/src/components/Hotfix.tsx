@@ -9,12 +9,13 @@ import {
   MAX_HOTFIX_RULINGS,
   type PublicationReview,
 } from '@rbd/core';
-import { Flame, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react';
+import { Flame, ListChecks, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { ApiClientError, getEventHotfix, hotfixEphemeralEvent, reviewToAcknowledge } from '../lib/api';
 import { useApp } from '../lib/context';
 import { useErrorMessage } from '../lib/eligibility';
 import { sortKillerSlugs } from '../lib/entityOrder';
+import { createPowerAddonFilter } from '../lib/entitySearch';
 import {
   afterHotfixSave,
   currentHotfixEdits,
@@ -47,13 +48,16 @@ import { groupLogEntries } from '../lib/hotfixHistory';
 import type { EphemeralEventItem, HotfixManagement, HotfixOrigin } from '../lib/types';
 import { useAction } from '../lib/useAction';
 import { useDialog } from '../lib/useDialog';
-import { useConfirmedClose, useUnsavedInput } from '../lib/useUnsavedInput';
+import { useKeepFocus } from '../lib/useKeepFocus';
+import { useConfirmedClose, useConfirmLoss, useUnsavedInput } from '../lib/useUnsavedInput';
 import { useConfirm } from './ConfirmDialog';
+import { EntityPickerDialog, type EntityPickerDialogProps } from './EntityPickerDialog';
 import { FoldedList, KillerText, useUnfolded } from './Folded';
 import { GroupState, RulingState, RulingTitle, useHotfixText, VERDICT_TONE } from './HotfixRulings';
+import { BAR_BOX_CLASS, BAR_CLASS, BAR_HINT_CLASS, BAR_ROW_CLASS, BAR_STATE_CLASS, BarButton, BarNotices } from './preview/edit/BarParts';
 import { PublicationReviewDialog } from './PublicationReview';
-import { SearchInput } from './SearchInput';
-import { Badge, Button, inputClass, Loading, Notice, SELECTED_TAB } from './ui';
+import { SubjectIcon } from './RuledIcon';
+import { Badge, Button, inputClass, Loading, Notice } from './ui';
 
 /** Mirrors `TEXT_LIMITS.hotfixReason`. */
 const MAX_REASON = 2_000;
@@ -63,11 +67,6 @@ const MAX_SHOWN_ENTRIES = 30;
 // ---------------------------------------------------------------------------
 // Preparing new rulings
 // ---------------------------------------------------------------------------
-
-const chipClass = (selected: boolean) =>
-  `truncate rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
-    selected ? `font-semibold ${SELECTED_TAB}` : 'border-slate-800 bg-[#111623] text-slate-300 hover:border-slate-600'
-  }`;
 
 const toggled = (list: readonly string[], value: string): string[] =>
   list.includes(value) ? list.filter((each) => each !== value) : [...list, value];
@@ -124,6 +123,7 @@ function ChosenEntry({
   const name = text.entity(subject, slug);
   const rulings = step.rulings.filter((ruling) => ruling.category === subject && ruling.slug === slug);
   const disabled = subject === 'killers' ? step.disabledKillers.find(({ killer }) => killer === slug) : undefined;
+  const ownerName = text.owner(subject, slug);
   const addonOwner = subject === 'killer_power_addons' ? getCatalog().powerAddons[slug]?.killerSlug : undefined;
   const scope = subject === 'killers' ? [] : addonOwner ? [addonOwner] : (killers ?? []);
   const away = scope.filter((killer) => isKillerAway(killer, state));
@@ -132,7 +132,9 @@ function ChosenEntry({
   return (
     <li className="space-y-1.5 rounded-lg border border-sky-500/30 bg-sky-950/20 p-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <SubjectIcon category={subject} slug={slug} label={name} className="h-6 w-6" />
         <span className="font-semibold text-sky-100">{name}</span>
+        {ownerName && <span className="text-slate-400">· {ownerName}</span>}
         <span className="text-slate-400">{t('hotfix.normally')}</span>
         <Badge tone={NORMAL_TONE[normal.status]}>{t(normalKey(normal.status))}</Badge>
         <button type="button" aria-label={t('hotfix.remove', { name })} onClick={onRemove} className="ml-auto rounded p-0.5 text-slate-400 hover:text-white">
@@ -233,7 +235,38 @@ function LocalRulings({
   );
 }
 
-function HotfixForm({
+/** A button that opens a dialog to choose entries, those chosen already included. */
+function PickerButton({
+  label,
+  ...picker
+}: Omit<EntityPickerDialogProps, 'confirm' | 'confirmLoss' | 'gameLocale' | 'hintTone' | 'onClose' | 'sortHintedLast'>): React.JSX.Element {
+  const { t } = useI18n();
+  const { gameLocale } = useApp();
+  const confirmLoss = useConfirmLoss();
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <div>
+      <Button tone="info" icon={ListChecks} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {label}…
+      </Button>
+      {isOpen && (
+        <EntityPickerDialog
+          {...picker}
+          label={label}
+          gameLocale={gameLocale}
+          // What is usually banned is just what a ruling may allow.
+          sortHintedLast={false}
+          hintTone="amber"
+          confirm={(count) => t('hotfix.choose.confirm', { count })}
+          confirmLoss={confirmLoss}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+export function HotfixForm({
   draft,
   state,
   step,
@@ -248,12 +281,8 @@ function HotfixForm({
   const { t } = useI18n();
   const { gameLocale } = useApp();
   const text = useHotfixText();
-  const [search, setSearch] = useState('');
   const { subject, slugs, killers } = draft;
-  const candidates = useMemo(
-    () => searchCatalog(search, { ...HOTFIX_SUBJECTS[subject], locale: gameLocale, limit: Infinity }),
-    [subject, search, gameLocale],
-  );
+  const candidates = useMemo(() => searchCatalog('', { ...HOTFIX_SUBJECTS[subject], limit: Infinity }).map(({ slug }) => slug), [subject]);
   const allKillers = useMemo(() => sortKillerSlugs(Object.keys(getCatalog().killers), gameLocale), [gameLocale]);
   const scope = hasKillerScope(subject) ? killers : null;
   const ruled = new Set(step.rulings.map(({ category, slug }) => `${category}|${slug}`));
@@ -267,19 +296,32 @@ function HotfixForm({
     ];
   };
   const set = (patch: Partial<HotfixDraft>) => onChange({ ...draft, ...patch });
+  /** Power add-ons are many, and their names say little without the killer. */
+  const ownerGroups: Partial<EntityPickerDialogProps> =
+    subject === 'killer_power_addons'
+      ? {
+          groupOf: (slug) => {
+            const key = getCatalog().powerAddons[slug]?.killerSlug;
+            if (key === undefined) return undefined;
+            const label = text.entity('killers', key);
+            return { key, label, icon: <SubjectIcon category="killers" slug={key} label={label} className="h-6 w-6" /> };
+          },
+          groupOrder: (keys) => sortKillerSlugs(keys, gameLocale),
+          filterOf: (query) => createPowerAddonFilter(query, candidates, gameLocale),
+        }
+      : {};
 
   return (
     <div className="space-y-3">
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="flex flex-wrap items-center gap-3">
         <select
           value={subject}
           aria-label={t('hotfix.subject')}
           onChange={(e) => {
             const next = e.target.value as HotfixSubject;
             set({ subject: next, slugs: [], keep: [], ...(next === 'killers' && { verdict: 'banned' }) });
-            setSearch('');
           }}
-          className={inputClass}
+          className={`${inputClass} sm:max-w-xs`}
         >
           {(Object.keys(HOTFIX_SUBJECTS) as HotfixSubject[]).map((name) => (
             <option key={name} value={name}>
@@ -287,32 +329,16 @@ function HotfixForm({
             </option>
           ))}
         </select>
-        <SearchInput value={search} onChange={setSearch} className="md:col-span-2" />
-      </div>
-
-      <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-[#0b0f19] p-3 sm:grid-cols-3 lg:grid-cols-4">
-        {candidates.length === 0 && (
-          <p role="status" className="col-span-full py-4 text-center text-xs text-slate-400">
-            {t('common.noMatches', { query: search.trim() })}
-          </p>
-        )}
-        {candidates.map((item) => (
-          <button
-            key={item.slug}
-            type="button"
-            aria-pressed={slugs.includes(item.slug)}
-            title={item.displayName}
-            onClick={() => set({ slugs: toggled(slugs, item.slug) })}
-            className={chipClass(slugs.includes(item.slug))}
-          >
-            {item.displayName}
-            {hintOf(item.slug).map((hint) => (
-              <span key={hint} className="block truncate text-xs font-normal text-amber-200/90">
-                {hint}
-              </span>
-            ))}
-          </button>
-        ))}
+        <PickerButton
+          label={t('hotfix.choose', { category: text.subject(subject) })}
+          category={subject}
+          slugs={candidates}
+          nameOf={(slug) => text.entity(subject, slug)}
+          initial={slugs}
+          hint={(slug) => hintOf(slug).join(' · ') || undefined}
+          onAdd={(next) => set({ slugs: next })}
+          {...ownerGroups}
+        />
       </div>
 
       {slugs.length > 0 && (
@@ -355,20 +381,38 @@ function HotfixForm({
             </label>
           </div>
           {killers !== null && (
-            <div className="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-[#0b0f19] p-3 sm:grid-cols-3 lg:grid-cols-4">
-              {allKillers.map((slug) => (
-                <button
-                  key={slug}
-                  type="button"
-                  aria-pressed={killers.includes(slug)}
-                  onClick={() => set({ killers: toggled(killers, slug) })}
-                  className={chipClass(killers.includes(slug))}
-                >
-                  {text.entity('killers', slug)}
-                  {isKillerAway(slug, state) && <span className="block truncate text-xs font-normal text-amber-200/90">{t('hotfix.killerAway')}</span>}
-                </button>
-              ))}
-            </div>
+            <>
+              <PickerButton
+                label={t('hotfix.choose', { category: text.subject('killers') })}
+                category="killers"
+                slugs={allKillers}
+                nameOf={(slug) => text.entity('killers', slug)}
+                initial={killers}
+                hint={(slug) => (isKillerAway(slug, state) ? t('hotfix.killerAway') : undefined)}
+                onAdd={(next) => set({ killers: next })}
+              />
+              {killers.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5" aria-label={t('hotfix.scope.some')}>
+                  {sortKillerSlugs(killers, gameLocale).map((slug) => {
+                    const name = text.entity('killers', slug);
+                    return (
+                      <li key={slug} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-950/20 px-2 py-1">
+                        <SubjectIcon category="killers" slug={slug} label={name} className="h-6 w-6" />
+                        <span className="font-semibold text-sky-100">{name}</span>
+                        <button
+                          type="button"
+                          aria-label={t('hotfix.remove', { name })}
+                          onClick={() => set({ killers: toggled(killers, slug) })}
+                          className="rounded p-0.5 text-slate-400 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )}
         </fieldset>
       )}
@@ -407,9 +451,14 @@ export interface HotfixManagerProps {
   /** Everything that is not saved yet. The parent holds it, to ask before it gets lost. */
   edits: HotfixEdits;
   onEditsChange: React.Dispatch<React.SetStateAction<HotfixEdits>>;
-  /** More fields for the save. */
+  /** More fields for the save, shown in its bar: one compact row. */
   children?: React.ReactNode;
+  /** What scrolls around it, which decides where the bar with the save stays in view. */
+  placement?: HotfixPlacement;
 }
+
+/** `dialog`: a panel that scrolls by itself, with a padding of 1.25rem. */
+export type HotfixPlacement = 'page' | 'dialog';
 
 /** Someone else changed the rulings, or the version below them: what is shown has to be loaded again. */
 const OUTDATED = new Set(['publish_conflict', 'event_conflict', 'hotfix_changed', 'hotfix_unchanged', 'no_hotfix']);
@@ -420,7 +469,7 @@ const OUTDATED = new Set(['publish_conflict', 'event_conflict', 'hotfix_changed'
  */
 export const HotfixManager = (props: HotfixManagerProps): React.JSX.Element => <TargetHotfixManager key={props.target} {...props} />;
 
-function TargetHotfixManager({ load, save, onSaved, canWrite, edits, onEditsChange, children }: HotfixManagerProps): React.JSX.Element {
+function TargetHotfixManager({ load, save, onSaved, canWrite, edits, onEditsChange, children, placement = 'page' }: HotfixManagerProps): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale, showToast } = useApp();
   const errorMessage = useErrorMessage();
@@ -568,39 +617,19 @@ function TargetHotfixManager({ load, save, onSaved, canWrite, edits, onEditsChan
         </fieldset>
       </section>
 
-      <section className="space-y-3 border-t border-slate-800 pt-4">
+      <HotfixSaveBar
+        plan={plan}
+        hasEdits={hasHotfixEdits(edits)}
+        isIncomplete={!isHotfixDraftEmpty(draft) && !isDraftComplete}
+        placement={placement}
+        isLast={state.history.length === 0}
+        busy={busy === 'apply'}
+        disabled={disabled}
+        onDiscard={() => void discard()}
+        onSave={() => plan.change && void submit('apply', { change: plan.change }, () => onEditsChange((each) => afterHotfixSave(each, edits)))}
+      >
         {children}
-        {!isHotfixDraftEmpty(draft) && !isDraftComplete && <p className="text-xs text-amber-200">{t('hotfix.draftIncomplete')}</p>}
-        {plan.tooMany !== undefined && (
-          <p role="alert" className="text-xs text-rose-200">
-            {t('hotfix.tooMany', { count: plan.tooMany, max: MAX_HOTFIX_RULINGS })}
-          </p>
-        )}
-        {plan.conflicts.length > 0 && (
-          <p role="alert" className="text-xs text-amber-200">
-            {t('hotfix.reasonConflicts', { count: plan.conflicts.length })}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            tone="primary"
-            icon={Flame}
-            busy={busy === 'apply'}
-            disabled={disabled || !plan.change}
-            onClick={() =>
-              plan.change && void submit('apply', { change: plan.change }, () => onEditsChange((each) => afterHotfixSave(each, edits)))
-            }
-          >
-            {plan.count > 0 ? t('hotfix.save', { count: plan.count }) : t('hotfix.saveNone')}
-          </Button>
-          {hasHotfixEdits(edits) && (
-            <Button icon={Undo2} disabled={disabled} onClick={() => void discard()}>
-              {t('hotfix.discard')}
-            </Button>
-          )}
-        </div>
-        <p className="text-xs text-slate-400">{t('hotfix.saveNote')}</p>
-      </section>
+      </HotfixSaveBar>
 
       {state.history.length > 0 && (
         <details className="border-t border-slate-800 pt-4 text-xs text-slate-300">
@@ -619,6 +648,92 @@ function TargetHotfixManager({ load, save, onSaved, canWrite, edits, onEditsChan
         />
       )}
     </div>
+  );
+}
+
+/** Saves or discards everything that was prepared. It stays in view while there is something to save or to lose. */
+export function HotfixSaveBar({
+  plan,
+  hasEdits,
+  isIncomplete,
+  placement,
+  isLast,
+  busy,
+  disabled,
+  onDiscard,
+  onSave,
+  children,
+}: {
+  plan: Pick<ReturnType<typeof planHotfix>, 'change' | 'count' | 'conflicts' | 'tooMany'>;
+  hasEdits: boolean;
+  /** The form holds a ruling that the save would leave out. */
+  isIncomplete: boolean;
+  placement: HotfixPlacement;
+  /** Nothing follows it in the dialog, so that it rests on the lower edge. */
+  isLast: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onDiscard: () => void;
+  onSave: () => void;
+  /** More fields for the save. */
+  children?: React.ReactNode;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const bar = useRef<HTMLElement>(null);
+  // The button to discard goes away with the edits.
+  useKeepFocus(bar);
+  const { change, count, conflicts, tooMany } = plan;
+  const frame =
+    placement === 'dialog'
+      ? // Browsers keep sticky parts inside the padding of what scrolls: the negative offset reaches its edge.
+        `-mx-5 space-y-2 border-t bg-[#111623] px-5 py-3 ${isLast ? '-mb-5' : ''} ${
+          hasEdits ? 'sticky -bottom-5 z-30 border-amber-500/60 shadow-[0_-8px_16px_-8px_rgb(0_0_0/0.6)]' : 'border-slate-800'
+        }`
+      : hasEdits
+        ? `${BAR_CLASS} border-amber-500/60 bg-[#1b1a1e]/95`
+        : `${BAR_BOX_CLASS} border-slate-800 bg-[#0b0f19]`;
+  return (
+    <section
+      ref={bar}
+      tabIndex={-1}
+      aria-label={t('hotfix.bar')}
+      // `styles.css` keeps what the keyboard reaches clear of it.
+      data-save-bar={hasEdits ? placement : undefined}
+      className={`${frame} focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400`}
+    >
+      <BarNotices>
+        {isIncomplete && <p className="text-xs text-amber-200">{t('hotfix.draftIncomplete')}</p>}
+        {tooMany !== undefined && (
+          <p role="alert" className="text-xs text-rose-200">
+            {t('hotfix.tooMany', { count: tooMany, max: MAX_HOTFIX_RULINGS })}
+          </p>
+        )}
+        {conflicts.length > 0 && (
+          <p role="alert" className="text-xs text-amber-200">
+            {t('hotfix.reasonConflicts', { count: conflicts.length })}
+          </p>
+        )}
+      </BarNotices>
+      {children && <div className="px-1.5 sm:px-0">{children}</div>}
+      <div className={BAR_ROW_CLASS}>
+        <div className={BAR_STATE_CLASS}>
+          <p role="status" className="font-bold text-slate-100">
+            {count > 0 ? t('hotfix.changes', { count }) : t('hotfix.saveNone')}
+          </p>
+          <p className={BAR_HINT_CLASS}>{t('hotfix.saveNote')}</p>
+        </div>
+        {hasEdits && <BarButton icon={Undo2} label={t('hotfix.discard')} disabled={disabled} onClick={onDiscard} />}
+        <BarButton
+          tone="primary"
+          icon={Flame}
+          label={count > 0 ? t('hotfix.save', { count }) : t('common.save')}
+          shortLabel={count > 0 ? t('hotfix.saveShort', { count }) : t('common.save')}
+          busy={busy}
+          disabled={disabled || !change}
+          onClick={onSave}
+        />
+      </div>
+    </section>
   );
 }
 
@@ -722,6 +837,7 @@ export function EntriesInForce({
             {...entryProps([{ key: killerKey(entry.killer), reason: entry.reason }])}
           >
             <Badge tone="bad">{t('hotfix.verdict.banned')}</Badge>
+            <SubjectIcon category="killers" slug={entry.killer} label={text.entity('killers', entry.killer)} className="h-5 w-5" />
             <span className="font-semibold text-slate-100">{text.entity('killers', entry.killer)}</span>
             <span className="text-slate-400">{text.subject('killers')}</span>
             <RulingState ruling={entry} />
@@ -1030,7 +1146,7 @@ export function EventHotfixDialog({
         aria-modal="true"
         aria-labelledby="event-hotfix-title"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-3xl space-y-3 overflow-y-auto rounded-2xl border border-slate-800 bg-[#111623] p-5 shadow-2xl"
+        className="max-h-[90dvh] w-full max-w-3xl space-y-3 overflow-y-auto rounded-2xl border border-slate-800 bg-[#111623] p-5 shadow-2xl"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id="event-hotfix-title" className="flex items-center gap-2 text-base font-bold text-slate-100">
@@ -1053,6 +1169,7 @@ export function EventHotfixDialog({
           canWrite
           edits={edits}
           onEditsChange={setEdits}
+          placement="dialog"
         />
       </div>
     </div>

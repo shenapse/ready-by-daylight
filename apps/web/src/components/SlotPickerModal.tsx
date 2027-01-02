@@ -49,7 +49,10 @@ export interface TeammateSelection {
 
 export interface SlotPickerConfig {
   title: string;
+  /** The name of what the active slot holds. */
   subtitle?: string;
+  /** Tells screen readers which slot is active and what it holds, such as "Perk 2: Bond". */
+  announcement?: string;
   category: EntityCategory;
   role?: Role;
   killerSlug?: string | null;
@@ -218,19 +221,19 @@ export function SlotPickerModal({
           onPointerDownCapture={() => setIsUsingKeys(false)}
         >
           <div className="flex h-full flex-col overflow-hidden border-slate-700/80 bg-[#0f1420] pt-[env(safe-area-inset-top)] shadow-2xl shadow-black/80 md:rounded-2xl md:border short:rounded-none">
-            {isCompact ? (
-              <p aria-live="polite" className="sr-only">
-                {config.subtitle}
-              </p>
-            ) : (
+            <p aria-live="polite" className="sr-only">
+              {config.announcement}
+            </p>
+            {!isCompact && (
               <>
                 <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-2 sm:px-5 sm:py-3">
-                  <div className="min-w-0">
+                  {/* As tall as with a subtitle, so that the slots below stay in place. */}
+                  <div className="flex min-h-9 min-w-0 flex-col justify-center sm:min-h-10">
                     <h2 className="wrap-anywhere text-sm font-bold tracking-tight text-slate-100 sm:text-base">
                       {config.title}
                     </h2>
                     {config.subtitle && (
-                      <p aria-live="polite" className="text-xs text-slate-300">
+                      <p aria-hidden="true" className="text-xs text-slate-300">
                         {config.subtitle}
                       </p>
                     )}

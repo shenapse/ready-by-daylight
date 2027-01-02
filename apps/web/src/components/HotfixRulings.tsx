@@ -19,6 +19,7 @@ import { useApp } from '../lib/context';
 import { sortKillerSlugs } from '../lib/entityOrder';
 import type { HotfixSubject } from '../lib/hotfixDraft';
 import { FoldedList, KillerText } from './Folded';
+import { SubjectIcon } from './RuledIcon';
 import { Badge } from './ui';
 
 function entityLabel(subject: HotfixSubject, slug: string, locale: string): string {
@@ -44,6 +45,11 @@ export function useHotfixText() {
   return useMemo(() => {
     const subject = (name: HotfixSubject) => t(name === 'killers' || name === 'maps' ? `review.category.${name}` : `explorer.category.${name}`);
     const entity = (name: HotfixSubject, slug: string) => entityLabel(name, slug, gameLocale);
+    /** The killer that a power add-on belongs to. */
+    const owner = (name: HotfixSubject, slug: string) => {
+      const killer = name === 'killer_power_addons' ? getCatalog().powerAddons[slug]?.killerSlug : undefined;
+      return killer === undefined ? undefined : entity('killers', killer);
+    };
     const list = (names: readonly string[]) => names.join(t('common.listSeparator'));
     const killers = (slugs: readonly string[]) => list(sortKillerSlugs(slugs, gameLocale).map((slug) => entity('killers', slug)));
     /** For labels, which cannot unfold: the names while they are few, else how many. */
@@ -56,7 +62,7 @@ export function useHotfixText() {
           : t('hotfix.scope.all');
     const sortKillers = <T extends { killer: string }>(entries: readonly T[]): T[] =>
       sortKillerSlugs(entries.map(({ killer }) => killer), gameLocale).map((slug) => entries.find(({ killer }) => killer === slug)!);
-    return { subject, entity, list, killers, killerCount, sortKillers, scope };
+    return { subject, entity, owner, list, killers, killerCount, sortKillers, scope };
   }, [t, gameLocale]);
 }
 
@@ -85,11 +91,13 @@ export function RulingTitle({ ruling }: { ruling: Pick<HotfixGroup, 'category' |
   const { gameLocale } = useApp();
   const text = useHotfixText();
   const { category, slug, verdict, killers } = ruling;
-  const scope = killers ? null : text.scope({ category });
+  const name = text.entity(category, slug);
+  const scope = text.owner(category, slug) ?? (killers ? null : text.scope({ category }));
   return (
     <>
       <Badge tone={VERDICT_TONE[verdict]}>{t(`hotfix.verdict.${verdict}`)}</Badge>
-      <span className="font-semibold">{text.entity(category, slug)}</span>
+      <SubjectIcon category={category} slug={slug} label={name} className="h-5 w-5" />
+      <span className="font-semibold">{name}</span>
       <span className="text-slate-400">
         {text.subject(category)}
         {scope && ` · ${scope}`}
@@ -112,6 +120,7 @@ export function DisabledKillerList({ killers, common }: { killers: readonly (Dis
       {(entry) => (
         <li key={entry.killer} className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Badge tone="bad">{t('hotfix.verdict.banned')}</Badge>
+          <SubjectIcon category="killers" slug={entry.killer} label={text.entity('killers', entry.killer)} className="h-5 w-5" />
           <span className="font-semibold">{text.entity('killers', entry.killer)}</span>
           <span className="text-slate-400">{text.subject('killers')}</span>
           <RulingState ruling={entry} />

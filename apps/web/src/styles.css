@@ -167,6 +167,19 @@
     }
   }
 
+  /*
+   * The bar that saves temporary rulings stays in view at the bottom of the page or of its dialog. What the
+   * keyboard reaches comes to rest above it, except for the bar's own controls.
+   */
+  :root:has([data-save-bar='page']),
+  [role='dialog']:has([data-save-bar='dialog']) {
+    scroll-padding-bottom: 11rem;
+  }
+
+  [data-save-bar] :is(button, input) {
+    scroll-margin-bottom: -11rem;
+  }
+
   /* Icon-only view: boxes as small as their icons. */
   .icon-row {
     display: flex;
