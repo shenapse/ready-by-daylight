@@ -1,7 +1,7 @@
 import { getCatalog } from '@rbd/catalog';
 
 /** The version of all of Ready by Daylight. `pnpm release:version` writes this line; the source is the root package.json. */
-export const RBD_VERSION = '0.1.0';
+export const RBD_VERSION = '0.2.0';
 
 /** The `schema_version` of the YAML files that this code reads. Changes on its own, not with `RBD_VERSION`. */
 export const RULESET_SCHEMA_VERSION = 3;
