@@ -143,6 +143,8 @@ describe('project helpers', () => {
   });
 });
 
+const ID = '3f0c2b1a-1111-4222-8333-444455556666';
+
 describe('project API client', () => {
   const respond = (status: number, body: unknown) => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(body), { status }));
@@ -182,6 +184,7 @@ describe('project API client', () => {
 
   it('builds the project URLs that the browser opens itself', () => {
     expect(githubConnectUrl('p1', true)).toBe('/api/github/connect?project=p1&install=1');
+    expect(projectExportUrl('p1', ID)).toBe(`/api/projects/p1/export?snapshot=${ID}`);
     expect(projectExportUrl('p1', 'previous_good')).toBe('/api/projects/p1/export?snapshot=previous_good');
   });
 });

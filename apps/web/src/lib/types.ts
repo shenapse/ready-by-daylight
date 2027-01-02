@@ -561,6 +561,10 @@ export interface HotfixManagement {
 }
 export type SnapshotName = 'source' | 'good' | 'previous_good' | 'baseline';
 export type CompareBase = 'previous_good' | 'baseline' | 'published';
+/** Any version of the project's history: a UUID, which none of the names looks like. */
+export type SnapshotId = `${string}-${string}-${string}-${string}-${string}`;
+export type SnapshotRef = SnapshotName | SnapshotId;
+export type CompareRef = CompareBase | SnapshotId;
 
 export type ProjectOwner =
   /** `suspended` is told to invited editors only: the owner's account is, and the project is read-only for them. */
@@ -598,6 +602,20 @@ export interface ProjectSnapshot {
   /** The commit, version, event or published ruleset the files came from, if any; `web_edit` for an edit on the website. */
   label: string | null;
   createdAt: number;
+}
+
+/** A version in the project's history. */
+export interface HistorySnapshot extends Omit<ProjectSnapshot, 'id' | 'diagnostics'> {
+  id: SnapshotId;
+  /** `null` for syncs from GitHub and deleted accounts. */
+  createdBy: { username: string; displayName: string | null } | null;
+}
+
+export interface ProjectHistoryResponse {
+  /** How many versions are kept. */
+  limit: number;
+  /** Newest first, without versions that have errors. */
+  snapshots: HistorySnapshot[];
 }
 
 export interface ProjectEvent extends EphemeralEventItem {
@@ -722,6 +740,8 @@ export interface SharedPreviewResponse {
 
 export interface ProjectComparison {
   snapshot: ProjectSnapshot;
+  /** The version of the project compared with, if it is one. */
+  base?: Omit<ProjectSnapshot, 'diagnostics'> | null;
   diff: RulesetDiff;
   review: PublicationReview;
   /** The reference itself, without the reasons behind its rulings. */

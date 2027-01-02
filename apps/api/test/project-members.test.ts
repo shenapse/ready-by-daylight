@@ -169,6 +169,32 @@ describe.each(['organization', 'personal'] as const)('an editor invited to one %
     expect((await mcp()).status).toBe(401);
   });
 
+  it('uses the history, but deletes nothing from it', async () => {
+    for (const [index, perk] of ['bond', 'kindred', 'sprint-burst'].entries()) {
+      await owner.call('PUT', `${project.path}/files`, { files: files(perk), expectedRevision: index + 1 });
+    }
+    const { snapshots } = await guest.get(`${project.path}/snapshots`);
+    expect(snapshots.map(({ revision }: Json) => revision)).toEqual([4, 3, 2, 1]);
+    const { id } = snapshots[2];
+    await guest.get(`${project.path}/preview?snapshot=${id}`);
+    await guest.get(`${project.path}/compare?base=${id}`);
+    expect((await guest.delete(`${project.path}/snapshots/${id}`, 403)).error).toBe('project_editor_only');
+    await guest.post(`${project.path}/restore`, { from: 'snapshot', snapshotId: id, expectedRevision: 4 });
+    await guest.get(`${other.path}/snapshots`, 404);
+    if (kind === 'organization') {
+      // A member who only edits does not manage the project either; a manager does.
+      const member = await login('applicant', 'member');
+      const role = sqlite.prepare("INSERT INTO org_members (org_id, user_id, role, joined_at) SELECT id, ?, 'editor', 0 FROM organizations");
+      role.run(member.userId);
+      expect((await member.delete(`${project.path}/snapshots/${id}`, 403)).error).toBe('forbidden');
+      sqlite.prepare("UPDATE org_members SET role = 'admin' WHERE user_id = ?").run(member.userId);
+      await member.delete(`${project.path}/snapshots/${id}`);
+    } else {
+      await owner.delete(`${project.path}/snapshots/${id}`);
+    }
+    expect((await guest.get(`${project.path}/snapshots`)).snapshots.map(({ revision }: Json) => revision)).toEqual([5, 4, 3, 1]);
+  });
+
   it('is refused everything else', async () => {
     const attempts: Array<[string, string, Json?]> = [
       ['PATCH', '', { name: 'Mine' }],
@@ -278,6 +304,10 @@ describe('while the owner of a personal project is suspended', () => {
     const refused = await edit(403);
     expect(refused.error).toBe('project_owner_suspended');
     await guest.post(`${project.path}/restore`, { from: 'good', expectedRevision: revision }, 403);
+    const [{ id: version }] = (await guest.get(`${project.path}/snapshots`)).snapshots;
+    await guest.get(`${project.path}/preview?snapshot=${version}`);
+    await guest.post(`${project.path}/restore`, { from: 'snapshot', snapshotId: version, expectedRevision: revision }, 403);
+    await guest.delete(`${project.path}/snapshots/${version}`, 403);
     await guest.call('PUT', `${project.path}/baseline`, { from: 'good' }, 403);
     await guest.delete(`${project.path}/baseline`, 403);
     await guest.post(`${project.path}/mcp-tokens`, { access: 'edit', name: 'agent' }, 403);

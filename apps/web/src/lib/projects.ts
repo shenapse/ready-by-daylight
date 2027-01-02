@@ -40,6 +40,10 @@ export function unmetForProject(
   return needed.eligible ? null : needed;
 }
 
+/** Whether the person may delete versions: the owner of a personal project, and an organization's owner and managers. */
+export const managesHistory = ({ owner, isGuest }: Pick<ProjectSummary, 'owner' | 'isGuest'>): boolean =>
+  !isGuest && (owner.kind === 'personal' || owner.role !== 'editor');
+
 export type EditBlocker = 'github' | 'inactive' | 'suspended' | 'ownerSuspended' | 'requirements';
 
 /** Why the person cannot change the files on the website, if so. The server decides. */

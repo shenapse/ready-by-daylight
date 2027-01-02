@@ -43,6 +43,7 @@ import {
   type PublishResult,
   requireSourceAccess,
 } from './rulesets.js';
+import { expiredHistory, type HistoryEntry, IN_HISTORY, maxHistory } from './snapshot-history.js';
 import { deleteListedNow, keepIfCommitted, listForDeletion, PENDING_WRITE_GRACE_MS } from './storage-gc.js';
 import { isStorageError } from './stored-reads.js';
 import type {
@@ -463,16 +464,41 @@ const insertSnapshot = (
       now,
     );
 
-/** Drops snapshots that the project no longer points to; a trigger lists their zips for deletion. */
-const pruneSnapshots = (db: D1Database, projectId: string) =>
+/** SQL for a row of `project_snapshots` that its project points to. Such a row is never deleted. */
+const IS_POINTED_TO = `EXISTS (
+  SELECT 1 FROM projects p WHERE p.id = project_snapshots.project_id AND project_snapshots.id IN (p.source_snapshot_id,
+    COALESCE(p.good_snapshot_id, ''), COALESCE(p.previous_good_snapshot_id, ''), COALESCE(p.baseline_snapshot_id, '')))`;
+
+/**
+ * What the history lets go of once `added` is part of it. A write that gets in between either makes this one
+ * fail (the revision), or only moves the baseline, which `pruneSnapshots` looks at again.
+ */
+async function expiredSnapshots(
+  db: D1Database,
+  project: Pick<ProjectRow, 'id' | 'org_id'>,
+  added: HistoryEntry | null = null,
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, revision, via, created_by_user_id, created_at FROM project_snapshots
+       WHERE project_id = ? AND ${IN_HISTORY} ORDER BY revision DESC`,
+    )
+    .bind(project.id)
+    .all<HistoryEntry>();
+  return expiredHistory(added ? [added, ...results] : results, maxHistory(project));
+}
+
+/**
+ * Drops the `expired` versions and everything outside the history (versions with errors, baselines taken from
+ * a publication), except what the project points to by now. A trigger lists their zips for deletion.
+ */
+const pruneSnapshots = (db: D1Database, projectId: string, expired: readonly string[]) =>
   db
     .prepare(
-      `DELETE FROM project_snapshots WHERE project_id = ?1 AND NOT EXISTS (
-         SELECT 1 FROM projects p WHERE p.id = ?1 AND project_snapshots.id IN (p.source_snapshot_id,
-           COALESCE(p.good_snapshot_id, ''), COALESCE(p.previous_good_snapshot_id, ''),
-           COALESCE(p.baseline_snapshot_id, '')))`,
+      `DELETE FROM project_snapshots WHERE project_id = ?1 AND NOT ${IS_POINTED_TO}
+         AND (NOT (${IN_HISTORY}) OR id IN (SELECT value FROM json_each(?2)))`,
     )
-    .bind(projectId);
+    .bind(projectId, JSON.stringify(expired));
 
 export interface SourceWrite extends SnapshotOrigin {
   /** The live version the files start from; kept as it is when left out. */
@@ -505,7 +531,11 @@ export async function writeSource(
   const snapshot = await prepareSnapshot(c, project, files, write.storedKey);
   // An automatic sync must not keep a personal project alive.
   const usedAt = write.via === 'github' && !write.switchTo ? project.last_used_at : now;
+  const added: HistoryEntry | null = snapshot.valid
+    ? { id: snapshot.id, revision: project.revision + 1, via: write.via, created_by_user_id: write.actorUserId, created_at: now }
+    : null;
   try {
+    const expired = await expiredSnapshots(db, project, added);
     const [updated] = await db.batch<ProjectRow>([
       db
         .prepare(
@@ -534,7 +564,7 @@ export async function writeSource(
           ...(write.guard?.params ?? []),
         ),
       insertSnapshot(db, project.id, snapshot, write, now),
-      pruneSnapshots(db, project.id),
+      pruneSnapshots(db, project.id, expired),
       keepIfCommitted(db, snapshot.key),
       ...(write.also?.({
         sql: (n) => `SELECT 1 FROM projects WHERE id = ?${n} AND source_snapshot_id = ?${n + 1}`,
@@ -554,6 +584,72 @@ export async function writeSource(
 export const projectConflict = () =>
   new ApiError(409, 'project_changed', 'The project changed meanwhile; review it again and retry');
 
+export const baselineInvalid = () =>
+  new ApiError(409, 'baseline_invalid', 'Only files without errors can be a baseline');
+
+/**
+ * Whether `files` are what the project's newest version already holds. Storing them again would only push
+ * older versions out of the history.
+ */
+export async function isNewestContent(c: ServiceContext, project: ProjectRow, files: BalancingFileMap): Promise<boolean> {
+  const [source, hash] = await Promise.all([sourceSnapshot(c, project), sha256Hex(packProjectFiles(project, files))]);
+  return source.content_hash === hash;
+}
+
+/**
+ * Notes that the unchanged source now builds on `baseVersionId`. `null` when the project changed since it
+ * was read, or `guard` failed.
+ */
+export const rebaseSource = (
+  c: ServiceContext,
+  project: ProjectRow,
+  baseVersionId: string,
+  guard: { sql: string; params: unknown[] },
+): Promise<ProjectRow | null> =>
+  c.env.DB.prepare(
+    `UPDATE projects SET base_version_id = ?, updated_at = ?
+     WHERE id = ? AND revision = ? AND management_epoch = ? AND (${guard.sql}) RETURNING *`,
+  )
+    .bind(baseVersionId, c.var.deps.now(), project.id, project.revision, project.management_epoch, ...guard.params)
+    .first<ProjectRow>();
+
+export type SnapshotListRow = Omit<SnapshotRow, 'diagnostics_json'> & {
+  discord_username: string | null;
+  discord_display_name: string | null;
+};
+
+/** The project's history, newest first, with who wrote each version. */
+export async function listHistory(c: ServiceContext, project: ProjectRow): Promise<SnapshotListRow[]> {
+  const { results } = await c.env.DB.prepare(
+    `SELECT s.id, s.project_id, s.revision, s.content_hash, s.source_r2_key, s.valid, s.error_count, s.warning_count,
+       s.file_count, s.via, s.label, s.created_by_user_id, s.created_at, u.discord_username, u.discord_display_name
+     FROM project_snapshots s LEFT JOIN users u ON u.id = s.created_by_user_id
+     WHERE s.project_id = ? AND s.valid = 1 AND s.via <> 'baseline' ORDER BY s.revision DESC`,
+  )
+    .bind(project.id)
+    .all<SnapshotListRow>();
+  return results;
+}
+
+/**
+ * Deletes one version from the history of the project behind `access`. `false` when nothing was deleted: it
+ * is gone, the project points to it, or the access or the management changed meanwhile.
+ */
+export async function deleteFromHistory(
+  c: ServiceContext,
+  access: Pick<ProjectAccess, 'project' | 'user'>,
+  snapshotId: string,
+): Promise<boolean> {
+  const accessible = stillAccessible(access);
+  const { results } = await c.env.DB.prepare(
+    `DELETE FROM project_snapshots WHERE id = ? AND project_id = ? AND ${IN_HISTORY} AND NOT ${IS_POINTED_TO}
+       AND ${accessible.sql} RETURNING id`,
+  )
+    .bind(snapshotId, access.project.id, ...accessible.params)
+    .all();
+  return results.length > 0;
+}
+
 /** Stores a comparison baseline from files that are not one of the project's current snapshots. */
 export async function writeBaseline(
   c: ServiceContext,
@@ -566,14 +662,15 @@ export async function writeBaseline(
   const snapshot = await prepareSnapshot(c, project, files);
   if (!snapshot.valid) {
     await deleteListedNow(c.env, [snapshot.key]);
-    throw new ApiError(409, 'baseline_invalid', 'Only files without errors can be a baseline');
+    throw baselineInvalid();
   }
+  const expired = await expiredSnapshots(db, project);
   const [updated] = await db.batch<ProjectRow>([
     db
       .prepare('UPDATE projects SET baseline_snapshot_id = ?, updated_at = ? WHERE id = ? RETURNING *')
       .bind(snapshot.id, now, project.id),
     insertSnapshot(db, project.id, snapshot, { ...origin, via: 'baseline' }, now),
-    pruneSnapshots(db, project.id),
+    pruneSnapshots(db, project.id, expired),
     keepIfCommitted(db, snapshot.key),
   ]);
   return updated!.results[0] ?? null;
@@ -586,6 +683,7 @@ export async function pointBaseline(
   snapshotId: string | null,
 ): Promise<ProjectRow | null> {
   const db = c.env.DB;
+  const expired = await expiredSnapshots(db, project);
   const [updated] = await db.batch<ProjectRow>([
     db
       .prepare(
@@ -594,7 +692,7 @@ export async function pointBaseline(
          RETURNING *`,
       )
       .bind(snapshotId, c.var.deps.now(), project.id),
-    pruneSnapshots(db, project.id),
+    pruneSnapshots(db, project.id, expired),
   ]);
   return updated!.results[0] ?? null;
 }

@@ -137,6 +137,173 @@ async function publish(client: Client, path: string, target: Json, options: Json
   );
 }
 
+const history = async (client: Client, path: string): Promise<Json[]> => (await client.get(`${path}/snapshots`)).snapshots;
+const revisions = async (client: Client, path: string) => (await history(client, path)).map(({ revision }) => revision);
+
+describe('the history of a project', () => {
+  /** Uploads versions that differ in a comment, up to `last`. */
+  const upload = async (client: Client, path: string, from: number, last: number) => {
+    for (let revision = from; revision < last; revision += 1) {
+      await client.post(`${path}/upload`, { files: files(['lithe'], { 'notes.yaml': `# ${revision}\n` }), expectedRevision: revision });
+    }
+  };
+
+  it('lists the versions without errors, newest first and without their findings', async () => {
+    const owner = await host();
+    const { path, project } = await personalProject(owner);
+    for (const revision of [1, 2]) await owner.post(`${path}/upload`, { files: { ...BROKEN, 'notes.yaml': `# ${revision}` }, expectedRevision: revision });
+    await upload(owner, path, 3, 4);
+    await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 4 });
+    const { snapshots, limit } = await owner.get(`${path}/snapshots`);
+    expect(limit).toBe(20);
+    expect(snapshots).toMatchObject([
+      { revision: 4, via: 'upload', valid: true, createdBy: { username: 'host' } },
+      { revision: 1, id: project.source.id, via: 'upload' },
+    ]);
+    expect(snapshots[0]).not.toHaveProperty('diagnostics');
+    // Of the versions with errors only the newest files are stored.
+    expect(sqlite.prepare('SELECT revision FROM project_snapshots WHERE valid = 0').all()).toMatchObject([{ revision: 5 }]);
+  });
+
+  it('keeps 20 versions, and older ones only while the project points to them', async () => {
+    const owner = await host();
+    const { path, project } = await personalProject(owner);
+    await owner.put(`${path}/baseline`, { from: 'snapshot', snapshotId: project.source.id });
+    await upload(owner, path, 1, 22);
+    expect(await revisions(owner, path)).toEqual([...Array.from({ length: 20 }, (_, i) => 22 - i), 1]);
+    await owner.delete(`${path}/baseline`);
+    expect(await revisions(owner, path)).toEqual(Array.from({ length: 20 }, (_, i) => 22 - i));
+    await drainPendingDeletions(env, Date.now() + 11 * MINUTE);
+    expect([...objects.keys()].filter((key) => key.startsWith('projects/'))).toHaveLength(20);
+  });
+
+  it('stores nothing for files that are the newest already', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    await upload(owner, path, 1, 2);
+    const stored = objects.size;
+    const same = files(['lithe'], { 'notes.yaml': '# 1\n' });
+    expect((await owner.post(`${path}/upload`, { files: same, expectedRevision: 2 })).project).toMatchObject({ revision: 2, previousGood: { revision: 1 } });
+    expect((await owner.post(`${path}/upload`, { files: same, expectedRevision: 1 }, 409)).error).toBe('project_changed');
+    expect((await owner.post(`${path}/restore`, { from: 'good', expectedRevision: 2 })).project.revision).toBe(2);
+    expect(objects.size).toBe(stored);
+    // Broken files do not count as the newest valid version.
+    await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 2 });
+    expect((await owner.post(`${path}/restore`, { from: 'good', expectedRevision: 3 })).project).toMatchObject({ revision: 4, sourceValid: true });
+  });
+
+  it('builds on the live version again when that is restored, also without a new version', async () => {
+    const owner = await createOrg();
+    const { project } = await owner.post('/api/projects', { orgSlug: 'night-league', slug: 'main', name: 'Main', files: files() }, 201);
+    const path = `/api/projects/${project.id}`;
+    await publish(owner, path, { kind: 'ruleset' });
+    sqlite.prepare("UPDATE projects SET base_version_id = 'another'").run();
+    expect((await owner.get(path)).project.published.behindLive).toBe(true);
+    const restored = (await owner.post(`${path}/restore`, { from: 'published', expectedRevision: 1 })).project;
+    expect(restored).toMatchObject({ revision: 1, published: { behindLive: false } });
+  });
+
+  it('opens, compares, exports, restores and keeps any version by its ID', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner, files(['dead_hard']));
+    await upload(owner, path, 1, 4);
+    const [newest, , second, first] = await history(owner, path);
+    expect(await owner.get(`${path}/preview?snapshot=${first.id}`)).toMatchObject({ isLatest: false, snapshot: { revision: 1 }, availableCompareBases: ['previous_good'] });
+    // Nothing is compared with itself.
+    const { previousGood } = (await owner.get(path)).project;
+    expect((await owner.get(`${path}/preview?snapshot=${previousGood.id}`)).availableCompareBases).toEqual([]);
+    const compared = await owner.get(`${path}/compare?base=${first.id}`);
+    expect(compared).toMatchObject({ snapshot: { id: newest.id }, base: { id: first.id, revision: 1 }, review: { newlyAllowed: [{ slug: 'dead_hard' }] } });
+    expect((await owner.get(`${path}/compare?base=previous_good&snapshot=${first.id}`)).snapshot.revision).toBe(1);
+    const exported = await owner.raw('GET', `${path}/export?snapshot=${second.id}`);
+    expect(exported.headers.get('Content-Disposition')).toContain('-r2.zip');
+    expect((await owner.put(`${path}/baseline`, { from: 'snapshot', snapshotId: second.id })).project.baseline.revision).toBe(2);
+    const { project } = await owner.post(`${path}/restore`, { from: 'snapshot', snapshotId: first.id, expectedRevision: 4 });
+    expect(project.source).toMatchObject({ revision: 5, via: 'restore', label: '#1' });
+    expect((await owner.get(`${path}/files`)).files['general.yaml']).toContain('dead_hard');
+
+    // Broken files have an ID too, but are neither a preview nor a baseline.
+    const broken = (await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 5 })).project.source.id;
+    await owner.get(`${path}/preview?snapshot=${broken}`, 409);
+    expect((await owner.put(`${path}/baseline`, { from: 'snapshot', snapshotId: broken }, 409)).error).toBe('baseline_invalid');
+    await owner.get(`${path}/preview?snapshot=oldest`, 400);
+  });
+
+  it('never leads to the version of another project', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    await upload(owner, path, 1, 2);
+    const other = (await personalProject(owner, files(['bond']), 'Other')).project.source.id;
+    for (const request of [`preview?snapshot=${other}`, `compare?base=${other}`, `compare?base=previous_good&snapshot=${other}`, `export?snapshot=${other}`]) {
+      await owner.get(`${path}/${request}`, 404);
+    }
+    await owner.post(`${path}/restore`, { from: 'snapshot', snapshotId: other, expectedRevision: 2 }, 404);
+    await owner.put(`${path}/baseline`, { from: 'snapshot', snapshotId: other }, 404);
+    await owner.delete(`${path}/snapshots/${other}`, 404);
+    await (await login('applicant', 'stranger')).get(`${path}/snapshots`, 404);
+  });
+
+  it('lets go of a single version, but of none that the project points to', async () => {
+    const owner = await host({ mfaEnabled: true });
+    const { path } = await personalProject(owner);
+    await upload(owner, path, 1, 5);
+    await owner.post(`${path}/upload`, { files: BROKEN, expectedRevision: 5 });
+    const ids = new Map((await history(owner, path)).map(({ revision, id }) => [revision, id]));
+    await owner.put(`${path}/baseline`, { from: 'snapshot', snapshotId: ids.get(1) });
+    const source = (await owner.get(path)).project.source.id;
+    for (const id of [source, ids.get(5), ids.get(4), ids.get(1)]) {
+      expect((await owner.delete(`${path}/snapshots/${id}`, 409)).error).toBe('snapshot_in_use');
+    }
+    await owner.delete(`${path}/snapshots/${ids.get(2)}`);
+    await owner.delete(`${path}/snapshots/${ids.get(2)}`, 404);
+    expect(await revisions(owner, path)).toEqual([5, 4, 3, 1]);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'project.snapshot.delete'").get()).toEqual({ n: 1 });
+    await drainPendingDeletions(env, Date.now() + 11 * MINUTE);
+    expect([...objects.keys()].filter((key) => key.startsWith('projects/'))).toHaveLength(5);
+
+    sqlite.prepare("UPDATE projects SET management = 'github'").run();
+    expect((await owner.delete(`${path}/snapshots/${ids.get(3)}`, 409)).error).toBe('project_github_managed');
+    await owner.post(`${path}/restore`, { from: 'snapshot', snapshotId: ids.get(3), expectedRevision: 6 }, 409);
+    expect(await revisions(owner, path)).toEqual([5, 4, 3, 1]);
+    await owner.get(`${path}/preview?snapshot=${ids.get(3)}`);
+    await owner.get(`${path}/compare?base=${ids.get(3)}`);
+  });
+
+  it('keeps a version that becomes the baseline while another write would let go of it', async () => {
+    const owner = await host();
+    const { path } = await personalProject(owner);
+    await upload(owner, path, 1, 20);
+    const oldest = (await history(owner, path)).at(-1)!;
+    const storage = env.STORAGE;
+    let raced = false;
+    // The files are uploaded before the write is committed.
+    env.STORAGE = {
+      ...storage,
+      put: async (...args: Parameters<typeof storage.put>) => {
+        const result = await storage.put(...args);
+        if (!raced) {
+          raced = true;
+          await owner.put(`${path}/baseline`, { from: 'snapshot', snapshotId: oldest.id });
+        }
+        return result;
+      },
+    } as unknown as typeof storage;
+    await upload(owner, path, 20, 21);
+    env.STORAGE = storage;
+    expect(raced).toBe(true);
+    expect((await owner.get(path)).project).toMatchObject({ revision: 21, baseline: { id: oldest.id } });
+    expect(await revisions(owner, path)).toHaveLength(21);
+  });
+
+  it('looks up stored zips and the history by an index', () => {
+    const plan = (sql: string) => sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(({ detail }) => detail).join('\n');
+    expect(plan("SELECT 1 FROM project_snapshots WHERE source_r2_key = 'x'")).toContain('idx_project_snapshots_r2_key');
+    const listed = plan("SELECT id FROM project_snapshots WHERE project_id = 'x' AND valid = 1 AND via <> 'baseline' ORDER BY revision DESC");
+    expect(listed).toContain('idx_project_snapshots_history');
+    expect(listed).not.toContain('TEMP B-TREE');
+  });
+});
+
 describe('personal projects', () => {
   it('needs an account of 180 days, a verified email and a recent login, but no MFA', async () => {
     for (const facts of [{ accountAgeDays: 7 }, { accountAgeDays: 179 }, { emailVerified: false }, { verifiedDaysAgo: 200 }]) {
@@ -227,7 +394,8 @@ describe('personal projects', () => {
     await stranger.get(path, 404);
     await stranger.put(`${path}/baseline`, { from: 'good' }, 404);
     await owner.delete(`${path}/baseline`);
-    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM project_snapshots').get()).toEqual({ n: 2 });
+    // It is a part of the history all the same.
+    expect(await revisions(owner, path)).toEqual([4, 3, 2, 1]);
   });
 
   it('becomes inactive after 180 days without use and is deleted 30 days later, events excepted', async () => {

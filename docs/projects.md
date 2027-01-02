@@ -23,7 +23,7 @@ The owner of a personal project, and an organization's owner and managers, can i
 |---|---|
 | Sees | This project: its files, versions, previews and comparisons with the published version, and the links for players to what is live: the published ruleset, or the active [temporary events](#6-temporary-events) of a personal project. It is listed under *Shared with me*. |
 | Changes | The files (web edits, uploads, restoring a version) and the comparison baseline, on the website or with their own [MCP](remote-mcp.md) connection |
-| Cannot | Rename, review for publication, publish, issue or revoke preview links, use or see the GitHub link, invite or remove others, copy, reactivate or delete (`403`) |
+| Cannot | Delete versions from the [history](#history), rename, review for publication, publish, issue or revoke preview links, use or see the GitHub link, invite or remove others, copy, reactivate or delete (`403`) |
 | Never reaches | The owner's other projects, the management of events (their settings, hotfixes, export, moderation and deletion date), rulesets' settings or organization pages. Of an event, they get its name, its end, its link and whether the project has changes that it lacks; ended and hidden events are left out. |
 | Requirements | `project_collaborator`: Discord account of 7 days, verified e-mail, confirmation within six months. An organization must be active, with a current representative. |
 
@@ -36,7 +36,7 @@ The owner of a personal project, and an organization's owner and managers, can i
 
 ## 1. Versions
 
-Every write stores an immutable snapshot. A project points to at most four of them; the others are deleted.
+Every write stores an immutable snapshot, except an upload, a web edit or a restore whose files are those of the newest version already. A project points to at most four snapshots, which are never deleted while it does:
 
 | Name | Meaning |
 |---|---|
@@ -46,6 +46,16 @@ Every write stores an immutable snapshot. A project points to at most four of th
 | Baseline (`baseline`) | Optional, chosen by a person: a version without errors, the published version or an event. |
 
 The published version belongs to the ruleset or event, not to the project. The page shows whether the project has unpublished changes, or only changed files that would publish the same content (`onlyFilesChanged`, [what counts](github-app-sync.md#changes-without-effect)), and whether something else was published since the draft started.
+
+### History
+
+Besides those four, a project keeps its earlier versions without errors. They can be viewed, compared with, exported, restored and made the baseline. The rules are in [`snapshot-history.ts`](../apps/api/src/snapshot-history.ts):
+
+- **Limit:** the newest 20 versions of a personal project, 40 of an organization's. An older one stays only while the project points to it.
+- **Edits over MCP are thinned out.** An agent stores a version with each call. Beyond the 10 newest versions, an edit goes when the very next write was another MCP edit of the same person less than 30 minutes later, so that the result of each run stays. A version with errors or a deleted version in between ends the run. Web edits, uploads, syncs and restores are never thinned out.
+- **Not part of it:** versions with errors, of which only the newest files are kept, and baselines taken from a publication or an event.
+- **Deleting a version** is for the owner of a personal project, and an organization's owner and managers, while Ready by Daylight manages the files. A version that the project points to is refused (`409 snapshot_in_use`).
+- **While GitHub manages the project** or its owner is suspended, the history can be viewed, compared and exported, but not restored from or deleted. It survives switches between GitHub and Ready by Daylight.
 
 Files with errors are stored and shown with their diagnostics, and the last version without errors stays available. Publishing by hand is refused until the **newest** files are valid (`409 source_invalid`); an older version is never published in their place.
 
@@ -208,9 +218,10 @@ All under `/api/projects`, for a logged-in person. Projects that the person cann
 | `GET /`, `POST /` | List; create from `files`, `zipBase64`, `base` (`empty`, `live` or `{ orgSlug, rulesetSlug }`) or `github` (`{ installationId, repositoryId, branch, directory }`), by default the live version or no rules; `orgSlug` for an organization |
 | `GET`, `PATCH`, `DELETE /:id` | Details (`events` to manage them, for the owner only; `liveEvents` with the links' minimum, for invited editors too); rename; delete (organizations: owner or manager) |
 | `GET`, `PUT /:id/files` | The newest files with their `revision`; save web edits as one version, needs `expectedRevision` |
-| `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision` |
-| `GET /:id/export`, `/preview`, `/compare` | ZIP; author and player view; differences from a reference. Members only |
-| `PUT`, `DELETE /:id/baseline` | Choose or clear the baseline |
+| `POST /:id/upload`, `/restore` | Replace the files; needs `expectedRevision`. Files that are the newest already change nothing, and the revision stays. `restore` takes `from`: `good`, `previous_good`, `baseline`, `published`, or `snapshot` with a `snapshotId` |
+| `GET /:id/snapshots`, `DELETE /:id/snapshots/:snapshotId` | The [history](#history), newest first, without diagnostics; delete one version |
+| `GET /:id/export`, `/preview`, `/compare` | ZIP; author and player view; differences from a reference. `snapshot` and `base` take a name or the ID of a version. Members only |
+| `PUT`, `DELETE /:id/baseline` | Choose (`from` as for `restore`, or `event` with an `eventId`) or clear the baseline |
 | `POST /:id/review`, `/publish` | See §3 |
 | `POST /:id/copy` | Copy to an organization |
 | `POST /:id/reactivate` | See §7 |

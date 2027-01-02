@@ -14,15 +14,15 @@ export interface BuildTabProps {
 /** A loadout or a team against the rules for one killer, which is the one the other places have open. */
 export function BuildTab({ build, onBuild }: BuildTabProps): React.JSX.Element {
   const { t } = useI18n();
-  const { ruleset, search, go, killerName, base, comparison } = usePreview();
+  const { ruleset, search, go, killerName, base, baseName, comparison } = usePreview();
   const slug = useMemo(() => shownKiller(ruleset.killers, search.killer)?.killerSlug, [ruleset, search.killer]);
   // The address names the killer, so that the other places and the player view open on the same one.
   useEffect(() => {
     if (slug !== undefined && search.killer !== slug) go.select({ killer: slug });
   }, [slug, search.killer, go]);
   const before = useMemo(
-    () => (base && comparison ? { ruleset: comparison.before, label: t(`workspace.snapshot.${base}`) } : null),
-    [base, comparison, t],
+    () => (base && comparison ? { ruleset: comparison.before, label: baseName(base) } : null),
+    [base, baseName, comparison],
   );
   if (slug === undefined) return <Notice>{t('common.none')}</Notice>;
   return (

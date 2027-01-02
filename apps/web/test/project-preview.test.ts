@@ -51,10 +51,11 @@ import {
   PREVIEW_TABS,
   type PreviewSearch,
   pruneCompareSelection,
+  snapshotLabel,
   summarizeChanges,
   swapCompareBase,
 } from '../src/lib/projectPreview.js';
-import type { ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../src/lib/types.js';
+import type { HistorySnapshot, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../src/lib/types.js';
 import { LoadedPreview, type LoadedPreviewProps } from '../src/pages/ProjectPreviewPage.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
@@ -78,6 +79,8 @@ const after = compile(files.after);
 const killer = (slug: string) => ({ kind: 'killer', killerSlug: slug }) as const;
 const stack = (...groupSlugs: string[]) => ({ kind: 'groups', groupSlugs }) as const;
 const groupSlugs = after.ruleset.groups.map(({ slug }) => slug);
+
+const VERSION = '3f0c2b1a-1111-4222-8333-444455556666';
 
 describe('the address of the preview', () => {
   it('keeps what it understands and drops the rest', () => {
@@ -159,6 +162,19 @@ describe('the address of the preview', () => {
     expect(pickCompareBase('baseline', ['published', 'previous_good'])).toBe('published');
     expect(pickCompareBase(undefined, ['previous_good'])).toBe('previous_good');
     expect(pickCompareBase('baseline', [])).toBeNull();
+    // The server knows whether a version is still in the history.
+    expect(pickCompareBase(VERSION, ['published'])).toBe(VERSION);
+  });
+
+  it('names versions of the history by their ID', () => {
+    expect(parsePreviewSearch({ snapshot: VERSION, base: VERSION })).toMatchObject({ snapshot: VERSION, base: VERSION });
+    for (const wrong of ['x', `${VERSION}0`, VERSION.toUpperCase(), 12]) {
+      expect(parsePreviewSearch({ snapshot: wrong, base: wrong })).toMatchObject({ snapshot: undefined, base: undefined });
+    }
+    const t = (key: string, params?: Record<string, string | number>) => formatMessage('en', key, params);
+    expect(snapshotLabel(t, VERSION, [{ id: VERSION, revision: 7 }])).toBe('Revision 7');
+    expect(snapshotLabel(t, VERSION, null)).toBe(t('workspace.history.version'));
+    expect(snapshotLabel(t, 'baseline', null)).toBe(t('workspace.snapshot.baseline'));
   });
 });
 
@@ -401,6 +417,20 @@ describe('the preview page', () => {
     const html = page({ tab: 'changes' });
     expect(html).toMatch(/<option value="published" disabled="">/);
     expect(html).toMatch(/<option value="baseline" selected="">/);
+  });
+
+  it('offers the versions of the history as a reference', () => {
+    const history = [{ id: VERSION, revision: 7, createdAt: 0 }, { ...snapshot(42), id: 's42' }] as unknown as HistorySnapshot[];
+    const closed = page({ tab: 'changes' }, { history });
+    expect(closed).toContain(`<option value="history">${text('workspace.history.choose')}</option>`);
+    expect(closed).not.toContain(VERSION);
+    const html = page({ tab: 'changes', base: VERSION }, { history, base: VERSION });
+    expect(html).toContain('<option value="history" selected="">');
+    expect(html).toContain(`<option value="${VERSION}" selected="">Revision 7`);
+    // Not the one on display.
+    expect(html).not.toContain('<option value="s42"');
+    expect(html).toContain(text('studio.changes.against', { base: 'Revision 7' }));
+    expect(page({ tab: 'changes' })).toContain('<option value="history" disabled="">');
   });
 
   it('starts with the errors of the newest files', () => {

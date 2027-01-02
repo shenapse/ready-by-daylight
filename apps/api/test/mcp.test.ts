@@ -353,14 +353,36 @@ describe('Remote MCP endpoint', () => {
       expect(file.value.organizerText).toContain(slug);
     }
     expect((await projectOf(owner)).revision).toBe(5);
-    // Superseded revisions stay readable for a few minutes, then the cron removes them.
+    // The history keeps all of them for now.
     const draftObjects = () => [...objects.keys()].filter((key) => key.startsWith('projects/'));
     expect(draftObjects()).toHaveLength(5);
     expect(await drainPendingDeletions(env, Date.now())).toMatchObject({ deleted: 0 });
-    expect(await drainPendingDeletions(env, Date.now() + 11 * 60_000)).toMatchObject({ deleted: 3, failed: 0 });
-    // The newest version and the one before it stay.
-    expect(draftObjects()).toHaveLength(2);
+    expect(await drainPendingDeletions(env, Date.now() + 11 * 60_000)).toMatchObject({ deleted: 0, failed: 0 });
+    expect(draftObjects()).toHaveLength(5);
     expect((await mcp.tool('read_workspace_file', { path: 'general.yaml' })).isError).toBe(false);
+  });
+
+  it('keeps the last edit of each run once it is no longer recent', async () => {
+    const owner = await createOrg();
+    await owner.post(`${MAIN}/publish`, { files: bundle() });
+    const { token } = await createToken(owner, 'edit');
+    const mcp = agent(token);
+    const ban = async (slug: string) => expect((await mcp.tool('mutate_entity_rule', { ...banDeadHard, slugs: [slug] })).isError).toBe(false);
+    const { id } = await projectOf(owner);
+    const revisions = async () => (await owner.get(`/api/projects/${id}/snapshots`)).snapshots.map(({ revision }: Json) => revision);
+    // Revisions 2 to 4, and after a break 5 to 14.
+    for (const slug of ['dead_hard', 'sprint_burst', 'lithe']) await ban(slug);
+    clock += 30 * 60_000;
+    for (const slug of ['balanced_landing', 'bond', 'kindred', 'adrenaline', 'overcome', 'resilience', 'windows_of_opportunity', 'iron_will', 'deja_vu']) {
+      await ban(slug);
+    }
+    expect(await revisions()).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 1]);
+    await ban('prove_thyself');
+    // Revision 4 ended its run, so it stays.
+    expect(await revisions()).toEqual([14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 1]);
+    await ban('spine_chill');
+    // Revision 5 was carried on.
+    expect(await revisions()).toEqual([15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 4, 1]);
   });
 
   it('cuts tokens off when revoked or when the owner leaves the organization', async () => {

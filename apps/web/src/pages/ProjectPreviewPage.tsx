@@ -37,7 +37,7 @@ import { RulesetExplorerView, useExplorerState } from '../components/RulesetExpl
 import { type ExplorerScope, ruleViewOf } from '../lib/ruleViews';
 import { Badge, Button, Loading, Notice, Panel } from '../components/ui';
 import { useI18n } from '../i18n';
-import { compareProject, getProject, getProjectPreview } from '../lib/api';
+import { compareProject, getProject, getProjectPreview, listProjectHistory } from '../lib/api';
 import { DEFAULT_KILLER_SLUG, defaultKillerSlug, replaceDefaultKiller } from '../lib/buildState';
 import { mergeChangelog } from '../lib/changelog';
 import { useApp } from '../lib/context';
@@ -49,6 +49,7 @@ import {
   type CompareSelection,
   GENERAL_ONLY,
   isSameVersion,
+  isSnapshotId,
   liveHotfixes,
   loadSameVersion,
   parsePreviewSearch,
@@ -65,7 +66,7 @@ import { type EditedEntry, editedEntry, editedSide, followEdits, type PlayerTarg
 import { usePlaceScroll } from '../lib/usePlaceScroll';
 import { useReturnClick } from '../lib/useReturn';
 import { useProjectDraft } from '../lib/useProjectDraft';
-import type { CompareBase, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
+import type { CompareRef, HistorySnapshot, ProjectComparison, ProjectDetail, ProjectPreviewResponse } from '../lib/types';
 
 /** The rules of a project before they are published: for its authors, and as players would see them. */
 export function ProjectPreviewPage(): React.JSX.Element {
@@ -91,7 +92,7 @@ interface Loaded {
 }
 
 interface LoadedComparison {
-  base: CompareBase;
+  base: CompareRef;
   data: ProjectComparison | null;
   error: string | null;
 }
@@ -120,7 +121,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   const scrollTo = useRef<number | null>(null);
   const chosenBase = search.base;
   const fetchComparison = useCallback(
-    async (base: CompareBase): Promise<LoadedComparison> => {
+    async (base: CompareRef): Promise<LoadedComparison> => {
       try {
         return { base, data: await compareProject(projectId, base, snapshot), error: null };
       } catch (err) {
@@ -187,7 +188,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   }, [loaded]);
 
   const preview = loaded?.preview ?? null;
-  const base: CompareBase | null = preview && pickCompareBase(chosenBase, preview.availableCompareBases);
+  const base: CompareRef | null = preview && pickCompareBase(chosenBase, preview.availableCompareBases);
   const loadedBase = comparison?.base ?? null;
   useEffect(() => {
     if (!base || loading || loadedBase === base) return;
@@ -215,6 +216,19 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
   }, [loadedRuleset]);
 
   const loadedProject = loaded?.project ?? null;
+  // Only the choice of a reference needs it, so the page does without when it cannot be loaded.
+  const [history, setHistory] = useState<HistorySnapshot[] | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    let current = true;
+    listProjectHistory(projectId).then(
+      ({ snapshots }) => current && setHistory(snapshots),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [projectId, loaded]);
   const blocker = loadedProject && editBlocker(loadedProject, auth);
   const editable = loadedProject !== null && blocker === null;
   const controller = useProjectDraft(projectId, loadedProject, wantsEdit && editable && preview !== null, load);
@@ -329,6 +343,7 @@ function ProjectPreview({ projectId }: { projectId: string }): React.JSX.Element
         go,
         editing: previewEditing,
         editBlocker: blocker,
+        history,
       }}
       compareBases={shownDraft ? draftBases : preview.availableCompareBases}
       editBar={
@@ -492,7 +507,7 @@ function PreviewHeader({
       ) : (
         <Badge tone="good">
           <CheckCircle2 className="h-3 w-3" />
-          {t(`workspace.snapshot.${search.snapshot ?? 'good'}`)} #{snapshot.revision}
+          {isSnapshotId(search.snapshot) ? t('workspace.history.version') : t(`workspace.snapshot.${search.snapshot ?? 'good'}`)} #{snapshot.revision}
         </Badge>
       )}
       {!editing && !isLatest && sourceSnapshot && (
@@ -554,7 +569,7 @@ function LiveHotfixes(): React.JSX.Element | null {
 
 function StatusBadges(): React.JSX.Element {
   const { t } = useI18n();
-  const { health, sourceHealth, ruleset, base, comparison, editing, go } = usePreview();
+  const { health, sourceHealth, ruleset, base, baseName, comparison, editing, go } = usePreview();
   const errors = health.errors + (sourceHealth?.errors ?? 0);
   const healthy = errors + health.warnings === 0;
   const impact = useMemo(() => comparison && summarizeImpact(comparison.diff, comparison.before, ruleset), [comparison, ruleset]);
@@ -572,7 +587,7 @@ function StatusBadges(): React.JSX.Element {
         <button
           type="button"
           onClick={() => go.tab('changes')}
-          title={t('studio.badge.since', { base: t(`workspace.snapshot.${base}`) })}
+          title={t('studio.badge.since', { base: baseName(base) })}
           className="min-w-0 max-w-full rounded-full text-left transition hover:brightness-125"
         >
           <Badge tone={impact.matchups.length > 0 ? 'info' : 'neutral'}>

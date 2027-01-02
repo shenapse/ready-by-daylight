@@ -53,18 +53,23 @@ import {
   requireUser,
 } from '../middleware.js';
 import {
+  baselineInvalid,
   compileProject,
   compileSnapshot,
   createProject,
+  deleteFromHistory,
   findProject,
   findSnapshot,
   inactiveAt,
   INACTIVE_GRACE_MS,
   isInactive,
+  isNewestContent,
+  listHistory,
   liveState,
   publishedFiles,
   loadSnapshotFiles,
   loadSnapshotZip,
+  managesProject,
   maxProjectBytes,
   type NewProject,
   onlyFilesDiffer,
@@ -77,6 +82,7 @@ import {
   type ProjectOwnerAccess,
   publishedVisibility,
   readProjectSource,
+  rebaseSource,
   requireAuthoring,
   requireNoGuest,
   requireOrgForProjects,
@@ -105,6 +111,7 @@ import {
   readBundleUpload,
   versionTagSchema,
 } from '../rulesets.js';
+import { maxHistory } from '../snapshot-history.js';
 import type {
   AppContext,
   AppEnv,
@@ -129,18 +136,22 @@ const SHARE_TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
 // JSON
 // ---------------------------------------------------------------------------
 
+const snapshotSummaryJson = (snapshot: Omit<SnapshotRow, 'diagnostics_json'>) => ({
+  id: snapshot.id,
+  revision: snapshot.revision,
+  valid: snapshot.valid === 1,
+  errorCount: snapshot.error_count,
+  warningCount: snapshot.warning_count,
+  fileCount: snapshot.file_count,
+  via: snapshot.via,
+  label: snapshot.label,
+  createdAt: snapshot.created_at,
+});
+
 const snapshotJson = (snapshot: SnapshotRow | null) =>
   snapshot && {
-    id: snapshot.id,
-    revision: snapshot.revision,
-    valid: snapshot.valid === 1,
-    errorCount: snapshot.error_count,
-    warningCount: snapshot.warning_count,
-    fileCount: snapshot.file_count,
+    ...snapshotSummaryJson(snapshot),
     diagnostics: JSON.parse(snapshot.diagnostics_json) as ValidationDiagnostic[],
-    via: snapshot.via,
-    label: snapshot.label,
-    createdAt: snapshot.created_at,
   };
 
 type Owner = { org: OrgRow; role: OrgRole } | null;
@@ -361,16 +372,18 @@ const createSchema = z
   );
 
 const revisionSchema = z.number().int().positive();
-const restoreSchema = z.object({
-  from: z.enum(['good', 'previous_good', 'baseline', 'published']),
-  expectedRevision: revisionSchema,
-});
+const snapshotIdSchema = z.uuid();
+const restoreSchema = z.discriminatedUnion('from', [
+  z.object({ from: z.enum(['good', 'previous_good', 'baseline', 'published']), expectedRevision: revisionSchema }),
+  z.object({ from: z.literal('snapshot'), snapshotId: snapshotIdSchema, expectedRevision: revisionSchema }),
+]);
 const saveFilesSchema = z.object({ files: z.record(z.string(), z.string()), expectedRevision: revisionSchema }).strict();
 /** Paths named in the audit entry of a web edit. */
 const MAX_AUDITED_PATHS = 50;
 const baselineSchema = z.discriminatedUnion('from', [
   z.object({ from: z.literal('good') }),
   z.object({ from: z.literal('previous_good') }),
+  z.object({ from: z.literal('snapshot'), snapshotId: snapshotIdSchema }),
   z.object({ from: z.literal('published') }),
   z.object({ from: z.literal('event'), eventId: z.string().min(1).max(64) }),
 ]);
@@ -597,10 +610,14 @@ const PREVIEW_SNAPSHOTS = {
 } as const;
 const COMPARE_BASES = ['previous_good', 'baseline', 'published'] as const;
 type CompareBase = (typeof COMPARE_BASES)[number];
-const snapshotNameSchema = z.enum(['source', 'good', 'previous_good', 'baseline']);
+type SnapshotName = keyof typeof PREVIEW_SNAPSHOTS;
+const isSnapshotName = (ref: string): ref is SnapshotName => Object.hasOwn(PREVIEW_SNAPSHOTS, ref);
+/** One of the versions that the project points to by name, or any of its versions by ID. */
+const snapshotRefSchema = z.union([z.enum(['source', 'good', 'previous_good', 'baseline']), snapshotIdSchema]);
 
-async function requireSnapshot(c: ServiceContext, project: ProjectRow, name: keyof typeof PREVIEW_SNAPSHOTS) {
-  const snapshot = await findSnapshot(c, project, project[PREVIEW_SNAPSHOTS[name]]);
+/** Versions of other projects look like missing ones. */
+async function requireSnapshot(c: ServiceContext, project: ProjectRow, ref: string) {
+  const snapshot = await findSnapshot(c, project, isSnapshotName(ref) ? project[PREVIEW_SNAPSHOTS[ref]] : ref);
   if (!snapshot) throw notFound('Snapshot');
   return snapshot;
 }
@@ -829,6 +846,10 @@ export const projectRoutes = new Hono<AppEnv>()
       throw new ApiError(400, 'invalid_request', 'expectedRevision: Send the project revision you edited');
     }
     if (upload.expectedRevision !== project.revision) throw projectConflict();
+    if (await isNewestContent(c, project, upload.files)) {
+      await touchProject(c, project);
+      return respond(c, access);
+    }
     const updated = await writeSource(c, project, upload.files, {
       via: 'upload',
       actorUserId: user.id,
@@ -886,31 +907,86 @@ export const projectRoutes = new Hono<AppEnv>()
     if (input.expectedRevision !== project.revision) throw projectConflict();
     let files;
     let baseVersionId: string | undefined;
+    let label: string = input.from;
     if (input.from === 'published') {
       const version = org && (await publishedVersion(c, org, project.slug));
       if (!version) throw notFound('Published version');
       files = unpackBundleZip(await loadSourceZip(c.env.STORAGE, version));
       baseVersionId = version.id;
     } else {
-      files = await loadSnapshotFiles(c, await requireSnapshot(c, project, input.from));
+      const snapshot = await requireSnapshot(c, project, input.from === 'snapshot' ? input.snapshotId : input.from);
+      files = await loadSnapshotFiles(c, snapshot);
+      if (input.from === 'snapshot') label = `#${snapshot.revision}`;
     }
-    const updated = await writeSource(c, project, files, {
-      via: 'restore',
-      label: input.from,
-      actorUserId: user.id,
-      guard: stillAccessible(access),
-      ...(baseVersionId && { baseVersionId }),
-    });
+    const guard = stillAccessible(access);
+    let updated: ProjectRow | null;
+    if (await isNewestContent(c, project, files)) {
+      // The files stay as they are, but going back to what is live also means to build on it.
+      if (!baseVersionId || baseVersionId === project.base_version_id) {
+        await touchProject(c, project);
+        return respond(c, access);
+      }
+      updated = await rebaseSource(c, project, baseVersionId, guard);
+    } else {
+      updated = await writeSource(c, project, files, {
+        via: 'restore',
+        label,
+        actorUserId: user.id,
+        guard,
+        ...(baseVersionId && { baseVersionId }),
+      });
+    }
     if (!updated) throw projectConflict();
-    await projectAudit(c, access, updated, 'project.restore', { from: input.from, revision: updated.revision }).run();
+    await projectAudit(c, access, updated, 'project.restore', { from: label, revision: updated.revision }).run();
     return respond(c, access, updated);
+  })
+
+  // --- History --------------------------------------------------------------
+
+  /** The versions without errors that are kept, newest first. Whoever may see the project may see them. */
+  .get('/:projectId/snapshots', async (c) => {
+    const { project } = await requireProject(c, c.req.param('projectId'));
+    await touchProject(c, project);
+    const history = await listHistory(c, project);
+    return c.json({
+      /** How many are kept. One more may be listed: a baseline from the history stays, however old. */
+      limit: maxHistory(project),
+      snapshots: history.map((row) => ({
+        ...snapshotSummaryJson(row),
+        /** `null` for syncs from GitHub and deleted accounts. */
+        createdBy:
+          row.discord_username === null ? null : { username: row.discord_username, displayName: row.discord_display_name },
+      })),
+    });
+  })
+
+  /** For those who manage the project. What it points to cannot be deleted. */
+  .delete('/:projectId/snapshots/:snapshotId', async (c) => {
+    const access = await requireProject(c, c.req.param('projectId'));
+    const { project } = access;
+    requireNoGuest(access);
+    if (!managesProject(access)) {
+      throw new ApiError(403, 'forbidden', `Requires organization role: ${ORG_MANAGERS.join(' or ')}`);
+    }
+    await requireAuthoring(c, access);
+    requireRbdManaged(project);
+    const snapshot = await requireSnapshot(c, project, parseWith(snapshotIdSchema, c.req.param('snapshotId')));
+    if (!(await deleteFromHistory(c, access, snapshot.id))) {
+      // Gone meanwhile, or in use: a baseline from a publication is not part of the history, but in use as well.
+      await requireSnapshot(c, project, snapshot.id);
+      const current = await findProject(c.env.DB, project.id);
+      if (!current || current.management_epoch !== project.management_epoch) throw projectConflict();
+      throw new ApiError(409, 'snapshot_in_use', 'The project uses this version, so it cannot be deleted');
+    }
+    await projectAudit(c, access, project, 'project.snapshot.delete', { revision: snapshot.revision }).run();
+    return c.json({ ok: true });
   })
 
   /** Always available to whoever may see the project, whatever manages it. */
   .get('/:projectId/export', async (c) => {
     const { project } = await requireProject(c, c.req.param('projectId'));
     await touchProject(c, project);
-    const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('source') }), c.req.query());
+    const { snapshot: name } = parseWith(z.object({ snapshot: snapshotRefSchema.default('source') }), c.req.query());
     const snapshot = await requireSnapshot(c, project, name);
     return c.body(await loadSnapshotZip(c, snapshot), 200, {
       'Content-Type': 'application/zip',
@@ -928,7 +1004,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .get('/:projectId/preview', async (c) => {
     const { project, org } = await requireProject(c, c.req.param('projectId'));
     await touchProject(c, project);
-    const { snapshot: name } = parseWith(z.object({ snapshot: snapshotNameSchema.default('good') }), c.req.query());
+    const { snapshot: name } = parseWith(z.object({ snapshot: snapshotRefSchema.default('good') }), c.req.query());
     const snapshot = await requireSnapshot(c, project, name);
     const { ruleset, diagnostics } = await compileSnapshot(c, project, snapshot);
     if (!ruleset) throw new ApiError(409, 'source_invalid', 'This version has errors and cannot be previewed');
@@ -942,6 +1018,8 @@ export const projectRoutes = new Hono<AppEnv>()
       baseline: project.baseline_snapshot_id !== null,
       published: published !== null,
     };
+    // By name, or by the ID of a version that also has that name.
+    const isShown = (base: CompareBase) => base === name || (base !== 'published' && project[PREVIEW_SNAPSHOTS[base]] === name);
     return c.json({
       snapshot: snapshotJson(snapshot),
       isLatest,
@@ -951,7 +1029,7 @@ export const projectRoutes = new Hono<AppEnv>()
       /** The newest files, when the displayed version is an older one. */
       sourceSnapshot: snapshotJson(source),
       sourceDiagnostics: source ? (JSON.parse(source.diagnostics_json) as ValidationDiagnostic[]) : [],
-      availableCompareBases: COMPARE_BASES.filter((base) => bases[base] && base !== name),
+      availableCompareBases: COMPARE_BASES.filter((base) => bases[base] && !isShown(base)),
     });
   })
 
@@ -961,20 +1039,18 @@ export const projectRoutes = new Hono<AppEnv>()
     const { project } = access;
     await touchProject(c, project);
     const { base, snapshot: name } = parseWith(
-      z.object({ base: z.enum(COMPARE_BASES), snapshot: snapshotNameSchema.default('good') }),
+      z.object({ base: z.union([z.enum(COMPARE_BASES), snapshotIdSchema]), snapshot: snapshotRefSchema.default('good') }),
       c.req.query(),
     );
     const snapshot = await requireSnapshot(c, project, name);
     const { ruleset: next, diagnostics } = await compileSnapshot(c, project, snapshot);
-    let before;
-    if (base === 'published') {
-      before = await publishedFiles(c, project);
-    } else {
-      before = (await compileSnapshot(c, project, await requireSnapshot(c, project, base))).ruleset;
-    }
+    const reference = base === 'published' ? null : await requireSnapshot(c, project, base);
+    const before = reference ? (await compileSnapshot(c, project, reference)).ruleset : await publishedFiles(c, project);
     if (!next || !before) throw notFound('Comparison');
     return c.json({
       snapshot: snapshotJson(snapshot),
+      /** The version compared with, unless it is the published one. */
+      base: reference && snapshotSummaryJson(reference),
       diff: diffCompiledRulesets(before, { ...next, version: before.version }),
       review: reviewPublication(before, next, { diagnostics }),
       /** The reference itself, for checking builds against it. */
@@ -988,8 +1064,10 @@ export const projectRoutes = new Hono<AppEnv>()
     await requireAuthoring(c, access);
     const input = await readJson(c, baselineSchema);
     let updated: ProjectRow | null;
-    if (input.from === 'good' || input.from === 'previous_good') {
-      updated = await pointBaseline(c, project, (await requireSnapshot(c, project, input.from)).id);
+    if (input.from === 'good' || input.from === 'previous_good' || input.from === 'snapshot') {
+      const snapshot = await requireSnapshot(c, project, input.from === 'snapshot' ? input.snapshotId : input.from);
+      if (snapshot.valid !== 1) throw baselineInvalid();
+      updated = await pointBaseline(c, project, snapshot.id);
     } else if (input.from === 'published') {
       const version = org && (await publishedVersion(c, org, project.slug));
       if (!version) throw notFound('Published version');

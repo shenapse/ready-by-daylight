@@ -37,7 +37,7 @@ import type {
   GitHubPublishMode,
   GitHubSourceConfirmation,
   GitHubSyncMode,
-  CompareBase,
+  CompareRef,
   HotfixManagement,
   ProjectComparison,
   ProjectDetail,
@@ -49,7 +49,10 @@ import type {
   ProjectReview,
   PublishTarget,
   SharedPreviewResponse,
+  ProjectHistoryResponse,
+  SnapshotId,
   SnapshotName,
+  SnapshotRef,
   CreatedMcpToken,
   McpAccess,
   McpTokenListResponse,
@@ -638,24 +641,31 @@ export const saveProjectFiles = (
 
 export const restoreProject = (
   projectId: string,
-  payload: { from: Exclude<SnapshotName, 'source'> | 'published'; expectedRevision: number },
+  payload: ({ from: Exclude<SnapshotName, 'source'> | 'published' } | { from: 'snapshot'; snapshotId: SnapshotId }) & { expectedRevision: number },
 ): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/restore`, 'POST', payload));
 
-export const projectExportUrl = (projectId: string, snapshot: SnapshotName = 'source'): string =>
+/** The versions that the project keeps. */
+export const listProjectHistory = (projectId: string): Promise<ProjectHistoryResponse> =>
+  requestJson(`${projectBase(projectId)}/snapshots`);
+
+export const deleteProjectSnapshot = (projectId: string, snapshotId: SnapshotId): Promise<{ ok: true }> =>
+  send(`${projectBase(projectId)}/snapshots/${snapshotId}`, 'DELETE');
+
+export const projectExportUrl = (projectId: string, snapshot: SnapshotRef = 'source'): string =>
   `${projectBase(projectId)}/export?snapshot=${snapshot}`;
 
-export const getProjectPreview = (projectId: string, snapshot: SnapshotName = 'good'): Promise<ProjectPreviewResponse> =>
+export const getProjectPreview = (projectId: string, snapshot: SnapshotRef = 'good'): Promise<ProjectPreviewResponse> =>
   requestJson(`${projectBase(projectId)}/preview?snapshot=${snapshot}`);
 
 export const compareProject = (
   projectId: string,
-  base: CompareBase,
-  snapshot: SnapshotName = 'good',
+  base: CompareRef,
+  snapshot: SnapshotRef = 'good',
 ): Promise<ProjectComparison> => requestJson(`${projectBase(projectId)}/compare?base=${base}&snapshot=${snapshot}`);
 
 export const setProjectBaseline = (
   projectId: string,
-  payload: { from: 'good' | 'previous_good' | 'published' } | { from: 'event'; eventId: string },
+  payload: { from: 'good' | 'previous_good' | 'published' } | { from: 'snapshot'; snapshotId: SnapshotId } | { from: 'event'; eventId: string },
 ): Promise<ProjectDetail> => projectOf(send(`${projectBase(projectId)}/baseline`, 'PUT', payload));
 
 export const clearProjectBaseline = (projectId: string): Promise<ProjectDetail> =>

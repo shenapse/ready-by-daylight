@@ -189,7 +189,7 @@ function HealthLine(): React.JSX.Element {
 /** What changed since the reference. `line`: it takes one line, as there is little to say. */
 function useChangeStatus(): { line: boolean; content: React.JSX.Element } {
   const { t } = useI18n();
-  const { base, comparison, comparisonError, ruleset, editing, go } = usePreview();
+  const { base, baseName, comparison, comparisonError, ruleset, editing, go } = usePreview();
   const line = (message: string, action?: React.ReactNode, icon = GitCompare, tone = 'text-sky-300') => ({
     line: true,
     content: <StatusLine label={t('studio.place.changes')} icon={icon} tone={tone} message={message} action={action} />,
@@ -197,7 +197,7 @@ function useChangeStatus(): { line: boolean; content: React.JSX.Element } {
   if (!base) return line(t('workspace.compare.none'));
   if (comparisonError) return { line: false, content: <Notice tone="warning">{comparisonError}</Notice> };
   if (!comparison) return line(t('common.loading'), undefined, Loader2, 'animate-spin text-slate-400');
-  const intro = t('studio.changes.against', { base: t(`workspace.snapshot.${base}`) });
+  const intro = t('studio.changes.against', { base: baseName(base) });
   const all = <Button onClick={() => go.tab('changes')}>{t('studio.overview.openChanges')}</Button>;
   const explanations = base === 'saved' || base === 'start' ? (editing?.changes.filter(isExplanationOnly).length ?? 0) : 0;
   const explained = t('studio.explanation.summary', { count: explanations });
