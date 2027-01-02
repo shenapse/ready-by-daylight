@@ -124,6 +124,7 @@ import type {
 import { parseVersionParam, shareTargetOf } from '../lib/shareLinks';
 import { useFileDrop } from '../lib/useFileDrop';
 import { useReturnTo } from '../lib/useReturn';
+import { hasPendingChange, withNote } from '../lib/autoPublish';
 import { useWatchFix, type WatchedBuildRef } from '../lib/useWatchFix';
 import { useSignOutGuard } from '../lib/signOut';
 import { buildName, canonicalBuild, cleanTitle, describeModeChange, listPlayers, parseTargetPath, sameBuild, sheetMismatch, watchFixState } from '../lib/watch';
@@ -1104,6 +1105,10 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
             newer={fix.newer}
             state={fixState}
             violationCount={validation.violations.length}
+            autoPublish={fix.autoPublish}
+            hasPendingChange={fix.details !== null && hasPendingChange(fix.details, fixing.buildId)}
+            optOut={fix.optOut}
+            onOptOut={fix.setOptOut}
             busy={fix.busy}
             onSave={saveWatched}
             onExit={exitFix}
@@ -1407,7 +1412,13 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
               <span>{t('crafter.actions.exportPng')}</span>
             </button>
             {fixing && !fix.isGone && (
-              <WatchUpdateButton state={fixState} busy={fix.busy} onSave={saveWatched} listId={fixing.listId} />
+              <WatchUpdateButton
+                state={fixState}
+                busy={fix.busy}
+                onSave={saveWatched}
+                publishes={fix.autoPublish === 'will_update' && !fix.optOut}
+                listId={fixing.listId}
+              />
             )}
           </div>
 
@@ -1432,6 +1443,15 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
                 >
                   {t(watchSaved.isSilent ? 'watch.nudge.addWebhook' : 'watch.open')}
                 </Link>
+                {watchSaved.galleryNote && (
+                  <>
+                    {' '}
+                    {watchSaved.galleryNote}{' '}
+                    <Link to="/watch/$listId" params={{ listId: watchSaved.listId }} search={{ tab: 'gallery' }} className="font-semibold underline">
+                      {t('watch.auto.openGallery')}
+                    </Link>
+                  </>
+                )}
               </span>
               <button
                 type="button"
@@ -1480,7 +1500,7 @@ function Crafter({ fixing, needsLogin }: { fixing: WatchedBuildRef | null; needs
           onSaved={(saved) => {
             setIsWatchOpen(false);
             setWatchSaved(saved);
-            showToast(t('watch.save.saved', { name: saved.name }), 'success');
+            showToast(withNote(t('watch.save.saved', { name: saved.name }), saved.galleryNote), 'success');
           }}
         />
       )}

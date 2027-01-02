@@ -5,7 +5,24 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { randomToken, sha256Hex } from '../crypto.js';
 import { auditStatement, avatarUrl, isUniqueViolation } from '../db.js';
-import { type Capability, capabilityForRole, DAY_MS, representativeJson, requireEligible, requireOrgRepresentative } from '../eligibility.js';
+import {
+  type AutoPublishIntent,
+  autoPublishJson,
+  type AutoPublishResult,
+  type AutoPublishSkip,
+  enablerManages,
+} from '../auto-publish.js';
+import {
+  type Capability,
+  capabilityForRole,
+  checkEligibility,
+  DAY_MS,
+  evaluateEligibility,
+  ownsSuspendedOrg,
+  representativeJson,
+  requireEligible,
+  requireOrgRepresentative,
+} from '../eligibility.js';
 import {
   findGalleryWatchlist,
   galleryContentSchema,
@@ -13,6 +30,7 @@ import {
   previewGallery,
   publishGallery,
   publishGallerySchema,
+  setAutoPublish,
   withdrawGallery,
 } from '../gallery.js';
 import { ApiError, notFound, readJson } from '../http.js';
@@ -71,7 +89,8 @@ import {
 /**
  * Build Watch: private watchlists of builds. People use the session routes; external services keep
  * their builds in sync through `/v1` with a bearer token that is bound to one watchlist. A token can
- * read or replace builds, and nothing else. Publishing builds in the gallery takes a person.
+ * read or replace builds, and nothing else. Publishing builds in the gallery takes a person, who may also
+ * have turned on auto-publish for what comes later.
  */
 
 const HOUR_MS = 60 * 60_000;
@@ -131,9 +150,11 @@ const buildSchema = z.object({
   externalUrl: externalUrlSchema.optional(),
   note: noteSchema.optional(),
 });
+/** `false` keeps what this request saves out of a gallery that publishes by itself. */
+const publishSchema = z.boolean().default(true);
 const addBuildsSchema = z.union([
-  z.object({ builds: z.array(buildSchema).min(1).max(WATCH_LIMITS.org.builds) }),
-  buildSchema,
+  z.object({ builds: z.array(buildSchema).min(1).max(WATCH_LIMITS.org.builds), publish: publishSchema }),
+  buildSchema.extend({ publish: publishSchema }),
 ]);
 const revisionSchema = z.number().int().positive();
 const updateBuildSchema = z
@@ -144,8 +165,10 @@ const updateBuildSchema = z
     build: buildLoadoutSchema.optional(),
     externalUrl: externalUrlSchema.optional(),
     note: noteSchema.optional(),
+    publish: publishSchema,
   })
   .strict();
+const autoPublishSchema = z.object({ enabled: z.boolean() }).strict();
 const deleteBuildSchema = z.object({ expectedRevision: revisionSchema });
 
 const inviteSchema = (maxEditors: number) =>
@@ -179,6 +202,7 @@ const createTokenSchema = z.object({
 /** An omitted `externalUrl` or `note` keeps what is stored; `null` clears it. */
 const externalBuildSchema = buildSchema.omit({ externalId: true });
 const syncSchema = z.object({
+  publish: publishSchema,
   /** `replace` also deletes builds whose `externalId` is not in the request. */
   mode: z.enum(['replace', 'upsert']).default('replace'),
   builds: z
@@ -265,10 +289,19 @@ async function requireManagerWrite(c: AppContext): Promise<WatchAccess> {
   return access;
 }
 
+const managerCapability = (orgRole: OrgRole | null): Capability => (orgRole ? capabilityForRole(orgRole) : 'personal_watchlist');
+
 async function requireManagerEligible(c: AppContext, { user, org, orgRole }: WatchAccess): Promise<void> {
   if (org) requireActiveOrg(org);
-  await requireEligible(c, user, orgRole ? capabilityForRole(orgRole) : 'personal_watchlist');
+  await requireEligible(c, user, managerCapability(orgRole));
 }
+
+/** The same without an error: what others save stays out of the gallery. */
+const isManagerEligible = async (c: AppContext, { user, role, orgRole }: WatchAccess): Promise<boolean> =>
+  role !== 'editor' && (await checkEligibility(c, user, managerCapability(orgRole))).eligible;
+
+const publishIntent = async (c: AppContext, access: WatchAccess, publish: boolean): Promise<AutoPublishIntent> =>
+  (await isManagerEligible(c, access)) ? (publish ? 'allowed' : 'opted_out') : 'guest';
 
 async function requireBuildEditor(c: AppContext): Promise<WatchAccess> {
   const access = await requireWatchlist(c);
@@ -457,6 +490,22 @@ async function membersOf(db: D1Database, access: WatchAccess) {
     .map((row) => ({ ...personJson(row), role: row.member_role, isGuest: row.is_guest === 1, joinedAt: row.joined_at }));
 }
 
+/** What somebody has to know about a list's gallery before they add a build to it. */
+function galleryNoteJson(
+  gallery: Parameters<typeof autoPublishJson>[0] & { settings_json: string },
+  { canAutoPublish, ...context }: Parameters<typeof autoPublishJson>[1] & { canAutoPublish: boolean },
+) {
+  const { status, pauseReason } = autoPublishJson(gallery, context);
+  const { showPlayerNames } = JSON.parse(gallery.settings_json) as { showPlayerNames: boolean };
+  return { autoPublish: status, pauseReason, showPlayerNames, canAutoPublish };
+}
+
+/** What became of one edited build in the gallery. `none`: it is not there, so nothing was to be done. */
+function galleryOutcome({ updated, unchanged, skipped, reason }: AutoPublishResult) {
+  const outcome = updated > 0 ? 'updated' : skipped > 0 ? 'skipped' : unchanged > 0 ? 'unchanged' : 'none';
+  return { outcome, ...(reason && { reason }) } as const;
+}
+
 async function detailsJson(c: AppContext, access: WatchAccess) {
   const db = c.env.DB;
   const now = c.var.deps.now();
@@ -464,9 +513,9 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
   const guest = isGuest(access);
   // Read again: the request may have changed it.
   const list = (await findList(db, access.list.id)) ?? access.list;
-  const [builds, gallery, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
+  const [builds, canAutoPublish, target, members, webhooks, deliveries, tokens, invites] = await Promise.all([
     listBuilds(db, list.id),
-    galleryJson(db, list),
+    isManagerEligible(c, access),
     findTarget(c, list),
     membersOf(db, access),
     db
@@ -492,6 +541,7 @@ async function detailsJson(c: AppContext, access: WatchAccess) {
       .bind(list.id, now)
       .all<WatchlistInviteRow>(),
   ]);
+  const gallery = await galleryJson(db, list, { org: access.org, isTargetAvailable: target.available, canAutoPublish, now });
   const canManage = role !== 'editor';
   return {
     watchlist: {
@@ -641,12 +691,17 @@ async function notifyEndedSheets(c: AppContext, list: WatchlistRow, removedSheet
 const listRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
     const user = await requireUser(c);
-    const { results } = await c.env.DB.prepare(
+    const db = c.env.DB;
+    const now = c.var.deps.now();
+    const { results } = await db.prepare(
       `SELECT w.*, o.slug AS org_slug, o.name AS org_name, o.suspended_at AS org_suspended_at, m.role AS org_role,
               r.slug AS ruleset_slug, ro.slug AS ruleset_org_slug, v.version_tag,
               (SELECT COUNT(*) FROM watchlist_builds b WHERE b.watchlist_id = w.id) AS total,
-              (SELECT COUNT(*) FROM watchlist_builds b WHERE b.watchlist_id = w.id AND b.last_status = 'invalid') AS invalid
+              (SELECT COUNT(*) FROM watchlist_builds b WHERE b.watchlist_id = w.id AND b.last_status = 'invalid') AS invalid,
+              g.auto_publish, g.is_published, g.moderation_status, g.settings_json,
+              ${enablerManages} AS is_enabler_manager
        FROM watchlists w
+       LEFT JOIN watch_galleries g ON g.watchlist_id = w.id
        LEFT JOIN organizations o ON o.id = w.org_id
        LEFT JOIN org_members m ON m.org_id = w.org_id AND m.user_id = ?1
        LEFT JOIN rulesets r ON r.id = w.ruleset_id
@@ -668,8 +723,25 @@ const listRoutes = new Hono<AppEnv>()
           version_tag: string | null;
           total: number;
           invalid: number;
+          /** These are `null` together, without a gallery. */
+          auto_publish: number | null;
+          is_published: number;
+          moderation_status: 'active' | 'hidden';
+          settings_json: string;
+          is_enabler_manager: number;
         }
       >();
+    const orgs = new Map(
+      (
+        await db
+          .prepare('SELECT * FROM organizations WHERE id IN (SELECT value FROM json_each(?))')
+          .bind(JSON.stringify([...new Set(results.filter((row) => row.auto_publish === 1).flatMap(({ org_id }) => org_id ?? []))]))
+          .all<OrgRow>()
+      ).results.map((org) => [org.id, org]),
+    );
+    const ownsSuspended = await ownsSuspendedOrg(db, user.id);
+    const canManageAs = (orgRole: OrgRole | null) =>
+      evaluateEligibility(user, managerCapability(orgRole), { now, ownsSuspendedOrg: ownsSuspended }).eligible;
     return c.json({
       watchlists: await Promise.all(
         results.map(async (row) => {
@@ -698,6 +770,17 @@ const listRoutes = new Hono<AppEnv>()
             },
             totalBuilds: row.total,
             invalidBuilds: row.invalid,
+            /** For the question whether a build that is saved here gets published. */
+            gallery:
+              row.auto_publish === null
+                ? null
+                : galleryNoteJson({ ...row, auto_publish: row.auto_publish }, {
+                    org: orgs.get(row.org_id ?? '') ?? null,
+                    isTargetAvailable: available,
+                    isEnablerManager: row.is_enabler_manager === 1,
+                    now,
+                    canAutoPublish: role !== 'editor' && canManageAs(row.org_role),
+                  }),
           };
         }),
       ),
@@ -834,26 +917,30 @@ const listRoutes = new Hono<AppEnv>()
   // --- Builds ----------------------------------------------------------------
 
   .post('/:id/builds', async (c) => {
-    const { list, user } = await requireBuildEditor(c);
+    const access = await requireBuildEditor(c);
+    const { list, user } = access;
     const input = await readJson(c, addBuildsSchema);
-    const { created } = await writeBuilds(
+    const { created, gallery } = await writeBuilds(
       c,
       list,
       { creates: ('builds' in input ? input.builds : [input]).map(toInput) },
       { userId: user.id },
+      await publishIntent(c, access, input.publish),
     );
-    return c.json({ builds: await buildsJson(c.env.DB, created) }, 201);
+    const { added, skipped, reason } = gallery;
+    return c.json({ builds: await buildsJson(c.env.DB, created), gallery: { added, skipped, ...(reason && { reason }) } }, 201);
   })
 
   .patch('/:id/builds/:buildId', async (c) => {
-    const { list, user } = await requireBuildEditor(c);
-    const { expectedRevision, ...changes } = await readJson(c, updateBuildSchema);
+    const access = await requireBuildEditor(c);
+    const { list, user } = access;
+    const { expectedRevision, publish, ...changes } = await readJson(c, updateBuildSchema);
     const db = c.env.DB;
     const row = await requireBuild(db, list.id, c.req.param('buildId'));
     await requireRevision(c, row, expectedRevision);
     const defined = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
     const next: BuildInput = { ...inputOf(row), ...defined };
-    const result = await writeBuilds(c, list, { updates: [{ row, next }] }, { userId: user.id });
+    const result = await writeBuilds(c, list, { updates: [{ row, next }] }, { userId: user.id }, await publishIntent(c, access, publish));
     const updated = result.updated[0];
     if (!updated) throw await changedMeanwhile(c, row);
 
@@ -864,7 +951,7 @@ const listRoutes = new Hono<AppEnv>()
       });
       await inBackground(c, notify(c, event, publicOrigin(c), 'discord'));
     }
-    return c.json({ build: (await buildsJson(db, [updated]))[0] });
+    return c.json({ build: (await buildsJson(db, [updated]))[0], gallery: galleryOutcome(result.gallery) });
   })
 
   /** `expectedRevision` as a query parameter, or in a JSON body. */
@@ -933,6 +1020,22 @@ const listRoutes = new Hono<AppEnv>()
   .delete('/:id/gallery', async (c) => {
     const access = await requireManager(c);
     await withdrawGallery(c, access.list.id, access.user);
+    return c.json(await detailsJson(c, access));
+  })
+
+  /**
+   * Whether added builds, and edits of published ones, appear in the gallery by themselves. Turning it off
+   * asks for nothing but the role, like a withdrawal. Turning it on again takes it over from a manager who left.
+   */
+  .patch('/:id/gallery/auto-publish', async (c) => {
+    const access = await requireManager(c);
+    const { enabled } = await readJson(c, autoPublishSchema);
+    if (enabled) {
+      await requireManagerEligible(c, access);
+      if (access.org) requireOrgRepresentative(access.org, c.var.deps.now());
+      await accountRateLimit(c, 'watch-gallery', access.user.id, 60);
+    }
+    await setAutoPublish(c, access.list.id, enabled, access.user);
     return c.json(await detailsJson(c, access));
   })
 
@@ -1375,10 +1478,17 @@ type SyncItem = z.output<typeof syncSchema>['builds'][number];
  * Brings the builds that have an `externalId` in line with the request. Unchanged builds are not
  * written, so syncing often adds no history and never hides a change from the notifications.
  */
-async function syncBuilds(c: AppContext, list: WatchlistRow, items: SyncItem[], mode: 'replace' | 'upsert', actor: BuildActor) {
+async function syncBuilds(
+  c: AppContext,
+  list: WatchlistRow,
+  items: SyncItem[],
+  { mode, publish }: { mode: 'replace' | 'upsert'; publish: boolean },
+  actor: BuildActor,
+) {
   const ended: EndedSheet[] = [];
   try {
-    return await applySync(c, list, items, mode, actor, ended);
+    // `authenticate` has checked that the token's creator may still manage the watchlist.
+    return await applySync(c, list, items, mode, publish ? 'allowed' : 'opted_out', actor, ended);
   } finally {
     // Also if a later attempt fails: what an earlier one deleted stays deleted.
     await notifyEndedSheets(c, list, ended);
@@ -1390,10 +1500,12 @@ async function applySync(
   list: WatchlistRow,
   items: SyncItem[],
   mode: 'replace' | 'upsert',
+  intent: AutoPublishIntent,
   actor: BuildActor,
   ended: EndedSheet[],
 ) {
   const total = { created: 0, updated: 0, deleted: 0 };
+  const gallery: { added: number; updated: number; skipped: number; reason?: AutoPublishSkip } = { added: 0, updated: 0, skipped: 0 };
   for (let attempt = 1; ; attempt += 1) {
     const rows = (await listBuilds(c.env.DB, list.id)).filter((row) => row.external_id !== null);
     const byId = new Map(rows.map((row) => [row.external_id!, row]));
@@ -1419,11 +1531,15 @@ async function applySync(
     const deletes = mode === 'replace' ? rows.filter((row) => !wanted.has(row.external_id!)) : [];
     if (creates.length + updates.length + deletes.length === 0) break;
     try {
-      const result = await writeBuilds(c, list, { creates, updates, deletes }, actor);
+      const result = await writeBuilds(c, list, { creates, updates, deletes }, actor, intent);
       total.created += result.created.length;
       total.updated += result.updated.length;
       total.deleted += result.deleted;
       ended.push(...result.endedSheets);
+      gallery.added += result.gallery.added;
+      gallery.updated += result.gallery.updated;
+      gallery.skipped += result.gallery.skipped;
+      if (result.gallery.reason) gallery.reason = result.gallery.reason;
       if (result.conflicts === 0) break;
     } catch (error) {
       // Another request added the same external ID first: update it instead.
@@ -1451,7 +1567,7 @@ async function applySync(
     );
   }
   /** `endedSheets`: published sheets that left the gallery with the deleted builds. */
-  return { ...total, endedSheets: ended.length };
+  return { ...total, endedSheets: ended.length, gallery };
 }
 
 const apiRoutes = new Hono<AppEnv>()
@@ -1464,8 +1580,8 @@ const apiRoutes = new Hono<AppEnv>()
 
   .put('/lists/:id/builds', async (c) => {
     const { list, token } = await authenticate(c, 'sync');
-    const { mode, builds } = await readJson(c, syncSchema);
-    const changes = await syncBuilds(c, list, builds, mode, { label: token.name });
+    const { mode, publish, builds } = await readJson(c, syncSchema);
+    const changes = await syncBuilds(c, list, builds, { mode, publish }, { label: token.name });
     return c.json({
       ok: true,
       changes: { ...changes, unchanged: Math.max(0, builds.length - changes.created - changes.updated) },
@@ -1476,11 +1592,11 @@ const apiRoutes = new Hono<AppEnv>()
   .put('/lists/:id/builds/:externalId', async (c) => {
     const { list, token } = await authenticate(c, 'sync');
     const externalId = externalIdParam(c);
-    const input = await readJson(c, externalBuildSchema);
-    const { created } = await syncBuilds(c, list, [{ ...input, externalId }], 'upsert', { label: token.name });
+    const { publish, ...input } = await readJson(c, externalBuildSchema.extend({ publish: publishSchema }));
+    const changes = await syncBuilds(c, list, [{ ...input, externalId }], { mode: 'upsert', publish }, { label: token.name });
     const row = await findExternal(c.env.DB, list.id, externalId);
     if (!row) throw buildChanged();
-    return c.json({ build: apiBuildJson(row) }, created > 0 ? 201 : 200);
+    return c.json({ build: apiBuildJson(row), changes: { gallery: changes.gallery } }, changes.created > 0 ? 201 : 200);
   })
 
   .delete('/lists/:id/builds/:externalId', async (c) => {

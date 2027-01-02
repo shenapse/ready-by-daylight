@@ -3,12 +3,14 @@ import { Link } from '@tanstack/react-router';
 import { Eye } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
+import { type AutoPublishExpectation, pauseOf, pauseReason } from '../../lib/autoPublish';
 import { relativeTime } from '../../lib/relativeTime';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
 import { useReturnClick } from '../../lib/useReturn';
 import { actorName, buildName, targetName, type WatchFixState } from '../../lib/watch';
 import { Dialog } from '../Dialog';
 import { Button, buttonClass, Loading, Notice } from '../ui';
+import { AutoPublishOptOut } from './AutoPublish';
 import { BuildComparison } from './WatchBuildDiff';
 import { RelativeTime } from './WatchStatus';
 
@@ -43,11 +45,14 @@ export function WatchUpdateButton({
   state,
   busy,
   onSave,
+  publishes = false,
   listId,
 }: {
   state: WatchFixState;
   busy: boolean;
   onSave: () => void;
+  /** Saving also changes the public gallery. */
+  publishes?: boolean;
   /** Given where nothing else leads back to the list once the build is saved. */
   listId?: string;
 }): React.JSX.Element | null {
@@ -66,11 +71,14 @@ export function WatchUpdateButton({
         title={state === 'broken' ? t('watch.fix.noChanges') : undefined}
         onClick={onSave}
       >
-        {t('watch.fix.update')}
+        {t(publishes ? 'watch.auto.edit.confirm' : 'watch.fix.update')}
       </Button>
     </span>
   );
 }
+
+/** Where there is something to save. */
+const SAVABLE: ReadonlySet<WatchFixState> = new Set(['broken', 'outdated', 'dirty_broken', 'dirty_valid']);
 
 /** Says which watched build the Crafter is editing, and whether it is fixed. */
 export function WatchFixBar({
@@ -80,6 +88,10 @@ export function WatchFixBar({
   newer,
   state,
   violationCount,
+  autoPublish,
+  hasPendingChange,
+  optOut,
+  onOptOut,
   busy,
   onSave,
   onExit,
@@ -91,6 +103,12 @@ export function WatchFixBar({
   newer: WatchBuild | null;
   state: WatchFixState;
   violationCount: number;
+  /** What saving does to the gallery. */
+  autoPublish: AutoPublishExpectation;
+  /** The gallery still shows an earlier version than the one being edited. */
+  hasPendingChange: boolean;
+  optOut: boolean;
+  onOptOut: (optOut: boolean) => void;
   busy: boolean;
   onSave: () => void;
   onExit: () => void;
@@ -119,6 +137,8 @@ export function WatchFixBar({
     saved: t('watch.fix.saved', { revision: base.revision }),
     saved_broken: t('watch.fix.savedBroken', { revision: base.revision, count: violationCount }),
   };
+  const canSave = SAVABLE.has(state);
+  const pause = pauseOf(autoPublish);
   return (
     <section aria-label={t('watch.fix.label')} className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${TONES[state]}`}>
       <div className="min-w-0 space-y-1 text-xs text-slate-300">
@@ -136,6 +156,21 @@ export function WatchFixBar({
           {t('watch.build.updatedBy', { name: actor })} · <RelativeTime at={base.updatedAt} /> ·{' '}
           {t('watch.build.revision', { revision: base.revision })}
         </p>
+        {canSave && autoPublish === 'will_update' && (
+          <div className="space-y-1">
+            {!optOut && (
+              <p className="text-amber-200">
+                {[
+                  t('watch.auto.edit.willUpdate'),
+                  ...(hasPendingChange ? [t('watch.auto.edit.pending')] : []),
+                  ...(violationCount > 0 ? [t('watch.auto.edit.violations')] : []),
+                ].join(' ')}
+              </p>
+            )}
+            <AutoPublishOptOut label={t('watch.auto.edit.optOut')} checked={optOut} disabled={busy} onChange={onOptOut} />
+          </div>
+        )}
+        {canSave && pause && <p className="text-slate-400">{t('watch.auto.edit.paused', { reason: pauseReason(t, pause) })}</p>}
         {/* In words as well: a disabled control has no tooltip on touch screens. */}
         <p className="text-slate-400">
           {t('watch.fix.lockedModeNote', { mode: t(`watch.build.mode.${base.build.mode}`) })}
@@ -154,7 +189,7 @@ export function WatchFixBar({
         )}
         {(state === 'saved' || state === 'saved_broken' || state === 'valid') && <BackToList listId={listId} />}
         <Button onClick={onExit}>{t('watch.fix.exit')}</Button>
-        <WatchUpdateButton state={state} busy={busy} onSave={onSave} />
+        <WatchUpdateButton state={state} busy={busy} onSave={onSave} publishes={autoPublish === 'will_update' && !optOut} />
       </div>
     </section>
   );

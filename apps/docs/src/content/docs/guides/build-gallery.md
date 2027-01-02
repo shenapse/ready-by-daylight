@@ -19,7 +19,7 @@ A Survivor build without an opposing Killer is labelled **Common rules only**, b
 
 ## What visitors get
 
-A sheet is a copy of the build, made when you publish. The copy contains only the fields below. Fields you switch off are removed from the page, its data, the embed and the PNG alike.
+A sheet is a copy of the build, made when you publish or by [auto-publish](#auto-publish). The copy contains only the fields below. Fields you switch off are removed from the page, its data, the embed and the PNG alike.
 
 | Published | Details |
 | :--- | :--- |
@@ -58,7 +58,7 @@ These limits also apply to galleries published before they existed. Such items a
 
 ## Copies and working builds
 
-Editing or syncing a build never changes its published copy. The Gallery tab marks such a build as **Unpublished changes** and shows the differences. While **Show player names** is off, a changed nickname alone does not count, because visitors never see it. The copy changes only when a manager includes the current build and publishes again.
+Unless [auto-publish](#auto-publish) is on, editing or syncing a build never changes its published copy. The Gallery tab marks such a build as **Unpublished changes** and shows the differences. While **Show player names** is off, a changed nickname alone does not count, because visitors never see it. The copy changes only when a manager includes the current build and publishes again.
 
 Each build in the tab looks as the current choice would publish it: the published version, or the current build once **Publish the current build** is ticked. While the two differ, the tab names the one shown and gives the check result of both. **Needs attention** lists the builds with unpublished changes or with violations in the version shown or published.
 
@@ -66,12 +66,41 @@ What you reviewed is what gets published. Publication is refused, and the previe
 
 - A selected build was edited or deleted after you opened the preview.
 - Another manager published or withdrew the gallery meanwhile.
+- Auto-publish updated the gallery meanwhile. What you were editing in the form stays.
 
 Check the current state and open the preview again. Your own withdrawal keeps your unpublished changes in the form.
 
+## Auto-publish
+
+With **Auto-publish added and edited builds** on the Gallery tab, builds appear in the gallery as soon as they are saved, without a preview. It is off at first and can be turned on once the gallery is public. The switch takes effect at once.
+
+| Saved by a manager or the Sync API | With auto-publish on |
+| :--- | :--- |
+| A new build | Published at the end of the gallery, without a description |
+| A change to a published build | The published copy is replaced by the whole build as it is now, including earlier unpublished changes |
+| A change to a build that is not published | Stays unpublished |
+
+- **The published display settings apply.** If **Show player names** is on, the names in new builds are public at once.
+- **Builds with violations are published too.** [The display setting](#when-the-rules-change) decides what visitors see of them.
+- **Changes by editors stay out**, including invited editors. When a manager saves the same build later, all of it is published.
+- **Nothing that is there already is published** when you turn it on. Publish it from the preview.
+- **Each save can stay out.** Tick **Don't publish this time** when you add builds, or **Don't update the gallery this time** in the Crafter. In the Sync API, send [`"publish": false`](/reference/watch-api/#bulk-synchronization). Editing the title and nicknames on a build's card has no such choice.
+
+Builds are always saved, even when they cannot be published. Auto-publish pauses in these cases and resumes by itself when the cause is gone:
+
+| Paused while | To resume |
+| :--- | :--- |
+| The gallery is withdrawn | Publish it again |
+| A moderator hides the gallery | It cannot be published while hidden |
+| The ruleset is unavailable | Nothing to do |
+| The organization's representative check is not current | The owner renews it |
+| The manager who turned it on is no longer an owner or admin of the organization | Another manager selects **Take over** |
+
+What was saved during a pause is not published afterwards. An owner or manager can turn auto-publish off at any time. Published builds then stay public.
+
 ## When the rules change
 
-RBD checks the published copies against the latest version of the ruleset on their own, at the same time as the working builds. A fix to the working build takes effect in the gallery only after you publish it.
+RBD checks the published copies against the latest version of the ruleset on their own, at the same time as the working builds. A fix to the working build takes effect in the gallery only after it is published.
 
 The page shows the version that the sheets were checked against. Until a sheet has been checked against a new version, it shows **Being checked** in place of the old result, and its PNG cannot be saved.
 

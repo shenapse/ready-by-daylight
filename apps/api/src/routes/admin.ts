@@ -643,7 +643,7 @@ export const adminRoutes = new Hono<AppEnv>()
     const now = c.var.deps.now();
     const updated = await c.env.DB.prepare(
       `UPDATE watch_galleries SET moderation_status = ?2, moderation_reason = ?3, moderated_by_user_id = ?4,
-         moderated_at = ?5 WHERE public_id = ?1 RETURNING watchlist_id`,
+         moderated_at = ?5, epoch = epoch + 1 WHERE public_id = ?1 RETURNING watchlist_id`,
     )
       .bind(galleryId, status, status === 'hidden' ? reason : null, admin.id, now)
       .first<{ watchlist_id: string }>();

@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n';
 import { addWatchBuilds, buildToReconcile, deleteWatchBuild } from '../../lib/api';
 import { countSheets, galleryCandidates, galleryDeletionNotes, groupSheets, headingBlocks, type SheetState, takeGroups } from '../../lib/gallery';
 import { buildBalancingContext, localizeViolation } from '../../lib/buildState';
+import { addedNote, autoPublishFor, autoPublishForNew, mayPublish, pauseOf, pauseReason } from '../../lib/autoPublish';
 import { useApp } from '../../lib/context';
 import type { WatchBuild, WatchlistDetails } from '../../lib/types';
 import { useAction } from '../../lib/useAction';
@@ -21,6 +22,7 @@ import { DropOverlay } from '../DropOverlay';
 import { ExportSheetDialog, type ExportSheetDialogProps } from '../ExportSheetDialog';
 import { type CardPlace, KillerGroups } from '../KillerGroup';
 import { Button, buttonClass, Loading, Notice, StateText } from '../ui';
+import { AutoPublishOptOut } from './AutoPublish';
 import { BuildFilter } from './BuildFilter';
 import { WatchBuildCard } from './WatchBuildCard';
 import { WatchHistoryDialog } from './WatchHistoryDialog';
@@ -49,7 +51,11 @@ export function WatchBuildsTab({
   const rules = useWatchRules(builds.length > 0 ? target.path : null, target.versionKey);
   const input = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [imported, setImported] = useState<(Omit<SheetImport, 'builds'> & { added: number }) | null>(null);
+  const [imported, setImported] = useState<(Omit<SheetImport, 'builds'> & { added: number; galleryNote: string | null }) | null>(null);
+  const [optOut, setOptOut] = useState(false);
+  const autoPublish = autoPublishForNew(details);
+  const pause = pauseOf(autoPublish);
+  const showsNames = details.gallery?.settings.showPlayerNames ?? false;
   const [history, setHistory] = useState<WatchBuild | null>(null);
   const [sheet, setSheet] = useState<ExportSheetDialogProps['sheet'] | null>(null);
 
@@ -67,11 +73,23 @@ export function WatchBuildsTab({
           titleFor: (build) => suggestBuildTitle(build, t, gameLocale),
           onProgress: (done) => setProgress({ done, total: files.length }),
         });
+        let galleryNote: string | null = null;
         if (added.length > 0) {
-          await addWatchBuilds(watchlist.id, added);
+          if (autoPublish === 'will_update' && !optOut) {
+            setProgress(null);
+            const confirmed = await confirm({
+              title: t('watch.auto.import.confirmTitle', { count: added.length }),
+              body: `${t('watch.auto.import.willPublish')}${showsNames ? t('watch.auto.withNames') : ''}`,
+              confirm: t('watch.auto.import.confirm', { count: added.length }),
+            });
+            if (!confirmed) return;
+          }
+          const { gallery } = await addWatchBuilds(watchlist.id, added, mayPublish(autoPublish, optOut));
+          galleryNote = addedNote(t, gallery);
+          setOptOut(false);
           await onReload();
         }
-        setImported({ ...rest, added: added.length });
+        setImported({ ...rest, added: added.length, galleryNote });
       } finally {
         setProgress(null);
       }
@@ -179,6 +197,19 @@ export function WatchBuildsTab({
         </div>
       )}
 
+      {canAdd && autoPublish === 'will_update' && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          {!optOut && (
+            <p className="text-amber-200">
+              {t('watch.auto.import.willPublish')}
+              {showsNames && t('watch.auto.withNames')}
+            </p>
+          )}
+          <AutoPublishOptOut label={t('watch.auto.optOut')} checked={optOut} disabled={busy !== null} onChange={setOptOut} />
+        </div>
+      )}
+      {canAdd && pause && <p className="text-xs text-slate-400">{t('watch.auto.add.paused', { reason: pauseReason(t, pause) })}</p>}
+
       {progress && <Loading label={t('watch.import.progress', progress)} />}
       {imported && (
         <Notice
@@ -193,6 +224,14 @@ export function WatchBuildsTab({
                 </li>
               ))}
             </ul>
+          )}
+          {imported.galleryNote && (
+            <p>
+              {imported.galleryNote}{' '}
+              <Link to="/watch/$listId" params={{ listId: watchlist.id }} search={{ tab: 'gallery' }} className="font-semibold underline">
+                {t('watch.auto.openGallery')}
+              </Link>
+            </p>
           )}
           {imported.hasOtherTarget && <p>{t('watch.import.otherTarget', { target: targetName(t, target, gameLocale) })}</p>}
           <button type="button" onClick={() => setImported(null)} className="underline opacity-80 hover:opacity-100">
@@ -225,10 +264,8 @@ export function WatchBuildsTab({
         <BuildList
           // Another filter starts anew at the first page.
           key={String(violationsOnly)}
-          listId={watchlist.id}
-          builds={builds}
+          details={details}
           shown={shown}
-          target={target}
           rules={rules}
           canEdit={canEdit}
           busy={busy !== null}
@@ -248,10 +285,8 @@ export function WatchBuildsTab({
 
 /** Builds for the same Killer stand together. */
 function BuildList({
-  listId,
-  builds,
+  details,
   shown,
-  target,
   rules,
   canEdit,
   busy,
@@ -261,11 +296,9 @@ function BuildList({
   onDownload,
   onDelete,
 }: {
-  listId: string;
-  /** All of the watchlist. They decide who gets a heading, so that a filter does not rearrange the page. */
-  builds: readonly WatchBuild[];
+  /** All builds decide who gets a heading, so that a filter does not rearrange the page. */
+  details: WatchlistDetails;
   shown: readonly WatchBuild[];
-  target: WatchlistDetails['target'];
   rules: WatchRules | null;
   canEdit: boolean;
   busy: boolean;
@@ -278,6 +311,7 @@ function BuildList({
 }): React.JSX.Element {
   const { t } = useI18n();
   const { gameLocale } = useApp();
+  const { builds, target } = details;
   const [minimum, setMinimum] = useState(PAGE_SIZE);
   const list = useRef<HTMLDivElement>(null);
   const groups = useMemo(() => groupSheets(shown, gameLocale), [shown, gameLocale]);
@@ -295,13 +329,14 @@ function BuildList({
   const renderCard = (build: WatchBuild, place: CardPlace) => (
     <WatchBuildCard
       key={build.id}
-      listId={listId}
+      listId={details.watchlist.id}
       build={build}
       target={target}
       rules={rules}
       canEdit={canEdit}
       busy={busy}
       sheet={sheets.get(build.id)}
+      autoPublish={autoPublishFor(details, build.id)}
       onReload={onReload}
       {...place}
       onHistory={() => onHistory(build)}

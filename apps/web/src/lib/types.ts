@@ -1026,6 +1026,14 @@ interface WatchlistBase {
 }
 
 export interface WatchlistSummary extends WatchlistBase {
+  /** What adding a build to this list means for its gallery. Null without one. */
+  gallery: {
+    autoPublish: AutoPublishStatus;
+    pauseReason: AutoPublishPause | null;
+    showPlayerNames: boolean;
+    /** Whether what this person saves is published. Not for editors. */
+    canAutoPublish: boolean;
+  } | null;
   target: {
     type: WatchTargetType;
     /** `null` once the target is deleted. */
@@ -1221,7 +1229,25 @@ export interface GallerySettings {
   violationDisplay: GalleryViolationDisplay;
 }
 
-/** The published copy of a watched build. It only changes when somebody publishes again. */
+/** Why a gallery that publishes by itself does not do so now. */
+export type AutoPublishPause = 'hidden' | 'withdrawn' | 'target_unavailable' | 'representative' | 'enabler_lost';
+export type AutoPublishStatus = 'active' | 'paused' | 'off';
+/** Why something was saved without being published. `guest`: a manager has to do that. */
+export type AutoPublishSkip = AutoPublishPause | 'off' | 'guest' | 'opted_out';
+
+export interface GalleryAddResult {
+  added: number;
+  skipped: number;
+  reason?: AutoPublishSkip;
+}
+
+export interface GalleryEditResult {
+  /** `unchanged`: visitors see the same as before. `none`: the build is not in the gallery. */
+  outcome: 'updated' | 'unchanged' | 'none' | 'skipped';
+  reason?: AutoPublishSkip;
+}
+
+/** The published copy of a watched build. It changes when somebody publishes again, or by auto-publish. */
 export interface WatchGallerySheet {
   buildId: string;
   title: string;
@@ -1240,7 +1266,13 @@ export interface WatchGallerySheet {
 export interface WatchGallery {
   id: string;
   path: string;
+  /** Counts every change, also by auto-publish. */
   revision: number;
+  /** Counts what people decide: publications, withdrawals and moderation. */
+  epoch: number;
+  autoPublish: { enabled: boolean; status: AutoPublishStatus; pauseReason: AutoPublishPause | null };
+  /** Whether what this person saves is published by it. */
+  canAutoPublish: boolean;
   isPublished: boolean;
   /** Sheets that left it since the last publication, because their builds were deleted. */
   endedSheets: number;

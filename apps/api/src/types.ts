@@ -647,6 +647,10 @@ export interface WatchGalleryRow {
   revision: number;
   write_id: string;
   ended_sheets: number;
+  auto_publish: number;
+  auto_publish_enabled_by: string | null;
+  /** Counts publications, withdrawals and moderation, but not what auto-publish writes. */
+  epoch: number;
   moderation_status: 'active' | 'hidden';
   moderation_reason: string | null;
   moderated_by_user_id: string | null;

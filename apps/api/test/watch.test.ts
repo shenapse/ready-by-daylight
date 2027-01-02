@@ -1211,13 +1211,13 @@ describe('the sync API', () => {
     expect(first.builds.map((b: Json) => [b.externalId, b.status])).toEqual([[null, 'valid'], ['a', 'invalid'], ['b', 'valid']]);
 
     const again = await api.put(builds, { builds: [item('a', 'dead_hard'), item('b', 'lithe')] });
-    expect(again.changes).toEqual({ created: 0, updated: 0, deleted: 0, unchanged: 2, endedSheets: 0 });
+    expect(again.changes).toEqual({ created: 0, updated: 0, deleted: 0, unchanged: 2, endedSheets: 0, gallery: { added: 0, updated: 0, skipped: 0 } });
     expect(again.builds[2]).toMatchObject({ revision: 1, externalUrl: 'https://arena.example/b' });
 
     const upsert = await api.put(builds, { mode: 'upsert', builds: [item('a', 'bond'), item('c', 'lithe')] });
-    expect(upsert.changes).toEqual({ created: 1, updated: 1, deleted: 0, unchanged: 0, endedSheets: 0 });
+    expect(upsert.changes).toEqual({ created: 1, updated: 1, deleted: 0, unchanged: 0, endedSheets: 0, gallery: { added: 0, updated: 0, skipped: 1, reason: 'off' } });
     const replaced = await api.put(builds, { builds: [item('c', 'lithe')] });
-    expect(replaced.changes).toEqual({ created: 0, updated: 0, deleted: 2, unchanged: 1, endedSheets: 0 });
+    expect(replaced.changes).toEqual({ created: 0, updated: 0, deleted: 2, unchanged: 1, endedSheets: 0, gallery: { added: 0, updated: 0, skipped: 0 } });
     expect(replaced.builds.map((b: Json) => b.externalId)).toEqual([null, 'c']);
 
     const { history } = await organizer.get(`${LISTS}/${list}/builds/${upsert.builds[1].id}/history`);

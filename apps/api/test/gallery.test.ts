@@ -646,7 +646,14 @@ describe('sheets that end with their builds', () => {
   it('are counted and announced when a sync leaves builds out', async () => {
     const { changes } = await sync([synced('a', 'kindred')]);
     // "c" was never published.
-    expect(changes).toEqual({ created: 0, updated: 1, deleted: 2, unchanged: 0, endedSheets: 1 });
+    expect(changes).toEqual({
+      created: 0,
+      updated: 1,
+      deleted: 2,
+      unchanged: 0,
+      endedSheets: 1,
+      gallery: { added: 0, updated: 0, skipped: 1, reason: 'off' },
+    });
     expect(await ended()).toBe(1);
     expect(told()).toEqual([
       expect.objectContaining({
@@ -832,6 +839,431 @@ describe('checking published copies', () => {
     }
     sqlite.prepare('DELETE FROM rulesets').run();
     await view(gallery.id, 404);
+  });
+});
+
+describe('auto-publish', () => {
+  const at = () => `${LISTS}/${list}`;
+  const toggle = (enabled: boolean, status?: number, client = player) =>
+    client.patch(`${at()}/gallery/auto-publish`, { enabled }, status);
+  const load = async (client = player): Promise<Json> => (await client.get(at())).gallery;
+  const summary = async (client = player): Promise<Json> =>
+    (await client.get(LISTS)).watchlists.find(({ id }: Json) => id === list).gallery;
+  const add = (body: Json, client = player): Promise<Json> => client.post(`${at()}/builds`, body, 201);
+  const change = (build: Json, changes: Json, client = player): Promise<Json> =>
+    client.patch(`${at()}/builds/${build.id}`, { expectedRevision: build.revision, ...changes });
+  const stored = (buildId: string) => row('SELECT * FROM watch_gallery_sheets WHERE build_id = ?', buildId);
+  const audits = (action = 'watchlist.gallery.auto_publish') =>
+    (sqlite.prepare('SELECT * FROM audit_logs WHERE action = ? ORDER BY rowid').all(action) as Json[]).map((entry) => ({
+      actor: entry.actor_user_id,
+      ...JSON.parse(entry.metadata_json),
+    }));
+  const invited = async (owner = player, name = 'editor') => {
+    const { inviteToken } = await owner.post(`${at()}/invites`, {}, 201);
+    const editor = await login(name);
+    await editor.post(`/api/watch/invites/${inviteToken}/accept`);
+    return editor;
+  };
+  const apiClient = async (owner = player) =>
+    new Client((await owner.post(`${at()}/tokens`, { name: 'Bot', access: 'sync' }, 201)).token);
+  const sync = (service: Client, builds: Json[], more: Json = {}) =>
+    service.put(`/api/watch/v1/lists/${list}/builds`, { builds, ...more });
+  const item = (externalId: string, perk = 'bond') => ({ externalId, title: externalId.toUpperCase(), build: solo(perk) });
+  /** One published build, and the switch turned on. */
+  const open = async (settings: Json = {}) => {
+    const build = await addBuild('Runner', solo('lithe', 'Meg'));
+    await put({ sheets: [sheetOf(build)], settings: { ...SETTINGS, ...settings } });
+    return { build, gallery: (await toggle(true)).gallery };
+  };
+  const inOrganization = async () => {
+    list = (await organizer.post(LISTS, { name: 'Org', orgSlug: 'night-league', target: RULESET }, 201)).watchlist.id;
+    const { builds } = await add({ title: 'Nurse', build: killer }, organizer);
+    await put({ sheets: [sheetOf(builds[0], { description: 'Kept' })] }, 200, organizer);
+    await toggle(true, 200, organizer);
+    return builds[0];
+  };
+  const member = (client: Client, role: string) =>
+    sqlite
+      .prepare("INSERT OR REPLACE INTO org_members (org_id, user_id, role, joined_at) SELECT id, ?, ?, 0 FROM organizations WHERE slug = 'night-league'")
+      .run(client.userId, role);
+
+  describe('the switch', () => {
+    it('is off at first, and needs a published gallery to be turned on', async () => {
+      expect((await toggle(true, 409)).error).toBe('gallery_not_published');
+      await toggle(false, 404);
+      const build = await addBuild('Runner', solo('lithe'));
+      const { gallery } = await put({ sheets: [sheetOf(build)] });
+      expect(gallery).toMatchObject({ autoPublish: { enabled: false, status: 'off', pauseReason: null }, canAutoPublish: true });
+      await player.delete(`${at()}/gallery`);
+      expect((await toggle(true, 409)).error).toBe('gallery_not_published');
+      await player.patch(`${at()}/gallery/auto-publish`, { enabled: 'yes' }, 400);
+      expect(audits('watchlist.gallery.auto_publish_setting')).toEqual([]);
+    });
+
+    it('changes nothing else, and publishes nothing by itself', async () => {
+      const build = await addBuild('Runner', solo('lithe'));
+      await put({ sheets: [sheetOf(build)] });
+      await addBuild('Not published', killer);
+      await edit(build, { title: 'Pending' });
+      sqlite.prepare("UPDATE watch_galleries SET ended_sheets = 2, settings_json = json_set(settings_json, '$.logo', 'old')").run();
+      const before = { ...row('SELECT * FROM watch_galleries') };
+      const { gallery } = await toggle(true);
+      expect(gallery).toMatchObject({ autoPublish: { enabled: true, status: 'active', pauseReason: null }, revision: 1, withheld: ['logo'] });
+      expect(gallery.sheets.map(({ title }: Json) => title)).toEqual(['Runner']);
+      expect({ ...row('SELECT * FROM watch_galleries') }).toEqual({ ...before, auto_publish: 1, auto_publish_enabled_by: player.userId });
+      expect((await toggle(false)).gallery.autoPublish).toEqual({ enabled: false, status: 'off', pauseReason: null });
+      expect({ ...row('SELECT * FROM watch_galleries') }).toEqual(before);
+      expect(audits('watchlist.gallery.auto_publish_setting')).toEqual([
+        { actor: player.userId, enabled: true },
+        { actor: player.userId, enabled: false },
+      ]);
+    });
+
+    it('is for managers only', async () => {
+      await open();
+      const editor = await invited();
+      await toggle(false, 403, editor);
+      await toggle(true, 403, editor);
+      await toggle(false, 404, await login('stranger'));
+      await toggle(false, 401, visitor);
+      expect(await load(editor)).toMatchObject({ autoPublish: { status: 'active' }, canAutoPublish: false });
+      expect(await summary(editor)).toMatchObject({ autoPublish: 'active', canAutoPublish: false });
+    });
+
+    it('turns off whatever the state of the gallery is', async () => {
+      const { build, gallery } = await open();
+      const on = () => sqlite.prepare('UPDATE watch_galleries SET auto_publish = 1, auto_publish_enabled_by = ?').run(player.userId);
+      const isOff = async () => expect((await toggle(false)).gallery.autoPublish.enabled).toBe(false);
+      await player.delete(`${at()}/builds/${build.id}?expectedRevision=1`);
+      expect((await load()).sheets).toEqual([]);
+      await isOff();
+      on();
+      await (await login('root', 'admin')).patch(`/api/admin/galleries/${gallery.id}/moderation`, { status: 'hidden', reason: 'Spam' });
+      expect((await toggle(true, 403)).error).toBe('gallery_hidden');
+      await isOff();
+      on();
+      await player.delete(`${at()}/gallery`);
+      await isOff();
+
+      await inOrganization();
+      sqlite.prepare('UPDATE organizations SET representative_verified_at = 1').run();
+      expect((await toggle(true, 403, organizer)).error).toBe('org_representative_recheck_required');
+      expect((await toggle(false, 200, organizer)).gallery.autoPublish.enabled).toBe(false);
+    });
+  });
+
+  describe('added builds', () => {
+    it('are published at the end, with everything else as it was', async () => {
+      const { build, gallery } = await open();
+      sqlite.prepare("UPDATE watch_galleries SET ended_sheets = 2, settings_json = json_set(settings_json, '$.logo', 'old')").run();
+      const before = { ...row('SELECT * FROM watch_galleries') };
+      clock += HOUR;
+      const answer = await add({ title: 'Nurse', build: killer, note: 'SECRET-NOTE' });
+      expect(answer.gallery).toEqual({ added: 1, skipped: 0 });
+      const bulk = await add({ builds: ['a', 'b', 'c'].map((title) => ({ title, build: solo('bond') })) });
+      expect(bulk.gallery).toEqual({ added: 3, skipped: 0 });
+      const shown = await view(gallery.id);
+      expect(shown.sheets.map(({ title }: Json) => title)).toEqual(['Runner', 'Nurse', 'a', 'b', 'c']);
+      expect(JSON.stringify(shown)).not.toMatch(/SECRET|Meg/);
+      expect(new Set(shown.sheets.map(({ id }: Json) => id)).size).toBe(5);
+      expect(await load()).toMatchObject({ revision: 3, epoch: gallery.epoch, endedSheets: 2, withheld: ['logo'], updatedAt: clock });
+      const after = { ...row('SELECT * FROM watch_galleries') };
+      expect(after).toEqual({ ...before, revision: 3, write_id: expect.any(String), updated_at: clock });
+      expect(stored(answer.builds[0].id)).toMatchObject({ position: 1, description: null, source_revision: 1, published_at: clock });
+      expect(stored(bulk.builds[2].id).position).toBe(4);
+      expect(stored(build.id).updated_at).toBe(clock - HOUR);
+      expect(audits()).toEqual([
+        { actor: player.userId, added: 1, updated: 0 },
+        { actor: player.userId, added: 3, updated: 0 },
+      ]);
+      // The copies are checked like any other.
+      await publishRules('v2', ['bond']);
+      expect((await load()).sheets.filter(({ status }: Json) => status === 'invalid')).toHaveLength(3);
+    });
+
+    it('are published in many chunks', async () => {
+      await inOrganization();
+      const builds = Array.from({ length: 90 }, (_, i) => ({ title: `#${i}`, build: solo('bond') }));
+      expect((await add({ builds }, organizer)).gallery).toEqual({ added: 90, skipped: 0 });
+      const { sheets, revision } = await load(organizer);
+      expect(sheets.map(({ title }: Json) => title)).toEqual(['Nurse', ...builds.map(({ title }) => title)]);
+      expect(revision).toBe(2);
+    });
+
+    it('stay out on request, and while it is off', async () => {
+      const build = await addBuild('Runner', solo('lithe'));
+      expect((await add({ title: 'None yet', build: killer })).gallery).toEqual({ added: 0, skipped: 1, reason: 'off' });
+      await put({ sheets: [sheetOf(build)] });
+      expect((await add({ title: 'Off', build: killer })).gallery).toEqual({ added: 0, skipped: 1, reason: 'off' });
+      await toggle(true);
+      expect((await add({ title: 'One', build: killer, publish: false })).gallery).toEqual({ added: 0, skipped: 1, reason: 'opted_out' });
+      const many = [1, 2].map((n) => ({ title: `Many ${n}`, build: killer }));
+      expect((await add({ builds: many, publish: false })).gallery).toEqual({ added: 0, skipped: 2, reason: 'opted_out' });
+      expect(await load()).toMatchObject({ revision: 1, sheets: [{ title: 'Runner' }] });
+      expect(audits()).toEqual([]);
+      await player.post(`${at()}/builds`, { title: 'Bad', build: killer, publish: 'no' }, 400);
+    });
+
+    it('are published with violations, which the display setting decides about', async () => {
+      const { gallery } = await open({ violationDisplay: 'hide' });
+      await publishRules('v2', ['bond']);
+      expect((await add({ title: 'Broken', build: solo('bond') })).gallery).toEqual({ added: 1, skipped: 0 });
+      expect((await view(gallery.id)).sheets.map(({ title }: Json) => title)).toEqual(['Runner']);
+      expect((await load()).sheets[1]).toMatchObject({ title: 'Broken', status: 'invalid', violationCount: 1 });
+    });
+
+    it('roll back with the builds when those do not fit', async () => {
+      await open();
+      const before = [row('SELECT COUNT(*) AS n FROM watch_gallery_sheets').n, (await load()).revision];
+      const builds = Array.from({ length: 50 }, (_, i) => ({ title: `#${i}`, build: killer }));
+      expect((await player.post(`${at()}/builds`, { builds }, 409)).error).toBe('build_limit_exceeded');
+      expect([row('SELECT COUNT(*) AS n FROM watch_gallery_sheets').n, (await load()).revision]).toEqual(before);
+      expect(audits()).toEqual([]);
+    });
+  });
+
+  describe('edits', () => {
+    it('of a published build update its sheet in place, with earlier changes', async () => {
+      const build = await addBuild('Runner', solo('lithe'));
+      const other = await addBuild('Other', killer);
+      const { gallery } = await put({ sheets: [sheetOf(build), sheetOf(other)] });
+      const pending = await edit(build, { build: solo('bond') });
+      await toggle(true);
+      const before = { ...stored(build.id) };
+      clock += HOUR;
+      const answer = await change(pending, { title: 'Faster runner' });
+      expect(answer.gallery).toEqual({ outcome: 'updated' });
+      const shown = await view(gallery.id);
+      expect(shown.sheets.map(({ title }: Json) => title)).toEqual(['Faster runner', 'Other']);
+      expect(shown.sheets[0].build.survivor.perks[0]).toBe('bond');
+      const after = { ...stored(build.id) };
+      expect(after).toMatchObject({ public_id: before.public_id, position: 0, published_at: before.published_at, source_revision: 3, updated_at: clock });
+      expect(after.snapshot_id).not.toBe(before.snapshot_id);
+      expect(await load()).toMatchObject({ revision: 2, epoch: gallery.epoch });
+      expect(audits()).toEqual([{ actor: player.userId, added: 0, updated: 1 }]);
+    });
+
+    it('keep the description', async () => {
+      const nurseBuild = await inOrganization();
+      await change(nurseBuild, { title: 'New title' }, organizer);
+      expect((await load(organizer)).sheets).toMatchObject([{ title: 'New title', description: 'Kept' }]);
+    });
+
+    it('are checked, and published with violations', async () => {
+      const { build } = await open();
+      await publishRules('v2', ['bond']);
+      expect((await change(build, { build: solo('bond') })).gallery).toEqual({ outcome: 'updated' });
+      expect((await load()).sheets[0]).toMatchObject({ status: 'invalid', violationCount: 1 });
+      expect(stored(build.id).last_violations_hash).toBe(row('SELECT * FROM watchlist_builds WHERE id = ?', build.id).last_violations_hash);
+    });
+
+    it('never publish a build that is not there', async () => {
+      await open();
+      const { builds } = await add({ title: 'Kept out', build: killer, publish: false });
+      expect((await change(builds[0], { title: 'Still out' })).gallery).toEqual({ outcome: 'none' });
+      expect(await load()).toMatchObject({ revision: 1, sheets: [{ title: 'Runner' }] });
+    });
+
+    it('stay out on request, and are published by the next one', async () => {
+      const { build } = await open();
+      const answer = await change(build, { title: 'Quiet', publish: false });
+      expect(answer.gallery).toEqual({ outcome: 'skipped', reason: 'opted_out' });
+      expect(await load()).toMatchObject({ revision: 1, sheets: [{ title: 'Runner', revision: 1 }] });
+      expect((await change(answer.build, { build: solo('bond') })).gallery).toEqual({ outcome: 'updated' });
+      expect((await load()).sheets[0]).toMatchObject({ title: 'Quiet', revision: 3 });
+      await toggle(false);
+      expect((await change({ id: build.id, revision: 3 }, { title: 'Off' })).gallery).toEqual({ outcome: 'skipped', reason: 'off' });
+      await player.delete(`${at()}/gallery`);
+      expect((await change({ id: build.id, revision: 4 }, { title: 'Closed' })).gallery).toEqual({ outcome: 'none' });
+    });
+
+    it('that visitors cannot see keep the copy current without counting', async () => {
+      const { build } = await open();
+      const before = row('SELECT * FROM watch_galleries');
+      const snapshot = stored(build.id);
+      clock += HOUR;
+      const renamed = await change(build, { build: solo('lithe', 'Jake') });
+      expect(renamed.gallery).toEqual({ outcome: 'unchanged' });
+      expect({ ...row('SELECT * FROM watch_galleries') }).toEqual({ ...before });
+      const noted = await change(renamed.build, { note: 'SECRET', externalUrl: 'https://example.com/a' });
+      expect(noted.gallery).toEqual({ outcome: 'unchanged' });
+      expect(stored(build.id)).toMatchObject({ source_revision: 3, updated_at: snapshot.updated_at });
+      expect(stored(build.id).build_json).toContain('Jake');
+      expect(stored(build.id).snapshot_id).not.toBe(snapshot.snapshot_id);
+      expect(audits()).toEqual([]);
+    });
+
+    it('of a nickname count while names are shown', async () => {
+      const { build, gallery } = await open({ showPlayerNames: true });
+      expect((await change(build, { build: solo('lithe', 'Jake') })).gallery).toEqual({ outcome: 'updated' });
+      expect((await view(gallery.id)).sheets[0].build.survivor.playerLabel).toBe('Jake');
+    });
+
+    it('that lose against another edit publish nothing', async () => {
+      const { build } = await open();
+      await change(build, { title: 'First' });
+      await player.patch(`${at()}/builds/${build.id}`, { expectedRevision: 1, title: 'Second' }, 409);
+      // Both read revision 2 before either writes.
+      const answers = await Promise.all(
+        ['Left', 'Right'].map((title) => player.raw('PATCH', `${at()}/builds/${build.id}`, { expectedRevision: 2, title })),
+      );
+      const statuses = answers.map(({ status }) => status);
+      expect([...statuses].sort()).toEqual([200, 409]);
+      const winner = statuses[0] === 200 ? 'Left' : 'Right';
+      expect((await load()).sheets[0]).toMatchObject({ title: winner, revision: 3 });
+      expect((await load()).revision).toBe(3);
+    });
+  });
+
+  describe('who triggers it', () => {
+    it('is no invited editor, whose edits a manager publishes later', async () => {
+      const { build } = await open();
+      const editor = await invited();
+      expect((await add({ title: 'By an editor', build: killer }, editor)).gallery).toEqual({ added: 0, skipped: 1, reason: 'guest' });
+      const answer = await change(build, { title: 'By an editor' }, editor);
+      expect(answer.gallery).toEqual({ outcome: 'skipped', reason: 'guest' });
+      expect(await load()).toMatchObject({ revision: 1, sheets: [{ title: 'Runner' }] });
+      await change(answer.build, { build: solo('bond') });
+      expect((await load()).sheets).toMatchObject([{ title: 'By an editor' }]);
+    });
+
+    it('is no editor or guest of an organization, and no manager who lacks the requirements', async () => {
+      const nurseBuild = await inOrganization();
+      const guest = await invited(organizer, 'guest');
+      const editor = await login('org-editor');
+      member(editor, 'editor');
+      const manager = await login('org-admin');
+      member(manager, 'admin');
+      for (const client of [guest, editor]) {
+        expect((await add({ title: 'X', build: killer }, client)).gallery.reason).toBe('guest');
+        expect((await summary(client)).canAutoPublish).toBe(false);
+      }
+      expect((await summary(manager)).canAutoPublish).toBe(true);
+      const { build, gallery } = await change(nurseBuild, { title: 'By an admin' }, manager);
+      expect(gallery).toEqual({ outcome: 'updated' });
+      sqlite.prepare('UPDATE users SET discord_mfa_enabled = 0 WHERE id = ?').run(manager.userId);
+      expect((await summary(manager)).canAutoPublish).toBe(false);
+      expect((await load(manager)).canAutoPublish).toBe(false);
+      expect((await change(build, { title: 'Without MFA' }, manager)).gallery).toEqual({ outcome: 'skipped', reason: 'guest' });
+    });
+
+    it('is the Sync API, for what it adds and for published builds', async () => {
+      await open();
+      const service = await apiClient();
+      const first = await sync(service, [item('a'), item('b')]);
+      expect(first.changes).toMatchObject({ created: 2, gallery: { added: 2, updated: 0, skipped: 0 } });
+      const quiet = await sync(service, [item('a'), item('b'), item('c')], { publish: false });
+      expect(quiet.changes.gallery).toEqual({ added: 0, updated: 0, skipped: 1, reason: 'opted_out' });
+      // "c" is no published build, so nobody is told that it was left out.
+      const second = await sync(service, [item('a', 'kindred'), item('c', 'kindred'), item('d')]);
+      expect(second.changes).toMatchObject({ created: 1, updated: 2, deleted: 1, endedSheets: 1, gallery: { added: 1, updated: 1, skipped: 0 } });
+      expect(second.changes.gallery).not.toHaveProperty('reason');
+      const gallery = await load();
+      expect(gallery.sheets.map(({ title }: Json) => title)).toEqual(['Runner', 'A', 'D']);
+      expect(gallery.endedSheets).toBe(1);
+      expect((await sync(service, [item('a', 'kindred'), item('c', 'kindred'), item('d')])).changes.gallery).toEqual({ added: 0, updated: 0, skipped: 0 });
+      expect((await load()).revision).toBe(gallery.revision);
+      expect(audits().at(-1)).toEqual({ actor: null, added: 1, updated: 1, token: 'Bot' });
+    });
+
+    it('is the Sync API for a single build', async () => {
+      await open();
+      const service = await apiClient();
+      const one = (externalId: string, body: Json, status: number) =>
+        service.put(`/api/watch/v1/lists/${list}/builds/${externalId}`, body, status);
+      const body = { title: 'A', build: solo('bond') };
+      expect((await one('a', body, 201)).changes).toEqual({ gallery: { added: 1, updated: 0, skipped: 0 } });
+      expect((await one('a', { ...body, title: 'A2' }, 200)).changes.gallery.updated).toBe(1);
+      expect((await one('a', { ...body, title: 'A3', publish: false }, 200)).changes.gallery).toMatchObject({ skipped: 1, reason: 'opted_out' });
+      expect((await load()).sheets[1].title).toBe('A2');
+    });
+  });
+
+  describe('a pause', () => {
+    const skips = async (build: Json, reason: string, client = player) => {
+      expect((await load(client)).autoPublish).toEqual({ enabled: true, status: 'paused', pauseReason: reason });
+      expect(await summary(client)).toMatchObject({ autoPublish: 'paused', pauseReason: reason });
+      const sheets = row('SELECT COUNT(*) AS n FROM watch_gallery_sheets').n;
+      expect((await add({ title: 'New', build: killer }, client)).gallery).toEqual({ added: 0, skipped: 1, reason });
+      const { revision } = row('SELECT revision FROM watchlist_builds WHERE id = ?', build.id);
+      const answer = await change({ id: build.id, revision }, { title: `Now ${reason}` }, client);
+      expect(answer.gallery).toEqual({ outcome: 'skipped', reason });
+      expect(row('SELECT COUNT(*) AS n FROM watch_gallery_sheets').n).toBe(sheets);
+      expect(stored(build.id).title).not.toBe(`Now ${reason}`);
+    };
+    const resumes = async (client = player) => {
+      expect(await summary(client)).toMatchObject({ autoPublish: 'active', pauseReason: null });
+      expect((await add({ title: 'After', build: killer }, client)).gallery).toEqual({ added: 1, skipped: 0 });
+    };
+
+    it('lasts while the gallery is withdrawn, and ends with the next publication', async () => {
+      const { build } = await open();
+      await player.delete(`${at()}/gallery`);
+      await skips(build, 'withdrawn');
+      await put({ expectedRevision: 2, sheets: [{ buildId: build.id, revision: 1 }] });
+      await resumes();
+    });
+
+    it('lasts while a moderator hides the gallery', async () => {
+      const { build, gallery } = await open();
+      const admin = await login('root', 'admin');
+      const moderate = (status: string) => admin.patch(`/api/admin/galleries/${gallery.id}/moderation`, { status, reason: 'Spam' });
+      await moderate('hidden');
+      expect(await load()).toMatchObject({ revision: 1, epoch: gallery.epoch + 1 });
+      await skips(build, 'hidden');
+      await moderate('active');
+      await resumes();
+    });
+
+    it('lasts while the rules are not available', async () => {
+      const { build } = await open();
+      sqlite.prepare("UPDATE rulesets SET moderation_status = 'hidden'").run();
+      await evaluateWatchlist(serviceContext(env, deps), list);
+      await skips(build, 'target_unavailable');
+      sqlite.prepare("UPDATE rulesets SET moderation_status = 'active'").run();
+      await evaluateWatchlist(serviceContext(env, deps), list);
+      await resumes();
+    });
+
+    it('lasts while the representative check has lapsed', async () => {
+      const nurseBuild = await inOrganization();
+      const { at: verifiedAt } = row('SELECT representative_verified_at AS at FROM organizations');
+      sqlite.prepare('UPDATE organizations SET representative_verified_at = 1').run();
+      await skips(nurseBuild, 'representative', organizer);
+      const service = await apiClient(organizer);
+      expect((await sync(service, [item('a')])).changes.gallery).toEqual({ added: 0, updated: 0, skipped: 1, reason: 'representative' });
+      sqlite.prepare('UPDATE organizations SET representative_verified_at = ?').run(verifiedAt);
+      await resumes(organizer);
+    });
+
+    it('lasts from when the person who turned it on stops managing until another manager takes over', async () => {
+      const nurseBuild = await inOrganization();
+      const manager = await login('org-admin');
+      member(manager, 'admin');
+      await toggle(true, 200, manager);
+      member(manager, 'editor');
+      await skips(nurseBuild, 'enabler_lost', organizer);
+      expect((await toggle(true, 200, organizer)).gallery.autoPublish.status).toBe('active');
+      expect(row('SELECT auto_publish_enabled_by AS id FROM watch_galleries').id).toBe(organizer.userId);
+      await resumes(organizer);
+    });
+  });
+
+  it('counts revisions, and only decisions of people as epochs', async () => {
+    const { build, gallery } = await open();
+    const state = async () => {
+      const { revision, epoch } = await load();
+      return [revision, epoch - gallery.epoch];
+    };
+    await add({ title: 'Nurse', build: killer });
+    expect(await state()).toEqual([2, 0]);
+    // What was previewed before is not what would be published any more.
+    expect((await put({ expectedRevision: 1, sheets: [sheetOf(build)] }, 409)).error).toBe('gallery_changed');
+    await put({ expectedRevision: 2, sheets: [sheetOf(build)] });
+    expect(await state()).toEqual([3, 1]);
+    expect((await load()).autoPublish.status).toBe('active');
+    await player.delete(`${at()}/gallery`);
+    expect(await state()).toEqual([4, 2]);
   });
 });
 
