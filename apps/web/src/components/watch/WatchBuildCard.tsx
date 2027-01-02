@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { Download, ExternalLink, History, Link2, MoreHorizontal, Pencil, Trash2, Wrench } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useApp } from '../../lib/context';
+import type { AutoPublishExpectation } from '../../lib/autoPublish';
 import { playerCount, type SheetState } from '../../lib/gallery';
 import { getPlayer, type PlayerRef } from '../../lib/loadout';
 import { relativeTime } from '../../lib/relativeTime';
@@ -29,6 +30,7 @@ export function WatchBuildCard({
   busy = false,
   underKiller = false,
   sheet = 'unpublished',
+  autoPublish = 'none',
   heading: Heading = 'h2',
   onReload,
   onHistory,
@@ -46,6 +48,8 @@ export function WatchBuildCard({
   underKiller?: boolean;
   /** Whether the public gallery has the build, and as it is now. */
   sheet?: SheetState;
+  /** What saving the names does to the gallery. */
+  autoPublish?: AutoPublishExpectation;
   heading?: React.ElementType;
   onReload: () => Promise<void>;
   onHistory: () => void;
@@ -55,7 +59,7 @@ export function WatchBuildCard({
   const { t, locale } = useI18n();
   const { gameLocale } = useApp();
   const formId = useId();
-  const names = useBuildNames(listId, sheet === 'unpublished' ? '' : t('watch.names.savedPublished'), onReload);
+  const names = useBuildNames(listId, autoPublish, onReload);
   const { editing } = names;
   // While names are edited, the card stays with the build that they are typed over.
   const shown = editing?.base ?? watched;
@@ -166,6 +170,12 @@ export function WatchBuildCard({
             <Button disabled={names.busy} onClick={names.cancel}>
               {t('common.cancel')}
             </Button>
+            {autoPublish === 'will_update' && (
+              <p className="basis-full text-xs text-amber-200">
+                {t('watch.auto.names')}
+                {sheet === 'changed' && ` ${t('watch.auto.edit.pending')}`}
+              </p>
+            )}
           </form>
         )}
         <BuildStateText status={shown.status} count={shown.violationCount} />

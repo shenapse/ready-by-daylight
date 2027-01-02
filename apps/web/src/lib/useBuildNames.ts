@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useI18n } from '../i18n';
 import { ApiClientError, buildToReconcile, updateWatchBuild } from './api';
+import { type AutoPublishExpectation, editedNote, mayPublish, withNote } from './autoPublish';
+import { useApp } from './context';
 import type { WatchBuild } from './types';
 import { useAction } from './useAction';
 import { useUnsavedInput } from './useUnsavedInput';
@@ -23,8 +25,9 @@ interface Editing {
  * Edits the title and the Survivors' nicknames of a watched build, all in one revision. If somebody else saved
  * first, only what the person typed goes on top of the newer build, after they have seen it.
  */
-export function useBuildNames(listId: string, success: string, onReload: () => Promise<void>) {
+export function useBuildNames(listId: string, autoPublish: AutoPublishExpectation, onReload: () => Promise<void>) {
   const { t } = useI18n();
+  const { showToast } = useApp();
   const { busy, run } = useAction();
   const [editing, setEditing] = useState<Editing | null>(null);
   const change = (update: (changes: NameChanges) => NameChanges) =>
@@ -52,12 +55,16 @@ export function useBuildNames(listId: string, success: string, onReload: () => P
       await run(
         'names',
         async () => {
-          await updateWatchBuild(listId, base.id, { ...renamed, expectedRevision: base.revision });
+          const { gallery } = await updateWatchBuild(listId, base.id, {
+            ...renamed,
+            expectedRevision: base.revision,
+            publish: mayPublish(autoPublish, false),
+          });
           await onReload();
           setEditing(null);
+          showToast(withNote(t('watch.saved'), editedNote(t, gallery)), 'success');
         },
         {
-          success: success || t('watch.saved'),
           onError: (error) => {
             const theirs = buildToReconcile(error);
             if (theirs) setEditing((current) => current && { ...current, base: theirs, isNewer: true });

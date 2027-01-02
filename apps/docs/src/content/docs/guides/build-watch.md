@@ -88,13 +88,13 @@ A Discord message lists up to three violations per build and stops when it reach
 | Rename the watchlist, change what is notified | Yes | No |
 | Add, resume, test or remove a destination | Yes | No |
 | See, create or revoke API tokens and invite links | Yes | No |
-| Preview, publish or withdraw the gallery | Yes | No |
+| Preview, publish or withdraw the gallery, turn [auto-publish](/guides/build-gallery/#auto-publish) on or off | Yes | No |
 | Remove a member of a personal watchlist, or an invited editor | Yes | Only themselves, by leaving |
 | Delete the watchlist | Yes | No |
 
 Webhook URLs are stored encrypted and shown masked to everyone who can see them. A signing secret, an API token and an invite link are each shown once, when they are created.
 
-**Account requirements.** Owning a personal watchlist needs a Discord account with a verified email address that is at least 30 days old. Joining one as an editor needs 7 days. In an organization's watchlist, the requirements of your role in the organization apply, and invited editors need the same 7 days. If an account stops meeting them, it can no longer add or change anything. Deleting the watchlist, removing a destination, revoking a token or an invite and withdrawing the gallery remain possible.
+**Account requirements.** Owning a personal watchlist needs a Discord account with a verified email address that is at least 30 days old. Joining one as an editor needs 7 days. In an organization's watchlist, the requirements of your role in the organization apply, and invited editors need the same 7 days. If an account stops meeting them, it can no longer add or change anything. Deleting the watchlist, removing a destination, revoking a token or an invite, withdrawing the gallery and turning auto-publish off remain possible.
 
 **Personal teams.** The owner creates an invite link, which expires after 72 hours and admits as many people as there are free seats. The owner cannot leave, only delete the watchlist. Builds added by a member who leaves or is removed stay.
 
@@ -105,7 +105,7 @@ To let somebody else help with one watchlist, an owner or admin of the organizat
 - can open this watchlist, edit its builds and check them again,
 - does not become a member of the organization, and gets no access to its other watchlists, rulesets, events or projects,
 - does not see the organization's members, notification destinations or API tokens, and
-- cannot preview, publish or withdraw the gallery.
+- cannot preview, publish or withdraw the gallery. Their changes are not published by [auto-publish](/guides/build-gallery/#auto-publish) either.
 
 An owner or admin can remove an invited editor on the same tab at any time. This also revokes all open invite links of the watchlist, so that nobody returns with an old one. A link stops working when the person who created it can no longer manage the watchlist. Nobody can join or edit while the organization is suspended. An invited editor who later becomes a member has access as a member, and loses it entirely when removed from the organization.
 
@@ -150,7 +150,7 @@ Every build has a revision number that grows with each change. An edit or a dele
 - **Load their version** discards your changes.
 - **Save mine over theirs** stores your version as the next revision.
 
-The title and the Survivors' nicknames can be changed on the build's card, without opening the Crafter. Select the pencil, or the name itself. Enter saves all of them as one revision, and Escape cancels. An empty field removes the name. If somebody else saved first, the card shows their version with what you typed, and saving again changes only those names. If the build is in the public gallery, visitors keep seeing the earlier version until a manager publishes again.
+The title and the Survivors' nicknames can be changed on the build's card, without opening the Crafter. Select the pencil, or the name itself. Enter saves all of them as one revision, and Escape cancels. An empty field removes the name. If somebody else saved first, the card shows their version with what you typed, and saving again changes only those names. If the build is in the gallery, visitors keep seeing the earlier version until a manager publishes again, unless [auto-publish](/guides/build-gallery/#auto-publish) is on.
 
 **History** keeps the last 20 revisions of each build with who made them: a member, or an API token by its name. The history of a deleted build is kept as well.
 

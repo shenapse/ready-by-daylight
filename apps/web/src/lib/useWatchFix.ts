@@ -3,6 +3,7 @@ import { useI18n } from '../i18n';
 import { useApp } from './context';
 import { ApiClientError, buildToReconcile, getWatchlist, updateWatchBuild } from './api';
 import { useErrorMessage } from './eligibility';
+import { autoPublishFor, editedNote, mayPublish, withNote } from './autoPublish';
 import type { WatchBuild, WatchBuildInput, WatchlistDetails } from './types';
 import { useAction } from './useAction';
 
@@ -33,6 +34,8 @@ export function useWatchFix(ref: WatchedBuildRef | null, onOpen: (build: WatchBu
   const [isGone, setIsGone] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  /** Keeps the next save out of a gallery that would publish it. */
+  const [optOut, setOptOut] = useState(false);
   const latest = useRef(onOpen);
   latest.current = onOpen;
 
@@ -63,23 +66,40 @@ export function useWatchFix(ref: WatchedBuildRef | null, onOpen: (build: WatchBu
     };
   }, [ref, attempt]);
 
+  const current = useRef(ref);
+  current.current = ref;
+  /** What is public after a save, for the next one. Without an answer, the page keeps what it knew. */
+  const refresh = (saving: WatchedBuildRef) =>
+    getWatchlist(saving.listId).then(
+      (loaded) => current.current === saving && setDetails(loaded),
+      () => undefined,
+    );
+  const expected = ref && details ? autoPublishFor(details, ref.buildId) : 'none';
+
   const send = async (input: WatchBuildInput, expectedRevision: number) => {
     if (!ref) return;
     await run(
       'save',
       async () => {
-        const updated = await updateWatchBuild(ref.listId, ref.buildId, { ...input, expectedRevision });
+        const { build: updated, gallery } = await updateWatchBuild(ref.listId, ref.buildId, {
+          ...input,
+          expectedRevision,
+          publish: mayPublish(expected, optOut),
+        });
         setBase(updated);
         setNewer(null);
         setConflict(null);
         setSaved(true);
-        showToast(t('watch.fix.saved', { revision: updated.revision }), 'success');
+        setOptOut(false);
+        showToast(withNote(t('watch.fix.saved', { revision: updated.revision }), editedNote(t, gallery)), 'success');
+        void refresh(ref);
       },
       {
         onError: (reason) => {
           const theirs = buildToReconcile(reason);
           if (theirs) {
             setConflict(theirs);
+            void refresh(ref);
             return true;
           }
           setConflict(null);
@@ -96,6 +116,10 @@ export function useWatchFix(ref: WatchedBuildRef | null, onOpen: (build: WatchBu
     conflict,
     newer,
     saved,
+    /** What saving does to the gallery. */
+    autoPublish: expected,
+    optOut,
+    setOptOut,
     isGone,
     failure: error === null ? null : errorMessage(error, t('watch.loadFailed')),
     busy: busy !== null,

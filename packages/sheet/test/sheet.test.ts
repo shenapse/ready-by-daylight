@@ -247,28 +247,28 @@ const SURVIVOR_SQUAD_JA_PAYLOAD: BuildSheetMetadataPayload = {
         item: 'ranger_med_kit',
         addons: ['gauze_roll', 'bandages'],
         offering: 'escape_cake',
-        playerLabel: '選手A',
+        playerLabel: 'プレイヤーA',
       },
       {
         perks: ['sprint_burst', 'adrenaline', 'off_the_record', 'bond'],
         item: 'commodious_toolbox',
         addons: ['wire_spool', 'socket_swivels'],
         offering: 'bloody_party_streamers',
-        playerLabel: '選手B',
+        playerLabel: 'プレイヤーB',
       },
       {
         perks: ['lithe', 'windows_of_opportunity', 'botany_knowledge', 'kindred'],
         item: 'sport_flashlight',
         addons: ['battery', 'tir_optic'],
         offering: 'sacrificial_ward',
-        playerLabel: '選手C',
+        playerLabel: 'プレイヤーC',
       },
       {
         perks: ['balanced_landing', 'decisive_strike', 'iron_will', 'hope'],
         item: 'emergency_med_kit',
         addons: ['surgical_suture', 'self_adherent_wrap'],
         offering: null,
-        playerLabel: '選手D',
+        playerLabel: 'プレイヤーD',
       },
     ],
   },
@@ -575,7 +575,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   it('shows a portrait for the Killer only, and the nickname of every player', () => {
     for (const [payload, portraits, nicknames] of [
       [SOLO_KILLER_PAYLOAD, ['the_trapper'], ['Kuro']],
-      [SURVIVOR_SQUAD_JA_PAYLOAD, [undefined, undefined, undefined, undefined], ['選手A', '選手B', '選手C', '選手D']],
+      [SURVIVOR_SQUAD_JA_PAYLOAD, [undefined, undefined, undefined, undefined], ['プレイヤーA', 'プレイヤーB', 'プレイヤーC', 'プレイヤーD']],
     ] as const) {
       const ctx = new MockCanvas2DContext();
       const layout = renderBuildSheetToContext(ctx, payload);
@@ -828,7 +828,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   it('hides the nicknames and the import hint independently, but never the service name', () => {
     for (const payload of [SOLO_KILLER_PAYLOAD, SURVIVOR_SQUAD_JA_PAYLOAD]) {
       const all = drawnTexts(payload);
-      const nicknames = all.filter((text) => /^(Kuro|選手.)$/.test(text));
+      const nicknames = all.filter((text) => /^(Kuro|プレイヤー.)$/.test(text));
       const hints = all.filter((text) => /Drop this PNG|このPNG/.test(text));
       expect(nicknames).toHaveLength(payload === SOLO_KILLER_PAYLOAD ? 1 : 4);
       expect(hints).toHaveLength(1);
@@ -842,7 +842,7 @@ describe('Build sheet layout and Canvas 2D renderer', () => {
   it('applies the nickname size to the Killer and the Survivors', () => {
     for (const [payload, nickname] of [
       [SOLO_KILLER_PAYLOAD, 'Kuro'],
-      [SURVIVOR_SQUAD_JA_PAYLOAD, '選手A'],
+      [SURVIVOR_SQUAD_JA_PAYLOAD, 'プレイヤーA'],
     ] as const) {
       const ctx = new MockCanvas2DContext();
       renderBuildSheetToContext(ctx, payload, { display: { nicknameFontSize: 20 } });

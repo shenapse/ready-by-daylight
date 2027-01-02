@@ -312,10 +312,10 @@ describe('the watch API client', () => {
 
   it('sends the revision that an edit is based on', async () => {
     const fetch = answer(200, { build: { id: 'b' } });
-    expect(await updateWatchBuild('l/1', 'b', { title: 'T', expectedRevision: 3 })).toEqual({ id: 'b' });
+    expect((await updateWatchBuild('l/1', 'b', { title: 'T', expectedRevision: 3, publish: true })).build).toEqual({ id: 'b' });
     const [url, init] = fetch.mock.calls[0]!;
     expect([url, init!.method]).toEqual(['/api/watch/lists/l%2F1/builds/b', 'PATCH']);
-    expect(JSON.parse(init!.body as string)).toEqual({ title: 'T', expectedRevision: 3 });
+    expect(JSON.parse(init!.body as string)).toEqual({ title: 'T', expectedRevision: 3, publish: true });
 
     await deleteWatchBuild('l', 'b', 4);
     expect(fetch.mock.calls[1]![0]).toBe('/api/watch/lists/l/builds/b?expectedRevision=4');
@@ -324,7 +324,7 @@ describe('the watch API client', () => {
   it('hands over the other version of a conflict', async () => {
     const theirs = { id: 'b', revision: 5 } as WatchBuild;
     answer(409, { error: 'build_changed', message: 'Changed', build: theirs });
-    const error = await updateWatchBuild('l', 'b', { expectedRevision: 3 }).catch((reason: unknown) => reason);
+    const error = await updateWatchBuild('l', 'b', { expectedRevision: 3, publish: true }).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(ApiClientError);
     expect(buildToReconcile(error)).toEqual(theirs);
     expect(buildToReconcile(new Error('offline'))).toBeNull();

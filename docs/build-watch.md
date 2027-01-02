@@ -19,7 +19,7 @@ Whenever a balancing ruleset or temporary event is updated (including temporary 
 
 ## Scope Boundaries (Deliberate Non-Goals)
 
-- **Private watchlists, shareable galleries:** Only explicitly published snapshots are public. Discovery stays with the publisher. No global directory, cross-gallery search, likes, comments or follows.
+- **Private watchlists, shareable galleries:** Only explicitly published snapshots are public, or those of a gallery whose manager turned on [auto-publish](#auto-publish). Discovery stays with the publisher. No global directory, cross-gallery search, likes, comments or follows.
 - **Notification channels limited to Discord Webhook & generic HTTPS Webhook:**
   - Discord Bot DM requires sharing a server with the bot, adding operational burden.
   - Email conflicts with `rbd`'s policy of never storing email addresses.
@@ -56,7 +56,7 @@ Teams come to Build Watch to manage and fix builds, so the builds dominate the p
 - A build without a title and a player without a nickname get neither a stand-in nor an empty line. Screen readers still hear one. A tooltip names what is in a slot, not the slot, whose place shows that already.
 - Each build's icons are one stop for the Tab key, and arrow keys move between its icons.
 - The title and the Survivors' nicknames can be edited on the card, all at once: one revision, one entry in the history. No rule is about them, so the check result stays. If somebody else saved first, only what the person typed goes onto the newer build, after they have seen it. Synced builds are left out, because the next sync would overwrite the names.
-- A card whose published copy differs from the build says so. The gallery itself never changes before the next publication.
+- A card whose published copy differs from the build says so. The gallery itself never changes before the next publication, except by [auto-publish](#auto-publish).
 - The Gallery tab shows the copy that the current choice would publish. While it differs from the current build, both results stay visible: a fixed build must not hide a violation that visitors see. Cards stand where the current build belongs, and never move or vanish because somebody ticked them.
 
 Long lists render the first screens at once and the rest right after, without a button, so that the browser's own search still finds every build.
@@ -87,9 +87,9 @@ Visitors look for a Killer first. Every Killer therefore has a heading, larger t
 - `restrictSettings` in `apps/api/src/gallery.ts` decides this for every answer, so that galleries published earlier follow at once. The keys stay in the answers as `null`. A preview or publication with something that is not allowed is refused with `400 gallery_field_not_allowed`. A logo is refused before that, for everybody, as a malformed request (`400 invalid_request`). The form hides what is not available.
 - Do not delete stored content in bulk because of these rules. It stays until the next publication, and only the names of the fields (`withheld`) reach the managers, for the notices in the Gallery tab and in the preview. Both say that the next publication deletes the earlier content. Never send the content itself.
 - Publish an allowlisted snapshot of the reviewed revision. Never expose private notes, sync identifiers, source URLs, actors, members or history. Remove hidden fields before creating any public payload, including embedded PNG metadata.
-- Editing or syncing a build leaves the published snapshot unchanged. Show pending changes and let a manager compare and publish. Only what visitors would see counts as one: not a nickname while player names are off. Deleting the source build withdraws its sheet at once, including on sync replacement (the default mode, also with an empty list).
+- Editing or syncing a build leaves the published snapshot unchanged, unless [auto-publish](#auto-publish) is on. Show pending changes and let a manager compare and publish. Only what visitors would see counts as one: not a nickname while player names are off. Deleting the source build withdraws its sheet at once, including on sync replacement (the default mode, also with an empty list).
 - Never let sheets end unnoticed. Count them in the transaction that deletes the builds, and only in a gallery that is published. Sync and delete answers carry the number (`changes.endedSheets`, `endedSheets`), every webhook gets `gallery_sheets_removed` whatever the notification mode, and the Gallery tab shows the total since the last publication. Public answers never mention it.
-- What a manager reviewed is what gets published. A preview belongs to the gallery revision it was opened for: any publication or withdrawal by somebody else drops it and asks for another review. A manager's own withdrawal keeps their unpublished draft.
+- What a manager reviewed is what gets published. A preview belongs to the gallery revision it was opened for: any publication or withdrawal by somebody else, and any write by auto-publish, drops it and asks for another review. A manager's own withdrawal keeps their unpublished draft.
 - Deleting the watchlist or its owner's account ends the public URL and every embed for good. Say so before the deletion.
 - Revalidate published snapshots independently of drafts and signal regressions even if a newer draft passes. Show the checked ruleset version. Never show an obsolete pass during revalidation. Suspend public access when the target is unavailable.
 - Publishers can show violations inline, collapse them by default within their Killer and side with the number in view, or hide affected sheets until they pass. Hidden sheets must also be absent from public responses and embeds.
@@ -97,6 +97,42 @@ Visitors look for a Killer first. Every Killer therefore has a heading, larger t
 - Keep public pages read-only, unindexed and reportable. Only the public embed should permit framing by third-party sites.
 - Viewing a gallery writes nothing to D1 and has no per-IP counter in the Worker, like every public read: tournament venues share addresses, and floods are the edge's business. See [`architecture.md`](./architecture.md).
 - An embed's language comes from `?lang=` in the copied code, and its visitors can switch it there. Neither touches their settings on the site.
+
+### Auto-publish
+
+The one exception to the review before every publication. A manager turns it on per gallery, off by default (`PATCH /api/watch/lists/:id/gallery/auto-publish`, `{ enabled }`).
+
+**What it publishes**
+
+- Builds that a manager or a Sync API token adds, and their edits of builds that are **already published**. An edit publishes the whole build as it is now, with earlier changes that were not published. An edit never publishes a build that is not in the gallery.
+- Nobody else triggers it: not an organization's `editor`, not an invited editor, and not a manager who lacks the account requirements. They could not publish by hand either.
+- Turning it on publishes nothing that is there already. The dialog says so, with the numbers, and names the published display settings, above all whether player names are shown.
+- Builds with violations are published too. `violationDisplay` decides what visitors see of them.
+- New sheets go to the end, without a description. Updated ones keep their address, position, description and first date. Settings, `ended_sheets` and withheld content stay as they are: only a person's publication reviews those.
+- A change that visitors cannot see (a note, a source URL, or a nickname while names are off) brings the copy up to date without a new gallery revision or date.
+
+**How it writes**
+
+- `writeBuilds` adds its statements (`apps/api/src/auto-publish.ts`) to the transaction that saves the builds, and never calls `publishGallery`. A rollback, such as for too many builds, takes the sheets along. An edit that lost to another one publishes nothing.
+- It never makes a save fail. The answer says what happened (`gallery`, in the Sync API `changes.gallery`), with a reason if something stayed out.
+- Every save can opt out with `publish: false`. The pages announce a publication before the save. They send `publish: true` only where they did, so that a page loaded before the switch was turned on publishes nothing unannounced. Editing names on a card only has the announcement, no checkbox.
+
+**When it pauses**
+
+A pause is derived from the current state and never stored, so that auto-publish goes on by itself once the cause is gone. In this order: `hidden`, `withdrawn`, `target_unavailable`, `representative` (the organization's check lapsed), `enabler_lost`. The last one means that whoever turned it on is no longer an active owner or admin of the organization, like the creator of an API token. Another manager takes over by turning it on again.
+
+- On takes a public gallery, the account requirements and a current representative check. Off takes the manager's role and a gallery, whatever its state, like a withdrawal.
+- Publishing a withdrawn gallery again resumes auto-publish. The preview says so.
+
+**Two counters**
+
+`revision` counts every change that visitors can see. `epoch` counts only what people decide: publications, withdrawals and moderation. The Gallery tab keeps both with a draft:
+
+- Same epoch, newer revision: only auto-publish wrote. The draft takes over the new sheets and keeps what the person changed, with a notice.
+- Another epoch: somebody else decided. The draft waits for the person, as ever.
+- An open preview closes in both cases, and the notice names the cause.
+
+Audit entries: `watchlist.gallery.auto_publish_setting` for the switch, `watchlist.gallery.auto_publish` for each write that visitors can see.
 
 ### Shared views and embeds
 

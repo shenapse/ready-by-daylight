@@ -38,13 +38,27 @@ import {
   parseGalleryEmbedSearch,
   parseGallerySearch,
   pendingChanges,
+  galleryMove,
+  galleryVersion,
   rebaseAfterWithdrawal,
+  rebaseOnAutoPublish,
   shownCopy,
   takeGroups,
   viewSummary,
   withLocks,
 } from '../src/lib/gallery.js';
-import type { GallerySettings, PublicGallery, PublicGallerySheet, WatchBuild, WatchGallery, WatchWebhook } from '../src/lib/types.js';
+import {
+  addedNote,
+  autoPublishFor,
+  autoPublishForNew,
+  autoPublishInto,
+  autoPublishTerms,
+  editedNote,
+  hasPendingChange,
+  mayPublish,
+  withNote,
+} from '../src/lib/autoPublish.js';
+import type { AutoPublishPause, GallerySettings, PublicGallery, PublicGallerySheet, WatchBuild, WatchGallery, WatchWebhook } from '../src/lib/types.js';
 import { rulesOfVersion, type WatchRules } from '../src/lib/useWatchRules.js';
 
 const { useApp } = vi.hoisted(() => ({ useApp: vi.fn() }));
@@ -250,6 +264,9 @@ const watched = (id: string, build: BuildLoadout, revision = 1, title = id) => (
 const published = (entries: Array<[id: string, build: BuildLoadout, revision: number]>, isPublished = true) =>
   ({
     revision: 3,
+    epoch: 1,
+    autoPublish: { enabled: false, status: 'off', pauseReason: null },
+    canAutoPublish: true,
     isPublished,
     settings,
     sheets: entries.map(([buildId, build, revision]) => ({ buildId, title: buildId, description: 'Text', build, revision })),
@@ -396,13 +413,174 @@ describe('preparing a gallery', () => {
   });
 
   it('keeps the draft over one\'s own withdrawal, but not over a change by somebody else', () => {
-    const base = { revision: 3, draft: initialDraft({ gallery: null }) };
-    expect(rebaseAfterWithdrawal(base, 3, 4)).toEqual({ ...base, revision: 4 });
+    const at = (epoch: number, revision: number) => ({ epoch, revision });
+    const base = { ...at(1, 3), draft: initialDraft({ gallery: null }) };
+    expect(rebaseAfterWithdrawal(base, at(1, 3), at(2, 4))).toEqual({ ...base, ...at(2, 4) });
     // Somebody published in between, or before without the person having looked at it.
-    expect(rebaseAfterWithdrawal(base, 3, 5)).toBe(base);
-    expect(rebaseAfterWithdrawal(base, 4, 5)).toBe(base);
+    expect(rebaseAfterWithdrawal(base, at(1, 3), at(3, 5))).toBe(base);
+    expect(rebaseAfterWithdrawal(base, at(2, 4), at(3, 5))).toBe(base);
     // It was withdrawn already.
-    expect(rebaseAfterWithdrawal(base, 3, 3)).toBe(base);
+    expect(rebaseAfterWithdrawal(base, at(1, 3), at(1, 3))).toBe(base);
+    // Auto-publish wrote in between, which is still to be merged.
+    const behind = rebaseAfterWithdrawal(base, at(1, 3), at(2, 5));
+    expect(galleryMove(behind, at(2, 5))).toBe('auto');
+  });
+
+  it('tells auto-publish from what people decide', () => {
+    const seen = galleryVersion(published([]));
+    expect(galleryMove(seen, { epoch: 1, revision: 3 })).toBe('none');
+    expect(galleryMove(seen, { epoch: 1, revision: 4 })).toBe('auto');
+    expect(galleryMove(seen, { epoch: 2, revision: 4 })).toBe('decision');
+    // Moderation raises the epoch alone.
+    expect(galleryMove(seen, { epoch: 2, revision: 3 })).toBe('decision');
+    // The first publication starts at epoch 0, and is a decision too.
+    expect(galleryMove(galleryVersion(null), { epoch: 0, revision: 1 })).toBe('decision');
+  });
+
+  describe('a draft that auto-publish overtakes', () => {
+    const before = {
+      gallery: published([['a', nurse(), 1], ['b', nurse(), 1], ['c', nurse(), 1]]),
+      builds: [watched('a', nurse()), watched('b', nurse(), 2, 'B2'), watched('c', nurse()), watched('d', nurse()), watched('e', nurse())],
+    };
+    const base = { ...galleryVersion(before.gallery), draft: initialDraft(before) };
+    /** "b" was updated, "d", "e" and "f" were added. */
+    const after = {
+      gallery: {
+        ...published([['a', nurse(), 1], ['b', nurse(), 2], ['c', nurse(), 1], ['d', nurse(), 1], ['e', nurse(), 1], ['f', nurse(), 1]]),
+        revision: 5,
+      },
+      builds: [...before.builds, watched('f', nurse())],
+    };
+    after.gallery.sheets[1]!.title = 'B2';
+    const text = { description: 'Text', update: false };
+
+    it('without changes is the gallery as it is now', () => {
+      const merged = rebaseOnAutoPublish(base, base.draft, after);
+      expect(JSON.stringify(merged.draft)).toBe(JSON.stringify(initialDraft(after)));
+      expect(merged.base).toEqual({ epoch: 1, revision: 5, draft: initialDraft(after) });
+    });
+
+    it('keeps settings, choices and descriptions, and takes the new sheets', () => {
+      const { a: _, ...others } = base.draft.sheets;
+      const draft = {
+        settings: { ...settings, showDates: true },
+        sheets: { ...others, b: { description: 'Text', update: true }, c: { description: 'Mine', update: false }, d: { description: 'My own', update: false } },
+      };
+      const merged = rebaseOnAutoPublish(base, draft, after);
+      expect(merged.draft.settings).toEqual(draft.settings);
+      expect(merged.draft.sheets).toEqual({
+        // "a" stays out. "b" has nothing left to update.
+        b: text,
+        c: { description: 'Mine', update: false },
+        d: { description: 'My own', update: false },
+        e: text,
+        f: text,
+      });
+      expect(merged.base.draft).toEqual(initialDraft(after));
+    });
+
+    it('still updates builds that are changed, and forgets deleted ones', () => {
+      const draft = { settings, sheets: { ...base.draft.sheets, b: { description: 'Text', update: true }, d: { description: '', update: false } } };
+      const gallery = { ...published([['a', nurse(), 1], ['b', nurse(), 1]]), revision: 4 };
+      const builds = before.builds.filter(({ id }) => id !== 'c' && id !== 'd');
+      expect(rebaseOnAutoPublish(base, draft, { gallery, builds }).draft.sheets).toEqual({ a: text, b: { description: 'Text', update: true } });
+    });
+  });
+
+  describe('auto-publish', () => {
+    const t = (key: string, params: Record<string, string | number> = {}) => [key, ...Object.values(params)].join('|');
+    const withState = (status: 'active' | 'paused' | 'off', pauseReason: AutoPublishPause | null = null, canAutoPublish = true) => ({
+      builds: [watched('a', nurse(), 2, 'A2'), watched('b', nurse())],
+      gallery: { ...published([['a', nurse(), 1]]), autoPublish: { enabled: status !== 'off', status, pauseReason }, canAutoPublish },
+    });
+
+    it('expects an update only of what is published, by those who may', () => {
+      expect(autoPublishFor(withState('active'), 'a')).toBe('will_update');
+      expect(autoPublishFor(withState('active'), 'b')).toBe('none');
+      expect(autoPublishFor(withState('paused', 'representative'), 'a')).toBe('paused:representative');
+      expect(autoPublishFor(withState('off'), 'a')).toBe('none');
+      expect(autoPublishFor(withState('active', null, false), 'a')).toBe('none');
+      expect(autoPublishFor({ gallery: null }, 'a')).toBe('none');
+      expect(autoPublishForNew(withState('active'))).toBe('will_update');
+      expect(autoPublishForNew(withState('active', null, false))).toBe('none');
+      const list = { gallery: { autoPublish: 'active' as const, pauseReason: null, showPlayerNames: false, canAutoPublish: false } };
+      expect(autoPublishInto(list)).toBe('none');
+      expect(autoPublishInto({ gallery: { ...list.gallery, canAutoPublish: true } })).toBe('will_update');
+      expect([autoPublishInto(null), autoPublishInto({ gallery: null })]).toEqual(['none', 'none']);
+      expect(hasPendingChange(withState('active'), 'a')).toBe(true);
+      expect(hasPendingChange(withState('active'), 'b')).toBe(false);
+    });
+
+    it('asks the server to publish only what was announced', () => {
+      expect(mayPublish('will_update', false)).toBe(true);
+      expect(mayPublish('will_update', true)).toBe(false);
+      expect(mayPublish('none', false)).toBe(false);
+      // The answer then names the reason of the pause.
+      expect(mayPublish('paused:hidden', false)).toBe(true);
+    });
+
+    it('says what became of a save', () => {
+      expect(addedNote(t, { added: 2, skipped: 0 })).toBe('watch.auto.added.published|2');
+      expect(addedNote(t, { added: 0, skipped: 1, reason: 'off' })).toBeNull();
+      expect(addedNote(t, { added: 0, skipped: 1, reason: 'opted_out' })).toBe('watch.auto.added.opted_out');
+      expect(addedNote(t, { added: 0, skipped: 1, reason: 'hidden' })).toBe('watch.auto.added.paused|watch.auto.pause.hidden');
+      expect(editedNote(t, { outcome: 'updated' })).toBe('watch.auto.edited.published');
+      for (const outcome of ['none', 'unchanged'] as const) expect(editedNote(t, { outcome })).toBeNull();
+      expect(editedNote(t, { outcome: 'skipped', reason: 'off' })).toBe('watch.names.savedPublished');
+      expect(editedNote(t, { outcome: 'skipped', reason: 'guest' })).toBe('watch.auto.edited.guest');
+      expect(editedNote(t, { outcome: 'skipped', reason: 'withdrawn' })).toBe('watch.auto.edited.paused|watch.auto.pause.withdrawn');
+    });
+
+    it('keeps the note apart from what it follows', () => {
+      expect(withNote('Saved.', 'Gallery.')).toBe('Saved. Gallery.');
+      expect(withNote('保存しました。', '反映しました。')).toBe('保存しました。 反映しました。');
+      expect(withNote('Updated · rev 2', 'Gallery.')).toBe('Updated · rev 2 · Gallery.');
+      expect(withNote('Updated · rev 2', null)).toBe('Updated · rev 2');
+    });
+
+    it('has a text in every language for whatever it says', () => {
+      const reasons = ['hidden', 'withdrawn', 'target_unavailable', 'representative', 'enabler_lost', 'off', 'guest', 'opted_out'] as const;
+      for (const locale of ['en', 'ja']) {
+        const used: string[] = [];
+        const say = (key: string, params?: Record<string, string | number>) => {
+          used.push(key);
+          return formatMessage(locale, key, params);
+        };
+        for (const reason of reasons) {
+          addedNote(say, { added: 0, skipped: 1, reason });
+          editedNote(say, { outcome: 'skipped', reason });
+        }
+        for (const names of [true, false]) autoPublishTerms(say, withState('off'), { ...settings, showPlayerNames: names });
+        expect(used.length).toBeGreaterThan(25);
+        for (const key of used) expect(formatMessage(locale, key), key).not.toBe(key);
+      }
+    });
+
+    it('names the display settings and what stays as it is before it is turned on', () => {
+      const terms = (details: Parameters<typeof autoPublishTerms>[1], showPlayerNames = false) =>
+        autoPublishTerms(t, details, { showPlayerNames, violationDisplay: 'hide' });
+      expect(terms(withState('off'))).toContain('watch.auto.terms.namesOff');
+      expect(terms(withState('off'), true)).toContain('watch.auto.terms.namesOn');
+      expect(terms(withState('off'))).toContain('watch.auto.terms.violations|watch.gallery.violations.hide');
+    });
+
+    it('counts only what there is before it is turned on', () => {
+      const state = withState('off');
+      const [changed, unpublished] = state.builds;
+      const settled = watched('a', nurse());
+      const last = (builds: WatchBuild[], locale: string) =>
+        autoPublishTerms((key, params) => formatMessage(locale, key, params), { ...state, builds }, { showPlayerNames: false, violationDisplay: 'hide' }).at(-1);
+      const cases = [
+        { builds: [changed, unpublished], en: '1 unpublished build(s), 1 build(s) with unpublished changes.', ja: '未公開のビルド 1 件、未反映の変更があるビルド 1 件。' },
+        { builds: [settled, unpublished], en: '1 unpublished build(s).', ja: '未公開のビルド 1 件。' },
+        { builds: [changed], en: '1 build(s) with unpublished changes.', ja: '未反映の変更があるビルド 1 件。' },
+      ];
+      for (const { builds, en, ja } of cases) {
+        expect(last(builds, 'en')).toBe(`What is there now stays as it is: ${en}`);
+        expect(last(builds, 'ja')).toBe(`今あるものはそのままです：${ja}`);
+      }
+      for (const locale of ['en', 'ja']) expect(last([settled], locale)).toBe(formatMessage(locale, 'watch.auto.terms.optOut'));
+    });
   });
 
   it('says before a deletion what the public and the webhooks notice', () => {

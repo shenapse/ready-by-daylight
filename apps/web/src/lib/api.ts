@@ -26,7 +26,9 @@ import type {
   EphemeralModerationStatus,
   HumanStatusResponse,
   MyEphemeralEventsResponse,
+  GalleryAddResult,
   GalleryContent,
+  GalleryEditResult,
   GalleryModerationStatus,
   GitHubAccess,
   GitHubLink,
@@ -1223,16 +1225,19 @@ export const deleteWatchlist = (listId: string): Promise<{ ok: true }> => send(w
 /** Checks every build again now. This also happens by itself after every update of the target. */
 export const evaluateWatchlist = (listId: string): Promise<WatchlistDetails> => send(`${watchBase(listId)}/evaluate`, 'POST');
 
-/** All of them or none. */
-export const addWatchBuilds = async (listId: string, builds: WatchBuildInput[]): Promise<WatchBuild[]> =>
-  (await send<{ builds: WatchBuild[] }>(`${watchBase(listId)}/builds`, 'POST', { builds })).builds;
+/** All of them or none. With `publish`, also to the gallery if that publishes by itself. */
+export const addWatchBuilds = (
+  listId: string,
+  builds: WatchBuildInput[],
+  publish: boolean,
+): Promise<{ builds: WatchBuild[]; gallery: GalleryAddResult }> => send(`${watchBase(listId)}/builds`, 'POST', { builds, publish });
 
 /** Refused with `409 build_changed` when `expectedRevision` is no longer the current one. */
-export const updateWatchBuild = async (
+export const updateWatchBuild = (
   listId: string,
   buildId: string,
-  payload: Partial<WatchBuildInput> & { expectedRevision: number },
-): Promise<WatchBuild> => (await send<{ build: WatchBuild }>(watchBuildBase(listId, buildId), 'PATCH', payload)).build;
+  payload: Partial<WatchBuildInput> & { expectedRevision: number; publish: boolean },
+): Promise<{ build: WatchBuild; gallery: GalleryEditResult }> => send(watchBuildBase(listId, buildId), 'PATCH', payload);
 
 export const deleteWatchBuild = (listId: string, buildId: string, expectedRevision: number): Promise<{ ok: true }> =>
   send(`${watchBuildBase(listId, buildId)}?expectedRevision=${expectedRevision}`, 'DELETE');
@@ -1315,3 +1320,7 @@ export const publishWatchGallery = (
 ): Promise<WatchlistDetails> => send(`${watchBase(listId)}/gallery`, 'PUT', content);
 
 export const withdrawWatchGallery = (listId: string): Promise<WatchlistDetails> => send(`${watchBase(listId)}/gallery`, 'DELETE');
+
+/** Off always works. On needs a public gallery, and takes over from a manager who can no longer publish. */
+export const setGalleryAutoPublish = (listId: string, enabled: boolean): Promise<WatchlistDetails> =>
+  send(`${watchBase(listId)}/gallery/auto-publish`, 'PATCH', { enabled });

@@ -105,6 +105,7 @@ export const LOCALIZED_ERRORS: ReadonlySet<string> = new Set([
   'gallery_changed',
   'gallery_unsupported',
   'gallery_hidden',
+  'gallery_not_published',
   'gallery_field_not_allowed',
   'evaluation_conflict',
   'internal_error',

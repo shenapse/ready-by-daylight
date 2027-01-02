@@ -4,6 +4,7 @@ import type { BuildLoadout } from '@rbd/core';
 import { Users } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { addWatchBuilds, createWatchlist, listWatchlists } from '../../lib/api';
+import { addedNote, autoPublishInto, mayPublish, pauseOf, pauseReason } from '../../lib/autoPublish';
 import { useApp } from '../../lib/context';
 import { useErrorMessage } from '../../lib/eligibility';
 import type { BalancingSelection, WatchlistListResponse, WatchlistSummary } from '../../lib/types';
@@ -25,6 +26,7 @@ import {
 import { Dialog } from '../Dialog';
 import { LoginPrompt } from '../LoginPrompt';
 import { Badge, Button, inputClass, Loading, Notice } from '../ui';
+import { AutoPublishOptOut } from './AutoPublish';
 import { WatchOwnerSelect } from './WatchCreateDialog';
 import { TargetName, WatchEligibilityNotice } from './WatchStatus';
 
@@ -44,6 +46,8 @@ export interface SavedToWatchlist {
   name: string;
   /** Nothing is told yet: a new watchlist has no webhook. */
   isSilent: boolean;
+  /** What became of the build in the list's gallery. Null where that is no question. */
+  galleryNote: string | null;
 }
 
 const NEW_LIST = 'new';
@@ -71,6 +75,7 @@ export function WatchSaveDialog({
   const [chosen, setChosen] = useState<string | null>(null);
   const [newName, setNewName] = useState<string | null>(null);
   const [owner, setOwner] = useState('');
+  const [optOut, setOptOut] = useState(false);
   /** Created by an attempt whose build could not be added: the next attempt must not create another. */
   const created = useRef<{ id: string; name: string } | null>(null);
 
@@ -106,6 +111,10 @@ export function WatchSaveDialog({
       : list && unmetForWatch(auth, 'edit', list.org?.slug);
   const isReady = unmet === null && (choice === NEW_LIST ? canCreate && listName.trim() !== '' : list !== null && !isFull(list));
 
+  const autoPublish = autoPublishInto(list);
+  const pause = pauseOf(autoPublish);
+  const willPublish = autoPublish === 'will_update';
+
   const save = () =>
     void run('save', async () => {
       let destination = list && { id: list.id, name: list.name };
@@ -115,9 +124,13 @@ export function WatchSaveDialog({
         ).watchlist;
         destination = created.current;
       }
-      await addWatchBuilds(destination.id, [{ title: cleanTitle(title) || cleanTitle(suggestedTitle), build: canonicalBuild(build) }]);
+      const { gallery } = await addWatchBuilds(
+        destination.id,
+        [{ title: cleanTitle(title) || cleanTitle(suggestedTitle), build: canonicalBuild(build) }],
+        mayPublish(autoPublish, optOut),
+      );
       saveLastWatchlist(destination.id);
-      onSaved({ listId: destination.id, name: destination.name, isSilent: list === null });
+      onSaved({ listId: destination.id, name: destination.name, isSilent: list === null, galleryNote: addedNote(t, gallery) });
     });
 
   const row = (id: string, disabled: boolean, content: React.ReactNode, below?: React.ReactNode) => (
@@ -141,6 +154,7 @@ export function WatchSaveDialog({
       <>
         <span className="flex flex-wrap items-center justify-between gap-2">
           <span className="wrap-anywhere font-bold text-slate-100">{item.name}</span>
+          {autoPublishInto(item) === 'will_update' && <Badge tone="warning">{t('watch.auto.badge')}</Badge>}
           {item.org ? (
             <Badge>{item.org.name}</Badge>
           ) : (
@@ -170,7 +184,7 @@ export function WatchSaveDialog({
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button tone="primary" busy={busy !== null} disabled={!data || !isReady} onClick={save}>
-            {t('watch.save.confirm')}
+            {t(willPublish && !optOut ? 'watch.auto.save.confirm' : 'watch.save.confirm')}
           </Button>
         </>
       }
@@ -218,6 +232,18 @@ export function WatchSaveDialog({
       {list && others.includes(list) && currentName && (
         <Notice tone="warning">{t('watch.save.mismatch', { target: targetName(t, list.target, gameLocale), current: currentName })}</Notice>
       )}
+      {willPublish && (
+        <>
+          {!optOut && (
+            <Notice tone="warning">
+              {t('watch.auto.save.willPublish')}
+              {list!.gallery!.showPlayerNames && t('watch.auto.withNames')}
+            </Notice>
+          )}
+          <AutoPublishOptOut label={t('watch.auto.optOut')} checked={optOut} disabled={busy !== null} onChange={setOptOut} />
+        </>
+      )}
+      {pause && <p className="text-xs text-slate-400">{t('watch.auto.add.paused', { reason: pauseReason(t, pause) })}</p>}
       {unmet && <WatchEligibilityNotice eligibility={unmet} />}
     </Dialog>
   );

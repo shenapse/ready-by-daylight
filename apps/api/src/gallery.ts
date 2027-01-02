@@ -1,10 +1,11 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { type BuildLoadout, isPublisherName, type KillerBuildSlot, PUBLISHER_NAME_MAX, type SurvivorBuildSlot } from '@rbd/core';
 import { z } from 'zod';
+import { autoPublishJson, findGalleryWithEnabler } from './auto-publish.js';
 import { randomToken } from './crypto.js';
 import { auditStatement } from './db.js';
 import { ApiError, notFound } from './http.js';
-import type { ServiceContext, UserRow, WatchGalleryRow, WatchGallerySheetRow, WatchlistRow } from './types.js';
+import type { OrgRow, ServiceContext, UserRow, WatchGalleryRow, WatchGallerySheetRow, WatchlistRow } from './types.js';
 import {
   type AvailableTarget,
   checkBuild,
@@ -22,8 +23,8 @@ import {
 /**
  * Build Gallery: the part of a watchlist that anyone with the link can see.
  *
- * A gallery holds copies of builds. Only `publishGallery` makes or changes them, so an edit or a sync
- * never publishes anything. `evaluateWatchlist` checks the copies whenever the rules change, on their
+ * A gallery holds copies of builds. `publishGallery` makes and changes them, so an edit or a sync
+ * publishes nothing, unless a manager turned on auto-publish (`auto-publish.ts`). `evaluateWatchlist` checks the copies whenever the rules change, on their
  * own. `publicGallery` is the only way out to visitors: it names every field it lets through.
  */
 
@@ -207,8 +208,12 @@ export const findGalleryWatchlist = (db: D1Database, publicId: string): Promise<
     .first<WatchlistRow>();
 
 /** For the people of the watchlist: what visitors may see of it, whatever else is still stored. */
-export async function galleryJson(db: D1Database, list: Pick<WatchlistRow, 'id' | 'org_id'>) {
-  const row = await findGallery(db, list.id);
+export async function galleryJson(
+  db: D1Database,
+  list: Pick<WatchlistRow, 'id' | 'org_id'>,
+  context: { org: OrgRow | null; isTargetAvailable: boolean; canAutoPublish: boolean; now: number },
+) {
+  const row = await findGalleryWithEnabler(db, list.id);
   if (!row) return null;
   const [sheets, publisher] = await Promise.all([listSheets(db, list.id), findPublisher(db, list)]);
   const stored = settingsOf(row);
@@ -217,6 +222,10 @@ export async function galleryJson(db: D1Database, list: Pick<WatchlistRow, 'id' 
     id: row.public_id,
     path: galleryPath(row.public_id),
     revision: row.revision,
+    epoch: row.epoch,
+    autoPublish: autoPublishJson(row, { ...context, isEnablerManager: row.is_enabler_manager === 1 }),
+    /** Whether what this person saves is published by it. */
+    canAutoPublish: context.canAutoPublish,
     isPublished: row.is_published === 1,
     /** Since the last publication, because their builds were deleted. */
     endedSheets: row.ended_sheets,
@@ -506,7 +515,7 @@ export async function publishGallery(
     existing
       ? db
           .prepare(
-            `UPDATE watch_galleries SET settings_json = ?3, write_id = ?2, revision = revision + 1, is_published = 1,
+            `UPDATE watch_galleries SET settings_json = ?3, write_id = ?2, revision = revision + 1, epoch = epoch + 1, is_published = 1,
                ended_sheets = 0,
                published_at = CASE is_published WHEN 1 THEN published_at ELSE ?4 END, updated_at = ?4
              WHERE watchlist_id = ?1 AND revision = ?5 AND moderation_status = 'active' RETURNING revision`,
@@ -601,7 +610,7 @@ export async function withdrawGallery(c: ServiceContext, watchlistId: string, us
   await db.batch([
     db
       .prepare(
-        `UPDATE watch_galleries SET is_published = 0, revision = revision + 1, write_id = ?2, updated_at = ?3
+        `UPDATE watch_galleries SET is_published = 0, revision = revision + 1, epoch = epoch + 1, write_id = ?2, updated_at = ?3
          WHERE watchlist_id = ?1 AND is_published = 1`,
       )
       .bind(watchlistId, writeId, now),
@@ -612,4 +621,44 @@ export async function withdrawGallery(c: ServiceContext, watchlistId: string, us
     ),
   ]);
   if (!(await findGallery(db, watchlistId))) throw notFound('Gallery');
+}
+
+/**
+ * Turns auto-publish on or off. Drafts do not depend on it, so neither the revision nor the epoch changes.
+ * Off always works. On needs a public gallery, and makes this manager the one it depends on.
+ */
+export async function setAutoPublish(
+  c: ServiceContext,
+  watchlistId: string,
+  enabled: boolean,
+  user: Pick<UserRow, 'id'>,
+): Promise<void> {
+  const db = c.env.DB;
+  const isPublic = "is_published = 1 AND moderation_status = 'active'";
+  const changes = enabled
+    ? `auto_publish = 1, auto_publish_enabled_by = ?2 WHERE watchlist_id = ?1 AND ${isPublic}`
+    : 'auto_publish = 0, auto_publish_enabled_by = NULL WHERE watchlist_id = ?1';
+  const isSet = enabled ? `auto_publish = 1 AND auto_publish_enabled_by = ?9 AND ${isPublic}` : 'auto_publish = 0';
+  const [written] = await db.batch([
+    db.prepare(`UPDATE watch_galleries SET ${changes} RETURNING watchlist_id`).bind(watchlistId, ...(enabled ? [user.id] : [])),
+    auditStatement(
+      db,
+      {
+        actorUserId: user.id,
+        action: 'watchlist.gallery.auto_publish_setting',
+        targetType: 'watchlist',
+        targetId: watchlistId,
+        metadata: { enabled },
+        now: c.var.deps.now(),
+      },
+      { sql: `SELECT 1 FROM watch_galleries WHERE watchlist_id = ?8 AND ${isSet}`, params: [watchlistId, ...(enabled ? [user.id] : [])] },
+    ),
+  ]);
+  if (written!.results.length > 0) return;
+  const gallery = await findGallery(db, watchlistId);
+  if (!gallery && !enabled) throw notFound('Gallery');
+  if (gallery?.moderation_status === 'hidden') {
+    throw new ApiError(403, 'gallery_hidden', 'A moderator has hidden this gallery');
+  }
+  throw new ApiError(409, 'gallery_not_published', 'Publish the gallery first; the first publication takes a preview');
 }

@@ -2,7 +2,22 @@ import type { D1Database, D1PreparedStatement, D1Result } from '@cloudflare/work
 import type { LocalizedText } from '@rbd/catalog';
 import { type BuildLoadout, type PublicRulesetProjection, validateBuild } from '@rbd/core';
 import { z } from 'zod';
-import { sha256Hex } from './crypto.js';
+import {
+  auditAutoPublish,
+  type AutoPublishIntent,
+  type AutoPublishPause,
+  autoPublishPause,
+  type AutoPublishResult,
+  type AutoPublishSkip,
+  findGalleryWithEnabler,
+  findOwnerOrg,
+  findSheets,
+  insertSheets,
+  type SheetUpdate,
+  touchGallery,
+  updateSheets,
+} from './auto-publish.js';
+import { randomToken, sha256Hex } from './crypto.js';
 import { effectiveVisibility, ephemeralEffectiveStatus, isUniqueViolation, rulesetEffectiveStatus } from './db.js';
 import { effectiveEphemeralVisibility, loadEphemeralCompiled, projectEphemeral } from './ephemeral.js';
 import { ApiError, notFound } from './http.js';
@@ -297,6 +312,8 @@ export interface BuildChangeResult {
   endedSheets: EndedSheet[];
   /** Updates and deletions left out because the build changed meanwhile. */
   conflicts: number;
+  /** What auto-publish did with the new and updated builds. */
+  gallery: AutoPublishResult;
 }
 
 export const chunks = <T>(items: T[]): T[][] =>
@@ -317,12 +334,16 @@ const sameLoadout = (a: string, b: string): boolean => a === b || loadoutJson(a)
  * live version first, and the result is what later versions are compared with: whoever saves a build
  * sees its violations at once, so only later changes are worth a notification. Changing only the title,
  * the note or the names of players keeps the previous result.
+ *
+ * If the gallery publishes by itself and `intent` allows it, the same transaction copies new builds and
+ * edits of published ones. Whatever speaks against that only leaves the gallery as it is.
  */
 export async function writeBuilds(
   c: ServiceContext,
   list: WatchlistRow,
   { creates = [], updates = [], deletes = [] }: BuildChanges,
   actor: BuildActor,
+  intent: AutoPublishIntent = 'guest',
 ): Promise<BuildChangeResult> {
   const db = c.env.DB;
   const now = c.var.deps.now();
@@ -358,6 +379,7 @@ export async function writeBuilds(
     updated.push({ id: row.id, expected: row.revision, revision: row.revision + 1, ...next, build, ...result });
   }
   const deleted = deletes.map((row) => ({ id: row.id, expected: row.revision }));
+  const plan = await planAutoPublish(c, list, { created, updated, isTargetAvailable: target?.available }, intent);
 
   const history = (action: 'created' | 'updated' | 'deleted', select: string) =>
     `INSERT INTO watchlist_build_history (id, watchlist_id, build_id, revision, action, title, build_json,
@@ -368,7 +390,14 @@ export async function writeBuilds(
        action === 'created' ? '' : `JOIN watchlist_builds b ON b.id = ${field('id')} AND b.watchlist_id = ?1 AND b.revision = ${field('expected')}`
      }`;
   const statements: D1PreparedStatement[] = [];
-  const rowsOf: Record<'created' | 'updated' | 'deleted' | 'ended', number[]> = { created: [], updated: [], deleted: [], ended: [] };
+  const rowsOf: Record<'created' | 'updated' | 'deleted' | 'ended' | 'sheetsAdded' | 'sheetsUpdated', number[]> = {
+    created: [],
+    updated: [],
+    deleted: [],
+    ended: [],
+    sheetsAdded: [],
+    sheetsUpdated: [],
+  };
   const ending = `FROM json_each(?2) j
      JOIN watchlist_builds b ON b.id = ${field('id')} AND b.watchlist_id = ?1 AND b.revision = ${field('expected')}
      JOIN watch_gallery_sheets p ON p.build_id = b.id
@@ -377,6 +406,12 @@ export async function writeBuilds(
     if (kind) rowsOf[kind].push(statements.length);
     statements.push(db.prepare(sql).bind(...params));
   };
+  const pushSheets = (statement: D1PreparedStatement, kind: 'sheetsAdded' | 'sheetsUpdated') => {
+    rowsOf[kind].push(statements.length);
+    statements.push(statement);
+  };
+  const galleryWriteId = crypto.randomUUID();
+  const publishes = plan.adds.length + plan.edits.length > 0;
 
   for (const chunk of chunks(deleted)) {
     const json = JSON.stringify(chunk);
@@ -401,6 +436,10 @@ export async function writeBuilds(
       [list.id, json],
       'deleted',
     );
+  }
+  if (publishes) {
+    statements.push(touchGallery(db, list.id, galleryWriteId, now, plan.edits, plan.adds.length > 0));
+    for (const chunk of chunks(plan.edits)) pushSheets(updateSheets(db, list.id, now, chunk), 'sheetsUpdated');
   }
   for (const chunk of chunks(updated)) {
     const json = JSON.stringify(chunk);
@@ -435,6 +474,16 @@ export async function writeBuilds(
       'created',
     );
     push(history('created', `${field('revision')}, 'created', ${field('title')}, ${field('build')}`), [list.id, json, actorId, actorLabel, now]);
+  }
+  if (publishes) {
+    for (const chunk of chunks(plan.adds)) pushSheets(insertSheets(db, list.id, now, chunk), 'sheetsAdded');
+    statements.push(
+      auditAutoPublish(db, list.id, galleryWriteId, now, actorId, {
+        added: plan.adds.length,
+        updated: plan.edits.filter(({ isVisible }) => isVisible).length,
+        ...(actorLabel !== null && { token: actorLabel }),
+      }),
+    );
   }
   if (updated.length > 0) {
     push(
@@ -496,9 +545,98 @@ export async function writeBuilds(
     deleted: collect('deleted').length,
     endedSheets: collect<EndedSheet>('ended'),
   };
+  const idsOf = (kind: 'sheetsAdded' | 'sheetsUpdated') => new Set(collect<{ id: string }>(kind).map(({ id }) => id));
   return {
     ...changed,
     conflicts: updated.length + deleted.length - changed.updated.length - changed.deleted,
+    gallery: await plan.outcome(changed, { added: idsOf('sheetsAdded'), updated: idsOf('sheetsUpdated') }),
+  };
+}
+
+type WrittenBuild = { id: string; title: string; build: string; checkedKey: string | null } & CheckResult;
+
+/** Decides which builds of a write go to the gallery, and afterwards says what became of them. */
+async function planAutoPublish(
+  c: ServiceContext,
+  list: WatchlistRow,
+  {
+    created,
+    updated,
+    isTargetAvailable,
+  }: {
+    created: WrittenBuild[];
+    updated: Array<WrittenBuild & { expected: number; revision: number; checkedAt: number | null }>;
+    /** If the builds needed the rules. */
+    isTargetAvailable: boolean | undefined;
+  },
+  intent: AutoPublishIntent,
+) {
+  const db = c.env.DB;
+  const now = c.var.deps.now();
+  const gallery = created.length + updated.length > 0 ? await findGalleryWithEnabler(db, list.id) : null;
+  const sheets = new Map(
+    gallery && updated.length > 0 ? (await findSheets(db, list.id, updated.map(({ id }) => id))).map((row) => [row.build_id, row]) : [],
+  );
+  const { showPlayerNames } = gallery ? (JSON.parse(gallery.settings_json) as { showPlayerNames: boolean }) : { showPlayerNames: false };
+  const edits = updated.flatMap((build) => {
+    const sheet = sheets.get(build.id);
+    // Nobody misses an update in a gallery that is closed and does not publish by itself.
+    if (!sheet || (gallery!.is_published !== 1 && gallery!.auto_publish !== 1)) return [];
+    const keepsCheck = sameLoadout(build.build, sheet.build_json);
+    const isVisible = build.title !== sheet.title || (showPlayerNames ? build.build !== sheet.build_json : !keepsCheck);
+    const { id, expected, revision, title, build: json, status, count, violations, hash, checkedKey, checkedAt } = build;
+    return [
+      {
+        ...({ id, expected, revision, title, build: json, before: sheet.snapshot_id, isVisible, keepsCheck } satisfies SheetUpdate),
+        ...{ status, count, violations, hash, checkedKey, checkedAt },
+      },
+    ];
+  });
+
+  const pauseOf = async (row: NonNullable<typeof gallery>, isAvailable: boolean): Promise<AutoPublishPause | null> =>
+    autoPublishPause(row, {
+      org: await findOwnerOrg(db, list),
+      isTargetAvailable: isAvailable,
+      isEnablerManager: row.is_enabler_manager === 1,
+      now,
+    });
+  let reason: AutoPublishSkip | null = null;
+  if (created.length + edits.length > 0) {
+    if (gallery?.auto_publish !== 1) reason = 'off';
+    else if (intent !== 'allowed') reason = intent;
+    else reason = await pauseOf(gallery, isTargetAvailable ?? (await findTarget(c, list)).available);
+  }
+  // A copy always has a result: one without it waits for the manager.
+  const isChecked = ({ status, checkedKey }: Pick<WrittenBuild, 'status' | 'checkedKey'>) => status !== 'unchecked' && checkedKey !== null;
+  const hasUnchecked = [...created, ...edits].some((build) => !isChecked(build));
+
+  return {
+    adds: reason ? [] : created.filter(isChecked).map(({ id }) => ({ id, publicId: randomToken(9) })),
+    edits: reason ? [] : edits.filter(isChecked),
+    /** Builds that somebody else changed first were not saved, so they do not count. */
+    outcome: async (
+      saved: { created: WatchlistBuildRow[]; updated: WatchlistBuildRow[] },
+      written: { added: ReadonlySet<string>; updated: ReadonlySet<string> },
+    ): Promise<AutoPublishResult> => {
+      const savedIds = new Set(saved.updated.map(({ id }) => id));
+      const savedEdits = edits.filter(({ id }) => savedIds.has(id));
+      const result: AutoPublishResult = {
+        added: written.added.size,
+        updated: savedEdits.filter(({ id, isVisible }) => isVisible && written.updated.has(id)).length,
+        // Also where nothing was written: visitors already see what was saved.
+        unchanged: savedEdits.filter(({ isVisible }) => !isVisible).length,
+        skipped: 0,
+      };
+      const missing = saved.created.length + savedEdits.length - result.added - result.updated - result.unchanged;
+      if (missing === 0) return result;
+      let why = reason ?? (hasUnchecked ? ('target_unavailable' as const) : null);
+      if (!why) {
+        // Stopped between the decision and the transaction, or a manager just took the sheet out.
+        const latest = await findGalleryWithEnabler(db, list.id);
+        why = latest?.auto_publish === 1 ? await pauseOf(latest, true) : 'off';
+      }
+      return why ? { ...result, skipped: missing, reason: why } : result;
+    },
   };
 }
 

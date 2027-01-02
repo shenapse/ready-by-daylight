@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GalleryCandidateCard } from '../src/components/watch/GalleryCandidateCard.js';
+import { WatchFixBar } from '../src/components/watch/WatchFixBar.js';
 import { WatchBuildsTab } from '../src/components/watch/WatchBuildsTab.js';
 import { PreviewDialog, WatchGalleryTab } from '../src/components/watch/WatchGalleryTab.js';
 import { formatMessage, I18nProvider } from '../src/i18n/index.js';
@@ -45,16 +46,20 @@ const watched = (title: string, build: BuildLoadout, more: Partial<WatchBuild> =
     externalId: null, externalUrl: null, updatedBy: null, updatedAt: 0, revision: 1, ...more,
   }) as WatchBuild;
 
+const OFF = { enabled: false, status: 'off', pauseReason: null };
+const ON = { enabled: true, status: 'active', pauseReason: null };
+const paused = (pauseReason: string) => ({ enabled: true, status: 'paused', pauseReason });
+
 describe('the Builds tab', () => {
   const BUILDS = [
     watched('Alone', killer('the_trapper')),
     watched('Against', solo('the_nurse'), invalid),
     watched('Playing', killer('the_nurse')),
   ];
-  const render = (builds = BUILDS, violationsOnly = false, canEdit = true) =>
+  const render = (builds = BUILDS, violationsOnly = false, canEdit = true, gallery: object | null = null) =>
     page(
       createElement(WatchBuildsTab, {
-        details: { watchlist: { id: 'l', invalidBuilds: 1 }, target: { path: null, available: true }, builds, limits: { builds: 50 } } as unknown as WatchlistDetails,
+        details: { watchlist: { id: 'l', invalidBuilds: 1 }, target: { path: null, available: true }, gallery, builds, limits: { builds: 50 } } as unknown as WatchlistDetails,
         canEdit,
         violationsOnly,
         onOpenCrafter: () => undefined,
@@ -93,6 +98,18 @@ describe('the Builds tab', () => {
     }
   });
 
+  it('says before an import that it publishes, to those whose builds are published', () => {
+    const gallery = (more: object) => ({ settings: { showPlayerNames: false }, sheets: [], isPublished: true, autoPublish: ON, canAutoPublish: true, ...more });
+    const html = (more: object) => render(BUILDS, false, true, gallery(more));
+    const [note, optOut, names] = ['import.willPublish', 'optOut', 'withNames'].map((key) => text(`watch.auto.${key}`)) as [string, string, string];
+    expect(html({})).toContain(note);
+    expect(html({})).toContain(optOut.replace("'", '&#x27;'));
+    expect(html({})).not.toContain(names);
+    expect(html({ settings: { showPlayerNames: true } })).toContain(names);
+    for (const more of [{ autoPublish: OFF }, { canAutoPublish: false }, { autoPublish: paused('hidden') }]) expect(html(more)).not.toContain(note);
+    expect(html({ autoPublish: paused('hidden') })).toContain(text('watch.auto.add.paused', { reason: text('watch.auto.pause.hidden') }));
+  });
+
   it('offers a fix only to those who can make one', () => {
     expect(render()).toContain(text('watch.fix.action'));
     expect(render(BUILDS, false, false)).not.toContain(text('watch.fix.action'));
@@ -113,7 +130,7 @@ describe('the Gallery tab', () => {
           watchlist: { id: 'l', org, canManage, representativeStatus },
           target: { type: 'ruleset', path: null, versionKey: 'v1', available: true },
           builds: [watched('One', killer('the_trapper'))],
-          gallery: gallery && { id: 'g', path: '/gallery/g', revision: 1, isPublished: true, endedSheets: 0, settings, publisherType: 'anonymous', sheets: [], withheld: [], updatedAt: 0, ...gallery },
+          gallery: gallery && { id: 'g', path: '/gallery/g', revision: 1, epoch: 0, autoPublish: OFF, canAutoPublish: true, isPublished: true, endedSheets: 0, settings, publisherType: 'anonymous', sheets: [], withheld: [], updatedAt: 0, ...gallery },
         } as unknown as WatchlistDetails,
         canManage,
         onDetails: () => undefined,
@@ -123,6 +140,39 @@ describe('the Gallery tab', () => {
   const button = (html: string, key: string) => html.match(/<button.*?<\/button>/gs)!.find((part) => part.includes(`<span>${text(key)}</span>`));
   const ORGANIZATION_ONLY = ['introduction', 'website', 'discord'].map((field) => text(`watch.gallery.${field}`));
   const label = (words: string) => `<label class="block font-semibold text-slate-400">${words}<`;
+
+  const toggle = (html: string) => html.match(/<button[^>]*role="switch"[^>]*>/)![0];
+
+  it('turns on auto-publish only for a gallery that is public', () => {
+    expect(toggle(render(null, {}))).toContain('aria-checked="false"');
+    expect(toggle(render(null, {}))).not.toContain('disabled=""');
+    expect(render(null, {})).toContain(text('watch.auto.status.off'));
+    const unavailable = [
+      [render(null), 'first'],
+      [render(null, { isPublished: false }), 'closed'],
+    ] as const;
+    for (const [html, status] of unavailable) {
+      expect(toggle(html)).toContain('disabled=""');
+      expect(html).toContain(text(`watch.auto.status.${status}`));
+    }
+    expect(toggle(render(null, { isHiddenByModerator: true }))).toContain('disabled=""');
+    expect(toggle(render({ name: 'League' }, {}, true, 'expired'))).toContain('disabled=""');
+  });
+
+  it('turns it off in every state, and shows the state twice', () => {
+    const on = render(null, { autoPublish: ON });
+    expect(toggle(on)).toContain('aria-checked="true"');
+    expect(on).toContain(` · ${text('watch.auto.state.active')}`);
+    for (const reason of ['withdrawn', 'hidden', 'representative', 'enabler_lost', 'target_unavailable']) {
+      const state = { autoPublish: paused(reason), isPublished: reason !== 'withdrawn', isHiddenByModerator: reason === 'hidden' };
+      const html = render({ name: 'League' }, state, true, reason === 'representative' ? 'expired' : 'verified');
+      expect(toggle(html)).not.toContain('disabled=""');
+      expect(html).toContain(text('watch.auto.status.paused', { reason: text(`watch.auto.pause.${reason}`) }).replace("'", '&#x27;'));
+      expect(html.includes(`<span>${text('watch.auto.takeOver')}</span>`)).toBe(reason === 'enabler_lost');
+    }
+    // An editor sees it only.
+    expect(toggle(render(null, { autoPublish: ON }, false))).toContain('disabled=""');
+  });
 
   it('asks a person for a name only', () => {
     const html = render(null);
@@ -166,17 +216,19 @@ describe('the Gallery tab', () => {
       ruleset: { name: { en: 'Main' }, orgName: 'League', path: '/rules/league/main', versionLabel: 'v1' },
       sheets: [],
     };
-    const dialog = (withheld: string[], representativeNotice: string | false = false) =>
+    const dialog = (withheld: string[], representativeNotice: string | false = false, resumesAutoPublish = false) =>
       page(
         createElement(PreviewDialog, {
-          review: { expectedRevision: 1, content: { settings, sheets: [] }, preview, hiddenSheets: 0 },
-          rulesetName: 'Main', isUnlisted: false, isUpdate: true, withheld, representativeNotice, busy: false, onClose: () => undefined, onPublish: () => undefined,
+          review: { version: { epoch: 0, revision: 1 }, content: { settings, sheets: [] }, preview, hiddenSheets: 0 },
+          rulesetName: 'Main', isUnlisted: false, isUpdate: true, resumesAutoPublish, withheld, representativeNotice, busy: false, onClose: () => undefined, onPublish: () => undefined,
         } as unknown as React.ComponentProps<typeof PreviewDialog>),
       );
     expect(dialog([])).not.toContain(text('watch.gallery.withheldDelete'));
     for (const words of [text('watch.gallery.withheldDelete'), 'Introduction, Website', text('watch.gallery.withheldDeleteNote')]) {
       expect(dialog(['introduction', 'websiteUrl'])).toContain(words);
     }
+    expect(dialog([])).not.toContain(text('watch.auto.resumes'));
+    expect(dialog([], false, true)).toContain(text('watch.auto.resumes'));
     // The preview stays open to an organization that cannot publish now, and says why.
     expect(button(dialog([]), 'watch.gallery.update')).not.toContain('disabled=""');
     expect(dialog([], 'REASON')).toContain('REASON');
@@ -211,6 +263,41 @@ describe('the Gallery tab', () => {
   it('reminds an organization that its texts can hold names of players', () => {
     expect(render({ name: 'League' })).toContain(text('watch.gallery.showPlayerNamesNote.org'));
     expect(render(null)).toContain(text('watch.gallery.showPlayerNamesNote'));
+  });
+});
+
+describe('the bar above a watched build', () => {
+  const build = watched('One', killer('the_trapper'));
+  const render = (more: Partial<React.ComponentProps<typeof WatchFixBar>> = {}) =>
+    page(
+      createElement(WatchFixBar, {
+        listId: 'l',
+        details: { watchlist: { name: 'List' }, target: { name: { en: 'Main' }, versionLabel: '1.0' } } as unknown as WatchlistDetails,
+        base: build, newer: null, state: 'dirty_valid', violationCount: 0, autoPublish: 'will_update', hasPendingChange: false, optOut: false,
+        onOptOut: () => undefined, busy: false, onSave: () => undefined, onExit: () => undefined, ...more,
+      }),
+    );
+  const [update, both] = [text('watch.fix.update'), text('watch.auto.edit.confirm')].map((label) => `<span>${label}</span>`) as [string, string];
+  const note = (key: string) => text(`watch.auto.edit.${key}`).replace("'", '&#x27;');
+
+  it('says that saving updates the gallery, and with what', () => {
+    expect(render()).toContain(both);
+    for (const key of ['willUpdate', 'optOut']) expect(render()).toContain(note(key));
+    for (const key of ['pending', 'violations']) expect(render()).not.toContain(note(key));
+    expect(render({ hasPendingChange: true })).toContain(note('pending'));
+    expect(render({ state: 'dirty_broken', violationCount: 2 })).toContain(note('violations'));
+  });
+
+  it('takes that back for one save, and where nothing is published or saved', () => {
+    expect(render({ optOut: true })).toContain(update);
+    expect(render({ optOut: true })).not.toContain(note('willUpdate'));
+    expect(render({ optOut: true })).toContain(note('optOut'));
+    expect(render({ autoPublish: 'none' })).toContain(update);
+    for (const state of ['saved', 'synced', 'ended'] as const) expect(render({ state })).not.toContain(note('optOut'));
+    const html = render({ autoPublish: 'paused:withdrawn' });
+    expect(html).toContain(text('watch.auto.edit.paused', { reason: text('watch.auto.pause.withdrawn') }));
+    expect(html).toContain(update);
+    expect(html).not.toContain(note('optOut'));
   });
 });
 

@@ -13,7 +13,7 @@ Use the endpoint shown under **Sync API** in the watchlist. Send `Authorization:
 | --- | --- | --- |
 | `GET /api/watch/v1/lists/{id}` | `read` or `sync` | `watchlist`, `target` and all `builds` |
 | `PUT /api/watch/v1/lists/{id}/builds` | `sync` | List data plus `ok` and `changes` |
-| `PUT /api/watch/v1/lists/{id}/builds/{externalId}` | `sync` | One `build`, HTTP 201 on creation or 200 on update |
+| `PUT /api/watch/v1/lists/{id}/builds/{externalId}` | `sync` | One `build` and `changes.gallery`, HTTP 201 on creation or 200 on update |
 | `DELETE /api/watch/v1/lists/{id}/builds/{externalId}` | `sync` | `ok` and the number of `endedSheets` |
 
 A 401 means the token is missing, invalid, expired or revoked, or its creator lost management access. For a 403, check the list ID, token scope and whether the creator’s account is suspended or no longer eligible.
@@ -50,6 +50,21 @@ Example body for a bulk PUT that updates one build and keeps the others:
 - `solo_survivor` encodes the [one-player check](/concepts/build-validation/) used by the Crafter. A `survivor_squad` with one entry in `survivors` must meet all team requirements alone.
 
 A successful request can store an invalid build. Inspect each build’s `status` and `violations`. The bulk response counts `created`, `updated`, `unchanged`, `deleted` and `endedSheets` under `changes`. Correct synced builds at the source and send them again.
+
+### Publishing in the gallery
+
+If a manager turned on [auto-publish](/guides/build-gallery/#auto-publish), a PUT also publishes the builds it creates and its changes to builds that are already published. Send `"publish": false` next to `mode` and `builds`, or in the body of a single PUT, to save without publishing. Without auto-publish the field has no effect. Builds that the request does not change are never published.
+
+`changes.gallery` says what happened:
+
+| Field | Meaning |
+| --- | --- |
+| `added` | New builds that were published |
+| `updated` | Published builds whose visible content changed |
+| `skipped` | New builds, and changes to published builds, that were saved without being published |
+| `reason` | Only with `skipped`: `off`, `opted_out`, or why auto-publish is paused: `withdrawn`, `hidden`, `target_unavailable`, `representative` or `enabler_lost` |
+
+Being skipped is no error, and the builds are stored either way.
 
 ## Generic HTTPS webhooks
 

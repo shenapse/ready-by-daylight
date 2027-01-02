@@ -13,7 +13,7 @@ description: 外部IDによるビルドの同期、応答の読み方、HTTPS通
 | --- | --- | --- |
 | `GET /api/watch/v1/lists/{id}` | `read` または `sync` | `watchlist`、`target`、全ビルドの `builds` |
 | `PUT /api/watch/v1/lists/{id}/builds` | `sync` | GET の内容に `ok` と `changes` を追加 |
-| `PUT /api/watch/v1/lists/{id}/builds/{externalId}` | `sync` | 1件の `build`。作成時は HTTP 201、更新時は 200 |
+| `PUT /api/watch/v1/lists/{id}/builds/{externalId}` | `sync` | 1件の `build` と `changes.gallery`。作成時は HTTP 201、更新時は 200 |
 | `DELETE /api/watch/v1/lists/{id}/builds/{externalId}` | `sync` | `ok` と掲載終了件数 `endedSheets` |
 
 401 の場合はトークンの有無、有効期限、取り消しの有無に加え、発行者が今もリストを管理できるか確認してください。403 の場合はリストID、トークンの権限、発行者のアカウント停止や利用条件を確認してください。
@@ -50,6 +50,21 @@ description: 外部IDによるビルドの同期、応答の読み方、HTTPS通
 - `solo_survivor` はビルド作成で[入力人数を1人にした場合の判定](/ja/concepts/build-validation/)に対応します。`survivor_squad` の `survivors` に1人だけを渡すと、チームの必須条件をその1人で満たす必要があります。
 
 ルール違反があっても同期は成功します。ビルドごとの `status` と `violations` を確認してください。一括同期の応答には `changes` 内に作成・更新・変更なし・削除・掲載終了の件数がそれぞれ `created`、`updated`、`unchanged`、`deleted`、`endedSheets` として入ります。同期したビルドは同期元で修正し、再送します。
+
+### ギャラリーへの公開
+
+管理者が[自動公開](/ja/guides/build-gallery/#自動公開)をオンにしている場合、PUT で作成したビルドと、公開中のビルドへの変更は、ギャラリーにも公開されます。公開せずに保存するには、`mode` や `builds` と並べて `"publish": false` を送ります。単体 PUT では本文に含めます。自動公開がオフなら、この項目は何にも影響しません。リクエストで変更のなかったビルドは公開されません。
+
+結果は `changes.gallery` に入ります。
+
+| 項目 | 意味 |
+| --- | --- |
+| `added` | 公開された新しいビルドの件数 |
+| `updated` | 閲覧者に見える内容が変わった公開中のビルドの件数 |
+| `skipped` | 公開せずに保存した、新しいビルドと公開中のビルドへの変更の件数 |
+| `reason` | `skipped` があるときだけ入ります。`off`、`opted_out`、または自動公開が一時停止中の理由（`withdrawn`、`hidden`、`target_unavailable`、`representative`、`enabler_lost`） |
+
+`skipped` はエラーではなく、ビルドは保存されています。
 
 ## 汎用 HTTPS Webhook
 

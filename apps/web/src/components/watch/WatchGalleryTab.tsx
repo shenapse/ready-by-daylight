@@ -3,7 +3,8 @@ import { Link, useBlocker } from '@tanstack/react-router';
 import { CheckCircle2, ExternalLink, Eye, EyeOff, LayoutGrid, RefreshCw } from 'lucide-react';
 import { PUBLISHER_NAME_MAX } from '@rbd/core';
 import { useI18n } from '../../i18n';
-import { ApiClientError, previewWatchGallery, publishWatchGallery, withdrawWatchGallery } from '../../lib/api';
+import { ApiClientError, previewWatchGallery, publishWatchGallery, setGalleryAutoPublish, withdrawWatchGallery } from '../../lib/api';
+import { autoPublishTerms, pauseReason } from '../../lib/autoPublish';
 import { useApp } from '../../lib/context';
 import { describeRepresentative } from '../../lib/eligibility';
 import {
@@ -14,8 +15,11 @@ import {
   type GalleryCandidate,
   galleryCandidates,
   type GalleryDraft,
+  galleryMove,
   type GallerySearch,
   galleryUrl,
+  type GalleryVersion,
+  galleryVersion,
   groupSheets,
   headingBlocks,
   initialDraft,
@@ -25,6 +29,7 @@ import {
   isWebsiteUrl,
   matchesFilter,
   rebaseAfterWithdrawal,
+  rebaseOnAutoPublish,
 } from '../../lib/gallery';
 import { useSignOutGuard } from '../../lib/signOut';
 import type { GalleryContent, GallerySettings, GalleryViolationDisplay, PublicGallery, WatchGallery, WatchlistDetails } from '../../lib/types';
@@ -38,7 +43,7 @@ import { type EmbeddedGallery, GalleryEmbedFields, useGalleryEmbed } from '../ga
 import { GalleryView } from '../gallery/GalleryView';
 import { KillerGroups } from '../KillerGroup';
 import { CodeBlock } from '../CodeBlock';
-import { Button, buttonClass, inputClass, Notice, Panel, StateText } from '../ui';
+import { Button, buttonClass, FOCUS_OUTLINE, inputClass, Notice, Panel, StateText } from '../ui';
 import { BuildFilter } from './BuildFilter';
 import { GalleryCandidateCard } from './GalleryCandidateCard';
 import { RelativeTime } from './WatchStatus';
@@ -48,14 +53,14 @@ const VIOLATION_DISPLAYS: readonly GalleryViolationDisplay[] = ['collapse', 'war
 
 interface Review {
   /** The gallery that the preview was made for. Another one needs another review. */
-  expectedRevision: number;
+  version: GalleryVersion;
   /** What was reviewed is what gets published, even if a build changes while the dialog is open. */
   content: GalleryContent;
   preview: PublicGallery;
   hiddenSheets: number;
 }
 
-/** Chooses what the public sees of the watchlist. Nothing here is published before the preview is confirmed. */
+/** Chooses what the public sees of the watchlist. Only auto-publish, which is turned on here, goes without a preview. */
 export function WatchGalleryTab({
   details,
   canManage,
@@ -72,38 +77,51 @@ export function WatchGalleryTab({
   const confirm = useConfirm();
   const { busy, run } = useAction();
   const { watchlist, target, gallery, builds } = details;
-  // The revision that the draft started from. A newer one waits until the person decides.
-  const [base, setBase] = useState<DraftBase>(() => ({ revision: gallery?.revision ?? 0, draft: initialDraft(details) }));
+  // The version that the draft started from. After somebody else's decision, a newer one waits until the person decides.
+  const [base, setBase] = useState<DraftBase>(() => ({ ...galleryVersion(gallery), draft: initialDraft(details) }));
   const [draft, setDraft] = useState<GalleryDraft>(base.draft);
   const [review, setReview] = useState<Review | null>(null);
-  /** A preview was dropped because the gallery changed under it. */
-  const [reviewDropped, setReviewDropped] = useState(false);
+  /** The gallery of a preview that was dropped because it changed. */
+  const [dropped, setDropped] = useState<GalleryVersion | null>(null);
+  /** Auto-publish changed the sheets under the draft, which took them over. */
+  const [isMerged, setIsMerged] = useState(false);
   const [filter, setFilter] = useState<CandidateFilter>('all');
   /** Changed by hand since the filter was chosen. These stay, so that a click never removes what it was on. */
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
 
-  /** The gallery's revision as last loaded, also for what goes on after a request. */
-  const loadedRevision = useRef(0);
-  loadedRevision.current = gallery?.revision ?? 0;
+  /** The gallery's version as last loaded, also for what goes on after a request. */
+  const loaded = useRef(galleryVersion(gallery));
+  loaded.current = galleryVersion(gallery);
 
   const restart = (from: WatchlistDetails) => {
-    const next = { revision: from.gallery?.revision ?? 0, draft: initialDraft(from) };
+    const next = { ...galleryVersion(from.gallery), draft: initialDraft(from) };
     setBase(next);
     setDraft(next.draft);
     setTouched(new Set());
+    setIsMerged(false);
   };
   const isDirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(base.draft), [draft, base]);
-  const isOutdated = (gallery?.revision ?? 0) !== base.revision;
+  const move = galleryMove(base, loaded.current);
   useEffect(() => {
-    if (isOutdated && !isDirty) restart(details);
+    if (move === 'none') return;
+    if (!isDirty) restart(details);
+    else if (move === 'auto') {
+      const next = rebaseOnAutoPublish(base, draft, details);
+      setBase(next.base);
+      setDraft(next.draft);
+      setIsMerged(true);
+    }
   });
-  // One's own publication also brings a new revision, perhaps before its answer.
-  const isReviewStale = review !== null && busy !== 'publish' && review.expectedRevision !== (gallery?.revision ?? 0);
+  /** Somebody else decided about the gallery, so the draft cannot go on top of it. */
+  const isOutdated = move === 'decision';
+  // One's own publication also brings a new version, perhaps before its answer.
+  const isReviewStale = review !== null && busy !== 'publish' && galleryMove(review.version, loaded.current) !== 'none';
   useEffect(() => {
     if (!isReviewStale) return;
+    setDropped(review!.version);
     setReview(null);
-    setReviewDropped(true);
   }, [isReviewStale]);
+  const dropReason = dropped ? galleryMove(dropped, loaded.current) : 'none';
 
   useSignOutGuard(() => (isDirty ? [t('watch.tab.gallery')] : null));
   useBlocker({
@@ -177,14 +195,15 @@ export function WatchGalleryTab({
   };
   const openPreview = () => {
     const content = draftContent(draft, candidates);
-    const expectedRevision = base.revision;
-    setReviewDropped(false);
+    const version = galleryVersion(base);
+    setDropped(null);
+    setIsMerged(false);
     void run(
       'preview',
       async () => {
         const answer = await previewWatchGallery(watchlist.id, content);
-        if (loadedRevision.current === expectedRevision) setReview({ expectedRevision, content, ...answer });
-        else setReviewDropped(true);
+        if (galleryMove(version, loaded.current) === 'none') setReview({ version, content, ...answer });
+        else setDropped(version);
       },
       { onError: onChanged },
     );
@@ -194,7 +213,7 @@ export function WatchGalleryTab({
     void run(
       'publish',
       async () => {
-        const next = await publishWatchGallery(watchlist.id, { ...review.content, expectedRevision: review.expectedRevision });
+        const next = await publishWatchGallery(watchlist.id, { ...review.content, expectedRevision: review.version.revision });
         setReview(null);
         restart(next);
         onDetails(next);
@@ -202,6 +221,8 @@ export function WatchGalleryTab({
       {
         success: t('watch.gallery.published'),
         onError: (error) => {
+          // Loading the gallery again tells whether it was auto-publish, somebody else, or only a build.
+          if (error instanceof ApiClientError && error.code === 'gallery_changed') setDropped(review.version);
           setReview(null);
           return onChanged(error);
         },
@@ -216,16 +237,33 @@ export function WatchGalleryTab({
       danger: true,
     });
     if (!confirmed) return;
-    const before = loadedRevision.current;
+    const before = loaded.current;
     await run(
       'withdraw',
       async () => {
         const next = await withdrawWatchGallery(watchlist.id);
-        setBase((current) => rebaseAfterWithdrawal(current, before, next.gallery?.revision ?? 0));
+        setDropped(null);
+        setBase((current) => rebaseAfterWithdrawal(current, before, galleryVersion(next.gallery)));
         onDetails(next);
       },
       { success: t('watch.gallery.withdrawn') },
     );
+  };
+
+  const autoPublish = gallery?.autoPublish ?? null;
+  const switchAutoPublish = async (enabled: boolean) => {
+    if (enabled && gallery) {
+      const confirmed = await confirm({
+        title: t('watch.auto.confirmTitle'),
+        effects: autoPublishTerms(t, details, gallery.settings).map((text) => ({ text })),
+        confirm: t('watch.auto.turnOn'),
+      });
+      if (!confirmed) return;
+    }
+    await run('auto', async () => onDetails(await setGalleryAutoPublish(watchlist.id, enabled)), {
+      success: t(enabled ? 'watch.auto.turnedOn' : 'watch.auto.turnedOff'),
+      onError: () => void onReload(),
+    });
   };
 
   const { representativeStatus } = watchlist;
@@ -233,7 +271,7 @@ export function WatchGalleryTab({
     <RepresentativeNotice status={representativeStatus} orgSlug={org?.slug} onReload={onReload} />
   );
   const isPublic = gallery !== null && gallery.isPublished && !gallery.isHiddenByModerator && target.available;
-  const canPublish = canManage && target.available && !gallery?.isHiddenByModerator && !isOutdated;
+  const canPublish = canManage && target.available && !gallery?.isHiddenByModerator && move === 'none';
   const url = gallery && galleryUrl(window.location.origin, gallery.id);
 
   return (
@@ -246,6 +284,7 @@ export function WatchGalleryTab({
           isPublic ? (
             <StateText tone="good" icon={CheckCircle2}>
               {t('watch.gallery.state.public')}
+              {autoPublish?.enabled && ` · ${t(`watch.auto.state.${autoPublish.status}`)}`}
             </StateText>
           ) : (
             <StateText icon={EyeOff}>{t(gallery?.isPublished ? 'watch.gallery.state.stopped' : 'watch.gallery.state.private')}</StateText>
@@ -307,7 +346,10 @@ export function WatchGalleryTab({
         </Notice>
       )}
 
-      {reviewDropped && !(isOutdated && isDirty) && <Notice tone="warning">{t('watch.gallery.reviewAgain')}</Notice>}
+      {dropReason !== 'none' && !(isOutdated && isDirty) && (
+        <Notice tone="warning">{t(dropReason === 'auto' ? 'watch.auto.reviewAgain' : 'watch.gallery.reviewAgain')}</Notice>
+      )}
+      {isMerged && isDirty && dropReason !== 'auto' && <Notice>{t('watch.auto.merged')}</Notice>}
       {isOutdated && isDirty && (
         <Notice tone="warning" title={t('watch.gallery.outdated')}>
           <Button tone="attention" icon={RefreshCw} onClick={() => restart(details)}>
@@ -330,6 +372,14 @@ export function WatchGalleryTab({
           </div>
         }
       >
+        <AutoPublishSwitch
+          gallery={gallery}
+          // Like a withdrawal, turning it off takes nothing but the role.
+          canTurnOff={watchlist.canManage}
+          canTurnOn={canManage && isPublic && (representativeStatus === null || representativeStatus === 'verified')}
+          busy={busy !== null}
+          onChange={(enabled) => void switchAutoPublish(enabled)}
+        />
         {candidates.length === 0 ? (
           <p className="text-xs text-slate-400">{t('watch.gallery.noBuilds')}</p>
         ) : (
@@ -467,6 +517,7 @@ export function WatchGalleryTab({
           rulesetName={targetName(t, target, gameLocale)}
           isUnlisted={target.isUnlisted}
           isUpdate={gallery?.isPublished ?? false}
+          resumesAutoPublish={gallery !== null && !gallery.isPublished && gallery.autoPublish.enabled}
           withheld={gallery?.withheld ?? []}
           representativeNotice={representativeNotice}
           busy={busy === 'publish'}
@@ -474,6 +525,63 @@ export function WatchGalleryTab({
           onPublish={publish}
         />
       )}
+    </div>
+  );
+}
+
+/** Takes effect at once, unlike everything else on this tab. */
+function AutoPublishSwitch({
+  gallery,
+  canTurnOn,
+  canTurnOff,
+  busy,
+  onChange,
+}: {
+  gallery: WatchGallery | null;
+  canTurnOn: boolean;
+  canTurnOff: boolean;
+  busy: boolean;
+  onChange: (enabled: boolean) => void;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const id = useId();
+  const { enabled, pauseReason: pause } = gallery?.autoPublish ?? { enabled: false, pauseReason: null };
+  const status = !gallery
+    ? t('watch.auto.status.first')
+    : !enabled
+      ? t(gallery.isPublished ? 'watch.auto.status.off' : 'watch.auto.status.closed')
+      : pause
+        ? t('watch.auto.status.paused', { reason: pauseReason(t, pause) })
+        : t('watch.auto.status.active');
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-slate-800 bg-[#0b0f19] p-3 text-xs">
+      <div className="min-w-0 flex-[1_1_14rem] space-y-0.5">
+        <p id={`${id}-label`} className="font-semibold text-slate-200">
+          {t('watch.auto.label')}
+        </p>
+        <p id={`${id}-status`} className={pause ? 'text-amber-200' : 'text-slate-400'}>
+          {status}
+        </p>
+      </div>
+      {pause === 'enabler_lost' && (
+        <Button tone="attention" disabled={!canTurnOn || busy} onClick={() => onChange(true)}>
+          {t('watch.auto.takeOver')}
+        </Button>
+      )}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-status`}
+        disabled={busy || !(enabled ? canTurnOff : canTurnOn)}
+        onClick={() => onChange(!enabled)}
+        className={`relative h-6 w-11 shrink-0 rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_OUTLINE} ${
+          enabled ? 'border-sky-500 bg-sky-700' : 'border-slate-600 bg-slate-800'
+        }`}
+      >
+        <span aria-hidden="true" className={`absolute top-0.5 left-0.5 h-4.5 w-4.5 rounded-full bg-white transition ${enabled ? 'translate-x-5' : ''}`} />
+      </button>
     </div>
   );
 }
@@ -521,6 +629,7 @@ export function PreviewDialog({
   rulesetName,
   isUnlisted,
   isUpdate,
+  resumesAutoPublish = false,
   withheld,
   representativeNotice,
   busy,
@@ -531,6 +640,8 @@ export function PreviewDialog({
   rulesetName: string;
   isUnlisted: boolean;
   isUpdate: boolean;
+  /** The gallery was withdrawn while it published by itself, which it does again from now on. */
+  resumesAutoPublish?: boolean;
   /** What this publication deletes from what is stored. */
   withheld: WatchGallery['withheld'];
   /** What keeps the organization from publishing. The preview itself does not depend on it. */
@@ -574,6 +685,7 @@ export function PreviewDialog({
           <li>{t('watch.gallery.pngNote')}</li>
         </ul>
       </Notice>
+      {resumesAutoPublish && <Notice tone="warning">{t('watch.auto.resumes')}</Notice>}
       {hiddenSheets > 0 && <Notice tone="warning">{t('watch.gallery.hiddenSheets', { count: hiddenSheets })}</Notice>}
       <GalleryView data={preview} view={view} onView={setView} surface="preview" />
     </Dialog>

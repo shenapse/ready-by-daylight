@@ -362,18 +362,64 @@ export interface GalleryDraft {
   sheets: Record<string, { description: string; update: boolean }>;
 }
 
-/** Where a draft started: the gallery's revision, and the draft before any change. */
-export interface DraftBase {
+/** Which state of a gallery something is about. Within one epoch, only auto-publish raises the revision. */
+export interface GalleryVersion {
+  epoch: number;
   revision: number;
+}
+
+/** Without a gallery, an epoch that none has: the first publication is a decision as well. */
+export const galleryVersion = (gallery: GalleryVersion | null): GalleryVersion => ({
+  epoch: gallery?.epoch ?? -1,
+  revision: gallery?.revision ?? 0,
+});
+
+/** How the gallery moved on since `seen`: by a person's decision, or only by auto-publish. */
+export function galleryMove(seen: GalleryVersion, now: GalleryVersion): 'none' | 'auto' | 'decision' {
+  if (seen.epoch !== now.epoch) return 'decision';
+  return seen.revision === now.revision ? 'none' : 'auto';
+}
+
+/** Where a draft started: the gallery's version, and the draft before any change. */
+export interface DraftBase extends GalleryVersion {
   draft: GalleryDraft;
 }
 
 /**
  * After the person withdrew the gallery themselves: that changed nothing in it, so their draft still
- * builds on it. Not if the revision also counts a change by somebody else, before or meanwhile.
+ * builds on it. Not if the epoch also counts a decision by somebody else, before or meanwhile. What
+ * auto-publish wrote in between still shows as a newer revision.
  */
-export const rebaseAfterWithdrawal = (base: DraftBase, before: number, after: number): DraftBase =>
-  base.revision === before && after === before + 1 ? { ...base, revision: after } : base;
+export const rebaseAfterWithdrawal = (base: DraftBase, before: GalleryVersion, after: GalleryVersion): DraftBase =>
+  base.epoch === before.epoch && after.epoch === before.epoch + 1
+    ? { ...base, epoch: after.epoch, revision: base.revision + 1 }
+    : base;
+
+/**
+ * Puts what the person changed on top of the sheets that auto-publish wrote meanwhile. Settings and
+ * every sheet that the person touched stay theirs; the others follow the gallery.
+ */
+export function rebaseOnAutoPublish(
+  base: DraftBase,
+  draft: GalleryDraft,
+  details: Pick<WatchlistDetails, 'builds' | 'gallery'>,
+): { base: DraftBase; draft: GalleryDraft } {
+  const next = initialDraft(details);
+  const changed = new Set(
+    galleryCandidates(details, draft.settings).flatMap(({ build, state }) => (state === 'changed' ? [build.id] : [])),
+  );
+  const known = new Set(details.builds.map(({ id }) => id));
+  const same = (a?: GalleryDraft['sheets'][string], b?: GalleryDraft['sheets'][string]) =>
+    a === b || (a !== undefined && b !== undefined && a.description === b.description && a.update === b.update);
+  const sheets: GalleryDraft['sheets'] = {};
+  // The gallery's own first, in its order, as in a draft without changes.
+  for (const id of new Set([...Object.keys(next.sheets), ...Object.keys(draft.sheets)])) {
+    const mine = draft.sheets[id];
+    const wanted = same(mine, base.draft.sheets[id]) ? next.sheets[id] : mine;
+    if (wanted && known.has(id)) sheets[id] = { ...wanted, update: wanted.update && changed.has(id) };
+  }
+  return { base: { ...galleryVersion(details.gallery), draft: next }, draft: { settings: draft.settings, sheets } };
+}
 
 const DEFAULT_SETTINGS: GallerySettings = {
   teamName: null,
